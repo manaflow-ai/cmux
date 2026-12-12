@@ -14,7 +14,8 @@ public enum QuitFailureAnswer: Equatable, Sendable {
 /// but Home first). Agents end first: their tool shells must not see the
 /// terminals vanish under a turn that still runs. A step of the end that fails is shown
 /// with Retry and Quit Anyway (`confirmFailures`); the quit never goes on
-/// silently past one. Keep never touches the daemon. A save step past its
+/// silently past one. Retry runs again the steps that failed, never one that
+/// ended. Keep never touches the daemon. A save step past its
 /// limit keeps running. An End quit waits for it before its sessions end, at
 /// most ``endQuitSaveWait``; its deadline is armed only as the engines stop,
 /// so a save still late then runs on beside the engine stop. A keep quit
@@ -72,9 +73,14 @@ public struct QuitSteps {
         if ends {
             // A late save to the daemon lands before the daemon stops (Cloud's step ends no local data).
             await limiter.finishOverruns(within: Self.endQuitSaveWait, excluding: [QuitSaveSteps.cloudStepName])
-            var failures = await endLocalAgents() + endLocalSessions()
-            while !failures.isEmpty, await confirmFailures(failures) == .retry {
-                failures = await endLocalAgents() + endLocalSessions()
+            var agents = await endLocalAgents(), sessions = await endLocalSessions()
+            // Retry runs again only a step that failed. A step that ended is done: its daemon stopped, so a second
+            // ask found nobody to answer and came back as a failure of what had already ended. The same holds for
+            // terminals whose only failures are workspaces not read or not closed: the terminals ended and their
+            // daemon stopped after them, so those are shown once and a Retry has nothing left to ask.
+            while !(agents + sessions).isEmpty, await confirmFailures(agents + sessions) == .retry {
+                if !agents.isEmpty { agents = await endLocalAgents() }
+                if !sessions.isEmpty { sessions = sessions.contains(where: \.mayLeaveRunning) ? await endLocalSessions() : [] }
             }
         }
         // Restart to Update does not stop acpmux here: the new build's first lookup hands the
@@ -92,5 +98,20 @@ public struct QuitSteps {
         // Cloud's credential cleanup (and a save the deadline already cut short) gets what is left
         // of the deadline before AppKit's reply ends the process.
         await limiter.finishOverruns(within: timeLeft() ?? .zero)
+    }
+}
+
+/// Counts the asks of one end step in one quit: the first does not wait for a
+/// shutdown already in progress, every Retry does.
+@MainActor
+public final class QuitAttempts {
+    private var count = 0
+
+    public init() {}
+
+    /// True from the second ask on.
+    public func isRetry() -> Bool {
+        defer { count += 1 }
+        return count > 0
     }
 }

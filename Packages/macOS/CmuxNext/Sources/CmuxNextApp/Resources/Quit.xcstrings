@@ -665,127 +665,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Workspace “%@” did not close: %@"
+            "value": "Workspace “%@” did not close."
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "لم تُغلق مساحة العمل “%@”: %@"
+            "state": "translated",
+            "value": "لم تُغلق مساحة العمل “%@”."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Radni prostor “%@” nije zatvoren: %@"
+            "state": "translated",
+            "value": "Radni prostor “%@” nije zatvoren."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Arbejdsområdet “%@” blev ikke lukket: %@"
+            "state": "translated",
+            "value": "Arbejdsområdet “%@” blev ikke lukket."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Der Arbeitsbereich „%@“ wurde nicht geschlossen: %@"
+            "state": "translated",
+            "value": "Der Arbeitsbereich „%@“ wurde nicht geschlossen."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "El espacio de trabajo “%@” no se cerró: %@"
+            "state": "translated",
+            "value": "El espacio de trabajo “%@” no se cerró."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "L’espace de travail « %@ » ne s’est pas fermé : %@"
+            "state": "translated",
+            "value": "L’espace de travail « %@ » ne s’est pas fermé."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Lo spazio di lavoro “%@” non si è chiuso: %@"
+            "state": "translated",
+            "value": "Lo spazio di lavoro “%@” non si è chiuso."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ワークスペース「%@」を閉じられませんでした: %@"
+            "state": "translated",
+            "value": "ワークスペース「%@」を閉じられませんでした。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "កន្លែងធ្វើការ “%@” មិនបានបិទទេ៖ %@"
+            "state": "translated",
+            "value": "កន្លែងធ្វើការ “%@” មិនបានបិទទេ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "작업 공간 “%@”을(를) 닫지 못했습니다: %@"
+            "state": "translated",
+            "value": "작업 공간 “%@”을(를) 닫지 못했습니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Arbeidsområdet «%@» ble ikke lukket: %@"
+            "state": "translated",
+            "value": "Arbeidsområdet «%@» ble ikke lukket."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Nie zamknięto obszaru roboczego „%@”: %@"
+            "state": "translated",
+            "value": "Nie zamknięto obszaru roboczego „%@”."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "O espaço de trabalho “%@” não foi fechado: %@"
+            "state": "translated",
+            "value": "O espaço de trabalho “%@” não foi fechado."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Рабочее пространство «%@» не закрылось: %@"
+            "state": "translated",
+            "value": "Рабочее пространство «%@» не закрылось."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ไม่สามารถปิดพื้นที่ทำงาน “%@” ได้: %@"
+            "state": "translated",
+            "value": "ไม่สามารถปิดพื้นที่ทำงาน “%@” ได้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” çalışma alanı kapanmadı: %@"
+            "state": "translated",
+            "value": "“%@” çalışma alanı kapanmadı."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Робочий простір «%@» не закрився: %@"
+            "state": "translated",
+            "value": "Робочий простір «%@» не закрився."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Không đóng được không gian làm việc “%@”: %@"
+            "state": "translated",
+            "value": "Không đóng được không gian làm việc “%@”."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "工作区“%@”未能关闭：%@"
+            "state": "translated",
+            "value": "工作区“%@”未能关闭。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "工作區「%@」未能關閉：%@"
+            "state": "translated",
+            "value": "工作區「%@」未能關閉。"
           }
         }
       }
@@ -796,127 +796,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The workspaces could not be read: %@"
+            "value": "The workspaces could not be read."
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "تعذّرت قراءة مساحات العمل: %@"
+            "state": "translated",
+            "value": "تعذّرت قراءة مساحات العمل."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Radni prostori se ne mogu pročitati: %@"
+            "state": "translated",
+            "value": "Radni prostori se ne mogu pročitati."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Arbejdsområderne kunne ikke læses: %@"
+            "state": "translated",
+            "value": "Arbejdsområderne kunne ikke læses."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Die Arbeitsbereiche konnten nicht gelesen werden: %@"
+            "state": "translated",
+            "value": "Die Arbeitsbereiche konnten nicht gelesen werden."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "No se pudieron leer los espacios de trabajo: %@"
+            "state": "translated",
+            "value": "No se pudieron leer los espacios de trabajo."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Impossible de lire les espaces de travail : %@"
+            "state": "translated",
+            "value": "Impossible de lire les espaces de travail."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Impossibile leggere gli spazi di lavoro: %@"
+            "state": "translated",
+            "value": "Impossibile leggere gli spazi di lavoro."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ワークスペースを読み取れませんでした: %@"
+            "state": "translated",
+            "value": "ワークスペースを読み取れませんでした。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "មិនអាចអានកន្លែងធ្វើការបានទេ៖ %@"
+            "state": "translated",
+            "value": "មិនអាចអានកន្លែងធ្វើការបានទេ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "작업 공간을 읽을 수 없습니다: %@"
+            "state": "translated",
+            "value": "작업 공간을 읽을 수 없습니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Kunne ikke lese arbeidsområdene: %@"
+            "state": "translated",
+            "value": "Kunne ikke lese arbeidsområdene."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Nie można odczytać obszarów roboczych: %@"
+            "state": "translated",
+            "value": "Nie można odczytać obszarów roboczych."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Não foi possível ler os espaços de trabalho: %@"
+            "state": "translated",
+            "value": "Não foi possível ler os espaços de trabalho."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Не удалось прочитать рабочие пространства: %@"
+            "state": "translated",
+            "value": "Не удалось прочитать рабочие пространства."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ไม่สามารถอ่านพื้นที่ทำงานได้: %@"
+            "state": "translated",
+            "value": "ไม่สามารถอ่านพื้นที่ทำงานได้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Çalışma alanları okunamadı: %@"
+            "state": "translated",
+            "value": "Çalışma alanları okunamadı."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Не вдалося прочитати робочі простори: %@"
+            "state": "translated",
+            "value": "Не вдалося прочитати робочі простори."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Không đọc được các không gian làm việc: %@"
+            "state": "translated",
+            "value": "Không đọc được các không gian làm việc."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "无法读取工作区：%@"
+            "state": "translated",
+            "value": "无法读取工作区。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "無法讀取工作區：%@"
+            "state": "translated",
+            "value": "無法讀取工作區。"
           }
         }
       }
@@ -927,127 +927,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The terminals did not end: %@"
+            "value": "The terminals did not end."
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "لم تنتهِ الطرفيات: %@"
+            "state": "translated",
+            "value": "لم تنتهِ الطرفيات."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminali nisu završeni: %@"
+            "state": "translated",
+            "value": "Terminali nisu završeni."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminalerne blev ikke afsluttet: %@"
+            "state": "translated",
+            "value": "Terminalerne blev ikke afsluttet."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Die Terminals wurden nicht beendet: %@"
+            "state": "translated",
+            "value": "Die Terminals wurden nicht beendet."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Los terminales no finalizaron: %@"
+            "state": "translated",
+            "value": "Los terminales no finalizaron."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Les terminaux ne se sont pas terminés : %@"
+            "state": "translated",
+            "value": "Les terminaux ne se sont pas terminés."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "I terminali non sono terminati: %@"
+            "state": "translated",
+            "value": "I terminali non sono terminati."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ターミナルを終了できませんでした: %@"
+            "state": "translated",
+            "value": "ターミナルを終了できませんでした。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ទែមីណាល់មិនបានបញ្ចប់ទេ៖ %@"
+            "state": "translated",
+            "value": "ទែមីណាល់មិនបានបញ្ចប់ទេ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "터미널이 끝나지 않았습니다: %@"
+            "state": "translated",
+            "value": "터미널이 끝나지 않았습니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminalene ble ikke avsluttet: %@"
+            "state": "translated",
+            "value": "Terminalene ble ikke avsluttet."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminale nie zostały zakończone: %@"
+            "state": "translated",
+            "value": "Terminale nie zostały zakończone."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Os terminais não foram encerrados: %@"
+            "state": "translated",
+            "value": "Os terminais não foram encerrados."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Терминалы не завершились: %@"
+            "state": "translated",
+            "value": "Терминалы не завершились."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "เทอร์มินัลไม่ได้จบลง: %@"
+            "state": "translated",
+            "value": "เทอร์มินัลไม่ได้จบลง"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Terminaller sonlandırılamadı: %@"
+            "state": "translated",
+            "value": "Terminaller sonlandırılamadı."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Термінали не завершилися: %@"
+            "state": "translated",
+            "value": "Термінали не завершилися."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Các terminal chưa kết thúc: %@"
+            "state": "translated",
+            "value": "Các terminal chưa kết thúc."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "终端未能结束：%@"
+            "state": "translated",
+            "value": "终端未能结束。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "終端機未能結束：%@"
+            "state": "translated",
+            "value": "終端機未能結束。"
           }
         }
       }
@@ -3013,6 +3013,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "打開"
+          }
+        }
+      }
+    },
+    "quit.failed.endAgentsPlain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The agents did not end."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يتم إنهاء الوكلاء."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenti nisu završeni."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenterne blev ikke afsluttet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Agenten wurden nicht beendet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los agentes no terminaron."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les agents ne se sont pas arrêtés."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gli agenti non sono stati terminati."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントを終了できませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារមិនបានបញ្ចប់ទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트를 종료하지 못했습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agentene ble ikke avsluttet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenci nie zostali zakończeni."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os agentes não foram encerrados."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агенты не были завершены."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่สามารถยุติเอเจนต์ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajanlar sonlandırılamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агентів не вдалося завершити."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không thể kết thúc các tác tử."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理未能结束。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理未能結束。"
           }
         }
       }

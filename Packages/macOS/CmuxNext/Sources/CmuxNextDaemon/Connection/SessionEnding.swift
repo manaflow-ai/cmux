@@ -32,7 +32,22 @@ public struct EndSessionsFailure: Sendable, Equatable {
     }
 
     public var step: Step
+    /// The daemon's steps: the step's own error, for the log. It can name a
+    /// socket path or a program, so the quit's dialog says the step in plain
+    /// words instead. The agents' step: the app's own sentence for the dialog,
+    /// empty when the end failed with an error of its own.
     public var message: String
+    /// Whether the failed step may have left terminals or agents running. A
+    /// workspace that was not read or did not close runs nothing once the
+    /// terminals ended. When no failure of an end is of the other kind,
+    /// `shutdown-daemon end_terminals` answered: the daemon stopped, and
+    /// nothing is left for a second ask (`QuitSteps`).
+    public var mayLeaveRunning: Bool {
+        switch step {
+        case .listWorkspaces, .closeWorkspace: false
+        case .shutdownDaemon, .unsupported, .endAgents: true
+        }
+    }
 
     public init(step: Step, message: String) {
         self.step = step
@@ -57,7 +72,8 @@ public struct EndSessionsFailure: Sendable, Equatable {
 /// No step stops the others: a workspace that does not close is recorded
 /// and the shutdown still runs. Every failed step is returned in `failures`,
 /// so the quit flow can show them and offer Retry; a retry on the same
-/// connection runs every step again.
+/// connection runs every step again, so the quit asks again only after a
+/// failure that left the daemon running (`EndSessionsFailure.mayLeaveRunning`).
 enum SessionEnding {
     static func run(on connection: DaemonConnection, deletingWorkspaces: Bool, keepingLayout: Bool) async -> EndedSessions {
         let identity = await connection.identity
