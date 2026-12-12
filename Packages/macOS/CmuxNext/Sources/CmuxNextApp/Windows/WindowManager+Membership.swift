@@ -17,9 +17,9 @@ extension WindowManager {
     // MARK: Transitions
 
     /// Applies one registry transition. `select` names, per window, the
-    /// workspaces the user just moved in; the first becomes selected there. `gesture`: a person asked for that selection in this turn (never a daemon delta). `order`: the daemons' workspace order when the caller built it in this same turn (reconcile).
+    /// workspaces the user just moved in; the first becomes selected there. `gesture`: a person asked for that selection in this turn (never a daemon delta). `order`: the daemons' workspace order when the caller built it in this same turn (reconcile). `ordered`: `body` leaves every window's list in that order itself, as a reconcile does (`WindowRegistryStore.order`).
     @discardableResult
-    func transition(select preferred: [String: [String]] = [:], gesture: Bool = false, order: [String]? = nil,
+    func transition(select preferred: [String: [String]] = [:], gesture: Bool = false, order: [String]? = nil, ordered: Bool = false,
                     _ body: (inout WindowRegistry) -> WindowRegistry.Changes) -> WindowRegistry.Changes {
         let before = registry.value
         let previous = Dictionary(before.windows.map { ($0.id, $0.workspaceIDs) }, uniquingKeysWith: { first, _ in first })
@@ -27,7 +27,7 @@ extension WindowManager {
         let changes = registry.apply { registry in
             let changes = body(&registry)
             shareSpaces(&registry) // the guests follow the owners in the same registry write (`WindowManager+SharedSpaces`)
-            registry.order(like: live)
+            self.registry.order(&registry, like: live, after: ordered)
             return changes
         }
         if registry.value != before || !preferred.isEmpty {
@@ -507,7 +507,7 @@ extension WindowManager {
         let dead = Set(members.filter { isDead($0, listed: listed.contains($0)) })
         settleRestoreClosed()
         let fallback = launchWindowID ?? closedLaunchWindowID ?? UUID().uuidString.lowercased()
-        transition(select: preferred, gesture: false, order: live) { registry in // a delta: never the person's gesture, whatever run is current
+        transition(select: preferred, gesture: false, order: live, ordered: true) { registry in // a delta: never the person's gesture, whatever run is current
             let changes = registry.reconcile(live: live, dead: dead, placements: placements, held: held, behind: behindWindows,
                                              fallbackWindow: fallback)
             restoreClosed.keepClosed(&registry)

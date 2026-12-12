@@ -29,6 +29,8 @@ import Testing
 ///
 /// - `answer_writes`: observed per-workspace entries the registry store wrote (window kind, owner).
 /// - `order_builds`: builds of a daemon's workspace order in one membership turn.
+/// - `ordered_ids`: workspace ids one membership turn sent through the registry's order rule after its reconcile (a
+///   second run of the rule over every window's list): none, the reconcile orders the windows itself.
 ///
 /// It first REQUIRES that the path under test ran: the pending placement is gone, the document places the new
 /// workspace right below its anchor and the window's rows list it there. Sizes: `large` (60) always, and each other
@@ -62,6 +64,10 @@ import Testing
         /// Workspace order builds of ONE membership turn, and the daemons it read.
         var orderBuilds = 0
         var daemons = 0
+        /// Workspace ids ONE membership turn sent through the registry's order rule after its reconcile.
+        var orderedIDs = 0
+        /// Whether an order pass over what that turn left changes nothing (the pass the turn leaves out).
+        var staysOrdered = true
 
         subscript(name: String) -> Int { sidebar[name] ?? 0 }
     }
@@ -158,6 +164,9 @@ import Testing
         let eventWork = windows.registry.takeMembershipWork()
         windows.reconcileMembership()
         let turnWork = windows.registry.takeMembershipWork()
+        var orderedAgain = windows.registry.value
+        orderedAgain.order(like: services.machines.daemons.flatMap { WindowManager.orderedIDs(of: $0, machines: services.machines, doc: services.sidebarDoc) })
+        let staysOrdered = orderedAgain == windows.registry.value
         pendingRows.placing = false
         try #require(services.machines.workspace(id: newKey) != nil, "fixture: the event added no workspace")
         try #require(windows.registry.value.owner(of: newKey) == controller.state.id, "fixture: the window does not own the new workspace")
@@ -183,12 +192,14 @@ import Testing
 
         let counts = Counts(sidebar: sidebar, projections: projections, listed: rows.count,
                             answerWrites: eventWork.answerWrites + turnWork.answerWrites,
-                            orderBuilds: turnWork.orderBuilds, daemons: services.machines.daemons.count)
+                            orderBuilds: turnWork.orderBuilds, daemons: services.machines.daemons.count,
+                            orderedIDs: turnWork.orderedIDs, staysOrdered: staysOrdered)
         measured[size] = counts
         // Every count, also when the test passes.
         print("WorkspacePlacementCost \(size.rawValue) rows \(rows.count): project \(projections), "
             + printed.map { "\($0) \(counts[$0])" }.joined(separator: ", ")
-            + ", answer_writes \(counts.answerWrites), order_builds \(counts.orderBuilds) for \(counts.daemons) daemons")
+            + ", answer_writes \(counts.answerWrites), order_builds \(counts.orderBuilds) for \(counts.daemons) daemons"
+            + ", ordered_ids \(counts.orderedIDs) (the event's turn \(eventWork.orderedIDs))")
         return counts
     }
 
@@ -245,6 +256,19 @@ import Testing
             try #require(counts.daemons >= 1, "fixture: no daemon")
             #expect(counts.orderBuilds == counts.daemons,
                     "one membership turn in a session of \(size.workspaces) built \(counts.orderBuilds) workspace orders for \(counts.daemons) daemons")
+        }
+    }
+
+    /// One membership turn runs the registry's rule over every window's list ONE time. Its reconcile orders each window
+    /// like the daemons' order itself; the turn then ran the order rule too, with the same order: every window's list
+    /// and every live id sent to the rule and read back a second time, to change nothing.
+    @Test(.timeLimit(.minutes(10)))
+    func oneMembershipTurnOrdersTheWindowsInItsReconcile() async throws {
+        for size in Self.sizes {
+            let counts = try await Self.counts(size)
+            #expect(counts.orderedIDs == 0,
+                    "one membership turn in a session of \(size.workspaces) sent \(counts.orderedIDs) workspace ids through the registry's order rule after its reconcile")
+            #expect(counts.staysOrdered, "an order pass after the turn's reconcile moved a workspace in a session of \(size.workspaces)")
         }
     }
 
