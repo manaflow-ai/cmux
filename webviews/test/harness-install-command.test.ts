@@ -39,6 +39,7 @@ function run(command: string, withNpm: boolean, curlExit = 0, drops = 0): { code
   // The wait between network checks takes no time here.
   stub("sleep", "exit 0");
   stub("brew", `echo "brew $*" >> "${log}"`);
+  stub("bun", `echo "bun $*" >> "${log}"`);
   stub("cargo", `echo "cargo $*" >> "${log}"`);
   // Only builtins: PATH holds nothing but these stubs.
   stub("bash", `IFS= read -r script; echo "bash <$script>" >> "${log}"`);
@@ -74,6 +75,24 @@ test("without npm, Install runs each vendor's own installer", () => {
     code: 0,
     log: ["brew install gemini-cli"],
   });
+  expect(run(INSTALL_COMMANDS.pi!, false)).toEqual({
+    code: 0,
+    log: ["bun add -g @mariozechner/pi-coding-agent pi-acp"],
+  });
+  expect(run(INSTALL_COMMANDS.cursor!, false)).toEqual({
+    code: 0,
+    log: ["curl -fsSL https://cursor.com/install", "bash <echo installer>"],
+  });
+  expect(run(INSTALL_COMMANDS.hermes!, false)).toEqual({
+    code: 0,
+    log: ["curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh", "bash <echo installer>"],
+  });
+  expect(run(INSTALL_COMMANDS.grok!, false)).toEqual({
+    code: 0,
+    log: ["curl -fsSL https://x.ai/cli/unified/install.sh", "bash <echo installer>"],
+  });
+  expect(INSTALL_COMMANDS["github-copilot"]).toBe(INSTALL_COMMANDS.opencode);
+  expect(INSTALL_COMMANDS.openrouter).toBe(INSTALL_COMMANDS.opencode);
   // Muse uses its existing setup/docs action; it has no second install command
   // that could duplicate the provider's official setup flow.
   expect(INSTALL_COMMANDS.muse).toBeUndefined();
@@ -98,6 +117,10 @@ test("with npm, Install keeps npm, and never also runs a vendor installer", () =
   expect(run(INSTALL_COMMANDS.gemini!, true)).toEqual({
     code: 0,
     log: ["npm install -g @google/gemini-cli"],
+  });
+  expect(run(INSTALL_COMMANDS.pi!, true)).toEqual({
+    code: 0,
+    log: ["npm install -g @mariozechner/pi-coding-agent pi-acp"],
   });
   expect(INSTALL_COMMANDS.muse).toBeUndefined();
 });

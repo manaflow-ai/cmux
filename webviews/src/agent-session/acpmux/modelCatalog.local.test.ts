@@ -361,6 +361,13 @@ test("Grok, Copilot and OpenRouter have picker models without a local installati
     expect(harness.installed).toBe(false);
     expect(harness.models.some((entry) => entry.id === model)).toBe(true);
   }
+  const grokHarness = picker.harnesses.find((entry) => entry.id === "grok")!;
+  expect(grokHarness.models.map((m) => m.id)).toEqual(
+    expect.arrayContaining(["grok-build-0.1", "grok-4.7", "grok-4.6", "grok-4.5"]),
+  );
+  const grokBuild = grokHarness.models.find((m) => m.id === "grok-build-0.1")!;
+  expect(grokBuild.efforts).toEqual(["low", "medium", "high", "xhigh"]);
+  expect(grokBuild.defaultEffort).toBe("medium");
 });
 
 test("Codex release additions stay disabled until the running provider reports them", async () => {

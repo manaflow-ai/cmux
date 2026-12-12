@@ -796,14 +796,14 @@ export function QuickModelMenu({
         <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
           {query
             ? t(families ? "picker.noMatchesFor" : "picker.noMatchesForQuery", { query })
-            : shown?.setUp
+            : shown?.notInstalled || (shown?.note && shown.setUp)
               ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
               : (shown?.note ?? (ownModel ? t("picker.chiefOwnModel") : t("picker.noModels")))}
         </MenuItem>
       ) : (
         // A harness not installed says why its models can't start, with its Install row, above the models where the eye lands first.
         !query &&
-        shown?.note &&
+        (shown?.notInstalled || shown?.note) &&
         shown.setUp && (
           <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
             {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
@@ -820,7 +820,7 @@ export function QuickModelMenu({
           {t("picker.cloud.comingSoon")}
         </MenuItem>
       )}
-      {!query && shown?.note && shown.setUp && (
+      {!query && shown?.setUp && (
         <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
           <span className="acpmux-menu-label">{t("harnesses.install")}</span>
         </MenuItem>

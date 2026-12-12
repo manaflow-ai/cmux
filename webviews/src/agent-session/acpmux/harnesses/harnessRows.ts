@@ -21,6 +21,12 @@ const npmOrNative = (npmPackage: string, native: string, probe: string) =>
     { probeUrl: probe },
   );
 
+const opencodeInstall = npmOrNative(
+  "opencode-ai",
+  "curl -fsSL https://opencode.ai/install | bash",
+  "https://opencode.ai",
+);
+
 /// The command that installs a harness's CLI, run in place by Install (the rest open their setup
 /// page). Keyed by the acpmux harness id.
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
@@ -35,13 +41,30 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
     "https://chatgpt.com",
   ),
-  opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
+  opencode: opencodeInstall,
+  "github-copilot": opencodeInstall,
+  openrouter: opencodeInstall,
   gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
     // l10n-allow: a shell command Install runs, never shown as text
     "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     { probeUrl: "https://antigravity.google" },
+  ),
+  pi: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "if command -v npm >/dev/null 2>&1; then npm install -g @mariozechner/pi-coding-agent pi-acp; else bun add -g @mariozechner/pi-coding-agent pi-acp; fi",
+    { probeUrl: "https://registry.npmjs.org" },
+  ),
+  cursor: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    "curl -fsSL https://cursor.com/install | bash",
+    { probeUrl: "https://cursor.com" },
+  ),
+  hermes: withNetworkRetry(
+    // l10n-allow: a shell command Install runs, never shown as text
+    'if command -v uv >/dev/null 2>&1; then uv tool install "hermes-agent[acp]"; else curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash; fi',
+    { probeUrl: "https://github.com" },
   ),
   openclaw: npmOrNative(
     "openclaw",
