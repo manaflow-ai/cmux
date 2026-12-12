@@ -36,11 +36,11 @@ final class BlockingViolationTable: Sendable {
     @usableFromInline static let isEnabledForProcess: Bool = isEnabled(for: Bundle.main.bundleIdentifier)
 
     /// Whether the compiled-in main-thread blocking detector runs in a process with `bundleID`.
-    /// Debug and bench builds always run it; in Release builds compiled with `-DCMUX_BLOCKING_CHECKS`
-    /// (shared between Nightly and RC so both ship the same arm64 binary), Nightly and unbundled test
-    /// hosts stay active while RC (`com.cmuxterm.app.rc*`) and Stable stay quiet.
+    /// Debug, bench, Nightly, and unbundled test hosts stay active; in Release builds compiled with
+    /// `-DCMUX_BLOCKING_CHECKS` (shared between Nightly and RC so both ship the same arm64 binary),
+    /// RC (`com.cmuxterm.app.rc*`) and Stable stay quiet.
     static func isEnabled(for bundleID: String?) -> Bool {
-        #if DEBUG || CMUX_BENCH_HOOKS
+        #if CMUX_BENCH_HOOKS
         return true
         #else
         return isEnabledForReleaseChecks(bundleID: bundleID)

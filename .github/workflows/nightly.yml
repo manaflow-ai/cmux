@@ -1493,7 +1493,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-mint-the-glaeda-read-token-for-the-unsigne.md
       - name: Take a CI pool token over the routing App (resume-read-token)
         id: resume-read-token-pool
-        if: &same-if-51 inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        if: &same-if-51 (inputs.nightly_next_unsigned_run != '' || needs.decide.outputs.track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -1503,7 +1503,7 @@ jobs:
         run: *run-pick-pool-token
       - name: Mint the glaeda read token for the unsigned restore
         id: resume-read-token-mint
-        if: ${{ (inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.resume-read-token-pool.outputs.token == '' }}
+        if: ${{ ((inputs.nightly_next_unsigned_run != '' || needs.decide.outputs.track == 'rc') && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.resume-read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: *a-app-token
@@ -1524,7 +1524,7 @@ jobs:
         if: inputs.nightly_next_unsigned_run != ''
         id: resume
         env:
-          GH_TOKEN: ${{ steps.resume-read-token.outputs.token || github.token }}
+          GH_TOKEN: &resume-read-gh-token ${{ steps.resume-read-token.outputs.token || github.token }}
           SOURCE_RUN: ${{ inputs.nightly_next_unsigned_run }}
           SOURCE_ATTEMPT: *same-unsigned-attempt-74
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-1.md
@@ -1772,7 +1772,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          SKIP_REASON: ${{ format('{0}', vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE) == '0' && 'vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0' || '' }}
+          SKIP_REASON: &prod-skip-reason ${{ format('{0}', vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE) == '0' && 'vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0' || '' }}
           CMUX_TUI_TREE_KEY: &same-cmux-tui-tree-key-8 ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
           NIGHTLY_PRODUCT_TRACK: *same-decide-track-4
           NIGHTLY_PRODUCT_CHANNEL: ${{ needs.decide.outputs.channel }}
@@ -1780,13 +1780,13 @@ jobs:
           NIGHTLY_PRODUCT_APP_NAME: &same-nightly-product-app-name-49 ${{ needs.decide.outputs.app_name }}
           NIGHTLY_PRODUCT_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
           NIGHTLY_PRODUCT_ENTITLEMENTS: &same-nightly-product-entitlements-61 ${{ needs.decide.outputs.entitlements }}
-          NIGHTLY_PRODUCT_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
+          NIGHTLY_PRODUCT_ICON_NAME: *channel-icon-name
           NIGHTLY_PRODUCT_VARIANTS: ${{ needs.decide.outputs.variants }}
           NIGHTLY_PRODUCT_COMPILE_ARCHS: *same-nightly-compile-archs-14
-          NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          NIGHTLY_PRODUCT_IMPORT_VARIANT: *import-variant
           NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
-          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
+          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: &prod-pw-readers ${{ needs.decide.outputs.password_readers_out }}
         run: scripts/ci/nightly-release-product.sh lookup >> "$GITHUB_OUTPUT"
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-12-rc-arm64-product-reuse.md
@@ -1795,15 +1795,15 @@ jobs:
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'rc' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.notary_probe != 'true' && contains(needs.decide.outputs.compile_archs, 'arm64') && contains(needs.decide.outputs.compile_archs, 'x86_64')
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
-          SKIP_REASON: ${{ format('{0}', vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE) == '0' && 'vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0' || '' }}
+          GH_TOKEN: *resume-read-gh-token
+          SKIP_REASON: *prod-skip-reason
           CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
           NIGHTLY_PRODUCT_TRACK: *same-decide-track-4
-          NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          NIGHTLY_PRODUCT_IMPORT_VARIANT: *import-variant
           NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
-          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
-        run: if [ -x scripts/ci/nightly-arm64-product.sh ]; then scripts/ci/nightly-arm64-product.sh lookup >> "$GITHUB_OUTPUT"; fi
+          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: *prod-pw-readers
+        run: if [ -f scripts/ci/nightly-arm64-product.sh ]; then bash scripts/ci/nightly-arm64-product.sh lookup >> "$GITHUB_OUTPUT"; fi
 
       - &x15
         name: Compute Xcode compilation cache key
@@ -7843,11 +7843,11 @@ jobs:
           PRODUCT_ARTIFACT: cmux-nightly-prebuilt-app-${{ github.run_id }}
           PRODUCER_JOB: ${{ github.job }}
           NIGHTLY_PRODUCT_TRACK: *same-decide-track-4
-          NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          NIGHTLY_PRODUCT_IMPORT_VARIANT: *import-variant
           NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
-          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
-        run: if [ -x scripts/ci/nightly-arm64-product.sh ]; then scripts/ci/nightly-arm64-product.sh record >> "$GITHUB_OUTPUT"; fi
+          NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: *prod-pw-readers
+        run: if [ -f scripts/ci/nightly-arm64-product.sh ]; then bash scripts/ci/nightly-arm64-product.sh record >> "$GITHUB_OUTPUT"; fi
       - name: Upload arm64 product record for RC reuse
         if: steps.arm64-product-record.outputs.manifest != '' && !env.LEFT_SLOT
         continue-on-error: true
