@@ -343,6 +343,10 @@ public struct LinkMachine: Sendable {
                 return []
             }
             guard gen == generation, case .connecting(_, let attempt) = phase else { return [] }
+            // The earlier of two racing dials landed and is held for the kept link's answer
+            // (``landed``): the later one, given up when it landed, is no failure. A retry here
+            // would drop the held link and dial a third.
+            if landed != nil { return [] }
             if networkBlockGeneration != gen { networkBlock = nil }
             // Presence said offline and a dial (``Event/open``) confirmed it:
             // offline now, no retry loop until presence brings the Mac back.

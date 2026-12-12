@@ -447,6 +447,10 @@ public final class LinkController {
                         events.dialFailed(error, transport: transport)
                         self?.onSignal?(.dialFailed(reason: Self.reason(error), code: LinkConnectivityEvents.errorCode(error)))
                     }
+                    // A dial given up ends where it runs now (``FFIMacLink``), so it throws: the
+                    // machine that gave it up has moved on and is told nothing. Told of a failure,
+                    // it retried: one more dial, and one more link for the Mac to bring up and drop.
+                    if Task.isCancelled || error is CancellationError { return }
                     if Self.sessionRevoked(error, afterRefresh: forceRefresh) {
                         // A fresh token was refused too: the account's session is
                         // gone, and no redial can fix that (matrix cell

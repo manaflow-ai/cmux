@@ -104,6 +104,23 @@ private func machineBesideARedial() -> LinkMachine {
         #expect(machine.landed == .direct)
     }
 
+    /// Two dials race beside the kept link (the network changed after the redial started). The
+    /// earlier lands and waits; the later, given up where it runs, ends as a failed dial. That is
+    /// no failure: a retry dropped the link that waits and dialed a third.
+    @Test func theLoserOfTwoRacingDialsNeverDropsTheRedialThatWaits() {
+        var machine = machineBesideARedial()
+        _ = machine.handle(.networkChanged)
+        let current = machine.generation
+        #expect(current == 3, "a second dial races the first")
+        #expect(machine.handle(.dialSucceeded(generation: 2, path: .turnTLS)) == [])
+        #expect(machine.landed == .turnTLS)
+        #expect(machine.handle(.dialFailed(generation: current, reason: "cancelled")) == [])
+        #expect(machine.generation == current, "no third dial")
+        #expect(machine.landed == .turnTLS)
+        #expect(machine.handle(.standbySettled(generation: 1)) == [.closeStandby, .handOver(generation: current)])
+        #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: nil))
+    }
+
     /// A link kept beside a redial after a long background was silent for a long time already:
     /// the redial that lands is the link at once, as before.
     @Test func aRedialAfterALongBackgroundDoesNotWait() {
