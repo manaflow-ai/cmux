@@ -28,6 +28,13 @@ from pathlib import Path
 
 import yaml
 
+# libyaml's C loader parses these workflows about 13x faster than the pure
+# Python SafeLoader; the Linux reading-changes shards ran out of CPU on it.
+_SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _safe_load(text):
+    return yaml.load(text, Loader=_SAFE_LOADER)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -88,7 +95,7 @@ def _top_level(cond: str) -> str:
 
 
 def load(path: Path) -> dict:
-    parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+    parsed = _safe_load(path.read_text(encoding="utf-8"))
     return parsed if isinstance(parsed, dict) else {}
 
 
