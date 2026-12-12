@@ -565,13 +565,17 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
     if let Some(path) = &goto.shot {
         match session.shoot(&plan, path) {
             Ok(shot) => {
-                result["shot"] = shot;
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("shot".into(), shot);
+                }
                 let sidecar = sidecar_path(path);
                 let _ = std::fs::write(
                     &sidecar,
                     format!("{}\n", serde_json::to_string_pretty(&result).unwrap_or_default()),
                 );
-                result["sidecar"] = json!(sidecar.display().to_string());
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("sidecar".into(), json!(sidecar.display().to_string()));
+                }
             }
             Err(error) => {
                 return fail(
@@ -583,7 +587,9 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
             }
         }
     }
-    result["ms"] = json!(started.elapsed().as_millis() as u64);
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("ms".into(), json!(started.elapsed().as_millis() as u64));
+    }
     super::super::wire::print_local_success(&result, output)
 }
 
