@@ -46,8 +46,10 @@ class NightlyShelfWarmTarget(unittest.TestCase):
         self.assertIn('fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui"', script)
         # An empty target dir in the workspace would take the link inside it.
         self.assertLess(script.index("mv cmux-tui/target"), script.index('ln -sfn "$dir/target" cmux-tui/target'))
-        # Registry crates are fingerprinted by their absolute source path: CARGO_HOME must be stable too.
-        self.assertIn('echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"', script)
+        # Registry crates are fingerprinted by their absolute source path: CARGO_HOME must be stable too. Either the
+        # per-slot $dir/cargo-home or the per-host $cargo_home the R2 seed keys under (cmux-infra ci-stable 00f7c92743,
+        # which RFD 0284's overlay lays over scripts/ci on a PR: the old literal turned every nightly.yml PR red).
+        self.assertRegex(script, r'echo "CARGO_HOME=\$(dir/cargo-home|cargo_home)" >> "\$GITHUB_ENV"')
 
     def test_the_check_reads_target_debug_and_the_key_skips_a_warm_target(self) -> None:
         self.assertIn("-d target/debug", (ROOT / "scripts/ci/app-store-shelf-check.sh").read_text())
