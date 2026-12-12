@@ -109,6 +109,21 @@ impl Hub {
         }))
     }
 
+    /// Removes chat `id`'s pack store (a cold-archived chat's second copy; module docs). Under
+    /// the chat's pack turn, so no seal writes into it as it goes.
+    pub(in crate::hub) fn drop_pack_store(&self, id: &str) {
+        let _turn = PackTurn::take(id);
+        self.forget_pack_trust(id);
+        if let Some(chat) = self.store.session_path(id) {
+            let dir = chat.join(super::transfer_history::PACK_DIR);
+            if let Err(error) = crate::home_fs::remove_dir_all(&dir)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::debug!(session = %id, "chat pack not dropped: {error}");
+            }
+        }
+    }
+
     /// One round over `ids`, one chat after another.
     fn pack_round(&self, ids: std::collections::BTreeSet<String>) {
         for id in ids {
@@ -148,6 +163,16 @@ impl Hub {
             // Its entry goes with it: a purged or moved chat's id is not kept for the daemon's
             // life, and a chat that comes back (a history that arrived) is packed whole.
             self.forget_pack_trust(id);
+            return Ok(None);
+        }
+        // A chat whose log has gone cold keeps one compressed copy, not two: its pack would be
+        // as large as the cold log (`hub/cold_segments.rs` drops it at the first cold move). A
+        // move then packs from the cold log, as before packs-as-it-grows.
+        if self
+            .store
+            .session_path(id)
+            .is_some_and(|dir| crate::store::cold_segments::has_cold(&dir))
+        {
             return Ok(None);
         }
         // Every record stored by now; one whose append is under way waits for the next seal.

@@ -1,5 +1,5 @@
 //! Cold segments: a chat's sealed log segments compressed off the hot path, losslessly, and read
-//! back in place (`hub/cold_segments.rs` moves them; `agents.chats.coldSegments`, off by default).
+//! back in place (`hub/cold_segments.rs` moves them; `agents.chats.coldSegments`, on by default).
 //!
 //! An open chat's log only grows: 152 MB at 100k rows, every byte of it local. A segment no longer
 //! written (every one but the newest; `000000`, a fork's or a moved chat's history, too, with
@@ -151,6 +151,12 @@ pub(crate) fn plain_chat_id(id: &str) -> Result<()> {
             && !id.contains(['/', '\\', '\0']);
     anyhow::ensure!(plain, "{id:?} is not a chat id");
     Ok(())
+}
+
+/// Whether chat folder `session` holds a cold segment.
+pub(crate) fn has_cold(session: &Path) -> bool {
+    std::fs::read_dir(session.join(COLD_DIR))
+        .is_ok_and(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".zst")))
 }
 
 pub(crate) fn idx_path(session: &Path, index: u32) -> PathBuf {

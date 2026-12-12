@@ -313,18 +313,27 @@ fn the_recent_set_stays_under_its_cap_and_lets_go_past_the_hold() {
 }
 
 #[test]
-fn the_setting_is_off_by_default() {
-    assert_eq!(auto_after(&json!({})), None);
-    assert_eq!(auto_after(&json!({"agents": {"chats": {"coldArchiveAfterDays": 3}}})), None);
+fn the_setting_is_on_by_default_and_closed_chats_go_sooner() {
+    let day = |n: u64| std::time::Duration::from_secs(n * 86_400);
+    assert_eq!(auto_after(&json!({})), Some(day(7)));
+    assert_eq!(auto_closed_after(&json!({})), Some(day(1)));
+    assert_eq!(auto_after(&json!({"agents.chats.coldArchive": false})), None);
+    assert_eq!(auto_closed_after(&json!({"agents.chats.coldArchive": false})), None);
     assert_eq!(
-        auto_after(&json!({"agents": {"chats": {"coldArchive": true}}})),
-        Some(std::time::Duration::from_secs(30 * 86_400))
+        auto_after(&json!({"agents": {"chats": {"coldArchiveAfterDays": 3}}})),
+        Some(day(3))
+    );
+    // A closed chat never waits longer than an idle one.
+    assert_eq!(
+        auto_closed_after(&json!({"agents.chats.coldArchiveAfterDays": 3,
+            "agents.chats.coldArchiveClosedAfterDays": 30})),
+        Some(day(3))
     );
     assert_eq!(
         auto_after(
             &json!({"agents.chats.coldArchive": true, "agents.chats.coldArchiveAfterDays": 7})
         ),
-        Some(std::time::Duration::from_secs(7 * 86_400))
+        Some(day(7))
     );
 }
 
@@ -571,4 +580,28 @@ async fn a_read_that_brings_a_chat_back_holds_no_runtime_worker() {
         ran.iter().all(|&n| n > 0),
         "the runtime ran no task while a cold chat came back: {ran:?}"
     );
+}
+
+/// An archived chat keeps one copy of its log, the archive: its pack store (a second, regenerable
+/// copy for a move) goes with the commit, and a chat read back is packed again on demand.
+#[tokio::test]
+async fn archiving_a_chat_drops_its_pack_store() {
+    let root =
+        Root(std::env::temp_dir().join(format!("acpmux-cold-pack-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "old", 2, 5);
+        store.flush().unwrap();
+    }
+    let (_, hub) = open(&root.0);
+    let session = hub.resolve("old").unwrap();
+    let pack = hub.pack_store("old").unwrap();
+    crate::home_fs::write(pack.root().join("leftover"), b"x").unwrap();
+    let dir = pack.root().to_path_buf();
+    assert!(dir.exists());
+    hub.cold_archive_request(session, true).await.unwrap();
+    assert!(!dir.exists(), "the pack store went with the archive");
+    assert!(hub.store.is_cold("old"));
 }

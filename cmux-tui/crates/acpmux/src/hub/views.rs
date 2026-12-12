@@ -1365,7 +1365,8 @@ impl Hub {
         let (samples, p50, p99) = self.evicted.rehydrate_quantiles();
         let evicted = json!({"now": now, "evictions": evictions, "rehydrations": rehydrations,
             "residentCap": self.evicted.cap(), "rehydrateSamples": samples,
-            "rehydrateP50Us": p50, "rehydrateP99Us": p99});
+            "rehydrateP50Us": p50, "rehydrateP99Us": p99,
+            "keptBecause": self.kept_census(&sessions)});
         json!({
             "version": VERSION,
             "build": build(),

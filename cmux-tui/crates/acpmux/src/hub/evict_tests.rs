@@ -359,7 +359,7 @@ async fn a_chat_evicted_for_the_cap_and_touched_comes_back_whole() {
 #[test]
 fn eviction_is_on_by_default_and_0_turns_it_off() {
     assert_eq!(evict::evict_idle_secs(None), evict::DEFAULT_EVICT_IDLE_SECS);
-    assert_eq!(evict::DEFAULT_EVICT_IDLE_SECS, 600);
+    assert_eq!(evict::DEFAULT_EVICT_IDLE_SECS, 120);
     assert_eq!(evict::evict_idle_secs(Some("0")), 0);
     assert_eq!(evict::evict_idle_secs(Some(" 30 ")), 30);
     assert_eq!(evict::evict_idle_secs(Some("soon")), evict::DEFAULT_EVICT_IDLE_SECS);
@@ -393,4 +393,61 @@ async fn a_chat_in_a_turn_awake_or_recent_stays() {
     assert!(!in_map(&hub, "s1") && !in_map(&hub, "s2"));
     let back = hub.session_get("s2").expect("rehydrated");
     assert_eq!(back.meta().name, "chat-2", "it comes back whole");
+}
+
+fn rss_kb() -> u64 {
+    std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// A thousand chats, each last active a different time over 30 minutes, twenty of them live
+/// (attached), under the manual hub clock: what stays resident after the reaper, at the old and at
+/// the new default idle period. The numbers RFD 0262's harness reads (`ps -o time=,rss=`) are
+/// printed; the claim is the resident count.
+#[test]
+fn a_thousand_chats_leave_memory_after_the_default_period() {
+    let run = |period_secs: u64| -> (usize, u64, u64) {
+        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+        let clock = crate::clock::ManualClock::new();
+        hub.set_clock(clock.clone());
+        hub.evicted.set_after(Some(std::time::Duration::from_secs(period_secs)));
+        let rss0 = rss_kb();
+        let mut live = Vec::new();
+        for i in 0..1000 {
+            clock.advance(std::time::Duration::from_millis(1800));
+            let session = hub.insert_test_session(meta(
+                &format!("s{i}"),
+                &format!("chat-{i}"),
+                10 + i as u64,
+            ));
+            if i % 50 == 0 {
+                session.attached.store(1, Ordering::SeqCst);
+                live.push(session);
+            }
+        }
+        let started = std::time::Instant::now();
+        loop {
+            let left = hub.evict_idle_chats();
+            if left == 0 {
+                break;
+            }
+        }
+        let resident = hub.sessions.lock().unwrap().len();
+        eprintln!(
+            "period {period_secs} s: {resident} of 1000 resident ({} live), reaper {:?}, rss +{} kB",
+            live.len(),
+            started.elapsed(),
+            rss_kb().saturating_sub(rss0),
+        );
+        (resident, started.elapsed().as_micros() as u64, rss_kb())
+    };
+    let (old, _, _) = run(600);
+    let (new, _, _) = run(120);
+    assert!(new < old, "{new} resident at 120 s, {old} at 600 s");
+    assert!(new <= 20 + 1000 * 120 / 1800 + 10, "{new} resident at 120 s");
+    assert!(old >= 20 + 1000 * 600 / 1800 - 10, "{old} resident at 600 s");
 }

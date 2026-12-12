@@ -205,7 +205,7 @@ pub(in crate::hub) fn pack_error(e: pack::Error) -> anyhow::Error {
 }
 
 /// The folder of a chat's pack store, in the chat's own folder.
-const PACK_DIR: &str = "history-pack";
+pub(in crate::hub) const PACK_DIR: &str = "history-pack";
 
 /// Whether a staged manifest's files are a history export's bundle, to be unpacked first.
 pub(in crate::hub) fn is_packed(manifest: &Value) -> bool {

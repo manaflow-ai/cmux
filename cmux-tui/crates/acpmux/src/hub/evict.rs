@@ -27,7 +27,7 @@ pub(crate) const EVICT_IDLE_ENV: &str = "ACPMUX_EVICT_IDLE_SECS";
 /// How long a chat stays in memory idle when `ACPMUX_EVICT_IDLE_SECS` is unset: ten minutes, five
 /// times the agent's own idle period (`ACPMUX_IDLE_CHILD_SECS`, 2 min), so a chat put down and
 /// picked up again within a few minutes never reads back from disk.
-pub(crate) const DEFAULT_EVICT_IDLE_SECS: u64 = 600;
+pub(crate) const DEFAULT_EVICT_IDLE_SECS: u64 = 120;
 
 /// Eviction's period in seconds from `ACPMUX_EVICT_IDLE_SECS`'s value: 0 is off, unset or not a
 /// number is the default.
@@ -666,6 +666,25 @@ impl Hub {
     }
 
     /// How many chats are evicted now, and how many were evicted and rehydrated since the start.
+    /// Why each chat of `sessions` still sits in memory ([`Hub::kept_because`], the first reason
+    /// that holds; `"evictable"` for one the next pass takes), counted: `daemon status` shows it
+    /// as `evicted.keptBecause`, so the resident chats that are not live agents have a name.
+    /// Empty while eviction is off.
+    pub(crate) fn kept_census(
+        &self,
+        sessions: &[Arc<Session>],
+    ) -> std::collections::BTreeMap<&'static str, usize> {
+        let mut census = std::collections::BTreeMap::new();
+        let Some(after) = self.evicted.after() else { return census };
+        let after = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
+        let now = self.clock_now();
+        for s in sessions {
+            let why = self.kept_because(s, now, after).unwrap_or("evictable");
+            *census.entry(why).or_insert(0) += 1;
+        }
+        census
+    }
+
     pub(crate) fn eviction_counts(&self) -> (usize, u64, u64) {
         (
             self.evicted.len(),
