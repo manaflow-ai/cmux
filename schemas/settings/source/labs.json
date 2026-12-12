@@ -426,29 +426,6 @@
           ]
         },
         {
-          "key": "labs.hostsSidebar",
-          "note": "Rex-style Hosts section in the sidebar. It projects the Machines page catalog, including Add Host and per-machine terminal actions. On by default; set false to hide the surface.",
-          "title": {
-            "key": "settings.labs.hostsSidebar",
-            "text": "Hosts Sidebar"
-          },
-          "help": {
-            "key": "settings.labs.hostsSidebar.help",
-            "text": "Shows your machines in the sidebar with Add Host and per-host terminal actions."
-          },
-          "kind": "toggle",
-          "default": true,
-          "keywords": [
-            "labs",
-            "hosts",
-            "sidebar",
-            "machines",
-            "remote",
-            "add",
-            "terminal"
-          ]
-        },
-        {
           "key": "labs.connectionsUpcoming",
           "note": "Settings > Integrations > Connections also lists Slack and the Google servers (Gmail, Calendar, Drive, Docs, Sheets), which say Not set up until cmux's client for each is registered on the platform (cmux-tui cli/mcp_servers.rs `upcoming`). Off by default: the catalog shows only the servers a person can connect today. A connected one always shows.",
           "title": {
