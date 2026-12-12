@@ -151,24 +151,37 @@ def _sparse_cover(step: dict):
     return (tuple(pats), cone)
 
 
-def _working_directory(job: dict, step: dict) -> str:
-    """Return a literal workspace-relative working directory, when one is available."""
+def _inherit_run_defaults(wf: dict, job: dict) -> dict:
+    """GitHub resolves a run step's directory step, then job defaults.run, then workflow defaults.run."""
+    wd = ((wf.get("defaults") or {}).get("run") or {}).get("working-directory")
+    if wd is None or ((job.get("defaults") or {}).get("run") or {}).get("working-directory") is not None:
+        return job
+    defaults = dict(job.get("defaults") or {})
+    defaults["run"] = {**(defaults.get("run") or {}), "working-directory": wd}
+    return {**job, "defaults": defaults}
+
+
+def _working_directory(job: dict, step: dict) -> str | None:
+    """Return a literal workspace-relative working directory ("" for the workspace root), or None
+    when it is decided at run time (another expression or variable), which this lint cannot read."""
     raw = step.get("working-directory")
     if raw is None:
         raw = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
     if not isinstance(raw, str) or not raw.strip():
         return ""
     raw = raw.strip()
-    if "${{" in raw:
-        # `${{ github.workspace }}/webviews` and similar expressions have a stable suffix. The
-        # workspace-only prefix contributes no path. A dynamic directory with no suffix is unknown.
-        suffix = raw.split("}}", 1)[-1].strip()
-        if suffix.startswith("/"):
-            raw = suffix[1:]
-        else:
-            return ""
+    # `${{ github.workspace }}/webviews` and `$GITHUB_WORKSPACE/webviews` are the workspace plus a
+    # stable suffix. Any other expression or variable is decided at run time: no claim either way.
+    for ws in ("$GITHUB_WORKSPACE", "${GITHUB_WORKSPACE}"):
+        if raw == ws or raw.startswith(ws + "/"):
+            raw = raw[len(ws):]
+    if raw.startswith("${{"):
+        expr, _, suffix = raw[3:].partition("}}")
+        if expr.strip() != "github.workspace":
+            return None
+        raw = suffix.strip()
     if "$" in raw:
-        return ""
+        return None
     return raw.strip("/")
 
 
@@ -181,6 +194,8 @@ def _script_repo_path(job: dict, step: dict, path: str) -> str | None:
                                 ".nightly-next-deltas/", ".nightly-signing-control/", "$PUBLISH_TOOLING/",
                                 "${PUBLISH_TOOLING}/"))
     directory = "" if absolute else _working_directory(job, step)
+    if directory is None:
+        return None
     # A step that runs inside a checkout of this repository (actions/checkout `path:` with no `repository:`, as
     # pr-router's route job does in .ci-sparse/pr-router-route) resolves from the repository root.
     for co in sorted(_checkout_dirs(job), key=len, reverse=True):
@@ -194,6 +209,7 @@ def _script_repo_path(job: dict, step: dict, path: str) -> str | None:
                 ".ci-sparse/", ".nightly-next-deltas/", ".red-checks-src/", ".ui-shells-scenes")):
             return None
     return posixpath.normpath(posixpath.join(directory, rel)) if directory else rel
+
 
 
 def _covered(rel: str, cover) -> bool:
@@ -327,7 +343,7 @@ def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str]
 
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
-    jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
+    jobs = {k: _inherit_run_defaults(wf, v) for k, v in wf["jobs"].items() if isinstance(v, dict)}
     reusable_outputs: dict[str, set[str]] = {}
 
     def add(rule, job, message):
@@ -430,7 +446,7 @@ def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
                 continue
             for i, step in enumerate(job.get("steps") or []):
                 if isinstance(step, dict):
-                    for msg in missing_scripts(job, step, i, root):
+                    for msg in missing_scripts(_inherit_run_defaults(w, job), step, i, root):
                         out.append({"rule": "script-missing", "job": f"{f.name}:{name}", "message": msg})
         for job, msg in action_missing(w, root):
             out.append({"rule": "action-missing", "job": f"{f.name}:{job}", "message": msg})
