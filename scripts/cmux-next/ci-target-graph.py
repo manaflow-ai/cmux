@@ -7,7 +7,7 @@ Package.swift by eye:
 
   targets   `swift package dump-package`: each target's kind, source
             directory, the targets it depends on in this package and the local
-            packages whose products or build-tool plugins it uses
+            packages whose products it uses
   packages  each local package dependency's repository directory
   reads     for each test target, the repository files and directories its
             sources name in string literals (schemas, fixtures, plans, cmux-tui
@@ -31,6 +31,9 @@ Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach | --matrix | --pa
   --matrix    simulate every local target edit, including affected test targets, without compiling
   --partition PLAN  compare hypothetical target changes and source moves using weighted edit sets
   --history BASE..TIP  derive the partition's edit sets from first-parent Git history
+
+The read-only reports include local build-tool plugin edges. Graph generation and
+--check retain the existing routing schema until the separate regeneration change lands.
 """
 
 from __future__ import annotations
@@ -249,7 +252,7 @@ def plugin_dependencies(target: dict, names: set[str], packages: dict[str, str])
     return local_targets, used_packages
 
 
-def build_graph(manifest: dict) -> dict:
+def build_graph(manifest: dict, *, include_plugins: bool = False) -> dict:
     packages = local_packages(manifest)
     names = {target["name"] for target in manifest["targets"]}
     package_root = repo_relative(PACKAGE)
@@ -272,9 +275,10 @@ def build_graph(manifest: dict) -> dict:
                 continue
             else:
                 raise SystemExit(f"{target['name']}: dependency {name} is neither a target nor a local package")
-        plugin_targets, plugin_packages = plugin_dependencies(target, names, packages)
-        local_targets.update(plugin_targets)
-        used_packages.update(plugin_packages)
+        if include_plugins:
+            plugin_targets, plugin_packages = plugin_dependencies(target, names, packages)
+            local_targets.update(plugin_targets)
+            used_packages.update(plugin_packages)
         entry: dict = {
             "kind": kind,
             "path": f"{package_root}/{path}" if path else None,
@@ -588,7 +592,8 @@ def main(argv: list[str]) -> int:
     if args.history and not args.partition:
         parser.error("--history requires --partition")
 
-    graph = build_graph(dump_package(args.dump))
+    reporting = bool(args.matrix or args.reach or args.partition)
+    graph = build_graph(dump_package(args.dump), include_plugins=reporting)
     missing = missing_declared(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
     if missing:
         print(
@@ -598,7 +603,7 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return REFUSED
-    if args.matrix or args.reach or args.partition:
+    if reporting:
         try:
             paths = tracked_swift_inventory()
             if args.partition:
