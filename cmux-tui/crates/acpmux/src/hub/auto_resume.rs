@@ -71,6 +71,8 @@
 //!   spent every attempt on `ECONNREFUSED` in the same stale process; 2026-11-22: ~30 Freestyle
 //!   chats failed on `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, the new proxy's CA, and were not
 //!   continued until TLS-verification errors counted as `transport`).
+//!   After the first retry and restart attempt, a refused loopback endpoint is checked without
+//!   prompting the harness again until it listens (`refused_endpoint.rs`).
 
 use cmux_json::JsonSet as _;
 
@@ -123,6 +125,8 @@ mod compact_first;
 // A chat a full disk cut waits for free space (`disk_wait.rs`).
 mod disk_wait;
 pub(super) use disk_wait::RefusedRules;
+
+mod refused_endpoint;
 
 /// A dead agent's unread steers go into its continuation.
 mod unread_steers;

@@ -113,6 +113,9 @@ impl Hub {
         {
             self.compact_first(session, cut, attempt).await;
         } else {
+            if let Some((wake, reason)) = gate.as_ref() {
+                self.wait_refused_endpoint(session, &cut, attempt, *reason, wake).await;
+            }
             self.auto_resume(session, cut, attempt, gate).await;
         }
         // Whatever the attempt did, the hold it was due for is over: a fold or a continuation
