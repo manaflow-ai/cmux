@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ChatEvent, CreateThreadRequest } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
+import type { CreateTokenResponse, SessionResponse } from "@cloud-ts/protocol/ext/accounts";
 import type { LocalChat, LocalChats } from "../apps/cmux-bridge/src/acpmux.ts";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
 import { CLOUD } from "../apps/cmux-bridge/src/extras.ts";
@@ -68,7 +69,14 @@ exit 1
     idlePauseMs: 0,
     development: false,
     features: [...FEATURES.filter((f) => f.name !== "github" && f.name !== "move"), githubFeature({ fetch: gh.fetch }), moveFeature({ leaseMs: 60_000, sweepMs: 0 })],
-    env: { ...process.env, ...GITHUB_ENV, CLOUD_TS_REPO_URL_TEMPLATE: `file://${tmp}/src/{owner}/{name}` },
+    env: {
+      ...process.env,
+      ...GITHUB_ENV,
+      CLOUD_TS_REPO_URL_TEMPLATE: `file://${tmp}/src/{owner}/{name}`,
+      CLOUD_TS_PAUSED_POOL: "sm:1",
+      CLOUD_TS_WARM: "",
+      CLOUD_TS_SIGNUP: "open",
+    },
   });
   client = new CloudClient({ baseUrl: app.url });
 }, 60_000);
@@ -165,7 +173,7 @@ type Meta = { threadId: string | null; move?: { state: string; to: string; at?: 
 const bridges: { close(): void }[] = [];
 
 /** A bridge in this process and the cmux side of its ACP. */
-function bridge(local: Local, name: string, env: Record<string, string> = {}) {
+function bridge(local: Local, name: string, env: Record<string, string> = {}, token?: string) {
   const updates: (Json & { sessionUpdate: string; content?: { text?: string } })[] = [];
   let cmux!: RpcPeer;
   const peer = new RpcPeer((line) => queueMicrotask(() => cmux.feed(line)));
@@ -180,6 +188,7 @@ function bridge(local: Local, name: string, env: Record<string, string> = {}) {
   const statePath = join(tmp, name, "sessions.json");
   const b = new Bridge(peer, {
     baseUrl: app.url,
+    token,
     agent: "claude",
     size: "sm",
     statePath,
@@ -223,9 +232,19 @@ async function onMachine(threadId: string, ...cmd: string[]): Promise<string> {
   return (await app.control.exec(t.machineId!, cmd, t.cwd!)).stdout.trim();
 }
 
-test("Move to Cloud, Bring Back with its conflict and force, and a second move, asked the way the composer page asks", async () => {
+test("the composer's Move to Cloud uses a spare as the signed-in person, and a second move reuses the machine", async () => {
+  const signup = await fetch(`${app.url}/v1/auth/signup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email: "composer-move@example.test", password: "test composer move" }),
+  });
+  expect(signup.status).toBe(200);
+  const { user, team } = (await signup.json()) as SessionResponse;
+  const cookie = signup.headers.get("set-cookie")!.split(";", 1)[0]!;
+  const { token } = await client.call<CreateTokenResponse>("POST", "/v1/tokens", { name: "composer move" }, { cookie });
+  const spare = await until(() => app.sql.get<{ machine_id: string }>("SELECT machine_id FROM lifecycle_spares WHERE size = 'sm' AND state = 'paused'"));
   const local = new Local();
-  const b = bridge(local, "page");
+  const b = bridge(local, "page", {}, token);
   const repo = makeRepo("proj");
   const chat = await local.start(repo);
   expect(await local.say(chat, "the word is heron")).toBe("turn 1: the word is heron");
@@ -239,6 +258,8 @@ test("Move to Cloud, Bring Back with its conflict and force, and a second move, 
   expect(up.move).toMatchObject({ state: "done", to: "cloud" });
   expect(up.moved).toMatchObject({ local: chat, place: "cloud", policy: "cloud" });
   const threadId = up.threadId!;
+  expect(app.control.getThread(threadId)).toMatchObject({ machineId: spare.machine_id, createdBy: user.id, teamId: team.id });
+  expect(app.control.getMachine(spare.machine_id)).toMatchObject({ state: "ready", teamId: team.id });
   expect(local.chats.get(chat)!.session).toBeNull(); // the local harness stopped
   // The chat shows the conversation so far, and the folder is on the machine with its uncommitted work.
   expect(b.text(cloud, "user_message_chunk")).toBe("the word is heron");
@@ -313,6 +334,7 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   const repo = makeRepo("auto-proj");
   const chat = await local.start(repo);
   expect(await local.say(chat, "before sleep")).toBe("turn 1: before sleep");
+  local.chats.get(chat)!.working = true;
   const auto = new AutoCloud(b.deps);
 
   const set = await place(b.deps, chat, "auto");
@@ -326,14 +348,14 @@ test("AutoCloud: a chat set to auto moves at sleep through presence, shows as a 
   expect(local.chats.get(chat)!.session).toBeNull();
   expect(local.opened).toHaveLength(1);
   const cloud = local.opened[0]!;
-  await until(() => b.text(cloud) === "turn 1: before sleep");
-  expect(await b.prompt(cloud, "while away")).toBe("turn 2: while away");
+  await until(() => b.text(cloud) === "turn 1: before sleep|turn 2: Continue.");
+  expect(await b.prompt(cloud, "while away")).toBe("turn 3: while away");
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "cloud", policy: "auto", session: cloud });
 
   // Wake: the idle chat comes home and the local harness resumes with the Cloud turn.
   expect(await auto.tick("awake")).toEqual([{ action: "bring_back", chatId: set.chatId }]);
   expect(b.deps.registry.find(chat)).toMatchObject({ place: "local", policy: "auto" });
-  expect(await local.say(chat, "awake again")).toBe("turn 3: awake again");
+  expect(await local.say(chat, "awake again")).toBe("turn 4: awake again");
 
   // The next sleep reuses the Cloud chat: no second one opens.
   await auto.tick("sleeping");

@@ -78,7 +78,7 @@ class KeyedBySparse(unittest.TestCase):
             "https://github.com/$GITHUB_REPOSITORY", "file://" + str(self.seed))
         env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_WORKSPACE": str(self.ws),
                "GITHUB_REPOSITORY": "o/r", "SHA": self.sha, "TOKEN": "t", "SPARSE": sparse}
-        result = subprocess.run(["bash", "-c", script], cwd=self.ws, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=self.ws, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 

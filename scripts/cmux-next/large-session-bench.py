@@ -18,7 +18,9 @@ and a share of them get a tab or pane of another kind (large_session_kinds.py's 
 Per arm, in order:
   launch   a fresh tagged bench app (bench_launch.py); a 400 ms `debug.stall` proves the watchdog sees a block
   seed     the mock chats (`cmux dev stress-mock seed`) and the lane chats (`agent.openSessionWorkspace`), timed; the
-           size is what the app's own topology lists afterwards
+           size is what the app's own topology lists afterwards. `seed.work`: the sidebar's list reloads (by caller,
+           and by reason when the app counts that), layout rows and rows sent to the layout, in all and per workspace
+           the seed made, and what the launch had counted before it; reported, no bound
   idle     --idle-seconds with no input: the app's and the daemon's CPU, bytes written, stalls (`cmux app perf doctor`)
   actions  each scripted action --rounds times, alone: new workspace, close workspace, new tab, close tab, a new agent
            chat tab in a workspace that is not on screen, split, close pane, switch workspace, rename, one agent event.
@@ -46,7 +48,16 @@ difference of two readings, and a journal that could not be read gives "not meas
 
 The verdict compares the arms. Counts do not depend on the Mac, so they decide it: an action's count in the large arm
 may be at most COUNT_FACTOR x the small arm's + COUNT_SLACK (an action must cost what it changes, not what the session
-holds); `count_rows` carries every compared count whatever the verdict. Timed rows are reported as large / small and
+holds); `count_rows` carries every compared count whatever the verdict. One row of it is not like for like and has
+its own rule: `switch` alternates the far workspace and the bench one, which in the small arm are in view together and
+in the large arm are many viewports apart, so the large arm's switch must set up the rows at its destination whatever
+the app does. For `switch`'s `row_configures` the allowance adds one window of rows W, measured in the large arm from
+the app's own `debug.sidebar_rows` (the rows the window's sidebar holds views for at one place: those in view and its
+overscan): COUNT_FACTOR x small + COUNT_SLACK + W, with `window_rows` and `window_rows_source` in the row; when W can
+not be read the row keeps the plain bound and says why. Large against huge compares two far switches and keeps the
+plain bound. A row's `counts` also carries counters no bound judges (`bound.reported` in the report: `layout_seeds`,
+`layout_rows_sent`, and every key that starts with `list_reloads@` or `reload_full@`, kept under the app's own name);
+the judged names are `bound.judged`. Timed rows are reported as large / small and
 never decide the verdict. `blind`: the watchdog missed the probe, the large arm did not reach half its workspaces, no
 mock chat finished a turn, or the run did not do what its rows say (`harness_failures`: a refused or effectless action,
 a lost target, a refused burst step). `skipped` (fail open): no GUI session, or the app did not come up for a reason of
@@ -70,9 +81,17 @@ sys.path.insert(0, HERE)
 PROBE_MS = 400
 # An action's count in the large arm may be this many times the small arm's, plus this many: the proposed bound.
 COUNT_FACTOR, COUNT_SLACK = 2.0, 16.0
-# The sidebar counters that count rows or passes (never time): what "work per action" is read from.
+# The sidebar counters that count rows or passes (never time): what "work per action" is read from, and with
+# `main_task_runs` the names the bound judges (count_rows).
 COUNTERS = ("rebuilds", "section_sets", "list_reloads", "row_patches", "row_configures", "row_maps", "rows_made",
             "rows_walked", "layout_rows", "row_cache_rows", "row_frames", "row_invalidations", "ffi_calls", "row_batch_runs")
+# Counters a row carries beside those, which no bound judges: reported, so a run says what a list reload cost and why.
+# A key that starts with one of REPORTED_PREFIXES is kept under its own name (the app counts those by caller or by
+# reason: `list_reloads@<file>:<line>`, `reload_full@<reason>`), so the app's next such key needs no change here.
+REPORTED_COUNTERS = ("layout_seeds", "layout_rows_sent")
+REPORTED_PREFIXES = ("list_reloads@", "reload_full@")
+# What the seed reports of the sidebar's work per workspace it made (seed_work), with every REPORTED_PREFIXES key.
+SEED_COUNTERS = ("list_reloads", "layout_rows", "layout_rows_sent", "layout_seeds")
 ACTIONS = ("new_workspace", "close_workspace", "new_tab", "close_tab", "new_page_tab", "close_page_tab", "new_chat_tab",
            "close_chat_tab", "split",
            "close_pane", "switch", "rename", "agent_event", "sidebar_scroll")
@@ -86,6 +105,7 @@ HANG_RING = 128
 # The stall of 2026-12-06 (keys-test on the 1,451-workspace session): one new agent chat tab in a workspace that is not
 # on screen stalled the main thread 715 to 1,327 ms in all, the stalls that began within 1.5 s of the call. A run whose
 # large arm stalls at least REPRO_FLOOR_MS per chat tab (the median of its steps) reproduces it; a fixed build does not.
+# stalled beyond what the same stretch of streaming stalls with no tab made (the control window)
 REPRO_REAL_MS = (715, 1327)
 REPRO_FLOOR_MS = 350
 STALL_BEFORE_NS, STALL_AFTER_NS = 50e6, 1500e6
@@ -103,10 +123,36 @@ def number(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def prefixed(counters) -> list:
+    """The keys of `counters` that start with one of REPORTED_PREFIXES, sorted (pure)."""
+    return sorted(key for key in (counters if isinstance(counters, dict) else {}) if isinstance(key, str) and key.startswith(REPORTED_PREFIXES))
+
+
 def per_action(counters: dict, rounds: int) -> dict:
-    """The counted work of one action: each counter over the rounds it ran (pure)."""
+    """The counted work of one action: each kept counter over the rounds it ran (pure). Kept: COUNTERS (the judged
+    names), REPORTED_COUNTERS and every key with a REPORTED_PREFIXES prefix (both reported only)."""
     rounds = max(1, rounds)
-    return {key: round(number(counters.get(key)) / rounds, 2) for key in COUNTERS if number(counters.get(key)) is not None}
+    keys = COUNTERS + REPORTED_COUNTERS + tuple(prefixed(counters))
+    return {key: round(number(counters.get(key)) / rounds, 2) for key in keys if number(counters.get(key)) is not None}
+
+
+def seed_work(counters, made, launch=None) -> dict:
+    """The sidebar's counted work while the session was seeded, as totals and per workspace the seed made (pure):
+    SEED_COUNTERS and every REPORTED_PREFIXES key of `counters` (`debug.sidebar_perf`, cleared before the seed and read
+    after it and its settle). `launch` is what the counters held when they were cleared: the app's work from its start
+    to the seed, as totals. A reply that is a refusal gives `error` and no number. Reported, never judged."""
+    if refusal(counters):
+        return {"error": f"debug.sidebar_perf: {refusal(counters)}"[:300]}
+    made = max(1, int(number(made) or 0))
+
+    def totals(reply) -> dict:
+        return {key: number(reply.get(key)) for key in SEED_COUNTERS + tuple(prefixed(reply)) if number(reply.get(key)) is not None}
+
+    work = {"workspaces": made, "totals": totals(counters)}
+    work["per_workspace"] = {key: round(value / made, 4) for key, value in work["totals"].items()}
+    if isinstance(launch, dict) and not refusal(launch):
+        work["launch_totals"] = totals(launch)
+    return work
 
 
 def main_task_runs(record: dict) -> dict:
@@ -131,8 +177,30 @@ def ratio(large, small):
     return round(large / small, 2) if large is not None and small else None
 
 
-def count_rows(small: dict, large: dict) -> list:
-    """One row per (action, counter) both arms measured: small, large, the allowed bound, and whether it holds (pure)."""
+# The counters of `switch` that follow the rows it configures, and how many each adds per configured row: the large
+# arm's allowance for them adds that many windows of rows (count_rows). Only what the lane's note names as fixed.
+WINDOW_ROW_COUNTERS = {"row_configures": 1}
+
+
+def window_rows(report) -> dict:
+    """W, the rows the first window's sidebar holds views for at one place (those in view and its overscan), from the
+    app's `debug.sidebar_rows`: {"window_rows", "window_rows_source"}; `window_rows` is None, with the reason as the
+    source, when the reply lists no row or no row with a view (pure)."""
+    windows = [w for w in (report.get("windows") or []) if isinstance(w, dict)] if isinstance(report, dict) else []
+    rows = [r for r in (windows[0].get("rows") or []) if isinstance(r, dict)] if windows else []
+    if not rows:
+        return {"window_rows": None, "window_rows_source": f"debug.sidebar_rows listed no rows: {refusal(report) or 'no window with rows'}"[:200]}
+    held = sum(1 for r in rows if r.get("view_frame") and r.get("in_list") is not False)
+    if not held:
+        return {"window_rows": None, "window_rows_source": f"debug.sidebar_rows: none of the window's {len(rows)} rows has a view"}
+    return {"window_rows": held, "window_rows_source": f"debug.sidebar_rows after the switch row: {held} of the window's {len(rows)} rows have a view"}
+
+
+def count_rows(small: dict, large: dict, far_switch: bool = False) -> list:
+    """One row per (action, counter) both arms measured: small, large, the allowed bound, and whether it holds (pure).
+    `far_switch` (small against large, where only the large arm's switch leaves the view): the allowance of `switch`'s
+    WINDOW_ROW_COUNTERS adds the large arm's measured window of rows; without a measured one the plain bound stays and
+    the row says why."""
     rows = []
     for action in ACTIONS:
         a, b = (small.get(action) or {}), (large.get(action) or {})
@@ -144,9 +212,14 @@ def count_rows(small: dict, large: dict) -> list:
             low, high = number(low), number(high)
             if low is None or high is None:
                 continue
-            allowed = round(low * COUNT_FACTOR + COUNT_SLACK, 2)
+            allowed, window = round(low * COUNT_FACTOR + COUNT_SLACK, 2), None
+            if far_switch and action == "switch" and key in WINDOW_ROW_COUNTERS:
+                held = number(b.get("window_rows"))
+                window = {"window_rows": held, "window_rows_source": b.get("window_rows_source") or "the large arm did not measure it"}
+                if held is not None:
+                    allowed = round(allowed + held * WINDOW_ROW_COUNTERS[key], 2)
             rows.append({"action": action, "counter": key, "small": low, "large": high, "allowed": allowed,
-                         "ok": high <= allowed})
+                         "ok": high <= allowed, **(window or {})})
     return rows
 
 
@@ -180,8 +253,19 @@ def stall_summary(records: list, after: int, newest: int | None = None) -> dict:
     for record in stalls:
         owner = str(record.get("owner") or record.get("task_owner") or "none").split("/")[-1]
         owners[owner] = round(owners.get(owner, 0) + (number(record.get("duration_ms")) or 0), 1)
+    # The stalls no scheduled task owns, by the two innermost frames the watchdog sampled, with their CPU: close to
+    # the stall's length is work on the main thread, far under it is a wait.
+    unnamed: dict = {}
+    for record in stalls:
+        if str(record.get("owner") or record.get("task_owner") or "none").split("/")[-1] != "none":
+            continue
+        key = " < ".join(str(f)[:90] for f in (record.get("frames") or [])[:2]) or "no frames"
+        entry = unnamed.setdefault(key, {"stalls": 0, "ms": 0.0, "cpu_ms": 0.0})
+        entry["stalls"] += 1
+        entry["ms"] = round(entry["ms"] + (number(record.get("duration_ms")) or 0), 1)
+        entry["cpu_ms"] = round(entry["cpu_ms"] + (number(record.get("cpu_ms")) or 0), 1)
     newest = max([int(r["sequence"]) for r in seen] + [int(newest or 0), after])
-    return {"stalls": len(stalls), "stall_ms": round(sum(lengths), 1), "max_ms": round(max(lengths or [0]), 1),
+    return {"stalls": len(stalls), "unnamed_by_frames": dict(sorted(unnamed.items(), key=lambda item: -item[1]["ms"])[:12]), "stall_ms": round(sum(lengths), 1), "max_ms": round(max(lengths or [0]), 1),
             "over_100ms": sum(1 for v in lengths if v >= 100), "over_250ms": sum(1 for v in lengths if v >= 250),
             "owners_ms": dict(sorted(owners.items(), key=lambda item: -item[1])[:12]),
             "lost": max(0, newest - after - len(seen))}
@@ -225,12 +309,195 @@ def refusal(reply) -> str:
     return ""
 
 
+SEED_GROUPS = 8  # the sidebar groups the mock workspaces are spread over
+
+
+def seed_outcome(mock: dict, first: dict | None, group_names: list, seconds: float) -> dict:
+    """What the seed of the mock workspaces came to (pure): the seeder's answer `mock`, with `ok` false when a step
+    failed whatever the seeder said, `seeder_ok` (its own word), `first` (the first call, one chat a group), `groups`
+    (the groups the app lists) and `groups_named_twice` (how many of them carry a name another one has)."""
+    out = dict(mock)
+    failed = int(out.get("failed") or 0) + int((first or {}).get("failed") or 0)
+    twice = len(group_names) - len(set(group_names))
+    out["seeder_ok"], out["failed"] = out.get("ok"), failed
+    out["ok"] = bool(out.get("ok")) and not failed and not out.get("error") and not twice
+    out["first"], out["groups"], out["groups_named_twice"], out["seconds"] = first, len(group_names), twice, seconds
+    return out
+
+
+# --app-env: what the suite itself sets on the app it launches (launch) and what the launcher sets for every bench app.
+# A side that changed one of these would be timed on another harness, not on another switch of the app.
+APP_ENV_OWN = ("HOME", "USER", "TMPDIR", "PATH", "SHELL", "CMUX_DEV_BACKEND_MODE", "CMUX_NEXT_AGENT_PANE_MOCK", "CMUX_NEXT_NO_ACTIVATE",
+               "CMUX_NEXT_SOCKET_MODE", "CMUX_NEXT_CHIEF_ISOLATED", "ACPMUX_AGENT_LAUNCH", "CMUX_NEXT_HANG_THRESHOLD_MS",
+               "CMUX_MOCK_KEYCHAIN", "CMUX_MOCK_CODEX_POOL", "CMUX_NEXT_CONFIG_FILE", "CMUX_NEXT_GHOSTTY_CONFIG",
+               "CMUX_NEXT_CHIEF_HOME", "CMUX_NEXT_TEST_WINDOW_FRAME", "CMUX_NEXT_TEST_WINDOW_SCREEN")
+
+
+def parse_app_env(pairs) -> dict:
+    """`--app-env NAME=VALUE` (repeatable) as one dict (pure). ValueError says what is wrong: no `=`, a name that is no
+    environment name, a name given twice with two values, or one the suite sets itself (APP_ENV_OWN)."""
+    out: dict = {}
+    for pair in pairs or []:
+        name, sep, value = str(pair).partition("=")
+        if not sep or not name or not (name[0].isalpha() or name[0] == "_") or not all(c.isalnum() or c == "_" for c in name):
+            raise ValueError(f"--app-env {pair!r}: wanted NAME=VALUE (an explicit value on each side: 0 and 1, never a missing name)")
+        if name in APP_ENV_OWN:
+            raise ValueError(f"--app-env {name}: the suite sets this one itself on every app it launches; a side that changes it is "
+                             f"another harness, not another switch")
+        if out.get(name, value) != value:
+            raise ValueError(f"--app-env {name}: given twice, as {out[name]!r} and as {value!r}")
+        out[name] = value
+    return out
+
+
+def procargs_env(raw: bytes):
+    """The environment in one process's KERN_PROCARGS2 block (pure): argc, the executable's path, argc arguments, then
+    NAME=VALUE strings up to the first empty one. None when the block holds no environment (the system keeps a system
+    binary's to itself) or cannot be read."""
+    if not raw or len(raw) < 5:
+        return None
+    argc = int.from_bytes(raw[:4], sys.byteorder, signed=True)
+    rest = raw[4:]
+    end = rest.find(b"\0")
+    if end < 0 or argc < 0:
+        return None
+    rest = rest[end:].lstrip(b"\0")
+    parts = rest.split(b"\0")
+    if len(parts) < argc:
+        return None
+    env: dict = {}
+    for part in parts[argc:]:
+        if not part:
+            break
+        name, sep, value = part.decode("utf-8", "replace").partition("=")
+        if sep:
+            env[name] = value
+    return env or None
+
+
+def process_env(pid):
+    """The environment a running process of this account was started with (sysctl kern.procargs2), or None when the
+    system does not give it. No process is started and nothing is asked of the app."""
+    if not pid or sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        mib = (ctypes.c_int * 3)(1, 49, int(pid))  # CTL_KERN, KERN_PROCARGS2
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0 or not size.value:
+            return None
+        buf = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) != 0:
+            return None
+        return procargs_env(buf.raw[:size.value])
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def app_env_seen(asked: dict, seen) -> dict:
+    """What a launched app's own environment says about the switches a side asked for (pure). `ok` is None when the
+    system did not give the environment (nothing is claimed), False when one switch is not what was asked: the side
+    was then timed on another setting than its label says."""
+    if seen is None:
+        return {"asked": dict(asked), "in_process": None, "ok": None, "wrong": []}
+    wrong = [f"{name}: asked {value!r}, the app was started with {seen.get(name)!r}"
+             for name, value in sorted(asked.items()) if seen.get(name) != value]
+    return {"asked": dict(asked), "in_process": {name: seen.get(name) for name in sorted(asked)}, "ok": not wrong, "wrong": wrong}
+
+
+STAGE_PHASES = ("quiet", "streaming", "after_relaunch")
+# The tab content lane's rows that are measured on the relaunched session; every other row is of its first run.
+RESTORE_ROWS = ("browser_restore_after_launch", "browser_restored_tab_first_show")
+
+
+def stage_row_failure(row: dict) -> str:
+    """Why a stage row is not the measurement its name says, "" when it is (pure): it did not run (`error`), its
+    setup failed (`setup_error`), rounds were refused, or rounds timed out before a stage was reached."""
+    why = []
+    if row.get("error"):
+        why.append(f"{'did not run' if not row.get('ran') else 'error'}: {str(row['error'])[:200]}")
+    if row.get("setup_error"):
+        why.append(f"setup failed: {str(row['setup_error'])[:200]}")
+    if row.get("refused") and row.get("ran"):
+        why.append(f"{row['refused']} of {row.get('rounds')} rounds did not run, first: {str(row.get('first_failure'))[:160]}")
+    if row.get("timed_out"):
+        why.append(f"{row['timed_out']} of {row.get('ran')} rounds timed out (never reached: {', '.join(row.get('missed') or []) or '?'})")
+    return "; ".join(why)
+
+
+def content_row_failure(row: dict, rounds: list) -> str:
+    """Why a tab content row is not the measurement its name says, "" when it is (pure). `row` is the lane's summary
+    of it and `rounds` its rounds (`pairs`): an `error`, calls that timed out (`timed_out`), sides whose page never
+    sent the row's mark within the wait (`missed`), a page that did not paint in every round, a round with an error."""
+    why = []
+    if row.get("error"):
+        why.append(str(row["error"])[:200])
+    if row.get("timed_out"):
+        why.append(f"{row['timed_out']} of {row.get('rounds')} rounds timed out")
+    for side, missed in sorted((row.get("missed") or {}).items()):
+        why.append(f"{side} had no {row.get('mark') or 'mark'} in {missed} of {row.get('rounds')} rounds")
+    painted = (row.get("cmux") or {}).get("painted") if isinstance(row.get("cmux"), dict) else None
+    if "prepainted" in row and (painted or {}).get("n", 0) < (row.get("rounds") or 0):
+        why.append(f"the page painted in {(painted or {}).get('n', 0)} of {row.get('rounds')} rounds")
+    errors = [str(side["error"])[:160] for entry in rounds or [] if isinstance(entry, dict)
+              for side in entry.values() if isinstance(side, dict) and side.get("error")]
+    if errors and not row.get("error"):
+        why.append(f"{len(errors)} rounds carried an error, first: {errors[0]}")
+    return "; ".join(why)
+
+
+def lane_failures(arm: str, lanes: dict) -> list:
+    """One line per row of the stage lane and of the tab content lane that did not measure what it names (pure): the
+    arm, the lane, the phase and the row, then why. A phase or lane that ended early (an `error` beside rows it did
+    measure) is a line too. What a lane could not attempt (`not_measured`: an app that is not installed, a build
+    without the verb) is no line: nothing claims to have measured it."""
+    out = []
+    stages = lanes.get("stages") if isinstance(lanes.get("stages"), dict) else {}
+    for phase in STAGE_PHASES:
+        rows = stages.get(phase)
+        if not isinstance(rows, dict):
+            continue
+        measured = {name: row for name, row in rows.items() if isinstance(row, dict) and "rounds" in row}
+        if rows.get("error") and measured:
+            out.append(f"{arm}: stages {phase}: ended early: {str(rows['error'])[:200]}")
+        for name, row in measured.items():
+            why = stage_row_failure(row)
+            if why:
+                out.append(f"{arm}: stages {phase} {name}: {why}")
+    content = lanes.get("tab_content") if isinstance(lanes.get("tab_content"), dict) else {}
+    rows = content.get("rows") if isinstance(content.get("rows"), dict) else {}
+    pairs = content.get("pairs") if isinstance(content.get("pairs"), dict) else {}
+    if content.get("error") and rows:
+        out.append(f"{arm}: tab_content run: ended early: {str(content['error'])[:200]}")
+    restore = content.get("restore_error") or ((content.get("after_relaunch") or {}).get("error") if isinstance(content.get("after_relaunch"), dict) else None)
+    if restore:
+        out.append(f"{arm}: tab_content after_relaunch: {str(restore)[:200]}")
+    for name, row in rows.items():
+        why = content_row_failure(row, pairs.get(name)) if isinstance(row, dict) else ""
+        if why:
+            out.append(f"{arm}: tab_content {'after_relaunch' if name.split(':')[0] in RESTORE_ROWS else 'run'} {name}: {why}")
+    return out
+
+
 def harness_failures(report: dict) -> list:
     """Every place the run did not do what its rows say (pure): an action that was refused or left no effect, a target
-    workspace that was gone, a burst step that was refused. Any of these makes the run `blind`: a row that measured a
+    workspace that was gone, a burst step that was refused, a stage or tab content row that did not run, whose setup
+    failed or whose rounds timed out (`lane_failures`). Any of these makes the run `blind`: a row that measured a
     refusal is not a measurement."""
     out = []
     for name, arm in (report.get("arms") or {}).items():
+        # A session that is not the one asked for is no side of a comparison: the rows were read on another session.
+        mock = (arm.get("seed") or {}).get("mock") or {}
+        if mock.get("failed") or mock.get("groups_named_twice"):
+            out.append(f"{name}: seed: {mock.get('failed') or 0} fixture steps failed and {mock.get('groups_named_twice') or 0} group names are "
+                       f"listed twice: not the session that was asked for"
+                       + (f"; first: {str(mock.get('firstFailure'))[:200]}" if mock.get("firstFailure") else ""))
+        # A switch the app was not started with: the side is not the one its label names.
+        for launch, seen in sorted((arm.get("app_env") or {}).items()):
+            if isinstance(seen, dict) and seen.get("ok") is False:
+                out.append(f"{name}: app environment ({launch} launch): {'; '.join(seen.get('wrong') or [])[:300]}")
+        out += lane_failures(name, arm.get("competitors") if isinstance(arm.get("competitors"), dict) else {})
         for lost in arm.get("targets_lost") or []:
             out.append(f"{name}: {lost}")
         for action, row in (arm.get("actions") or {}).items():
@@ -275,7 +542,7 @@ def verdict(report: dict) -> tuple[str, int, list[str]]:
         if (agents.get("chats") or 0) > 0 and "turns" in turns and not (turns.get("turns") or 0):
             blind.append(f"{name}: no mock chat finished a turn during the churn ({turns})")
     # The counted rows are the report's whatever the verdict: a blind run still says what it counted.
-    rows = count_rows(small.get("actions") or {}, large.get("actions") or {})
+    rows = count_rows(small.get("actions") or {}, large.get("actions") or {}, far_switch=True)
     report["count_rows"] = rows
     report["harness_failures"] = harness_failures(report)
     blind += report["harness_failures"]
@@ -424,6 +691,61 @@ def build_mock(out: str, given: str | None) -> tuple[str | None, dict]:
     return None, {"error": f"cargo build -p {MOCK_NAME} failed ({code}) in {seconds} s", "log_tail": tail}
 
 
+def symbolicate(report: dict, folder: str | None) -> dict:
+    """Names the frames the app could not name itself (`Image +0x1a557dc`: a bench build's binaries are stripped) with
+    the build's dSYMs in `folder` (`<Image>.framework.dSYM`, `<Image>.dSYM`, ...), in place, everywhere in the report.
+    {"frames", "named", "images"}; a report with no such folder or no atos keeps its offsets and says so."""
+    import re
+    pattern = re.compile(r"([A-Za-z0-9_.]+) \+0x([0-9a-f]+)")
+    found: dict = {}
+
+    def walk(value, visit):
+        if isinstance(value, str):
+            return visit(value)
+        if isinstance(value, list):
+            return [walk(v, visit) for v in value]
+        if isinstance(value, dict):
+            return {walk(k, visit) if isinstance(k, str) else k: walk(v, visit) for k, v in value.items()}
+        return value
+
+    def collect(text):
+        for image, offset in pattern.findall(text):
+            found.setdefault(image, set()).add(offset)
+        return text
+    walk(report, collect)
+    out = {"folder": folder, "frames": sum(len(v) for v in found.values()), "named": 0, "images": {}}
+    if not found or not folder or not os.path.isdir(folder):
+        out["note"] = "no frame to name" if not found else "no symbols folder beside this app: frames stay as image offsets"
+        return out
+    names: dict = {}
+    for image, offsets in found.items():
+        dwarf = next((p for p in __import__("glob").glob(os.path.join(folder, "*.dSYM", "Contents", "Resources", "DWARF", "*"))
+                      if os.path.basename(p) == image), None)
+        if not dwarf:
+            out["images"][image] = "no dSYM"
+            continue
+        ordered = sorted(offsets)
+        try:
+            done = subprocess.run(["/usr/bin/xcrun", "atos", "-o", dwarf, "--offset"] + ["0x" + o for o in ordered],
+                                  capture_output=True, text=True, timeout=300, check=False)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            out["images"][image] = f"atos: {error}"[:200]
+            continue
+        lines = done.stdout.splitlines()
+        named = 0
+        for offset, line in zip(ordered, lines):
+            line = line.strip()
+            if line and not line.startswith("0x"):
+                names[(image, offset)] = line[:200]
+                named += 1
+        out["images"][image] = f"{named} of {len(ordered)} named"
+        out["named"] += named
+    renamed = walk(report, lambda text: pattern.sub(lambda m: names.get((m.group(1), m.group(2)), m.group(0)), text))
+    report.clear()
+    report.update(renamed)
+    return out
+
+
 def fixture_module():
     """scripts/perf-bench/session_fixture.py (the cached saved sessions, cmux#76418) as a module, or None when this
     checkout does not have it."""
@@ -508,6 +830,7 @@ class Arm:
         self.hang_seq = 0  # the newest journal sequence this arm has seen
         self.nonce = uuid.uuid4().hex[:6]  # in every chat name: acpmux refuses a name a chat of an earlier arm or run holds
         self.chat_names: list = []
+        self.chat_serial = 0
         self.created: list = []
         self.sessions: list = []
         self.saved = self.fixture_pages = self.fixture_tool = None  # the saved-session fixture, when this arm is on one
@@ -595,7 +918,9 @@ class Arm:
         args = ["--app-socket", self.bench.socket]
         if self.mux_socket:
             args += ["--socket", self.mux_socket]
-        name = f"bench-{self.name}-{self.nonce}-{len(self.chat_names) + 1}"
+        # A counter that never goes back: a stopped chat still holds its name ("session name ... is taken").
+        self.chat_serial += 1
+        name = f"bench-{self.name}-{self.nonce}-{self.chat_serial}"
         self.chat_names.append(name)
         reply = self.cli(*args, "--json", "agents", "chat", "new", "--workspace", workspace, "--harness", "codex",
                          "--policy", "ask", "--cwd", folder, "--name", name, "--", "Say what this folder holds.",
@@ -608,6 +933,53 @@ class Arm:
         if result.get("workspace") and str(result["workspace"]) != str(workspace):
             return {"error": f"the chat tab opened in {result['workspace']}, not in {workspace}"}
         return result
+
+    def agent_census(self) -> dict:
+        """The agent processes of this app now, by program name: whether the chats share one Codex server or each has
+        its own (read only)."""
+        counts: dict = {}
+        home = (self.acpmux_home() or "\0")
+        for _pid, _rss, command in process_rows():
+            if (self.mock and command.startswith(self.mock)) or self.bench.app in command or home in command:
+                words = command.split()
+                name = os.path.basename(words[0]) + (" " + words[1] if len(words) > 1 and not words[1].startswith(("-", "/")) else "")
+                counts[name[:60]] = counts.get(name[:60], 0) + 1
+        return dict(sorted(counts.items(), key=lambda item: -item[1])[:12])
+
+    def acpmux_home(self):
+        """The folder acpmux keeps for this app (its daemon.log is there), or None."""
+        import bench_launch
+        ident = bench_launch.bundle_id(self.opts.app)
+        path = os.path.join(bench_launch.account_home(), ".acpmux", "builds", ident or "")
+        return path if ident and os.path.isdir(path) else None
+
+    def keep_acpmux_logs(self):
+        """acpmux's own logs of this arm, copied into --out before the app ends, and their warnings in the report:
+        a turn that failed says why there, not in the driver's count."""
+        home = self.acpmux_home()
+        out = self.report["agents"]["acpmux_log"] = {"home": home}
+        if not home:
+            return
+        for name in ("daemon.log", "agent-host-signals.log"):
+            try:
+                shutil.copyfile(os.path.join(home, name), os.path.join(self.out, f"acpmux-{name}"))
+            except OSError as error:
+                out.setdefault("copy_errors", []).append(f"{name}: {error}"[:200])
+        import re
+        try:
+            with open(os.path.join(self.out, "acpmux-daemon.log"), errors="replace") as handle:
+                lines = [re.sub(r"\x1b\[[0-9;]*m", "", line).strip() for line in handle]
+        except OSError:
+            return
+        bad = [line for line in lines if " WARN " in line or " ERROR " in line]
+        kinds: dict = {}
+        for line in bad:
+            text = re.sub(r"^\S+\s+(WARN|ERROR)\s+", "", line)
+            key = re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d+", "N", text)[:160]
+            kinds[key] = kinds.get(key, 0) + 1
+        out.update({"lines": len(lines), "warnings": len(bad), "by_text": dict(sorted(kinds.items(), key=lambda item: -item[1])[:20]),
+                    "pooled_lines": [line[:300] for line in lines if "pool" in line.lower()][:12], "first": [line[:300] for line in bad[:12]]})
+        self.say(f"acpmux log: {len(bad)} warnings in {len(lines)} lines: {json.dumps(out['by_text'])[:700]}")
 
     def stop_chats(self):
         """Ends the chats this arm made as tabs (their tabs are closed already): outside every measured window."""
@@ -639,9 +1011,18 @@ class Arm:
             env["CMUX_MOCK_CODEX_POOL"] = "1" if self.opts.mock_pool else None
         else:
             env = {"CMUX_NEXT_HANG_THRESHOLD_MS": str(HANG_THRESHOLD_MS), "CMUX_MOCK_KEYCHAIN": "1"}
+        # --app-env: the side's switches, in the app's own environment at launch (a switch read once at process start
+        # needs no more), and read back from the running process: a side is what the app was started with.
+        asked = dict(getattr(self.opts, "app_env", None) or {})
+        env.update(asked)
         self.bench = BenchApp(self.opts.app, out=self.out, config=self.fixture.big_config(self.opts.config_bytes),
                               log_name=f"app-{'fresh' if fresh else 'relaunch'}.log", env=env, fresh_state=fresh)
         self.bench.launch(timeout=300)
+        if asked:
+            which = "fresh" if fresh else "relaunch"
+            seen = app_env_seen(asked, process_env(getattr(self.bench.process, "pid", None)))
+            self.report.setdefault("app_env", {})[which] = seen
+            print(f"large-session: {self.name}: app environment ({which} launch): {json.dumps(seen)}", flush=True)
         self.app = self.fixture.App(self.bench.socket)
         self.find_daemon()
 
@@ -666,15 +1047,47 @@ class Arm:
 
     # ----- phases
 
+    def seed_mock(self) -> dict:
+        """The mock chats, terminals and pages (`cmux dev stress-mock seed`), every side the same session.
+
+        The seeder opens twelve chats at a time and each names its sidebar group by its label; the app puts a chat in
+        the group of that name its sidebar lists and makes one when it lists none. Two first chats of one group that
+        arrived together both made it, and every later `workspace group NAME add` was then refused as ambiguous: 0 to
+        15 failed steps a side, each leaving a workspace outside its group, and 1,501 to 1,516 workspaces where 1,500
+        were asked (six sides of one run on one Mac: 7, 0, 7, 8, 8, 0 failed; 2026-12-07). The seeder is the app's own
+        CLI, the commit under test's, so the order is made here: first as many chats as there are groups and nothing
+        else (the first SEED_GROUPS seats are one a group, so each makes its own and none shares one), then, once the
+        app lists those groups, the whole seed, which finds the first chats made (the seeder keeps its state) and
+        adds the rest to groups that exist. The seeder's `ok` is not taken for the outcome: a step that failed makes
+        `ok` false here, and the names the app lists twice are counted."""
+        started = time.monotonic()
+        common = ["dev", "stress-mock", "seed", "--tag", self.bench.tag, "--groups", str(SEED_GROUPS), "--mock", self.mock,
+                  # The mock asks for an approval on about one turn in eight and nobody answers: with the default 120 s
+                  # such a turn held its chat for two minutes, so a phase measured approval timeouts, and the small
+                  # arm's churn finished no turn at all (all its chats were waiting).
+                  "--approval-timeout", str(self.opts.approval_timeout), "--json", *(["--pool"] if self.opts.mock_pool else [])]
+        first = None
+        if self.agents > SEED_GROUPS:
+            reply = self.cli(*common, "--count", str(SEED_GROUPS), "--terminals", "0", timeout=self.opts.seed_timeout)
+            first = {"chats": reply.get("chats"), "failed": reply.get("failed"), "error": reply.get("error"), "groups_listed": 0}
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:  # bounded: the app's own list of groups is the thing waited for
+                first["groups_listed"] = len({g.get("name") for g in self.topo().get("workspace_groups") or []})
+                if first["groups_listed"] >= SEED_GROUPS:
+                    break
+                time.sleep(0.5)
+            first["seconds"] = round(time.monotonic() - started, 1)
+        reply = self.cli(*common, "--count", str(self.agents), "--terminals", str(min(200, max(2, self.agents // 3))),
+                         timeout=self.opts.seed_timeout)
+        mock = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error", "pool")}
+        names = [str(g.get("name")) for g in self.topo().get("workspace_groups") or []]
+        return seed_outcome(mock, first, names, round(time.monotonic() - started, 1))
+
     def seed(self):
         seed: dict = {}
         started = time.monotonic()
         if self.agents:
-            reply = self.cli("dev", "stress-mock", "seed", "--tag", self.bench.tag, "--count", str(self.agents),
-                             "--groups", "8", "--terminals", str(min(200, max(2, self.agents // 3))), "--mock", self.mock, "--json",
-                             *(["--pool"] if self.opts.mock_pool else []), timeout=self.opts.seed_timeout)
-            seed["mock"] = {k: reply.get(k) for k in ("ok", "chats", "terminals", "made", "failed", "firstFailure", "error", "pool")}
-            seed["mock"]["seconds"] = round(time.monotonic() - started, 1)
+            seed["mock"] = self.seed_mock()
             self.say(f"mock chats: {json.dumps(seed['mock'])}")
         mock_chats = int((seed.get("mock") or {}).get("chats") or 0)
         self.report["agents"]["chats"] = mock_chats
@@ -698,7 +1111,7 @@ class Arm:
         seed["seconds"] = round(time.monotonic() - started, 1)
         seed["s_per_workspace"] = round(seed["seconds"] / max(1, made - 1), 4)
         if self.saved is not None:
-            seed["fixture"] = self.saved
+            seed["fixture"] = dict(self.saved, tag=self.bench.tag)  # a fixture is its tag's: the report says which
         # The workspace the chat tabs go to: a lane chat in the middle of the list, off screen, picked before the mix
         # (which leaves it as it is) and kept for every phase.
         self.far_ws = created[len(created) // 2] if created else None
@@ -790,6 +1203,16 @@ class Arm:
                 return reply
             time.sleep(0.1)
         return {"error": f"goToWorkspace {ref} ran, and the window shows {self.focused().get('workspace')}"}
+
+    def survived(self, phase):
+        """After `phase`: the bench workspace it worked in is still in the session. One that is gone is a failure of
+        that phase by name (`targets_lost`), found here and not by whatever runs next."""
+        ref = getattr(self, "bench_ws", None)
+        ok = bool(ref) and ref in self.workspace_ids()
+        self.report.setdefault("bench_workspace_after", {})[phase] = ok
+        if ref and not ok:
+            self.lost(f"after {phase}: the bench workspace {ref} was gone")
+        return ok
 
     def lost(self, text):
         self.report.setdefault("targets_lost", []).append(text)
@@ -946,9 +1369,9 @@ class Arm:
         def close_workspace(index):
             if index >= len(new):
                 return {"error": "no workspace to close"}
-            went = self.act("goToWorkspace", workspace=new[index])
-            # Never a focused close after a switch that was refused: it would close another workspace.
-            return went if refusal(went) else self.act("closeWorkspace", confirm=True)
+            # By the workspace's own id: a go-then-close of "the focused workspace" closes whatever the window shows
+            # when the switch does not land, and that was the bench workspace.
+            return self.close_workspace(new[index])
 
         def switch(index):
             # The bare action, as the key sends it; where the window ended up is read after the row.
@@ -980,6 +1403,8 @@ class Arm:
         rows["split"] = self.one_action("split", lambda _: self.act("splitRight"), rounds, bench_panes, +1)
         rows["close_pane"] = self.one_action("close_pane", lambda _: self.act("closePane"), rounds, bench_panes, -1)
         rows["switch"] = self.one_action("switch", switch, rounds * 2)
+        # One window of rows, for the bound of a switch that leaves the view (count_rows): read once, outside the measured window.
+        rows["switch"].update(window_rows(self.call("debug.sidebar_rows", timeout=120)))
         shown = self.focused().get("workspace")
         if shown != self.bench_ws and not rows["switch"].get("error"):
             rows["switch"]["error"] = f"after the last switch the window shows {shown}, not the bench workspace {self.bench_ws}"
@@ -1006,6 +1431,18 @@ class Arm:
                                  "frame_p95_ms": frames.get("p95_ms"), "main_p95_ms": frames.get("main_p95_ms")}
         self.note_agents("actions")
 
+    def close_workspace(self, ref) -> dict:
+        """Closes the workspace `ref` and no other: by its id as the action's target, without focus. Where the app
+        refuses a target for this action, the window is first shown `ref` (checked) and only then sent the focused
+        close; a switch that did not land closes nothing."""
+        reply = self.act("closeWorkspace", target=f"workspace:{ref}", focus=False, confirm=True)
+        if not refusal(reply):
+            return reply
+        if ref not in self.workspace_ids():
+            return reply
+        went = self.go(ref)
+        return went if went.get("error") else self.act("closeWorkspace", confirm=True)
+
     def close_tab(self, tab) -> dict:
         """Closes the tab `tab` by target, without focus: never the focused tab in its place."""
         return self.act("closeTab", target=tab if str(tab).startswith("tab") else f"tab:{tab}", focus=False)
@@ -1028,42 +1465,81 @@ class Arm:
         # Turns start faster here than in the churn, so most mock chats are mid-turn when the first tab is made.
         driver, log = self.start_turns(steps_wanted * (gap + 6) + 40, "chat-tab-load", rate=self.opts.load_rate)
         time.sleep(min(20.0, 4 + self.report["agents"]["chats"] / max(1.0, self.opts.load_rate)))
+        self.call("debug.sidebar_perf", {"reset": True})
         self.call("perf.record", {"action": "start"})
         window = self.hang_window()
         steps, tabs = [], []
+        window_began, spans = time.monotonic(), {"tab": [], "control": []}
         try:
             for index in range(steps_wanted):
                 began, u0 = time.monotonic(), uptime_ns()
                 reply = self.new_chat_tab(far, index, tabs)
                 steps.append({"call_ms": round((time.monotonic() - began) * 1000, 1), "u0": u0, "u1": uptime_ns(),
                               "error": refusal(reply) or None})
-                time.sleep(gap)
+                # Long enough for the tab's own window (1.5 s past its answer) and a control window of the same
+                # length after it, in which nothing is asked of the app: what the streaming chats stall by themselves.
+                time.sleep(max(gap, 2 * (time.monotonic() - began) + 3.6))
                 self.hang_drain(window)
         finally:
             hangs = self.hang_close(window)
             record = self.call("perf.record", {"action": "stop"}, timeout=120)
+            counters = self.call("debug.sidebar_perf", {"reset": False})
+            window_s = max(0.1, time.monotonic() - window_began)
             turns = self.end_turns(driver, log, wait=5)
         for step in steps:
-            step.update(near_stalls(hangs["records"], step.pop("u0"), step.pop("u1")))
+            u0, u1 = step.pop("u0"), step.pop("u1")
+            step.update(near_stalls(hangs["records"], u0, u1))
+            # The control window: as long as the tab's, starting where the tab's ends.
+            start = u1 + STALL_AFTER_NS + 1e6
+            control = near_stalls(hangs["records"], start + STALL_BEFORE_NS, start + STALL_BEFORE_NS + (u1 - u0))
+            step["control_stalled_ms"], step["control_longest_ms"] = control["stalled_ms"], control["longest_ms"]
+            step["control_stalls"] = control["stalls"]
+            step["excess_ms"] = round(max(0.0, step["stalled_ms"] - control["stalled_ms"]), 1)
+            spans["tab"].append((u0 - STALL_BEFORE_NS, u1 + STALL_AFTER_NS))
+            spans["control"].append((start, start + (u1 - u0) + STALL_BEFORE_NS + STALL_AFTER_NS))
         tabs_made = self.count("tabs", far)
         closed = [refusal(self.close_tab(tab)) for tab in tabs]
         time.sleep(2)
         self.stop_chats()
         runs = main_task_runs(record)
+        # The same window cut in two: the stretches around a tab and the stretches with none, each with its own stalls,
+        # owners and unnamed frames; and the whole window's rates, so two builds are compared at an equal turn rate.
+        split = {}
+        for name, pairs in spans.items():
+            inside = [r for r in hangs["records"] if any(a <= (number(r.get("start_uptime_ns")) or 0) <= b for a, b in pairs)]
+            part = stall_summary(inside, 0)
+            seconds = sum(b - a for a, b in pairs) / 1e9
+            split[name] = {"seconds": round(seconds, 2), "stalls": part["stalls"], "stall_ms": part["stall_ms"],
+                           "stall_ms_per_s": round(part["stall_ms"] / max(0.1, seconds), 1), "over_100ms": part["over_100ms"],
+                           "owners_ms": part["owners_ms"], "unnamed_by_frames": part["unnamed_by_frames"]}
+        out["windows"] = split
+        out["rates"] = {"seconds": round(window_s, 1), "turns_per_s": round((number((turns or {}).get("turns")) or 0) / window_s, 2),
+                        "main_task_runs_per_s": round(runs["total"] / window_s, 1),
+                        "main_task_owners_per_s": {k: round(v / window_s, 1) for k, v in list(runs["owners"].items())[:15]},
+                        "sidebar_counts_per_s": {k: round(v * 1.0 / window_s, 1) for k, v in per_action(counters, 1).items()}}
         charged = sorted(s["stalled_ms"] for s in steps if not s["error"])
+        excess = sorted(s["excess_ms"] for s in steps if not s["error"])
+        background = sorted(s["control_stalled_ms"] for s in steps if not s["error"])
         out.update({"steps": steps, "turns": turns, "workspace": far, "off_screen": shown != far,
                     "selection_kept": self.focused().get("workspace") == shown,
                     "tabs": {"before": tabs_before, "made": tabs_made, "after_close": self.count("tabs", far)},
                     "stalls": hangs["stalls"], "stall_ms": hangs["stall_ms"], "max_ms": hangs["max_ms"],
                     "over_100ms": hangs["over_100ms"], "over_250ms": hangs["over_250ms"], "lost": hangs.get("lost"),
                     "stall_owners_ms": hangs.get("owners_ms"), "longest_stalls": hangs.get("longest"),
+                    "unnamed_by_frames": hangs.get("unnamed_by_frames"),
                     "stalled_ms_per_tab": {"min": charged[0] if charged else None, "median": pct(charged, .5),
                                            "max": charged[-1] if charged else None},
+                    "control_stalled_ms_per_window": {"min": background[0] if background else None, "median": pct(background, .5),
+                                                      "max": background[-1] if background else None},
+                    "excess_ms_per_tab": {"min": excess[0] if excess else None, "median": pct(excess, .5),
+                                          "max": excess[-1] if excess else None},
                     "longest_ms": max([s["longest_ms"] for s in steps] or [0]),
                     "owners": sorted({o for s in steps for o in s["owners"]}),
                     "watched_owner_runs": watched_runs(runs["owners"], max(1, len(steps))),
                     "real_session_ms": list(REPRO_REAL_MS), "floor_ms": REPRO_FLOOR_MS})
-        out["reproduces_stall"] = bool(charged) and pct(charged, .5) >= REPRO_FLOOR_MS
+        # Reproduced: a tab stalls the main thread REPRO_FLOOR_MS or more beyond what the same stretch of streaming
+        # stalls with no tab made. (Without the control, 200 streaming chats alone read as the stall on a fixed build.)
+        out["reproduces_stall"] = bool(excess) and pct(excess, .5) >= REPRO_FLOOR_MS
         failed = [s["error"] for s in steps if s["error"]]
         if failed:
             out["error"] = f"{len(failed)} of {len(steps)} chat tabs were not made: {failed[0]}"
@@ -1075,7 +1551,8 @@ class Arm:
             out["error"] = f"the window showed {shown} before and {self.focused().get('workspace')} after; the tabs went to {far}"
         elif hangs.get("journal_error"):
             out["error"] = f"the hang journal could not be read: {hangs['journal_error']}"
-        self.say(f"chat tabs under load: stalled ms per tab {out['stalled_ms_per_tab']}, longest {out['longest_ms']} ms, "
+        self.say(f"chat tabs under load: stalled ms per tab {out['stalled_ms_per_tab']}, with no tab {out['control_stalled_ms_per_window']}, "
+                 f"excess {out['excess_ms_per_tab']}, longest {out['longest_ms']} ms, "
                  f"owners {out['owners']}, link-place runs per tab {out['watched_owner_runs'].get('AgentPaneLinkPlaces')}, "
                  f"turns {turns}, reproduces the 2026-12-06 stall: {out['reproduces_stall']}"
                  + (f" ERROR {out['error']}" if out.get("error") else ""))
@@ -1111,11 +1588,27 @@ class Arm:
                 lines = handle.read().splitlines()
             done = next((json.loads(l) for l in reversed(lines) if l.startswith("{")), {})
             out = dict({k: done.get(k) for k in ("turns", "failed", "cut", "reconnects", "error")}, exit=driver.returncode)
+            # Since cmux#76698 the driver says why: each refused start's text, turns ended by an unanswered approval,
+            # how every turn ended, chats still mid-turn from an earlier run. An older app's driver has none of these.
+            out.update({k: done[k] for k in ("failures", "approval_timeouts", "ends", "carried_over") if k in done})
         except (OSError, ValueError):
             out = {"exit": driver.returncode}
         # Every run of turns, by its name: what "no agent died" is read from (a turn that failed or was cut).
         run = os.path.basename(log.name)[len("stress-mock-run-"):-len(".log")]
+        # What the chats were doing when the run ended (a turn that never ends shows as running here, run after run),
+        # and the driver's last progress lines.
+        status = self.cli("dev", "stress-mock", "status", "--tag", self.bench.tag, "--json", timeout=120)
+        out["status_after"] = {k: status.get(k) for k in status if isinstance(status.get(k), (int, float, str, bool))} or str(status)[:300]
+        try:
+            with open(log.name) as handle:
+                out["last_lines"] = [l.strip()[:200] for l in handle if l.startswith("stress-mock:")][-3:]
+        except OSError:
+            pass
+        out["agent_processes"] = self.agent_census()
+        out["approval_timeout_s"] = self.opts.approval_timeout
         self.report.setdefault("turn_runs", []).append(dict(out, run=run))
+        # A turn waiting for an approval ends by itself after the timeout: the next phase starts on chats that are free.
+        time.sleep(self.opts.approval_timeout + 2)
         # `agents.died`: one entry per agent that died, which is a turn that failed or was cut (never an ended process).
         self.report["agents"].setdefault("died", []).extend(
             [f"{run}: a turn failed"] * int(out.get("failed") or 0) + [f"{run}: a turn was cut"] * int(out.get("cut") or 0))
@@ -1149,22 +1642,27 @@ class Arm:
                 out["not_created"][kind] = "no mock agent in this run: a real agent chat would need an account"
                 continue
             create = lambda _i, how=how: self.act(how["create"], **({"url": self.pages.url()} if how.get("url") else {}))  # noqa: E731
-            keep = self.tab_ids(self.bench_ws)
+            # Counted, not matched by id: the app gives a tab it made ahead of the daemon a new id afterwards, so a tab
+            # "not in the set from before" may be one that was there (closing those closed the whole workspace).
+            keep, had = self.tab_ids(self.bench_ws), bench_tabs()
             row = {"create": self.one_action(f"kind {kind} create", create, rounds, bench_tabs, +1)}
-            grew = len(self.tab_ids(self.bench_ws) - keep)
+            now = bench_tabs()
+            grew = (now - had) if None not in (now, had) else 0
             if grew == rounds and not row["create"].get("error"):
                 row["switch"] = self.one_action(f"kind {kind} switch", lambda i: self.act("nextSurface"), rounds * 2)
                 row["close"] = self.one_action(f"kind {kind} close", lambda i: self.act("closeTab"), rounds, bench_tabs, -1)
-            # Whatever the kind left in the bench workspace is closed by its id, never as "the focused tab".
-            left = sorted(self.tab_ids(self.bench_ws) - keep)
+            # What the kind left in the bench workspace: as many tabs as it has over its count from before, closed by
+            # id, and only tabs that were not there before.
+            now = bench_tabs()
+            left = max(0, (now - had) if None not in (now, had) else 0)
             if left:
                 import large_session_kinds
                 session = session or large_session_kinds.Session(self, entries)
-                for tab in left:
+                for tab in sorted(self.tab_ids(self.bench_ws) - keep)[:left]:
                     session.close_tab(tab)
                 time.sleep(1)
-            row["correct"] = not left and not row["create"].get("error") and self.tab_ids(self.bench_ws) == keep
-            if not grew:
+            row["correct"] = not left and not row["create"].get("error") and bench_tabs() == had
+            if grew <= 0:
                 out["not_created"][kind] = row["create"].get("error") or "the action ran and the bench workspace got no tab"
             else:
                 out["rows"][kind] = row
@@ -1189,8 +1687,7 @@ class Arm:
                                                bench_panes, -1)
             extra = sorted(self.workspace_ids() - held) if held else []
             if extra:
-                closing = lambda i: (lambda went: went if went.get("error") else self.act("closeWorkspace", confirm=True))(self.go(extra[i]))  # noqa: E731
-                closed = self.one_action(f"structure {name} close", closing, len(extra), workspaces, -1)
+                closed = self.one_action(f"structure {name} close", lambda i: self.close_workspace(extra[i]), len(extra), workspaces, -1)
                 if not close:
                     row["close"] = closed
             self.ensure_targets(f"the check after structure {name}")
@@ -1213,7 +1710,8 @@ class Arm:
         `arm.one_action`, `arm.start_turns` / `arm.end_turns` (the mock chats' turns), `arm.pages.url()` (a local page),
         `arm.out`, `arm.opts`, `arm.say`, `arm.bench_ws` and `arm.far_ws`. It starts and ends its own processes by
         their PIDs, takes no system-wide input, and returns numbers only. `chrome_next_frame` (bool) and
-        `content_ready` ([{"kind", "cmux_ms", "competitor_ms"}]) feed the report's `perfect` lines."""
+        `content_ready` ([{"kind", "cmux_ms", "competitor_ms"}]) feed the report's `perfect` lines. A lane whose module
+        says `DEFAULT = False` is opt-in: it runs only when `--lanes` or `--only-lanes` names it."""
         import glob
         out = self.report["competitors"] = {}
         for path in sorted(glob.glob(os.path.join(HERE, "large_session_lane_*.py"))):
@@ -1227,6 +1725,9 @@ class Arm:
                 spec = importlib.util.spec_from_file_location(f"large_session_lane_{name}", path)
                 module = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(module)
+                # An opt-in lane (`DEFAULT = False` in its module) runs only when --lanes or --only-lanes names it.
+                if getattr(module, "DEFAULT", True) is False and name not in f"{self.opts.lanes},{self.opts.only_lanes}".split(","):
+                    continue
                 self.lane_modules[name] = module
                 result = module.run(self)
                 out[name] = result if isinstance(result, dict) else {"error": f"the lane returned {type(result).__name__}, not a dict"}
@@ -1273,8 +1774,7 @@ class Arm:
         def close_ws():
             if not made:
                 return {"error": "no workspace was made"}
-            went = go(made[0])
-            return went if refusal(went) else self.act("closeWorkspace", confirm=True)
+            return self.close_workspace(made[0])
 
         owed = {"tab": 0, "pane": 0}  # what the combos made and have not closed yet
 
@@ -1311,11 +1811,24 @@ class Arm:
         }
         if self.report["agents"].get("chats") and far != bench:
             tabs: list = []
+            far_base = self.tab_ids(far)  # the far workspace's own tabs: settled long ago, their ids do not change
 
             def close_chat():
                 if not tabs:
                     return {"error": "no chat tab to close"}
-                return self.close_tab(tabs.pop())
+                reply = self.close_tab(tabs.pop())
+                if not refusal(reply):
+                    return reply
+                # The app re-keys a tab it made ahead of the daemon: the id the CLI answered may be gone a moment
+                # later. The tab is then the one the far workspace holds beyond its own.
+                for _ in range(10):
+                    extra = sorted(self.tab_ids(far) - far_base)
+                    if extra:
+                        again = self.close_tab(extra[0])
+                        if not refusal(again):
+                            return again
+                    time.sleep(0.3)  # the tab is between its two ids
+                return reply
             keys["chat_tab"] = [("new_chat_tab", lambda: self.new_chat_tab(far, 0, tabs)), ("close_chat_tab", close_chat)]
 
         def wheel(dy, count):
@@ -1324,7 +1837,26 @@ class Arm:
                    "jump": [("sidebar_jump", wheel(-4000, 40)), ("sidebar_jump", wheel(4000, 40))],
                    "scroll": [("sidebar_scroll", wheel(-40, 3))] * 8 + [("sidebar_scroll", wheel(40, 3))] * 8}
         import large_session_kinds
-        keys.update(large_session_kinds.combos(self))  # pin, zoom, dock, and the pages the kinds phase made
+        # Pin, zoom, dock, and the pages the kinds phase made. Each is tried once here, unmeasured: one whose steps
+        # this session refuses (a dock with no column shown) is left out of the bursts and named, not counted as a
+        # burst's refusals.
+        left_out = self.report.setdefault("bursts_not_run", {})
+        for name, combo in large_session_kinds.combos(self).items():
+            if name == "kind_dock":
+                # Refused at random in both arms of the first full runs ("the column is not docked", "That column
+                # isn't shown"): a dock needs its column on screen. It stays a kinds row, measured once and checked.
+                left_out[name] = "not in bursts: a dock needs its column shown, which a burst does not hold still"
+                continue
+            refused = [f"{step}: {refusal(reply)[:200]}" for step, reply in ((step, call() or {}) for step, call in combo) if refusal(reply)]
+            if refused:
+                left_out[name] = refused[0]
+            else:
+                keys[name] = combo
+        # The report's list is what the bursts really run (the kinds module wrote its own before the checks above).
+        said = (self.report.get("kinds") or {}).get("combos")
+        if isinstance(said, dict):
+            said["in_bursts"] = sorted(name for name in keys if name.startswith("kind_"))
+            said.setdefault("left_out", {}).update({name: why for name, why in left_out.items() if name.startswith("kind_")})
         return keys, sidebar
 
     def ensure_split(self) -> bool:
@@ -1427,6 +1959,7 @@ class Arm:
                "stalls": hangs["stalls"], "stall_ms": hangs["stall_ms"], "stall_ms_per_min": per_min(hangs["stall_ms"]),
                "max_gap_ms": hangs["max_gap_ms"], "over_100ms": hangs["over_100ms"], "over_250ms": hangs["over_250ms"],
                "stalls_lost": hangs.get("lost"), "stall_owners_ms": hangs.get("owners_ms"), "longest_stalls": hangs.get("longest"),
+               "unnamed_by_frames": hangs.get("unnamed_by_frames"),
                "counts": per_action(counters, steps), "main_task_runs": round(runs["total"] / max(1, steps), 2),
                "watched_owner_runs": watched_runs(runs["owners"], steps), "main_task_owners": dict(list(runs["owners"].items())[:12]),
                "shape_before": before, "shape_after": after, "correct": before == after,
@@ -1492,12 +2025,17 @@ class Arm:
         worker = threading.Thread(target=background, daemon=True)
         worker.start()
         time.sleep(3)  # the first turns have started
+        self.call("debug.sidebar_perf", {"reset": True})
         try:
             out = self.doctor(seconds, "churn")
         finally:
             stop.set()
             worker.join(15)
+        counters = self.call("debug.sidebar_perf", {"reset": False})
         out["turns"] = self.end_turns(driver, log)
+        out["rates"] = {"turns_per_s": round((number((out["turns"] or {}).get("turns")) or 0) / max(1, seconds), 2),
+                        "main_task_runs_per_s": round(((out.get("main_task") or {}).get("total") or 0) / max(1, seconds), 1),
+                        "sidebar_counts_per_s": {k: round(v * 1.0 / max(1, seconds), 1) for k, v in per_action(counters, 1).items()}}
         self.report["churn"] = out
         self.say(f"churn: {json.dumps({k: out.get(k) for k in ('stall_ms_per_min', 'over_250ms', 'frame_p95_ms', 'app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'turns')})}")
         self.note_agents("churn")
@@ -1576,7 +2114,11 @@ class Arm:
             time.sleep(0.5)
             seen = self.fixture.hangs(self.app)
             self.report["probe"] = {"stall_ms": PROBE_MS, "seen_ms": max(seen.get("max_gap_ms") or 0, seen.get("max_ms") or 0)}
+            launched = self.call("debug.sidebar_perf", {"reset": True})  # the launch's counts, and the seed's start from zero
             self.seed()
+            seeded = self.report["seed"]
+            seeded["work"] = seed_work(self.call("debug.sidebar_perf", {"reset": False}), (seeded.get("workspaces_made") or 1) - 1, launched)
+            self.say(f"seed work: {json.dumps(seeded['work'])[:600]}")
             import large_session_kinds
             if self.opts.mix_browser_share is not None:  # browser tabs per seeded workspace, as the person's session had
                 large_session_kinds.MIX_BROWSER_SHARE = self.opts.mix_browser_share
@@ -1589,13 +2131,18 @@ class Arm:
             self.say(f"idle: {json.dumps({k: self.report['idle'].get(k) for k in ('app_cpu_pct', 'daemon_cpu_pct', 'disk_write_bytes_per_s', 'stall_ms_per_min', 'processes')})}")
             self.note_agents("idle")
             self.actions()
+            self.survived("actions")
             self.chat_tab_load()
+            self.survived("chat tabs under load")
             if getattr(self, "bench_ws", None) and not self.opts.no_kinds:
                 self.kinds()
+                self.survived("kinds")
             self.bursts()
+            self.survived("bursts")
             if self.opts.lanes != "none":
                 self.ensure_targets("lanes")
                 self.lanes()
+                self.survived("lanes")
             self.ensure_targets("churn")
             self.churn()
             if not self.opts.no_relaunch:
@@ -1640,6 +2187,7 @@ class Arm:
             self.pages.close()
         try:
             if self.bench is not None and self.report["agents"].get("chats"):
+                self.keep_acpmux_logs()
                 self.stop_chats()
                 cleared = self.cli("dev", "stress-mock", "clear", "--tag", self.bench.tag, "--json", timeout=600)
                 self.report["agents"]["cleared"] = {k: cleared.get(k) for k in ("closed", "ended", "error")}
@@ -1666,8 +2214,13 @@ def run(opts) -> dict:
     from bench_launch import gui_session
 
     fixture = load("scale-fixture-bench")
-    report: dict = {"host": os.uname().nodename, "arms": {}, "bound": {"factor": COUNT_FACTOR, "slack": COUNT_SLACK},
+    report: dict = {"host": os.uname().nodename, "arms": {}, "bound": {"factor": COUNT_FACTOR, "slack": COUNT_SLACK, "judged": list(COUNTERS) + ["main_task_runs"],
+                              "reported": list(REPORTED_COUNTERS), "reported_prefixes": list(REPORTED_PREFIXES)},
                     "contention": fixture.contention_factor([fixture.spin_ratio() for _ in range(9)])}
+    # The switches this run's app is started with (--app-env): the side of a switch pair, named in every report.
+    report["app_env"] = dict(getattr(opts, "app_env", None) or {})
+    if report["app_env"]:
+        print(f"large-session: app environment asked for: {json.dumps(report['app_env'], sort_keys=True)}", flush=True)
     session = gui_session()
     if not session.get("ok"):
         report["skipped"] = f"no GUI session on this Mac ({session.get('reason') or session})"
@@ -1711,11 +2264,15 @@ def main(argv=None) -> int:
     ap.add_argument("--idle-seconds", type=int, default=30)
     ap.add_argument("--churn-seconds", type=int, default=60)
     ap.add_argument("--rounds", type=int, default=5)
+    ap.add_argument("--stage-rows", choices=("core", "default", "all"), default="default",
+                    help="the stages lane's rows: core (the rows it had before 2026-12-07), default (plus the sidebar, pane focus, tab "
+                    "strip, workspace row, group fold and palette rows), all (plus the slow ones: full screen, new window)")
     ap.add_argument("--burst-seconds", type=float, default=60, help="seconds per burst pattern (keys, resize, sidebar, mixed); 0: none")
     ap.add_argument("--seed", type=int, default=1, help="the mixed burst's fixed seed")
     ap.add_argument("--only-lanes", default="", help="run only these lanes (comma list); empty: every lane --lanes allows")
     ap.add_argument("--lanes", default="all", help="competitor lanes to run (large_session_lane_<name>.py): all, none, or names")
     ap.add_argument("--rate", type=float, default=2.0)
+    ap.add_argument("--approval-timeout", type=int, default=5, help="seconds a mock turn waits for an approval nobody gives")
     ap.add_argument("--load-chat-tabs", type=int, default=5, help="new agent chat tabs made off screen while the mock chats "
                     "stream (the 2026-12-06 stall, as keys-test measured it); 0: none")
     ap.add_argument("--load-gap", type=float, default=4.0, help="seconds between those chat tabs")
@@ -1735,8 +2292,16 @@ def main(argv=None) -> int:
                          "an app-server per chat; the report's mock.pool says which ran, and agents.phases counts the "
                          "shared servers (mock_pool_server) and relays (codex_link)")
     ap.add_argument("--no-relaunch", action="store_true")
+    ap.add_argument("--symbols", help="a folder of this app's dSYMs: the stalls' frames are named with them (atos)")
+    ap.add_argument("--app-env", action="append", default=[], metavar="NAME=VALUE",
+                    help="added to the app's own environment at every launch of this run (repeatable): one side of a "
+                         "switch pair, the same app timed with a switch off and on. Read back from the running app")
     ap.add_argument("--gate", action="store_true", help="exit 1 on fail or crashed, 2 on blind (default: always 0)")
     opts, _ = ap.parse_known_args(argv)
+    try:
+        opts.app_env = parse_app_env(opts.app_env)
+    except ValueError as error:
+        ap.error(str(error))
     os.makedirs(opts.out, exist_ok=True)
     began = time.monotonic()
     report = run(opts)
@@ -1760,7 +2325,8 @@ def main(argv=None) -> int:
     load = (arms.get("large") or {}).get("chat_tab_load") or {}
     report["repro"] = {"what": "a new agent chat tab in an off-screen workspace, mock chats streaming (keys-test, 2026-12-06)",
                        "real_session_stalled_ms_per_tab": list(REPRO_REAL_MS), "floor_ms": REPRO_FLOOR_MS,
-                       "large": {k: load.get(k) for k in ("stalled_ms_per_tab", "longest_ms", "owners", "watched_owner_runs",
+                       "large": {k: load.get(k) for k in ("stalled_ms_per_tab", "control_stalled_ms_per_window", "excess_ms_per_tab",
+                                                          "longest_ms", "owners", "watched_owner_runs",
                                                           "reproduces_stall", "error", "skipped")} if load else None,
                        "small": {k: ((arms.get("small") or {}).get("chat_tab_load") or {}).get(k)
                                  for k in ("stalled_ms_per_tab", "longest_ms", "owners", "reproduces_stall", "error")},
@@ -1770,6 +2336,8 @@ def main(argv=None) -> int:
                            for arm, a in arms.items() for name, b in (a.get("bursts") or {}).items() if b.get("correct") is False]
     report["competitors"] = {arm: a.get("competitors") for arm, a in arms.items() if a.get("competitors")}
     report["perfect"] = perfect(report)
+    report["symbols"] = symbolicate(report, opts.symbols)
+    print(f"large-session: symbols: {json.dumps(report['symbols'])[:400]}", flush=True)
     for row in report["perfect"]:
         word = "NOT MEASURED" if row["pass"] is None else "PASS" if row["pass"] else "FAIL"
         print(f"large-session: perfect? {row['name']}: {word} ({row['detail']})", flush=True)

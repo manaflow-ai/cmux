@@ -21,12 +21,75 @@ public final class PageOffscreenParking: NSView {
         NSRect(origin: NSPoint(x: bounds.minX - 100_000, y: bounds.minY - 100_000), size: size ?? bounds.size)
     }
 
+    /// What was done to the pages that wait here, since this view was made. Always counted (a release build too):
+    /// tests and `debug.new_tab` read how many pages out of sight an action laid out, and how often it made Chromium
+    /// show and hide one. A page laid out here costs main-thread time for pixels nobody sees.
+    public struct Counts: Equatable, Sendable {
+        /// Calls of ``PageOffscreenParking/fit(to:)``.
+        public var fits = 0
+        /// Fits that changed this view's size or a waiting page's frame: each one lays its pages out again.
+        public var resizes = 0
+        /// Pages whose frame a fit changed.
+        public var pagesResized = 0
+        /// Layout passes of a page view (``PageWebView/layout()``) while it waited here.
+        public var pageLayouts = 0
+        /// Times a Chromium page that waited here was told another visibility than the one it had (shown, then
+        /// hidden again once it drew): each "shown" unhides its view and its child window.
+        public var visibilityFlips = 0
+        /// The hides among ``visibilityFlips``. A hide lets Chromium give the page's frame up, and past its cap of
+        /// pages that hold one it destroys a compositor for it, in a later task of its message pump.
+        public var hides = 0
+        /// Layout passes of a browser toolbar that waited here with its page (a New Tab spare's address row).
+        public var chromeLayouts = 0
+        /// Main-thread milliseconds inside ``PageOffscreenParking/fit(to:)``.
+        public var fitMilliseconds = 0.0
+        /// Main-thread milliseconds inside the calls that told a Chromium page here another visibility.
+        public var flipMilliseconds = 0.0
+
+        public init() {}
+    }
+
+    /// The counts since this view was made.
+    public private(set) var counts = Counts()
+
+    func notePageLayout() { counts.pageLayouts += 1 }
+
+    /// A browser toolbar laid out: counted when it waits in a parking view (a walk up its superviews, per layout).
+    public static func noteChromeLayout(of view: NSView) {
+        var next = view.superview
+        while let here = next {
+            if let parking = here as? PageOffscreenParking { return parking.counts.chromeLayouts += 1 }
+            next = here.superview
+        }
+    }
+
+    func noteVisibilityFlip(visible: Bool, since start: ContinuousClock.Instant) {
+        counts.visibilityFlips += 1
+        if !visible { counts.hides += 1 }
+        counts.flipMilliseconds += Self.milliseconds(ContinuousClock.now - start)
+    }
+
+    private static func milliseconds(_ duration: Duration) -> Double {
+        let (seconds, attoseconds) = duration.components
+        return Double(seconds) * 1_000 + Double(attoseconds) / 1e15
+    }
+
     /// Sizes the parking view and the page in it to `size` and lays them out now.
     public func fit(to size: NSSize) {
         guard let superview else { return }
-        frame = Self.frame(in: superview.bounds, size: size)
-        for view in subviews where view.frame != bounds { view.frame = bounds }
+        let start = ContinuousClock.now
+        let target = Self.frame(in: superview.bounds, size: size)
+        var resized = frame != target
+        frame = target
+        for view in subviews where view.frame != bounds {
+            view.frame = bounds
+            counts.pagesResized += 1
+            resized = true
+        }
         layoutSubtreeIfNeeded()
+        counts.fits += 1
+        if resized { counts.resizes += 1 }
+        counts.fitMilliseconds += Self.milliseconds(ContinuousClock.now - start)
     }
 
     override public init(frame: NSRect) {

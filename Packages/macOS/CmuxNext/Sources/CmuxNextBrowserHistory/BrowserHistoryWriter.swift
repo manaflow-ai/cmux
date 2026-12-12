@@ -11,7 +11,9 @@ import Observation
 /// Navigations are debounced like the record write-back, and so is the
 /// page's own report of where its scrolling settled (`BrowserScrollReport`),
 /// so a crash keeps it; the shown page's position is also measured when the
-/// user leaves the app and at quit.
+/// user leaves the app and at quit. A leave flushes only a page shown now or
+/// since the last leave, or with a change not written yet
+/// (``BrowserHistoryLeaveFlush``): a hidden page that has not changed did not move.
 public final class BrowserHistoryWriter {
     /// Stores a history with the tab's daemon; true when it was stored.
     public typealias Send = @MainActor (FrontendBrowserHistory) async -> Bool
@@ -41,16 +43,28 @@ public final class BrowserHistoryWriter {
     private var observation: Task<Void, Never>?
     private var pending: Task<Void, Never>?
     private var leaving: Task<Void, Never>?
-    private var resignObserver: MainActorObservation?
     /// Where it hears that the app resigned active (tests post to their own).
     private let center: NotificationCenter
+    /// The page is on screen (``setShown(_:)``).
+    private var shown: Bool
+    /// The page was on screen since the last leave's flush: its scroll position may have moved.
+    private var shownSinceLeave: Bool
+    /// History changes seen (one per page change with an address, and the page as it was handed over), and the
+    /// count the last finished write covered: a change not written yet makes the next leave flush the page.
+    private var changes = 1, written = 0
+    /// The last send was refused (no daemon to take it): the next leave tries again, also for a page hidden since.
+    private var refused = false
+    private var cancelled = false
 
     /// Starts writing `page`'s history after each change, waiting `delay`; `recorded` is what the daemon holds.
     /// `keepsEngineState` adds the engine's own history (this Mac's daemon only).
+    /// `shown`: the page is on screen now (later shows and hides: ``setShown(_:)``).
     public init(page: Page, recorded: FrontendBrowserHistory?, keepsEngineState: Bool = false, delay: Duration,
-                sleep: @escaping Sleep, center: NotificationCenter = .default, send: @escaping Send) {
+                sleep: @escaping Sleep, center: NotificationCenter = .default, shown: Bool = false, send: @escaping Send) {
         self.page = page
         self.center = center
+        self.shown = shown
+        shownSinceLeave = shown
         self.recorded = recorded
         self.keepsEngineState = keepsEngineState
         self.delay = delay
@@ -61,18 +75,34 @@ public final class BrowserHistoryWriter {
                 self?.pageDidChange(state)
             }
         }
-        resignObserver = MainActorObservation(NSApplication.didResignActiveNotification, center: center) { [weak self] in
-            self?.appDidResignActive()
-        }
+        updateLeave()
     }
 
-    /// The user left the app: save the shown page with its scroll position.
+    /// The page went on screen or off it (the app's content lifecycle): a page on screen since the last leave is
+    /// flushed at the next one, with its scroll position measured.
+    public func setShown(_ shown: Bool) {
+        guard shown != self.shown else { return }
+        self.shown = shown
+        if shown { shownSinceLeave = true }
+        updateLeave()
+    }
+
+    /// Whether the next leave flushes this page: shown now or since the last leave, a change not written yet, a
+    /// send that was refused, or a leave's flush still running.
+    private func updateLeave() {
+        let wants = !cancelled && (shown || shownSinceLeave || changes != written || refused || leaving != nil)
+        BrowserHistoryLeaveFlush.set(self, wants: wants, center: center)
+    }
+
+    /// The user left the app (``BrowserHistoryLeaveFlush``): save the page with its scroll position.
     /// A save still measuring covers a quick switch back and away again.
-    private func appDidResignActive() {
+    func leaveFlush() {
         guard leaving == nil else { return }
+        shownSinceLeave = shown
         leaving = Task { [weak self] in
             await self?.flushNow()
             self?.leaving = nil
+            self?.updateLeave()
         }
     }
 
@@ -81,11 +111,12 @@ public final class BrowserHistoryWriter {
         pending?.cancel()
         pending = nil
         guard let page else { return }
+        let through = changes
         let measured = await Self.within(Self.measureBudget, sleep: sleep) { await page.savedSession(measuringScroll: true) }
         if let measured {
-            await write(measured)
+            await write(measured, through: through)
         } else if let session = await page.savedSession(measuringScroll: false) {
-            await write(session)
+            await write(session, through: through)
         }
     }
 
@@ -97,7 +128,8 @@ public final class BrowserHistoryWriter {
         observation = nil
         pending = nil
         leaving = nil
-        resignObserver = nil
+        cancelled = true
+        updateLeave()
     }
 
     private func pageDidChange(_ key: HistoryKey) {
@@ -106,16 +138,29 @@ public final class BrowserHistoryWriter {
             pending = nil
             return
         }
+        changes += 1
+        updateLeave()
         let delay = delay, sleep = sleep
         pending = Task { [weak self] in
             do { try await sleep(delay) } catch { return } // wakeup-allow: one `delay` per page change; the next change and cancel() cancel it
-            guard let session = await self?.page?.savedSession(measuringScroll: false) else { return }
-            await self?.write(session)
+            guard let through = self?.changes, let session = await self?.page?.savedSession(measuringScroll: false) else { return }
+            await self?.write(session, through: through)
         }
     }
 
-    private func write(_ session: BrowserSavedSession) async {
-        guard var history = Self.history(session) else { return }
+    /// Writes `session`, which holds the page's changes up to `through`: once written (or the same as the daemon's),
+    /// those changes no longer make a leave flush the page.
+    private func write(_ session: BrowserSavedSession, through: Int) async {
+        // A refused send leaves the changes unwritten, and a leave's measured scroll position unsent: the next leave
+        // tries again, also when the page has no change since (a leave's flush of a page shown and hidden again).
+        refused = !(await write(session))
+        if !refused { written = max(written, through) }
+        updateLeave()
+    }
+
+    /// True when the daemon holds `session` now (sent, the same as before, or nothing to keep).
+    private func write(_ session: BrowserSavedSession) async -> Bool {
+        guard var history = Self.history(session) else { return true }
         if keepsEngineState, let page {
             // A form post (its body can name uploaded files) also keeps the page out for good: a
             // later load of the same address clears the entry's flag but not the engine's body.
@@ -142,8 +187,10 @@ public final class BrowserHistoryWriter {
             }
         }
         savedEngineState = history.engineState != nil
-        guard history != recorded else { return }
-        if await send(history) { recorded = history }
+        guard history != recorded else { return true }
+        guard await send(history) else { return false }
+        recorded = history
+        return true
     }
 
     /// `session` as the daemon stores it, bounded.

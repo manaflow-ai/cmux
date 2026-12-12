@@ -480,6 +480,20 @@ describe("cloud journey", () => {
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(404) as never)).rejects.toThrow("has no POST /v1/auth/github-actions yet");
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(401) as never)).rejects.toThrow("no valid CI_SESSION_TRUST row matches it");
   });
+  test("--sign-in oidc retries a transient GitHub token endpoint failure", async () => {
+    const statuses = [504, 502, 200];
+    let calls = 0;
+    const fake = async (_method: string, url: string) => {
+      calls++;
+      if (url.startsWith("https://gh.example/")) return { status: statuses.shift()!, body: calls < 3 ? {} : { value: "gh-jwt" } };
+      return { status: 200, body: { access_token: "stack-token", user: "user", session_expires_at: "later" } };
+    };
+    await expect(oidcSignIn("https://cloud-api.cmux.dev", {
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.example/token",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer",
+    }, [], fake as never)).resolves.toMatchObject({ token: "stack-token" });
+    expect(calls).toBe(4);
+  });
   test("backend names map to the cmux API Worker of each environment", () => {
     expect(resolveBackend("staging").api).toBe("https://cloud-api-staging.cmux.dev");
     expect(resolveBackend("prod")).toEqual({ name: "prod", api: "https://cloud-api.cmux.dev", stack: "prod" });

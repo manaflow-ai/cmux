@@ -621,7 +621,8 @@
    "27.0": true
   },
   "NSPanel call:constrainFrameRect/2:to": {
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSPanel call:endSheet/1": {
    "27.0": true,
@@ -720,6 +721,34 @@
   },
   "NSPanel call:setFrame/2:display": {
    "26.6": true,
+   "27.0.1": true,
+   "27.0": true
+  },
+  "NSPopUpButton call:addItem/1": {
+   "27.0.1": true,
+   "27.0": true
+  },
+  "NSPopUpButton call:addItems/1": {
+   "27.0.1": true,
+   "27.0": true
+  },
+  "NSPopUpButton call:insertItem/2:at": {
+   "27.0.1": true,
+   "27.0": true
+  },
+  "NSPopUpButton call:removeAllItems/0": {
+   "27.0.1": true,
+   "27.0": true
+  },
+  "NSPopUpButton call:select/1": {
+   "27.0.1": true,
+   "27.0": true
+  },
+  "NSPopUpButton call:selectItem/1": {
+   "27.0.1": true,
+   "27.0": true
+  },
+  "NSPopUpButton call:synchronizeTitleAndSelectedItem/0": {
    "27.0.1": true,
    "27.0": true
   },
@@ -1209,7 +1238,8 @@
   },
   "NSTextView call:layout/0": {
    "26.6": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSTextView call:mouseDown/1": {
    "26.5.2": true,
@@ -1220,14 +1250,6 @@
    "26.6": true
   },
   "NSTextView call:paste/1": {
-   "26.5.2": true,
-   "26.7": true,
-   "27.0": true,
-   "27.0.1": true,
-   "26.5.1": true,
-   "26.6": true
-  },
-  "NSTextView call:pasteAsPlainText/1": {
    "26.5.2": true,
    "26.7": true,
    "27.0": true,
@@ -1271,7 +1293,8 @@
   },
   "NSTextView call:setFrameSize/1": {
    "26.6": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSTextView call:setMarkedText/3:selectedRange,replacementRange": {
    "26.5.2": true,
@@ -1320,7 +1343,8 @@
   },
   "NSTextView call:viewDidMoveToSuperview/0": {
    "26.6": true,
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "NSTextView get:textContainerOrigin/0": {
    "27.0.1": true,
@@ -1845,6 +1869,14 @@
    "26.5.1": true,
    "26.6": true
   },
+  "NSWindow call:miniaturize/1": {
+   "27.2.1": true,
+   "27.0": true
+  },
+  "NSWindow call:performClose/1": {
+   "27.2.1": true,
+   "27.0": true
+  },
   "NSWindow call:performKeyEquivalent/1": {
    "26.5.2": true,
    "26.7": true,
@@ -1852,6 +1884,14 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
+  },
+  "NSWindow call:performMiniaturize/1": {
+   "27.2.1": true,
+   "27.0": true
+  },
+  "NSWindow call:performZoom/1": {
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:removeChildWindow/1": {
    "27.0.1": true,
@@ -1901,6 +1941,10 @@
    "27.0.1": true,
    "26.5.1": true,
    "26.6": true
+  },
+  "NSWindow call:toggleFullScreen/1": {
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:zoom/1": {
    "27.0": true,
@@ -2060,7 +2104,8 @@
    "26.6": true
   },
   "WKWebView call:viewDidUnhide/0": {
-   "27.0": true
+   "27.0": true,
+   "27.0.1": true
   },
   "WKWebView call:willOpenMenu/2:with": {
    "26.5.2": true,

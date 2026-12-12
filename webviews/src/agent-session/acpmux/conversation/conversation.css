@@ -2578,6 +2578,17 @@ pre.cv-math-source {
 .acpmux-older-loading {
   height: 32px;
 }
+/* The pane's loading mark (PaneMark.tsx): the host's cover's box, over the whole pane below the tab row, its
+   mark in the middle, so the page's mark is where the host's was (Leo, 2026-12-08: "then it shrunk to a
+   smaller loading spinner?"). It takes no click or scroll. */
+.acpmux-pane-mark {
+  position: fixed;
+  display: grid;
+  place-items: center;
+  color: var(--agent-muted);
+  pointer-events: none;
+  z-index: 1;
+}
 /* A page still connecting, shown once the host's loading state gave up on it (PaneLoadingMark.tsx,
    whose timer holds the spinner back for the host's beat). */
 .acpmux-pane-loading {
@@ -4653,6 +4664,53 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
 }
 .cv-shell__body:empty {
   display: none;
+}
+/* A card drawn before its output was read (ShellBlock `reserve`, a background task's note opened
+   early, BackgroundTaskNote.tsx): the box stands at the size a cut output fills from the first frame,
+   empty or not, so the output landing (or not coming) moves nothing under it. */
+.cv-shell__body[data-reserve] {
+  min-height: calc(8lh + var(--cv-lane, 0px));
+}
+.cv-shell__body[data-reserve]:empty {
+  display: flex;
+}
+/* The output not read yet (ShellBlock `pending`): three faint bars at the output's line height, no
+   words, a slow pulse that stops under reduced motion. */
+.cv-shell__pending {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1lh - 0.6em);
+  padding-top: 0.2em;
+}
+.cv-shell__pending > span {
+  display: block;
+  height: 0.6em;
+  border-radius: var(--ds-radius-control);
+  background: color-mix(in srgb, var(--cv-text-dim) 16%, transparent); /* chat-surface-allow: a placeholder's faint ink, not a surface level */
+  animation: cv-shell-pending 1.6s ease-in-out infinite;
+}
+.cv-shell__pending > span:nth-child(1) {
+  width: 62%;
+}
+.cv-shell__pending > span:nth-child(2) {
+  width: 78%;
+}
+.cv-shell__pending > span:nth-child(3) {
+  width: 44%;
+}
+@keyframes cv-shell-pending {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-shell__pending > span {
+    animation: none;
+  }
+}
+/* A held exit line (ShellBlock `holdExit`): one empty line where a failed task's code lands. */
+.cv-shell__exit[data-held] {
+  min-height: 1lh;
 }
 /* Past eight lines the output scrolls inside an eight-line box (the lane under them added, never
    taken out), so a long or streaming output never pushes the transcript down; its bottom edge fades
@@ -7913,23 +7971,27 @@ a.cv-sha:focus-visible {
   white-space: nowrap;
 }
 
-/* A render card (RenderCard.tsx): a quiet head over the live frame, which takes its page's height. */
+/* A render card (RenderCard.tsx): concentric macOS inspector well (outer radius - pad = inner well
+   radius), quiet warm bezel over a recessed live viewport with no heavy divider chrome. */
 .acpmux-render-card {
   position: relative;
   margin-bottom: var(--ds-space-2);
+  padding: var(--ds-space-1);
   border-radius: var(--grid-cards-radius);
   overflow: hidden;
-  background: var(--agent-page-bg);
-  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border));
+  background: color-mix(in srgb, var(--agent-text) 2.8%, var(--agent-page-bg));
+  box-shadow: light-dark(
+    0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border)),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border-strong, var(--agent-border))
+  );
 }
 .acpmux-render-card-head {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
-  min-height: calc(var(--grid-row) + var(--grid-half-step) * 2);
+  min-height: calc(var(--grid-row) + var(--grid-half-step));
   box-sizing: border-box;
-  padding: var(--ds-space-1) calc(var(--ds-space-3) - var(--cv-action-overhang)) var(--ds-space-1) var(--ds-space-3);
-  box-shadow: inset 0 -1px 0 var(--agent-border);
+  padding: 0 var(--ds-space-1) 0 calc(var(--ds-space-3) + var(--grid-half-step));
 }
 .acpmux-render-card-head .acpmux-review-changes {
   display: inline-flex;
@@ -7937,8 +7999,26 @@ a.cv-sha:focus-visible {
   gap: var(--ds-space-1);
   height: 24px;
 }
-/* The head wraps by cardFit.css: its actions go under the title in a narrow card. Its end padding
-   (the icon button's overhang) belongs to the actions' line, so it stays. */
+.acpmux-render-card-head .acpmux-render-card-run {
+  padding: 0 9px 0 8px;
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1) - 2px);
+  background: color-mix(in srgb, var(--agent-text) 92%, transparent);
+  color: var(--agent-on-accent, light-dark(#fff, #141413));
+  font-weight: 500;
+  box-shadow: none;
+  transition: background-color 120ms ease-out, transform 80ms ease-out;
+}
+.acpmux-render-card-head .acpmux-render-card-run:hover {
+  background: color-mix(in srgb, var(--agent-text) 80%, transparent);
+  color: var(--agent-on-accent, light-dark(#fff, #141413));
+}
+.acpmux-render-card-head .acpmux-render-card-run:active {
+  transform: scale(0.98);
+}
+.acpmux-render-card-head .acpmux-render-card-run > svg {
+  margin-left: 1px;
+}
+/* The head wraps by cardFit.css: its actions go under the title in a narrow card. */
 .acpmux-render-card-head.cv-fit-row {
   column-gap: var(--ds-space-2);
 }
@@ -7946,16 +8026,37 @@ a.cv-sha:focus-visible {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  color: var(--agent-muted);
+  color: var(--agent-text);
   font-size: calc(var(--cv-font-size) * 12.5 / 14);
+  font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.acpmux-render-card[data-running="true"] .acpmux-render-card-title,
+.cv-inline-preview .acpmux-render-card-title {
+  color: var(--agent-muted);
+}
+.acpmux-render-card-well {
+  margin-top: var(--grid-half-step);
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
+  overflow: hidden;
+  background: light-dark(
+    var(--cmux-tone-light, Canvas),
+    color-mix(in srgb, black 18%, var(--agent-page-bg))
+  );
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }
 .acpmux-render-card-frame {
   display: block;
   width: 100%;
   border: 0;
   background: transparent;
+}
+.acpmux-render-card > .acpmux-render-card-frame {
+  margin-top: var(--grid-half-step);
+  border-radius: calc(var(--grid-cards-radius) - var(--ds-space-1));
+  overflow: hidden;
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--agent-border);
 }
 /* A reply's HTML or SVG fence previewed inline (InlinePreview.tsx): the render card's look, and a
    text action (Code, Preview, Run) in the code card's header row. The card is the size container of

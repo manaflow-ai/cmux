@@ -97,7 +97,6 @@ jobs:
           fi
           echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
           echo "probe_tag=nightly-probe-${GITHUB_RUN_ID}" >> "$GITHUB_OUTPUT"
-
       - name: Expect github.token to reject the workflow-changing ref
         id: github-token-probe
         if: inputs.mode != 'app-token'

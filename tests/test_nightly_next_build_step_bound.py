@@ -3,7 +3,7 @@
 
 The job's timeout-minutes (300) covers Apple's notarization wait and the publish lease's wait, so a compile that
 stalls holds nightly-next's push slot, and every nightly behind it, for up to five hours. Run 43673773157 on
-2026-11-15: "Build nightly app (Release)" on ultra1 ran 80+ minutes against 6-19 minute one-job builds on cmux15.
+2026-11-15: "Build nightly app (Release)" on the second signer Mac ran 80+ minutes against 6-19 minute one-job builds on the signer mini.
 The step's own bound fails such a build within an hour, and the loop retry builds again.
 """
 from __future__ import annotations

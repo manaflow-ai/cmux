@@ -16,7 +16,7 @@ import CmuxNextSettings
 /// same center path a click takes.
 /// - `{}` lists the open dialogs (id, title, lines, origin, scope, visible,
 ///   buttons, field values, frame in window coordinates).
-/// - `{open: "classicImport" | "classicImportManual" | "classicImportCautions" | "classicImportBefore" | "classicImportCountTitle" | "classicImportList"}` (`CmuxDialogSpec.classicImportGallery`).
+/// - `{open: "classicImport" | "classicImportCautions" | "classicImportBefore" | "classicImportCountTitle" | "classicImportList"}` (`CmuxDialogSpec.classicImportGallery`).
 /// - `{open: "confirm" | "text" | "credentials" | "save" | "choice" | "sessionMove" | "sessionMoveEnd" | "cloudCreateBefore" | "cloudWorkspaceEmpty" | "cloudWorkspaceRepository" | "cloudWorkspaceSized" | "cloudWorkspaceCompact" | "cloudWorkspaceActions" | "cloudSetupGitHub" (app: ready | not_connected | not_configured | unknown | device),
 ///   scope: "window" | "app", origin?}`
 ///   shows a fixture (screenshots, latency) and returns its id.
@@ -32,7 +32,7 @@ enum DebugDialog {
     /// for (it exposes the chat's transcript, #30263), and cmux Remote's `remote.confirm` (its Allow may sign a share approval).
     static let userOnly: Set<String> = Set([ClipboardReadStrings.identifier, AgentShareConsentSheet.identifier, AgentPaneView.harnessEnableIdentifier, CloudPresenter.createConfirmIdentifier, CloudPresenter.environmentConfirmIdentifier,
                                             DaemonPairingStrings.identifier, IPhoneHostService.pairDialogIdentifier, ExternalLinkGate.sshDialogIdentifier,
-                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers)
+                                            SessionLinkGate.dialogIdentifier, CmuxRemoteActionEnvironment.confirmIdentifier]).union(CmuxRemoteActionEnvironment.setupIdentifiers).union(AgentPaneView.renderActionIdentifiers)
 
     /// `debug.key`, `debug.view_key`, `debug.mouse` while a ``userOnly`` dialog shows (`CmuxDialogKeys.syntheticInputRefusal`).
     static func syntheticInputRefusal(onlyCancels: Bool) -> JSONValue? {

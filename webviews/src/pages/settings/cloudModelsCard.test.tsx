@@ -23,7 +23,6 @@ afterEach(() => {
 const render = async (models: ModelsState, path = "/settings/cloud", modelsRetry?: ModelsRetry) => {
   page = await renderPage({
     path,
-    closedMore: true,
     modelsRetry,
     setup: (provider) => {
       provider.models = structuredClone({
@@ -91,7 +90,7 @@ test("an empty Cloud Models card offers one Connect entry point", async () => {
   expect(card(rendered).textContent).toContain("No connections yet");
   const controls = card(rendered).querySelectorAll("button");
   expect(controls).toHaveLength(1);
-  expect(controls[0]?.textContent).toBe("Connect");
+  expect(controls[0]?.textContent).toBe("Connect providers");
   await pick(rendered, "anthropic");
   expect(panel()?.dataset.modelsDialog).toBe("anthropic");
 });
@@ -103,7 +102,6 @@ test.each([
   const fixture = modelsGallery.variants[name]!;
   const rendered = (page = await renderPage({
     path: "/settings/cloud",
-    closedMore: true,
     mock: fixture.options,
     setup: (provider) => {
       provider.models = structuredClone(fixture.models ?? null);
@@ -705,7 +703,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     await act(async () => rendered.history.push("/settings/models"));
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);
-    expect(local.textContent).toContain("API key");
+    expect(local.querySelector(".models-row-detail")).toBeNull();
     expect(document.querySelector('[data-value="setCloud"]')).toBeNull();
   },
 );
@@ -764,7 +762,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
     "copilot",
     "deepseek",
     "google",
-    "grok",
     "kimi-code",
     "openai",
     "openrouter",
@@ -775,12 +772,13 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   }
   // Antigravity covers the Google models: no Gemini plan here either (listedInConnectPicker).
   expect(all).not.toContain("gemini");
+  expect(all).not.toContain("grok");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [
     ["OpenRouter", "openrouter"],
     ["DeepSeek", "deepseek"],
-    ["SuperGrok", "grok"],
+    ["SuperGrok", "xai"],
   ] as const) {
     await changeValue(search, query);
     expect(choices()).toContain(expected);

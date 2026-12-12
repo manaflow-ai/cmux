@@ -87,8 +87,16 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var excludedGroup: GroupID?
     /// A listed document item removed from the layout (being dragged).
     public var excludedItem: String?
-    /// The height of each document section's block (its items in its own arrangement), by section id.
+    /// The height of each document section's block (its items in its own arrangement), by section id; a later run
+    /// of a band (`blockRuns`) by its own key.
     public var blockHeights: [String: CGFloat] = [:]
+    /// The block rows a band section draws under its groups, by section id: the keys of its runs after the leading
+    /// one, in document order (`SidebarBandRuns`). Each draws under the rows of the group its key names. No entry:
+    /// the section's items are one block, before its groups.
+    public var blockRuns: [String: [String]] = [:]
+    /// The drop gap among a band section's groups opens right under the group before it, above the run that
+    /// follows that group (a drop right after the group); false: right above the group it opens before.
+    public var gapLeadsRuns = false
     /// Document sections folded by their header: their groups do not list.
     public var collapsedDocSections: Set<String> = []
     /// Document sections whose block draws no item (at most a title) during a drag: each opens a one-row drop
@@ -123,13 +131,9 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// The Cloud machines listed: their rows never draw their machine's name, and no cloud either (cmux#55668: the cloud
     /// belongs only to a Cloud chat's tab, never to a sidebar row).
     public var cloudMachines: Set<MachineID> = []
-    /// Keep the active workspace visible beneath a collapsed group so the
-    /// current destination remains anchored while the other members fold away.
+    /// The workspace shown in the window. The list's folds keep its row out of "Done (N)", "Show N more" and the
+    /// Archive while it is active. A collapsed group hides it with its other members: it draws its header alone.
     public var activeWorkspaceID: WorkspaceID?
-    /// Members selected before that a collapsed group keeps drawing beside the active one (`SidebarModel.revealedMembers`).
-    public var revealedWorkspaces: [GroupID: Set<WorkspaceID>] = [:]
-    /// The workspaces collapsed group `id` draws as its visible members.
-    func shown(inCollapsed id: GroupID) -> Set<WorkspaceID> { (revealedWorkspaces[id] ?? []).union(activeWorkspaceID.map { [$0] } ?? []) }
     /// What workspace rows show (`sidebar.workspaceRow.*`).
     public var workspaceRow = WorkspaceRowPreferences.defaults
     /// Expanded rows (`sidebar.density`): `WorkspaceRowContent(expanded:)`.
@@ -159,6 +163,10 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     var rowContents = RowContentCache()
     /// The replies of the `sidebar_list_rules` folds, kept by the model across passes (``RustReplyCache``).
     var listRules = RustReplyCache<ListRule, ListReply>()
+    /// The `row_chip` rule's answers of these options (`WorkspaceRowContent.rowChip`): each state asked of Rust once and
+    /// kept. Nil asks for every row of every layout: `CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=0` in the app's environment.
+    var rowChips: RustReplyCache<String?, Bool>? = SidebarLayoutOptions.memoizesRowChips ? RustReplyCache() : nil
+    static let memoizesRowChips = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO"] != "0"
     /// The workspace list is hidden (`sidebar.showProjects` off): no rows.
     public var hidesWorkspaces = false
     /// `sidebar.groupBy`. Group by Folder: the only machine's loose rows sit under a header per
@@ -228,25 +236,27 @@ nonisolated extension SidebarLayoutOptions {
         // A chat's subagents draw no lines under its row (Leo 2026-11-25: "idk who asked for those in the sidebar"):
         // the failed ones count on the title line's failed mark, the rest show in the hover card and the chat.
         if !workspacesAsTabs, let subagents = ws.subagents { content.subagentsFailed = subagents.failedCount }
+        let pullRequest = sessionTree?.pullRequests[ws.id] ?? pullRequests[ws.id]
         // Leo 2026-10-21, "REMOVE PR INDICATORS BY DEFAULT": every pull request mark on a row (the
         // hook's text and the read badge, tree or not) follows `sidebar.workspaceRow.pullRequest`,
         // off by default. The hover card keeps the pull request.
         if content.titleParts == nil, workspaceRow.resolved(for: ws.rowKind).shows(.pullRequest) {
-            content.pullRequests = sessionTree?.pullRequests[ws.id] ?? pullRequests[ws.id]
+            content.pullRequests = pullRequest
         } else {
             content.badge = nil
         }
         if !showsTimestamps { (content.time, content.badgeTime) = (nil, nil) }
         if !showsColors {
             content.icon = content.icon?.uncolored
-        } else if colorIndicator != .dot, let color = ws.color ?? ws.icon?.color {
+        } else if colorIndicator != .dot,
+                  let color = ws.color ?? ws.icon?.color ?? (pullRequest?.status == .passing ? .green : nil) {
             // The glass, the rail or the fill says the color, so a bare swatch would say it twice; a symbol or emoji stays.
             (content.rowColor, content.colorStyle) = (color, colorIndicator)
             if case .swatch? = content.icon { content.icon = nil }
         }
         // What the agent needs, for the row's accessibility label only: a row draws no status words
         // (Leo 2026-10-21), its badge's dot says it. Worded on the main actor by the row view.
-        if let chip = WorkspaceRowContent.rowChip(ws.agentChip) { content.chip = chip }
+        if let chip = WorkspaceRowContent.rowChip(ws.agentChip, memo: rowChips) { content.chip = chip }
         // A row that already has a second line says there what its agent does now; a one-line row
         // keeps its height, so rows do not grow and shrink as agents start and stop.
         if content.titleParts == nil, content.detail != nil, let step = ws.agentStep {

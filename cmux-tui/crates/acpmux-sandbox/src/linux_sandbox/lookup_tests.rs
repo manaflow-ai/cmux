@@ -62,14 +62,14 @@ fn real_tmpfs_and_ext4_directories_verify_when_present() {
         libc::open(c"/dev/shm".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC)
     };
     assert!(tmpfs >= 0);
-    let tmpfs = unsafe { std::os::fd::OwnedFd::from_raw_fd(tmpfs) };
+    let tmpfs = unsafe { OwnedFd::from_raw_fd(tmpfs) };
     verify_dir(tmpfs.as_fd()).expect("runner tmpfs lookup semantics");
 
     let ext = unsafe {
         libc::open(c"/tmp".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC)
     };
     assert!(ext >= 0);
-    let ext = unsafe { std::os::fd::OwnedFd::from_raw_fd(ext) };
+    let ext = unsafe { OwnedFd::from_raw_fd(ext) };
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
     assert_eq!(unsafe { libc::fstatfs(ext.as_raw_fd(), &mut fs) }, 0);
     if fs.f_type as u64 == EXT_MAGIC {

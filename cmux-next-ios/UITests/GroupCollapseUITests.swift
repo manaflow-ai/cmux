@@ -42,9 +42,9 @@ final class GroupCollapseUITests: XCTestCase {
         if macFolds { app.launchEnvironment["CMUX_MOBILE_MOCK_GROUPS_MAC_FOLDS"] = "1" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", appearance]
-        // No saved folds for this launch (the argument shadows what earlier tests saved; the
-        // launch still saves its own taps for the next one).
-        if fresh { app.launchArguments += ["-cmuxMobile.workspaceGroupFolds.v1", "{}"] }
+        // No saved folds for this launch (`WorkspaceGroupFolds.freshArgument` forgets what earlier
+        // tests saved; the launch still saves its own taps for the next one).
+        if fresh { app.launchArguments.append("-cmux-mobile-fresh-group-folds") }
         app.launch()
         app.passFirstRunSetup()
         return app

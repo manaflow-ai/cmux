@@ -60,7 +60,6 @@ jobs:
             scripts/ci/billing_nightly.py
             .gitmodules
           sparse-checkout-cone-mode: false
-
       - name: Open, update or close the red-nightly issue
         env:
           GH_TOKEN: ${{ github.token }}

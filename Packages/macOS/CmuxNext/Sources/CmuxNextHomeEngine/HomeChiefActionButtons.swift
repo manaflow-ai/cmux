@@ -159,54 +159,61 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
     }
 }
 
-/// Left-aligned `More settings...` footer button for the V3 minimal control card.
+/// The `More settings…` button: a quiet text button, or (`card`) the popover's last card, one row
+/// as Messages' info panel ends on its own row.
 @MainActor
 final class HomeChiefFooterButton: HomeChiefCardButton {
     private let label = ThemedLabel(labelWithString: "")
+    private let card: Bool
 
-    /// Hairlined footer bar with `button` left-aligned at the bottom of the V3 popover.
+    /// The popover's footer: `button` across it, in line with the cards above (``HomeChiefSettingsView/inset``).
     static func bar(_ button: HomeChiefFooterButton) -> NSView {
         let bar = NSView()
         bar.translatesAutoresizingMaskIntoConstraints = false
-        let divider = HomeChiefHairlineView(horizontalInset: 0, verticalMargin: 0)
-        bar.addSubview(divider)
         bar.addSubview(button)
+        let inset = HomeChiefSettingsView.inset
         NSLayoutConstraint.activate([
-            divider.topAnchor.constraint(equalTo: bar.topAnchor),
-            divider.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-            button.topAnchor.constraint(equalTo: divider.bottomAnchor, constant: 8),
-            button.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -8),
-            button.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 10),
-            button.trailingAnchor.constraint(lessThanOrEqualTo: bar.trailingAnchor, constant: -10),
+            // The body's bottom inset plus this is the gap between two cards.
+            button.topAnchor.constraint(equalTo: bar.topAnchor, constant: HomeChiefSettingsView.cardGap - HomeChiefProfileView.popoverBodyBottom),
+            button.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -inset),
+            button.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: inset),
+            button.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -inset),
         ])
         return bar
     }
 
-    init(title: String, target: AnyObject? = nil, action: Selector? = nil) {
-        super.init(cornerRadius: Metrics.buttonCornerRadius)
+    init(title: String, target: AnyObject? = nil, action: Selector? = nil, card: Bool = false) {
+        self.card = card
+        super.init(cornerRadius: card ? HomeChiefFormGroup.corner : Metrics.buttonCornerRadius)
+        focusRingType = .exterior
         self.target = target
         self.action = action
         self.title = ""
         setAccessibilityLabel(title)
         label.stringValue = title
-        label.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
+        // The card's title reads as a row of the cards above: their font and ink (``HomeChiefQuietRowView``).
+        label.font = card ? Typography.body : Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
+        let padding = card ? HomeChiefFormGroup.listHairlineInset : 8
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 26),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            heightAnchor.constraint(equalToConstant: card ? HomeChiefQuietRowView.cardHeight : 26),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: padding),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -padding),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         applyTheme()
     }
+
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         bounds.contains(convert(point, from: superview)) ? self : nil
     }
 
     override func applyTheme() {
+        guard !card else { return applyCardTheme() }
         layer?.cornerRadius = Metrics.buttonCornerRadius
         performWithTheme {
             let fill: NSColor? = if isPressed {
@@ -219,6 +226,29 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
             layer?.backgroundColor = fill?.cgColor
             let active = isHovering || isPressed
             label.ink = active ? .primary : .secondary
+        }
+    }
+
+    /// The card: the cards' fill and rim (``HomeChiefFormGroup``), the rows' primary ink; on hover the
+    /// raised fill the popups lift into (``HomeChiefQuietPopUpButton``), deeper on press.
+    private func applyCardTheme() {
+        layer?.cornerRadius = HomeChiefFormGroup.corner
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+        performWithTheme {
+            let rest = themeTokens.groupFill
+            let lightHover = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.hoverFill.alpha)).nsColor
+            let lightPressed = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.pressedFill.alpha)).nsColor
+            let fill: NSColor = if isPressed {
+                themeTokens.isDark ? Palette.pressedFill : lightPressed
+            } else if isHovering && DesignSettings.shared.showsHoverFills {
+                themeTokens.isDark ? ChromeHover.raisedHoverFill : lightHover
+            } else {
+                Palette.groupFill
+            }
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = Palette.groupStroke.cgColor
+            label.ink = .primary
         }
     }
 }

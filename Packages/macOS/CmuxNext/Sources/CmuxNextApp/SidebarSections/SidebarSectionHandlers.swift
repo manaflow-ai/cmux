@@ -50,8 +50,6 @@ enum SidebarSectionHandlers {
         let services = context.services
         let sidebarDoc = services.sidebarDoc
         ChiefSidebar.shared.bind(into: registry, host: chiefHost(services))
-        // Agent chats on other machines are not sidebar rows (Lawrence 2026-10-26): only the Labs Hosts section
-        // (`labs.hostsSidebar`, off by default) binds `RemoteMachinesSidebar`, per window, never in the document.
         SettingsAppFeatures.sidebarItems = storeItems(chief: SettingsAppFeatures.sidebarItems, document: { layout.document }, registry: registry)
         // Item adds and removes are undo steps (P4) through the one pin path,
         // named as the menu showed them.
@@ -75,11 +73,11 @@ enum SidebarSectionHandlers {
                 }
             })
         }
-        let home = SidebarLayoutDocument.homeRef
-        bind("sidebar.home.add", undoable: true, unavailable: { layout.document.firstItem(with: home) == nil ? nil : SidebarSectionStrings.homeAlreadyShown }) { _, doc in
-            SidebarLayoutPlanner.add(home, in: doc)
-        }
-        bind("sidebar.home.remove", undoable: true, unavailable: { layout.document.firstItem(with: home) != nil ? nil : SidebarSectionStrings.homeNotShown }) { _, doc in
+        // Show Chief, Hide Chief and the Chief row's Remove from Sidebar share one truth: the layout holds the Chief item.
+        let home = SidebarLayoutDocument.homeRef, chiefShown = { layout.document.firstItem(with: home) != nil }
+        bind("sidebar.home.add", undoable: true, unavailable: { chiefShown() ? SidebarSectionStrings.homeAlreadyShown : nil }) { _, doc in SidebarLayoutPlanner.add(home, in: doc) }
+        ActionTargetVisibility.hide("sidebar.home.add", in: registry) { _ in chiefShown() } // the empty space offers Show Chief only while it is hidden (Leo 2026-12-10)
+        bind("sidebar.home.remove", undoable: true, unavailable: { chiefShown() ? nil : SidebarSectionStrings.homeNotShown }) { _, doc in
             SidebarLayoutPlanner.remove(home, in: doc)
         }
         bind("sidebar.item.add", undoable: true) { invocation, doc in
@@ -195,8 +193,8 @@ enum SidebarSectionHandlers {
         }
         bind("sidebar.item.toggleLabel") { invocation, doc in
             let item = try SidebarSectionResolve.item(invocation.target, in: doc, document: sidebarDoc.store)
-            // Labels can be hidden only on a line (inline arrangement).
-            guard let (s, _) = doc.locate(item.id), doc.sections[s].arrangement.layout == .inline else {
+            // A row (list) draws its icon alone, a line (inline) an icon button (Rust `list_row`; Leo 2026-12-10: "hide label doesnt do anything").
+            guard let (s, _) = doc.locate(item.id), [.list, .inline].contains(doc.sections[s].arrangement.layout) else {
                 throw ActionFailure(message: SidebarSectionStrings.labelsOnlyOnALine)
             }
             return .itemUpdate(item.id, showsLabel: !item.showsLabel)
