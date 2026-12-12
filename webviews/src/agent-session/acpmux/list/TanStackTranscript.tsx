@@ -209,6 +209,62 @@ class RowKeyVersionTracker {
   }
 }
 
+type ItemSizeChange = { index: number; size: number };
+
+/// Finds changed stable-key rows whose estimated size can leave an offscreen itemSizeCache entry
+/// stale. Structural changes rebuild positions through itemKeyVersion, while a streamed row keeps
+/// its key and needs only its changed suffix checked.
+class RowSizeChangeTracker {
+  private sessionId: string | undefined;
+  private prevRows: readonly AcpmuxRow[] = [];
+  private prevHeights: Float64Array<ArrayBufferLike> = new Float64Array(0);
+  private prevGaps: Float64Array<ArrayBufferLike> = new Float64Array(0);
+  private prevRough = false;
+  private readonly none: readonly ItemSizeChange[] = [];
+
+  changesOf(
+    sessionId: string | undefined,
+    rows: readonly AcpmuxRow[],
+    heights: Float64Array,
+    gaps: Float64Array,
+    rough: boolean | undefined,
+  ): readonly ItemSizeChange[] {
+    const previousRows = this.prevRows;
+    const previousHeights = this.prevHeights;
+    const previousGaps = this.prevGaps;
+    const sameSession = this.sessionId === sessionId;
+    const sameLength = previousRows.length === rows.length;
+    const roughChanged = this.prevRough !== Boolean(rough);
+    let changes: Map<number, number> | undefined;
+
+    if (sameSession && sameLength && (previousRows !== rows || roughChanged)) {
+      const start = roughChanged ? 0 : keptPrefix(previousRows, rows);
+      let structural = false;
+      const scanStart = Math.max(0, start - 1);
+      for (let index = scanStart; index < rows.length; index += 1) {
+        if (previousRows[index]!.id !== rows[index]!.id) {
+          structural = true;
+          break;
+        }
+        const current = heights[index]! + (index + 1 < gaps.length ? gaps[index + 1]! : 0);
+        const previous = previousHeights[index]! + (index + 1 < previousGaps.length ? previousGaps[index + 1]! : 0);
+        if (current !== previous) {
+          (changes ??= new Map()).set(index, current);
+        }
+      }
+      if (structural) changes = undefined;
+    }
+
+    this.sessionId = sessionId;
+    this.prevRows = rows;
+    this.prevHeights = heights;
+    this.prevGaps = gaps;
+    this.prevRough = Boolean(rough);
+    if (!changes || changes.size === 0) return this.none;
+    return [...changes].map(([index, size]) => ({ index, size }));
+  }
+}
+
 class OlderAskBox {
   private onRetry: (byReader: boolean, up: boolean) => void = NOOP;
   readonly ask = new OlderAsk(
@@ -845,6 +901,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const [rowKeyTracker] = useState(() => new RowKeyVersionTracker());
   const itemKeyVersion = rowKeyTracker.versionOf(sessionId, rows);
+  const [rowSizeTracker] = useState(() => new RowSizeChangeTracker());
+  const itemSizeChanges = rowSizeTracker.changesOf(sessionId, rows, estimate.heights, estimateGaps, estimate.rough);
 
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
@@ -872,6 +930,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const totalSize = virtualizer.totalSize;
   const holdOffset = virtualizer.holdOffset;
   const virtualApi = virtualizer.api;
+
+  // Native scroll anchoring already moved scrollTop when an offscreen row changed. Refresh only
+  // that row's stale virtual size so TanStack's positions follow the browser without a second move.
+  useLayoutEffect(() => {
+    if (itemSizeChanges.length > 0) virtualApi.refreshItemSizes(itemSizeChanges);
+  }, [virtualApi, itemSizeChanges]);
 
   // While a sent turn holds its room below the reply, the running turn's live line sits at the room's
   // foot (where the anchored list's bottom follow shows it), not under the reply: each line the reply
@@ -1244,6 +1308,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const newerAskInFlightRef = useRef(false);
   const newerAskTokenRef = useRef(0);
   const reportRafRef = useRef(0);
+  const pendingScrollSyncRafRef = useRef(0);
   const restTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const placeDueRef = useRef(false);
   const foldOpeningRef = useRef(false);
@@ -1296,6 +1361,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (scroller.current) stopScroll(scroller.current);
     cancelAnimationFrame(reportRafRef.current);
     reportRafRef.current = 0;
+    cancelAnimationFrame(pendingScrollSyncRafRef.current);
+    pendingScrollSyncRafRef.current = 0;
     olderAsk.reset();
     reservePlanner.reset(sessionId);
     pinnedAnchorRef.current = null;
@@ -1923,6 +1990,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeGraceRafRef.current = 0;
       cancelAnimationFrame(reportRafRef.current);
       reportRafRef.current = 0;
+      cancelAnimationFrame(pendingScrollSyncRafRef.current);
+      pendingScrollSyncRafRef.current = 0;
       if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
     },
     [stopListGlide],
@@ -2138,6 +2207,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const handleScroll = useCallback(() => {
     syncScrollVisuals(true);
+    if (pendingScrollSyncRafRef.current !== 0) return;
+    pendingScrollSyncRafRef.current = requestAnimationFrame(() => {
+      pendingScrollSyncRafRef.current = 0;
+      const el = scroller.current;
+      if (!el || Math.abs(el.scrollTop - lastScrollTopRef.current) <= 0.5) return;
+      syncScrollVisuals(true);
+    });
   }, [syncScrollVisuals]);
 
   // Jump to latest action (glides on cmux's curve when motion is full, or reloads tail if `canLoadNewer`).

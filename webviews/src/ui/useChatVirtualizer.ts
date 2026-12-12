@@ -47,6 +47,8 @@ export type ChatVirtualizerApi = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   syncOffset: (offset: number) => void;
+  /** Refreshes cached sizes for offscreen rows without applying a second scroll correction. */
+  refreshItemSizes: (changes: Iterable<{ index: number; size: number }>) => void;
   cancelScroll: () => void;
   measure: () => void;
 };
@@ -97,6 +99,36 @@ function remeasureMountedInInstance(instance: Virtualizer<HTMLDivElement, Elemen
   }
 }
 
+/// Replaces stale offscreen sizes after the browser has already applied its native scroll-anchor
+/// correction. Mounted rows remain under ResizeObserver so their drawn size wins over the estimate.
+function refreshItemSizesInInstance(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  changes: Iterable<{ index: number; size: number }>,
+): void {
+  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+  const prevOnChange = instance.options.onChange;
+  const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
+  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  // This path runs from TanStackTranscript's layout effect. Keep the refresh notification out of
+  // the synchronous lane while the effect is committing, just like remeasureMounted.
+  if (prevOnChange) {
+    instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  }
+  try {
+    for (const { index, size } of changes) {
+      if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
+      const key = instance.options.getItemKey(index);
+      if (elements?.get(key)?.isConnected) continue;
+      if (instance.itemSizeCache.get(key) !== size) {
+        instance.resizeItem(index, size);
+      }
+    }
+  } finally {
+    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+    instance.options.onChange = prevOnChange;
+  }
+}
+
 class StableKeyHolder {
   private version: string | number | undefined;
   private box: { read: (index: number) => string | number };
@@ -128,6 +160,20 @@ class StableKeyHolder {
   }
 }
 
+/// Hands the scroll element's offset to the virtualizer when it moved since the last scroll event.
+/// A wheel step moves `scrollTop` before the browser delivers its scroll event, so a resize batch
+/// must anchor from the moved offset when it measures a row above the viewport.
+export function readOffsetIn(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  report: ((offset: number) => void) | null,
+): void {
+  const el = instance.scrollElement;
+  const last = (instance as unknown as { _lastElementOffset?: number })._lastElementOffset;
+  if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
+}
+
+const skipResizeAdjustmentDuringScroll = (): false => false;
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -138,6 +184,8 @@ class StableKeyHolder {
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const readOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const offsetReadRef = useRef(false);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   useLayoutEffect(() => {
@@ -151,7 +199,14 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     getScrollElement: options.getScrollElement,
     estimateSize: options.estimateSize,
     getItemKey,
-    measureElement: options.measureElement,
+    measureElement: (element, _entry, instance) => {
+      if (!offsetReadRef.current) {
+        offsetReadRef.current = true;
+        queueMicrotask(() => (offsetReadRef.current = false));
+        readOffsetIn(instance, readOffsetRef.current);
+      }
+      return options.measureElement(element);
+    },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
     scrollEndThreshold: options.scrollEndThreshold,
@@ -171,10 +226,26 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         }
       }),
     observeElementOffset: (instance, cb) => {
-      syncOffsetRef.current = (offset: number) => cb(offset, false);
-      const cleanup = observeElementOffset(instance, cb);
+      const reportOffset = (offset: number, scrolling: boolean) => {
+        const adjustment = instance.shouldAdjustScrollPositionOnItemSizeChange;
+        if (adjustment === undefined || adjustment === skipResizeAdjustmentDuringScroll) {
+          // A growing row must not compete with a wheel gesture. At rest, let TanStack
+          // decide which rows are above the viewport and need to move the scroll position.
+          instance.shouldAdjustScrollPositionOnItemSizeChange = scrolling
+            ? skipResizeAdjustmentDuringScroll
+            : undefined;
+        }
+        cb(offset, scrolling);
+      };
+      syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
+      readOffsetRef.current = (offset: number) => reportOffset(offset, true);
+      const cleanup = observeElementOffset(instance, reportOffset);
       return () => {
         syncOffsetRef.current = null;
+        readOffsetRef.current = null;
+        if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
+          instance.shouldAdjustScrollPositionOnItemSizeChange = undefined;
+        }
         cleanup?.();
       };
     },
@@ -190,7 +261,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }
     },
   });
-
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
   // accumulate unbounded dead string keys in the JS heap.
   useLayoutEffect(() => {
@@ -235,6 +305,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
+    refreshItemSizes: (changes) => {
+      const instance = latestRef.current;
+      readOffsetIn(instance, readOffsetRef.current);
+      refreshItemSizesInInstance(instance, changes);
+    },
     cancelScroll: () => latestRef.current.cancelScroll(),
     measure: () => latestRef.current.measure(),
   }));
