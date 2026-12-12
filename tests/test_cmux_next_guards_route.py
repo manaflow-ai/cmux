@@ -45,11 +45,8 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
         for name in ("fast-check-route", "security-holes", "workflow-start-lint"):
             with self.subTest(job=name):
                 runs_on = jobs[name]["runs-on"]
-                # The classifier is a small control-plane read on the lane-host pool. The other control jobs stay
-                # on the persistent cmux-linux pool.
-                expected = "cmux-lane-host-linux" if name == "fast-check-route" else "cmux-linux"
-                expected_suffix = f"|| '{expected}' " + "}}"
-                self.assertTrue(runs_on.endswith(expected_suffix), runs_on)
+                # All three control-plane guards run on the unified cmux-linux pool (cmux-lane-host-linux retired).
+                self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
                 self.assertIn("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'", runs_on)
                 self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
 
