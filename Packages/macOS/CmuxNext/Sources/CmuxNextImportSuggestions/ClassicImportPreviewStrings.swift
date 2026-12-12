@@ -1,8 +1,9 @@
 public import Foundation
 
-/// The classic import prompt's words (table `ImportSuggestions`), in plain sentences (Leo 2026-11-15, on the
-/// label-and-number list it replaced: "this is kinda strange. what happened here?") for one classic save: what comes
-/// over and when classic saved it, what opening it does, then only the cautions that apply. A count of zero never shows.
+/// The classic import prompt's words (table `ImportSuggestions`) for one classic save: which classic app saved it and
+/// when, what comes over as one row a kind with its count and symbol (each row a whole phrase, never the bare
+/// label-and-number list Leo found strange on 2026-11-15; a count of zero never shows), then only the cautions that
+/// apply and that classic stays as it is.
 public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
     /// What one classic save brings, as the daemon previewed it.
     public var workspaces, browserTabs, filePages, sshWorkspaces, agentChats, skippedCloudVMs, cleanup: Int
