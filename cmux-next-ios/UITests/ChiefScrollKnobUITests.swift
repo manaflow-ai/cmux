@@ -54,9 +54,13 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         let again = (low - known) / 50 - 2
         XCTAssertGreaterThan(again, 20, "back down, the window (from message \(low)) is far from the oldest message known (\(known))")
         send("begin", ["name": "knob-up-again", "trace": true])
-        send("deep", ["pages": again], timeout: wait)
-        send("end")
+        // Read half way: there the reader is in the middle of what the phone knows and at the top
+        // of the rows held. At the end of the way both bars are near the top of the track (two
+        // pages short of the oldest message known), 5 to 7 pt apart, which says little.
+        send("deep", ["pages": again / 2], timeout: wait)
         let far = Self.knobNow(try XCTUnwrap(state()))
+        send("deep", ["pages": again - again / 2], timeout: wait)
+        send("end")
         send("begin", ["name": "knob-flings"])
         for _ in 0..<8 {
             fling(towardOlder: false)
@@ -77,9 +81,10 @@ class ChiefScrollKnobCase: ChiefBenchCase {
         // At the newest message the bar ends at the end of its track.
         let track = try XCTUnwrap(jumped["knobTrack"] as? [Double]), bar = try XCTUnwrap(Self.knobNow(jumped)["anchored"])
         XCTAssertEqual(bar[0] + bar[1], track[1] - 3, accuracy: Self.bar, "on the newest message the bar ends at the end of its track (state \(jumped))")
-        // And far up it was far up: nowhere near where the system's place in the rows held put it.
-        let ours = try XCTUnwrap(far["anchored"], "the app's bar far up (\(far))"), system = try XCTUnwrap(far["held"], "the place in the rows held (\(far))")
-        XCTAssertGreaterThan(abs(ours[0] - system[0]), 5, "far up, the app's place \(ours[0]) is not the place in the rows held \(system[0])")
+        // And half way up it was half way up: nowhere near where the system's place in the rows
+        // held put it (66 to 206 pt apart on a 519 pt track in a run of this trip).
+        let ours = try XCTUnwrap(far["anchored"], "the app's bar half way up (\(far))"), system = try XCTUnwrap(far["held"], "the place in the rows held (\(far))")
+        XCTAssertGreaterThan(abs(ours[0] - system[0]), 40, "half way up, the app's place \(ours[0]) is not the place in the rows held \(system[0])")
     }
 
     /// 44 pages up (the phone knows 2,200 messages), the jump back to the newest message (the
