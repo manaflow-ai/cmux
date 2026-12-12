@@ -1694,7 +1694,7 @@ jobs:
               sudo -n sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             fi
             if ! bwrap --unshare-all --ro-bind / / true; then
-              echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap (user namespaces refused) and has no passwordless sudo: set kernel.apparmor_restrict_unprivileged_userns=0 in the host's /etc/sysctl.d or install build-fleet/swift-linux-builder/pool/image/bwrap-userns.sh; the machine's failure, not the tests'"
+              echo "::error::runner ${RUNNER_NAME:-?} cannot start bwrap (user namespaces refused) and has no passwordless sudo: set kernel.apparmor_restrict_unprivileged_userns=0 in the host's /etc/sysctl.d or give /usr/bin/bwrap an AppArmor profile with userns; the machine's failure, not the tests'"
               exit 1
             fi
           fi
