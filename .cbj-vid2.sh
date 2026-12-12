@@ -9,3 +9,5 @@ for side in head; do
   echo "== $side"; grep -E "^ANCHOR|\(pass\)|\(fail\)" /tmp/v.log | cut -c1-220; grep -iE "error|timeout|webkit|launch" /tmp/v.log | head -15 | cut -c1-300
   ls -la $FAST_CHECKS_OUT/$side
 done
+cp $FAST_CHECKS_OUT/head/*.webm $FAST_CHECKS_OUT/ && ls -la $FAST_CHECKS_OUT
+echo "video run: failing on purpose so the failed-step artifact keeps the webms"; exit 1
