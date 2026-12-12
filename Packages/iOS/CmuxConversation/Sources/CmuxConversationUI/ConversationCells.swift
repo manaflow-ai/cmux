@@ -75,7 +75,12 @@ final class MessageCell: UICollectionViewCell {
     private var timeLabelSizedFor: (text: String?, font: UIFont?)?
 
     /// Swipe-left timestamp reveal, 0...1 of the reveal distance (applied by the controller).
-    var timestampReveal: CGFloat = 0 { didSet { applyShifts() } }
+    var timestampReveal: CGFloat = 0 {
+        didSet {
+            if oldValue <= 0, timestampReveal > 0 { placeTimeLabel() }
+            applyShifts()
+        }
+    }
     /// Drawer travel at a full reveal (set per swipe); see `TimestampDrawerRows`.
     var timestampRevealDistance: CGFloat = 58 { didSet { applyShifts() } }
     /// Swipe-right reply drag offset in points (the bubble's travel).
@@ -90,6 +95,10 @@ final class MessageCell: UICollectionViewCell {
     /// it), for a reply that joins the thread block above; the transcript
     /// sets it from the row spacing before `configure`.
     var threadLeadIn: CGFloat = 0
+    /// How far above the row's bottom the line ends, with a round end, when
+    /// the next row draws none of it; the transcript sets it before
+    /// `configure`.
+    var threadStopsShort: CGFloat = 0
     /// Clips the line at a row edge it runs on across, so it does not
     /// overlap the neighbor's (the color is translucent).
     private let threadClip = CALayer()
@@ -111,6 +120,12 @@ final class MessageCell: UICollectionViewCell {
         // A row scrolled on before its effect glyphs were rendered ahead
         // shows them when ready instead of typesetting them in the frame.
         textLabel.rendersEffectsOffMainThread = true
+        // A bubble's text is drawn on a background thread at commit, as the
+        // Feed's and the agent chat's rows do. Drawing its glyphs was the
+        // largest single cost of a frame that shows a screen of new rows
+        // (stack samples of a status-bar tap, 2026-12-10: 8 to 22 ms of a
+        // 28 to 48 ms frame in CoreGraphics' glyph drawing on the main thread).
+        for label in [textLabel, quoteLabel, emojiLabel] as [UILabel] { label.layer.drawsAsynchronously = true }
         emojiLabel.font = .systemFont(ofSize: ConversationTheme.emojiOnlyFontSize)
         emojiLabel.numberOfLines = 0
         footerLabel.font = ConversationTheme.footerFont
@@ -120,7 +135,7 @@ final class MessageCell: UICollectionViewCell {
         editedLabel.textColor = .systemBlue
         repliesLabel.font = ConversationTheme.footerFont
         repliesLabel.textColor = .systemBlue
-        quoteRepliesLabel.font = ConversationTheme.footerFont
+        quoteRepliesLabel.font = ConversationTheme.quoteRepliesFont
         quoteRepliesLabel.textColor = .systemBlue
         failedBadge.tintColor = ConversationTheme.notDelivered
         failedBadge.contentMode = .scaleAspectFit
@@ -209,7 +224,7 @@ final class MessageCell: UICollectionViewCell {
             quoteBubble.strokeColor = quote.isOutgoing ? ConversationTheme.quoteOutgoingStroke : ConversationTheme.quoteStroke
             quoteBubble.frame = quoteFrame
             quoteLabel.font = ConversationTheme.quoteFont
-            quoteLabel.text = quote.text
+            quoteLabel.text = quote.line
             quoteLabel.textColor = quote.isOutgoing ? ConversationTheme.quoteOutgoingText : ConversationTheme.quoteText
             quoteLabel.frame = quoteTextFrame
         } else {
@@ -410,18 +425,24 @@ final class MessageCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         placeShiftable()
-        guard let cellLayout else { return }
-        // The time waits just past the trailing edge until a swipe reveals it.
-        // Measured only when its text or font changes (layout runs on every
-        // reuse and scroll-in).
+        guard cellLayout != nil else { return }
+        placeTimeLabel()
+        replyIndicator.place(at: replyIndicatorCenter)
+        applyShifts()
+    }
+
+    /// The time waits just past the trailing edge, clear, until a swipe reveals it. It is
+    /// measured and placed while a swipe shows it, not for every row a scroll brings in: in
+    /// a long history each row's time is new text to measure (8 ms of a page of rows, stack
+    /// samples, 2026-12-10). Its size is kept until its text or font changes.
+    private func placeTimeLabel() {
+        guard let cellLayout, timestampReveal > 0 else { return }
         if timeLabelSizedFor?.text != timeLabel.text || timeLabelSizedFor?.font != timeLabel.font {
             timeLabel.bounds.size = Self.timeLabelSize(timeLabel)
             timeLabelSizedFor = (timeLabel.text, timeLabel.font)
         }
         let anchor = cellLayout.contentFrame
         timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0, safeRight: safeSides.right), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
-        replyIndicator.place(at: replyIndicatorCenter)
-        applyShifts()
     }
 
     private func configureFiles(model: MessageRowModel, layout: MessageCellLayout) {
@@ -694,16 +715,21 @@ final class MessageCell: UICollectionViewCell {
             }
             thread.top = .cap(y: threadLeadIn)
         }
+        var runsBelow = layout.threadRunsBelow
+        if threadStopsShort > 0, case let .cap(y) = thread.bottom {
+            thread.bottom = .cap(y: y - threadStopsShort)
+            runsBelow = false
+        }
         threadLine.path = thread.path
         threadLine.isHidden = false
         let clipsTop = layout.threadArrival == .line
-        guard clipsTop || layout.threadRunsBelow else {
+        guard clipsTop || runsBelow else {
             threadLine.mask = nil
             return
         }
         // Generous sideways: only the clipped edges matter.
         let top = clipsTop ? thread.top.y : -10_000
-        let bottom = layout.threadRunsBelow ? layout.height : layout.height + 10_000
+        let bottom = runsBelow ? layout.height : layout.height + 10_000
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         threadClip.backgroundColor = UIColor.black.cgColor

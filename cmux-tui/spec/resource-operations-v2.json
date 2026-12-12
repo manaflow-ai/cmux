@@ -21743,6 +21743,18 @@
             },
             "description": "With workspace: pending before the app makes it, created once it exists, done once made."
           },
+          "terminal_resumes": {
+            "required": false,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "JsonValue"
+              },
+              "max_items": 256
+            },
+            "description": "With workspace done, local terminals and their planned agent sessions. A replay never resumes them again."
+          },
           "next_workspace": {
             "required": false,
             "type": {
