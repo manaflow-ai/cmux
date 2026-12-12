@@ -3218,12 +3218,17 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
     return steps, info
 
 
-def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict) -> bool:
+def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, env: dict | None = None) -> bool:
     """STEPS (route_plan's) on the copy before STAGE's shots, recorded in INFO's passes; stops at the first that
     fails. INFO["arrived"] says every pass got there: a release copy cannot read back its top page (that is
-    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest."""
+    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest.
+
+    ENV is the environment the copy was launched with (a kit look's prepare_kit_home env), else the side's. The
+    daemon's socket directory is scoped by HOME (cmux-daemon-launch-core runtime_scope): a kit copy runs on
+    capture/home, so a route step under the look's own HOME dialed another scope's socket and answered "no cmux
+    session is running" (cmux#74932 and about 15 other PRs, 2026-12-12: the look shot Chief Home)."""
     cli = side.app() / "Contents/Resources/bin/cmux"
-    env = {**os.environ, **side.env()}
+    env = dict(env) if env is not None else {**os.environ, **side.env()}
     done = []
     for step in steps:
         started = time.monotonic()
@@ -3400,7 +3405,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("before"):
             try:
                 if route_steps:
-                    arrive("before", route_steps, sock, side, receipt["route"])
+                    arrive("before", route_steps, sock, side, receipt["route"], env=step_env)
                 for index, mode in enumerate(("light", "dark")):
                     set_theme(sock, mode, side, pid)
                     # The first theme may be the one the copy has: only a later switch must show a change.
@@ -3445,7 +3450,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 pid, sock, repaint = copy_of(built_app)
                 if route_steps:
                     # A new copy launched on Chief Home again.
-                    arrive("after", route_steps, sock, side, receipt["route"])
+                    arrive("after", route_steps, sock, side, receipt["route"], env=step_env)
                 applied["app"] = ({"how": "the head's Swift swapped into a copy of NIGHTLY (swap-binary.sh)",
                                    "commit": planned.get("daemon_from") or planned["head"]} if swapped else
                                   {"how": "fleet app build of the head (a fresh side copy)", "commit": planned["head"]})
