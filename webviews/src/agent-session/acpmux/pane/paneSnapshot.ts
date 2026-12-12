@@ -205,7 +205,7 @@ import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
 import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
-import { setSuggestedTasks } from "../offer/offersShown";
+import { setSuggestedTasks, subscribeSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
@@ -833,7 +833,7 @@ export function paneSnapshotEffect({
       if (typeof sessionId === "string") agentAvatarChanged(sessionId);
     },
     applySuggestedTasks(on) {
-      if (setSuggestedTasks(on === true)) directClient.current?.suggestedTasksChanged();
+      setSuggestedTasks(on === true);
     },
     applyRemoteControl(value) {
       setRemoteControl(value);
@@ -922,6 +922,7 @@ export function paneSnapshotEffect({
   // window.cmuxAcpmuxBridge stays the document's.
   const unregisterViewBridge =
     paneView !== null && window.cmuxAcpmuxBridge ? registerViewBridge(paneView, window.cmuxAcpmuxBridge) : undefined;
+  const unsubscribeSuggestedTasks = subscribeSuggestedTasks(() => directClient.current?.suggestedTasksChanged());
   // On the shared page host, pushes arrive as events once the bridge exists.
   const pageHost = pageHostClient();
   if (pageHost) void startHostEvents(pageHost, paneView).catch(() => undefined);
@@ -3534,6 +3535,7 @@ export function paneSnapshotEffect({
     pendingPaneDraw.forget();
     unregisterHiddenFlush();
     unregisterViewBridge?.();
+    unsubscribeSuggestedTasks();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
     unwatchSignIn();
