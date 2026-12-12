@@ -1231,6 +1231,7 @@ def cmd_clock_serve(args):
     s.bind((args.bind, args.port))
     print(json.dumps({"listening": s.getsockname()[1]}), flush=True)
     end = time.time() + args.seconds
+    refused = False
     while time.time() < end:
         r, _, _ = (_readable([s, sys.stdin], 0.5), [], [])
         if sys.stdin in r and not os.read(sys.stdin.fileno(), 4096):
@@ -1238,7 +1239,19 @@ def cmd_clock_serve(args):
         if s not in r:
             continue
         data, peer = s.recvfrom(64)
-        s.sendto(data[:8] + struct.pack("!Q", mono_ns()), peer)
+        try:
+            s.sendto(data[:8] + struct.pack("!Q", mono_ns()), peer)
+        except OSError as e:
+            # A refused reply (macOS Local Network privacy: Errno 65 for a process started over ssh) was silent:
+            # the probe saw only "no clock replies". Say it once on stdout; clock_once reads it into its error.
+            if not refused:
+                print(json.dumps({"reply_error": f"{type(e).__name__}: {e}", "to": peer[0]}), flush=True)
+            refused = True
+
+
+CLOCK_REPLY_REFUSED = (
+    "macOS Local Network privacy refused the host's UDP clock reply: a /usr/bin/python3 started over ssh has no "
+    "Local Network grant. The clock retries over TCP (an accepted socket's reply gets through).")
 
 
 LOCALNET_FIX = (
@@ -3027,6 +3040,7 @@ class Orchestrator:
         srv = self.host.popen(f"{self.py} {self.me} clock-serve --bind {self.a.host_ip} "
                               f"--port 0 --seconds 180")
         line = readline(srv, time.time() + 45)
+        out, udp = None, ""
         try:
             port = json.loads(line or "{}").get("listening")
             if not port:
@@ -3039,10 +3053,42 @@ class Orchestrator:
             except RuntimeError as e:
                 if tailnet(self.a.host_ip):
                     raise RuntimeError(f"{e}\n{TAILNET_UDP}") from None
-                raise
+                if "no clock replies" not in str(e):
+                    raise
+                said = readline(srv, time.time() + 2)
+                why = (json.loads(said) if (said or "").startswith("{") else {}).get("reply_error")
+                udp = str(e) + (f"\nclock-serve on {self.a.host} could not reply: {why}\n{CLOCK_REPLY_REFUSED}"
+                                if why else "")
         finally:
             srv.terminate()
+        if out is None:
+            # The UDP reply was refused or lost; an accepted TCP socket's reply gets through (clock_serve_tcp).
+            try:
+                r = self.clock_once_tcp_to_host()
+            except RuntimeError as e:
+                raise RuntimeError(f"{udp}\nthe TCP clock to {self.a.host_ip} failed too: {e}") from None
+            r["udp_error"] = udp[-300:]
+            return r
         return json.loads(out.strip().splitlines()[-1])
+
+    def clock_once_tcp_to_host(self):
+        """The TCP clock in ssh mode: clock-serve --tcp on the host, clock-probe --tcp from the viewer. The offset
+        sign is the UDP probe's (host minus viewer): the host serves, as there."""
+        srv = self.host.popen(f"{self.py} {self.me} clock-serve --tcp --bind {self.a.host_ip} "
+                              f"--port 0 --seconds 180")
+        line = readline(srv, time.time() + 45)
+        try:
+            port = json.loads(line or "{}").get("listening")
+            if not port:
+                raise RuntimeError(f"clock-serve --tcp on {self.a.host} did not start: {line!r}")
+            out = self.viewer.run(f"{self.py} {self.me} clock-probe --tcp --addr {self.a.host_ip}:{port} "
+                                  f"--count {self.a.clock_count} --max-seconds {CLOCK_PROBE_SECONDS}",
+                                  timeout=CLOCK_PROBE_SECONDS + 60)
+        finally:
+            srv.terminate()
+        r = json.loads(out.strip().splitlines()[-1])
+        r["path"] = "tcp viewer->host"
+        return r
 
     def clock_once_tcp(self):
         viewer_ip = self.viewer_lan_ip()

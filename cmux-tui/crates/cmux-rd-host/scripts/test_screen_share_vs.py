@@ -582,25 +582,53 @@ class TailnetHostIpTests(unittest.TestCase):
         self.assertFalse(vs.tailnet("cmux20"))
 
     def clock_failure(self, host_ip):
+        with self.assertRaises(RuntimeError) as cm, contextlib.redirect_stderr(io.StringIO()):
+            vs.Orchestrator.clock(self.clock_rig(host_ip)[0])
+        return str(cm.exception)
+
+    def clock_rig(self, host_ip, refused=False, tcp_answers=False):
+        """An Orchestrator stand-in whose UDP clock gets no replies; REFUSED: the host's clock-serve says its reply
+        was refused; TCP_ANSWERS: the viewer's clock-probe --tcp answers."""
         import queue
         import types
-        def serve(cmd):  # a fresh clock server per try, each saying it listens
+        cmds = []
+
+        def popen(cmd):
+            cmds.append(cmd)
             srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
             srv.lines.put('{"listening": 4000}')
+            if refused and "--tcp" not in cmd:
+                srv.lines.put('{"reply_error": "OSError: [Errno 65] No route to host", "to": "192.0.2.9"}')
             return srv
 
-        def fail(cmd, timeout=120):
+        def run(cmd, timeout=120):
+            cmds.append(cmd)
+            if tcp_answers and "--tcp" in cmd:
+                return '{"offset_ns": 1000, "rtt_ns": 400000, "replies": 5}\n'
             raise RuntimeError("viewer: clock-probe: exit 1: no clock replies")
         me = types.SimpleNamespace(
             a=types.SimpleNamespace(host="mac-a", host_ip=host_ip, clock_count=5),
             py="python3", me="screen-share-vs.py",
-            host=types.SimpleNamespace(popen=serve),
-            viewer=types.SimpleNamespace(run=fail), CLOCK_TRIES=2)
+            host=types.SimpleNamespace(popen=popen),
+            viewer=types.SimpleNamespace(run=run), CLOCK_TRIES=2)
         me.clock_over_peer = lambda: False
         me.clock_once = lambda: vs.Orchestrator.clock_once(me)
-        with self.assertRaises(RuntimeError) as cm, contextlib.redirect_stderr(io.StringIO()):
-            vs.Orchestrator.clock(me)
-        return str(cm.exception)
+        me.clock_once_tcp_to_host = lambda: vs.Orchestrator.clock_once_tcp_to_host(me)
+        return me, cmds
+
+    def test_a_refused_udp_clock_reply_is_named_and_the_clock_falls_back_to_tcp(self):
+        # 2026-12-09: every rate run with one host died at "no clock replies"; its python's replies were refused.
+        me, cmds = self.clock_rig("192.0.2.10", refused=True, tcp_answers=True)
+        r = vs.Orchestrator.clock_once(me)
+        self.assertEqual((r["offset_ns"], r["path"]), (1000, "tcp viewer->host"))
+        self.assertIn("Errno 65", r["udp_error"])
+        self.assertIn("clock-serve --tcp --bind 192.0.2.10", cmds[2])
+        self.assertIn("clock-probe --tcp --addr 192.0.2.10:4000", cmds[3])
+
+    def test_a_clock_failure_over_udp_and_tcp_names_both(self):
+        msg = self.clock_failure("192.0.2.10")
+        self.assertIn("no clock replies", msg)
+        self.assertIn("the TCP clock to 192.0.2.10 failed too", msg)
 
     def test_a_clock_failure_on_a_tailnet_host_ip_names_the_cause(self):
         msg = self.clock_failure("100.101.102.103")
@@ -608,7 +636,7 @@ class TailnetHostIpTests(unittest.TestCase):
         self.assertIn("LAN address", msg)
 
     def test_a_clock_failure_on_a_lan_host_ip_is_left_as_is(self):
-        self.assertNotIn("LAN address", self.clock_failure("172.20.21.250"))
+        self.assertNotIn("LAN address", self.clock_failure("192.0.2.10"))
 
 
 class ClockServeStartFailure(unittest.TestCase):
