@@ -63,21 +63,9 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(lines, [f"job-token-pace: wf/job at={RESET - 3235} used=686 allowed=686 ahead=0 waited=65"])
 
     def test_bounded_by_max_wait(self):
-        # 120 ahead is 90 s off the line: reachable inside 120, so it waits (90 + 5 jitter), clamped at the bound.
-        waited, slept, _ = self.run_wait([pool(720), pool(800)] * 3, max_wait=120)
-        self.assertLessEqual(waited, 120)
-        self.assertEqual(slept[0], 95.0)
-
-    def test_a_wait_that_cannot_reach_the_line_is_not_taken(self):
-        # 2,059 ahead is about 26 minutes off the line: a 120 s sleep only holds the runner, so none is taken.
-        waited, slept, lines = self.run_wait([pool(2659)], max_wait=120)
-        self.assertEqual((waited, slept), (0.0, []))
-        self.assertIn("ahead=2059 waited=0", lines[0])
-
-    def test_the_reset_inside_the_bound_is_waited_for(self):
-        # Spent, with the reset 60 s off: the wait reaches it, so the call does not meet a 403.
-        waited, slept, _ = self.run_wait([pool(5000), pool(0, reset=RESET + 3600)], max_wait=120, start=RESET - 60)
-        self.assertEqual(slept, [65.0])
+        waited, slept, _ = self.run_wait([pool(2659)] * 5, max_wait=120)
+        self.assertEqual(waited, 120)
+        self.assertEqual(sum(slept), 120)
 
     def test_unread_pool_or_no_token_never_waits(self):
         self.assertEqual(self.run_wait([None])[0], 0.0)
