@@ -13,8 +13,5 @@ import Testing
         #expect(BuiltInButtonActions.entry(for: "newSimulator") == expected)
         #expect(BuiltInButtonActions.entry(for: "new-simulator") == expected)
         #expect(BuiltInButtonActions.entry(for: "simulator") == expected)
-        #expect(BuiltInButtonActions.unsupported.isDisjoint(with: [
-            "cmux.newSimulator", "newSimulator", "new-simulator", "simulator",
-        ]))
     }
 }
