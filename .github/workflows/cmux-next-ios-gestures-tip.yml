@@ -50,6 +50,7 @@ jobs:
     if: ${{ !cancelled() && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false' }}
     permissions:
       contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
     uses: ./.github/workflows/cmux-next-ios-gestures.yml
     with:
       sha: ${{ github.sha }}

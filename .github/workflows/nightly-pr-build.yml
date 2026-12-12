@@ -50,7 +50,7 @@ jobs:
     with:
       name: nightly-pr-build
     secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      CI_INFRA_DEPLOY_KEY: \${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
   # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner
@@ -73,7 +73,7 @@ jobs:
 
   route:
     name: nightly pr build route (advisory)
-    needs: [ci-infra-overlay, coalesce]
+    needs: [coalesce]
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && (vars.CI_NIGHTLY_PR_BUILD || '1') != '0' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.CI_NIGHTLY_LINUX_RUNNER || 'cmux-linux-nightly') || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
@@ -136,12 +136,14 @@ jobs:
     needs: [route]
     if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.swift == 'true' }}
     # A thin cmux-ci client: the fleet controller is tailnet-only, so it runs on the gateway runner.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The client waits up to QUEUE_WAIT_S (20 min) queued plus 3600 s running, with slack.
     timeout-minutes: 90
     # checks: read lets the job see the fleet verdict already posted on its head (the step below).
     permissions:
       checks: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     strategy:
       # One arch's red cancels the other's wait. The reds seen are arch-independent: a Swift error in the
       # head or base, or the fleet refusing the step (source depot full), so the second arch only repeats it
