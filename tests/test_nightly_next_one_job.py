@@ -10,6 +10,7 @@ build/sign pipeline jobs skip in that mode. Setting the variable to `off` keeps 
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -300,13 +301,68 @@ echo provenance > "$2.ref"
         self.assertLess(retry, shadow_join)
         self.assertLess(shadow_join, stray_first)
         self.assertLess(stray_first, first_secret)
-        self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
         self.assertEqual((steps[shadow_join].get("with") or {}).get("mode"), "join")
         for index in (shadow_start, shadow_join):
             self.assertEqual(steps[index].get("continue-on-error"), True)
             condition = one_line(steps[index].get("if"))
             self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
             self.assertIn("!env.LEFT_SLOT", condition)
+
+    def test_signer_shadow_upload_is_a_fallback_only_on_a_confirmed_push(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts/nightly-sim"))
+        from expr import Evaluator, check_condition, render
+
+        steps = {s.get("name"): s for s in self.job["steps"]}
+        submit = steps["Sign a copy on the fleet's sign workers (shadow)"]
+        upload = steps["Upload unsigned app for signer shadow"]
+        retry = steps["Retry unsigned app upload for signer shadow"]
+        join = steps["Finish signer shadow upload before secrets"]
+        push = dict(event_name="push", ref="refs/heads/nightly-next", run_attempt="1",
+                    repository="manaflow-ai/cmux")
+        for changes, mode in [
+            ({}, "sync"), ({"repository": "other/cmux"}, "start"), ({"run_attempt": "2"}, "start"),
+            ({"event_name": "workflow_dispatch"}, "start"), ({"ref": "refs/heads/main"}, "start"),
+        ]:
+            ctx = dict(github={**push, **changes}, env={}, steps={},
+                       vars=dict(NIGHTLY_SIGNER_SHADOW="on"))
+            ev = Evaluator(ctx, {"cancelled": lambda: False})
+            self.assertEqual(render(submit["with"]["mode"], ev), mode)
+            for outcome, receipt in [("success", ""), ("failure", ""), ("failure", "true"), ("success", "true")]:
+                ctx["steps"][submit["id"]] = dict(outcome=outcome, outputs=dict(mode=mode, submitted=receipt))
+                expect = mode != "sync" or outcome != "success" or receipt != "true"
+                self.assertEqual(check_condition(upload["if"], ev), expect)
+                self.assertEqual(check_condition(join["if"], ev), mode == "start")
+                for result in ("failure", "success", "skipped"):
+                    ctx["steps"][upload["id"]] = dict(outcome=result)
+                    self.assertEqual(check_condition(retry["if"], ev), result == "failure")
+
+    def test_signer_shadow_requires_a_fresh_matching_receipt(self) -> None:
+        action = yaml.safe_load((ROOT / ".github/actions/nightly-sign-shadow/action.yml").read_text())
+        submit = next(s for s in action["runs"]["steps"] if s.get("id") == "submit")
+        self.assertEqual(action["outputs"]["submitted"]["value"], "${{ steps.submit.outputs.submitted }}")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "scripts").symlink_to(ROOT / "scripts")
+            app = work / "prepared-app-handoff/cmux-prepared-app.tar.gz"
+            app.parent.mkdir()
+            app.write_bytes(b"unsigned fixture")
+            digest = hashlib.sha256(app.read_bytes()).hexdigest()
+            client = work / "client"
+            client.write_text('#!/bin/bash\nif [[ "$1" == run ]]; then echo "$RECEIPT"; fi\n')
+            client.chmod(0o755)
+            output = work / "output"
+            receipt = dict(schema="ci-step-submission/v1", id="456", repo="owner/repo", ref="a" * 40,
+                           step_key=f"nightly-sign-shadow-123-1-{digest[:12]}", state="queued")
+            for changes, expected in [({}, True), ({"ref": "b" * 40}, False), ({"state": "failed"}, False),
+                                      ({"step_key": "wrong"}, False), ({"repo": "wrong"}, False), (None, False)]:
+                output.write_text("")
+                (work / "signer-shadow.json").write_text(json.dumps(receipt))
+                env = dict(PATH=os.environ["PATH"], RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(output),
+                           GITHUB_REPOSITORY=receipt["repo"], REF=receipt["ref"], GITHUB_RUN_ID="123",
+                           GITHUB_RUN_ATTEMPT="1", RECEIPT=json.dumps({**receipt, **(changes or {})}),
+                           CMUX_CI_CLIENT=str(client if changes is not None else work / "missing"))
+                subprocess.run(["bash", "-c", submit["run"]], check=True, cwd=work, env=env, capture_output=True)
+                self.assertEqual(output.read_text(), "submitted=true\n" if expected else "", changes)
 
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes

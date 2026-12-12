@@ -7308,6 +7308,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
       # Why: .github/actions/nightly-sign-shadow/action.yml (RFD 0265: the fleet's sign workers sign a copy)
       - name: Sign a copy on the fleet's sign workers (shadow)
+        id: signer-shadow
         if: *same-if-40
         continue-on-error: true
         timeout-minutes: 5
@@ -7315,9 +7316,13 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
-          mode: start
+          # A fresh push needs one confirmed handoff. Keep both uploads concurrent for reruns and dispatches.
+          mode: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && github.run_attempt == '1' && 'sync' || 'start' }}
       - name: Upload unsigned app for signer shadow
-        if: *same-if-40
+        if: >-
+          vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT &&
+          (steps.signer-shadow.outcome != 'success' || steps.signer-shadow.outputs.mode != 'sync' ||
+           steps.signer-shadow.outputs.submitted != 'true')
         id: signer-shadow-upload
         continue-on-error: true
         uses: *a-upload
@@ -7355,7 +7360,7 @@ jobs:
       - *set-up-node
       - *x56
       - name: Finish signer shadow upload before secrets
-        if: *same-if-40
+        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT && steps.signer-shadow.outputs.mode != 'sync'
         continue-on-error: true
         timeout-minutes: 6
         uses: ./.github/actions/nightly-sign-shadow

@@ -19,6 +19,13 @@ inputs:
     description: Execution mode (sync, start, or join).
     required: false
     default: "sync"
+outputs:
+  mode:
+    description: The requested execution mode.
+    value: ${{ inputs.mode }}
+  submitted:
+    description: True only for a synchronous submission with a matching fleet receipt.
+    value: ${{ steps.submit.outputs.submitted }}
 runs:
   using: composite
   steps:
@@ -27,11 +34,28 @@ runs:
       with:
         controller: ${{ inputs.controller }}
     - name: Upload the unsigned app and submit the signer shadow step
+      id: submit
       if: ${{ inputs.mode == 'sync' }}
       shell: bash
       env:
         REF: ${{ inputs.ref }}
-      run: bash scripts/ci/nightly-steps/sign-shadow-submit.sh
+      run: |
+        set -euo pipefail
+        receipt="$RUNNER_TEMP/signer-shadow.json"
+        rm -f "$receipt"
+        bash scripts/ci/nightly-steps/sign-shadow-submit.sh
+        # A missing client or app can return success without submitting anything.
+        [[ -s "$receipt" ]] || exit 0
+        digest="$(shasum -a 256 prepared-app-handoff/cmux-prepared-app.tar.gz | awk '{print $1}')"
+        key="nightly-sign-shadow-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${digest:0:12}"
+        if jq -es --arg repo "$GITHUB_REPOSITORY" --arg ref "$REF" --arg key "$key" '
+          length == 1 and (.[0] | .schema == "ci-step-submission/v1" and
+            .repo == $repo and .ref == $ref and .step_key == $key and
+            (.id | type == "string" and length > 0) and (.state == "queued" or .state == "running"))
+        ' "$receipt" >/dev/null; then
+          echo "submitted=true" >> "$GITHUB_OUTPUT"
+          echo "::notice title=signer shadow::Fleet accepted sha256:$digest. No duplicate GitHub upload needed."
+        fi
     - name: Start uploading the unsigned app for the fleet signer shadow
       if: ${{ inputs.mode == 'start' }}
       shell: bash
