@@ -29,6 +29,7 @@ pub mod config;
 pub mod control;
 pub(crate) mod creation_log;
 pub mod daemon_ready;
+pub mod file_range;
 pub mod folders;
 pub mod host;
 mod lane_buffer;
@@ -69,6 +70,7 @@ pub mod surface_input;
 pub mod timeline;
 pub mod traffic;
 pub mod upload;
+mod upload_resume;
 
 mod side_completion;
 mod workspace_cache;
