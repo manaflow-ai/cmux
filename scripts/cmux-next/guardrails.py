@@ -260,7 +260,7 @@ def escape_neighbours(lines: list[str], touched: set[int]) -> set[int]:
         i = number - 1
         out.update((i, i + 1))
         k = i
-        while 0 <= k < len(lines) and (COMMENT_LINE.match(lines[k]) or ATTRIBUTE_LINE.match(lines[k])):
+        while 0 <= k < len(lines) and swift_scope.comment_or_attribute(lines[k]):
             out.add(k + 1)
             k += 1
     return {i for i in out if 0 <= i < len(lines)}
