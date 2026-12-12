@@ -160,6 +160,7 @@ TWO_OBJECTS_LEFT = frozenset({
     "scripts/ci/nightly_interaction_latency.py",
     "scripts/ci/nightly_next_live_feed_check.py",
     "scripts/ci/pr_router.py",
+    "scripts/ci/refuse_stray_processes.py",
     "scripts/ci/run_python_test_lane.py",
     "scripts/ci/swiftpm_prefetch_binary_artifacts.py",
     "scripts/ci/test_reds.py",
