@@ -21,11 +21,7 @@
 //!   ids the mirror minted for added items: send those to the daemon) or
 //!   `{"refusal":"<code>"}`.
 //! - `view`: the flat rows (an array) of a view request on the shown
-//!   document. The mirror keeps the window's view (`sidebar_doc::view_cache`)
-//!   and rebuilds only the blocks the rows written since the last view
-//!   touched (a batch, an intent, the unwind and replay of pending intents),
-//!   so a change at 5,000 workspaces builds a few rows, not 5,000. A new
-//!   filter, collapsed set, window or section rebuilds it all.
+//!   document.
 //! - `drag_begin`: `{items:[id]}` (or a bare array): the acceptance table
 //!   `{row_key: {before, into, after, refusal?}}` over the rows of the last
 //!   view.
@@ -43,9 +39,8 @@
 use super::{
     Doc, Item, Op, Section, accept,
     plan::{self, PlanRequest},
-    reduce,
-    view::{Row, ViewRequest},
-    view_cache::ViewCache,
+    project, reduce,
+    view::{self, Row, ViewRequest},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -72,10 +67,7 @@ pub struct Mirror {
     /// A per-mirror random prefix of local ids, so ids minted after a
     /// relaunch never collide with ones the daemon stored earlier.
     local_prefix: String,
-    /// The window's view, patched per change (`sidebar_doc::view_cache`).
-    cache: ViewCache,
-    /// Its rows, flattened when a call needs them all (`view`, `drag_begin`).
-    rows: Option<Vec<Row>>,
+    rows: Vec<Row>,
 }
 
 fn refusal(reason: &str) -> Value {
@@ -154,9 +146,9 @@ impl Mirror {
         self.loaded
     }
 
-    /// The rows of the last view (`view`, `project`), flattened once per view.
-    pub fn rows(&mut self) -> &[Row] {
-        self.rows.get_or_insert_with(|| self.cache.rows())
+    /// The rows of the last view (`view`, `project`).
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
     }
 
     pub fn load(&mut self, input: &[u8]) -> Value {
@@ -167,9 +159,6 @@ impl Mirror {
         self.shown = doc.clone();
         self.confirmed = doc;
         self.loaded = true;
-        self.shown.record_touched(true);
-        self.cache.invalidate();
-        self.rows = None;
         let dropped = self.replay();
         json!({"ok": true, "revision": self.confirmed.revision.to_string(), "dropped": dropped})
     }
@@ -342,38 +331,24 @@ impl Mirror {
         }
     }
 
-    /// Reads a view request and brings the kept view up to the shown
-    /// document: only the blocks the changes since the last view touched
-    /// are rebuilt. Its rows are the next `drag_begin`'s.
+    /// Reads a view request and keeps its rows for `drag_begin`.
     pub fn view_rows(&mut self, input: &[u8]) -> Result<(), Value> {
         let request: ViewRequest = serde_json::from_slice(input).map_err(error)?;
-        if !self.loaded {
-            // Before `load` the shown document records nothing.
-            self.cache.invalidate();
-        }
-        let touched = self.shown.take_touched();
-        self.cache.refresh(&self.shown, request, touched);
-        self.rows = None;
+        self.rows = view::view(&self.shown, &request);
         Ok(())
     }
 
     pub fn view(&mut self, input: &[u8]) -> Value {
         match self.view_rows(input) {
-            Ok(()) => json!(self.rows()),
+            Ok(()) => json!(self.rows),
             Err(e) => e,
         }
     }
 
     pub fn project(&mut self, input: &[u8]) -> Value {
-        serde_json::from_str(&self.project_json(input)).unwrap_or_else(error)
-    }
-
-    /// `project`'s answer as the FFI hands it over: serialized straight from
-    /// the kept view (no JSON value tree, no copy of the rows' records).
-    pub fn project_json(&mut self, input: &[u8]) -> String {
         match self.view_rows(input) {
-            Ok(()) => self.cache.projection_json(&self.shown),
-            Err(e) => e.to_string(),
+            Ok(()) => json!(project::project(&self.shown, &self.rows)),
+            Err(e) => e,
         }
     }
 
@@ -389,10 +364,7 @@ impl Mirror {
     }
 
     /// The acceptance table of a `drag_begin` request over the last view's rows.
-    pub fn acceptance(
-        &mut self,
-        input: &[u8],
-    ) -> Result<BTreeMap<String, accept::Acceptance>, Value> {
+    pub fn acceptance(&self, input: &[u8]) -> Result<BTreeMap<String, accept::Acceptance>, Value> {
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Items {
@@ -401,8 +373,7 @@ impl Mirror {
         }
         let (Items::List(items) | Items::Object { items }) =
             serde_json::from_slice::<Items>(input).map_err(error)?;
-        let rows = self.rows.get_or_insert_with(|| self.cache.rows());
-        Ok(accept::drag_begin(&self.shown, rows, &items))
+        Ok(accept::drag_begin(&self.shown, &self.rows, &items))
     }
 
     pub fn drag_begin(&mut self, input: &[u8]) -> Value {
