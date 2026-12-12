@@ -538,6 +538,11 @@ jobs:
     if: needs.promote.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && needs.plan.outputs.dry_run != 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     timeout-minutes: 5
+    # The job reads the cmux-bot App key in a dispatchable workflow, so the key stays behind the environment whose
+    # branch policy allows feat-cmux-next only, as promote and widen beside it (tests/test_supplychain_security.py).
+    environment:
+      name: cmux-vm-production
+      deployment: false
     permissions:
       actions: write
     steps:
