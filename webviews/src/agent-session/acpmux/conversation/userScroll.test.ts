@@ -52,3 +52,38 @@ for (const end of ["pointercancel", "lostpointercapture", "buttons=0", "blur"])
     expect(intent.isScrollbarDragging()).toBe(false);
     expect(intent.isHeld()).toBe(true);
   });
+
+test("scroll keys reach the transcript from its shadow root and from the document body", () => {
+  const { node, intent } = scroller();
+  const { document, KeyboardEvent } = dom!.window;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  root.append(node);
+  const reply = node.querySelector("span")!;
+  const scrollKey = () => new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, composed: true });
+
+  reply.dispatchEvent(scrollKey());
+  expect(intent.scrolledByHand()).toBe(true);
+  intent.reset();
+
+  document.body.dispatchEvent(scrollKey());
+  expect(intent.scrolledByHand()).toBe(true);
+});
+
+test("scroll keys in a shadow root preserve editable fields and other panes", () => {
+  const { node, intent } = scroller();
+  const { document, KeyboardEvent } = dom!.window;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = host.attachShadow({ mode: "open" });
+  const editor = document.createElement("textarea");
+  const sibling = document.createElement("div");
+  node.append(editor);
+  root.append(node, sibling);
+  const scrollKey = () => new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, composed: true });
+
+  editor.dispatchEvent(scrollKey());
+  sibling.dispatchEvent(scrollKey());
+  expect(intent.isHeld()).toBe(false);
+});
