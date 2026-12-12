@@ -43,7 +43,7 @@ import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
 import { turnOpener } from "../conversation/bareReferences";
 import { cssTimeMs } from "../conversation/fold";
-import { ANCHORED_COLLAPSE_EVENT, atFoldBottom } from "../conversation/foldAnchor";
+import { ANCHORED_COLLAPSE_EVENT } from "../conversation/foldAnchor";
 import { installGutterSelect } from "../conversation/gutterSelect";
 import { keptPrefix } from "../conversation/prefixFlatMap";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
@@ -1219,13 +1219,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         event.preventDefault();
         return;
       }
-      if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
+      if (typeof opening !== "boolean") return;
+      event.preventDefault();
+      if (!followingRef.current || pendingScrollRef.current) return;
       // Release follow before an open is measured, so the hold and the bottom pin never compete.
       if (opening) {
         stopFollowing();
-      } else if (atFoldBottom(el.scrollTop, el.clientHeight, el.scrollHeight, 2)) {
-        // A close at the bottom lets the list pin the end. The header moves with the rows above it.
-        event.preventDefault();
       }
     };
     el.addEventListener(ANCHORED_COLLAPSE_EVENT, holdDisclosure);
