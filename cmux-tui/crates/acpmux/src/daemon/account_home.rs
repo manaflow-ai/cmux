@@ -47,10 +47,10 @@ pub(crate) fn home_to_pin(
     }
     let env_home = env_home?;
     let rootish = [std::path::Path::new("/var/root"), std::path::Path::new("/root")];
-    if !rootish.iter().any(|r| env_home == *r) {
+    if !rootish.contains(&env_home) {
         return None;
     }
-    let account = account.filter(|a| !rootish.iter().any(|r| a == r))?;
+    let account = account.filter(|a| !rootish.contains(a))?;
     Some(account.to_path_buf())
 }
 
