@@ -105,6 +105,8 @@ mod new_group_top_tests;
 mod new_workspace_default_top_tests;
 #[cfg(test)]
 mod new_workspace_top_tests;
+#[cfg(test)]
+mod old_write_group_place_tests;
 pub(crate) mod palette_usage;
 pub(crate) mod palette_usage_ops;
 #[cfg(test)]
@@ -143,6 +145,7 @@ pub(crate) mod sidebar_doc_create;
 pub(crate) mod sidebar_doc_legacy;
 pub(crate) mod sidebar_doc_ops;
 pub(crate) mod sidebar_doc_order;
+pub(crate) mod sidebar_doc_slot;
 pub(crate) mod sidebar_doc_store;
 pub(crate) mod sidebar_doc_sync;
 pub(crate) mod sidebar_doc_workspace_move;

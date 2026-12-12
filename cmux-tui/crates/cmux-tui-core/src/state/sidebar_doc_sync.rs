@@ -88,10 +88,10 @@ pub(crate) fn create_triggers(transaction: &Transaction<'_>) -> anyhow::Result<(
            WHEN OLD.pinned = 1
          BEGIN INSERT OR IGNORE INTO sidebar_doc_dirty(kind, a) VALUES('flag', OLD.workspace_key); END;",
     )?;
-    Ok(())
+    super::sidebar_doc_slot::create_triggers(transaction)
 }
 
-fn dirty_table(connection: &Connection) -> anyhow::Result<bool> {
+pub(super) fn dirty_table(connection: &Connection) -> anyhow::Result<bool> {
     Ok(connection
         .query_row(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sidebar_doc_dirty'",
@@ -556,7 +556,8 @@ fn sync_group(
         }
         return Ok(());
     };
-    if group_item(batch.doc(), id).is_none() {
+    let made = group_item(batch.doc(), id).is_none();
+    if made {
         let machine: String = connection
             .query_row(
                 "SELECT session_id FROM personal_workspaces WHERE group_id = ?1
@@ -614,8 +615,8 @@ fn sync_group(
     if !group.pinned && in_pinned {
         try_apply(batch, Op::Unpin { items: vec![item.id.clone()] });
     }
-    // Its slot, while it is in its machine section's top level.
-    if !slot {
+    // Its slot (named by the write, or the item is new), while in its machine section's top level.
+    if !(slot || made) {
         return Ok(());
     }
     let doc = batch.doc();
@@ -716,8 +717,7 @@ pub(crate) fn sync_from_legacy(transaction: &Transaction<'_>) -> anyhow::Result<
     }
     transaction.execute("DELETE FROM sidebar_doc_dirty", [])?;
     let local = local_registry_id(transaction)?;
-    let groups: Vec<&str> =
-        dirty.iter().filter(|(kind, ..)| kind == "group").map(|(_, a, _)| a.as_str()).collect();
+    let groups = super::sidebar_doc_slot::marked(&dirty);
     let mut rows = Vec::new();
     for (_, session, key) in dirty.iter().filter(|(kind, ..)| kind == "ws") {
         if let Some(row) = row(transaction, session, key)? {
@@ -730,14 +730,14 @@ pub(crate) fn sync_from_legacy(transaction: &Transaction<'_>) -> anyhow::Result<
         let mut batch = Batch::new(doc);
         // Groups before their members; a group's slot after the rows (it
         // can name a row placed here), in one pass when no row is dirty.
-        for group in &groups {
-            sync_group(transaction, &mut batch, &local, group, rows.is_empty())?;
+        for (group, slot) in &groups {
+            sync_group(transaction, &mut batch, &local, group, rows.is_empty() && *slot)?;
         }
         for row in &rows {
             sync_row(transaction, &mut batch, &local, row)?;
         }
         if !rows.is_empty() {
-            for group in &groups {
+            for (group, _) in groups.iter().filter(|(_, slot)| *slot) {
                 sync_group(transaction, &mut batch, &local, group, true)?;
             }
         }
