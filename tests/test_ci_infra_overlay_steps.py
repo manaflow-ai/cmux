@@ -54,17 +54,31 @@ TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh
 # its own per-job ci-stable step (cmux#78289, fail-closed since cmux#78503), whose jobs already hold release secrets.
 # nightly-sign.yml's shadow jobs name no secret in any form (tests/test_nightly_sign_shadow_workflow.py), and every
 # secret-reading step of app-ffi-release.yml runs only on the release ref (tests/test_ci_release_publish_tag_gate.py):
-# both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there.
+# both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there. The NIGHTLY workflow
+# family deliberately runs its checked-in scripts, and changed-tests.yml intentionally runs the PR checkout's scripts
+# and tests, so an overlay artifact must never replace them.
 # app-pointer-shadow.yml has no overlay job, and adding one would hand the overlay token to one more workflow: its
 # pointer job runs cmux's own copy, as it did before this guard saw it.
-# nightly-sim.yml simulates nightly.yml with the pull request's own scripts/ci (its paths start it on a scripts/ci
-# change, and nightly_timing.py came in with #80330): laying ci-stable over it would check cmux-infra's copy instead.
+CHECKED_IN_WORKFLOWS = {
+    "auto-resume-nightly-notarization.yml", "bench-baselines-nightly.yml", "billing-nightly.yml",
+    "ios-internal-nightly-trigger.yml", "ios-internal-nightly.yml", "nightly-compilation-cache.yml",
+    "nightly-golden-compile.yml", "nightly-interaction-latency.yml", "nightly-next-canary.yml",
+    "nightly-next-feed-watch.yml", "nightly-next-health.yml", "nightly-next-launch-smoke.yml",
+    "nightly-next-rollback-drill.yml", "nightly-next-rollback.yml", "nightly-next-supersede.yml",
+    "nightly-next-tick.yml", "nightly-next-train.yml", "nightly-next-update-e2e.yml", "nightly-next-verdict.yml",
+    "nightly-pr-build.yml", "nightly-speed.yml", "nightly-tag-permission-probe.yml",
+    "repair-nightly-appcast-content-types.yml", "resume-nightly-notarization.yml",
+    "cmux-tui-tree-loop.yml", "nightly-sim.yml",
+}
 EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
-          "app-pointer-shadow.yml", "nightly-sim.yml"}
+          "changed-tests.yml", "app-pointer-shadow.yml"} | CHECKED_IN_WORKFLOWS
 # cmux-tui-artifacts.yml keep-feat-channel must start before the publisher ends, with no needs
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
 EXEMPT_JOBS = {("cmux-tui-artifacts.yml", "keep-feat-channel")}
+# The pool-token helper is checked out from the base into a separate directory. It must not reset the overlay state
+# for the workflow's source checkout, and its own pinned scripts/ci copy does not take the source checkout's overlay.
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
 
 
 def readers() -> set[str]:
@@ -149,9 +163,25 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             if own_copy(step):
                 own_paths.add(str(step["with"]["path"]).rstrip("/") + "/")
                 continue
+            # The live-base compile preflight stages the overlay outside the checkout while it detaches the root.
+            # It uses the same artifact shape as the ordinary lay step, but its name documents why it cannot write
+            # scripts/ci yet. Treat the download as a lay for ordering purposes instead of mistaking its path for a
+            # script invocation.
+            download = step.get("uses", "")
+            with_args = step.get("with") or {}
+            if (isinstance(download, str) and download.startswith("actions/download-artifact@") and
+                    with_args.get("pattern") == "ci-infra-overlay-*"):
+                laid = True
+                destinations.add(str(with_args.get("path", "")).rstrip("/"))
+                if not called and JOB not in upstream(job_name):
+                    out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
+                continue
             if cmux_tree(step):
-                tree, laid = True, False
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
+                if checkout in AUXILIARY_CHECKOUTS:
+                    checkout_paths.add(checkout)
+                    continue
+                tree, laid = True, False
                 if checkout not in ("", "."):
                     checkout_paths.add(checkout)
                 destinations.discard(checkout + "/scripts/ci")
@@ -159,16 +189,22 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             cwd = (step.get("working-directory") or
                    ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or
                    ((doc.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
+            step_text = str(step)
+            reads_from_auxiliary_checkout = any(
+                path in AUXILIARY_CHECKOUTS and
+                (f"{path}/scripts/ci" in step_text or f"{path}/scripts/ci" in str(cwd))
+                for path in checkout_paths
+            )
             if (tree and laid and any(p in cwd for p in checkout_paths) and
                     re.search(r"(?<![\w./$])scripts/ci/", str(step.get("run", ""))) and
                     cwd.rstrip("/") + "/scripts/ci" not in destinations):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            text = str(step)
+            text = step_text
             for own in own_paths:  # a read of the base's own copy (own_copy) is not a read of the tree
                 text = re.sub(re.escape(own) + r"[^\s'\"]*", "", text)
-            if tree and not laid and any(r in text for r in reads):
+            if tree and not laid and not reads_from_auxiliary_checkout and any(r in text for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -319,6 +355,38 @@ jobs:
                 corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci")
                 self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
 
+    def test_the_guard_allows_scripts_ci_from_a_second_checkout(self) -> None:
+        wf = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Run the checked-in helper from the pinned checkout
+        run: python3 .ci-pool-mint/scripts/ci/check.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+
+    def test_the_pool_token_checkout_does_not_reset_the_source_overlay(self) -> None:
+        wf = """on:
+  workflow_call:
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@x
+        with:
+          path: scripts/ci
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Run the source checkout helper
+        run: python3 scripts/ci/check.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+
 
     def test_a_scheduled_file_keeps_its_unconditional_overlay_but_still_needs_the_lay(self) -> None:
         # A schedule runs main's copy of the file, so an overlay `if` written here never gates a scheduled run
@@ -362,13 +430,15 @@ jobs:
       - run: python3 scripts/ci/x.py
 """
         self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
-        full = wf.replace("          sparse-checkout: |\n            /scripts/ci/ci_pool_tokens.py\n", "")
+        other = wf.replace(".ci-pool-mint", ".other-mint")  # .ci-pool-mint itself is an AUXILIARY_CHECKOUT
+        full = other.replace("          sparse-checkout: |\n            /scripts/ci/ci_pool_tokens.py\n", "")
         self.assertTrue(any("no lay step" in f for f in findings("w.yml", full, {"scripts/ci"})))
         unlaid = wf.replace("      - name: Lay ci-stable scripts/ci (RFD 0284)\n        uses: actions/download-artifact@v7\n", "")
         self.assertTrue(any("no lay step" in f for f in findings("w.yml", unlaid, {"scripts/ci"})))
         here = wf.replace("          path: .ci-pool-mint\n", "")
         self.assertTrue(any("no lay step" in f for f in findings("w.yml", here, {"scripts/ci"})))
-        head = wf.replace("          ref: ${{ github.event.pull_request.base.sha || github.sha }}\n", "")
+        head = other.replace("          ref: ${{ github.event.pull_request.base.sha || github.sha }}\n", "")
+        self.assertEqual(findings("w.yml", other, {"scripts/ci"}), [])
         self.assertTrue(any("no lay step" in f for f in findings("w.yml", head, {"scripts/ci"})))
 
     def test_the_overlay_runs_only_when_a_dependent_can(self) -> None:

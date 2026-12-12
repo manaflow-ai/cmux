@@ -40,7 +40,6 @@ jobs:
   # ci-stable, so its "Lay ci-stable" steps found 0 artifacts and ran cmux's own stale copy. In a call, the
   # caller's upload is first and this one's gets 409 and stays green. Guard: tests/test_ci_infra_overlay_steps.py.
   ci-infra-overlay:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository_owner == 'manaflow-ai' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-qcow2
@@ -101,7 +100,7 @@ jobs:
   # Grant and revoke take the deploy label like gate: a wait for the shared cmux-linux pool held this workflow's
   # serial group while the deploy pool was idle (48576301446: 24 min; 48584356841: 13+ min).
   qcow2-grant:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
@@ -182,7 +181,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   qcow2-revoke:
-    needs: [qcow2-grant, qcow2]
+    needs: [ci-infra-overlay, qcow2-grant, qcow2]
     if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
@@ -212,7 +211,7 @@ jobs:
         run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
 
   qcow2:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
