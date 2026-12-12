@@ -129,8 +129,6 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
       port: 0,
       hostname: "127.0.0.1",
       fetch(request, server) {
-        if (new URL(request.url).pathname === "/__test/state")
-          return Response.json({ attaches: knobs.attaches, chatMissing: knobs.chatMissing });
         return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
       },
       websocket: {
@@ -175,10 +173,18 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
       configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
       server: { port: 0, host: "127.0.0.1", strictPort: false },
       logLevel: "error",
-    });
-    vite.middlewares.use("/__test/state", (_request, response) => {
-      response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify({ attaches: knobs.attaches, chatMissing: knobs.chatMissing }));
+      plugins: [
+        {
+          name: "subagent-pane-test-state",
+          configureServer(server) {
+            // Install before Vite's HTML fallback so the browser receives JSON.
+            server.middlewares.use("/__test/state", (_request, response) => {
+              response.setHeader("Content-Type", "application/json");
+              response.end(JSON.stringify({ attaches: knobs.attaches }));
+            });
+          },
+        },
+      ],
     });
     await vite.listen();
     await warmViteServer(vite, "/");
