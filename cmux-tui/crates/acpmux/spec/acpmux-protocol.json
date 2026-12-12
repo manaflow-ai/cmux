@@ -1578,6 +1578,18 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/team/docs",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/team/doc",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/history",
       "params": true,
       "result": true

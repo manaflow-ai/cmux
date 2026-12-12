@@ -1,7 +1,8 @@
 // l10n-allow-file: gallery fixtures, public-safe sample people, agents, spaces and threads.
 // People (History > People, TeamDirectoryScreen.tsx, behind the `team-directory` experiment): RFD
-// 0170's team navigator, recipient picker and a session's links, each answered in the shape acpmux's
-// `_acpmux/team/*` RPCs send (cmux-team-messaging navigator.rs, picker.rs, session_info.rs). The
+// 0170's team navigator, recipient picker, a session's links and shared documents, each answered in the shape acpmux's
+// `_acpmux/team/*` RPCs send (cmux-team-messaging navigator.rs, picker.rs, session_info.rs,
+// doc_store.rs). The
 // fixtures stand in for the Rust: they return a fixed answer per method and do no matching.
 import type { ComponentProps } from "react";
 import { componentEntry } from "../../../gallery/format";
@@ -174,12 +175,106 @@ const sessionInfo = {
   ],
 };
 
+const docs = {
+  docs: [
+    {
+      id: "d-1",
+      title: "Picker tiers",
+      spaceId: "s-design",
+      threadId: "t-41",
+      rfdDraft: false,
+      role: "edit",
+      revision: 7,
+      pending: 2,
+      viewers: 2,
+    },
+    {
+      id: "d-2",
+      title: "RFD 0170 draft",
+      spaceId: "s-design",
+      rfdDraft: true,
+      role: "suggest",
+      revision: 3,
+      pending: 0,
+      viewers: 1,
+    },
+  ],
+};
+const ownerPage = {
+  access: "open",
+  id: "d-1",
+  title: "Picker tiers",
+  kind: { kind: "shared" },
+  ownerName: "Ada",
+  revision: 7,
+  role: "edit",
+  body: "Tiers: people first, then agents, then threads.\nAn @handle that names two people asks instead of guessing.\nRows stay 8px apart.",
+  isOwner: true,
+  canSuggest: true,
+  suggestions: [
+    {
+      id: "g-1",
+      authorId: "a-review",
+      authorName: "Reviewer (Ada)",
+      baseRevision: 7,
+      edit: { at: 100, delete: 3, insert: "6px" },
+      replaces: "8px",
+      stale: false,
+      canAccept: true,
+      canReject: true,
+      canWithdraw: false,
+    },
+    {
+      id: "g-2",
+      authorId: "grace",
+      authorName: "Grace",
+      baseRevision: 5,
+      edit: { at: 0, delete: 0, insert: "Draft: " },
+      stale: true,
+      canAccept: false,
+      canReject: true,
+      canWithdraw: false,
+    },
+  ],
+  viewers: [
+    { principalId: "ada", kind: "person", name: "Ada", role: "edit", connections: 1 },
+    { principalId: "a-review", kind: "agent", name: "Reviewer (Ada)", role: "suggest", connections: 1 },
+  ],
+  requests: [{ principalId: "alex", name: "Alex", requestedAt: 0 }],
+  grants: [
+    { principalId: "a-review", name: "Reviewer (Ada)", role: "suggest" },
+    { principalId: "grace", name: "Grace", role: "view" },
+  ],
+};
+const suggesterPage = {
+  ...ownerPage,
+  id: "d-2",
+  title: "RFD 0170 draft",
+  kind: { kind: "rfdDraft", repo: "hq", path: "rfd/0170.md" },
+  ownerName: "Grace",
+  revision: 3,
+  role: "suggest",
+  body: "# Native team messaging\n\nShared documents take suggestions; an accepted one lands through a PR.",
+  isOwner: false,
+  suggestions: [{ ...ownerPage.suggestions[0], canAccept: false, canReject: false, canWithdraw: true }],
+  requests: [],
+  grants: [],
+  prPlan: { repo: "hq", path: "rfd/0170.md", suggestionId: "g-1", revision: 3 },
+};
+const lockedPage = { access: "locked", id: "d-1", title: "Picker tiers", canRequest: true, requested: false };
+
 const answer: Props["load"] = async (method, params) =>
   method === "navigator"
     ? { ...navigator, hits: String(params.query ?? "").trim() ? hits : [] }
     : method === "pick"
       ? picked
-      : sessionInfo;
+      : method === "docs"
+        ? docs
+        : method === "doc"
+          ? params.docId === "d-2"
+            ? suggesterPage
+            : ownerPage
+          : sessionInfo;
 
 const base: Props = {
   load: answer,
@@ -193,7 +288,10 @@ export default componentEntry<Props>({
   title: "People",
   area: "Agent pane",
   experimental: true,
-  covers: ["agent-session/acpmux/teamDirectory/TeamDirectoryScreen.tsx#TeamDirectoryScreen"],
+  covers: [
+    "agent-session/acpmux/teamDirectory/TeamDirectoryScreen.tsx#TeamDirectoryScreen",
+    "agent-session/acpmux/teamDirectory/SharedDocs.tsx#SharedDocs",
+  ],
   styles: () =>
     Promise.all([import("../../shared/styles.css"), import("../styles.css"), import("./teamDirectory.css")]),
   load: () => import("./TeamDirectoryScreen").then((module) => module.TeamDirectoryScreen),
@@ -223,6 +321,26 @@ export default componentEntry<Props>({
             ? { resolved: ["alex", "alice"], candidates: picked.candidates.slice(0, 1) }
             : answer(method, params),
       },
+    },
+    "doc-owner": {
+      note: "A shared document its owner has open (RFD 0170): who is here, the text, a suggestion to accept or reject, a stale one, an access request and who holds a role, each with Revoke.",
+      props: { ...base, initialDocId: "d-1" },
+    },
+    "doc-suggester": {
+      note: "An RFD draft a viewer may only suggest into: their own suggestion with Withdraw, and the PR an accepted one lands through.",
+      props: { ...base, initialDocId: "d-2" },
+    },
+    "doc-locked": {
+      note: "A document the viewer holds no role on: Request access, instead of the text.",
+      props: {
+        ...base,
+        initialDocId: "d-1",
+        load: async (method, params) => (method === "doc" ? lockedPage : answer(method, params)),
+      },
+    },
+    "docs-none": {
+      note: "No shared document visible yet.",
+      props: { ...base, load: async (method, params) => (method === "docs" ? { docs: [] } : answer(method, params)) },
     },
     off: {
       note: "Team messaging is off in acpmux (meshRelay.teamMessaging): one quiet line instead of an empty list.",

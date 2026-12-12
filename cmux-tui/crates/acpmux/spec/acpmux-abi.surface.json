@@ -29639,6 +29639,18 @@
         "nullable": true
       }
     },
+    "request:_acpmux/team/doc": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "request:_acpmux/team/docs": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/team/handoff": {
       "/*untyped*": {
         "ty": "json",
@@ -42025,6 +42037,18 @@
       }
     },
     "response:_acpmux/team/customize": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/team/doc": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/team/docs": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true

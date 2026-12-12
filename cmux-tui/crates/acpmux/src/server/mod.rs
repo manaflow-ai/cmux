@@ -286,6 +286,7 @@ pub mod tailnet_ingress;
 pub(crate) mod tailnet_service;
 mod team;
 mod team_directory;
+mod team_docs;
 mod team_settings;
 mod transport;
 mod trigger_authority;

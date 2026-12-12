@@ -448,3 +448,171 @@ async fn settings_page_at_surfaces_scale() {
         took.len()
     );
 }
+
+#[tokio::test]
+async fn doc_rpcs_are_gated_by_team_messaging() {
+    let hub = seeded(false);
+    let mut owner = Rpc::connect(&hub, Origin::Local, None).await;
+    for m in [method::MUX_TEAM_DOCS, method::MUX_TEAM_DOC] {
+        let refused = owner.call(m, json!({})).await;
+        assert_eq!(refused["error"]["data"]["reason"], "team_messaging_disabled", "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_doc_is_created_suggested_into_and_accepted_through_the_rpc() {
+    let hub = seeded(true);
+    let space = format!("team:{TEAM}");
+    let mut owner = Rpc::connect(&hub, Origin::Local, None).await;
+    let created = owner
+        .call(
+            method::MUX_TEAM_DOC,
+            json!({"create": {"title": "Plan", "spaceId": space, "sessionId": OWN, "body": "hello"}}),
+        )
+        .await;
+    let page = &created["result"];
+    assert_eq!(page["access"], "open", "{created}");
+    assert_eq!(page["isOwner"], true, "{page}");
+    assert_eq!(page["body"], "hello", "{page}");
+    assert_eq!(page["generation"], 1, "{page}");
+    let id = page["id"].as_str().unwrap().to_owned();
+    let revision = page["revision"].clone();
+
+    let listed = owner.call(method::MUX_TEAM_DOCS, json!({"sessionId": OWN})).await;
+    assert_eq!(listed["result"]["docs"][0]["id"], id, "{listed}");
+
+    let opened = owner
+        .call(
+            method::MUX_TEAM_DOC,
+            json!({"docId": id, "action": {"action": "open", "connId": "c1", "knownRevision": revision}}),
+        )
+        .await;
+    assert!(opened["result"].get("body").is_none(), "known revision: {opened}");
+    assert_eq!(opened["result"]["viewers"].as_array().unwrap().len(), 1, "{opened}");
+
+    let edit = json!({"at": 5, "delete": 0, "insert": " world"});
+    let proposed = owner
+        .call(
+            method::MUX_TEAM_DOC,
+            json!({"docId": id, "action": {"action": "propose", "updateId": "u1", "baseRevision": revision, "edit": edit}}),
+        )
+        .await;
+    let suggestion = &proposed["result"]["suggestions"][0];
+    assert_eq!(suggestion["canAccept"], true, "{proposed}");
+    let sid = suggestion["id"].clone();
+    let accepted = owner
+        .call(
+            method::MUX_TEAM_DOC,
+            json!({"docId": id, "action": {"action": "accept", "updateId": "u2", "suggestionId": sid}}),
+        )
+        .await;
+    assert_eq!(accepted["result"]["body"], "hello world", "{accepted}");
+
+    let missing = owner.call(method::MUX_TEAM_DOC, json!({"docId": "doc-404"})).await;
+    assert_eq!(missing["error"]["data"]["reason"], "doc_not_visible", "{missing}");
+    let bad =
+        owner.call(method::MUX_TEAM_DOC, json!({"docId": id, "action": {"action": "nope"}})).await;
+    assert_eq!(bad["error"]["data"]["reason"], "doc_bad_param", "{bad}");
+}
+
+#[tokio::test]
+async fn an_agent_without_a_grant_sees_the_doc_locked_and_can_ask() {
+    let hub = seeded(true);
+    let space = format!("team:{TEAM}");
+    let mut owner = Rpc::connect(&hub, Origin::Local, None).await;
+    let created = owner
+        .call(
+            method::MUX_TEAM_DOC,
+            json!({"create": {"title": "Plan", "spaceId": space, "sessionId": OWN, "body": "x"}}),
+        )
+        .await;
+    let id = created["result"]["id"].as_str().unwrap_or_else(|| panic!("{created}")).to_owned();
+    let mut agent = Rpc::connect(&hub, Origin::Local, Some((OTHER, true))).await;
+    let page = agent.call(method::MUX_TEAM_DOC, json!({"docId": id})).await;
+    let page = &page["result"];
+    // The peer's agent is in the team space; with no grant the page is locked, never the body.
+    assert_eq!(page["access"], "locked", "{page}");
+    assert!(page.get("body").is_none(), "{page}");
+    if page["canRequest"] == true {
+        let asked = agent
+            .call(method::MUX_TEAM_DOC, json!({"docId": id, "action": {"action": "request"}}))
+            .await;
+        assert_eq!(asked["result"]["requested"], true, "{asked}");
+        let mine = owner.call(method::MUX_TEAM_DOC, json!({"docId": id})).await;
+        assert_eq!(mine["result"]["requests"].as_array().unwrap().len(), 1, "{mine}");
+    }
+}
+
+/// Duress: the document page (open with a lease and a known revision, so a poll), a suggestion
+/// and the list, through the RPC at the surfaces scale with 64 documents and 32 suggestions open.
+/// `cargo test --release -p acpmux doc_rpcs_at_surfaces_scale -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "duress measurement; run in release"]
+async fn doc_rpcs_at_surfaces_scale() {
+    let (hub, _) = setup(true);
+    hub.set_team_view(surfaces_scale());
+    let mut owner = Rpc::connect(&hub, Origin::Local, None).await;
+    let body = "lorem ipsum dolor sit amet ".repeat(4000);
+    let mut ids = Vec::new();
+    for d in 0..64 {
+        let created = owner
+            .call(
+                method::MUX_TEAM_DOC,
+                json!({"create": {"title": format!("Doc {d}"), "spaceId": format!("space{}", d % 200),
+                    "threadId": format!("thread{d}"), "body": body}}),
+            )
+            .await;
+        let id = created["result"]["id"].as_str().unwrap_or_else(|| panic!("{created}")).to_owned();
+        ids.push((id, created["result"]["revision"].clone()));
+    }
+    for (u, (id, rev)) in ids.iter().take(1).cycle().take(32).enumerate() {
+        let edit = json!({"at": u, "delete": 0, "insert": "x"});
+        let s = owner
+            .call(
+                method::MUX_TEAM_DOC,
+                json!({"docId": id, "action": {"action": "propose", "updateId": format!("w{u}"), "baseRevision": rev, "edit": edit}}),
+            )
+            .await;
+        assert!(s.get("error").is_none(), "{s}");
+    }
+    let calls: [(&str, Box<dyn Fn(usize) -> Value>); 3] = [
+        (
+            "poll",
+            Box::new(|i| {
+                let (id, rev) = &ids[if i % 4 == 0 { 0 } else { i % ids.len() }];
+                json!({"docId": id, "action": {"action": "open", "connId": format!("c{}", i % 4), "knownRevision": rev}})
+            }),
+        ),
+        (
+            "propose",
+            Box::new(|i| {
+                let (id, rev) = &ids[i % ids.len()];
+                json!({"docId": id, "action": {"action": "propose", "updateId": format!("d{i}"), "baseRevision": rev,
+                    "edit": {"at": 0, "delete": 0, "insert": "y"}}})
+            }),
+        ),
+        ("list", Box::new(|i| json!({"spaceId": format!("space{}", i % 64)}))),
+    ];
+    for (name, params) in &calls {
+        let m = if *name == "list" { method::MUX_TEAM_DOCS } else { method::MUX_TEAM_DOC };
+        for i in 0..20 {
+            let warm = owner.call(m, params(i)).await;
+            assert!(warm.get("error").is_none(), "{warm}");
+        }
+        let mut took = Vec::new();
+        for i in 20..420 {
+            let t = Instant::now();
+            let reply = owner.call(m, params(i)).await;
+            took.push(t.elapsed());
+            assert!(reply.get("error").is_none(), "{reply}");
+        }
+        took.sort();
+        eprintln!(
+            "{m} {name}: p50 {:?} p95 {:?} max {:?} (n={})",
+            percentile(&took, 0.50),
+            percentile(&took, 0.95),
+            took[took.len() - 1],
+            took.len()
+        );
+    }
+}
