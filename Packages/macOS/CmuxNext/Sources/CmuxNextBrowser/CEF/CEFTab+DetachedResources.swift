@@ -1,16 +1,28 @@
 import Foundation
 
-extension CEFTab {
-    public typealias DetachedPageResource = @MainActor (URL, String?) -> (@Sendable () async -> CEFPageResponse)?
+/// The hooks that answer a tab's dynamic paths in the turn Chromium asks (``CEFTab/pageAnswersAtOnce``).
+public struct PageAnswersAtOnce {
+    /// Answers at once from what the page holds; nil from it asks on.
+    public var ready: (@MainActor (URL) -> CEFPageResponse?)?
+    /// Hands the request to a read that runs and answers off the main actor; nil from it asks on.
+    public var detached: (@MainActor (URL, String?) -> (@Sendable () async -> CEFPageResponse)?)?
 
-    /// Each tab's ``detachedPageResource``, kept beside the tab (its file is past its line budget);
-    /// ``clearPageHooks()`` drops the tab's entry.
-    private static var detachedHooks: [ObjectIdentifier: DetachedPageResource] = [:]
+    public init() {}
+}
+
+extension CEFTab {
+    /// Answers a dynamic path at once, in the turn Chromium asks, when it can; nil from it, or no
+    /// answerer, asks ``pageResources``.
+    public var readyPageResource: (@MainActor (URL) -> CEFPageResponse?)? {
+        get { pageAnswersAtOnce.ready }
+        set { pageAnswersAtOnce.ready = newValue }
+    }
 
     /// Hands a dynamic path, in the turn Chromium asks, to a read that runs and answers off the
-    /// main actor, when it can; nil from it, or no answerer, asks ``pageResources``.
-    public var detachedPageResource: DetachedPageResource? {
-        get { Self.detachedHooks[ObjectIdentifier(self)] }
-        set { Self.detachedHooks[ObjectIdentifier(self)] = newValue }
+    /// main actor (the shim's respond takes its own lock), when it can; nil from it, or no
+    /// answerer, asks ``pageResources``.
+    public var detachedPageResource: (@MainActor (URL, String?) -> (@Sendable () async -> CEFPageResponse)?)? {
+        get { pageAnswersAtOnce.detached }
+        set { pageAnswersAtOnce.detached = newValue }
     }
 }
