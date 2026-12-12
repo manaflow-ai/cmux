@@ -40,7 +40,7 @@ def main() -> int:
             for name in ("newmac", "Someones-MBP.local", "mbp2", "sharedmac"):
                 assert hv.person_mac(name), name
             assert hv.person_mac("fleetmac") is None
-            assert hv.person_mac("cmux34") is None
+            assert hv.person_mac("unlisted-host") is None
 
             for host, light in (("Someones-MBP.local", True), ("fleetmac", False)):
                 hv._PERSON_MAC.clear()
