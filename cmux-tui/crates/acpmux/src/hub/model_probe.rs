@@ -361,16 +361,15 @@ impl Hub {
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
-                        let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
-                        hub.record_probe_error(&name, reason).await;
+                        hub.record_probe_error(&name, format!("{e:#}")).await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
-                        let reason = hub.explain_probe_failure(
+                        hub.record_probe_error(
                             &name,
                             "the model probe timed out after 60 s".into(),
-                        );
-                        hub.record_probe_error(&name, reason).await;
+                        )
+                        .await;
                     }
                 }
             }));
@@ -746,19 +745,6 @@ impl Hub {
         self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
     }
 
-    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
-    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
-    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
-    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
-    /// saying why (#74400).
-    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
-        let row = self.health.rows().into_iter().find(|row| row.id == name);
-        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
-            Some(hint) => format!("{hint} ({error})"),
-            None => error,
-        }
-    }
-
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
     /// etc.), mirroring `revalidate_live_models`:
     /// - by age (`LIVE_MAX_AGE`): catches server-side model rollouts and keychain sign-ins;
@@ -844,8 +830,12 @@ pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
 pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
 
 /// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
-/// `--version` printed it) predates [`AGY_ACP_SINCE`].
-pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
+/// `--version` printed it) predates [`AGY_ACP_SINCE`]. `models_catalog` puts it before the probe's
+/// own error when it serves the list, so the hint shows whichever of the probe and the health
+/// check (which reads the version) finished first. Without it the Antigravity tab fell back to the
+/// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
+/// saying why (#74400).
+pub(crate) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
     if harness != "antigravity" {
         return None;
     }

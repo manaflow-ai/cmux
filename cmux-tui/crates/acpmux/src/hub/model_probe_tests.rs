@@ -775,6 +775,17 @@ fn an_agy_older_than_its_acp_server_says_to_update() {
     assert_eq!(super::agy_too_old("antigravity", Some("1.5.24")), None);
     assert_eq!(super::agy_too_old("antigravity", None), None);
     assert_eq!(super::agy_too_old("gemini", Some("0.9.0")), None);
+    let shown = crate::hub::models_view::probe_error_text(
+        "antigravity",
+        Some("1.4.12"),
+        "unknown command \"acp\"",
+    );
+    assert!(shown.starts_with("Antigravity CLI 1.4.12 is too old"), "{shown}");
+    assert!(shown.ends_with("(unknown command \"acp\")"), "{shown}");
+    assert_eq!(
+        crate::hub::models_view::probe_error_text("antigravity", Some("1.5.24"), "not signed in"),
+        "not signed in"
+    );
 }
 
 /// Signing into an ACP harness or switching accounts on disk (creating or modifying its auth file)

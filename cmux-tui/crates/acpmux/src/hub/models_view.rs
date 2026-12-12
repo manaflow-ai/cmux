@@ -327,6 +327,15 @@ fn harness_catalog_json(curated: &CatalogHarness) -> Value {
     v
 }
 
+/// The probe error the picker shows for `harness`: an Antigravity CLI too old for `agy acp`
+/// (`version`, from the health check) leads with what to do (`model_probe::agy_too_old`).
+pub(super) fn probe_error_text(harness: &str, version: Option<&str>, reason: &str) -> String {
+    match super::model_probe::agy_too_old(harness, version) {
+        Some(hint) => format!("{hint} ({reason})"),
+        None => reason.to_owned(),
+    }
+}
+
 impl Hub {
     /// Every configured harness with the models known for it, and the catalog in use.
     pub async fn models_catalog(&self) -> Value {
@@ -423,7 +432,9 @@ impl Hub {
                 entry.set("topModels", json!(top));
             }
             if let Some(reason) = probe_errors.get(name) {
-                entry.set("probeError", json!(reason));
+                let version =
+                    health.iter().find(|r| r.id == *name).and_then(|r| r.version.as_deref());
+                entry.set("probeError", json!(probe_error_text(name, version, reason)));
             }
             if let Some(curated) = &curated {
                 entry.set("catalog", harness_catalog_json(curated));
