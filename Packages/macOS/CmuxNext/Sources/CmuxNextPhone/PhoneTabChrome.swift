@@ -51,7 +51,7 @@ enum PhoneTabChrome {
         button.title = ""
         button.isBordered = false
         button.imagePosition = .imageOnly
-        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        button.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
         setSymbol(button, symbol, title: title)
         button.contentTintColor = .labelColor
         button.toolTip = title
@@ -74,7 +74,7 @@ enum PhoneTabChrome {
     /// The device picker as the pill's content: borderless, with a phone glyph before the name.
     static func stylePicker(_ picker: NSPopUpButton) {
         picker.isBordered = false
-        picker.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        picker.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         // The name stays whole while the pane has room; only the pill's limit (the pane's width) shortens it.
         // At low priority Auto Layout picked the smallest pill, a bare chevron beside a Chief pane (2026-12-09).
         picker.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)

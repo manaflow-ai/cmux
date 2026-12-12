@@ -27,7 +27,7 @@ final class PhoneSetupLink {
         label.setAccessibilityIdentifier("phone.bluetoothStatus.line")
         button.title = IPhoneBluetoothStatusStrings.allowBluetooth
         button.isBordered = false
-        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
         button.contentTintColor = .controlAccentColor
         button.setAccessibilityIdentifier("phone.bluetoothStatus.allow")
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: IPhoneBluetoothStatusStrings.dismiss)

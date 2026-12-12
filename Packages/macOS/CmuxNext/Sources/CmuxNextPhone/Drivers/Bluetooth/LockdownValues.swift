@@ -9,7 +9,7 @@ struct LockdownValues: Sendable, Equatable {
     var deviceName: String
     /// Whether Developer Mode is on (Settings > Privacy & Security > Developer Mode); nil when the phone doesn't say.
     /// Screenshots and app launches over the cable need it.
-    var developerMode: Bool? = nil
+    var developerMode: Bool?
 
     private typealias Subscribe = @convention(c) (
         @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?) -> Void, UInt32, UInt32,

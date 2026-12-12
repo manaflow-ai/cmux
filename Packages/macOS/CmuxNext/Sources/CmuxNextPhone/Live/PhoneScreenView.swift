@@ -53,9 +53,9 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
         content.masksToBounds = true
         content.backgroundColor = NSColor.black.cgColor
         bezel.cornerCurve = .continuous
-        bezel.backgroundColor = NSColor(white: 0.06, alpha: 1).cgColor
+        bezel.backgroundColor = NSColor(white: 0.06, alpha: 1).cgColor // colour-allow: the phone's hardware bezel, near black in every theme
         bezel.borderWidth = 1
-        bezel.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+        bezel.borderColor = NSColor(white: 1, alpha: 0.14).cgColor // colour-allow: the bezel's edge highlight, same in every theme
         bezel.shadowColor = NSColor.black.cgColor
         bezel.shadowOpacity = 0.35
         bezel.shadowRadius = 18
