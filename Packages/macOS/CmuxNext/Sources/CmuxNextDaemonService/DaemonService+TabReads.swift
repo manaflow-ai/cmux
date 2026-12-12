@@ -27,12 +27,12 @@ extension DaemonService {
         }
     }
 
-    /// Clears `tab`'s Mark as Unread on its record (`resource`), sent until answered.
-    public func clearMarkedUnread(of tab: TabModel, resource: ResourceID) {
+    /// Sets or clears `tab`'s Mark as Unread on its record (`resource`), serialized per tab until answered.
+    public func setMarkedUnread(_ marked: Bool, of tab: TabModel, resource: ResourceID) {
         let start = shutdowns
-        reads.clearMarkedUnread(of: tab, alive: { [weak self] in self?.shutdowns == start }, current: store.holdsRead(of: tab)) { [weak self] in
+        reads.setMarkedUnread(marked, of: tab, alive: { [weak self] in self?.shutdowns == start }, current: store.holdsRead(of: tab)) { [weak self] value in
             guard let self else { throw CancellationError() }
-            try await perform("tab.update") { try await $0.state.updateTabRecord(resource, markedUnread: false) }
+            try await perform("tab.update") { try await $0.state.updateTabRecord(resource, markedUnread: value) }
         }
     }
 

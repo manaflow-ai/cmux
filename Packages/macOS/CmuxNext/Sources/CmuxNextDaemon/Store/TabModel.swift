@@ -72,32 +72,9 @@ public final class TabModel: Identifiable {
     /// in the daemon, apart from ``notification``. Every client shows it; a client clears it
     /// when the person views the tab. This client's own write shows at once
     /// (``expectMarkedUnread(_:)``) and the record's echo confirms it.
-    public private(set) var markedUnread = false { didSet { refreshUnread() } }
-    /// The mark as the daemon's tab record says it.
-    @ObservationIgnored private var recordMarkedUnread = false
-    /// A mark or clear this client sent that the record has not echoed yet.
-    @ObservationIgnored private var pendingMarkedUnread: Bool?
-
-    /// Shows `marked` now, before the daemon's `tab.update` answers: the
-    /// round trip (hundreds of ms on a busy daemon) is never on the visible
-    /// path of Mark Tab Read/Unread. The record's echo of `marked` settles it.
-    public func expectMarkedUnread(_ marked: Bool) {
-        pendingMarkedUnread = marked
-        publishMarkedUnread()
-    }
-
-    /// Whether this client's write of `marked` still waits for the record's echo (``TabReads``).
-    public func expectsMarkedUnread(_ marked: Bool) -> Bool { pendingMarkedUnread == marked }
-
-    /// Rolls back ``expectMarkedUnread(_:)`` when the write of `marked`
-    /// failed. A newer pending value (a second toggle) stays.
-    public func dropExpectedMarkedUnread(_ marked: Bool) {
-        guard pendingMarkedUnread == marked else { return }
-        rollbacks.rolledBack("marked-unread", tab: id)
-        holdKeyReads()
-        pendingMarkedUnread = nil
-        publishMarkedUnread()
-    }
+    public internal(set) var markedUnread = false { didSet { refreshUnread() } }
+    /// The record's mark and this client's writes of it (``MarkedUnreadWrite``, `TabModel+MarkedUnread.swift`).
+    @ObservationIgnored var markWrite = MarkedUnreadWrite()
 
     /// An agent needs the person to act in this tab (log in, confirm, approve, pick):
     /// `tab.update {attention}`, tab-attention-v1. It shows as the tab's unread dot and the
@@ -134,14 +111,7 @@ public final class TabModel: Identifiable {
     /// Counts the times ``markedUnread`` turned on: each new mark is a new unread, so a ring
     /// dismissed for an earlier mark shows again. Changes only with ``markedUnread``, which
     /// observers already follow.
-    @ObservationIgnored public private(set) var markedUnreadGeneration: UInt64 = 0
-
-    private func publishMarkedUnread() {
-        let shown = pendingMarkedUnread ?? recordMarkedUnread
-        guard markedUnread != shown else { return }
-        if shown { markedUnreadGeneration &+= 1 }
-        markedUnread = shown
-    }
+    @ObservationIgnored public internal(set) var markedUnreadGeneration: UInt64 = 0
     /// The tab's fit as given (`extra.emulation.fit.value`: "16:9" or "1280", browser-fit-v1), nil for none.
     public var fitValue: String? { emulation?["mode"]?.stringValue == "fit" ? emulation?["fit"]?["value"]?.stringValue ?? "16:9" : nil }
     /// A browser tab's saved back URLs (oldest first) and forward URLs
@@ -235,7 +205,7 @@ public final class TabModel: Identifiable {
     }
 
     /// A read rolled back: keys wait before the next one, longer each time in a row.
-    private func holdKeyReads() {
+    func holdKeyReads() {
         keyReadsResumeAt = keyReadClock() + keyReadBackoff
         keyReadBackoff = min(keyReadBackoff * 2, .seconds(30))
     }
@@ -420,9 +390,7 @@ public final class TabModel: Identifiable {
         if pendingAttentionClear != record.attention { pendingAttentionClear = nil }
         let shownAttention = pendingAttentionClear == nil ? record.attention : nil
         if attention != shownAttention { attention = shownAttention }
-        if recordMarkedUnread != record.markedUnread { resumeKeyReads() }
-        recordMarkedUnread = record.markedUnread
-        if pendingMarkedUnread == record.markedUnread { pendingMarkedUnread = nil }
+        if markWrite.apply(record: record.markedUnread) { resumeKeyReads() }
         publishMarkedUnread()
         if backURLs != record.back { backURLs = record.back }
         if forwardURLs != record.forward { forwardURLs = record.forward }

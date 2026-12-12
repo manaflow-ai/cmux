@@ -41,9 +41,9 @@ final class NotificationCenterService {
     /// Bumped when a window's settled focus changes: the viewed-tab rules
     /// (`followViewedProgramStatus`) re-read which tabs are viewed.
     private(set) var viewedRevision: UInt64 = 0
-    /// The tabs viewed at the last viewed-tab pass: a tab marked unread
-    /// (Mark Tab Unread) clears when it comes into view, not while it stays.
-    @ObservationIgnored var viewedTabIDs: Set<String> = []
+    /// Machine-qualified attended-tab tracker for Mark Tab Unread (``ViewedTabMarks``).
+    @ObservationIgnored var viewedTabMarks = ViewedTabMarks()
+    var viewedTabIDs: Set<String> { viewedTabMarks.ids }
     /// Tabs read because the person went into their pane (a click, a key, an
     /// open), until the layout takes them for the ring's dismiss flash.
     @ObservationIgnored var entryReads: Set<String> = []
