@@ -361,7 +361,7 @@ private final class WelcomeIntroClock {
 struct CmuxLogoMark: View {
     var chevronHeight: CGFloat
 
-    private static let imageHeight: CGFloat = 86
+    private static let imageHeight: CGFloat = 84
     private static let imageChevronHeight: CGFloat = 72
 
     var body: some View {

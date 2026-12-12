@@ -1,19 +1,69 @@
 {
-  "fill" : "automatic",
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "srgb:1.00000,1.00000,1.00000,1.00000",
+          "srgb:0.91765,0.92157,0.92157,1.00000"
+        ],
+        "orientation" : {
+          "start" : {
+            "x" : 0.5,
+            "y" : 0
+          },
+          "stop" : {
+            "x" : 0.5,
+            "y" : 1
+          }
+        }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.15294,0.15294,0.15294,1.00000",
+          "srgb:0.07059,0.07059,0.07059,1.00000"
+        ],
+        "orientation" : {
+          "start" : {
+            "x" : 0.5,
+            "y" : 0
+          },
+          "stop" : {
+            "x" : 0.5,
+            "y" : 1
+          }
+        }
+      }
+    }
+  ],
   "groups" : [
     {
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "cmux-icon-chevron 2.png",
-          "name" : "cmux-icon-chevron 2",
+          "name" : "cmux-chevron",
           "position" : {
             "scale" : 1,
             "translation-in-points" : [
               37.357790031201375,
               -0.5
             ]
-          }
+          },
+          "image-name-specializations" : [
+            {
+              "value" : "cmux-chevron.png"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "cmux-chevron-dark.png"
+            },
+            {
+              "appearance" : "tinted",
+              "value" : "cmux-chevron-tinted.png"
+            }
+          ]
         }
       ],
       "shadow" : {
