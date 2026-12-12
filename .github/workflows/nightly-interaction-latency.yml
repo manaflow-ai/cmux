@@ -176,7 +176,7 @@ jobs:
   benches:
     needs: [benches-fleet, ci-infra-overlay]
     if: ${{ always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.benches-fleet.outputs.published == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: holds the CI pool tokens (cmux#81478): its secrets must not reach a vendor runner
     # The script's 90-minute bench budget plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 160
     permissions:
