@@ -149,6 +149,16 @@ impl ProbeState {
         (reason, self.confirmed.contains(harness), self.checking(harness))
     }
 
+    /// Every published reason but a confirmed chat-start refusal's (sign-in): the probe failures
+    /// a read probes again after [`FAILED_REPROBE_AGE`]. A refusal keeps the base's `LIVE_MAX_AGE`.
+    pub(crate) fn unconfirmed_errors(&self) -> HashMap<String, String> {
+        self.errors
+            .iter()
+            .filter(|(h, _)| !self.confirmed.contains(*h))
+            .map(|(h, e)| (h.clone(), e.clone()))
+            .collect()
+    }
+
     /// Every published reason.
     pub(crate) fn errors(&self) -> HashMap<String, String> {
         self.errors.clone()
@@ -276,6 +286,12 @@ impl Hub {
     pub(crate) fn probe_bars_a_spare(&self, harness: &str) -> bool {
         let (reason, _, checking) = self.probe_view(harness);
         reason.is_some() || checking
+    }
+
+    /// The failed probes a read probes again after [`FAILED_REPROBE_AGE`]: not a confirmed
+    /// sign-in refusal, which waits the base's `LIVE_MAX_AGE` like any other answer.
+    pub(crate) fn probe_failures_to_reprobe(&self) -> HashMap<String, String> {
+        self.probe_state().unconfirmed_errors()
     }
 
     /// Every harness's published reason (`probeError`).

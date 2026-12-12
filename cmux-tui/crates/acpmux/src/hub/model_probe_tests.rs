@@ -1385,3 +1385,24 @@ async fn no_background_spare_starts_during_a_retry_window() {
     hub.clear_probe_error("acme").await;
     assert!(!hub.probe_bars_a_spare("acme"), "an answer lifts the bar");
 }
+
+/// A confirmed sign-in refusal keeps the base's 15 min re-probe age: only a failed probe is
+/// probed again after a minute.
+#[tokio::test]
+async fn a_sign_in_refusal_is_not_reprobed_before_fifteen_minutes() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["agy", "acp"]},
+        "opencode": {"argv": ["opencode", "acp"]},
+    }));
+    let t0 = std::time::Instant::now();
+    hub.acp_ages.lock().unwrap().started("antigravity", t0);
+    hub.acp_ages.lock().unwrap().started("opencode", t0);
+    hub.record_start_refusal("opencode", "Authentication required".into()).await;
+    assert!(hub.probe_error_confirmed("opencode"));
+    let minute = t0 + super::super::probe_retry::FAILED_REPROBE_AGE;
+    assert!(hub.stale_acp_probes(minute).await.is_empty(), "a refusal waits the base's age");
+    let almost = t0 + super::super::live_ages::LIVE_MAX_AGE - std::time::Duration::from_secs(1);
+    assert!(hub.stale_acp_probes(almost).await.is_empty());
+    let due = hub.stale_acp_probes(t0 + super::super::live_ages::LIVE_MAX_AGE).await;
+    assert!(due.contains("opencode"), "{due:?}");
+}
