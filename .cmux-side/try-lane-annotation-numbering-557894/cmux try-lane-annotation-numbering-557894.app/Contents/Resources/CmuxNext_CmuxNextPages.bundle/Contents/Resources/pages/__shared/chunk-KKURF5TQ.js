@@ -1,1 +1,0 @@
-var e={quick:80,micro:120,standard:180,large:240},t="cubic-bezier(0, 0, 0.58, 1)",o="linear(0, 0.21 6%, 0.53 14%, 0.78 24%, 0.92 34%, 0.985 46%, 1 54.57%, 1)",s="large";var n="cubic-bezier(0.16, 1, 0.3, 1)",c=180;export{e as a,t as b,o as c,s as d,n as e,c as f};

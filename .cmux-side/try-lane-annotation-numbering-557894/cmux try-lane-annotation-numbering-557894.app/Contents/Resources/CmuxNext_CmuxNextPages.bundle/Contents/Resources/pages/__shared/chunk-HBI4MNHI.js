@@ -1,1 +1,0 @@
-import{a as s}from"./chunk-WASYFYEV.js";import{o as r}from"./chunk-PSQIDEMG.js";var a=new WeakMap;function P(p){let n=a.get(p);if(n)return n;let e=new Set;p.subscribe("cmux.page.popup",o=>e.forEach(t=>t(o))).catch(()=>{});let u=s((o,t)=>p.call(`cmux.app.popup.${o}`,t),o=>(e.add(o),()=>e.delete(o)));return a.set(p,u),u}function i(p){return p&&r()?P(p):null}export{i as a};

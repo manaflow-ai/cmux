@@ -84,10 +84,12 @@ export function UserBubble({
   row: given,
   text: givenText,
   pending,
+  sessionId,
 }: {
   row: AcpmuxRow;
   text: string;
   pending?: (actions: ReactNode, queued: QueuedActions) => ReactNode;
+  sessionId?: string;
 }) {
   // A video's frames and note went to the agent only; the bubble draws the video's tile. A Codex skill reads `/name`, not the sent `/$name` (slashCommands.ts withoutSkillDollars), in the bubble, Copy and editor; Retry sends it as it went.
   // Only a skill in the chat's list reads so (skillWords.ts).
@@ -296,7 +298,7 @@ export function UserBubble({
     <>
       {annotated?.annotations.length ? (
         <div className="cv-user__annotations">
-          <AnnotationChip annotations={numberedAnnotations(annotated.annotations, undefined, false)} readOnly />
+          <AnnotationChip annotations={numberedAnnotations(annotated.annotations, sessionId, false)} readOnly />
         </div>
       ) : null}
       {!legacyInBubble && legacyAttachments}

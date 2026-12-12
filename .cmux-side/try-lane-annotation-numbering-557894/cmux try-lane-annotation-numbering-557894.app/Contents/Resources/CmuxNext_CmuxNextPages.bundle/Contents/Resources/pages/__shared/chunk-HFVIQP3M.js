@@ -1,1 +1,0 @@
-import{b as s,c as i}from"./chunk-EYWFTJX6.js";import{a as c,b as p}from"./chunk-DYFDYEYA.js";import{c as l}from"./chunk-7XI3LNW7.js";var n=l(p(),1),a=l(c(),1);function f(e){return!s(e)}function x(e){let r=(0,n.c)(2),t;r[0]!==e?(t=()=>f(e),r[0]=e,r[1]=t):t=r[1];let o=t;return(0,a.useSyncExternalStore)(i,o,o)}export{f as a,x as b};

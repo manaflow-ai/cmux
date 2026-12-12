@@ -1,1 +1,0 @@
-import{d as e}from"./chunk-F6IYAPML.js";function d(g,n,a,r){let t=e(n),i=()=>{r&&(document.title=r(t)),g.render(a(t))};return i(),globalThis.document?.defaultView?.addEventListener("languagechange",()=>{let o=e(n);o.language!==t.language&&(t=o,i())}),t}export{d as a};

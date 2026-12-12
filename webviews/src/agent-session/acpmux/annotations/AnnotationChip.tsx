@@ -7,7 +7,7 @@
 // closes it.
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { useT } from "../i18n";
+import { useT, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
@@ -27,6 +27,17 @@ const POPOVER_WIDTH = 384;
 const SIDE_OFFSET = 6;
 const EDGE = 8;
 
+export function annotationChipLabel(
+  t: Translate,
+  annotations: readonly (ResponseAnnotation & { number?: number })[],
+): string {
+  const numbers = annotations.map((annotation, index) => annotation.number ?? index + 1);
+  if (numbers.length === 1) return t("annotation.label", { number: numbers[0]! });
+  const first = numbers[0]!;
+  const last = numbers[numbers.length - 1]!;
+  return t("annotation.range", { range: `${first}–${last}` });
+}
+
 export function AnnotationChip({
   annotations,
   sessionId,
@@ -43,7 +54,7 @@ export function AnnotationChip({
   const { open, show, hideSoon, keep, close, card } = useKeptHover(chip);
   const editable = !readOnly && sessionId !== undefined;
   const count = annotations.length;
-  const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
+  const label = annotationChipLabel(t, annotations);
 
   useEffect(() => {
     if (!count) close();

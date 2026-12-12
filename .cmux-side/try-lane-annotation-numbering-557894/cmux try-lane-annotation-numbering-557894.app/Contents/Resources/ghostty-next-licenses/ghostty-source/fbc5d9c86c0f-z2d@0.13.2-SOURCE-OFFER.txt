@@ -1,7 +1,0 @@
-z2d 0.13.2 is licensed under the Mozilla Public License 2.0 (MPL-2.0).
-
-The Source Code Form of the exact version in this build is available at:
-
-- https://deps.files.ghostty.org/z2d-8787d71bac42d9aab00428ccb37a4fd453418761.tar.gz (the archive that Ghostty 75b1fa096ece582a98cc4e8b2dbc32beb3d8281b fetches, Zig package z2d-0.13.2-j5P_HkkVFAAtOSQPRTS7wbZLbYs7oETRn7nUKSUwDjM_)
-- https://github.com/vancluever/z2d/tree/8787d71bac42d9aab00428ccb37a4fd453418761 (upstream tag v0.13.2)
-- the cmux release source archive cmux-next-source-<build>.tar.gz, published with this release at https://github.com/manaflow-ai/cmux/releases/download/nightly-next/ (<build> is the build number in the app's version), and the cmux source of this build at its public tag https://github.com/manaflow-ai/cmux/tree/cmux-next-src-<commit, 11 characters>. The archive contains Ghostty at the revision this build uses and every Ghostty Zig package archive, including this one.

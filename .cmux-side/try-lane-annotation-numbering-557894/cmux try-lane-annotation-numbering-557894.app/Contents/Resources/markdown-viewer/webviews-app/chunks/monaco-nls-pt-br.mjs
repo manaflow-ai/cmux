@@ -1,1 +1,0 @@
-import{n as e}from"./rolldown-runtime.mjs";import{n as t}from"./shiki-unpack.mjs";var n=e({});globalThis._VSCODE_NLS_MESSAGES=t(`7cQxCQAACACwQjYSG4if/c0hbMdytjskSZIkSZIkSZIkSZIkSZL0sjo=`),globalThis._VSCODE_NLS_LANGUAGE=`pt-br`;export{n as t};
