@@ -59,6 +59,15 @@ await requireBrowserLane("settings-background-captions-browser.test.ts", async (
     );
   }
 
+  async function assertArtworkCredit(tile: Locator) {
+    await tile.hover();
+    const tooltip = tile.page().locator('[role="tooltip"][data-tooltip-card]:not([data-ending-style])');
+    const credit = tooltip.locator(".ui-tooltip-detail");
+    await credit.waitFor();
+    expect(await tooltip.locator(".ui-tooltip-text").textContent()).toBe("The Starry Night — Vincent van Gogh");
+    expect(await credit.textContent()).toBe("1889 · Museum of Modern Art, New York · Public domain");
+  }
+
   for (const [width, colorScheme] of [
     [1000, "light"],
     [480, "light"],
@@ -75,6 +84,7 @@ await requireBrowserLane("settings-background-captions-browser.test.ts", async (
         const shelf = page.locator('[data-card="backgroundShelf"]');
         await shelf.scrollIntoViewIfNeeded();
         const shelfCaptions = await inspect(shelf.locator(".bg-shelf-name"));
+        if (!baseline) await assertArtworkCredit(shelf.locator('button[aria-pressed="true"]'));
         if (out) await page.screenshot({ path: path.join(out, `${name}-shelf.png`) });
 
         await shelf.locator("[data-bg-shelf-toggle]").click();
@@ -84,6 +94,7 @@ await requireBrowserLane("settings-background-captions-browser.test.ts", async (
 
         console.log(`SETTINGS_BACKGROUND_CAPTIONS ${JSON.stringify({ name, shelfCaptions, libraryCaptions })}`);
         if (!baseline) {
+          await assertArtworkCredit(library.locator('.bg-pop-tile[aria-pressed="true"]'));
           for (const caption of [...shelfCaptions, ...libraryCaptions]) {
             expect(caption).toMatchObject({
               fontSize: "12px",

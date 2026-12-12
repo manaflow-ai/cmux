@@ -103,6 +103,13 @@ function shortShelfTitle(item: BackdropChoice): string {
   return item.title.split(" — ")[0] || item.title;
 }
 
+function backdropCredit({ title, attribution }: BackdropChoice): string | undefined {
+  const creditedName = title.replace(" — ", " · ");
+  if (!attribution || attribution === title || attribution === creditedName) return undefined;
+  const prefix = `${creditedName} · `;
+  return attribution.startsWith(prefix) ? attribution.slice(prefix.length) : attribution;
+}
+
 function thumbSrc(id: string): string {
   return `backdrop/${encodeURIComponent(encodeURIComponent(id))}`;
 }
@@ -632,9 +639,15 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const renderShelfTile = (item: BackdropChoice) => {
     const selected = current === item.id;
     const pending = item.downloaded === false;
-    const tip = item.attribution && item.attribution !== item.title ? `${item.title}\n${item.attribution}` : item.title;
+    const credit = backdropCredit(item);
     return (
-      <Tooltip key={item.id} /* tooltip-allow: full title and attribution for compact tile */ label={tip}>
+      <Tooltip
+        key={item.id}
+        /* tooltip-allow: full title and attribution for compact tile */
+        label={item.title}
+        detail={credit}
+        className={credit ? "ui-card" : undefined}
+      >
         <Button
           bare
           type="button"
@@ -675,9 +688,15 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const renderPopoverTile = (item: BackdropChoice) => {
     const selected = current === item.id;
     const pending = item.downloaded === false;
-    const tip = item.attribution && item.attribution !== item.title ? `${item.title}\n${item.attribution}` : item.title;
+    const credit = backdropCredit(item);
     return (
-      <Tooltip key={item.id} /* tooltip-allow: full title and attribution for compact tile */ label={tip}>
+      <Tooltip
+        key={item.id}
+        /* tooltip-allow: full title and attribution for compact tile */
+        label={item.title}
+        detail={credit}
+        className={credit ? "ui-card" : undefined}
+      >
         <Button
           bare
           type="button"
