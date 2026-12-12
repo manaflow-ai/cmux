@@ -2398,6 +2398,7 @@ jobs:
           python3 tests/test_ci_infra_overlay_fetch_environment.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
+          python3 tests/test_ci_overlay_lay_every_event.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
