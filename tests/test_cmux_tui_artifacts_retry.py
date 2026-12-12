@@ -49,6 +49,21 @@ class RetryPolicyTests(unittest.TestCase):
         decision = retry.decide(run(), tree_jobs(job(1, "success"), job(2, "failure")), {2: []})
         self.assertEqual(decision.action, "rerun-failed-jobs")
 
+    def test_a_titled_preflight_refusal_is_not_retried(self):
+        # SAME_FAILURE_SKIP: run 48692109182's preflight refused an arm64-only commit manifest; a rerun cannot change it.
+        refused = {**PREFLIGHT, "conclusion": "failure"}
+        note = {"annotation_level": "failure", "title": "arm64-only commit manifest",
+                "message": "https://files.cmux.com/cmux-tui/e1a1/manifest.json was already published without x86_64"}
+        decision = retry.decide(run(), [refused], {99: [note]})
+        self.assertEqual(decision.action, "skip")
+        self.assertIn("SAME_FAILURE_SKIP", decision.reason)
+
+    def test_a_preflight_that_failed_on_the_platform_is_retried(self):
+        refused = {**PREFLIGHT, "conclusion": "failure"}
+        note = {"annotation_level": "failure", "title": "GitHub API",
+                "message": "gh api repos/o/r/git/refs got a GitHub server error on all 4 tries"}
+        self.assertEqual(retry.decide(run(), [refused], {99: [note]}).action, "rerun-failed-jobs")
+
     def test_immutable_conflict_is_never_retried(self):
         annotations = {2: [{"title": "immutable-r2-conflict", "message": "manifest.json differs"}]}
         decision = retry.decide(run(), tree_jobs(job(2, "failure"), job(3, "failure")), {**annotations, 3: []})

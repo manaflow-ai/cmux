@@ -19,6 +19,8 @@ export type ConnectedPageInput = {
   href: string;
   /** A quiet line under the actions ("You can close this tab."). */
   hint?: string;
+  /** The signed-in account and destination app named before a native hand-off. */
+  identity?: { account: string | null; app: string };
   secondary?: { href: string; label: string };
   /** The app signed in to; null draws the generic tile. */
   app: ConnectedApp | null;
@@ -82,6 +84,7 @@ main{display:flex;min-height:100vh;align-items:center;justify-content:center;pad
 section{width:100%;max-width:340px}
 h1{font-size:22px;font-weight:600;letter-spacing:-0.02em;line-height:1.3}
 .body{margin-top:6px;font-size:14px;line-height:22px;color:var(--muted)}
+.identity{margin-top:16px;font-size:14px;line-height:22px;overflow-wrap:anywhere}
 .actions{display:grid;gap:8px;margin-top:24px}
 a.primary{display:flex;height:40px;align-items:center;justify-content:center;border:1px solid var(--foreground);background:var(--foreground);color:var(--background);font-size:14px;font-weight:500;text-decoration:none;transition:opacity .15s}
 a.primary:hover{opacity:.85}a.primary:active{opacity:.75}
@@ -119,6 +122,9 @@ export function renderConnectedPage(input: ConnectedPageInput): string {
     ? `      <a class="secondary" href="${escapeHtml(input.secondary.href)}">${escapeHtml(input.secondary.label)}</a>\n`
     : "";
   const hint = input.hint ? `    <p class="hint">${escapeHtml(input.hint)}</p>\n` : "";
+  const identity = input.identity
+    ? `    <p class="identity">${input.identity.account ? `<strong>${escapeHtml(input.identity.account)}</strong> &rarr; ` : "&rarr; "}<strong>${escapeHtml(input.identity.app)}</strong></p>\n`
+    : "";
   // Reads the button's own href, so no value is ever written into script.
   const autoOpen = input.autoOpen
     ? `<script>(function(){var a=document.querySelector("a.primary");if(a)setTimeout(function(){window.location.href=a.href},150)})()</script>\n`
@@ -137,7 +143,7 @@ export function renderConnectedPage(input: ConnectedPageInput): string {
 <main>
   <section data-status="${input.status}" data-variant="${input.variant}" data-app="${escapeHtml(input.app?.id ?? "generic")}">
     ${art(input)}<h1>${escapeHtml(input.title)}</h1>
-    <p class="body">${escapeHtml(input.body)}</p>
+${identity}    <p class="body">${escapeHtml(input.body)}</p>
     <div class="actions">
       <a class="primary" href="${escapeHtml(input.href)}">${escapeHtml(input.button)}</a>
 ${secondary}    </div>

@@ -51,20 +51,8 @@ bench = load("bench_launch", ROOT / "scripts/cmux-next/bench_launch.py")
 
 
 def control_socket(app_pid: int) -> str | None:
-    """The copy's control socket. lsof does not show it (try-pr-live-code.sh), and a side copy names it
-    by its key hash, so every cmux control socket is asked system.identify and the one that answers
-    with the copy's pid is it. The step has its own HOME; the copy, opened through Launch Services,
-    keeps the account's, so both are searched."""
-    import glob
-    homes = dict.fromkeys([bench.account_home(), os.path.expanduser("~")])
-    socks = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in homes:
-        socks.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    for sock in sorted(socks):
-        reply = bench.rpc_at(sock, "system.identify", timeout=5)
-        if isinstance(reply, dict) and reply.get("pid") == app_pid:
-            return sock
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return bench.control_socket_for_pid(app_pid)
 
 
 def explain_miss(app: Path, app_pid: int, control: str) -> None:
