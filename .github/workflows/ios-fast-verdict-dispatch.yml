@@ -12,10 +12,10 @@ run-name: ios fast verdict dispatch PR ${{ inputs.pr }} at ${{ inputs.sha }}
 #     gh workflow run ios-fast-verdict-dispatch.yml -R manaflow-ai/cmux --ref feat-cmux-next -f pr=N -f sha=FULL_HEAD_SHA
 #
 # resolve: the PR is open, same-repo, into feat-cmux-next, at SHA, and GitHub's test merge commit has SHA as its second
-# parent (scripts/ci/ios_fast_dispatch.py). pipeline: pr-pipeline.yml with no table job routed, so only its ios fast
-# verdict runs, checked out at that merge commit (its `ref` input). status: the same post as pr-router.yml's
-# ios-fast-status (tests/test_ci_ios_fast_dispatch.py keeps the two run blocks identical), at SHA. Never a fake
-# result: a verdict that did not finish posts error, as the router does.
+# parent (scripts/ci/ios_fast_dispatch.py). pipeline: pr-pipeline.yml with no table job routed, so only its enabled
+# ios fast verdict runs, checked out at that merge commit (its `ref` input). status: the same post as
+# pr-router.yml's ios-fast-status (tests/test_ci_ios_fast_dispatch.py keeps the two run blocks identical), at SHA.
+# An enabled verdict that did not finish posts error. A disabled verdict states why it was skipped.
 # The push on this file's own path registers the workflow (its jobs skip): GitHub answers 404 for a dispatch-only
 # workflow that is not on the default branch and has never run (tests/test_ci_workflows_registered.py).
 on:
@@ -143,7 +143,7 @@ jobs:
     needs: [resolve]
     uses: ./.github/workflows/pr-pipeline.yml
     with:
-      # No table job: linux, web-browser, ios, ios-macos and mac skip; the ios fast verdict always plans.
+      # No table job: linux, web-browser, ios, ios-macos and mac skip; only the enabled ios fast verdict plans.
       jobs: '["ios-fast-verdict-dispatch"]'
       ref: ${{ needs.resolve.outputs.merge }}
     secrets:
@@ -242,6 +242,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PIPELINE: ${{ needs.pipeline.result }}
           FAST_GATES: ''
+          IOS_FAST_ENABLED: ${{ format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}
           RUN: ${{ needs.pipeline.outputs.ios_fast_run }}
           VERDICT: ${{ needs.pipeline.outputs.ios_fast_verdict }}
           SUMMARY: ${{ needs.pipeline.outputs.ios_fast_summary }}
@@ -260,6 +261,8 @@ jobs:
               --jq '[.jobs[] | select(.conclusion == "failure" and (.name | startswith("cmux-next fast gates / ")) and (.name | test("fail-fast") | not)) | .name | ltrimstr("cmux-next fast gates / ")] | first // empty' 2>/dev/null || true)
             gate="${gate:-unnamed}"; gate="${gate:0:60}"
             state=error; desc="No verdict: fast gate '$gate' failed, so the iOS build did not start; rerun it"
+          elif [ "$PIPELINE" = skipped ] && [ "$IOS_FAST_ENABLED" = false ]; then
+            state=success; RUN=false; desc="iOS fast verdict is off (CI_IOS_FAST_VERDICT=0)"
           elif [ "$PIPELINE" = skipped ]; then
             state=error; desc="No verdict: the pr pipeline did not start on this head (fast gates red, or skipped); rerun it"
           elif [ "$RUN" = false ]; then

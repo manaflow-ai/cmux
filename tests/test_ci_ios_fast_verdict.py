@@ -871,6 +871,25 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(out.startswith("error No verdict: the pr pipeline did not start"), out)
         self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
 
+    def test_a_recovery_dispatch_reports_the_explicit_verdict_opt_out(self) -> None:
+        for workflow in ("ios-fast-verdict-dispatch.yml", "pr-router.yml"):
+            jobs = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"]
+            post = next(s for s in jobs["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")
+            enabled = gh_expr.condition(post["env"]["IOS_FAST_ENABLED"])
+            run = post["run"].replace("python3 -I scripts/ci/ios_fast_verdict.py status", "echo")
+            for value, want in (("0", "success iOS fast verdict is off (CI_IOS_FAST_VERDICT=0)"),
+                                (None, "error No verdict: the pr pipeline did not start"),
+                                ("1", "error No verdict: the pr pipeline did not start")):
+                with self.subTest(workflow=workflow, value=value):
+                    active = gh_expr.evaluate(enabled, {"vars": {"CI_IOS_FAST_VERDICT": value}}, {})
+                    env = git_fixture_env.fixture_env({
+                        "PATH": os.environ["PATH"], "GITHUB_EVENT_NAME": "workflow_dispatch", "PIPELINE": "skipped",
+                        "FAST_GATES": "", "IOS_FAST_ENABLED": str(active).lower(),
+                        "RUN": "", "VERDICT": "", "PROOF": "", "NEED_PROOF": "true",
+                    })
+                    out = subprocess.run(["bash", "-c", run], env=env, capture_output=True, text=True, check=True)
+                    self.assertTrue(out.stdout.startswith(want), out.stdout)
+
     def test_a_red_fast_gate_is_named_in_the_post(self) -> None:
         # cmux#68795: the cmux-tui compile timed out at 25 min, and ios-fast posted "the pr pipeline did not start"
         # on a head with no iOS change, which read as an iOS failure. The post names the red gate instead.
@@ -901,7 +920,8 @@ class WorkflowTest(unittest.TestCase):
                     self.assertLessEqual(len(out.split(" ", 1)[1].strip()), 140)
             # No answer from GitHub still posts the error, naming no gate.
             stub.write_text("#!/bin/bash\nexit 1\n")
-            out = subprocess.run(["bash", "-c", run], env={**base, "FAST_GATES": "failure"},
+            out = subprocess.run(["bash", "-c", run],
+                                 env={**base, "FAST_GATES": "failure", "IOS_FAST_ENABLED": "false"},
                                  capture_output=True, text=True, check=True).stdout
             self.assertTrue(out.startswith("error No verdict: fast gate 'unnamed' failed"), out)
 
