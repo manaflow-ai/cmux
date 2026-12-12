@@ -58,14 +58,13 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// bound team management actions) above destructive red `Sign Out`. Signed out (`who` nil), plain `Sign In`
     /// ends the menu under a separator.
     ///
-    /// `signInBackend` is what Sign In signs in to ("Signs in to cmux.com"): Sign In's second line where
-    /// the system draws one (macOS 14.4), else a line of its own under it.
-    /// `accountFirst` (`sidebar.profileMenu.style: "account"`): the menu becomes ``makeAccount(who:avatar:spec:signInBackend:)``'s.
+    /// Sign In is one line on every backend. The profile menu does not show backend subtitles.
+    /// `accountFirst` (`sidebar.profileMenu.style: "account"`): the menu becomes ``makeAccount(who:avatar:spec:)``'s.
     public func addAccountRows(to menu: NSMenu, who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
-                               signInBackend: String? = nil, accountFirst: Bool = false) {
+                               accountFirst: Bool = false) {
         if accountFirst {
             menu.removeAllItems()
-            Self.takeRows(of: makeAccount(who: who, avatar: avatar, spec: spec, signInBackend: signInBackend)).forEach(menu.addItem)
+            Self.takeRows(of: makeAccount(who: who, avatar: avatar, spec: spec)).forEach(menu.addItem)
             return
         }
         defer { Self.keepOneTextColumn(menu) }
@@ -78,7 +77,6 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         if !footer.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             footer.forEach(menu.addItem)
-            if who == nil, let signInBackend, let auth { Self.addBackendLine(signInBackend, to: auth, in: menu) }
         }
         guard let who, let name = who.first else { return }
         if let first = menu.items.first, first.identifier?.rawValue == "profileMenu.currentProfile" {
@@ -102,8 +100,7 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     /// account may work in, the active one checked, a click switching to it (`teamRows`). Then Settings… and Usage,
     /// then Help ›, then Sign Out. Signed out, the first row is Accounts… and the menu ends with Sign In. The app
     /// rows (New Workspace, Extensions, History, Cloud, Check for Updates) stay in the app menu, the default.
-    public func makeAccount(who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec(),
-                            signInBackend: String? = nil) -> NSMenu {
+    public func makeAccount(who: [String]?, avatar: NSImage? = nil, spec: ProfileMenuSpec = ProfileMenuSpec()) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = true
         let person = row(spec.accounts)
@@ -124,9 +121,6 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
         for section in sections where !section.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             section.forEach(menu.addItem)
-        }
-        if who == nil, let signInBackend, let auth {
-            Self.addBackendLine(signInBackend, to: auth, in: menu)
         }
         Self.keepOneTextColumn(menu)
         return menu
@@ -150,18 +144,6 @@ public nonisolated struct ProfileMenuProfile: Sendable, Hashable {
     private func availableRow(_ spec: ProfileMenuSpec.Row) -> NSMenuItem? {
         guard registry.unavailableReason(for: spec.action) == nil else { return nil }
         return row(spec)
-    }
-
-    /// Sign In's backend line: its subtitle on macOS 14.4, else a disabled row under it.
-    private static func addBackendLine(_ line: String, to item: NSMenuItem, in menu: NSMenu) {
-        if #available(macOS 14.4, *) {
-            item.subtitle = line
-            return
-        }
-        let row = NSMenuItem(title: line, action: nil, keyEquivalent: "")
-        row.isEnabled = false
-        row.identifier = NSUserInterfaceItemIdentifier("profileMenu.signInBackend")
-        menu.addItem(row)
     }
 
     /// Who is signed in: one row, their picture (or the account symbol), the name with the email under it where the
