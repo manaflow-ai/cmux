@@ -1064,13 +1064,10 @@ pub(super) fn connect_command_or_wait(global: &GlobalArgs) -> Result<UnixStream,
 fn connect_command_or_wait_unchecked(global: &GlobalArgs) -> Result<UnixStream, ConnectFailure> {
     let fixed = |error| ConnectFailure { error, may_pass: false };
     let socket = command_socket(global).map_err(fixed)?;
-    let uid = cmux_tui_core::platform::effective_uid();
     let Some(flag) = socket.named_by else {
-        return connect_for_uid(&socket.path, uid).map_err(|error| ConnectFailure {
-            may_pass: socket_gone(&error),
-            error: typed("app.unreachable", connect_message(&socket.path, &error), None),
-        });
+        return connect_discovered(&socket.path);
     };
+    let uid = cmux_tui_core::platform::effective_uid();
     let messages = &crate::localization::catalog().app_control;
     let path = socket.path.display().to_string();
     let unreachable = |error: &dyn std::fmt::Display| {
@@ -1617,6 +1614,15 @@ pub(super) fn app_owns_daemon(identity: &AppIdentity, daemon: &Path) -> bool {
 pub(super) fn connect(socket: &Path) -> Result<UnixStream, String> {
     connect_for_uid(socket, cmux_tui_core::platform::effective_uid())
         .map_err(|error| connect_message(socket, &error))
+}
+
+pub(super) fn connect_discovered(socket: &Path) -> Result<UnixStream, ConnectFailure> {
+    connect_for_uid(socket, cmux_tui_core::platform::effective_uid()).map_err(|error| {
+        let may_pass = socket_gone(&error);
+        let mut error = typed("app.unreachable", connect_message(socket, &error), None);
+        error["retryable"] = json!(may_pass);
+        ConnectFailure { error, may_pass }
+    })
 }
 
 fn connect_message(socket: &Path, error: &std::io::Error) -> String {

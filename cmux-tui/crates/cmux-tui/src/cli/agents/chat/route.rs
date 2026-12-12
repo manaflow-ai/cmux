@@ -3,9 +3,11 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::cli::mcp::{self, CallFailure, FailureKind};
-use crate::cli::{GlobalArgs, app, wire};
+use crate::cli::{GlobalArgs, app, chief_target, wire};
 
-use super::{acp, not_run};
+use super::{
+    Chat, acp, not_run, session_snapshot, session_workspace_keys, shown_in_session, workspace_key,
+};
 
 /// Pins the GUI, its ACP backend, and the terminal daemon used for scope and placement.
 pub(in crate::cli::agents) struct ChatRoute {
@@ -19,9 +21,20 @@ impl ChatRoute {
         needs_daemon: bool,
     ) -> Result<Self, CallFailure> {
         let mut route = Self { global: global.clone(), acpmux: None };
-        let Ok(socket) = app::socket_path(global) else { return Ok(route) };
-        route.global.app_socket = Some(socket.clone());
         let daemon = wire::resolve_socket_with_origin(global);
+        // While Chief's app links are unavailable, its owner daemon and chats are still usable.
+        // Discovering the app by its build identity cannot make it the owner of those chats.
+        if global.app_socket.is_none()
+            && global.socket.is_none()
+            && global.session.is_none()
+            && let Ok((path, false)) = &daemon
+            && std::env::var_os(chief_target::OWNER_KEY)
+                .is_some_and(|owner| Path::new(&owner) == path)
+        {
+            return Ok(route);
+        }
+        let Ok(socket) = app::socket_path(global) else { return Ok(route) };
+        route.global.app_socket = Some(socket);
         // The existing resolver marks paths from terminal or Chief environments as
         // caller-managed. A named session is explicit even when its path was derived.
         let daemon_named = global.session.is_some()
@@ -35,11 +48,11 @@ impl ChatRoute {
             None,
         ) {
             Ok(answer) => answer,
-            // A headless caller can explicitly supply a daemon and a missing app socket.
+            // A named daemon remains reachable when the app is stopped or restarting.
             Err(error)
                 if error["code"] == "app.unreachable"
                     && daemon_named
-                    && matches!(socket.try_exists(), Ok(false)) =>
+                    && error["retryable"] == true =>
             {
                 return Ok(route);
             }
@@ -113,4 +126,42 @@ fn other_acpmux(answer: &Value) -> Option<PathBuf> {
 pub(in crate::cli) fn app_acpmux(global: &GlobalArgs) -> Option<PathBuf> {
     let answer = mcp::agent_app(global, "agent.acpmux", json!({}), app::READ_TIMEOUT, None).ok()?;
     other_acpmux(&answer)
+}
+
+pub(super) fn scoped_chat_on(route: &ChatRoute, target: &str) -> Result<Chat, CallFailure> {
+    let global = &route.global;
+    let not_found = |error: String| {
+        not_run(
+            "selector.not_found",
+            format!("no agent chat matches {target:?}: {error}"),
+            json!({"scope": "chat", "selector": target}),
+        )
+    };
+    let ((chat, info), app) = if global.paired_daemon_socket.is_some() {
+        (acp::lookup(target, route.acpmux.as_deref()).map_err(not_found)?, route.acpmux.clone())
+    } else {
+        match acp::lookup(target, None) {
+            Ok(found) => (found, None),
+            Err(error) => {
+                let Some(app) = &route.acpmux else { return Err(not_found(error)) };
+                (acp::lookup(target, Some(app)).map_err(not_found)?, Some(app.clone()))
+            }
+        }
+    };
+    let workspace =
+        info.pointer("/sessionEnv/CMUX_WORKSPACE_ID").and_then(Value::as_str).map(workspace_key);
+    let snapshot = session_snapshot(global)?;
+    let in_workspace =
+        workspace.as_ref().is_some_and(|key| session_workspace_keys(&snapshot).contains(key));
+    // A chat that came here by a move (Bring Back Local, `cmux link agent move`) runs with no
+    // workspace in its env: the move's guard clears the env it brought (`transfer_guard.rs`), and
+    // the app shows it in a workspace it opened for it. Its tab there puts it in this session.
+    if !in_workspace && !shown_in_session(global, &snapshot, &chat) {
+        return Err(not_run(
+            "chat.out_of_scope",
+            format!("chat {chat} does not run in a workspace of this cmux session"),
+            json!({"scope": "chat", "selector": target, "chat": chat}),
+        ));
+    }
+    Ok(Chat { id: chat, app })
 }

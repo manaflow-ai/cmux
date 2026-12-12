@@ -35,6 +35,7 @@ use cmux_json::JsonSet as _;
 mod route;
 pub(super) use route::ChatRoute;
 pub(in crate::cli) use route::app_acpmux;
+use route::scoped_chat_on;
 
 /// Items one read returns by default and at most.
 pub(in crate::cli) const DEFAULT_READ_LIMIT: usize = 50;
@@ -258,50 +259,11 @@ pub(in crate::cli) fn started(id: &str) -> Option<Chat> {
 
 /// The chat `target` names (an id, a name or a unique prefix), when it is a chat of this cmux
 /// session: its acpmux session runs in one of the session's workspaces (`sessionEnv.
-/// CMUX_WORKSPACE_ID`). It is looked up in the caller's own acpmux, then in the cmux app's own
-/// (`agent.acpmux`) when that is another one, as a Chief turn's is (its home's; its `cmux`
-/// calls reach the app's daemon session, #23026). Either way the same scope check applies.
+/// CMUX_WORKSPACE_ID`) or its tab appears there. When the app reports its local daemon,
+/// the lookup uses that app's acpmux and the scope check uses the paired daemon.
 pub(super) fn scoped_chat(global: &GlobalArgs, target: &str) -> Result<Chat, CallFailure> {
     let route = ChatRoute::resolve(global, true)?;
     scoped_chat_on(&route, target)
-}
-
-fn scoped_chat_on(route: &ChatRoute, target: &str) -> Result<Chat, CallFailure> {
-    let global = &route.global;
-    let not_found = |error: String| {
-        not_run(
-            "selector.not_found",
-            format!("no agent chat matches {target:?}: {error}"),
-            json!({"scope": "chat", "selector": target}),
-        )
-    };
-    let ((chat, info), app) = if global.paired_daemon_socket.is_some() {
-        (acp::lookup(target, route.acpmux.as_deref()).map_err(not_found)?, route.acpmux.clone())
-    } else {
-        match acp::lookup(target, None) {
-            Ok(found) => (found, None),
-            Err(error) => {
-                let Some(app) = &route.acpmux else { return Err(not_found(error)) };
-                (acp::lookup(target, Some(app)).map_err(not_found)?, Some(app.clone()))
-            }
-        }
-    };
-    let workspace =
-        info.pointer("/sessionEnv/CMUX_WORKSPACE_ID").and_then(Value::as_str).map(workspace_key);
-    let snapshot = session_snapshot(global)?;
-    let in_workspace =
-        workspace.as_ref().is_some_and(|key| session_workspace_keys(&snapshot).contains(key));
-    // A chat that came here by a move (Bring Back Local, `cmux link agent move`) runs with no
-    // workspace in its env: the move's guard clears the env it brought (`transfer_guard.rs`), and
-    // the app shows it in a workspace it opened for it. Its tab there puts it in this session.
-    if !in_workspace && !shown_in_session(global, &snapshot, &chat) {
-        return Err(not_run(
-            "chat.out_of_scope",
-            format!("chat {chat} does not run in a workspace of this cmux session"),
-            json!({"scope": "chat", "selector": target, "chat": chat}),
-        ));
-    }
-    Ok(Chat { id: chat, app })
 }
 
 /// The peers of the acpmux `chat new` starts chats in (the app's own, else the one `cmux acp`

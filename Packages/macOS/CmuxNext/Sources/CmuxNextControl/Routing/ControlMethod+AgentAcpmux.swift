@@ -18,12 +18,12 @@ extension ControlMethod {
     ) -> ControlMethod {
         .async("agent.acpmux") { call in
             guard let found = locate() else { return .null }
-            var result: [String: JSONValue] = [
+            var result: [String: CmuxNextSettings.JSONValue] = [
                 "socket_path": .string(found.socketPath), "home": .string(found.home),
             ]
             if call.params["include_daemon"]?.boolValue == true {
                 let path = await daemonLink.connection?.readyLocalSocketPath
-                result["daemon_socket_path"] = path.map(JSONValue.string) ?? .null
+                result["daemon_socket_path"] = path.map(CmuxNextSettings.JSONValue.string) ?? .null
             }
             return .object(result)
         }

@@ -374,8 +374,11 @@ pub(super) fn app_method(
 ) -> Result<Value, CallFailure> {
     let socket = app::socket_path(global)
         .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.not_found", error))?;
-    let mut stream = app::connect(&socket)
-        .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.unreachable", error))?;
+    let mut stream = app::connect_discovered(&socket).map_err(|failure| CallFailure {
+        kind: FailureKind::NotRun,
+        error: failure.error,
+        idempotency_key: None,
+    })?;
     let key = if method == "action.run" {
         let key = app::insert_run_key(&mut params, idempotency_key)
             .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.transport", error))?;
