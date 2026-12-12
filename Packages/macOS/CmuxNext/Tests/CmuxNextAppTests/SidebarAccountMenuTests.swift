@@ -78,28 +78,16 @@ struct SidebarAccountMenuTests {
         #expect(emailOnly.avatar.initial == "L")
     }
 
-    /// Production cmux.com shows a plain Sign In row with no backend subtitle; dev backends keep the line.
-    @Test func productionSignInOmitsBackendSubtitleWhileDevKeepsIt() throws {
+    /// Sign In is one plain row on every backend (Leo: "we dont want subtitles").
+    @Test func signInHasNoSubtitleOnAnyBackend() throws {
         let registry = ActionRegistry.standard()
         registry.bind("palette.auth.signIn") {}
-        let prodMenu = NSMenu()
-        SidebarAccount.addRows(
-            to: prodMenu,
-            account: nil,
-            registry: registry,
-            backend: CloudConfiguration.BackendLabel(kind: "production", title: "cmux.com", detail: nil),
-        )
-        let prodSignIn = try #require(prodMenu.items.first { $0.representedObject as? String == "palette.auth.signIn" })
-        if #available(macOS 14.4, *) { #expect(prodSignIn.subtitle == nil) }
-
-        let devMenu = NSMenu()
-        SidebarAccount.addRows(
-            to: devMenu,
-            account: nil,
-            registry: registry,
-            backend: CloudConfiguration.BackendLabel(kind: "development", title: "Development backend", detail: "dev.cmux.dev"),
-        )
-        let devSignIn = try #require(devMenu.items.first { $0.representedObject as? String == "palette.auth.signIn" })
-        if #available(macOS 14.4, *) { #expect(devSignIn.subtitle?.contains("dev.cmux.dev") == true) }
+        for accountFirst in [false, true] {
+            let menu = NSMenu()
+            SidebarAccount.addRows(to: menu, account: nil, registry: registry, accountFirst: accountFirst)
+            let signIn = try #require(menu.items.first { $0.representedObject as? String == "palette.auth.signIn" })
+            if #available(macOS 14.4, *) { #expect(signIn.subtitle == nil) }
+            #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.signInBackend" })
+        }
     }
 }
