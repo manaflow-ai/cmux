@@ -43,6 +43,20 @@ import Testing
         #expect(SettingsBillingUsage.with(accountUsage: "unavailable", in: plain) == plain)
     }
 
+    /// The app's runner leaves the main actor (`@concurrent`). NIGHTLY 4798990801801 trapped in the failure path right
+    /// after it, because the runner's type was nonsending and the provider resumed off the main actor.
+    @concurrent nonisolated static func failingRunner(_ cli: URL, _ args: [String]) async throws -> (Int32, Data, Data) {
+        (1, Data(#"{"error":{"code":"cmux.billing.signed_out","message":"sign in"}}"#.utf8), Data())
+    }
+
+    @Test func aFailedReadFromAConcurrentRunnerAnswersOnTheMainActor() async {
+        let billing = SettingsBillingUsage(cli: { URL(fileURLWithPath: "/bin/true") }, runCLI: Self.failingRunner)
+        await #expect(throws: PageError.self) {
+            try await billing.call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
+        }
+        MainActor.assertIsolated()
+    }
+
     @Test func noPlanKeepsTheCLIsAnswer() {
         let none = JSONValue.object(["plan_id": .string("free"), "plan_name": .string("free"), "has_plan": .bool(false)])
         #expect(SettingsBillingUsage.named(none) { _ in "cmux NEXT Pro" } == none)
