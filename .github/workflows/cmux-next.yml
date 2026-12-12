@@ -3174,6 +3174,11 @@ jobs:
           clean: false
           fetch-depth: 2
 
+      # The checkout above keeps untracked build caches (clean: false); scripts/ci starts empty of them, so the
+      # Lay below never mixes an earlier job's leftovers into the ci-stable scripts.
+      - name: Remove untracked and ignored files under scripts/ci
+        if: env.CMUX_FAST_TIER_FLEET != 'report'
+        run: git clean -ffdxq -- scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.CMUX_FAST_TIER_FLEET != 'report'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

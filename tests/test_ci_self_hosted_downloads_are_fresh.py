@@ -200,7 +200,7 @@ POOL_MIRROR_CLEANS = ('cd "$GITHUB_WORKSPACE"', "git reset -q --hard || ! git cl
 
 def pool_mirror_checkout(step: Mapping[str, Any]) -> bool:
     run = str(step.get("run", ""))
-    return (all(part in run for part in POOL_MIRROR_CLEANS) and not step.get("continue-on-error")
+    return (all(part in run for part in POOL_MIRROR_CLEANS)
             and str(step.get("working-directory", "")).strip() in ("", "${{ github.workspace }}"))
 
 
@@ -270,6 +270,54 @@ def cleans(options: Mapping[str, Any]) -> bool:
     return clean is True or str(clean).strip().lower() == "true"
 
 
+REMOVES = re.compile(r"(?:rm -rf|git clean -ffdxq --) ((?:[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*(?: |$))+)")
+
+
+def removed(step: Mapping[str, Any]) -> list[str]:
+    """The workspace directories a run step empties: its whole script is one `rm -rf DIR...` (gone, so the
+    download makes it new) or `git clean -ffdxq -- DIR...` (every untracked and ignored file under it removed),
+    it may not fail and go on, and it runs in the workspace."""
+    if step.get("continue-on-error") or str(step.get("working-directory", "")).strip() not in ("", "${{ github.workspace }}"):
+        return []
+    match = REMOVES.fullmatch(str(step.get("run", "")).strip())
+    if not match:
+        return []
+    return [path for path in (workspace_relative(each) for each in match.group(1).split()) if path]
+
+
+BRANCHED_PATH = re.compile(r"\$\{\{ (.+) && '([^']+)' \|\| '([^']*)' \}\}(/.*)?")
+
+
+def path_branches(path: str) -> list[tuple[str, str]]:
+    """`${{ C && 'a' || 'b' }}/rest` is a/rest where C holds and b/rest where it does not ('a' non-empty, so the
+    `||` never falls through); any other path is one branch with no condition of its own."""
+    match = BRANCHED_PATH.fullmatch(path)
+    if not match:
+        return [(path, "")]
+    test, yes, no, rest = match.group(1).strip(), match.group(2), match.group(3), match.group(4) or ""
+    negated = test[1:] if test.startswith("!") and not test.startswith("!=") and len(conjuncts(test)) == 1 \
+        and len(disjuncts(test)) == 1 else f"!({test})"
+    return [(yes + rest, test), (no + rest, negated)]
+
+
+def _and(first: str, second: str) -> str:
+    """`first && second`, each kept one operand when it has a top-level `||`."""
+    wrap = lambda part: part if len(disjuncts(part)) == 1 else f"({part})"
+    return " && ".join(wrap(part) for part in (first, second) if part)
+
+
+def fresh_under(cleaned: list[tuple[str, str]], target: str | None, when: str,
+                step_ifs: Mapping[str, str] | None = None) -> bool:
+    """A download into `target` under `when` writes into a directory an earlier cleaner of it ran for."""
+    if target is None:
+        return False
+    covering = [ran_if for directory, ran_if in cleaned
+                if not directory or target == directory or target.startswith(directory + "/")]
+    return any(runs_whenever(ran_if, when, step_ifs) for ran_if in covering) or covered_by_either(
+        covering, when, step_ifs) or any(
+        split_pair(a, b, when, step_ifs) for i, a in enumerate(covering) for b in covering[i + 1:])
+
+
 def stale_downloads(job: Mapping[str, Any]) -> list[str]:
     """The download-artifact steps of one job whose output directory can hold an earlier job's files."""
     found = []
@@ -311,18 +359,18 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
             if directory is not None and step.get("id"):
                 cleaned.append((directory, f"steps.{step['id']}.outputs.served == 'true'"))
         elif pool_mirror_checkout(step):
-            cleaned.append(("", condition(step)))
+            if not step.get("continue-on-error"):
+                cleaned.append(("", condition(step)))
+            elif step.get("id"):  # it may fail and go on: only its success says it emptied the workspace
+                cleaned.append(("", f"steps.{step['id']}.outcome == 'success'"))
+        elif removed(step):
+            cleaned.extend((directory, condition(step)) for directory in removed(step))
         elif uses.startswith("actions/download-artifact"):
             path = str(options.get("path", "")).strip()
             if FRESH_PATH.match(path):
                 continue
-            target = workspace_relative(path)
-            when = condition(step)
-            covering = [ran_if for directory, ran_if in cleaned if target is not None
-                        and (not directory or target == directory or target.startswith(directory + "/"))]
-            if any(runs_whenever(ran_if, when, step_ifs) for ran_if in covering) or covered_by_either(
-                    covering, when, step_ifs) or any(
-                    split_pair(a, b, when, step_ifs) for i, a in enumerate(covering) for b in covering[i + 1:]):
+            if all(fresh_under(cleaned, workspace_relative(each), _and(condition(step), branch), step_ifs)
+                   for each, branch in path_branches(path)):
                 continue
             found.append(f"{step.get('name') or uses}: path {path or '(the workspace)'!r}")
     return found
@@ -611,6 +659,52 @@ class SelfHostedDownloads(unittest.TestCase):
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [first, wrong, download])})), 1)
         elsewhere = dict(retry, **{"with": {"path": "tooling"}})
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [first, elsewhere, download])})), 1)
+
+    def test_a_step_that_empties_the_directory_first_makes_it_fresh(self) -> None:
+        download = {"uses": DOWNLOAD, "with": {"name": "dmg", "path": "final-dmg"}}
+        empty = {"name": "Empty", "run": "rm -rf final-dmg"}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [empty, download])}), [])
+        clean = {"run": "git clean -ffdxq -- final-dmg"}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [clean, download])}), [])
+        # Without -x the ignored files stay; a step that may fail and go on, runs elsewhere, removes another
+        # directory or does more than remove is not counted.
+        for step in ({"run": "git clean -ffdq -- final-dmg"}, dict(empty, **{"continue-on-error": True}),
+                     dict(empty, **{"working-directory": "sub"}), {"run": "rm -rf dist"},
+                     {"run": "rm -rf final-dmg && cp -r old final-dmg"}, {"run": "rm -rf ${{ inputs.dir }}"}):
+            self.assertEqual(len(problems({"w.yml": fixture(POOL, [step, download])})), 1, step)
+        # It counts only when it ran whenever the download does.
+        gated = dict(empty, **{"if": "env.X == '1'"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [gated, download])})), 1)
+
+    def test_a_path_chosen_by_condition_is_fresh_when_each_choice_was_cleaned(self) -> None:
+        # compile-route: the pool mirror empties the workspace on a pool runner, actions/checkout cleans
+        # .ci-sparse/route elsewhere, and the Lay writes into the one its runner used.
+        pool = "startsWith(runner.name, 'cmux-runner-pool-')"
+        mirror_run = ('cd "$GITHUB_WORKSPACE"\nreuse=reused\n  if ! git reset -q --hard || ! git clean -ffdxq; then '
+                      'reuse=fresh; fi\nif [[ $reuse == fresh ]]; then\n  find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +\nfi')
+        checkout = {"uses": CHECKOUT, "if": "${{ !" + pool + " }}", "with": {"path": ".ci-sparse/route"}}
+        mirror = {"name": "Pool mirror", "if": "${{ " + pool + " }}", "run": mirror_run}
+        lay = {"uses": DOWNLOAD, "with": {"path": "${{ " + pool + " && '.' || '.ci-sparse/route' }}/scripts/ci"}}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [checkout, mirror, lay])}), [])
+        # Each choice needs its own cleaner, under its own branch.
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, lay])})), 1)
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [mirror, lay])})), 1)
+        swapped = dict(lay, **{"with": {"path": "${{ " + pool + " && '.ci-sparse/route' || '.' }}/scripts/ci"}})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, mirror, swapped])})), 1)
+        # An empty first choice falls through `||`: not a branch this reads.
+        empty = dict(lay, **{"with": {"path": "${{ " + pool + " && '' || '.ci-sparse/route' }}/scripts/ci"}})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, mirror, empty])})), 1)
+
+    def test_a_tolerant_pool_mirror_cleans_only_under_its_success(self) -> None:
+        mirror_run = ('cd "$GITHUB_WORKSPACE"\nreuse=reused\n  if ! git reset -q --hard || ! git clean -ffdxq; then '
+                      'reuse=fresh; fi\nif [[ $reuse == fresh ]]; then\n  find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +\nfi')
+        mirror = {"id": "mirror", "run": mirror_run, "continue-on-error": True}
+        lay = {"uses": DOWNLOAD, "if": "steps.mirror.outcome == 'success'", "with": {"path": "scripts/ci"}}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [mirror, lay])}), [])
+        ungated = {"uses": DOWNLOAD, "with": {"path": "scripts/ci"}}
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [mirror, ungated])})), 1)
+        anonymous = {key: value for key, value in mirror.items() if key != "id"}
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [anonymous, lay])})), 1)
 
     def test_a_one_shot_runner_is_not_held_to_it(self) -> None:
         for runs_on in ("ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404"):
