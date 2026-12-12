@@ -355,9 +355,7 @@ impl Engine {
             self.prefetch(window).await;
             for entry in window {
                 if let Err(e) = self.apply_remote(entry, report).await {
-                    if failed.is_none() {
-                        failed = Some((entry.seq, e));
-                    }
+                    failed.get_or_insert((entry.seq, e));
                 }
             }
             self.prefetched.clear();
