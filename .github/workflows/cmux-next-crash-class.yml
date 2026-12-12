@@ -60,6 +60,10 @@ on:
       - "scripts/cmux-next/check-cef-objc-contract.py"
       - "scripts/cmux-next/chromium-objc-contract.json"
       - "scripts/cmux-next/cef-manifest.json"
+      - "Packages/**/*.swift"
+      - "scripts/cmux-next/check-main-thread-probes.py"
+      - "scripts/swift_source_mask.py"
+      - "tests/test_check_main_thread_probes.py"
       - ".github/workflows/cmux-next-crash-class.yml"
   workflow_dispatch:
 
@@ -112,6 +116,9 @@ jobs:
             tests/test_check_concurrency_caller_isolated.py
             tests/test_check_concurrency_app_opens.py
             tests/test_check_bridge_on_main.py
+            tests/test_check_main_thread_probes.py
+            scripts/swift_source_mask.py
+            Packages/**/*.swift
             tests/git_fixture_env.py
             tests/fleet_test_host.py
             .gitmodules
@@ -156,6 +163,17 @@ jobs:
       - name: Bridge-on-main rule tests
         if: ${{ !cancelled() }}
         run: python3 -I tests/test_check_bridge_on_main.py
+
+      # No Thread.isMainThread / Thread.current in an async function or Task body: Foundation marks them noasync,
+      # so they do not compile there. #79947 put one in an async test (SettingsBillingUsageTests.swift:70) and
+      # feat-cmux-next's Swift tests went red until #80012; no pull-request check compiled that test target.
+      # Reads the source in seconds, Sources and Tests, every package. The message points to RFD 0226's model.
+      - name: No main-thread probes in async code (RFD 0226)
+        if: ${{ !cancelled() }}
+        run: python3 -I scripts/cmux-next/check-main-thread-probes.py
+      - name: Main-thread probe rule tests
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/test_check_main_thread_probes.py
 
       # Every `super.<member>` must reach a selector its framework superclass
       # answers on each macOS recorded in the table, or be guarded.

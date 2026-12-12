@@ -4482,6 +4482,10 @@ inputs = [
   "scripts/cmux-next/check-bridge-on-main.py",
   "scripts/cmux-next/bridge-on-main-baseline.json",
   "tests/test_check_bridge_on_main.py",
+  "Packages/**/*.swift",
+  "scripts/cmux-next/check-main-thread-probes.py",
+  "scripts/swift_source_mask.py",
+  "tests/test_check_main_thread_probes.py",
   ".github/workflows/cmux-next-crash-class.yml",
 ]
 run = '''
@@ -4496,6 +4500,8 @@ python3 -I tests/test_check_concurrency_app_opens.py || status=1
 python3 -I tests/test_check_bridge_on_main.py || status=1
 python3 -I scripts/cmux-next/check-objc-selectors.py || status=1
 python3 -I scripts/cmux-next/check-cef-objc-contract.py || status=1
+python3 -I scripts/cmux-next/check-main-thread-probes.py || status=1
+python3 -I tests/test_check_main_thread_probes.py || status=1
 exit "$status"
 '''
 
