@@ -4,6 +4,8 @@
 # or with cmux-infra#6239's three edits applied (head).
 set -euo pipefail
 mode="$1"; name="$2"
+# The scratch files name helpers and tests; out of the index, the walk under test does not see them.
+proof="$(mktemp -d)"; cp -R .sage-proof/. "$proof/"; git rm -r -q --cached .sage-proof
 if [[ "$mode" == fix ]]; then
   python3 - <<'PY'
 p = "scripts/ci/detect_ci_change_areas.py"
@@ -154,7 +156,7 @@ PY
   exit 0
 fi
 if [[ "$name" == file:* ]]; then
-  exec python3 "${name#file:}"
+  exec python3 "$proof/${name#file:.sage-proof/}"
 fi
 # From the repository root, as python3 tests/test_ci_change_areas.py runs: classify_files reads the tree at ".".
 python3 -c "import sys; sys.path.insert(0, 'tests'); import test_ci_change_areas as t; t.${name}(); print('PASS ${name}')"

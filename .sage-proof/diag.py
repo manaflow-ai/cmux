@@ -8,7 +8,7 @@ refs = d._load_macos_job_test_references(root)
 for p in ("scripts/blacksmith-testbox-source-mtimes.py", "scripts/ci/owned_build_state.py"):
     why = []
     print("WHY", p, d.ci_helper_areas(p, root, refs, base_root=root, why=why), why, flush=True)
-shutil.copyfile(".sage-proof/test_detect_ci_change_areas_test_runners.py",
+shutil.copyfile(str(Path(__file__).parent / "test_detect_ci_change_areas_test_runners.py"),
                 "scripts/ci/tests/test_detect_ci_change_areas_test_runners.py")
 red = 0
 for name in ("test_trusted_base_router_copy_applies_the_registry_lane_rule",
