@@ -99,6 +99,7 @@ extension UpdaterService {
     /// DEV/NIGHTLY screenshots (`debug.updater {action: "stage"}`): shows a
     /// staged `version` with `notes`, no download; nil clears it.
     public func debugStage(version: String?, notes: ReleaseNotes?) {
+        debugStagedVersion = version
         guard let version else {
             newestFetch = nil
             debugIndicatorPhase = nil
