@@ -2,7 +2,7 @@
 import { memo, useMemo } from "react";
 import { Markdown } from "../../agent-session/acpmux/conversation/Markdown";
 import { UrlChip } from "../../agent-session/acpmux/chips/LinkChips";
-import { detailParts, type ChatDetail } from "../../agent-session/acpmux/chatDetail";
+import { detailParts, showsThoughts, type ChatDetail } from "../../agent-session/acpmux/chatDetail";
 import { HomeToolGroup } from "./HomeToolGroup";
 import { useT as usePaneT } from "../../agent-session/acpmux/i18n";
 import { runBlocks } from "./runBlocks";
@@ -75,8 +75,9 @@ export const RunSteps = memo(function RunSteps({
             {extras(block)}
           </div>
         ) : block.kind === "thought" ? (
-          // Normal draws no reasoning; Thinking and Verbose do (chatDetail.ts `detailParts`).
-          parts && !parts.thoughts ? null : (
+          // Normal draws no reasoning for most harnesses; Thinking, Verbose, and Gemini /
+          // Antigravity runs keep thoughts (chatDetail.ts `showsThoughts`).
+          detail && !showsThoughts(detail, { harness: run.harness, model: run.model }) ? null : (
             <Thought key={block.key} text={block.step.text ?? ""} open={parts?.thoughtsOpen ?? false} />
           )
         ) : (
