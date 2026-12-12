@@ -2775,13 +2775,28 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+            # Materialize only committed regular workflow files. Python 3.9 lacks tarfile's
+            # extraction filter; unrestricted extraction would let a workflow symlink read host files.
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            prefix = MAIN_TWIN_DIR.rstrip("/") + "/"
+            invalid = []
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    if not member.name.startswith(prefix):
+                        continue
+                    name = member.name[len(prefix):]
+                    if "/" in name or Path(name).suffix not in {".yml", ".yaml"} or member.isdir():
+                        continue
+                    if not member.isfile():
+                        invalid.append(f"{member.name}: workflow is not a regular file")
+                        continue
+                    with tar.extractfile(member) as stream:
+                        (workflows / name).write_bytes(stream.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return invalid + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return invalid or None
 
     ours = failures(head)
     if not ours:

@@ -183,3 +183,38 @@ async fn a_restarted_daemon_still_brings_each_harness_back_on_its_last_pick() {
     drop(before);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_picks_save_every_independent_account() {
+    let dir = home("concurrent");
+    let daemon = hub(&dir);
+    const PICKS: usize = 12;
+    let barrier = Arc::new(std::sync::Barrier::new(PICKS));
+    let mut tasks = Vec::new();
+    for i in 0..PICKS {
+        let daemon = daemon.clone();
+        let barrier = barrier.clone();
+        tasks.push(tokio::task::spawn_blocking(move || {
+            let harness = format!("harness-{i}");
+            let account = format!("account-{i}");
+            barrier.wait();
+            let result = daemon.next_pick(&json!({
+                "current": {"harness": harness},
+                "change": {"kind": "account", "account": account}
+            })).unwrap();
+            assert_eq!(result["pick"]["account"], account);
+        }));
+    }
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let saved: Value = serde_json::from_slice(
+        &std::fs::read(dir.join("pick-memory.json")).unwrap(),
+    ).unwrap();
+    let accounts = saved["accounts"].as_array().unwrap();
+    for i in 0..PICKS {
+        assert!(accounts.contains(&json!(["this-mac", format!("harness-{i}"), format!("account-{i}")])),
+            "missing pick {i}: {saved}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

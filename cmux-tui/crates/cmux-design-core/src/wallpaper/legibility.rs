@@ -123,11 +123,22 @@ pub fn read(
     for y in 0..height {
         for x in 0..width {
             let i = y * bytes_per_row + x * 4;
-            let a = f64::from(pixels[i + 3]);
-            colors.push(
-                (a > 0.0)
-                    .then(|| [0, 1, 2].map(|c| (f64::from(pixels[i + c]) / a).clamp(0.0, 1.0))),
-            );
+            let &alpha = pixels.get(i + 3)?;
+            let rgb = pixels.get(i..i + 3)?;
+            let a = f64::from(alpha);
+            let color = if a > 0.0 {
+                let mut components =
+                    rgb.iter().map(|&component| (f64::from(component) / a).clamp(0.0, 1.0));
+                let (Some(red), Some(green), Some(blue)) =
+                    (components.next(), components.next(), components.next())
+                else {
+                    return None;
+                };
+                Some([red, green, blue])
+            } else {
+                None
+            };
+            colors.push(color);
         }
     }
     let mut blurred: Vec<Rgb> = Vec::with_capacity(width * height);
@@ -136,16 +147,17 @@ pub fn read(
             let (mut sum, mut n) = ([0.0; 3], 0.0);
             for dy in y.saturating_sub(1)..=(y + 1).min(height - 1) {
                 for dx in x.saturating_sub(1)..=(x + 1).min(width - 1) {
-                    if let Some(c) = colors[dy * width + dx] {
-                        for k in 0..3 {
-                            sum[k] += c[k];
+                    if let Some(Some(c)) = colors.get(dy * width + dx) {
+                        for (total, component) in sum.iter_mut().zip(c) {
+                            *total += component;
                         }
                         n += 1.0;
                     }
                 }
             }
-            if n > 0.0 && colors[y * width + x].is_some() {
-                blurred.push(Rgb { red: sum[0] / n, green: sum[1] / n, blue: sum[2] / n });
+            if n > 0.0 && colors.get(y * width + x).is_some_and(Option::is_some) {
+                let [red, green, blue] = sum;
+                blurred.push(Rgb { red: red / n, green: green / n, blue: blue / n });
             }
         }
     }
@@ -154,21 +166,22 @@ pub fn read(
     }
     let mut by_luminance: Vec<(f64, Rgb)> = blurred.iter().map(|&c| (luminance(c), c)).collect();
     by_luminance.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let reference = by_luminance[((by_luminance.len() - 1) as f64 * 0.02) as usize].1;
-    let darkest = by_luminance[0].1;
+    let (_, darkest) = by_luminance.first().copied()?;
+    let reference_index = ((by_luminance.len() - 1) as f64 * 0.02) as usize;
+    let (_, reference) = by_luminance.get(reference_index).copied()?;
     // Busyness: the mean step in perceptual lightness between a pixel and its right and lower neighbours.
     let lightness: Vec<Option<f64>> = colors
         .iter()
-        .map(|c| c.map(|c| luminance(Rgb { red: c[0], green: c[1], blue: c[2] }).powf(1.0 / 2.2)))
+        .map(|c| c.map(|[red, green, blue]| luminance(Rgb { red, green, blue }).powf(1.0 / 2.2)))
         .collect();
     let (mut steps, mut count) = (0.0, 0.0);
     for y in 0..height {
         for x in 0..width {
-            let Some(here) = lightness[y * width + x] else { continue };
+            let Some(here) = lightness.get(y * width + x).copied().flatten() else { continue };
             for (nx, ny) in [(x + 1, y), (x, y + 1)] {
                 if nx < width
                     && ny < height
-                    && let Some(there) = lightness[ny * width + nx]
+                    && let Some(there) = lightness.get(ny * width + nx).copied().flatten()
                 {
                     steps += (here - there).abs();
                     count += 1.0;
