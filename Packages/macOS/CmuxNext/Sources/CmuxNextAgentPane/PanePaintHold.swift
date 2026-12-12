@@ -238,6 +238,17 @@ public final class PanePaintHold {
         return true
     }
 
+    /// Defers `body` until the kept view stops showing, or until the incoming view paints when this hold has no kept view.
+    /// The window's attention ring uses this so a cold workspace cannot release onto an empty content frame.
+    @discardableResult
+    public func releaseAfterHoldOrFirstPaint(of view: NSView & PaneFirstPaintGated, _ body: @escaping () -> Void) -> Bool {
+        if let kept, kept !== view {
+            return afterHold(of: kept, body)
+        }
+        view.whenFirstPainted(body)
+        return true
+    }
+
     /// A newer swap that waits too takes over: the incoming view, which never
     /// showed, leaves through `remove`, and ``kept`` stays on screen for the
     /// next hold (no empty frame between two pages that have not painted).

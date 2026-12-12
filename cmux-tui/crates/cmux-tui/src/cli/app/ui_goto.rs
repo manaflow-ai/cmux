@@ -11,8 +11,8 @@
 //! get there as steps the app already serves: a `cmux` verb (`tab new-page`, `agent new-chat`,
 //! `action run openSettings --setting KEY`), run as this same binary with the caller's own
 //! socket flags, or one control-socket request (`debug.agent_pane` `seed_rows` for a chat
-//! fixture, `debug.home.drive` for a Chief profile tab). Every step is one a tour already drives
-//! (scripts/cmux-next/media/tours), so a route adds no app code.
+//! fixture, `debug.home.drive` for a Chief profile tab). Terminal workspace steps use public
+//! actions and read the app's topology before directing a split to the selected pane.
 //!
 //! After its steps `goto` reads where the app is (`debug.update_surfaces` `state`: the window's
 //! top page and the selected tab's internal page) until the route's `screen` holds, and fails with
@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::super::{GlobalArgs, OutputMode};
@@ -46,7 +47,7 @@ pub(crate) const ROUTES_JSON: &str = include_str!("ui_goto/routes.json");
 /// Each control request; a fixture seed (`seed_rows` of a long chat) can take seconds.
 const STEP_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long the screen may take to become the route's after its last step.
-const ARRIVE_DEADLINE: Duration = Duration::from_secs(15);
+const ARRIVE_DEADLINE: Duration = Duration::from_secs(15); // timeout: ui goto yields if the requested route never arrives
 const ARRIVE_POLL: Duration = Duration::from_millis(250);
 /// A window shot waits for the main actor, which a loaded capture Mac holds past 2 s.
 const SHOT_TIMEOUT: Duration = Duration::from_secs(40);
@@ -189,9 +190,34 @@ pub(crate) fn table() -> Value {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Step {
     /// `cmux <words>`, as this binary with the caller's socket flags.
-    Cmux { words: Vec<String>, wait: f64 },
+    Cmux {
+        words: Vec<String>,
+        wait: f64,
+    },
     /// One control request.
-    Rpc { method: String, params: Value, wait: f64 },
+    Rpc {
+        method: String,
+        params: Value,
+        wait: f64,
+    },
+    TerminalWorkspace {
+        workspace: TerminalWorkspace,
+        wait: f64,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub(crate) struct TerminalWorkspace {
+    name: String,
+    #[serde(default)]
+    splits: Vec<SplitDirection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum SplitDirection {
+    Right,
+    Down,
 }
 
 impl Step {
@@ -202,6 +228,7 @@ impl Step {
                 words.first().is_some_and(|word| word == "app")
                     && words.get(1).is_some_and(|word| word == "call")
             }
+            Step::TerminalWorkspace { .. } => false,
         }
     }
 
@@ -210,6 +237,9 @@ impl Step {
             Step::Cmux { words, wait } => json!({ "cmux": words, "wait": wait }),
             Step::Rpc { method, params, wait } => {
                 json!({ "rpc": { "method": method, "params": params }, "wait": wait })
+            }
+            Step::TerminalWorkspace { workspace, wait } => {
+                json!({ "terminal_workspace": workspace, "wait": wait })
             }
         }
     }
@@ -399,7 +429,15 @@ fn read_step(step: &Value, index: u32) -> Result<Step, UsageError> {
         .unwrap_or_else(|_| json!({}));
         return Ok(Step::Rpc { method, params, wait });
     }
-    Err(UsageError::new(format!("cmux ui: a route step needs `cmux` or `rpc`: {step}")))
+    if let Some(workspace) = step.get("terminal_workspace") {
+        let workspace = serde_json::from_value(workspace.clone()).map_err(|error| {
+            UsageError::new(format!("cmux ui: invalid terminal workspace: {error}"))
+        })?;
+        return Ok(Step::TerminalWorkspace { workspace, wait });
+    }
+    Err(UsageError::new(format!(
+        "cmux ui: a route step needs `cmux`, `rpc` or `terminal_workspace`: {step}"
+    )))
 }
 
 /// Where the app is: the window's top page (`home`, `page:ID`, or empty) and the internal page
@@ -529,7 +567,9 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
         }
         ran.push(json!({ "step": step.json(), "ms": begun.elapsed().as_millis() as u64 }));
         pause(match step {
-            Step::Cmux { wait, .. } | Step::Rpc { wait, .. } => *wait,
+            Step::Cmux { wait, .. }
+            | Step::Rpc { wait, .. }
+            | Step::TerminalWorkspace { wait, .. } => *wait,
         });
     }
     let (at, verified) = if !session.debug || goto.no_verify {
@@ -565,13 +605,17 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
     if let Some(path) = &goto.shot {
         match session.shoot(&plan, path) {
             Ok(shot) => {
-                result["shot"] = shot;
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("shot".into(), shot);
+                }
                 let sidecar = sidecar_path(path);
                 let _ = std::fs::write(
                     &sidecar,
                     format!("{}\n", serde_json::to_string_pretty(&result).unwrap_or_default()),
                 );
-                result["sidecar"] = json!(sidecar.display().to_string());
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("sidecar".into(), json!(sidecar.display().to_string()));
+                }
             }
             Err(error) => {
                 return fail(
@@ -583,7 +627,9 @@ fn run_goto(global: &GlobalArgs, goto: &Goto) -> i32 {
             }
         }
     }
-    result["ms"] = json!(started.elapsed().as_millis() as u64);
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("ms".into(), json!(started.elapsed().as_millis() as u64));
+    }
     super::super::wire::print_local_success(&result, output)
 }
 
@@ -615,6 +661,39 @@ fn pause(seconds: f64) {
 fn fail(code: &str, message: &str, details: Value, output: OutputMode) -> i32 {
     let error = json!({ "code": code, "message": message, "details": details, "retryable": false });
     super::super::wire::print_local_error(&error, output, 1)
+}
+
+fn selected_terminal_pane<'a>(
+    topology: &'a Value,
+    workspace: &str,
+    pane_count: usize,
+) -> Option<&'a str> {
+    let focus = &topology["focus"];
+    if focus["workspace"].as_str()? != workspace {
+        return None;
+    }
+    let focused = focus["pane"].as_str()?;
+    let workspace =
+        topology["workspaces"].as_array()?.iter().find(|entry| entry["id"] == workspace)?;
+    let panes = workspace["screens"].as_array()?.iter().find_map(|screen| {
+        let panes = screen["panes"].as_array()?;
+        panes.iter().any(|pane| pane["id"] == focused).then_some(panes)
+    })?;
+    if panes.len() != pane_count {
+        return None;
+    }
+    panes
+        .iter()
+        .all(|pane| {
+            pane["tabs"].as_array().is_some_and(|tabs| {
+                tabs.iter().any(|tab| {
+                    tab["id"] == pane["selected_tab"]
+                        && tab["kind"] == "terminal"
+                        && tab["terminal"].as_str().is_some_and(|id| id.starts_with("term_"))
+                })
+            })
+        })
+        .then_some(focused)
 }
 
 /// One app connection for the run, and the caller's flags for the verbs it runs as itself.
@@ -677,12 +756,16 @@ impl<'a> Session<'a> {
             Step::Rpc { method, params, .. } => {
                 self.request(method, params.clone(), STEP_TIMEOUT).map(|_| ())
             }
-            Step::Cmux { words, .. } => self.cmux(words),
+            Step::Cmux { words, .. } => {
+                let words: Vec<_> = words.iter().map(String::as_str).collect();
+                self.cmux(&words).map(|_| ())
+            }
+            Step::TerminalWorkspace { workspace, .. } => self.terminal_workspace(workspace),
         }
     }
 
     /// `cmux WORDS` as this binary, with the caller's socket and session flags.
-    fn cmux(&self, words: &[String]) -> Result<(), String> {
+    fn cmux(&self, words: &[&str]) -> Result<Vec<u8>, String> {
         let exe = std::env::current_exe()
             .map_err(|error| format!("cmux {}: {error}", words.join(" ")))?;
         let mut process = Process::new(exe);
@@ -690,7 +773,7 @@ impl<'a> Session<'a> {
         let output =
             process.output().map_err(|error| format!("cmux {}: {error}", words.join(" ")))?;
         if output.status.success() {
-            return Ok(());
+            return Ok(output.stdout);
         }
         let said = String::from_utf8_lossy(if output.stderr.is_empty() {
             &output.stdout
@@ -703,6 +786,52 @@ impl<'a> Session<'a> {
             output.status.code().unwrap_or(-1),
             said.trim()
         ))
+    }
+
+    fn terminal_workspace(&mut self, route: &TerminalWorkspace) -> Result<(), String> {
+        let output =
+            self.cmux(&["action", "run", "newTab", "--name", &route.name, "--focus", "--wait"])?;
+        let created: Value = serde_json::from_slice(&output)
+            .map_err(|error| format!("newTab returned invalid JSON: {error}"))?;
+        let workspace = created["created"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find(|id| id.starts_with("ws_"))
+            .ok_or("newTab did not report a created workspace")?;
+        self.cmux(&[
+            "action",
+            "run",
+            "goToWorkspace",
+            "--workspace",
+            workspace,
+            "--focus",
+            "--wait",
+        ])?;
+
+        let mut pane = self.read_terminal_pane(workspace, 1)?;
+        for (index, direction) in route.splits.iter().enumerate() {
+            let action = match direction {
+                SplitDirection::Right => "splitRight",
+                SplitDirection::Down => "splitDown",
+            };
+            // The caller's pane can still be the chat that invoked goto.
+            self.cmux(&["action", "run", action, "--target", &pane, "--wait"])?;
+            pane = self.read_terminal_pane(workspace, index + 2)?;
+        }
+        Ok(())
+    }
+
+    fn read_terminal_pane(&mut self, workspace: &str, panes: usize) -> Result<String, String> {
+        let result = self.request("snapshot.get", json!({ "after": "sync" }), STEP_TIMEOUT)?;
+        let topology = &result["topology"];
+        selected_terminal_pane(topology, workspace, panes).map(str::to_owned).ok_or_else(|| {
+            format!(
+                "expected {workspace} with {panes} terminal pane(s) selected in the app, focus is {}",
+                topology["focus"]
+            )
+        })
     }
 
     fn where_now(&mut self) -> Result<Where, String> {

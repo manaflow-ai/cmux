@@ -795,7 +795,7 @@ fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
 #[path = "session_move_hub_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod keep_named_tests {
     use super::*;
 
