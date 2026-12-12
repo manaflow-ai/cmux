@@ -26,7 +26,7 @@ print("fix-patched", p)
 PY
   mode=head
 fi
-if [[ "$mode" == head ]]; then
+if [[ "$mode" == head ]] && ! grep -q '"\.cjs"' scripts/ci/detect_ci_change_areas.py; then
   python3 - <<'PY'
 p = "scripts/ci/detect_ci_change_areas.py"
 s = open(p).read()
