@@ -20,9 +20,10 @@ afterAll(async () => {
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });
-const { renderCard, renderPage } = await import("./testing");
+const { renderCard } = await import("./testing");
 const { useStore } = await import("./context");
 const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
+const { SharedLinksCard } = await import("./components/SharedLinksCard");
 const { manyShares } = await import("../../../test/support/settingsCardFixtures");
 const { mockLongLibrary } = await import("./mockLibrary");
 
@@ -32,6 +33,17 @@ function StandaloneLibrary({ reveal }: { reveal: boolean }) {
     <QueryClientProvider client={store.queryClient}>
       <main className="content">
         <CustomizeLibraryCard reveal={reveal} />
+      </main>
+    </QueryClientProvider>
+  );
+}
+
+function StandaloneSharedLinks({ reveal }: { reveal: boolean }) {
+  const store = useStore();
+  return (
+    <QueryClientProvider client={store.queryClient}>
+      <main className="content">
+        <SharedLinksCard reveal={reveal} />
       </main>
     </QueryClientProvider>
   );
@@ -63,7 +75,7 @@ const cards = [
     name: "Shared Links",
     card: "sharedLinks",
     render: (setup: (provider: Rendered["provider"]) => void) =>
-      renderPage({ path: "/settings/privacy?focus=card.sharedLinks", setup }),
+      renderCard(<StandaloneSharedLinks reveal />, { setup }),
     row: "[data-shared-link]",
     setup: (provider: Rendered["provider"]) => (provider.shares = manyShares(600, NOW)),
   },

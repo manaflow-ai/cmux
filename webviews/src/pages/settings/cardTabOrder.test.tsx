@@ -18,6 +18,7 @@ installCardRects({ HTMLElement: globalThis.window.HTMLElement });
 const { renderCard, renderPage, settle, click } = await import("./testing");
 const { useStore } = await import("./context");
 const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
+const { SharedLinksCard } = await import("./components/SharedLinksCard");
 const { manyKeys, manyShares } = await import("../../../test/support/settingsCardFixtures");
 const { mockLongLibrary } = await import("./mockLibrary");
 
@@ -27,6 +28,17 @@ function StandaloneLibrary() {
     <QueryClientProvider client={store.queryClient}>
       <main className="content">
         <CustomizeLibraryCard />
+      </main>
+    </QueryClientProvider>
+  );
+}
+
+function StandaloneSharedLinks() {
+  const store = useStore();
+  return (
+    <QueryClientProvider client={store.queryClient}>
+      <main className="content">
+        <SharedLinksCard />
       </main>
     </QueryClientProvider>
   );
@@ -69,7 +81,7 @@ async function scrollTo(top: number) {
 const cards = [
   {
     name: "Shared Links",
-    render: (setup: (provider: Rendered["provider"]) => void) => renderPage({ path: "/settings/privacy", setup }),
+    render: (setup: (provider: Rendered["provider"]) => void) => renderCard(<StandaloneSharedLinks />, { setup }),
     card: '[data-card="sharedLinks"]',
     first: "[data-shared-link-action=revoke]",
     last: "[data-shared-link-action=revoke]",
