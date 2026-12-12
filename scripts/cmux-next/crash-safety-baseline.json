@@ -122,7 +122,7 @@
   },
   "swift": {
    "dynamic_dispatch": {
-    "CmuxNextAgentPane": 2,
+    "CmuxNextAgentPane": 4,
     "CmuxNextBrowser": 10,
     "CmuxNextBrowserAutomation": 5,
     "CmuxNextCompat": 3,
