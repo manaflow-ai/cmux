@@ -136,5 +136,51 @@ class TopTap(unittest.TestCase):
         self.assertEqual(bench.check(pooled("history", "fling-older", {"topRestShiftMax": 80.0, "topRestLostFrames": 9, "cpuLateHeld": 0.0})), [])
 
 
+class LateFrameDetail(unittest.TestCase):
+    """Each late frame is printed with what the host did during it and where the main thread was."""
+
+    RESULT = {"scenario": "history", "phases": [
+        {"name": "deep-older", "hostWaitMsPerSecond": 31.5, "hostPerformanceShare": 0.42, "cpuOver60Frames": 1, "lateFrames": [
+            {"t": 1.98, "ms": 35.2, "intervalMs": 134.0, "response": False, "hostWaitMs": 61.4, "hostPerformanceShare": 0.31,
+             "stacks": ["a;b;c;d;e;f;g;makeCell 9", "a;b;layout 2"]}]},
+        {"name": "deep-rest", "lateFrames": []},
+        {"name": "fling-older"},
+    ]}
+
+    def test_a_late_frame_says_when_how_long_and_what_the_host_did(self):
+        text = bench.late_frames_detail([self.RESULT])
+        self.assertIn("history/deep-older (run 1): 1 late frame(s); host: threads waited 31.5 ms/s for a core, 42% of CPU time on performance cores", text)
+        self.assertIn("t=1.980 s  35.2 ms of main thread in a 134.0 ms interval (frame); waited 61.4 ms for a core; 31% on performance cores", text)
+
+    def test_its_stacks_show_the_innermost_functions_and_their_time(self):
+        text = bench.late_frames_detail([self.RESULT], stack_frames=3)
+        self.assertIn("  18 ms  f > g > makeCell", text)
+        self.assertIn("   4 ms  a > b > layout", text)
+
+    def test_the_functions_most_often_on_its_stack_come_first(self):
+        result = {"scenario": "top", "phases": [{"name": "top-tap", "lateFrames": [
+            {"t": 1.5, "ms": 48.0, "intervalMs": 80.9, "response": False, "on": ["cellForItemAt (App) 30", "-[CALayer display] (QuartzCore) 12"],
+             "stacks": ["a;b 1"]}]}]}
+        lines = bench.late_frames_detail([result]).split("\n")
+        self.assertEqual(lines[2], "      on the stack (ms): 30 cellForItemAt (App); 12 -[CALayer display] (QuartzCore)")
+        self.assertIn("2 ms  a > b", lines[3])
+
+    def test_phases_without_late_frames_print_nothing(self):
+        self.assertNotIn("deep-rest", bench.late_frames_detail([self.RESULT]))
+        self.assertEqual(bench.late_frames_detail([{"scenario": "open", "phases": [{"name": "open-cold"}]}]), "")
+
+    def test_a_result_without_the_hosts_figures_still_prints(self):
+        old = {"scenario": "keyboard", "phases": [{"name": "keyboard-open", "lateFrames": [{"t": 0.1, "ms": 60.0, "intervalMs": 101.0, "response": True}]}]}
+        text = bench.late_frames_detail([old])
+        self.assertIn("keyboard/keyboard-open (run 1): 1 late frame(s)\n", text + "\n")
+        self.assertIn("(response)", text)
+        self.assertNotIn("waited", text)
+
+    def test_the_hosts_figures_never_change_the_verdict(self):
+        # A late frame on a busy host is still a miss: the figures say which run to repeat.
+        misses = bench.check(pooled("history", "deep-older", {"cpuLateHeld": 0.0, "cpuLateFramesHeld": 1, "hostWaitMsPerSecond": 900.0}))
+        self.assertEqual(len(misses), 1, misses)
+
+
 if __name__ == "__main__":
     unittest.main()

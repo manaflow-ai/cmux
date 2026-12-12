@@ -412,25 +412,26 @@ extension MessageCellLayout {
     static let quoteTextInset: CGFloat = 10
     static let quoteHeight: CGFloat = 26
     static let quoteMinimumWidth: CGFloat = 48
-    /// "N Replies" under the quote: its glyphs 7.33 pt under the quote, and
-    /// 12 pt in from the quote's trailing edge (a quote of mine) or from the
-    /// reply line's edge (a quote of theirs, where the line passes beside the
-    /// label; simulator Messages 27.0).
-    static let quoteRepliesGap: CGFloat = 17.0 / 3
+    /// "N Replies" under the quote: its label starts 32 pt under the quote's
+    /// top (6 pt under this frame), and 12 pt in from the reply line's edge
+    /// (a quote of theirs, where the line passes beside the label). Read from
+    /// the label's own frame (simulator Messages, iOS 27.2, 2026-12-10); the
+    /// earlier 5.67 pt was measured from its glyphs on 27.0.
+    static let quoteRepliesGap: CGFloat = 6
     static let quoteRepliesInset: CGFloat = 12
-    /// Under a quote of mine the label's glyphs end 11.67 pt inside the
-    /// quote's edge (simulator Messages 27.0); the label's own trailing
-    /// bearing takes the rest.
-    static let quoteRepliesTrailingInset: CGFloat = 31.0 / 3
-    /// Under a quote of theirs with "N Replies", the line's ink starts
-    /// 6.33 pt under the quote (simulator Messages 27.0): `quoteGap` plus this.
-    static let lineDropBesideReplies: CGFloat = 7
+    /// Under a quote of mine the label ends 10 pt inside the quote's edge
+    /// (its frame's; simulator Messages, iOS 27.2).
+    static let quoteRepliesTrailingInset: CGFloat = 10
+    /// Under a quote of theirs with "N Replies", the line starts 9 pt under
+    /// the quote (35 pt under its top; simulator Messages, iOS 27.2):
+    /// `quoteGap` plus this.
+    static let lineDropBesideReplies: CGFloat = 23.0 / 3
     /// To the reply's top: from the quote, 12 pt on one side (the line runs
     /// between them) and 10.33 pt across; from "N Replies", 11.33 pt and
     /// 3 pt from its glyphs (each measured to the outline Messages draws).
     static let quoteToSameSideReply: CGFloat = 12
     static let quoteToOtherSideReply: CGFloat = 31.0 / 3
-    static let repliesToSameSideReply: CGFloat = 32.0 / 3
+    static let repliesToSameSideReply: CGFloat = 10
     /// Across, 11 pt from the label's glyphs either way (simulator Messages
     /// 27.0; the 2026-10-30 device screenshot read 3 pt for a quote of mine).
     static let repliesToOtherSideReply: CGFloat = 10
@@ -793,6 +794,8 @@ extension MessageCellLayout {
         if model.replyThread?.continuesBelow == true, model.isOutgoing, thread != nil {
             thread?.bottom = .cap(y: y)
             threadRunsBelow = true
+            // And where the next reply is theirs, it loops once beside this one first.
+            if model.replyThread?.loopsBelow == true { thread?.loop = .init(beside: primary) }
         }
 
         return MessageCellLayout(

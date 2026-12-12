@@ -691,7 +691,7 @@ impl Hub {
         // sent with the others the hold kept as one message (`bridge_hold.rs`). The hold resumes
         // through the inbox, so a prompt typed into a terminal with none is never parked.
         let parked = match target {
-            Route::Inbox(_) => hold::park(&session.id, &prompt_id, &text, &wire, &sender),
+            Route::Inbox(_) => hold::park(&session.id, &prompt_id, &text, &wire, &sender, opts),
             Route::Typed(_) => None,
         };
         match parked {

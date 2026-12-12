@@ -43,22 +43,24 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || (github.run_attempt < 3 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 35
     env:
-      CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_ACCOUNTS_PROBE_STACK_EMAIL }}
-      CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_ACCOUNTS_PROBE_STACK_PASSWORD }}
-      CMUX_GITHUB_TEST_LOGIN: ${{ secrets.CMUX_ACCOUNTS_PROBE_GITHUB_LOGIN }}
-      CMUX_GITHUB_TEST_PASSWORD: ${{ secrets.CMUX_ACCOUNTS_PROBE_GITHUB_PASSWORD }}
-      CMUX_GITHUB_TEST_TOTP_SEED: ${{ secrets.CMUX_ACCOUNTS_PROBE_GITHUB_TOTP_SEED }}
+      CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_STAGING_STACK_EMAIL }}
+      CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_STAGING_STACK_PASSWORD }}
+      CMUX_GITHUB_TEST_LOGIN: ${{ secrets.CMUX_GITHUB_TEST_LOGIN }}
+      CMUX_GITHUB_TEST_PASSWORD: ${{ secrets.CMUX_GITHUB_TEST_PASSWORD }}
+      CMUX_GITHUB_TEST_TOTP_SEED: ${{ secrets.CMUX_GITHUB_TEST_TOTP_SEED }}
       CMUX_CLOUD_API: https://cloud-api.cmux.dev
     steps:
       - name: Checkout probe
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      # main does not carry the NEXT signed-artifact and launch helpers.
-      - name: Checkout pinned NEXT runtime
+      # main does not carry the NEXT signed-artifact and launch helpers. Keep
+      # the runtime on the current NEXT line so its Xcode pool pin follows the
+      # fleet image; the published app under test remains pinned by `build`.
+      - name: Checkout current NEXT runtime
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: 407f098797fdb7d98b61dd6f00970fa126b53983
+          ref: feat-cmux-next
           path: runtime
           persist-credentials: false
       - name: Select Xcode

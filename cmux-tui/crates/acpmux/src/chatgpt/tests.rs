@@ -586,8 +586,12 @@ async fn sign_in_with_chatgpt_is_codex_s_own_sign_in() {
     assert_eq!(route.file.openai_base_url.as_deref(), Some(super::CODEX_BACKEND));
     assert_eq!(route.file.name.as_deref(), Some("ChatGPT (alex@example.com)"));
 
-    // A later sign-in of the same person keeps one record.
+    // A later new-add sign-in of the same person refuses duplicating the connected account;
+    // explicit reauth of the same route succeeds and keeps one record.
     let (status, _) = sign_in(&s, &[("code", "c2")]).await;
+    assert_eq!(status, Status::Failed("already_signed_in".into()));
+    assert_eq!(store::all(&s.places.home).len(), 1);
+    let (status, _) = sign_in_again(&s, Some("chatgpt"), &[("code", "c3")]).await;
     assert_eq!(status, Status::Done("chatgpt".into()));
     assert_eq!(store::all(&s.places.home).len(), 1);
 }
@@ -871,31 +875,39 @@ async fn a_stale_disconnect_does_not_revoke_the_replacement_grant() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn chatgpt_remove_reports_an_unreadable_keychain_and_keeps_the_index() {
+async fn chatgpt_remove_blocks_on_locked_keychain_and_allows_other_build_local_disconnect() {
     let s = setup().await;
     sign_in(&s, &[("code", "c1")]).await;
     let home = &s.places.home;
     let id = "chatgpt";
     let store = crate::subscription_store::Store::new(home, id);
+    store.refuse_test_item(id, crate::subscription_store::Error::KeychainLocked);
+    assert!(matches!(store::read(home, id), Err(crate::subscription_store::Error::KeychainLocked)));
+
+    let route = routes::find(s.places.routes.as_deref(), id).unwrap();
+    let instance = route.file.credential_instance.as_deref().unwrap();
+    let error = s.service.remove(&s.places, id, instance).await.unwrap_err();
+    assert_eq!(error.code, "keychain_locked");
+    assert_eq!(store.metadata(id).unwrap()["signed_in"], true);
+    assert!(s.fake.state.lock().unwrap().revoke_forms.is_empty());
+
+    // Another build's Keychain ACL does not trap the user with an undeletable connection:
+    // disconnect removes the local index and route best-effort without revoking.
+    store.allow_test_item(id);
     store.refuse_test_item(id, crate::subscription_store::Error::KeychainOtherBuild);
     assert!(matches!(
         store::read(home, id),
         Err(crate::subscription_store::Error::KeychainOtherBuild)
     ));
-
-    let route = routes::find(s.places.routes.as_deref(), id).unwrap();
-    let error = s
-        .service
-        .remove(&s.places, id, route.file.credential_instance.as_deref().unwrap())
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "keychain_other_build");
-    assert_eq!(store.metadata(id).unwrap()["signed_in"], true);
+    let revoked = s.service.remove(&s.places, id, instance).await.unwrap();
+    assert!(!revoked);
+    assert!(store.metadata(id).is_none());
+    assert!(routes::find(s.places.routes.as_deref(), id).is_err());
     assert!(s.fake.state.lock().unwrap().revoke_forms.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn chatgpt_disconnect_requires_cleanup_of_the_retired_grant() {
+async fn chatgpt_disconnect_skips_other_build_retired_grant_and_cleans_active_grant() {
     let s = setup().await;
     let id = "chatgpt";
     let home = &s.places.home;
@@ -916,23 +928,28 @@ async fn chatgpt_disconnect_requires_cleanup_of_the_retired_grant() {
     assert_ne!(active, retired);
     let route = crate::routes::find(s.places.routes.as_deref(), id).unwrap();
     let instance = route.file.credential_instance.as_deref().unwrap();
+
+    // A transiently locked retired grant blocks disconnect until unlocked; an unreadable
+    // other-build retired grant is skipped so the active grant and route still disconnect.
+    store.allow_test_item(&retired);
+    store.refuse_test_item(&retired, crate::subscription_store::Error::KeychainLocked);
     assert_eq!(
         s.service.remove(&s.places, id, instance).await.unwrap_err().code,
-        "keychain_other_build"
+        "keychain_locked"
     );
     assert!(routes::find(s.places.routes.as_deref(), id).is_ok());
     assert!(store.has_test_item(&active));
 
     store.allow_test_item(&retired);
-    assert!(store.has_test_item(&retired));
+    store.refuse_test_item(&retired, crate::subscription_store::Error::KeychainOtherBuild);
     assert!(s.service.remove(&s.places, id, instance).await.unwrap());
-    assert!(store::read(home, id).unwrap().is_none());
-    assert!(!store.has_test_item(&retired));
+    assert!(routes::find(s.places.routes.as_deref(), id).is_err());
     assert!(!store.has_test_item(&active));
+    assert!(store.has_test_item(&retired));
     let revoked = &s.fake.state.lock().unwrap().revoke_forms;
     assert_eq!(
         revoked.iter().map(|form| form["token"].as_str()).collect::<Vec<_>>(),
-        ["refresh-0", "fixture-retired-refresh"]
+        ["refresh-0"]
     );
 }
 

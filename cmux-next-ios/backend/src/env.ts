@@ -13,6 +13,16 @@ export interface Env {
    */
   readonly STACK_PROJECTS: string
   readonly TEAM_HUB: DurableObjectNamespace<TeamHub>
+  /**
+   * How long past the 60 s a "member" answer is trusted anyway it may stand in for one Stack cannot give, ms
+   * (src/membership.ts has the rule). Unset or 0: never, as before. At most 30 min.
+   */
+  readonly MEMBERSHIP_STALE_OK_MS?: string
+  /**
+   * How long a Mac whose signaling socket closed without a word is still listed online, ms (src/team-hub.ts
+   * `OFFLINE_GRACE_MS`, default 8000; 0 announces at once, as before 2026-12-10).
+   */
+  readonly OFFLINE_GRACE_MS?: string
   /** The link's WebSocket relay (src/link-relay.ts): one object per link session. */
   readonly LINK_RELAY: DurableObjectNamespace<LinkRelay>
   /** Per-pair sealed chunk cache (PROTOCOL.md "Sealed chunk cache"). */
@@ -125,6 +135,8 @@ export interface Env {
   readonly STACK_TEST_JWKS?: string
   /** JSON {userId: [teamId]} for primary-project users, {"<projectId>:<userId>": [teamId]} for the others; replaces Stack membership calls. */
   readonly STACK_TEST_TEAMS?: string
+  /** Test only: `userTeams` sends its real request to this base URL instead of the fixture above (scripts/fault-proof). */
+  readonly STACK_TEST_API?: string
   /** A fake MySQL connection: the store is the MySQL store on it instead of the memory store (test/schema-probe.test.ts). */
   readonly TEST_MYSQL_CONN?: import("./store-mysql.ts").MysqlConn
   /** test/telemetry.test.ts: the contract/telemetry/*.json files by name, the Swift histogram bounds and the Swift record kinds (vitest.config.ts). */

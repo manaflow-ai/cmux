@@ -71,13 +71,7 @@ WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 # file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
 REMAINING: dict[str, int] = {
     # Existing workflow switches on the current feat-cmux-next base; these are the measured baseline counts.
-    "cmux-next-media.yml": 2,
-    "cmux-next-web-bundle-publish.yml": 2,
     "helm-chart.yml": 1,
-    "nightly-next-health.yml": 2,
-    "nightly-next-rollback-drill.yml": 2,
-    "nightly-speed.yml": 1,
-    "whats-new-gallery.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-mac-fleet: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
     "cmux-next.yml": 3,
@@ -89,13 +83,7 @@ REMAINING: dict[str, int] = {
     # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
     "nightly.yml": 3,
     # Already on feat-cmux-next when cmux#77433 ran this test (red on the base); recorded so a new line still fails.
-    "cmux-next-media.yml": 2,
-    "cmux-next-web-bundle-publish.yml": 2,
     "helm-chart.yml": 1,
-    "nightly-next-health.yml": 2,
-    "nightly-next-rollback-drill.yml": 2,
-    "nightly-speed.yml": 1,
-    "whats-new-gallery.yml": 1,
 }
 
 

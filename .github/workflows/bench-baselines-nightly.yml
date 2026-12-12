@@ -43,6 +43,13 @@ env:
   RECORD_HOURS: "20"
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: bench-baselines-nightly
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   record:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Record per-area bench baselines
@@ -55,6 +62,7 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
       contents: read
+    needs: ci-infra-overlay
     steps:
       - name: Is a record due
         id: due
@@ -80,6 +88,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.due.outputs.due == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.due.outputs.due == 'true'
         continue-on-error: true
@@ -163,6 +178,7 @@ jobs:
             scripts/bench
             docs/benches
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client

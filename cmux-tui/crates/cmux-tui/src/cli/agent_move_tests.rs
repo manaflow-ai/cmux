@@ -224,3 +224,26 @@ fn via_is_read_and_never_reaches_acpmux() {
         strings(&["session", "move", "chat", "--machine", "gcp-3", "--dry-run", "--json"])
     );
 }
+
+/// Leo, 2026-12-08: `cmux chat move SESSION --on cloud --wait` answered "moving to cloud" in
+/// 1.5 s. `chat move` is now this verb, whose app move answers once the chat has landed.
+#[test]
+fn chat_move_is_this_move_and_waits_for_it_to_land() {
+    assert_eq!(verb_of(&strings(&["chat", "move", "s-1"])).map(|(verb, _)| verb), Some(Verb::Move));
+    assert_eq!(verb_of(&strings(&["chat", "send", "s-1"])), None);
+    let read = |words: &[&str], own: Option<&str>| {
+        let words = chat_move_words(&strings(words), own.map(str::to_owned));
+        let global = super::super::parse_globals(&strings(&["move"])).expect("globals").0;
+        parse_request(Verb::Move, &global, &words).map_err(|error| error.0)
+    };
+    let cloud = read(&["s-1", "--on", "cloud", "--wait", "--reason", "Mac sleeps"], None).unwrap();
+    assert_eq!(cloud.sessions, strings(&["s-1"]));
+    assert_eq!(cloud.machine, "cloud");
+    // --wait is no --after-turn here: the app's move refuses that, and always waits anyway.
+    assert!(cloud.options.is_empty(), "{:?}", cloud.options);
+    let local = read(&["--on=local", "s-1", "--reason=back"], None).unwrap();
+    assert_eq!((local.sessions, local.machine.as_str()), (strings(&["s-1"]), "local"));
+    let own = read(&["--on", "cloud", "--wait"], Some("01a2-own")).unwrap();
+    assert_eq!(own.sessions, strings(&["01a2-own"]));
+    assert!(read(&["--on", "cloud"], None).is_err(), "no SESSION and no own chat");
+}

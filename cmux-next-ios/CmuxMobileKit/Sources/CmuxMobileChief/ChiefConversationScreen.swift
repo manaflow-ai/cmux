@@ -71,6 +71,10 @@ public struct ChiefConversationScreen: View {
         self.compose = compose
         self.focusesComposer = focusesComposer
         var options = options
+        // The system navigation bar carries Back (or Teams) and the "…" menu: a push or pop morphs
+        // them from the screen before into this one's and back, as Mail's and Conductor's bars do
+        // (Aziz, 2026-12-06). The header keeps the avatar and the name.
+        options.header.systemBar = true
         if root != nil {
             // Nothing to go back to: the leading circle opens the team drawer, as every tab root's does.
             options.header.leading = ChiefRootChrome.teamsButton
@@ -96,6 +100,9 @@ public struct ChiefConversationScreen: View {
     public var body: some View { screenBody.tracksFeatureUsage(.chat) }
 
     @ViewBuilder private var screenBody: some View {
+        #if DEBUG
+        let _ = ChiefBarTrace.mark("screen body root=\(root != nil)")
+        #endif
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
                                     root: root, back: { if let root { root.openTeams() } else { dismiss() } }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a
@@ -116,8 +123,9 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
-            .navigationBarOwned(.hidden)
-            .navigationBarBackButtonHidden()
+            .navigationBarOwned(.visible)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { barItems }
             .navigationDestination(isPresented: $showsInfo) {
                 // Message: back to the conversation with the keyboard up.
                 ChiefSettingsView(session: session) { [link] in
@@ -125,6 +133,83 @@ public struct ChiefConversationScreen: View {
                     showsInfo = false
                 }
             }
+    }
+}
+
+extension ChiefConversationScreen {
+    /// The navigation bar's items (``ConversationHeaderPresentation/systemBar``): Teams on the root
+    /// (a pushed conversation has the system Back), the avatar's tap target in the middle (the bar
+    /// takes the touches in its row, over the header's avatar), and the conversation's own "…".
+    @ToolbarContentBuilder var barItems: some ToolbarContent {
+        if let root {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: root.openTeams) {
+                    Label(String(localized: "mobile.chief.tab.teams", defaultValue: "Teams", bundle: .module),
+                          systemImage: ChiefRootChrome.teamsButton.symbol)
+                }
+                .accessibilityIdentifier("chief.teams")
+            }
+        }
+        ToolbarItem(placement: .principal) {
+            // In the title's place, so the tab's title ("Chief") never shows over the avatar.
+            Color.clear
+                .frame(width: 80, height: 44)
+                .contentShape(.rect)
+                .onTapGesture { link.container?.presentSettings() }
+                .accessibilityHidden(true)
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .topBarTrailing) {
+            // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
+            // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
+            ChiefBarTrailing(link: link)
+                .frame(width: ChiefBarTrailing.width, height: 44)
+        }
+    }
+}
+
+/// The conversation's own trailing control (``ConversationViewController/headerTrailingControl``)
+/// as the bar's item: its menu, and the X of reply, edit and select, as in the header before. The
+/// screen's container may come after the bar asks for the item, so the host takes the control
+/// in as soon as both are in a window.
+struct ChiefBarTrailing: UIViewRepresentable {
+    let link: ChiefScreenLink
+
+    /// The item's width: the bar's glass around it is this plus 4 pt a side, a 44 pt circle.
+    static let width: CGFloat = 36
+
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.link = link
+        return host
+    }
+
+    func updateUIView(_ host: Host, context: Context) {
+        host.link = link
+        host.adopt()
+    }
+
+    final class Host: UIView {
+        weak var link: ChiefScreenLink?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            adopt()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            adopt()
+            subviews.first?.frame = bounds
+        }
+
+        func adopt() {
+            guard let control = link?.container?.conversation.headerTrailingControl, control.superview !== self else { return }
+            control.removeFromSuperview()
+            control.frame = bounds
+            control.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            addSubview(control)
+        }
     }
 }
 
@@ -200,7 +285,6 @@ extension ConversationPresentationOptions {
             // The header's trailing button is Chief's page menu (Invite to cmux, the zoom).
             trailingSymbol: ChiefPageMenu.symbol,
             header: ConversationHeaderPresentation(
-                scrollEdge: .system,
                 actionAccessibilityLabel: ChiefPageMenu.title,
                 avatarAccessibilityLabel: String(localized: "Chief"),
                 avatarAccessibilityHint: String(localized: "Opens Chief's settings")
@@ -459,7 +543,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// Cloud Chief with the recent messages as context (``ChiefSources/askCloudChief(_:)``).
     private func askCloudChief() {
         let typed = composerTextView?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let mine = session.store.messages.last { $0.senderID == session.identity.meID }?.text ?? ""
+        let mine = session.store.newestLoaded.last { $0.senderID == session.identity.meID }?.text ?? ""
         let request = typed.isEmpty ? mine : typed
         guard !request.isEmpty else { return }
         Task { await ChiefSources.shared.askCloudChief(request) }
@@ -676,6 +760,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// Covered by a pushed page (Chief's info): its view stays in the window
     /// through the push, and the back swipes belong to the page on top.
     private var isCovered = false
+    #if DEBUG
+    private var barTraceLink: CADisplayLink?
+    private var barTraceFrames: [String] = []
+    private var barTraceCount = 0
+    #endif
 
     public override func viewWillAppear(_ animated: Bool) {
         #if DEBUG
@@ -683,10 +772,83 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         defer { ConversationBenchSections.end("open chief viewWillAppear", since: benchOpenStart) }
         #endif
         super.viewWillAppear(animated)
+        #if DEBUG
+        if let navigation = navigationController, navigation.transitionCoordinator != nil {
+            ChiefBarTrace.watch(navigation, "willAppear root=\(root != nil)")
+        }
+        #endif
         isCovered = false
         restoreCarriedComposer()
         session.unsentTextSink = self
+        #if DEBUG
+        if Self.probesTabBar, root != nil { traceBarOnAppear() }
+        #endif
     }
+
+    #if DEBUG
+    /// UI tests only (`-cmux-mobile-tabbar-probe`): where the bar's "…" and the header's name are on
+    /// each frame for half a second after the root appears (a tab switch to Chief, the launch), with
+    /// the bar's frame and the stack's top safe area, in `chief.root.barTrace`. On the base the
+    /// bar's items came in a bar's height low and rose into place (Aziz, 2026-12-10).
+    private func traceBarOnAppear() {
+        barTraceLink?.invalidate()
+        barTraceFrames = []
+        let link = CADisplayLink(target: BarTraceTarget(self), selector: #selector(BarTraceTarget.tick))
+        link.add(to: .main, forMode: .common)
+        barTraceLink = link
+    }
+
+    fileprivate func sampleBar() {
+        guard let window = view.window else {
+            // Not in the window yet (the frame before a tab's view is put back): a dash.
+            barTraceFrames.append("-")
+            if barTraceFrames.count >= 40 { finishBarTrace() }
+            return
+        }
+        let bar = navigationController?.navigationBar
+        let more = bar.flatMap { Self.firstSubview(of: $0) { $0 is ChiefBarTrailing.Host } }
+        // On screen (presentation layers: an animation's frame now), and the model's "…" for contrast.
+        let windowLayer = window.layer.presentation() ?? window.layer
+        func shown(_ view: UIView?) -> Int {
+            guard let view else { return -1 }
+            let layer = view.layer.presentation() ?? view.layer
+            return Int(layer.convert(layer.bounds, to: windowLayer).minY.rounded())
+        }
+        let modelMore = more.map { Int($0.convert($0.bounds, to: nil).minY.rounded()) } ?? -1
+        let name = Int(conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: nil).y.rounded())
+        let navTop = Int(navigationController?.view.safeAreaInsets.top ?? -1)
+        let hidden = bar?.isHidden == true || navigationController?.isNavigationBarHidden == true ? "h" : ""
+        barTraceFrames.append("\(shown(more))/\(shown(bar))/\(modelMore)/\(name)/\(navTop)\(hidden)")
+        if barTraceFrames.count >= 40 { finishBarTrace() }
+    }
+
+    private func finishBarTrace() {
+        barTraceLink?.invalidate()
+        barTraceLink = nil
+        barTraceCount += 1
+        barTraceProbe.accessibilityValue = "#\(barTraceCount) " + barTraceFrames.joined(separator: " ")
+    }
+
+    private static func firstSubview(of view: UIView, where match: (UIView) -> Bool) -> UIView? {
+        for sub in view.subviews {
+            if match(sub) { return sub }
+            if let found = firstSubview(of: sub, where: match) { return found }
+        }
+        return nil
+    }
+
+    /// "moreY/barY/modelMoreY/headerBottom/stackSafeTop[h]" per frame (window points; the first two
+    /// as drawn), h when the bar is hidden.
+    private lazy var barTraceProbe: UIView = {
+        let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "chief.root.barTrace"
+        probe.accessibilityLabel = "Bar trace"
+        view.addSubview(probe)
+        return probe
+    }()
+    #endif
 
     // MARK: Composer across screens and app switches
 
@@ -758,6 +920,24 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     public override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         clearTabBar()
+        liftOverBar()
+    }
+
+    /// The navigation bar shows over the header's top row (``ConversationHeaderPresentation/systemBar``):
+    /// the header rises by the bar's height (``ConversationViewController/headerLift``), so the
+    /// avatar and name sit on the bar's row, between its Teams (or Back) and "…", as they sat
+    /// between the header's own circles.
+    private func liftOverBar() {
+        guard conversation.isViewLoaded, let window = view.window else { return }
+        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
+    }
+
+    /// The bar's height over the header: this container's top safe area past the window's (the
+    /// status bar's bottom). Taken off the conversation's own safe area with a negative top
+    /// `additionalSafeAreaInsets` before, it never moved: UIKit keeps a child's safe area at least
+    /// its parent's, and the header sat a bar lower, under Teams and "…" (2026-12-10).
+    static func barLift(shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
+        max(0, shownTop - windowTop)
     }
 
     public override func viewDidLayoutSubviews() {
@@ -767,6 +947,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         #endif
         super.viewDidLayoutSubviews()
         clearTabBar()
+        liftOverBar()
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()
         placeRootToast()
@@ -805,7 +986,8 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barFrame.map { "\(Int($0.minY))" } ?? "-") "
             + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height)) width=\(Int(content.bounds.width)) "
             + "bar=\(barFrame.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "-") "
-            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right))"
+            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right)) "
+            + "top=\(Int(view.window?.safeAreaInsets.top ?? -1)),\(Int(view.safeAreaInsets.top)),\(Int(conversation.headerLift))"
         #endif
     }
 
@@ -959,6 +1141,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        #if DEBUG
+        if let navigation = navigationController { ChiefBarTrace.watch(navigation, "willDisappear root=\(root != nil)") }
+        #endif
         isCovered = true
         if session.unsentTextSink === self { session.unsentTextSink = nil }
         // Unsent text goes with the session to the next screen (it reads it
@@ -1120,4 +1305,13 @@ extension ChiefConversationContainer: ChiefUnsentTextSink {
         return true
     }
 }
+
+#if DEBUG
+/// The bar trace's display link target, weak to its container (a link holds its target).
+private final class BarTraceTarget: NSObject {
+    weak var container: ChiefConversationContainer?
+    init(_ container: ChiefConversationContainer) { self.container = container }
+    @MainActor @objc func tick() { container?.sampleBar() }
+}
+#endif
 #endif

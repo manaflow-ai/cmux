@@ -1,0 +1,84 @@
+# nightly-sim: nightly.yml without a nightly run
+
+Leo, 2026-12-10: "can't you guys do simulations of nightlies based off the workflow code so it breaks less and you can
+iterate without needing a true nightly run to deal with things?"
+
+`sim.py` walks `.github/workflows/nightly.yml`'s job graph for a scenario and says which jobs run, skip or wait,
+whether a publish happens, and why not. `lint.py` finds the structural mistakes that skip or fail a job with no error
+in the file. Both run in seconds on Linux, with Python 3 and Node, and need no token or network.
+
+## Iterate locally
+
+```bash
+python3 scripts/nightly-sim/sim.py                       # every scenario; exit 1 when one breaks its expect
+python3 scripts/nightly-sim/sim.py -v scripts/nightly-sim/scenarios/normal-publish.json   # + why each job skipped
+python3 scripts/nightly-sim/sim.py --json SCENARIO       # the whole report: jobs, annotations, stubbed calls
+python3 scripts/nightly-sim/sim.py --workflow /tmp/edited-nightly.yml --no-expect SCENARIO  # try an edit
+python3 scripts/nightly-sim/lint.py                      # needs/outputs/steps/scripts; --runners FILE for labels
+python3 scripts/nightly-sim/lint.py --runners-gh         # labels against the repository's online runners (admin)
+python3 scripts/nightly-sim/lint.py --actionlint "$(command -v actionlint)"   # actionlint's findings beside ours
+python3 scripts/nightly-sim/test_expr.py                 # the expression rules
+```
+
+Change the workflow or a script, run the scenarios, read the `why:` lines. A new break gets a scenario before its fix.
+
+## What is real and what is stubbed
+
+Real: the workflow file (every `if:`, `needs`, job `outputs`, step `outputs` wiring, `continue-on-error`, `runs-on`,
+the workflow and job `concurrency` groups with GitHub's one-pending rule, `cancel-in-progress` and `queue: max`), the
+decide step (`scripts/ci/nightly-steps/decide.cjs`, through `decide_harness.cjs`, with its own exec of
+`nightly-publication-marker.py` and the build-input classifiers), both "Leave the build slot" steps
+(`resolve-leave-build-slot.sh`, which runs `nightly_next_same_sha.py` and `nightly_next_same_sha_run.py`), and the
+check that every script a step starts is in the tree (a missing one fails its step with exit 127, or 2 for python).
+
+Stubbed (`stubs/`): `gh` answers from the simulated state (branch refs over time, each run's jobs and steps as the
+API would show them at that minute), `curl` refuses (a service reads as down), `codesign`, `security` and `xcrun`
+(signer and notary) succeed, and the feed is a local appcast holding the published commit. Every stubbed call is in
+the report's `calls`.
+
+Modelled, not run: every other step succeeds with the outputs `scenarios/_baseline.json` gives it; the admission
+step finds a commit already in the feed; the final gate refuses a build older than the feed; the recheck sees a
+commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "outputs", "duration"}}`) takes those.
+
+## Scenarios
+
+| file | what |
+| --- | --- |
+| `normal-publish.json` | one push of a newer commit builds, signs and publishes |
+| `duplicate-sha.json` | a loop retry of a commit the feed has builds nothing |
+| `newest-wins.json` | three pushes, signer busy: the middle one's pending job is cancelled, first and newest publish |
+| `two-signers.json` | two signer Macs: the older build's gate refuses it, the feed never goes backwards |
+| `signer-missing.json` | no live runner with the signing label: the publish job queues, named in the report |
+| `claim-exit-127.json` | `signing-runner-claim.sh` absent: "Claim the whole Mac for signing" exits 127 |
+| `silent-success.json` | a green run that wrote no feed and said nothing: flagged by the invariant |
+| `racing-publish.json` | two publishes at once without the lease: flagged by the invariant |
+| `today-2026-12-10-no-publish.json` | replay of nightly-next 04:03-04:50Z on 2026-12-10 |
+
+A scenario: `runs` (event, sha, `at` minute, inputs, run_id, per-run `steps`/`jobs`/`missing_files`), `state`
+(`published_sha`), `refs` and `refs_timeline` (nightly-next and feat-cmux-next over time), `commits` (landing order),
+`vars`, `runners.labels` (globs; absent: every label is live), `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or
+name": {"outcome", "exit", "outputs", "env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs`
+states, `why_contains`; `violations`).
+
+## Invariants
+
+- `silent-success`: a run that concluded success and published nothing shows a reason on its page (a notice,
+  warning or error from a step other than decide's "needs an app build").
+- `racing-publish`: two publishes never overlap unless they share a concurrency group or both hold the publish lease.
+- `duplicate-publish`: one commit is published once.
+- `feed-backwards`: no publish puts an older commit over a newer one.
+
+## Lint rules
+
+`needs-missing`, `needs-not-direct` (GitHub's `needs` context holds direct needs only), `output-undefined`,
+`step-undefined` (a step id that is not earlier in the job), `script-missing` (exit 127 at run time), `script-before-checkout` (a bare scripts/ path before a self-hosted runner's warm checkout: exit 127),
+`label-not-live` (with live runner labels). The reusable workflows nightly.yml calls are linted too. actionlint itself
+gates every workflow change in `workflow-file-lint.yml`; `--actionlint` shows its findings here as well.
+
+## Limits
+
+The simulator does not run builds, signing or the publish steps' scripts; a scenario names their result. It runs the real
+scripts of the steps in `sim.py` `DRIVEN_SCRIPTS` (the slot leave, and one-job.sh `paths`, which reads decide's
+variants); cmux-infra's guards run `tests/test_nightly_sim_scenarios.py` with a candidate scripts/ci laid over this
+tree, so a step-script change meets nightly.yml before it reaches ci-stable. A step's
+outputs that come from a script it does not run are the baseline's. Job timing is the scenario's `durations`.

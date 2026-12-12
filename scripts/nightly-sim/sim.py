@@ -1,0 +1,1095 @@
+#!/usr/bin/env python3
+"""nightly-sim: walk nightly.yml's job graph for a scenario, without a real nightly run.
+
+Leo, 2026-12-10: "can't you guys do simulations of nightlies based off the workflow code so it breaks less and you can
+iterate without needing a true nightly run to deal with things?"
+
+A scenario (scenarios/*.json) names the runs (event, ref, head SHA, arrival minute, inputs), the published state (the
+nightly-next tag and release marker), how nightly-next moves over time, repository variables, the runner labels with
+a live runner, and which steps fail. For each run the simulator:
+- evaluates the workflow's concurrency group and each job's (cancel-in-progress, the one-pending rule, queue: max);
+- evaluates every job's `needs` and `if:` with GitHub's rules (success() over the whole needs chain, `.*` filters,
+  loose `==`), its runs-on labels against the live ones, and every step's `if:`, continue-on-error and outputs;
+- runs the real decide step (scripts/ci/nightly-steps/decide.cjs) through decide_harness.cjs, and the real
+  "Leave the build slot" script, with gh, curl and the signer and notary tools stubbed (stubs/);
+- fails a step whose script is not in the tree with the shell's exit 127, as the runner would;
+- reports which jobs run, skip or wait, whether a publish happens, and why not, then checks the invariants:
+  a successful run either publishes or shows a skip reason; no two publishes race; the feed never moves backwards.
+
+Every other step succeeds with the outputs scenarios/_baseline.json gives it (the normal path), unless the scenario
+says otherwise. Modelled (not the real script): the publish gate refuses a build older than the feed, and the recheck
+reads the feed. Usage: README.md beside this file.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import expr  # noqa: E402
+
+REPO = HERE.parents[1]
+DEFAULT_WORKFLOW = REPO / ".github" / "workflows" / "nightly.yml"
+SCENARIOS = HERE / "scenarios"
+PUBLISHERS = ("nightly-next-one", "publish-nightly")
+# Steps whose real script runs (gh, curl and the signer tools stubbed). one-job.sh `paths` ("Point the signing steps
+# at the build products") reads decide's variants: cmux-infra 18fbf09826 made decide name ["arm64","x86_64"] for
+# nightly-next while `paths` takes one thin variant, and every GitHub-path NIGHTLY failed there on 12-10 (run
+# 48675782291). Driven, the normal-publish scenario fails with that message (tests/test_nightly_sim_scenarios.py).
+DRIVEN_SCRIPTS = ("resolve-leave-build-slot.sh", "one-job.sh\" paths")
+LEASE_SCRIPT = "publish-lease.sh lock"
+
+
+def load_yaml(path: Path) -> dict:
+    sys.path.insert(0, str(REPO / "scripts" / "ci" / "_vendor"))
+    import yaml  # noqa: PLC0415
+
+    return yaml.safe_load(path.read_text())
+
+
+def deep_merge(base: Any, over: Any) -> Any:
+    if isinstance(base, dict) and isinstance(over, dict):
+        out = dict(base)
+        for k, v in over.items():
+            out[k] = deep_merge(base.get(k), v) if k in base else copy.deepcopy(v)
+        return out
+    return copy.deepcopy(over)
+
+
+def load_scenario(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    parent = data.pop("extends", "_baseline.json" if path.name != "_baseline.json" else None)
+    if parent:
+        data = deep_merge(load_scenario(path.parent / parent), data)
+    data["name"] = json.loads(path.read_text()).get("name", path.stem)
+    return data
+
+
+# ---------------------------------------------------------------- world ----
+class World:
+    """What GitHub, the feed and the branches hold, over simulated minutes."""
+
+    def __init__(self, sc: dict):
+        st = sc.get("state", {})
+        self.commits: list[str] = list(sc.get("commits", []))
+        self.feed_sha: str = st.get("published_sha", "")
+        self.tag_sha: str = st.get("tag_sha", self.feed_sha)
+        self.published_age_hours: float = st.get("published_commit_age_hours", 5)
+        self.timeline = sorted(sc.get("refs_timeline", []), key=lambda e: e["at"])
+        self.base_refs: dict[str, str] = dict(sc.get("refs", {}))
+        self.publishes: list[dict] = []
+
+    def ref_at(self, name: str, t: float) -> str:
+        sha = self.base_refs.get(name, "")
+        for e in self.timeline:
+            if e["at"] <= t and e["ref"] == name:
+                sha = e["sha"]
+        return sha
+
+    def order(self, sha: str) -> int:
+        for i, c in enumerate(self.commits):
+            if sha and (c.startswith(sha) or sha.startswith(c)):
+                return i
+        return -1
+
+
+# ----------------------------------------------------------------- data ----
+@dataclass
+class Run:
+    rid: str
+    spec: dict
+    arrival: float
+    run_id: int
+    group: str = ""
+    state: str = "new"  # new pending running done
+    cancelled: bool = False
+    cancel_reason: str = ""
+    started: float | None = None
+    jobs: dict[str, "JobState"] = field(default_factory=dict)
+    annotations: list[dict] = field(default_factory=list)
+    calls: list[str] = field(default_factory=list)
+
+
+@dataclass
+class JobState:
+    name: str
+    state: str = "new"  # new waiting running done
+    result: str = ""  # success failure cancelled skipped
+    outputs: dict = field(default_factory=dict)
+    start: float | None = None
+    end: float | None = None
+    group: str = ""
+    why: str = ""
+    steps: list[dict] = field(default_factory=list)
+    ran_lease: bool = False
+
+
+class Sim:
+    def __init__(self, workflow: dict, scenario: dict, root: Path, horizon: float = 24 * 60):
+        self.wf = workflow
+        self.sc = scenario
+        self.root = root
+        self.world = World(scenario)
+        self.horizon = horizon
+        self.jobs: dict[str, dict] = {k: v for k, v in workflow["jobs"].items() if isinstance(v, dict)}
+        self.needs = {k: self._needs_of(v) for k, v in self.jobs.items()}
+        self.ancestors = {k: self._ancestors(k) for k in self.jobs}
+        self.runs: list[Run] = []
+        base_id = 900000
+        for i, spec in enumerate(scenario["runs"]):
+            self.runs.append(Run(spec.get("id", f"r{i}"), spec, float(spec.get("at", 0)),
+                                 int(spec.get("run_id", base_id + i)), jobs={k: JobState(k) for k in self.jobs}))
+        self.groups: dict[str, dict] = {}  # group -> {"holder": (run, job|None), "pending": [...]}
+        self.missing = set(scenario.get("missing_files", []))
+        self.live_labels = scenario.get("runners", {}).get("labels")
+
+    # --- graph
+    @staticmethod
+    def _needs_of(job: dict) -> list[str]:
+        n = job.get("needs") or []
+        return [n] if isinstance(n, str) else list(n)
+
+    def _ancestors(self, name: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(self.needs.get(name, []))
+        while stack:
+            n = stack.pop()
+            if n in seen or n not in self.jobs:
+                continue
+            seen.add(n)
+            stack.extend(self.needs.get(n, []))
+        return seen
+
+    # --- contexts
+    def inputs_of(self, run: Run) -> dict:
+        on = self.wf.get("on", self.wf.get(True)) or {}
+        if run.spec["event"] != "workflow_dispatch":
+            return {}
+        defs = ((on.get("workflow_dispatch") or {}).get("inputs")) or {}
+        out = {}
+        for k, d in defs.items():
+            v = (d or {}).get("default")
+            if (d or {}).get("type") == "boolean":
+                v = v in (True, "true")
+            elif v is None:
+                v = ""
+            out[k] = v
+        for k, v in (run.spec.get("inputs") or {}).items():
+            out[k] = v
+        return out
+
+    def github_of(self, run: Run) -> dict:
+        ref = run.spec.get("ref", "refs/heads/nightly-next")
+        event = {"inputs": self.inputs_of(run)} if run.spec["event"] == "workflow_dispatch" else {}
+        if run.spec.get("schedule"):
+            event["schedule"] = run.spec["schedule"]
+        return {
+            "event_name": run.spec["event"], "ref": ref, "ref_name": ref.rsplit("/", 1)[-1],
+            "sha": run.spec["sha"], "run_id": str(run.run_id), "run_attempt": str(run.spec.get("attempt", 1)),
+            "run_number": "1", "repository": "manaflow-ai/cmux", "repository_owner": "manaflow-ai",
+            "workspace": "/sim/work", "token": "***", "server_url": "https://github.com", "event": event,
+            "actor": "sim", "workflow": self.wf.get("name", "nightly"),
+        }
+
+    def ctx(self, run: Run, job: str | None = None, steps: dict | None = None, env: dict | None = None,
+            runner: dict | None = None) -> dict:
+        c = {
+            "github": self.github_of(run), "inputs": self.inputs_of(run),
+            "vars": self.sc.get("vars", {}), "secrets": _Secrets(self.sc.get("missing_secrets", [])),
+            "env": env or {}, "runner": runner or {}, "matrix": {}, "strategy": {}, "job": {},
+        }
+        if job:
+            c["needs"] = {n: {"result": run.jobs[n].result, "outputs": run.jobs[n].outputs}
+                          for n in self.needs[job] if n in run.jobs}
+        if steps is not None:
+            c["steps"] = steps
+        return c
+
+    def evaluator(self, run: Run, c: dict, status: dict) -> expr.Evaluator:
+        return expr.Evaluator(c, status, hash_files=self._hash_files)
+
+    def _hash_files(self, patterns: list[str]) -> str:
+        for p in patterns:
+            if p not in self.missing and (self.root / p).exists():
+                return "simhash"
+        return ""
+
+    # --- concurrency
+    def _group_free(self, group: str) -> bool:
+        g = self.groups.get(group)
+        return not g or g.get("holder") is None
+
+    def _acquire(self, group: str, owner) -> None:
+        self.groups.setdefault(group, {"holder": None, "pending": []})["holder"] = owner
+
+    def _release(self, group: str) -> None:
+        if group in self.groups:
+            self.groups[group]["holder"] = None
+
+    # --- the loop
+    def simulate(self) -> None:
+        t = 0.0
+        for _ in range(100000):
+            progressed = self._tick(t)
+            if progressed:
+                continue
+            nxt = [r.arrival for r in self.runs if r.state == "new" and r.arrival > t]
+            for r in self.runs:
+                nxt += [j.end for j in r.jobs.values() if j.state == "running" and j.end is not None and j.end > t]
+            nxt += [e["at"] for e in self.world.timeline if e["at"] > t]
+            if not nxt:
+                break
+            t = min(nxt)
+            if t > self.horizon:
+                break
+        self.end_time = t
+
+    def _tick(self, t: float) -> bool:
+        progressed = False
+        # finish jobs
+        for run in self.runs:
+            for js in run.jobs.values():
+                if js.state == "running" and js.end is not None and js.end <= t:
+                    js.state = "done"
+                    if js.group:
+                        self._release(js.group)
+                    self._after_job(run, js, t)
+                    progressed = True
+        # arrivals and the workflow concurrency group
+        for run in self.runs:
+            if run.state == "new" and run.arrival <= t:
+                run.group = self._render_top(run, (self.wf.get("concurrency") or {}).get("group", ""))
+                cip = expr.truthy(self._render_top(run, (self.wf.get("concurrency") or {}).get("cancel-in-progress", False)))
+                run.state = "pending"
+                g = self.groups.setdefault(run.group, {"holder": None, "pending": []})
+                if run.group and g["holder"] is not None and cip:
+                    old = g["holder"][0]
+                    self._cancel(old, t, f"cancelled by run {run.rid} (cancel-in-progress, group {run.group})")
+                    self._release(run.group)
+                if run.group:
+                    for old in list(g["pending"]):
+                        self._cancel(old, t, f"cancelled while pending: run {run.rid} is a newer pending run in "
+                                             f"group {run.group} (GitHub keeps one pending run per group)")
+                        g["pending"].remove(old)
+                    g["pending"].append(run)
+                progressed = True
+        for run in self.runs:
+            if run.state == "pending" and not run.cancelled:
+                g = self.groups.get(run.group) if run.group else None
+                if not run.group or g["holder"] is None:
+                    if g:
+                        g["pending"].remove(run)
+                        self._acquire(run.group, (run, None))
+                    run.state = "running"
+                    run.started = t
+                    progressed = True
+        # start jobs
+        for run in self.runs:
+            if run.state != "running":
+                continue
+            for name, job in self.jobs.items():
+                js = run.jobs[name]
+                if js.state not in ("new", "waiting"):
+                    continue
+                deps = [run.jobs[n] for n in self.needs[name] if n in run.jobs]
+                if any(d.state != "done" for d in deps):
+                    continue
+                if self._start_job(run, name, job, js, t):
+                    progressed = True
+            if all(j.state == "done" for j in run.jobs.values()):
+                run.state = "done"
+                if run.group:
+                    g = self.groups.get(run.group)
+                    if g and g["holder"] and g["holder"][0] is run:
+                        self._release(run.group)
+                progressed = True
+        return progressed
+
+    def _render_top(self, run: Run, value: Any) -> Any:
+        ev = self.evaluator(run, self.ctx(run), {"success": lambda: True, "failure": lambda: False,
+                                                 "cancelled": lambda: run.cancelled})
+        return expr.render(value, ev)
+
+    def _cancel(self, run: Run, t: float, reason: str) -> None:
+        if run.cancelled:
+            return
+        run.cancelled = True
+        run.cancel_reason = reason
+        if run.state == "pending":
+            run.state = "done"
+            for js in run.jobs.values():
+                js.state, js.result, js.why = "done", "cancelled", "the run was cancelled before it started"
+        for js in run.jobs.values():
+            if js.state == "running":
+                js.state, js.result, js.end = "done", "cancelled", t
+                js.why = reason
+                if js.group:
+                    self._release(js.group)
+
+    def _job_status(self, run: Run, name: str) -> dict:
+        anc = self.ancestors[name]
+        return {
+            "success": lambda: all(run.jobs[a].result == "success" for a in anc) and not run.cancelled,
+            "failure": lambda: any(run.jobs[a].result == "failure" for a in anc),
+            "cancelled": lambda: run.cancelled,
+        }
+
+    def _start_job(self, run: Run, name: str, job: dict, js: JobState, t: float) -> bool:
+        over = self._override(run, "jobs", name)
+        c = self.ctx(run, name)
+        ev = self.evaluator(run, c, self._job_status(run, name))
+        if js.state == "new":
+            try:
+                ok = expr.check_condition(job.get("if"), ev)
+            except expr.ExprError as error:
+                js.state, js.result, js.why = "done", "failure", f"if: could not be evaluated: {error}"
+                return True
+            if not ok:
+                js.state, js.result, js.end = "done", "skipped", t
+                js.why = self.explain_false(run, name)
+                return True
+            # runs-on
+            labels = self._labels(run, name, job, ev)
+            if self.live_labels is not None and labels and not all(
+                    any(fnmatch.fnmatch(l, pat) for pat in self.live_labels) for l in labels):
+                js.state = "waiting"
+                js.why = f"queued: no live runner has label {labels} (scenario runners)"
+                return True
+        if js.state == "waiting" and js.why.startswith("queued: no live runner"):
+            return False
+        # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
+        conc = job.get("concurrency")
+        if conc:
+            conc = {"group": conc} if isinstance(conc, str) else conc
+            group = js.group or str(expr.render(conc.get("group", ""), ev))
+            js.group = group
+            queue_max = str(conc.get("queue", "")) == "max"
+            g = self.groups.setdefault(group, {"holder": None, "pending": []})
+            first = not g["pending"] or g["pending"][0][1] is js
+            if g["holder"] is None and first:
+                if g["pending"] and g["pending"][0][1] is js:
+                    g["pending"].pop(0)
+                self._acquire(group, (run, js))
+            else:
+                if any(p[1] is js for p in g["pending"]):
+                    return False
+                if not queue_max:
+                    for old_run, old_js in list(g["pending"]):
+                        old_js.state, old_js.result, old_js.end = "done", "cancelled", t
+                        old_js.why = (f"cancelled while pending in job group {group}: {run.rid}'s {name} is newer "
+                                      "(GitHub keeps one pending job per group)")
+                        old_js.group = ""
+                        g["pending"].remove((old_run, old_js))
+                        self._after_job(old_run, old_js, t)
+                g["pending"].append((run, js))
+                holder = g["holder"][0].rid if g["holder"] else "an earlier pending job"
+                js.state = "waiting"
+                js.why = f"waiting for concurrency group {group} (held by {holder})"
+                return True
+        if js.why.startswith("waiting for concurrency group"):
+            js.why = ""
+        js.state, js.start = "running", t
+        duration = float(over.get("duration", self.sc.get("durations", {}).get(name, 1)))
+        js.end = t + duration
+        if "result" in over and "steps" not in over:
+            js.result = over["result"]
+            js.outputs = self._fill(run, over.get("outputs", {}))
+            js.why = over.get("why", "result set by the scenario")
+            if over.get("annotation"):
+                run.annotations.append({"job": name, "level": "notice", "message": over["annotation"]})
+        elif job.get("uses"):
+            js.result = "success"
+            js.outputs = self._fill(run, over.get("outputs", {}))
+        else:
+            self._run_steps(run, name, job, js, t)
+            if "outputs" in over:
+                js.outputs.update(self._fill(run, over["outputs"]))
+        return True
+
+    def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
+        try:
+            value = expr.render(job.get("runs-on"), ev)
+        except expr.ExprError:
+            return []
+        if isinstance(value, dict):
+            value = value.get("labels", [])
+        if isinstance(value, str):
+            return [value]
+        return [expr.to_string(v) for v in (value or [])]
+
+    def _after_job(self, run: Run, js: JobState, t: float) -> None:
+        if js.name in PUBLISHERS and published(js):
+            sha = js.outputs.get("build_sha") or run.spec["sha"]
+            # The final gate and the recheck run near the job's end: read the feed as it is now (modelled).
+            feed = self.world.feed_sha
+            if feed == sha:
+                js.outputs["already_published"] = "true"
+                run.annotations.append({"job": js.name, "level": "notice",
+                                        "message": f"{sha[:9]} is already in the feed (modelled recheck)"})
+                return
+            if feed and self.world.order(feed) > self.world.order(sha) >= 0:
+                js.outputs["refused"] = "true"
+                js.outputs["refusal_reason"] = f"the feed already has {feed[:9]}, newer than {sha[:9]} (modelled gate)"
+                run.annotations.append({"job": js.name, "level": "warning", "message": js.outputs["refusal_reason"]})
+                return
+            self.world.publishes.append({"run": run.rid, "job": js.name, "sha": sha, "start": js.start,
+                                         "end": js.end, "group": js.group, "lease": js.ran_lease,
+                                         "feed_before": self.world.feed_sha})
+            self.world.feed_sha = sha
+            self.world.tag_sha = sha
+
+    # --- steps
+    def _override(self, run: Run, kind: str, name: str) -> dict:
+        out = dict((self.sc.get(kind) or {}).get(name) or {})
+        out.update(((run.spec.get(kind) or {}).get(name)) or {})
+        return out
+
+    def _fill(self, run: Run, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: self._fill(run, v) for k, v in value.items()}
+        if isinstance(value, str):
+            return (value.replace("{sha}", run.spec["sha"]).replace("{run_id}", str(run.run_id))
+                    .replace("{run_attempt}", str(run.spec.get("attempt", 1))))
+        return value
+
+    def _runner(self, labels: list[str]) -> dict:
+        text = " ".join(labels).lower()
+        mac = any(k in text for k in ("mac", "glaeda", "signing", "m4"))
+        hosted = any(re.fullmatch(r"(ubuntu|macos)-[\d.]+(-\w+)?", l) for l in labels)
+        return {"os": "macOS" if mac else "Linux", "environment": "github-hosted" if hosted else "self-hosted",
+                "temp": "/sim/tmp", "name": "sim"}
+
+    def _run_steps(self, run: Run, name: str, job: dict, js: JobState, t: float) -> None:
+        steps_ctx: dict[str, dict] = {}
+        job_env: dict[str, Any] = {}
+        failed = False
+        status = {"success": lambda: not failed and not run.cancelled, "failure": lambda: failed,
+                  "cancelled": lambda: run.cancelled}
+        base = self.ctx(run, name)
+        ev0 = self.evaluator(run, base, status)
+        runner = self._runner(self._labels(run, name, job, ev0))
+        for scope in (self.wf.get("env") or {}, job.get("env") or {}):
+            for k, v in scope.items():
+                if k == "BASH_ENV":
+                    continue
+                try:
+                    job_env[k] = expr.to_string(expr.render(v, self.evaluator(
+                        run, self.ctx(run, name, steps_ctx, job_env, runner), status)))
+                except expr.ExprError:
+                    job_env[k] = ""
+        step_over = {**self._override(run, "steps", "*"), **self._override(run, "steps", name)}
+        used_names: set[str] = set()
+        base_steps = (self.sc.get("baseline_steps") or {}).get(name, {})
+        for idx, step in enumerate(job.get("steps") or []):
+            sid = step.get("id") or f"__{idx}"
+            sname = step.get("name") or step.get("uses") or step.get("run", "")[:40]
+            c = self.ctx(run, name, steps_ctx, job_env, runner)
+            ev = self.evaluator(run, c, status)
+            record = {"index": idx, "id": step.get("id"), "name": sname, "outcome": "skipped", "exit": None}
+            try:
+                runs = expr.check_condition(step.get("if"), ev)
+            except expr.ExprError as error:
+                runs, record["error"] = False, f"if: {error}"
+                failed = True
+            if not runs:
+                steps_ctx[sid] = {"outcome": "skipped", "conclusion": "skipped", "outputs": {}}
+                js.steps.append(record)
+                continue
+            over = step_over.get(step.get("id") or "") or None
+            if over is None and sname in step_over and (sname not in used_names or step_over[sname].get("all")):
+                over = step_over[sname]
+                used_names.add(sname)
+            outputs = dict(self._fill(run, (base_steps.get(step.get("id") or "") or {}).get("outputs", {})))
+            outcome, code, notes, env_add = "success", 0, [], {}
+            run_text = step.get("run") or ""
+            if over and over.get("outcome") == "skipped":
+                steps_ctx[sid] = {"outcome": "skipped", "conclusion": "skipped", "outputs": {}}
+                js.steps.append(record)
+                continue
+            if over and "outcome" in over:
+                outcome = over["outcome"]
+                code = over.get("exit", 1 if outcome == "failure" else 0)
+                if outcome == "failure":
+                    notes.append({"level": "error", "message": over.get("message",
+                                  f"{sname}: Process completed with exit code {code} (scenario)")})
+            else:
+                missing = self.missing_script(run_text, run)
+                if missing:
+                    outcome, code = "failure", missing[1]
+                    notes.append({"level": "error", "message": f"{sname}: {missing[0]}: No such file or directory; "
+                                                               f"Process completed with exit code {code}"})
+                elif name == "decide" and step.get("id") == "decide":
+                    outcome, outputs, notes = self.drive_decide(run, step, ev)
+                elif any(s in run_text for s in DRIVEN_SCRIPTS):
+                    outcome, code, o, notes, env_add = self.drive_script(run, name, step, ev, job_env, runner, t)
+                    outputs.update(o)
+                elif step.get("id") == "gate" and name in PUBLISHERS:
+                    outputs.update(self.model_gate(run, steps_ctx))
+                    if outputs.get("refused") == "true":
+                        notes.append({"level": "warning", "message": outputs.get("refusal_reason", "refused")})
+                elif step.get("id") == "acquire" and name == "admit-nightly-next-source":
+                    build = run.jobs["resolve-nightly-cmux-tui-client"].outputs.get("build_sha") or run.spec["sha"]
+                    if self.world.feed_sha == build:
+                        outputs["published"] = "true"
+                        notes.append({"level": "notice", "message": f"{build[:9]} is already in the feed; nothing to "
+                                                                    "build (modelled admission)"})
+                elif step.get("id") == "recheck" and name in PUBLISHERS:
+                    already = self.world.feed_sha and self.world.order(self.world.feed_sha) >= 0 and \
+                        self.world.feed_sha == (steps_ctx.get("source", {}).get("outputs", {}).get("build_sha")
+                                                or run.spec["sha"])
+                    outputs["already_published"] = "true" if already else "false"
+            if over:
+                outputs.update(self._fill(run, over.get("outputs", {})))
+                env_add.update(over.get("env", {}))
+                if over.get("annotation"):
+                    notes.append({"level": "warning", "message": over["annotation"]})
+            if LEASE_SCRIPT in run_text and outcome == "success":
+                js.ran_lease = True
+            try:
+                coe = expr.truthy(expr.render(step.get("continue-on-error", False), ev))
+            except expr.ExprError:
+                coe = False
+            conclusion = "success" if outcome == "success" or coe else "failure"
+            if conclusion == "failure":
+                failed = True
+            for n in notes:
+                run.annotations.append({"job": name, "step": sname, **n})
+            job_env.update(env_add)
+            steps_ctx[sid] = {"outcome": outcome, "conclusion": conclusion, "outputs": outputs}
+            record.update(outcome=outcome, conclusion=conclusion, exit=code)
+            js.steps.append(record)
+        js.result = "failure" if failed else "success"
+        c = self.ctx(run, name, steps_ctx, job_env, runner)
+        ev = self.evaluator(run, c, status)
+        outs = {}
+        for k, v in (job.get("outputs") or {}).items():
+            try:
+                outs[k] = expr.to_string(expr.render(v, ev))
+            except expr.ExprError:
+                outs[k] = ""
+        js.outputs = outs
+        if failed:
+            bad = [s for s in js.steps if s.get("conclusion") == "failure"]
+            if bad:
+                js.why = f"step '{bad[0]['name']}' failed (exit {bad[0]['exit']})"
+
+    def missing_script(self, text: str, run: Run | None = None) -> tuple[str, int] | None:
+        missing = self.missing | set((run.spec.get("missing_files") or []) if run else [])
+        for path, code, guarded in scripts_invoked(text):
+            if guarded:
+                continue
+            rel = repo_path(path)
+            if rel is None:
+                continue
+            if rel in missing or not (self.root / rel).exists():
+                return path, code
+        return None
+
+    # --- drivers
+    def _decide_env(self, run: Run, step: dict, ev) -> dict:
+        env = {}
+        for k, v in (step.get("env") or {}).items():
+            try:
+                env[k] = expr.to_string(expr.render(v, ev))
+            except expr.ExprError:
+                env[k] = ""
+        env["JOB_END_EPOCH"] = str(int(__import__("time").time()) + 3000)
+        env.setdefault("NIGHTLY_NEXT_FEED_BASE", "https://example.invalid/nightly-next")
+        return env
+
+    def drive_decide(self, run: Run, step: dict, ev):
+        import datetime as dt
+
+        w = self.world
+        track_tag = "nightly-next" if run.spec.get("ref", "").endswith("/nightly-next") else "nightly"
+        refs, releases, dates = {}, {}, {}
+        if w.tag_sha:
+            refs[f"tags/{track_tag}"] = {"type": "commit", "sha": w.tag_sha}
+            dates[w.tag_sha] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=w.published_age_hours)
+                                ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if w.feed_sha:
+            releases[track_tag] = f"notes\n<!-- cmux-published-sha: {w.feed_sha} -->\n"
+        world = {
+            "context": {"eventName": run.spec["event"], "ref": run.spec.get("ref", "refs/heads/nightly-next"),
+                        "sha": run.spec["sha"], "runId": run.run_id,
+                        "payload": {"schedule": run.spec["schedule"]} if run.spec.get("schedule") else {}},
+            "env": self._decide_env(run, step, ev), "refs": refs, "releases": releases, "commit_dates": dates,
+            "compare": self.sc.get("compare", {}),
+        }
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(world, handle)
+        try:
+            proc = subprocess.run(["node", str(HERE / "decide_harness.cjs"), str(self.root), handle.name],
+                                  capture_output=True, text=True, timeout=60)
+        finally:
+            os.unlink(handle.name)
+        if proc.returncode != 0:
+            return "failure", {}, [{"level": "error", "message": f"decide harness: {proc.stderr[-400:]}"}]
+        out = json.loads(proc.stdout)
+        run.calls += [f"decide: {c}" for c in out["calls"]]
+        return ("failure" if out["failed"] else "success"), out["outputs"], out["annotations"]
+
+    def drive_script(self, run: Run, name: str, step: dict, ev, job_env: dict, runner: dict, t: float):
+        """Run the step's real shell with gh, curl and the signer tools stubbed."""
+        work = Path(tempfile.mkdtemp(prefix="nightly-sim-"))
+        try:
+            world = self.api_view(t)
+            (work / "world.json").write_text(json.dumps(world))
+            for f in ("out", "env", "calls", "summary"):
+                (work / f).write_text("")
+            env = {"PATH": f"{HERE / 'stubs'}:{os.environ.get('PATH', '')}", "HOME": str(work),
+                   "GITHUB_OUTPUT": str(work / "out"), "GITHUB_ENV": str(work / "env"),
+                   "GITHUB_STEP_SUMMARY": str(work / "summary"), "NIGHTLY_SIM_WORLD": str(work / "world.json"),
+                   "NIGHTLY_SIM_CALLS": str(work / "calls"), "RUNNER_TEMP": str(work), "GH_TOKEN": "sim",
+                   "GITHUB_RUN_ID": str(run.run_id), "GITHUB_RUN_ATTEMPT": str(run.spec.get("attempt", 1)),
+                   "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_WORKSPACE": str(self.root),
+                   "GITHUB_SHA": run.spec["sha"], "RUNNER_OS": runner.get("os", "Linux"),
+                   "PUBLISH_TOOLING": str(self.root / "scripts"), "NIGHTLY_NEXT_REMOTE": str(work / "no-remote"),
+                   # No network: anything not stubbed fails fast, as an unreachable service does.
+                   "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+                   "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}
+            if name == "nightly-next-one":
+                env["IN_SLOT"] = "1"
+                env.setdefault("BUILD_SHA", run.jobs["resolve-nightly-cmux-tui-client"].outputs.get("build_sha", ""))
+            env.update({k: v for k, v in job_env.items() if isinstance(v, str)})
+            env["PUBLISH_TOOLING"] = str(self.root / "scripts")  # the job's .publish-tooling checkout is this tree
+            # The feed as it stands at minute t, as local files: nightly_version.read_feed reads a path as it reads
+            # https, so the real appcast proof (nightly_next_same_sha.py) answers from the simulated feed.
+            feed_dir = work / "feed"
+            feed_dir.mkdir()
+            feeds = env.get("NIGHTLY_FEEDS") or "appcast-arm64.xml"
+            for feed in feeds.split():
+                (feed_dir / feed).write_text(appcast(self.world.feed_sha, len(self.world.publishes) + 100))
+            env["NIGHTLY_NEXT_FEED_BASE"] = str(feed_dir)
+            env["NIGHTLY_FEEDS"] = feeds
+            for k, v in (step.get("env") or {}).items():
+                try:
+                    env[k] = expr.to_string(expr.render(v, ev))
+                except expr.ExprError:
+                    env[k] = ""
+            text = expr.render(step.get("run", ""), ev)
+            text = text.replace(".publish-tooling/scripts/", "scripts/")
+            began = __import__("time").monotonic()
+            proc = subprocess.run(["bash", "-e", "-c", text], cwd=self.root, env=env, capture_output=True,
+                                  text=True, timeout=120)
+            run.calls.append(f"{name}: step '{step.get('name')}' ran its real script in "
+                             f"{__import__('time').monotonic() - began:.1f}s, exit {proc.returncode}")
+            outputs = parse_kv((work / "out").read_text())
+            env_add = parse_kv((work / "env").read_text())
+            notes = []
+            for line in (proc.stdout + "\n" + proc.stderr).splitlines():
+                m = re.match(r"::(notice|warning|error)[^:]*::(.*)", line)
+                if m:
+                    notes.append({"level": m.group(1), "message": m.group(2)})
+            run.calls += [f"{name}: {c}" for c in (work / "calls").read_text().splitlines()]
+            outcome = "success" if proc.returncode == 0 else "failure"
+            if outcome == "failure":
+                notes.append({"level": "error", "message": f"exit {proc.returncode}: {proc.stderr.strip()[-300:]}"})
+            return outcome, proc.returncode, outputs, notes, env_add
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def api_view(self, t: float) -> dict:
+        """What the GitHub API shows at minute t: the branch refs, and each run with its jobs and their steps."""
+        repo = "repos/manaflow-ai/cmux"
+        api: dict[str, Any] = {}
+        for r in ("heads/nightly-next", "heads/feat-cmux-next", "heads/main"):
+            sha = self.world.ref_at(r, t)
+            if sha:
+                api[f"{repo}/git/ref/{r}"] = {"ref": f"refs/{r}", "object": {"sha": sha, "type": "commit"}}
+        runs_by_sha: dict[str, list] = {}
+        run_list = []
+        for run in self.runs:
+            if run.arrival > t:
+                continue
+            created = iso(run.arrival)
+            info = {"id": run.run_id, "head_sha": run.spec["sha"], "head_branch": run.spec.get("ref", "").rsplit("/", 1)[-1],
+                    "status": "completed" if run.state == "done" else "in_progress", "created_at": created,
+                    "run_started_at": iso(run.started if run.started is not None else run.arrival),
+                    "html_url": f"https://github.com/manaflow-ai/cmux/actions/runs/{run.run_id}"}
+            api[f"{repo}/actions/runs/{run.run_id}"] = info
+            jobs = []
+            for name, js in run.jobs.items():
+                if js.state in ("new",):
+                    continue
+                started = js.start is not None and js.start <= t
+                done = js.state == "done" and js.end is not None and js.end <= t
+                steps = []
+                for s in js.steps:
+                    concl = s.get("conclusion") or ("skipped" if s["outcome"] == "skipped" else s["outcome"])
+                    steps.append({"name": s["name"], "status": "completed" if done else "in_progress",
+                                  "conclusion": concl if done else None})
+                if started and not done:
+                    # Mid-job: the steps up to the leave step are complete, the one after it is running.
+                    names = [s["name"] for s in steps]
+                    cut = names.index("Leave the push slot to a newer nightly-next push") + 1 \
+                        if "Leave the push slot to a newer nightly-next push" in names else 0
+                    for i, s in enumerate(steps):
+                        if i < cut:
+                            s["status"], s["conclusion"] = "completed", js.steps[i].get("conclusion") or "skipped"
+                        elif i == cut:
+                            s["status"] = "in_progress"
+                    steps = steps[:cut + 1]
+                job_created = max([run.jobs[n].end or 0 for n in self.needs[name] if n in run.jobs] + [run.arrival])
+                jobs.append({"name": name, "status": "completed" if done else ("in_progress" if started else "queued"),
+                             "conclusion": (js.result if done else None), "created_at": iso(job_created),
+                             "started_at": iso(js.start) if started else None,
+                             "completed_at": iso(js.end) if done else None, "steps": steps})
+            page = {"total_count": len(jobs), "jobs": jobs}
+            api[f"{repo}/actions/runs/{run.run_id}/jobs"] = page
+            api[f"{repo}/actions/runs/{run.run_id}/attempts/{run.spec.get('attempt', 1)}/jobs"] = page
+            runs_by_sha.setdefault(run.spec["sha"], []).append(info)
+            run_list.append({"headSha": run.spec["sha"], "url": info["html_url"], "databaseId": run.run_id,
+                             "status": info["status"]})
+        api[f"{repo}/actions/workflows/nightly.yml/runs"] = {"workflow_runs": [i for v in runs_by_sha.values() for i in v]}
+        return {"api": api, "run_list": list(reversed(run_list))}
+
+    def model_gate(self, run: Run, steps_ctx: dict) -> dict:
+        sha = steps_ctx.get("source", {}).get("outputs", {}).get("build_sha") or run.spec["sha"]
+        feed = self.world.feed_sha
+        if feed and self.world.order(feed) > self.world.order(sha) >= 0:
+            return {"refused": "true", "refusal_reason": f"the feed already has {feed[:9]}, newer than {sha[:9]} "
+                                                         "(modelled gate)"}
+        return {"refused": "false", "refusal_reason": ""}
+
+    # --- explanations
+    def explain_false(self, run: Run, name: str) -> str:
+        text = expr.condition_text(self.jobs[name].get("if"))
+        ev = self.evaluator(run, self.ctx(run, name), self._job_status(run, name))
+        if text is None:
+            bad = [a for a in self.needs[name] if run.jobs[a].result != "success"]
+            return "success() is false: " + ", ".join(f"{a} {run.jobs[a].result}" for a in bad)
+        node = expr.parse(text)
+        parts = []
+
+        def conj(n):
+            if n[0] == "and":
+                conj(n[1])
+                conj(n[2])
+            else:
+                parts.append(n)
+        conj(node)
+        if not expr.uses_status_function(text) and not ev.status["success"]():
+            bad = [a for a in self.ancestors[name] if run.jobs[a].result != "success"]
+            return "implicit success() is false: " + ", ".join(sorted(f"{a} {run.jobs[a].result}" for a in bad))
+        false = []
+        for p in parts:
+            try:
+                if not expr.truthy(ev._eval(p)):
+                    false.append(unparse(p, ev))
+            except expr.ExprError:
+                pass
+        return "false: " + "; ".join(false[:4]) if false else "if: false"
+
+    # --- report
+    def report(self) -> dict:
+        runs = []
+        for run in self.runs:
+            jobs = {}
+            for n, js in run.jobs.items():
+                state = js.result if js.state == "done" else js.state
+                jobs[n] = {"state": state, "why": js.why}
+            pub = [p for p in self.world.publishes if p["run"] == run.rid]
+            conclusion = ("in_progress" if any(j.state != "done" for j in run.jobs.values()) else
+                          "failure" if any(j.result == "failure" for j in run.jobs.values()) else
+                          "cancelled" if run.cancelled or any(j.result == "cancelled" for j in run.jobs.values())
+                          else "success")
+            entry = {"id": run.rid, "event": run.spec["event"], "sha": run.spec["sha"][:9], "group": run.group,
+                     "conclusion": conclusion, "published": bool(pub), "cancel_reason": run.cancel_reason,
+                     "jobs": jobs, "annotations": run.annotations, "calls": run.calls}
+            entry["why_no_publish"] = [] if pub else self.why_no_publish(run)
+            runs.append(entry)
+        result = {"scenario": self.sc["name"], "runs": runs, "publishes": self.world.publishes,
+                  "feed_sha": self.world.feed_sha}
+        result["violations"] = invariants(result, self)
+        return result
+
+    def why_no_publish(self, run: Run) -> list[str]:
+        out = []
+        if run.cancelled:
+            out.append(run.cancel_reason)
+        d = run.jobs.get("decide")
+        if d and d.result == "success":
+            o = d.outputs
+            out.append(f"decide: should_build={o.get('should_build')} should_publish={o.get('should_publish')} "
+                       f"one_job={o.get('one_job')} no_publish={o.get('no_publish')}")
+        one_job = (d.outputs.get("one_job") == "true") if d else False
+        for p in (("nightly-next-one",) if one_job else ("publish-nightly",)):
+            js = run.jobs.get(p)
+            if not js:
+                continue
+            state = js.result if js.state == "done" else js.state
+            line = f"{p}: {state}"
+            if js.why:
+                line += f" ({js.why})"
+            if state == "success" and not published(js):
+                o = js.outputs
+                line += (f" ran but did not publish: left={o.get('left')} refused={o.get('refused')} "
+                         f"feed_written={o.get('feed_written')} already_published={o.get('already_published')}")
+            out.append(line)
+        for n, js in run.jobs.items():
+            if js.state == "waiting":
+                out.append(f"{n}: {js.why}")
+        return out
+
+
+class _Secrets(dict):
+    def __init__(self, missing):
+        super().__init__()
+        self.missing = set(missing)
+
+    def __contains__(self, key):
+        return True
+
+    def __getitem__(self, key):
+        return "" if key in self.missing else "***"
+
+    def get(self, key, default=None):
+        return self[key]
+
+    def __iter__(self):
+        return iter(())
+
+
+def unparse(node, ev) -> str:
+    """Short text of a sub-expression with its value."""
+    def txt(n):
+        tag = n[0]
+        if tag == "lit":
+            return repr(n[1]) if isinstance(n[1], str) else expr.to_string(n[1])
+        if tag == "ctx":
+            return n[1]
+        if tag == "prop":
+            return f"{txt(n[1])}.{n[2]}"
+        if tag == "index":
+            return f"{txt(n[1])}[{txt(n[2])}]"
+        if tag == "star":
+            return f"{txt(n[1])}.*"
+        if tag == "not":
+            return f"!{txt(n[1])}"
+        if tag in ("and", "or"):
+            return f"({txt(n[1])} {'&&' if tag == 'and' else '||'} {txt(n[2])})"
+        if tag == "cmp":
+            return f"{txt(n[2])} {n[1]} {txt(n[3])}"
+        if tag == "call":
+            return f"{n[1]}({', '.join(txt(a) for a in n[2])})"
+        return "?"
+    shown = txt(node)
+    if node[0] == "cmp":
+        try:
+            left = expr.to_string(ev._eval(node[2]))
+            return f"{shown} (is {left!r})"
+        except expr.ExprError:
+            pass
+    return shown[:200]
+
+
+def appcast(sha: str, build: int) -> str:
+    item = (f'<item><title>{build}</title><sparkle:version>{build}</sparkle:version>'
+            f'<cmux:sourceCommit>{sha}</cmux:sourceCommit></item>') if sha else ""
+    return ('<?xml version="1.0"?><rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" '
+            f'xmlns:cmux="https://cmux.com/xml-namespaces/cmux"><channel>{item}</channel></rss>\n')
+
+
+def iso(minute: float | None) -> str | None:
+    import datetime as dt
+
+    if minute is None:
+        return None
+    base = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)
+    return (base + dt.timedelta(minutes=minute)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def published(js: JobState) -> bool:
+    o = js.outputs
+    if js.result != "success" or o.get("left") == "true" or o.get("refused") == "true":
+        return False
+    if o.get("already_published") == "true":
+        return False
+    if js.name == "nightly-next-one":
+        return o.get("feed_written") == "true"  # the nightly-next feed is the publication
+    return o.get("feed_written") == "true" or o.get("tag_status") == "updated"
+
+
+def parse_kv(text: str) -> dict:
+    out = {}
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = re.match(r"([A-Za-z_][\w-]*)<<(\S+)$", line)
+        if m:
+            end = lines.index(m.group(2), i + 1) if m.group(2) in lines[i + 1:] else len(lines)
+            out[m.group(1)] = "\n".join(lines[i + 1:end])
+            i = end + 1
+            continue
+        if "=" in line:
+            k, v = line.split("=", 1)
+            out[k] = v
+        i += 1
+    return out
+
+
+_INVOKE = re.compile(
+    r"(?:^|[;&|(]\s*|\bthen\s+|\belse\s+|\bdo\s+|&&\s*|\|\|\s*)"
+    r"(?:[A-Z_]+=\S*\s+)*(?:(bash|sh|python3|node)(?:\s+-[A-Za-z]+)*\s+)?"
+    r"(\"?(?:\$PUBLISH_TOOLING|\$\{PUBLISH_TOOLING\}|\$GITHUB_WORKSPACE|\$\{GITHUB_WORKSPACE\}|\.publish-tooling|"
+    r"\.nightly-signing-control|\./scripts|scripts)/[\w./+-]+\"?)",
+    re.M,
+)
+
+
+def scripts_invoked(text: str):
+    """(path, exit code when missing, guarded) for each script a run: block starts."""
+    for m in _INVOKE.finditer(text):
+        interp, path = m.group(1), m.group(2).strip('"')
+        if not interp and not path.startswith("./") and not path.startswith("$"):
+            # `scripts/x.sh` at command position runs it; anything else (an argument) is not a start.
+            pass
+        if path.endswith("/") or "*" in path:
+            continue
+        code = 2 if interp == "python3" else 127
+        if interp is None and not re.search(r"\.(sh|py|mjs|cjs|js)$", path):
+            continue
+        rel = repo_path(path)
+        guarded = bool(rel) and (f"-f {path}" in text or f'-f "{path}"' in text or "[ -f \"$s\" ]" in text
+                                 or "[ -f $f ]" in text or f"-f {rel}" in text or "hashFiles" in text)
+        yield path, code, guarded
+
+
+def repo_path(path: str) -> str | None:
+    p = path
+    for prefix, repl in (("$PUBLISH_TOOLING/", "scripts/"), ("${PUBLISH_TOOLING}/", "scripts/"),
+                         ("$GITHUB_WORKSPACE/", ""), ("${GITHUB_WORKSPACE}/", ""),
+                         (".publish-tooling/", ""), (".nightly-signing-control/", ""), ("./", "")):
+        if p.startswith(prefix):
+            p = repl + p[len(prefix):]
+    if "$" in p or not p.startswith("scripts/"):
+        return None
+    return p
+
+
+def invariants(result: dict, sim: Sim) -> list[dict]:
+    out = []
+    for r in result["runs"]:
+        if r["conclusion"] == "success" and not r["published"]:
+            decide = next((x for x in sim.runs if x.rid == r["id"])).jobs.get("decide")
+            building = bool(decide) and decide.outputs.get("should_build") == "true"
+            # decide's own notice explains a skip only when decide skipped; "needs an app build" is no reason.
+            reasons = [a for a in r["annotations"] if not (a.get("job") == "decide" and building)]
+            if not reasons:
+                out.append({"rule": "silent-success", "run": r["id"],
+                            "message": f"run {r['id']} concluded success, published nothing and shows no reason on "
+                                       "its page (no notice, warning or error from any step)"})
+    pubs = sorted(result["publishes"], key=lambda p: p["start"])
+    for i, a in enumerate(pubs):
+        for b in pubs[i + 1:]:
+            overlap = a["end"] > b["start"]
+            if overlap and a["group"] != b["group"] and not (a["lease"] and b["lease"]):
+                out.append({"rule": "racing-publish", "run": b["run"],
+                            "message": f"{a['run']} and {b['run']} publish at once in different groups "
+                                       f"({a['group']!r}, {b['group']!r}) and not both under the publish lease"})
+            if a["sha"] == b["sha"]:
+                out.append({"rule": "duplicate-publish", "run": b["run"],
+                            "message": f"{a['run']} and {b['run']} both publish {a['sha'][:9]}"})
+    for p in result["publishes"]:
+        if p["feed_before"] and sim.world.order(p["feed_before"]) > sim.world.order(p["sha"]) >= 0:
+            out.append({"rule": "feed-backwards", "run": p["run"],
+                        "message": f"{p['run']} published {p['sha'][:9]} over the newer {p['feed_before'][:9]}"})
+    return out
+
+
+def check_expect(result: dict, expect: dict) -> list[str]:
+    errs = []
+    want_v = sorted(expect.get("violations", []))
+    got_v = sorted({v["rule"] for v in result["violations"]})
+    if want_v != got_v:
+        errs.append(f"violations: expected {want_v}, got {got_v}: " +
+                    "; ".join(v["message"] for v in result["violations"]))
+    by = {r["id"]: r for r in result["runs"]}
+    for rid, exp in (expect.get("runs") or {}).items():
+        r = by.get(rid)
+        if not r:
+            errs.append(f"no run {rid}")
+            continue
+        for key in ("conclusion", "published"):
+            if key in exp and r[key] != exp[key]:
+                errs.append(f"{rid}.{key}: expected {exp[key]!r}, got {r[key]!r} (why: {r['why_no_publish']})")
+        for job, state in (exp.get("jobs") or {}).items():
+            got = r["jobs"].get(job, {}).get("state")
+            if got != state:
+                errs.append(f"{rid}.{job}: expected {state}, got {got} ({r['jobs'].get(job, {}).get('why')})")
+        text = json.dumps(r["why_no_publish"]) + json.dumps(r["annotations"])
+        for needle in exp.get("why_contains", []):
+            if needle not in text:
+                errs.append(f"{rid}: no {needle!r} in why/annotations: {r['why_no_publish']}")
+    return errs
+
+
+def render_text(result: dict, verbose: bool = False) -> str:
+    lines = [f"== {result['scenario']}"]
+    for r in result["runs"]:
+        lines.append(f"run {r['id']} {r['event']} {r['sha']} -> {r['conclusion']}, "
+                     f"{'PUBLISHED' if r['published'] else 'no publish'}  [group {r['group']}]")
+        ran = [n for n, j in r["jobs"].items() if j["state"] not in ("skipped",)]
+        lines.append(f"  ran/other: {', '.join(f'{n}={r['jobs'][n]['state']}' for n in ran)}")
+        if verbose:
+            for n, j in r["jobs"].items():
+                if j["state"] == "skipped":
+                    lines.append(f"  skip {n}: {j['why'][:220]}")
+        for w in r["why_no_publish"]:
+            lines.append(f"  why: {w[:400]}")
+        for a in r["annotations"][:8]:
+            lines.append(f"  {a['level']}: [{a.get('job')}] {a['message'][:240]}")
+    for v in result["violations"]:
+        lines.append(f"VIOLATION {v['rule']}: {v['message']}")
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("scenarios", nargs="*", help="scenario files (default: every scenarios/*.json)")
+    ap.add_argument("--workflow", type=Path, default=DEFAULT_WORKFLOW)
+    ap.add_argument("--root", type=Path, default=REPO, help="tree whose scripts the steps run (default: this repo)")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--no-expect", action="store_true", help="report only; do not check the scenario's expect")
+    args = ap.parse_args(argv)
+    wf = load_yaml(args.workflow)
+    paths = [Path(p) for p in args.scenarios] or sorted(p for p in SCENARIOS.glob("*.json")
+                                                         if not p.name.startswith("_"))
+    failures = 0
+    all_results = []
+    for path in paths:
+        sc = load_scenario(path)
+        sim = Sim(wf, sc, args.root.resolve())
+        sim.simulate()
+        result = sim.report()
+        errs = [] if args.no_expect else check_expect(result, sc.get("expect", {}))
+        result["expect_errors"] = errs
+        all_results.append(result)
+        if not args.json:
+            print(render_text(result, args.verbose))
+            for e in errs:
+                print(f"EXPECT FAILED: {e}")
+            print(f"-- {'ok' if not errs else 'FAIL'}\n")
+        failures += bool(errs)
+    if args.json:
+        print(json.dumps(all_results, indent=1))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

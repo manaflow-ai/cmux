@@ -351,6 +351,36 @@ import Testing
         let page = await relaunched.older("k", beforeSeq: 41, limit: 1)
         #expect(page?.messages.first?.text == "edited deep in the window")
     }
+
+    /// A window can pass twice what a trim keeps (a trim is refused while a Send Later row or
+    /// an unsent send sits at the bottom, or a reply bar is open). The half the reader is not
+    /// in was then cut to `windowKeepCount` messages, and a reader between the two had the
+    /// rows on screen dropped under them.
+    @Test(arguments: [1100, 1400])
+    func aTrimOfAWindowGrownLargeKeepsTheReadersOwnRows(reader: Int) async throws {
+        let (store, _) = try await store(total: 2700, loaded: 2600, pageSize: 200)
+        #expect(store.messages.count == 2600)
+        let reading = store.messages[reader].id
+        #expect(store.boundWindow(readerIndex: reader))
+        let index = try #require(store.messageIndex(id: reading))
+        // With `windowReaderMargin` messages beyond the reader on the side that went.
+        #expect(index >= ConversationStore.windowReaderMargin)
+        #expect(store.messages.count - index > ConversationStore.windowReaderMargin)
+        #expect(store.messages.count < 2600)
+        expectIndexed(store)
+    }
+
+    /// At the usual size (just past the threshold) the trim keeps what it kept before.
+    @Test func aTrimJustPastTheThresholdKeepsTheUsualCount() async throws {
+        let (store, _) = try await store(total: 1700, loaded: 1600, pageSize: 200)
+        #expect(store.boundWindow(readerIndex: 100))
+        #expect(store.messages.count == ConversationStore.windowKeepCount)
+        #expect(!store.isAtNewest)
+        let (resting, _) = try await self.store(total: 1700, loaded: 1600, pageSize: 200)
+        #expect(resting.boundWindow(readerIndex: 1500))
+        #expect(resting.messages.count == ConversationStore.windowKeepCount)
+        #expect(resting.isAtNewest)
+    }
 }
 
 /// The device's history reads a page in either direction.

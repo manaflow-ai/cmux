@@ -10,6 +10,10 @@ same LABEL more than once (or a folder of several runs) to pool runs: timings ar
 runs, shifts and counts the worst seen. With two labels the table shows both, first to second
 (before, after). `--check` holds the last label to the targets below and exits 1 on a miss.
 `--sections` prints where each phase's main-thread time went (the recorder's sections).
+`--late` prints each late frame of the last label: when, how long, what the simulator's host did
+to the app during it (how long its threads waited for a core, the share of its CPU time on
+performance cores) and the call stacks the main thread was sampled in. `--check` prints them too
+when a target is missed.
 `--stacks FOLDER` reads the `chief-bench-stacks-<scenario>-<phase>` attachments (the main thread's
 call stacks, sampled every 2 ms while it was busy) and prints, per phase, the functions most often
 on the stack and the functions the samples ended in.
@@ -56,7 +60,7 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
-    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestLostFrames", "cpuLateFramesHeld", "cpuLeadMs",
+    "behindAtEnd", "offscreenShiftMax", "scrollTailMax", "topRestShiftMax", "topRestLostFrames", "cpuLateFramesHeld", "cpuLeadMs",
 }
 
 
@@ -250,6 +254,8 @@ COLUMNS = [
     ("cpuLateFramesHeld", "late frames", 0),
     ("cpuLeadMs", "response ms", 0),
     ("cpuHarnessMs", "harness ms", 0),
+    ("hostWaitMsPerSecond", "host wait ms/s", 1),
+    ("hostPerformanceShare", "on P cores", 2),
     ("cpuLate120MsPerSecond", "@120", 1),
     ("softwareDrawMsPerSecond", "sw draw ms/s", 1),
     ("cpuP95Ms", "main p95 ms", 1),
@@ -257,6 +263,7 @@ COLUMNS = [
     ("updateMaxMs", "update max ms", 1),
     ("stillShiftMax", "still shift pt", 2),
     ("offscreenShiftMax", "before on screen pt", 2),
+    ("scrollTailMax", "fling tail pt", 2),
     ("readerShiftMax", "reader shift pt", 2),
     ("rigidShiftMax", "rigid pt", 2),
     ("flightJumpMax", "flight jump pt", 2),
@@ -294,6 +301,44 @@ def markdown(labels: list[str], pooled: dict[str, dict]) -> str:
             cells.append(" → ".join(parts) if len(set(parts)) > 1 or len(parts) == 1 else parts[0])
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
+
+
+def late_frames_detail(results: list[dict], stack_frames: int = 6) -> str:
+    """Each late frame of each run: when, how long, what the host did during it, where it was.
+
+    A frame that waited for a core, or ran on efficiency cores, is long for no work of the
+    app's: a shared simulator host that compiles beside the bench does both. The figures are
+    printed, not judged: a late frame stays a miss, and the reader sees which to run again.
+    """
+    lines: list[str] = []
+    for run, result in enumerate(results, 1):
+        for phase in result.get("phases", []):
+            frames = phase.get("lateFrames") or []
+            if not frames:
+                continue
+            host = ""
+            if phase.get("hostWaitMsPerSecond") is not None:
+                share = phase.get("hostPerformanceShare")
+                host = f"; host: threads waited {phase['hostWaitMsPerSecond']:.1f} ms/s for a core" + (
+                    "" if share is None else f", {100 * share:.0f}% of CPU time on performance cores")
+            lines.append(f"{result.get('scenario', '?')}/{phase.get('name', '?')} (run {run}): {len(frames)} late frame(s){host}")
+            for frame in frames:
+                wait, share = frame.get("hostWaitMs"), frame.get("hostPerformanceShare")
+                what = "response" if frame.get("response") else "after the response" if phase.get("name") in RESPONSE else "frame"
+                lines.append(
+                    f"  t={frame.get('t', 0):.3f} s  {frame.get('ms', 0):.1f} ms of main thread in a {frame.get('intervalMs', 0):.1f} ms interval ({what})"
+                    + ("" if wait is None else f"; waited {wait:.1f} ms for a core")
+                    + ("" if share is None else f"; {100 * share:.0f}% on performance cores"))
+                on = frame.get("on") or []
+                if on:
+                    lines.append("      on the stack (ms): " + "; ".join(
+                        f"{ms} {name}" for name, _, ms in (entry.rpartition(" ") for entry in on)))
+                for stack in frame.get("stacks") or []:
+                    names, _, count = stack.rpartition(" ")
+                    inner = names.split(";")[-stack_frames:]
+                    ms = int(count) * SAMPLE_MS if count.isdigit() else 0
+                    lines.append(f"      {ms:4.0f} ms  " + " > ".join(inner))
+    return "\n".join(lines)
 
 
 def sections(labels: list[str], pooled: dict[str, dict], top: int = 8) -> str:
@@ -365,6 +410,7 @@ def main() -> int:
     parser.add_argument("--stacks-phase", help="only phases whose name contains this")
     parser.add_argument("--check", action="store_true", help="hold the last label to the targets")
     parser.add_argument("--sections", action="store_true", help="print where each phase's main-thread time went")
+    parser.add_argument("--late", action="store_true", help="print each late frame of the last label, with the host's figures and its stacks")
     parser.add_argument("--json", help="write the pooled numbers here")
     parser.add_argument("--markdown", help="write the table here")
     args = parser.parse_args()
@@ -415,6 +461,11 @@ def main() -> int:
             print(f"  {miss}")
         if args.check and label == labels[-1] and misses:
             status = 1
+        if label == labels[-1] and (args.late or (args.check and misses)):
+            detail = late_frames_detail(runs[label])
+            if detail:
+                print("late frames:")
+                print(detail)
     return status
 
 

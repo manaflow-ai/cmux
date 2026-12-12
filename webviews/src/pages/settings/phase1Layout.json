@@ -1882,6 +1882,11 @@
               "summary": "Enable Inspect Element and ⌥⌘I in chats, Home, Markdown, and Settings."
             },
             {
+              "key": "developerTools.pointAtElement",
+              "title": "Point at Element in Menus",
+              "summary": "Show Point at Element… in right-click menus."
+            },
+            {
               "key": "app.internalDeveloperMode",
               "title": "Internal Developer Mode",
               "summary": "Show Debug commands in the Command Palette."

@@ -19,7 +19,9 @@ The build itself (a merged tree with each break, red) is proven on a runner: the
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -110,13 +112,21 @@ class TestOnlyChanges(unittest.TestCase):
                               env=git_fixture_env.write_env()).stdout.strip()
 
     def test_the_measured_test_only_heads_build_nothing(self) -> None:
+        from unittest import mock
+
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
+        if cp.partial_clone(ROOT):
+            # The changed-tests job's checkout filters blobs: router_web answers None there by design.
+            self.skipTest("this checkout filters blobs, so the import scan cannot read webviews/ here")
         files = ["webviews/test/new-tab-pick-ignores-started-chats.test.tsx",
                  "webviews/src/agent-session/acpmux/question/askRendererMatrix.test.ts",
                  "webviews/bench/chat-open-ab.sh"]
         self.assertEqual(cp.unshipped(ROOT, cp.key_module(ROOT), files), set(files))
-        web, why = cp.router_web(ROOT, files)
+        # Changed-tests CI materializes the whole tree but retains the promisor
+        # config from its first checkout. Exercise the import scan with these files.
+        with mock.patch.object(cp, "partial_clone", return_value=False):
+            web, why = cp.router_web(ROOT, files)
         self.assertIs(web, False, why)
         self.assertIn("3 webviews test or bench file(s)", why)
         # The tests themselves still route the web checks.
@@ -147,7 +157,7 @@ class TestOnlyChanges(unittest.TestCase):
             for rel, text in files.items():
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text(text)
-            self.git(root, "init", "-q")
+            git_fixture_env.init_repo(root)
             self.git(root, "add", "-A")
             self.assertTrue(cp.imported_by_build(root, key, "webviews/test/support/shared.ts"))
             self.assertTrue(cp.imported_by_build(root, key, "webviews/test/fixtures/one.json"))
@@ -202,13 +212,15 @@ class BuildErrors(unittest.TestCase):
             root = Path(tmp)
             (root / "scripts/cmux-next").mkdir(parents=True)
             (root / "scripts/cmux-next/build-web-bundles.sh").write_text("#!/bin/bash\nexit 0\n")
-            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            git_fixture_env.init_repo(root)
+            git_env = git_fixture_env.fixture_env()
             subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.com",
-                            "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "source tree"], check=True)
-            source_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+                            "commit", "--allow-empty", "-qm", "source tree"], env=git_env, check=True)
+            source_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"],
+                                                 env=git_env, text=True).strip()
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "web-build", str(root), str(root / "out")],
                                  capture_output=True, text=True, check=True,
-                                 env={**os.environ, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"})
+                                 env={**git_env, "GITHUB_SHA": "different-event-tree", "CMUX_WEB_SOURCE_KEY": "bundle-key"})
         receipt = json.loads(next(line.removeprefix("CMUX_WEB_BUILD ") for line in out.stdout.splitlines()
                                   if line.startswith("CMUX_WEB_BUILD ")))
         self.assertEqual(receipt["source_sha"], source_sha)
@@ -219,16 +231,24 @@ class BuildErrors(unittest.TestCase):
 class FetchDeadline(unittest.TestCase):
     def test_a_stalled_fetch_aborts_with_its_cause(self) -> None:
         from unittest import mock
-        seen = {}
+        attempts = []
 
         def fake_run(cmd, **kwargs):
-            seen["cmd"], seen["timeout"] = cmd, kwargs.get("timeout")
-            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+            timeout = kwargs["timeout"]
+            attempts.append(timeout)
+            self.assertIn("http.lowSpeedTime=60", cmd)
+            raise subprocess.TimeoutExpired(cmd, timeout)
 
-        with mock.patch.object(cp.subprocess, "run", fake_run), self.assertRaises(SystemExit):
-            cp.git_run(Path("."), "fetch", "origin", "main")
-        self.assertEqual(seen["timeout"], cp.FETCH_DEADLINE_S)
-        self.assertIn("http.lowSpeedTime=60", seen["cmd"])
+        stderr = io.StringIO()
+        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                cp.git_run(Path("."), "fetch", "origin", "main")
+        self.assertEqual(attempts, [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn(
+            f"::error::git fetch ran past {attempts[0]} s and then {attempts[1]} s: fetch origin main",
+            stderr.getvalue(),
+        )
 
     def test_other_git_commands_have_no_deadline(self) -> None:
         from unittest import mock
@@ -248,14 +268,14 @@ class LiveBase(unittest.TestCase):
 
     def git(self, cwd, *args):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(cwd), *args],
-                              check=True, capture_output=True, text=True).stdout.strip()
+                              check=True, capture_output=True, text=True,
+                              env=git_fixture_env.fixture_env()).stdout.strip()
 
     def test_a_stale_merge_commit_is_rebuilt_on_the_live_tip(self) -> None:
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             origin = Path(tmp) / "origin"
-            origin.mkdir()
-            self.git(origin, "init", "-q", "-b", "main")
+            git_fixture_env.init_repo(origin, "-b", "main")
             (origin / "a.tsx").write_text("import {\n  x,\n} from './m';\n")
             self.git(origin, "add", ".")
             self.git(origin, "commit", "-qm", "base")
@@ -274,7 +294,7 @@ class LiveBase(unittest.TestCase):
             self.git(origin, "commit", "-qm", "base moves")
             tip = self.git(origin, "rev-parse", "HEAD")
             work = Path(tmp) / "work"
-            self.git(tmp, "clone", "-q", "--no-local", "--depth=2", "--branch", "stale", f"file://{origin}", str(work))
+            git_fixture_env.clone_repo(f"file://{origin}", work, "--no-local", "--depth=2", "--branch", "stale")
             self.assertEqual(self.git(work, "rev-parse", "HEAD"), stale)
             out = subprocess.run([sys.executable, "-I", str(SCRIPT), "merge-live-base", str(work), "main", "7"],
                                  capture_output=True, text=True)
@@ -694,9 +714,14 @@ class SharedWebArtifact(unittest.TestCase):
             inputs = trigger["workflow_call"]["inputs"]
             self.assertIn("web_bundle_artifact", inputs)
             job = workflow["jobs"][job_name]
-            downloads = [step for step in job["steps"] if "download-artifact" in step.get("uses", "")]
-            self.assertTrue(downloads)
-            self.assertTrue(all(step.get("with", {}).get("name") == "${{ inputs.web_bundle_artifact }}" for step in downloads))
+            web_downloads = [
+                step for step in job["steps"] if step.get("with", {}).get("path") == "${{ runner.temp }}/web"
+            ]
+            for action in ("actions/download-artifact@", "./.github/actions/r2-artifact/download"):
+                with self.subTest(workflow=filename, action=action):
+                    downloads = [step for step in web_downloads if step.get("uses", "").startswith(action)]
+                    self.assertEqual(len(downloads), 1)
+                    self.assertEqual(downloads[0]["with"]["name"], "${{ inputs.web_bundle_artifact }}")
 
     def test_cache_restore_uses_the_saved_output_path(self) -> None:
         """A cache hit must restore files, not only report that a key exists."""

@@ -504,16 +504,16 @@ export type TurnView = {
     before?: AcpmuxRow;
     visible?: number;
     openRun?: string;
+    /// `lastWentOn` after this turn, which a reuse of the turns up to it starts from.
+    wentOn: number;
   }[];
   /// Position of each next-step card in `rows`, with the row as its turn shaped it (`settleNextSteps`).
   nextSteps: NextStepAt[];
-  /// Position of each failed turn's summary in `rows`, and the last row that shows the chat went on
-  /// (`wentOn`: a completed turn summary or an answer; `markRecovered`), -1 for none.
+  /// Position of each failed turn's summary in `rows` (`markRecovered`).
   failures: number[];
   /// Positions of rows where the chat switched harnesses (`forked` / `failover`), with the harness
   /// that ran before each boundary (`markFailureHarnesses`).
   harnessSwitches: HarnessSwitch[];
-  lastWentOn: number;
   rows: AcpmuxRow[];
 };
 
@@ -776,7 +776,7 @@ export function turnViewFrom(
     nextSteps = previous!.nextSteps.filter((card) => card.at < out.length);
     failures = previous!.failures.filter((at) => at < out.length);
     harnessSwitches = previous!.harnessSwitches.filter((entry) => entry.at < out.length);
-    lastWentOn = previous!.lastWentOn < out.length ? previous!.lastWentOn : -1;
+    lastWentOn = boundary?.wentOn ?? -1;
   } else {
     out = [];
     index = 0;
@@ -889,6 +889,8 @@ export function turnViewFrom(
     // Only the last turn can still be running.
     const last = at === starts.length - 1;
     const live = working && last;
+    // The model thought or called a tool (most of what tap.rs `from_the_model` counts): earlier failures are history.
+    if (failures.length && modelSpoke(rows, start + 1, end)) lastWentOn = Math.max(lastWentOn, out.length);
     dated[at] = showsTimestamp(times[at]!, visible === undefined ? undefined : times[visible], now, fromStart);
     // A quiet background turn that draws work keeps its answer in sight (`foldedWithoutWork`).
     const turnFolded = foldedWithoutWork(rows, start + 1, end, foldedBackground);
@@ -935,6 +937,7 @@ export function turnViewFrom(
         row: out.at(-1),
         before: out.at(-2),
         visible,
+        wentOn: lastWentOn,
       });
       continue;
     }
@@ -981,6 +984,7 @@ export function turnViewFrom(
           row: out.at(-1),
           before: out.at(-2),
           visible: at,
+          wentOn: lastWentOn,
         });
         visible = at;
         firstVisible ??= at;
@@ -1016,6 +1020,7 @@ export function turnViewFrom(
       before: out.at(-2),
       visible,
       ...(openRun && { openRun }),
+      wentOn: lastWentOn,
     });
   }
   // A reused card a later one now supersedes changed: the unchanged prefix ends before it.
@@ -1064,7 +1069,6 @@ export function turnViewFrom(
     nextSteps,
     failures,
     harnessSwitches,
-    lastWentOn,
     rows: out,
   };
 }
@@ -1134,6 +1138,14 @@ const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 /// error message still exists… applies to all our error messages").
 const wentOn = (row: AcpmuxRow) =>
   (row.kind === "turnSummary" && row.status === "completed") || (isAnswer(row) && Boolean(row.text?.trim()));
+
+/// A call or a thought with text: the model answering (a late result held for an unseen call is not).
+const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
+function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
+  for (let at = from; at < to; at += 1)
+    if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
+  return false;
+}
 
 /// Marks `recovered` each failed summary the chat went on past (`wentOn`): Continue, acpmux's own
 /// continuation, a fork or a new message got an answer, so its error card (or capacity wait) is

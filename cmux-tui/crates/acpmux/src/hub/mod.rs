@@ -331,6 +331,7 @@ pub(crate) mod permission_modes;
 mod permissions;
 pub mod person;
 pub(crate) mod reply_slot;
+mod reply_to;
 /// Four session states, never unknown (`hub/session_state.rs`).
 pub(crate) mod session_state;
 #[cfg(any(test, feature = "test-support"))]
@@ -427,6 +428,7 @@ pub(crate) mod settled_view;
 mod shared;
 mod turns_file;
 pub use shared::Shared;
+mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -764,13 +766,7 @@ impl WaitReason {
     }
 }
 
-/// True when a permission request is an agent's question (`questions.rs`): what tells the
-/// person about it says the agent asks, never that it needs a permission.
-pub(crate) fn is_question(request: &Value) -> bool {
-    questions::needs_person(request)
-}
-
-pub(crate) use questions::question_prompt;
+pub(crate) use questions::{is_question, question_prompt};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -904,9 +900,9 @@ pub struct TurnInfo {
     /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
     /// The paired device that sent this Web turn while every Web prompt and steer in it came from
-    /// it (`Hub::owner_phone_full_access` reads it again), or the app-pane phone that started this
-    /// Local turn (`Hub::turn_device`); None for another Local turn, one another client touched and
-    /// one recovered after a restart. Narrowed beside `control`, under the turn lock (P1-F1).
+    /// it (`Hub::owner_phone_full_access` reads it again), or the phone served as the app that
+    /// sent this Local turn (`Hub::turn_device`), after a restart too; None for the Mac app's own
+    /// and one another client touched. Narrowed beside `control`, under the turn lock (P1-F1).
     pub device: Option<String>,
 }
 
@@ -1074,6 +1070,8 @@ pub struct Hub {
     pub(crate) evicted: evict::Tier,
     /// The deleted chats inside their grace, out of the map (`soft_delete.rs`).
     pub(crate) deleted: soft_delete::Deleted,
+    /// Each name that named an answering session, kept after it is gone (`reply_to.rs`).
+    pub(super) reply_to: StdMutex<crate::reply_to::Table>,
     spoken_handle_renames: StdMutex<()>,
     /// Session ids whose metadata is still live. Closed records remain in `sessions` and on
     /// disk for history, search, export and restore, but list/peer hot paths never walk them.
@@ -1678,21 +1676,3 @@ pub(super) struct SummaryStamp {
 }
 
 pub(crate) use crate::protocol::merge_mux_meta;
-
-/// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked
-/// leaves the daemon on the session list and whatever the load finished before the panic
-/// (the logs on disk are untouched; the next start reads them again), and says so in the
-/// daemon log: an answer from that state beats `attach` and prompts that never answer.
-struct LogsReady<'a>(&'a tokio::sync::watch::Sender<bool>);
-
-impl Drop for LogsReady<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            tracing::error!(
-                "reading the chat logs panicked; chats answer from the session list without \
-                 the rest of the load (queues, cut-off turns, log tails)"
-            );
-        }
-        self.0.send_replace(true);
-    }
-}

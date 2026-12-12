@@ -535,8 +535,9 @@ final class ChiefComposerGlassUITests: ChiefBenchCase {
         var readings: [String] = []
         for y in [Double(field.minY) + 3, Double(field.minY) + 5, Double(field.maxY) - 5, Double(field.maxY) - 3] {
             var low = 255.0, high = 0.0
-            var x = Double(field.minX) + 8
-            while x <= Double(field.maxX) - 8 {
+            // Clear of the field's round corners (the text view sits inside them already).
+            var x = Double(field.minX) + 16
+            while x <= Double(field.maxX) - 16 {
                 let level = luma(x, y)
                 low = min(low, level)
                 high = max(high, level)

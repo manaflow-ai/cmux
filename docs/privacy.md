@@ -379,6 +379,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `apple.com` | opens | a site the address bar suggests before it is in your history |
 | `developer.apple.com` | opens | a site the address bar suggests before it is in your history |
 | `apps.apple.com` | opens | Apple's App Store subscription management page, opened from the iPhone app's Delete Account warning when StoreKit can't show its own sheet |
+| `testflight.apple.com` | opens | Apple TestFlight invite page for cmux on iOS, encoded as a QR code on the onboarding iPhone step |
 | `www.baidu.com` | opens | a search engine, when you search with it |
 | `bbc.com` | opens | a site the address bar suggests before it is in your history |
 | `bing.com` | opens | a site the address bar suggests before it is in your history |

@@ -29,6 +29,16 @@ import Testing
         #expect(ConversationArrivalMotion.motion(followsBottom: true, arrivingHeight: 47, viewportHeight: -20, firstChangedIndex: 0, lastVisibleIndex: nil) == .none)
     }
 
+    /// One long reply is one row: it springs in as a short one does. Judged by height alone it
+    /// landed with no motion, which a reply of Chief's longer than the screen showed every time.
+    @Test func oneMessageTallerThanTheScreenStillSprings() {
+        #expect(ConversationArrivalMotion.motion(followsBottom: true, arrivingHeight: 1900, arrivingMessages: 1, viewportHeight: viewport, firstChangedIndex: 120, lastVisibleIndex: 119) == .spring)
+        // Two or more that tall together are a burst.
+        #expect(ConversationArrivalMotion.motion(followsBottom: true, arrivingHeight: 1900, arrivingMessages: 2, viewportHeight: viewport, firstChangedIndex: 120, lastVisibleIndex: 119) == .none)
+        // A viewport not laid out yet has no room for a spring.
+        #expect(ConversationArrivalMotion.motion(followsBottom: true, arrivingHeight: 47, arrivingMessages: 1, viewportHeight: -20, firstChangedIndex: 0, lastVisibleIndex: nil) == .none)
+    }
+
     @Test func aReaderInHistoryIsNotAnimatedForWhatTheyCannotSee() {
         // 1,400 rows below the last one on screen.
         #expect(ConversationArrivalMotion.motion(followsBottom: false, arrivingHeight: 0, viewportHeight: viewport, firstChangedIndex: 1500, lastVisibleIndex: 100) == .none)

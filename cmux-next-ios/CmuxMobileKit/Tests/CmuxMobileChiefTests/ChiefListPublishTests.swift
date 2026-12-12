@@ -89,6 +89,36 @@ import UIKit
         #expect(writes.count > before)
     }
 
+    /// The marker is the newest message seen in one conversation. A session that moved to
+    /// another conversation with its screen off (another Chief, another account) wrote the
+    /// first conversation's message down as the second one's at the next moment the marker is
+    /// kept, so a question of the second that had been seen asked again.
+    @Test func theSeenMarkerStaysWithTheConversationItWasSeenIn() async throws {
+        let suite = "chief-seen-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ChiefPreferences(defaults: defaults)
+        let first = LiveReplyBackend()
+        let session = ChiefSession(backend: first, preferences: preferences, notifications: NotificationCenter())
+        defer { session.store.stop() }
+        session.isVisible = true
+        try await waitUntil("initial history") { session.store.hasLoadedNewest }
+        first.continuation.yield(.message(message(1), eventSeq: 1))
+        try await waitUntil("the message in the transcript") { session.store.messages.last?.id == "m1" }
+        session.isVisible = false
+        #expect(preferences.seenMessageID("conversation-1") == "m1")
+        // Another conversation, its screen off: nothing of it has been seen.
+        let second = LiveReplyBackend(conversationID: "conversation-2")
+        session.use(second)
+        try await waitUntil("the second conversation") { session.conversationID == "conversation-2" && session.store.hasLoadedNewest }
+        second.continuation.yield(.message(message(2), eventSeq: 1))
+        try await waitUntil("its message in the transcript") { session.store.messages.last?.id == "m2" }
+        // Moving on keeps the marker (as leaving the foreground does).
+        session.use(LiveReplyBackend(conversationID: "conversation-3"))
+        #expect(preferences.seenMessageID("conversation-2") == nil)
+        #expect(preferences.seenMessageID("conversation-1") == "m1")
+    }
+
     /// The write used to follow the last message by a second, with the conversation still
     /// open: one redraw of the whole app under it after every reply (the bench's late frame at
     /// the end of a reply, 2026-12-10).

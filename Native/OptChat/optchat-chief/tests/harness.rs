@@ -520,11 +520,7 @@ fn the_chiefs_turn_and_compactor_sessions_carry_cmux_chief_and_children_do_not()
         home_id,
         optchat_chief::paths::home_id(&dir.path().join("mux"))
     );
-    let compactor = optchat_chief::compactor::AcpmuxCompactor::new(
-        agents.clone(),
-        spec,
-        optchat_chief::compactor::Slots::new(optchat_chief::compactor::COMPACTOR_SESSIONS),
-    );
+    let compactor = optchat_chief::compactor::AcpmuxCompactor::new(agents.clone(), spec, slots());
     let request = optchat_host::CompactRequest {
         imported: false,
         node: optchat_host::NodeId::new(0, 0),

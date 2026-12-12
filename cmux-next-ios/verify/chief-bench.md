@@ -143,6 +143,28 @@ Per phase:
   is the share of its samples with the library on the stack, of the time since the last frame.
   Before this (2026-12-10) that library was on the stack in 35 to 48% of a fling's busy samples, and
   16 of the 23 ms of the frame that ended the keyboard's dismissal were its animation-ended hook.
+  A UI test also turns accessibility on in the app, and every change to the transcript is then
+  broadcast to the runner: the accessibility framework on the stack counts as the harness's time
+  too, only while the harness's library is loaded (2 to 12% of the busy samples of the phases that
+  land messages or pages). No assistive technology and no test: nothing is broadcast. A VoiceOver
+  user pays for that broadcast, and the bench does not measure it.
+- **The host** (`hostWaitMsPerSecond`, `hostPerformanceShare`; a traced frame's `wait` and `p`): CPU
+  time is the app's own work only on a machine that runs it at once and on a fast core. A simulator's
+  host is shared. While it builds for somebody else, the app's threads wait for a core, or run on an
+  efficiency core at a fraction of the speed, and the same work reads two or three times as long (one
+  commit's first status-bar tap, 2026-12-10: 12 ms in its longest frame on a quiet host, 66 ms on one
+  running three builds, with frames 134 ms apart that held 35 ms of main thread). The kernel keeps
+  both figures for the process: how long its threads were ready to run without a core (ms per second
+  of the phase), and the share of its CPU time that ran on performance cores (`ChiefBenchHostLoad`).
+  They are reported, never judged: a late frame on a busy host is still a miss, and the figures say
+  which run to repeat.
+- **Late frames** (`lateFrames`): each frame that took more main-thread time than a 60 Hz frame has:
+  when, how long, the interval it closed, whether it was the phase's response, the host's two figures
+  for that frame, and the call stacks the main thread was sampled in during it (the first twelve late
+  frames of a phase; the four most sampled stacks, sixteen functions deep), with the functions that were
+  on the stack longest during it (`on`: each counted once a sample wherever it stood in the stack, the
+  run loop and other plumbing left out), so a frame made of many small pieces still names what it was
+  doing. `chief-bench.py --late` prints them, and `--check` does when a target is missed.
 - **Response** (`cpuLeadMs`, `cpuLeadLate60Ms`, `cpuLeadOver60Frames`): the phase's frames up to the
   first one that shows something moved (a row, the offset, the composer, an update; in a phase that
   opens the conversation, the first frame that shows it), at most the phase's first second. A traced
@@ -159,6 +181,11 @@ Per phase:
     in history with no finger down and no scroll in flight, or the phase is an open or a rest).
     `offscreenShiftMax` is the same while less than 5% of the screen is inside the window (the first
     frames of a push), which no reader sees.
+    `scrollTailMax` is a fling's last step: the scroll view takes it and clears its flags in one turn, so
+    the first frame with no finger and no coasting still shows it (one pixel as a rule, more after a
+    dropped frame). It counts there only when the frame before was under a finger or coasting, no
+    transcript update ran in the frame, and every row moved together by the distance the scroll's offset
+    did; anything else in that frame is a still shift.
   - `rigidShiftMax`: rows moving against each other in one frame.
   - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
     off its place).
@@ -170,6 +197,9 @@ Per phase:
     wrote its own offset after each landing, the screen showed the top of the new page, and that asked
     for the next one, a page every other frame. Such a frame shares no row with the one before it, so
     frame-to-frame movement (`stillShiftMax`) reads 0 there; the lost frames are what catch it.
+    A page that arrives at once can land in the frame of the scroll's last step, so no frame shows the
+    top without it; then the rows are those of the last frame within a point of the top, each where
+    that step puts it (`ChiefBenchTopRest`).
   - `followJumps`: updates that moved a following reader's rows without an animation.
     `screenLandings` are counted apart: arrivals taller than the screen, which land with the newest
     message at rest and no motion by design (`ConversationArrivalMotion`).

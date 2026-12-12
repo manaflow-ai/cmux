@@ -417,7 +417,6 @@
       "migration": "Separate Linux/service journey, native/UI journey and evaluation dispatchers. Preserve suite identities, per-suite routing, runner labels, artifacts and concurrency. Nightly consumers require compatibility names until migrated; budget is conditional on that audit.",
       "files": [
         "acpmux-sim-sweep.yml",
-        "auto-journey.yml",
         "cas-replay.yml",
         "chief-evals.yml",
         "cmux-cas-replay.yml",
@@ -563,12 +562,6 @@
     {
       "path": ".github/workflows/auth-refresh-tests.yml",
       "area": "app-platform",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/auto-journey.yml",
-      "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },

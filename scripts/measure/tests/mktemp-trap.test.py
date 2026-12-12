@@ -34,6 +34,11 @@ ROOT = Path(__file__).resolve().parents[3]
 MEASURE = ROOT / "scripts" / "measure"
 
 TRAP = re.compile(r"(^|[;&{(]|then|do)\s*trap\s+\S.*\bEXIT\b|\bgit_fixture_trap_exit\b")
+# A folder that is the run's output, handed back to the caller to read, is not scratch: it must outlive the script.
+# Only a shared helper whose whole job is to make that folder is listed, with why; a script's own scratch never is.
+KEEPS = {
+    "scripts/measure/out-dir.sh": "measure_out_dir makes the OUT folder a bench writes its numbers to and prints it",
+}
 EXEC = re.compile(r"^\s*(\w+=\S+\s+)*exec\s+[^\s<>&0-9-]")
 
 
@@ -196,8 +201,13 @@ def main():
             continue
         checked += 1
         rel = path.relative_to(ROOT).as_posix()
+        if rel in KEEPS:
+            continue
         failed.extend(violations(rel, text))
         failed.extend(runtime_failures(rel, text))
+    for rel in KEEPS:
+        if not (ROOT / rel).is_file():
+            failed.append(f"KEEPS lists {rel}, which is gone: drop it")
     if checked < 10:
         failed.append(f"only {checked} scripts with mktemp seen: the scan lost its way")
     if failed:

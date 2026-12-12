@@ -72,6 +72,14 @@
 #             Each row records host_env; host=nightly runs the NIGHTLY's helper, which may not read either.
 # vt-power-efficient=0|1  CMUX_RD_VT_POWER_EFFICIENT=0|1 on the host's serve: VideoToolbox's MaximizePowerEfficiency
 #             hint off or on (cmux-encode videotoolbox.rs; unset: the shipping default). The label gains `-pw0`/`-pw1`.
+# ultra-guard=on|off  CMUX_RD_VT_ULTRA_GUARD on the host's serve: ultra's frame-size guard (frame_guard.rs) on or off
+#             (unset: the shipping default, on). The label gains `-guardon`/`-guardoff`.
+# ultra-min-qp=N  CMUX_RD_VT_ULTRA_MIN_QP=N (1-51) on the host's serve: a fixed ultra QP floor. The label gains `-mqpN`.
+# ultra-max-qp=N  CMUX_RD_VT_ULTRA_MAX_QP=N (1-51) on the host's serve: an ultra QP ceiling. The label gains `-xqpN`.
+# ultra-speed=0|1  CMUX_RD_VT_ULTRA_SPEED on the host's serve: 0 builds the ultra session without speed over quality.
+#             The label gains `-spd0`/`-spd1`.
+# ultra-quality=Q  CMUX_RD_VT_ULTRA_QUALITY=Q (0, 1, 0.N or 1.0) on the host's serve: the ultra session's Quality hint.
+#             The label gains `-qQ`.
 # timing-log=1  keep the host's CMUX_RD_TIMING_LOG frame lines of every key attempt (idr_reason, target_kbps,
 #             the frame's times) as host-timing.jsonl in report.tgz (screen-share-vs.py --keep-timing).
 # partner=self  host and viewer both on this Mac over 127.0.0.1 (--via local): no ssh, no LAN, no second Mac; the
@@ -82,7 +90,7 @@
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" timing_log=0 vdisplay_hz="" suffix_vd=""
+mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd=""
 for arg in "$@"; do
   case "$arg" in
     mode=probe|mode=run|mode=encode-ab) mode="${arg#mode=}" ;;
@@ -108,6 +116,11 @@ for arg in "$@"; do
     stats-ms=*) stats_ms="${arg#stats-ms=}" ;;
     marker-log=0|marker-log=1) marker_log="${arg#marker-log=}" ;;
     vt-power-efficient=0|vt-power-efficient=1) vt_power="${arg#vt-power-efficient=}" ;;
+    ultra-guard=on|ultra-guard=off) ultra_guard="${arg#ultra-guard=}" ;;
+    ultra-min-qp=[1-9]|ultra-min-qp=[1-4][0-9]|ultra-min-qp=5[01]) ultra_min_qp="${arg#ultra-min-qp=}" ;;
+    ultra-max-qp=[1-9]|ultra-max-qp=[1-4][0-9]|ultra-max-qp=5[01]) ultra_max_qp="${arg#ultra-max-qp=}" ;;
+    ultra-speed=0|ultra-speed=1) ultra_speed="${arg#ultra-speed=}" ;;
+    ultra-quality=0|ultra-quality=1|ultra-quality=1.0|ultra-quality=0.[0-9]|ultra-quality=0.[0-9][0-9]) ultra_quality="${arg#ultra-quality=}" ;;
     timing-log=0|timing-log=1) timing_log="${arg#timing-log=}" ;;
     *) echo "screen-share-vs-pair.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -193,7 +206,7 @@ pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.
   # The main display's mode and every refresh rate it offers at that pixel size: a 60 Hz-only display
   # floors the key-to-frame time near 40 ms (capture plus present wait a refresh each), and max-refresh=1
   # can only raise to a rate listed here. `offered=60` on the host means a faster display, not a flag.
-  echo "SSVP display $(perl -e 'alarm 120; exec @ARGV' xcrun swift - 2>&1 <<'SWIFT' | tail -1
+  echo "SSVP display $(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 xcrun swift - 2>&1 <<'SWIFT' | tail -1
 import CoreGraphics
 import Foundation
 let id = CGMainDisplayID()
@@ -441,6 +454,11 @@ env_args=() rate_args=()
 [[ "$max_refresh" == 1 ]] && { env_args+=(--host-env CMUX_RD_MAC_MAX_REFRESH=1); suffix+="-maxhz"; }
 suffix+="$suffix_vd"
 [[ -n "$vt_power" ]] && { env_args+=(--host-env "CMUX_RD_VT_POWER_EFFICIENT=$vt_power"); suffix+="-pw$vt_power"; }
+[[ -n "$ultra_guard" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_GUARD=$ultra_guard"); suffix+="-guard$ultra_guard"; }
+[[ -n "$ultra_min_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MIN_QP=$ultra_min_qp"); suffix+="-mqp$ultra_min_qp"; }
+[[ -n "$ultra_max_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MAX_QP=$ultra_max_qp"); suffix+="-xqp$ultra_max_qp"; }
+[[ -n "$ultra_speed" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_SPEED=$ultra_speed"); suffix+="-spd$ultra_speed"; }
+[[ -n "$ultra_quality" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_QUALITY=$ultra_quality"); suffix+="-q$ultra_quality"; }
 [[ "$timing_log" == 1 ]] && rate_args+=(--keep-timing "$work/host-timing.jsonl")
 [[ "$max_fps" != 60 ]] && suffix+="-fps$max_fps"
 if [[ "$loss" != 0 ]]; then

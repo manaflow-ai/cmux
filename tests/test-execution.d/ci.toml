@@ -171,6 +171,10 @@ path = "tests/test_ci_changed_tests_full_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_changed_tests_lay_copied_tests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_check_huge_files.py"
 lane = "linux-guard"
 
@@ -474,6 +478,10 @@ path = "tests/test_ci_guards_skip_when_checkout_failed.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_head_compile_workflow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_head_fail_fast.py"
 lane = "linux-guard"
 
@@ -523,6 +531,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_hourly_full_tier.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_infra_overlay_steps.py"
 lane = "linux-guard"
 
 [[test]]
@@ -673,6 +685,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_linux_compile_runners.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_linux_controller_jobs_oidc.py"
 lane = "linux-guard"
 
 [[test]]
@@ -878,10 +894,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_mac_jobs_no_sudo.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_owned_pool_rescue.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1135,10 +1147,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_push_trigger_branches.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_queue_janitor.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1477,10 +1485,6 @@ path = "tests/test_ci_standalone_files.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_starved_labels.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_step_table.py"
 lane = "linux-guard"
 
@@ -1771,3 +1775,12 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_session_move_test_threads.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_session_move_test_threads.py"

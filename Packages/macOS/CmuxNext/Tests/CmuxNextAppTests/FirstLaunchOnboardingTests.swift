@@ -4,6 +4,8 @@ import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextImportCards
+import CmuxNextImportSuggestions
 @testable import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextTestSupport
@@ -166,7 +168,7 @@ struct FirstLaunchOnboardingTests {
             #expect(host.originalWorkspaceID == "empty-first")
 
             let model = OnboardingModel(services: MockOnboardingServices(), step: .importData)
-            let state = ImmersiveOnboardingState(model: model, host: host, showDevBar: false)
+            let state = ImmersiveOnboardingState(model: model, host: host)
             state.probeClassicImportIfNeeded()
             await until { state.classicImport.phase == .available }
             #expect(state.classicImport.phase == .available)
@@ -187,7 +189,7 @@ struct FirstLaunchOnboardingTests {
             adapter.classicResult = .classicRunning(notice: "cmux (classic) is open.")
 
             let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
-            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host, showDevBar: false)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
             state.probeClassicImportIfNeeded()
             await until { state.classicImport.phase == .available }
 
@@ -200,6 +202,119 @@ struct FirstLaunchOnboardingTests {
             state.startClassicImport()
             await until { state.classicImport.phase == .done }
             #expect(state.classicImport.workspaces == 2)
+        }
+    }
+
+    @Test func beat2FocusLocationUsesCmdLAndTargetsRightPane() async throws {
+        let step = ImmersiveOnboardingState.shortcutOrder[1]
+        #expect(step.id == "focusLocation")
+        #expect(step.keys == "⌘L")
+        #expect(step.label == "Focus Search")
+        #expect(!ImmersiveOnboardingState.shortcutOrder.contains { $0.id == "openBrowser" || $0.keys.contains("⇧⌘L") })
+
+        try await withTempDefaults("beat2-cmd-l") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: true
+            )
+            window.isReleasedWhenClosed = false
+            adapter.window = window
+            adapter.chatPane = "chat-pane"
+            adapter.mountedPanes = ["chat-pane"]
+
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            // Pressing Cmd+L right after Cmd+D while the right pane has not mounted yet must never target chat-pane.
+            host.performTourShortcut("focusLocation")
+            #expect(adapter.performedActions.isEmpty)
+
+            // Once the right split pane mounts, the retry focuses it and runs focusLocation against right-pane.
+            adapter.mountedPanes = ["chat-pane", "right-pane"]
+            await until { adapter.performedActions.contains { $0.id == "focusLocation" && $0.paneID == "right-pane" } }
+            #expect(adapter.focusedPaneIDs.contains("right-pane"))
+            #expect(!adapter.performedActions.contains { $0.paneID == "chat-pane" })
+            host.shortcutTask?.cancel()
+        }
+    }
+
+    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToLatestTestFlight() {
+        #expect(ImmersiveOnboardingQRCode.mobileTestFlightURL == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(OnboardingFeatureFlags().mobileQRURL == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(
+            ImmersiveOnboardingQRCode.validatedURL("https://testflight.apple.com/join/NextLink")
+                == "https://testflight.apple.com/join/NextLink"
+        )
+        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://testflight.apple.com/join/FFa4a52f")
+    }
+
+    @Test func classicImportDialogUsesNativeNeutralSheetAndImportStageSkipsClassicProbe() async throws {
+        let preview = ClassicImportPreview(
+            counts: ClassicImportReply.Preview(workspaces: 3, browserTabs: 1),
+            bundleID: "com.cmuxterm.app",
+            savedAt: 1,
+            classicRunning: false
+        )
+        let spec = preview.dialogSpec(atLaunch: true)
+        #expect(spec.usesNeutralSheetStyle)
+        #expect(!spec.usesTransientMaterial)
+        #expect(!spec.leadsWithIcon)
+        #expect(spec.cancelButton?.title == ClassicImportPreviewStrings.notNow)
+        #expect(spec.defaultButton?.id == ClassicImportPreview.importButton)
+
+        try await withTempDefaults("no-inline-classic") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            adapter.classicAvailability = .available
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
+            state.goTo(stage: .importData)
+            #expect(state.classicImport.phase == .idle)
+        }
+    }
+
+    @Test func recoverFeaturedWindowCallsAdapterEnsureOnboardingWindowWhenMissing() async throws {
+        try await withTempDefaults("recover-window") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            let recovered = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: true
+            )
+            recovered.isReleasedWhenClosed = false
+            adapter.window = nil
+            adapter.recoveredWindow = recovered
+
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let result = await host.recoverFeaturedWindow()
+            #expect(result === recovered)
+            #expect(adapter.ensureWindowCalls == 1)
+        }
+    }
+
+    @Test func splashEnterIsBlockedUntilGetStartedButtonIsVisible() async throws {
+        try await withTempDefaults("splash-enter-gate") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
+            state.start(at: .splash, deferSplashPreview: true)
+            #expect(!state.isSplashGetStartedVisible)
+
+            // Pressing Enter before the Get Started button appears must not skip Splash.
+            state.advance(respectGate: true)
+            #expect(state.stage == .splash)
+            #expect(!state.isExpandingFromSplash)
+
+            // Once Get Started is visible on screen, Enter begins the tour expansion.
+            state.notifySplashGetStartedVisible()
+            #expect(state.isSplashGetStartedVisible)
+            state.advance(respectGate: true)
+            #expect(state.isExpandingFromSplash)
+            state.cancelInFlightWork()
         }
     }
 
@@ -222,6 +337,13 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     var classicAvailability: ImmersiveClassicImportAvailability = .unavailable
     var classicResult: ImmersiveClassicImportResult = .nothingSaved
     var classicProgressSteps: [Double] = []
+    var window: NSWindow?
+    var recoveredWindow: NSWindow?
+    var ensureWindowCalls = 0
+    var mountedPanes: [String] = []
+    var chatPane: String?
+    var focusedPaneIDs: [String] = []
+    var performedActions: [(id: String, paneID: String?)] = []
 
     func isAppAndDaemonReady() -> Bool { ready }
     func allWorkspaceSummaries() -> [ImmersiveWorkspaceSummary] { workspaces }
@@ -245,10 +367,15 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func paneHandle(id: String) -> PaneID? { nil }
     func hasAgentChatView(forTabID tabID: String) -> Bool { false }
     func ensureAgentChatView(forTabID tabID: String) {}
-    func mountedPaneIDs() -> [String] { [] }
+    func mountedPaneIDs() -> [String] { mountedPanes }
     func beginInstantCloseWorkspaces(_ ids: [String]) {}
     func reconcileWindowMembership() {}
-    func realAppWindow() -> NSWindow? { nil }
+    func realAppWindow() -> NSWindow? { window }
+    func ensureOnboardingWindow() async -> NSWindow? {
+        ensureWindowCalls += 1
+        if window == nil { window = recoveredWindow }
+        return window
+    }
     func focusRealWindow() {}
     func sidebarWidth() -> CGFloat { 220 }
     func isSidebarHidden() -> Bool { false }
@@ -259,7 +386,10 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func makeOnboardingModel() -> OnboardingModel { OnboardingModel(services: MockOnboardingServices(), step: .importData) }
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { nil }
     func setActionLock(active: Bool, allowedActionIDs: Set<String>, isInternalAllowed: @escaping @MainActor () -> Bool, onBlocked: (@MainActor () -> Void)?) {}
-    func performAppAction(_ id: String, paneTargetID: String?, opensTerminal: Bool, urlArgument: String?) -> Bool { false }
+    func performAppAction(_ id: String, paneTargetID: String?, opensTerminal: Bool, urlArgument: String?) -> Bool {
+        performedActions.append((id: id, paneID: paneTargetID))
+        return true
+    }
     func notifyOnboardingFinished(completed: Bool) {}
     func isShowingTopPage() -> Bool { false }
     func createDemoWorkspace(name: String, withAgentChat: Bool, opensNewTabPage: Bool, command: String?) async -> String? { nil }
@@ -267,8 +397,8 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func selectWorkspace(_ id: String) {}
     func mountedWorkspaceID() -> String? { nil }
     func focusedOrFirstPaneID() -> String? { nil }
-    func agentChatPaneID() -> String? { nil }
-    func focusPane(_ paneID: String, refreshAttention: Bool) {}
+    func agentChatPaneID() -> String? { chatPane }
+    func focusPane(_ paneID: String, refreshAttention: Bool) { focusedPaneIDs.append(paneID) }
     func promoteCurrentNewTabToChat() {}
     func paneTabInfos(inPaneID paneID: String?) -> (tabs: [(id: String, isPTY: Bool, isNewTab: Bool, isSettings: Bool)], pageTabIDs: [(id: String, isSettings: Bool)], selectedID: String?) { ([], [], nil) }
     func selectTab(_ id: String, inPaneID paneID: String?) {}

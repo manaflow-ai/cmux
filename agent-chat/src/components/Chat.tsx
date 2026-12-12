@@ -1,5 +1,5 @@
 import { preferenceStorage, draftStorage } from "../browser-storage";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useCtx } from "../context";
 import { agentChatText } from "../i18n";
 import { readStoredProviderOptions, persistOptionsSnapshot, updateStoredProviderOption } from "../options-store";
@@ -87,6 +87,9 @@ export function Chat() {
   useProviderCatalogs(ready, connectionEpoch, providers, session?.provider ?? "", catalogCwd, requestProviderOptions);
   useFileCatalog(ready, connectionEpoch, catalogCwd, requestFiles);
   useStickToBottom(scrollRef, stickRef, blocks, running);
+  const onFileDiff = useCallback((path: string) => {
+    if (session) requestFileDiff(session.id, path);
+  }, [requestFileDiff, session?.id]);
   useEffect(() => {
     if (text) draftStorage.setItem(composerDraftKey, text);
     else draftStorage.removeItem(composerDraftKey);
@@ -167,7 +170,7 @@ export function Chat() {
           handoffPending={handoffPending}
           fileDiffs={fileDiffs}
           fileDiffErrors={fileDiffErrors}
-          onFileDiff={(path) => { if (session) requestFileDiff(session.id, path); }}
+          onFileDiff={onFileDiff}
         />
       </div>
       <div id="chat-input-row">

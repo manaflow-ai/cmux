@@ -1349,6 +1349,9 @@ public final class ConversationStore {
     /// slower the longer a session scrolls through history.
     public static let windowTrimThreshold = 1500
     public static let windowKeepCount = 1000
+    /// What a trim for a reader in history keeps beyond the reader's own message, on the side
+    /// that goes (``boundWindow(readerIndex:preserving:)``): four pages.
+    public static let windowReaderMargin = 200
 
     /// Drops loaded history above the newest `keepingNewest` acknowledged
     /// messages, for a reader resting at the bottom: those rows are far
@@ -1505,13 +1508,19 @@ public final class ConversationStore {
     /// (the newest side for a reader in the window's upper half, else the oldest). The gap
     /// between the two numbers keeps a reader moving through history from trimming and
     /// reading back on every page.
+    ///
+    /// The reader's own message and `windowReaderMargin` more beyond it always stay. A window
+    /// can pass twice `windowKeepCount` (a trim is refused while a Send Later row or an unsent
+    /// send sits at the bottom, or a reply bar is open), and there the half the reader is not
+    /// in is more than `windowKeepCount` messages away from an edge: keeping that many alone
+    /// would drop the rows on screen.
     @discardableResult
     public func boundWindow(readerIndex: Int, preserving pinned: Set<String> = []) -> Bool {
         guard messages.count > Self.windowTrimThreshold else { return false }
         if readerIndex < messages.count - readerIndex {
-            return trimNewer(keepingOldest: Self.windowKeepCount, preserving: pinned)
+            return trimNewer(keepingOldest: max(Self.windowKeepCount, readerIndex + 1 + Self.windowReaderMargin), preserving: pinned)
         }
-        return trimOlder(keepingNewest: Self.windowKeepCount, preserving: pinned)
+        return trimOlder(keepingNewest: max(Self.windowKeepCount, messages.count - readerIndex + Self.windowReaderMargin), preserving: pinned)
     }
 
     /// Requests the page below the window's newest message, for a reader coming back down.

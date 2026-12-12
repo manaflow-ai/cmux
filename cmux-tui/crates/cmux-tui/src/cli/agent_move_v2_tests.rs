@@ -70,22 +70,27 @@ fn a_chat_never_in_cloud_is_already_here() {
 }
 
 #[test]
-fn a_refusal_keeps_its_code_and_message() {
+fn a_refusal_keeps_its_code_message_and_stage_timings() {
     let Answer::Failed(error) = read_answer(
         Some(1),
         "cloud",
-        "{\"error\":{\"code\":\"busy\",\"message\":\"a turn runs\"}}",
+        r#"{"error":{"code":"busy","message":"a turn runs"},"steps":[{"step":"local_get","ms":3}],"totalMs":5}"#,
         "",
     ) else {
         panic!("a refusal is a failure");
     };
     assert_eq!(error["code"], "busy");
     assert_eq!(error["message"], "a turn runs");
+    assert_eq!(
+        error["details"]["timings"],
+        json!({"steps": [{"step": "local_get", "ms": 3}], "bridge_ms": 5})
+    );
     let Answer::Failed(error) = read_answer(Some(2), "cloud", "", "usage: x\nboom") else {
         panic!()
     };
     assert_eq!(error["code"], "move.cloud_v2_failed");
     assert_eq!(error["message"], "boom");
+    assert_eq!(error["details"], json!({}));
 }
 
 #[test]
@@ -157,4 +162,19 @@ fn signed_out_and_no_team_still_say_signed_out_at_once() {
         assert_eq!(error["code"], "move.cloud_signed_out");
         assert_eq!(error["retryable"], false);
     }
+}
+
+#[test]
+fn the_bridge_gets_the_minted_token_and_nothing_else_of_the_answer() {
+    let answer = json!({"access_token": "t", "expires_in": 600, "team": "team_a",
+                        "api_origin": "https://cmux.example", "user": {"email": "a@b.c"}});
+    let seed: Value = serde_json::from_str(&token_seed(&answer).unwrap()).unwrap();
+    assert_eq!(
+        seed,
+        json!({"access_token": "t", "expires_in": 600, "team": "team_a",
+               "api_origin": "https://cmux.example"})
+    );
+    assert_eq!(token_seed(&json!({"access_token": " "})), None);
+    assert_eq!(token_seed(&json!({"error": "not_signed_in"})), None);
+    assert!(DROPPED_ENV.contains(&"CMUX_CLOUD_V2_TOKEN_SEED"));
 }

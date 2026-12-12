@@ -70,10 +70,10 @@ impl CmuxTuiGate for ConfiguredGate {
                 .await
                 .unwrap_or_else(|_| json!({"consentRequired": true}));
         let admitted = admit_with(configured.as_deref(), ssh, &consent, port);
-        if admitted.as_ref().is_err_and(|r| r.reason == crate::cli::cloud_join::CONSENT_REQUIRED) {
+        if admitted.as_ref().is_err_and(|r| r.reason == crate::machine_record::CONSENT_REQUIRED) {
             // The app's consent settings show that something asked (`lastRefusal`).
             let _ = tokio::task::spawn_blocking(|| {
-                crate::cli::cloud_join::record_consent_refusal("control")
+                crate::machine_record::record_consent_refusal("control")
             })
             .await;
         }
@@ -140,7 +140,7 @@ fn consented(consent: &Value) -> Result<(), ServiceRefusal> {
     let granted = consent.pointer("/consent/control").and_then(Value::as_str) == Some("granted");
     if required && !granted {
         return Err(ServiceRefusal::new(
-            crate::cli::cloud_join::CONSENT_REQUIRED,
+            crate::machine_record::CONSENT_REQUIRED,
             "this machine's owner has not granted control from elsewhere",
         ));
     }

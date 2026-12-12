@@ -5,8 +5,8 @@
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::{age, print_json, short};
+use crate::errors::{AppError, Code};
+use crate::output::{age, print_json, short};
 use crate::rpc::method;
 
 /// Resolve a lifecycle operation once, before sending it to the owning daemon. A name is
@@ -165,7 +165,7 @@ fn card(s: &Value) -> String {
     let branch = s["gitBranch"].as_str().map(|b| format!("  [{b}]")).unwrap_or_default();
     row("cwd", format!("{}{branch}", text("cwd")));
     if s["movedTo"].is_object() {
-        row("moved", crate::cli::session_move_plan::moved_to_text(&s["movedTo"]));
+        row("moved", crate::session_move_plan::moved_to_text(&s["movedTo"]));
     }
     let lane = &s["lane"];
     if let Some(state) = lane["state"].as_str() {

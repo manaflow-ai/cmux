@@ -83,9 +83,14 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("tests/test_egress_gate.py", got)
 
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
+        """The table builds the step's `inputs_from` from the tree as it loads (ci_steps.BUILT_INPUTS): its inputs
+        are its own plus exactly what the tests read, with no committed ci/test-reads.txt to drift."""
+        import ci_steps
         import python_tests_reading_changes as step
-        self.assertEqual((ROOT / step.INPUTS).read_text(), step.render(),
-                         "ci/test-reads.txt drifted from what the tests read: python3 scripts/ci/python_tests_reading_changes.py --write")
+        table_step = ci_steps.load().steps["python-tests-reading-changes"]
+        self.assertEqual(table_step.inputs_from, step.INPUTS)
+        own = tuple(ci_steps.own_inputs("python-tests-reading-changes"))
+        self.assertEqual(table_step.inputs, own + tuple(step.derived_inputs()))
 
     def test_a_step_with_no_inputs_of_its_own_still_routes_by_the_file(self) -> None:
         import ci_steps

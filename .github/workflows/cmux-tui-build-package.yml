@@ -155,6 +155,14 @@ on:
         required: false
         default: false
         type: boolean
+      reuse_by_tree:
+        description: >-
+          A test, check or tree-addressed caller (the machine channel): a leg may reuse the stored result of
+          another commit with the same cmux-tui source tree (scripts/ci/build_result.py); the binary keeps its
+          build commit as its identity. Off for npm, PyPI, attestations and the nightly and release builds.
+        required: false
+        default: false
+        type: boolean
       build_agent_plugin:
         description: "Build and upload the Unix userland agent screen-detection plugin"
         required: false
@@ -266,6 +274,12 @@ jobs:
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Select binary targets
         id: targets
         env:
@@ -338,7 +352,7 @@ jobs:
         (inputs.targets_matrix != '' && needs.plan-build.result == 'skipped' ||
          inputs.targets_matrix == '' && needs.plan-build.result == 'success' && needs.plan-build.outputs.unix_targets == 'true')
       }}
-    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
+    runs-on: ${{ endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
@@ -446,6 +460,12 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A green leg of the same source tree (cmux_tui_tree_key.py v1, the key cmux-tui-artifacts publishes
       # under), inputs, matrix leg and runner kind already built these exact bytes, maybe at another commit with
       # that tree: scripts/ci/build_result.py keys it, checks every stored file's sha256 against the stored manifest,
@@ -488,7 +508,7 @@ jobs:
           RESULT_DIR: ${{ runner.temp }}/build-result
           RESULT_KEY: ${{ steps.stored-key.outputs.key }}
         shell: bash
-        run: python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
+        run: BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
 
       # Runs only on a verified hit, so its success is the hit count (the reuse hit rate counts this step by name).
       - name: Reuse the stored build result
@@ -623,6 +643,25 @@ jobs:
         if: steps.stored.outputs.hit != 'true'
         run: scripts/cmux-next/private-bun.sh
 
+      - name: Set up pinned Rust
+        if: steps.stored.outputs.hit != 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
+      # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
+      # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
+      - name: Install Go for the embedded tailnet archive
+        if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
+          cache: false
+
+      - name: Install Rust target
+        if: steps.stored.outputs.hit != 'true'
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
+
       # The React Compiler's output for the pane bundle (CMUX_VITE_TRANSFORM_CACHE,
       # scripts/agent-pane/reactCompilerPlugin.mjs). The Babel pass was 51 of the 60 s this step took
       # on the x86_64 thin leg (job 140256154463); with the cache filled, the pane bundle took 11 s.
@@ -682,25 +721,6 @@ jobs:
           backend: r2
           path: ${{ steps.pane-compiler-cache.outputs.dir }}
           key: ${{ steps.pane-compiler-cache.outputs.key }}
-
-      - name: Set up pinned Rust
-        if: steps.stored.outputs.hit != 'true'
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
-      # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
-      # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
-      - name: Install Go for the embedded tailnet archive
-        if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
-          cache: false
-
-      - name: Install Rust target
-        if: steps.stored.outputs.hit != 'true'
-        shell: bash
-        run: rustup target add ${{ matrix.target }}
 
       - name: Test the cargo groups runner
         if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
@@ -780,8 +800,8 @@ jobs:
           key="$({ clang-19 --version | head -1; ld.lld-19 --version; zig version; echo "sdk $XC_SDK_VERSION"; } | sha256sum | cut -c1-16)"
           { echo "sdk=$XC_SDK_VERSION"; echo "key=$key"; } >> "$GITHUB_OUTPUT"
 
-      # Warm start for the shipped fat-LTO legs on feat-cmux-next pushes (both musl targets and
-      # the macOS targets built on Linux): the previous build's whole target dir and cargo
+      # Warm start for the shipped fat-LTO legs on feat-cmux-next pushes and queued dispatches
+      # (both musl targets and the macOS targets built on Linux): the previous build's whole target dir and cargo
       # registry on a Blacksmith sticky disk, one per target, as the machine channel's thin legs
       # below, under keys of their own so fat and thin objects never mix. The rust-cache entry
       # these legs restored held dependency builds only: every build recompiled 98-138 workspace
@@ -795,7 +815,7 @@ jobs:
       # Keys are literal (tests/test_ci_testbox_broker_guard.py): one step per target.
       - name: Mount the warm shipped target (feat-cmux-next, fat, x86_64 musl)
         id: fat-warm-x86_64
-        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'x86_64-unknown-linux-musl' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -805,7 +825,7 @@ jobs:
 
       - name: Mount the warm shipped target (feat-cmux-next, fat, aarch64 musl)
         id: fat-warm-aarch64
-        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (inputs.lto != 'thin' && matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux && startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-unknown-linux-musl' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         uses: useblacksmith/stickydisk@3f6be1451e3cad893b778bc93495c80452a5da26 # v1.7.2
         with:
@@ -902,7 +922,13 @@ jobs:
           # path under $CARGO_HOME/registry/src, so an entry saved under another CARGO_HOME restored as an exact
           # hit and then recompiled every dependency (tests/test_r2_cargo_key_cargo_home.py).
           workspace="$(printf '%s\n%s' "$GITHUB_WORKSPACE" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
-          prefix="cmux-tui-cargo-v1-$LEG-$workspace-"
+          # The dependency entry is keyed on CARGO_HOME alone, not the checkout: the owned elastic runners give
+          # every slot its own checkout path (/data/work/elastic/wN/work/...), so a checkout-keyed entry hit only
+          # when a leg landed on the slot that saved it. The darwin tree leg missed cold (1958 crates, 26 min) in
+          # run 48373238450 (2026-12-09), the nightly's critical path. The workspace's own output is stripped before
+          # the save, and the per-commit delta below stays checkout-keyed. Cargo rebuilds what it cannot reuse.
+          cargo_home="$(printf '%s' "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
+          prefix="cmux-tui-cargo-v2-$LEG-$cargo_home-"
           {
             echo "target-prefix=$prefix"
             echo "target-key=$prefix$inputs"
@@ -1156,7 +1182,7 @@ jobs:
           # then write) when they are missing: each group gets its own copy.
           zb() { echo "CARGO_ZIGBUILD_CACHE_DIR=$RUNNER_TEMP/cargo-zigbuild-$1 cargo zigbuild$profile --release --locked --target $t"; }
           # Start from the mounted warm target (thin: the machine channel's disk; fat: the shipped
-          # legs' disk, mounted on feat-cmux-next pushes only). "Record the warm target", after
+          # legs' disk, mounted on feat-cmux-next pushes and queued dispatches). "Record the warm target", after
           # "Stage binary", prunes and records it, never this step: run on exit here, the prune
           # removed target/<triple> before staging read it. Without a mounted disk restore does
           # nothing.
@@ -1358,13 +1384,28 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
 
       # COLD_DARWIN_REROUTE (the cold_darwin_reroute input): darwin-fallback-plan matches this step's name, so a
-      # rename changes both.
+      # rename changes both. CROWDED_DARWIN_SPILL: the same hand-off when the owned host is crowded. The same crates took
+      # 42-54 min of cargo on packed owned slots (load 0.6-3.1 per core) against 6-7 min on the warm route (2026-12-09).
       - name: Hand a cold owned macOS leg to the warm route
-        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+        if: ${{ inputs.cold_darwin_reroute && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && github.run_attempt == 1 && steps.stored.outputs.hit != 'true' }}
         shell: bash
+        env:
+          COLD: ${{ steps.pool-warm-darwin.outputs.hit != 'true' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+          # 1-minute load per core at or above which the owned host counts as crowded; 0 turns the spill off.
+          CROWDED_LOAD: ${{ vars.CMUX_TUI_DARWIN_CROWDED_LOAD || '0.5' }}
         run: |
-          echo "::error title=cold macOS leg sent to the warm route::no kept warm tree and no R2 cargo entry on this owned runner; a cold build here ran 57 min (run 48157395094). darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (RFD 0021)."
-          exit 1
+          if [[ "$COLD" == true ]]; then
+            echo "::error title=cold macOS leg sent to the warm route::no kept warm tree and no R2 cargo entry on this owned runner; a cold build here ran 57 min (run 48157395094). darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (RFD 0021)."
+            exit 1
+          fi
+          # LOADAVG and CORES only for tests/test_ci_tui_cold_darwin_reroute.py; an unreadable load answers room.
+          read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          echo "$verdict"
+          if [[ "$verdict" == crowded* ]]; then
+            echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
+            exit 1
+          fi
 
       - name: Build the macOS binaries on Linux (no Apple SDK)
         # Every binary the macOS legs below build (cmux-tui, cmux-tui-hook, cmux-tui-host,
@@ -1885,6 +1926,12 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Init ghostty submodule
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
@@ -2045,6 +2092,12 @@ jobs:
           name: cmux-tui-core-tests-x86_64-pc-windows-gnu
           path: dist-tests
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Wine prefix, Windows Python and pywinpty (pinned)
         run: bash scripts/ci/wine-smoke.sh setup
 
@@ -2086,6 +2139,12 @@ jobs:
           name: cmux-tui-x86_64-pc-windows-gnu
           path: dist
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install wixl, msitools, osslsigncode and Wine
         run: bash scripts/ci/apt-ensure.sh wixl msitools osslsigncode wine64 wine
 
@@ -2264,6 +2323,12 @@ jobs:
           ref: ${{ inputs.checkout_ref }}
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install clang, lld, llvm and 7-Zip
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev lld llvm pkg-config p7zip-full
 
@@ -2607,7 +2672,9 @@ jobs:
           chmod +x dist/binaries/cmux-tui-x86_64-unknown-linux-musl
           dist/binaries/cmux-tui-x86_64-unknown-linux-musl --version >/tmp/cmux-tui-version.txt 2>&1 || \
             dist/binaries/cmux-tui-x86_64-unknown-linux-musl --help >/tmp/cmux-tui-version.txt 2>&1
-          python3 -m venv /tmp/cmux-tui-wheel-smoke
+          # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+          venv_python="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")"
+          "$venv_python" -m venv /tmp/cmux-tui-wheel-smoke
           /tmp/cmux-tui-wheel-smoke/bin/python -m pip install --no-index --find-links dist/pypi-wheels cmux=="$PYPI_VERSION"
           /tmp/cmux-tui-wheel-smoke/bin/cmux --help >/tmp/cmux-help.txt
           grep -i usage /tmp/cmux-help.txt
@@ -2706,6 +2773,13 @@ jobs:
           name: pypi-wheels
           path: dist/pypi-wheels
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.architecture == 'arm64' && runner.arch != 'ARM64'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The arm64 leg runs on the regular x64 pool (cmux-linux) and runs the linux/arm64 containers under qemu.
       # Leo, 2026-11-30 (ask-2528c06cff), on the ARM Linux runners being down: "just use regular linux".
       - name: Register arm64 emulation on an x64 runner

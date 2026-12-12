@@ -1,3 +1,4 @@
+import type { FrontLinkRpc } from "./front-link.ts"
 import type { AddressDO } from "./address-do.ts"
 import type { ConversationDO } from "./conversation-do.ts"
 import type { MuxDO } from "./mux-do.ts"
@@ -42,6 +43,11 @@ export interface WorkerBindings {
   readonly STACK_TEST_JWKS?: string
   /** Secret: ES256 private JWK that signs install access tokens. */
   readonly JWT_PRIVATE_JWK: string
+  /**
+   * The front Worker only (front.ts): the API Worker's FrontLink entrypoint (front-link.ts). With it the front verifies
+   * install tokens with the API's public keys and reads Stack teams through the API, holding neither secret.
+   */
+  readonly FRONT_LINK?: FrontLinkRpc
   readonly USER_DO: DurableObjectNamespace<UserDO>
   readonly TEAM_DO: DurableObjectNamespace<TeamDO>
   /** One SchedulerDO per owner team: automation definitions, schedules, recent runs. */

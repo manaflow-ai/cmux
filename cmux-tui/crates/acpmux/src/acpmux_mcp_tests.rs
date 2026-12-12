@@ -1044,14 +1044,14 @@ async fn ls_last_and_info_read_the_sessions() {
     let r = call(&client, &tool("last", json!({"name": "lane-b"}))).await;
     assert_eq!(text(&r), "lane-b has not replied yet.", "{r}");
     let prompt = PromptId::new(None);
-    crate::cli::output::collect_reply(
+    crate::output::collect_reply(
         client.clone(),
         &lane,
         "hello",
-        crate::cli::output::CollectOpts {
+        crate::output::CollectOpts {
             deadline: None,
             timeout: Some(20),
-            on_permission: crate::cli::output::OnPermission::Fail,
+            on_permission: crate::output::OnPermission::Fail,
             stall_secs: 30,
             retries: 0,
             steer: false,

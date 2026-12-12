@@ -612,7 +612,9 @@
           "title": {"key": "settings.category.developer", "text": "Developer"},
           "symbol": "chevron.left.forwardslash.chevron.right",
           "note": "API tokens for scripts, CI and GitHub Actions (Leo 2026-11-25: \"Should we be offering tokens/api keys for people to be accessing our stuff with?\" and \"Convienient beats all. Just make good ui for it so people flow.\").",
-          "groups": [],
+          "groups": [
+            {"group": "settings.group.pointAtElement", "note": "Point at Element… in right-click menus, off by default (Leo 2026-12-10)."}
+          ],
           "lead": ["developerTokens"]
         },
         {

@@ -77,6 +77,7 @@
     "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -121,6 +122,7 @@
     "cmux-next-ios/NotificationService/**",
     "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json",
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json",
+    "cmux-next-ios/contract/telemetry/connection_window.json",
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
@@ -356,6 +358,7 @@
     ".node-version",
     "webviews/**",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+    "cmux-tui/crates/cmux-github-refs/**",
     "schemas/**",
     "release-notes/next/**",
     "Resources/markdown-viewer/**",
@@ -543,7 +546,9 @@
     ".github/workflows/transcript-replay-perf-report.yml"
    ],
    "affects_why": "webviews/bench/transcript-replay-ab.sh replays the long chat into the agent pane built from webviews/src/agent-session (and what it imports) at the merge base and the head, with the head's bench and its imports (browsers, godFixture, perfRow, replayLogs, stability, support/sharedBuilds, test/support foldFrameReport and paintedFrames); the duress reading runs scripts/measure/replay-under-load.sh and its bench; the summary is scripts/ci/transcript_replay_report.py. A change touching none of them moves no number in the report.",
-   "skip_docs_only": true
+   "skip_docs_only": true,
+   "post_merge_only": true,
+   "post_merge_only_why": "Report only (it never fails a pull request) and p50 5.3 min, p90 17.6 min on 88 PR runs in 7 days to 2026-12-09, so it held the PR wall for a number nobody gates on. It runs on the feat-cmux-next push for the same paths (its push trigger), comparing the pushed range's base with the tip. $CI_PR_POST_MERGE_ONLY=0 starts it on pull requests again."
   },
   "cmux-next-motion-frames.yml": {
    "types": [
@@ -644,6 +649,7 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
@@ -653,10 +659,15 @@
     "Packages/macOS/CmuxNext/Sources/**",
     "Prototypes/UiLayerHost/**",
     "scripts/ci/ui-shell-shoot.sh",
+    "scripts/ci/ui-gallery-diff.py",
     "scripts/cmux-next/check-ui-shell-scenes.py",
     "scripts/cmux-next/ui-preview-worker.py",
     "tests/test_check_ui_shell_scenes.py",
     ".github/workflows/cmux-next-ui-shells.yml"
+   ],
+   "land_affected": [
+    "Prototypes/UiLayerHost/**",
+    "scripts/ci/ui-shell-shoot.sh"
    ],
    "affects_why": "The UI shell hosts (Prototypes/UiLayerHost) link the CmuxNext UI modules and draw their scenes; a change to a CmuxNext source, the shell, its shoot script or the worker's scene tables can break a host build or a scene the tables name. A change touching none of them builds the same hosts.",
    "skip_docs_only": true
@@ -769,6 +780,8 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
     "scripts/cmux-next/build-cef-shim.sh",
     "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-cache-root.sh",
+    "scripts/cmux-next/cef_build_flags.py",
     "scripts/cmux-next/cef-manifest.json",
     "scripts/cmux-next/cef-shim-compile-step.sh",
     ".github/workflows/cmux-next-cef-shim-compile.yml"
@@ -778,11 +791,14 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h",
     "scripts/cmux-next/build-cef-shim.sh",
     "scripts/cmux-next/ensure-cef.sh",
+    "scripts/cmux-next/cef-cache-root.sh",
+    "scripts/cmux-next/cef_build_flags.py",
     "scripts/cmux-next/cef-manifest.json",
     "scripts/cmux-next/cef-shim-compile-step.sh",
     ".github/workflows/cmux-next-cef-shim-compile.yml"
    ],
    "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check.",
+   "gate_producer": true,
    "land_affected": true,
    "land_affected_why": "land-judge refuses a pull request that changes a shim input until `cef shim compile` (or the Xcode Release compile) passes at its head, and this callee is the only producer of that check on a pull request. Without land_affected the affected landing tier routed it off (\"landing on the affected tier: the full tier runs once an hour on feat-cmux-next's head\"), so no landing head ever got the check and every CEFShim pull request waited on compile_missing forever: cmux#73917 (CEFShim/src/frame_identifier.h, shim_browser.mm) was refused twice at 18e1d19b85e2, router run 47275611025 skipped this callee. It starts only when a changed file is in `affects`, one isolated fleet Mac step of a few minutes (the shim cache is content-addressed)."
   },
