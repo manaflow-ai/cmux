@@ -339,7 +339,9 @@ test("the guest's drop that lasts 15 s says Reconnecting for the last 5 s", asyn
 
 // --- Quiet Connections off (the default): every state says so at once, as before -----------------------
 
-test("with Quiet Connections off, the model out of reach for 6 s says so the whole 6 s", async () => {
+// The model-retry line is not behind Quiet Connections (#60005, "one calm model-retry line, decided in Rust";
+// thinkingModel.ts: "Not behind Quiet Connections: every chat waits it."), so a 6 s outage stays quiet either way.
+test("with Quiet Connections off, the model out of reach for 6 s still never says so (#60005's bound)", async () => {
   setExperimentSwitches({});
   const ms = await labelExposure(
     "off-thinking-unreachable-heals-6s",
@@ -350,7 +352,7 @@ test("with Quiet Connections off, the model out of reach for 6 s says so the who
     20_000,
     retrying,
   );
-  expect(ms).toBe(6_000);
+  expect(ms).toBe(0);
 });
 
 test("with Quiet Connections off, a subagent's retry that heals in 6 s says so the whole 6 s", async () => {
