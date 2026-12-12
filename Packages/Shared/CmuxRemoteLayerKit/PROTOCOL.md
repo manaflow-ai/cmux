@@ -200,7 +200,7 @@ The SDK does all of this. A helper in another language can skip it and still wor
 
 ## Opening a pane
 
-Panes are opened over cmux's control socket, for example with `cmux rpc METHOD 'JSON'`.
+Panes are opened over cmux's control socket (one JSON request per line, as every control method). From a shell, a development build's `cmux app call METHOD 'JSON'` sends one; Release builds have no `cmux` verb for these methods yet, so a person opens a helper from an empty pane's "Choose Helper..." button.
 
 **`remoteLayer.open`** opens a new pane tab after the selected tab of a pane. It returns `{"tab": KEY}` or
 `{"error": ...}`. Parameters, checked in this order:
@@ -215,8 +215,8 @@ Panes are opened over cmux's control socket, for example with `cmux rpc METHOD '
 | `focus` | Whether to focus the new tab (optional; default true). |
 
 ```sh
-cmux rpc remoteLayer.open '{"path": "~/bin/my-helper", "args": ["--theme", "auto"]}'
-cmux rpc remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
+cmux app call remoteLayer.open '{"path": "~/bin/my-helper", "args": ["--theme", "auto"]}'
+cmux app call remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
 ```
 
 **`remoteLayer.state`** with `{"tab": KEY}` returns one pane's state, or every pane's under `tabs`: `phase`, `name`,
@@ -229,6 +229,8 @@ cmux rpc remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
 `text`, `compose`, `edit`, `drop`) and its fields. `tab` may be left out when only one pane exists.
 
 A pane's route (`launch:PATH` or `attach:SOCKET`) is saved with the tab, so the pane comes back after cmux restarts.
+
+No relay from another machine may call `remoteLayer.open`: opening a pane starts a program on this Mac, and the relay policy refuses to allow it (`RemoteRelayPolicy`).
 
 ## Input and acknowledgements
 
