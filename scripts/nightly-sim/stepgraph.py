@@ -87,6 +87,8 @@ RES = [
     ("host-build-root", re.compile(r"(Library/Caches/cmux-n\w*[\w/-]*|host-build-root|app-host-build-root)")),
 ]
 CARGO_RUN = re.compile(r"\bcargo\s+(build|test|run|check|clippy|install)\b")
+DERIVED_DATA_SLOT_REF = re.compile(r"\$\{?CMUX_DERIVED_DATA_SLOT\b")
+XCODEBUILD = re.compile(r"\bxcodebuild\b")
 
 
 @dataclass
@@ -252,9 +254,14 @@ def resources(text: str, env: dict) -> set:
     for kind, pat in RES:
         for m in pat.finditer(text):
             found.add((kind, norm(m.group(1), env)))
-    for k in ("CARGO_TARGET_DIR", "CMUX_DERIVED_DATA_SLOT"):
-        if k in env:
-            found.add(("cargo-target" if k.startswith("CARGO") else "derived-data", norm(env[k], env)))
+    if "CARGO_TARGET_DIR" in env:
+        found.add(("cargo-target", norm(env["CARGO_TARGET_DIR"], env)))
+    uses_slot = DERIVED_DATA_SLOT_REF.search(text) or (
+        XCODEBUILD.search(text) and not any(kind == "derived-data" for kind, _ in found)
+    )
+    # The runner exports the slot to the whole job, including steps that never touch it.
+    if uses_slot and "CMUX_DERIVED_DATA_SLOT" in env:
+        found.add(("derived-data", norm(env["CMUX_DERIVED_DATA_SLOT"], env)))
     if CARGO_RUN.search(text) and not any(k == "cargo-target" for k, _ in found):
         found.add(("cargo-target", "<workspace>/target (no CARGO_TARGET_DIR)"))
     return found
@@ -454,14 +461,17 @@ def load(root: Path, workflow: Path | None, job: str, overlay_path: Path | None,
 
 
 def key_of(f: dict) -> str:
-    return f"{f['rule']}|{re.sub(r'\[\d+\]', '[]', f['where'])}|{re.sub(r'\[\d+\]', '[]', f['message'])}"
+    where = re.sub(r'\[\d+\]', '[]', f["where"])
+    message = re.sub(r'\[\d+\]', '[]', f["message"])
+    return f"{f['rule']}|{where}|{message}"
 
 
-def baseline(root: Path, rev: str, job: str, overlay: Path | None) -> list[dict]:
+def baseline(root: Path, rev: str, job: str, overlay: Path | None,
+             overlay_bin: Path | None = None) -> list[dict]:
     with tempfile.TemporaryDirectory(prefix="stepgraph-base-") as tmp:
         subprocess.run(["git", "-C", str(root), "worktree", "add", "-q", "--detach", tmp, rev], check=True)
         try:
-            return load(Path(tmp), None, job, overlay)[1]
+            return load(Path(tmp), None, job, overlay, overlay_bin)[1]
         finally:
             subprocess.run(["git", "-C", str(root), "worktree", "remove", "--force", tmp], check=False)
 
@@ -487,8 +497,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-v", "--verbose", action="store_true")
     a = ap.parse_args(argv)
     root = a.root.resolve()
-    steps, findings, wins = load(root, a.workflow, a.job, a.overlay,
-                                 a.overlay_bin.resolve() if a.overlay_bin else None)
+    overlay_bin = a.overlay_bin.resolve() if a.overlay_bin else None
+    steps, findings, wins = load(root, a.workflow, a.job, a.overlay, overlay_bin)
 
     if a.cmd == "show":
         for s in steps:
@@ -516,10 +526,9 @@ def main(argv: list[str] | None = None) -> int:
             head = model(steps, wins)
             print(json.dumps(head, indent=1))
             return 0
-        base_overlay_bin = a.base_overlay_bin or a.overlay_bin
+        base_overlay_bin = a.base_overlay_bin.resolve() if a.base_overlay_bin else overlay_bin
         bsteps, _, bwins = load((a.base_root or root).resolve(), a.base_workflow, a.job,
-                                a.base_overlay or a.overlay,
-                                base_overlay_bin.resolve() if base_overlay_bin else None)
+                                a.base_overlay or a.overlay, base_overlay_bin)
         base = model(bsteps, bwins)
         base_starts = {bsteps_i.name for bsteps_i in bsteps if any(w.start == bsteps_i.idx for w in bwins)}
         moved = {s.name: MOVED_START_S for s in steps
@@ -538,7 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.known and a.known.exists():
         known |= set(json.loads(a.known.read_text()))
     if a.baseline_rev and findings:
-        known |= {key_of(f) for f in baseline(root, a.baseline_rev, a.job, a.overlay)}
+        known |= {key_of(f) for f in baseline(root, a.baseline_rev, a.job, a.overlay, overlay_bin)}
     new = [f for f in findings if key_of(f) not in known]
     if a.json:
         print(json.dumps({"findings": findings, "new": new, "keys": [key_of(f) for f in findings]}, indent=1))
