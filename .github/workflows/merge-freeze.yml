@@ -240,18 +240,19 @@ jobs:
             scripts/ci/api_call_log
             .gitmodules
           sparse-checkout-cone-mode: false
-      # The manaflow-glaeda-route App's token, so these reads draw on the App's own budget
-      # rather than the GITHUB_TOKEN budget every workflow shares (it ran out on 2026-10-21).
+      # An App token (cmux-bot), so these reads draw on the App's own budget rather than the
+      # GITHUB_TOKEN budget every workflow shares (it ran out on 2026-10-21). Not the routing App
+      # (manaflow-glaeda-route): its installation's hourly budget is for the runner mints.
       # A failed mint leaves GITHUB_TOKEN, which the checker also falls back to on a refusal.
-      - name: Mint the glaeda-route token
+      - name: Mint the cmux-bot token
         id: glaeda-token
-        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        if: vars.CMUX_BOT_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-issues: write

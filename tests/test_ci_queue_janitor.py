@@ -902,10 +902,11 @@ class WorkflowShapeTests(unittest.TestCase):
         tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job",
                    "Lay ci-stable scripts/ci (RFD 0284)"}  # RFD 0284: the overlay lay steps carry no API work
         steps = [step for step in steps if step.get("name") not in tooling]
-        # Only the glaeda-route App mint comes first (it spends the App's budget, not
-        # GITHUB_TOKEN's), so the freshness probe's one read is on the App's budget too.
+        # Only an App mint comes first (it spends the App's budget, not GITHUB_TOKEN's), so the
+        # freshness probe's one read is on the App's budget too: cmux-bot's, never the routing App's,
+        # whose installation's hourly budget is for the runner mints.
         self.assertEqual(steps[0]["id"], "glaeda-token")
-        self.assertEqual(steps[0]["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
+        self.assertEqual(steps[0]["with"]["private-key"], "${{ secrets.CMUX_BOT_APP_KEY }}")
         self.assertEqual(steps[1]["id"], "fresh")
         self.assertEqual(steps[1]["env"]["GH_TOKEN"], "${{ steps.glaeda-token.outputs.token || github.token }}")
         for step in steps[2:]:
