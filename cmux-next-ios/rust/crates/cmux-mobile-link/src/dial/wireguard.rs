@@ -56,6 +56,8 @@ mod roam;
 use roam::{Control, Session};
 #[path = "wireguard_paths.rs"]
 mod paths;
+#[path = "lane_wait.rs"]
+mod lane_wait;
 pub use roam::{network_changed, rehome, roam_timeline};
 #[doc(hidden)]
 pub use roam::{
@@ -2945,12 +2947,14 @@ impl Dialer for WireGuardDialer {
             let lane = agreed.then(|| {
                 let (tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
-                    if let Ok(Some(stream)) = tokio::time::timeout(LANE_TIMEOUT, listener.accept()).await {
+                    let ranked = |stream: cmux_wg::WgStream| {
                         if let Some(net) = rank_net {
                             let _ = net.set_port_rank(stream.peer_addr().port(), INPUT_RANK);
                         }
-                        let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
-                    } else {
+                        Box::new(stream) as Box<dyn super::LinkStream>
+                    };
+                    let handed = lane_wait::hand_over(listener.accept(), LANE_TIMEOUT, tx, ranked).await;
+                    if handed == Err(lane_wait::Missed::NotOpened) {
                         tracing::info!("input lane was not opened in time");
                     }
                 });
@@ -2961,10 +2965,9 @@ impl Dialer for WireGuardDialer {
                 .map(|(lane, mut listener)| {
                     let (tx, rx) = oneshot::channel();
                     tokio::spawn(async move {
-                        if let Ok(Some(stream)) = tokio::time::timeout(LANE_TIMEOUT, listener.accept()).await
-                        {
-                            let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
-                        } else {
+                        let boxed = |stream: cmux_wg::WgStream| Box::new(stream) as Box<dyn super::LinkStream>;
+                        let handed = lane_wait::hand_over(listener.accept(), LANE_TIMEOUT, tx, boxed).await;
+                        if handed == Err(lane_wait::Missed::NotOpened) {
                             tracing::info!(?lane, "lane was not opened in time");
                         }
                     });
