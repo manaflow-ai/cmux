@@ -5572,6 +5572,25 @@ cd workers/fleet-artifacts
 npm test
 '''
 
+# The pre-land Swift typecheck: builds (Debug, Swift 6 mode) only the SwiftPM targets the change touches, on a warm
+# incremental .build, so an actor-isolation error or a missing `await` fails in minutes at the landing head instead of
+# after the 25-35 min app compile. Land-judge requires its verdict on a Swift-touching feat-cmux-next PR (missing or
+# pending refuses after a bound, not only a fail). cmux#79975 landed main-actor stat helpers called from detached
+# tasks and a missing await (WorkingURL.swift) with its compile queued; the base stayed red 37 min until #80006.
+# Leo, 2026-12-11: "these need to be guarded and caught super fast".
+[step.swift-isolation-typecheck]
+job = "mac"
+class = "named"
+land_gate = true
+timeout = 900
+title = "Swift typecheck (changed targets)"
+about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
+inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
+run = '''
+[ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
+bash scripts/cmux-next/swift-isolation-typecheck.sh
+'''
+
 [step.mac-fast-tier]
 job = "mac"
 timeout = 6600

@@ -78,7 +78,7 @@ impl Hub {
             if named {
                 return None;
             }
-            if answers && newest.as_deref().map_or(true, |n| s.id.as_str() > n) {
+            if answers && newest.as_deref().is_none_or(|n| s.id.as_str() > n) {
                 newest = Some(s.id.clone());
             }
         }
