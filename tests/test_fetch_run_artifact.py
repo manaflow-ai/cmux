@@ -50,6 +50,7 @@ class Fake:
         self.blob = blob
         self.digest = digest if digest is not None else "sha256:" + hashlib.sha256(blob).hexdigest()
         self.stall_once: set[int] = set()  # range starts whose first request hangs mid-body
+        self.stall_from: int | None = None  # every request starting at or past this byte hangs mid-body
         self.blob_auth: list[str] = []
         self.blob_requests: list[str] = []
         self.url_mints = 0
@@ -109,7 +110,7 @@ class Fake:
                     self.send_header("Content-Length", str(len(data)))
                     self.end_headers()
                     with fake.lock:
-                        hang = start in fake.stall_once
+                        hang = start in fake.stall_once or (fake.stall_from is not None and start >= fake.stall_from)
                         fake.stall_once.discard(start)
                     if hang:
                         self.wfile.write(data[: len(data) // 2])
@@ -253,11 +254,25 @@ class FetchRunArtifact(unittest.TestCase):
     def test_a_range_that_never_finishes_fails_instead_of_hanging(self):
         # The failure names the stalled range (its tries ran out), not the join's
         # "still running past the deadline", so the fetch ended on its own bound.
+        # A range that never finishes is one whose every request stalls, its resumes too: a stall once is
+        # resumed by a later pass (the next test), so it no longer models "never finishes".
+        fake = self.fake()
+        size = -(-len(self.blob) // 4)
+        fake.stall_from = size
+        started = time.monotonic()
+        with self.assertRaisesRegex(fra.Failed, r"range \d+-\d+ stopped at byte"):
+            self.run_fetch(fake, attempts=1, budget=10.0)
+        self.assertLess(time.monotonic() - started, 30)
+
+    def test_a_pass_that_stops_short_resumes_only_the_unfinished_bytes(self):
+        # run 48966466187, 2026-12-12: one range stopped 22 MB short and the whole blob restarted single-stream.
         fake = self.fake()
         size = -(-len(self.blob) // 4)
         fake.stall_once.update({size, 2 * size, 3 * size})
-        with self.assertRaisesRegex(fra.Failed, r"range \d+-\d+ stopped at byte"):
-            self.run_fetch(fake, attempts=1, budget=10.0)
+        dest = self.run_fetch(fake, parts=4, attempts=1, budget=20.0)
+        self.assertEqual((dest / "signed-app.tar").read_bytes(), self.payload)
+        resumed = [r for r in fake.blob_requests if r and int(r.removeprefix("bytes=").split("-")[0]) % size]
+        self.assertTrue(resumed, fake.blob_requests)  # later passes asked from where each range stopped, not its start
 
     def test_backend_ids_come_from_the_runtime_token(self):
         self.assertEqual(fra.backend_ids(TOKEN), ("run-backend", "job-backend"))

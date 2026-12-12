@@ -63,6 +63,7 @@ DEFAULT_BUDGET = 240.0
 BUDGET_BYTES_PER_SECOND = 2 << 20
 MAX_AUTO_BUDGET = 900.0
 setup_clock = time.monotonic
+RESUME_PASSES = 3
 
 
 def budget_for_size(total: int, budget: float | None = None) -> float:
@@ -173,6 +174,8 @@ class Ranged:
         self.ranges = [(i, min(i + size, total) - 1) for i in range(0, total, size)]
         self.errors: list[str] = []
         self.retries = 0
+        # start -> the next byte to read: a later pass resumes a range where it stopped, never from its start.
+        self.progress: dict[int, int] = {}
 
     def fresh_url(self, stale: str) -> str:
         with self.lock:
@@ -184,7 +187,9 @@ class Ranged:
             return self.url
 
     def part(self, fd: int, start: int, end: int) -> None:
-        offset, url = start, self.url
+        offset, url = self.progress.get(start, start), self.url
+        if offset > end:
+            return
         for attempt in range(1, self.attempts + 1):
             if time.monotonic() >= self.deadline or _parent_gone(self.parent_pid):
                 break
@@ -217,10 +222,12 @@ class Ranged:
                                 raise Failed("incomplete positional write")
                             offset += written
                             view = view[written:]
+                self.progress[start] = offset
                 return
             except (OSError, Failed, urllib.error.URLError) as error:
                 with self.lock:
                     self.retries += 1
+                self.progress[start] = offset
                 print(f"range {start}-{end}: attempt {attempt} stopped at byte {offset}: {error}", file=sys.stderr)
                 # An exhausted range has no use for another signed URL. Keep
                 # backoff and URL renewal inside the same range deadline.
@@ -235,9 +242,12 @@ class Ranged:
                 except (OSError, Failed) as refresh:
                     print(f"range {start}-{end}: could not refresh the blob URL: {refresh}", file=sys.stderr)
         with self.lock:
+            self.progress[start] = offset
             self.errors.append(f"range {start}-{end} stopped at byte {offset}")
 
     def run(self) -> None:
+        resumed = bool(self.progress)
+        self.errors = []
         worker_errors: list[str | None] = [None] * len(self.ranges)
 
         def worker(index: int, owned_fd: int, start: int, end: int) -> None:
@@ -251,11 +261,14 @@ class Ranged:
                 # artifact digest. Avoid logging arbitrary exception payloads.
                 worker_errors[index] = f"range {start}-{end} worker failed: {type(error).__name__}"
 
-        fd = os.open(self.out, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = os.open(self.out, os.O_RDWR | os.O_CREAT | (0 if resumed else os.O_TRUNC), 0o600)
         try:
-            os.ftruncate(fd, self.total)
+            if not resumed:
+                os.ftruncate(fd, self.total)
             threads = []
             for index, (start, end) in enumerate(self.ranges):
+                if self.progress.get(start, start) > end:
+                    continue  # finished in an earlier pass
                 # If a worker outlives the join, its descriptor must never be
                 # closed and recycled by the caller while the worker uses it.
                 owned_fd = os.dup(fd)
@@ -364,7 +377,24 @@ def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts
             effective_budget = budget_for_size(total, budget)
             ranged = Ranged(api, artifact, url, archive, total, parts=parts,
                             stall=stall, attempts=attempts, deadline=started + effective_budget, parent_pid=parent_pid)
-            ranged.run()
+            # A pass that ends with ranges unfinished (run 48966466187, 2026-12-12: one range stopped 22 MB short at
+            # 656 MB of 724 MB and download-artifact then restarted the whole blob at 0.8 MB/s, 900 s, no app) is
+            # resumed: only the unfinished bytes are asked for again, on a fresh signed URL, in the time left up to the
+            # same MAX_AUTO_BUDGET cap (an explicit --budget stays the cap). The 900 s bound is not raised.
+            hard_deadline = started + (budget if budget is not None else max(effective_budget, MAX_AUTO_BUDGET))
+            passes = 0  # a local count: any Ranged-like runner works, the bound never rides on it
+            while True:
+                try:
+                    ranged.run()
+                    break
+                except Failed as error:
+                    left = hard_deadline - time.monotonic()
+                    if left <= 5 or _parent_gone(parent_pid) or passes >= RESUME_PASSES:
+                        raise
+                    passes += 1
+                    print(f"{name}: pass {passes} stopped ({error}); resuming the unfinished ranges", file=sys.stderr)
+                    ranged.deadline = hard_deadline
+                    ranged.url = api.blob_url(artifact, timeout=min(30.0, left))
             sha = hashlib.sha256()
             with open(archive, "rb") as handle:
                 for block in iter(lambda: handle.read(CHUNK), b""):
