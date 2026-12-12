@@ -39,6 +39,16 @@ const STILL =
 const BASE =
   `${SNAPSHOT_HTML_TAG},${SNAPSHOT_BODY_TAG}{display:block;background:transparent!important}` +
   `${SNAPSHOT_HTML_TAG}{width:100%;height:100%;overflow:hidden}`;
+/// `appearance.fontSmoothing` in the copy. WebTheme's rule (`html[data-cmux-font-smoothing] *`) cannot
+/// reach into the copy's shadow tree, so without this the copy drew in the page's own `antialiased`
+/// (thin, light strokes) while a live chat beside it drew `subpixel-antialiased` (heavier): two chats
+/// side by side drew their text differently until the copy swapped out. The root stand-in carries the
+/// attribute (the snapshot's `root`, or the live root's under another theme: ``layerHostTheme``).
+export function smoothingRule(mode: string, value: string): string {
+  const root = `${SNAPSHOT_HTML_TAG}[data-cmux-font-smoothing="${mode}"]`;
+  return `${root},${root} *,${root} *::before,${root} *::after{-webkit-font-smoothing:${value}!important}`;
+}
+const SMOOTHING = smoothingRule("antialiased", "antialiased") + smoothingRule("subpixel", "subpixel-antialiased");
 
 function rewrite(rules: CSSRuleList): void {
   for (const rule of Array.from(rules)) {
@@ -203,7 +213,7 @@ export function paintSnapshot(
   const copySheet = pageSheet instanceof view.HTMLLinkElement && pageSheet.href ? pageSheet.dataset.copy : undefined;
   if (!copySheet) return false;
   const styles = snapshot.styles.map((text) => sheetOf(view, text));
-  const still = sheetOf(view, BASE + STILL + (chromeOnly ? CHROME_ONLY_RULE : ""));
+  const still = sheetOf(view, BASE + STILL + SMOOTHING + (chromeOnly ? CHROME_ONLY_RULE : ""));
   if (!still || styles.some((sheet) => !sheet)) return false;
   try {
     for (const sheet of styles) rewrite(sheet!.cssRules);
