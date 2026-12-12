@@ -697,27 +697,28 @@ class AutofixActionExportsRoute(unittest.TestCase):
 
     READS = {"cmux-next-pr-autofix.yml": "action-areas", "cmux-next-base-autofix.yml": "pushed-exports"}
 
-    def context(self, name: str, attempt: str, actor: str, mac_runner: str = GUI) -> dict:
-        context = github_context("pull_request", ref="refs/pull/1/merge", CI_PR_POOL_OWNED="1",
+    def context(self, name: str, attempt: str, actor: str, owned: str = "1",
+                grant_jobs: str = "", grant_runner: str = "") -> dict:
+        context = github_context("pull_request", ref="refs/pull/1/merge", CI_PR_POOL_OWNED=owned,
                                  MACOS_RUNNER_26="glaeda-std-xcode-26.6")
         context["github"].update(repository="manaflow-ai/cmux", run_attempt=attempt, triggering_actor=actor,
                                  event={"pull_request": {"head": {"repo": {"full_name": "manaflow-ai/cmux"}}}})
-        context["needs"] = {self.READS[name]: {"outputs": {"mac_runner": mac_runner}}}
+        context["needs"] = {self.READS[name]: {"outputs": {"grant_jobs": grant_jobs, "grant_runner": grant_runner}}}
         return context
 
     def test_an_idle_gui_runner_on_attempt_1_and_a_persons_rerun_blacksmith_otherwise(self):
         for name in self.READS:
             runs_on = runs_on_route(yaml.safe_load((WORKFLOWS / name).read_text())["jobs"]["action-exports"], "action-exports")
             with self.subTest(workflow=name):
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), GUI)
-                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), GUI)
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo", mac_runner="")), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), "mac-gui")
+                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), "mac-gui")
+                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo", owned="0")), "glaeda-std-xcode-26.6")
                 for bot in RESCUE_BOTS:
                     for attempt in ("2", "3"):
                         self.assertEqual(evaluate(runs_on, self.context(name, attempt, bot)), FALLBACK, (bot, attempt))
                 session = self.context(name, "2", "teamleaderleo")
                 session["vars"]["CI_SESSION_LABEL"] = "1"
-                self.assertEqual(evaluate(runs_on, session), GUI)
+                self.assertEqual(evaluate(runs_on, session), "mac-gui")
                 self.assertNotIn(SESSION, runs_on)
 
 

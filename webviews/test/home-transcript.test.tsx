@@ -233,6 +233,42 @@ test("Normal places all steps above the reply and Messages restores the run card
   expect(container.querySelector(".hc-msg-main")!.lastElementChild!.classList.contains("lg-run")).toBe(true);
 });
 
+test("a Gemini run keeps its reasoning visible in Normal detail", async () => {
+  const container = installDom();
+  const book = new RunBook();
+  const geminiRun: HomeRun = { ...run, id: "gemini-run", harness: "antigravity", model: "gemini-4-neon" };
+  const reply: HomeMessage = {
+    id: "m-gemini",
+    conversation: "c",
+    author: "chief",
+    clientMessageId: "turn",
+    seq: 2,
+    createdAt: 2,
+    retracted: false,
+    parts: [{ type: "text", text: "Final reply", mentions: [] }],
+    reactions: [],
+  };
+  book.setSteps(geminiRun, steps, true);
+  await act(async () =>
+    root!.render(
+      <RunsContext.Provider value={{ book, strings, detail: "normal", onLoad: () => {}, onOpen: () => {} }}>
+        <MessageRow
+          message={reply}
+          head={false}
+          people={new Map()}
+          strings={strings}
+          timeFormat={new Intl.DateTimeFormat("en")}
+          editing={false}
+          onReact={() => {}}
+        />
+      </RunsContext.Provider>,
+    ),
+  );
+  const transcript = container.querySelector(".lg-run-transcript")!;
+  expect(transcript.textContent).toContain("reason");
+  expect(transcript.querySelectorAll(".lg-run-block")).toHaveLength(5);
+});
+
 test("a silent completed summary remains discoverable in Transcript before hydration", () => {
   const book = new RunBook();
   book.setRuns([{ ...run, turn: undefined }]);

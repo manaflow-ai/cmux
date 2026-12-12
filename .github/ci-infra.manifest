@@ -643,7 +643,7 @@ c727378ec48ab7fd3241198ef6e338915efd667b0853aff72e69406e7945634d  scripts/ci/mac
 6f066b0154e07c595e2fdea23aad38fa7420488bcec2396972ea3ab990078ea8  scripts/ci/macos-stubs/CoreServices.tbd
 9e728ddba62f1dfd6cb03c88fbe354b5278c3bf5746f20311f931ce21c58baf7  scripts/ci/macos-stubs/CoreWLAN.tbd
 6437521463d3656201b8d46704862656ed2a97de4db4cbd2ff04c7e49ad9946b  scripts/ci/macos-stubs/Foundation.tbd
-27e8fe8126d06907401c89a7e34db5c5d89a345f104b9544ebffffcaadd99c91  scripts/ci/macos-stubs/IOKit.tbd
+282616a32b4405e277fea168bd0d1b35a0b5d0268a7a043bc2168b17d668d9da  scripts/ci/macos-stubs/IOKit.tbd
 054312c2a416d4b2749cc0f60cf4bcaf124a146c8cae4c55afa8ecc3f88e43fb  scripts/ci/macos-stubs/Network.tbd
 3c2b6cb4599e90e856907d8ad9bdff76c91e96c81bd10201955822134bf5b30d  scripts/ci/macos-stubs/Security.tbd
 54c9af2d9c1a8b978ba2e49fce93236e7ec460115f9ba4df918ed12e72de44b2  scripts/ci/macos-stubs/SecurityFoundation.tbd
@@ -715,7 +715,7 @@ a554874918e5c8e8ef18aeb188f265ea50ad57f0e8966e2ffe1d97c619581797  scripts/ci/nig
 7c8c67ddc981cbcce9a74bb3cfdc292793dc189c15affa1c78f601b877c0f8bf  scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh
 083a7fff5521ffc4b05b1607df01d4317fc1ad77fcd5e86e89efbee539d1b19f  scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh
 24da673b091c9bc109e8c5b41ce1280a1b47dfc48ad919e97be624d9763adffe  scripts/ci/nightly-steps/app-build-live-code.sh
-d5c4bdc485ad2c27f1e489a6f01e87a458783e96df8be536f801c4ab93692b20  scripts/ci/nightly-steps/app-build-mobile-host.sh
+31a9f032cf58335ff9f4e94e811403ecfdf342c825fdf1831cd539444aae3e49  scripts/ci/nightly-steps/app-build-mobile-host.sh
 c426ecb59cd56f5a5300d6ab78c869dd3760cbf1f1e8255003deb38f4ba8b6cf  scripts/ci/nightly-steps/app-build-release.sh
 fa43861013243169f95d13c79eb2cba9f7e9d2b8539991b5540bc8549c0d56eb  scripts/ci/nightly-steps/app-build-web-bundles.sh
 944fd911d543acda38596200a353a37ddc618395593e953454303b046a605ea5  scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
