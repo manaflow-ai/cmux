@@ -590,7 +590,7 @@
             "text": "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "experiments",
             "experimental",

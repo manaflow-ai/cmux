@@ -5102,7 +5102,7 @@
       "type" : "boolean"
     },
     "experiments.quietToasts" : {
-      "default" : false,
+      "default" : true,
       "description" : "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
       "title" : "Quiet Toasts",
       "type" : "boolean"
