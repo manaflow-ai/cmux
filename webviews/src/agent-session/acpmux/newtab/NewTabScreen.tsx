@@ -1739,6 +1739,7 @@ export function NewTabScreen(props: Props) {
   // Show All Chats off (`sidebar.showChats`) keeps recent chats instead.
   const allChats =
     !minimal && sections.allChats && props.allChats !== false && !!props.loadChatsPage && !!props.onOpenChat;
+  const privateChatIndex = props.startsRemote || (snapshot.origin !== undefined && snapshot.origin !== "local");
   const activeCards = cards.filter((card) => card.state !== "idle");
   // Every leader, once: live chats others report to (leads.ts).
   const leads = allChats
@@ -3034,6 +3035,8 @@ export function NewTabScreen(props: Props) {
       )}
       {allChats && props.loadChatsPage && props.onOpenChat && (
         <AllChatsList
+          key={privateChatIndex ? "private" : "local"}
+          shareSettled={!privateChatIndex}
           scrollParent=".nt-screen"
           load={props.loadChatsPage}
           onOpen={props.onOpenChat}

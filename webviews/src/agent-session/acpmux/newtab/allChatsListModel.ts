@@ -59,8 +59,8 @@ const initial: State = {
 
 /// The list a page starts with: the first page the last page read (settledCache.ts), drawn on the
 /// first frame, else empty until its read lands.
-function initialState(): State {
-  const settled = settledChats();
+function initialState(shareSettled: boolean): State {
+  const settled = shareSettled ? settledChats() : undefined;
   if (!settled) return initial;
   return {
     ...initial,
@@ -115,8 +115,10 @@ export function projectGroups(rows: AllChatsRow[]): ChatProject[] {
 /// at once, so no page of the old query is asked for again); a reply for an older query is
 /// dropped (latest wins). `load` may change identity on every parent render: the list keeps the
 /// latest one in a ref, so a parent render never restarts the list.
-export function useChatPages(load: LoadChatsPage) {
-  const [state, setState] = useState<State>(initialState);
+// The caller keys the list by its machine scope: remote pages never use the local shared cache.
+export function useChatPages(load: LoadChatsPage, shareSettled = true) {
+  const [state, setState] = useState<State>(() => initialState(shareSettled));
+  const mounted = useRef(true);
   // Rows from the settled first page: the mount reads only a change pushed since (see below).
   const [seeded] = useState(() => state.loaded);
   // A list drawn from a saved first page that mounts to a changed index takes that first read
@@ -144,7 +146,7 @@ export function useChatPages(load: LoadChatsPage) {
       .current({ ...(query ? { query } : {}), ...(cursor ? { cursor } : {}), limit: PAGE })
       .catch(() => undefined)
       .then((page) => {
-        if (ticket !== generation.current) return;
+        if (!mounted.current || ticket !== generation.current) return;
         if (inFlight.current === marker) inFlight.current = undefined;
         setState((s) => {
           // A failed page keeps the cursor. The loader may still be in view, so the list asks again.
@@ -159,7 +161,7 @@ export function useChatPages(load: LoadChatsPage) {
             };
           const fresh = rowsOf(page);
           const nextCursor = page.nextCursor && fresh.length > 0 ? page.nextCursor : undefined;
-          if (!cursor && !query)
+          if (shareSettled && !cursor && !query)
             rememberChats(
               {
                 rows: fresh,
@@ -187,7 +189,7 @@ export function useChatPages(load: LoadChatsPage) {
           };
         });
       });
-  }, []);
+  }, [shareSettled]);
   // A loaded list reads its first page again when the index pushes a change and puts it on top of
   // its rows, keeping the later pages and the cursor (cx-heu). One read at a time: a push during
   // one reads once more after it. A query's list, or a new query meanwhile, is left alone; When's
@@ -206,7 +208,8 @@ export function useChatPages(load: LoadChatsPage) {
         .current({ ...(query ? { query } : {}), limit: PAGE })
         .catch(() => undefined)
         .then((page) => {
-          if (page && !query) {
+          if (!mounted.current) return;
+          if (shareSettled && page && !query && ticket === generation.current) {
             const fresh = rowsOf(page);
             const nextCursor = page.nextCursor && fresh.length > 0 ? page.nextCursor : undefined;
             rememberChats(
@@ -277,8 +280,17 @@ export function useChatPages(load: LoadChatsPage) {
           if (again) refreshFirstPage(query);
         });
     },
-    [savedKeys],
+    [savedKeys, shareSettled],
   );
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current++;
+      inFlight.current = undefined;
+      refreshing.current = "idle";
+    };
+  }, []);
   // The first page when the list mounts. A list that drew the settled first page (a workspace
   // closed or opened and its page mounted again) reads it only for a change the chat index pushed
   // since; a later push reads it as on any loaded list (Leo 2026-10-18: the list emptied and refilled).

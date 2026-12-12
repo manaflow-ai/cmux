@@ -355,8 +355,11 @@ export function AllChatsList({
   onBring,
   now: fixedNow,
   scrollParent,
+  shareSettled = true,
 }: {
   load: LoadChatsPage;
+  /** Only the local machine may seed and publish the shared first page. */
+  shareSettled?: boolean;
   onOpen(key: string): unknown;
   active?: ActiveChat[];
   /// Leaders (leads.ts): live chats others report to, listed once above the live chats; a click opens like a live chat's.
@@ -374,7 +377,7 @@ export function AllChatsList({
   const t = useT();
   const nt = useNt();
   // Ages come from the shared clock (clock.ts) in each ChatAge, like the New Tab cards. `fixedNow` (tests, gallery) freezes them.
-  const { state, fetchPage, search } = useChatPages(load);
+  const { state, fetchPage, search } = useChatPages(load, shareSettled);
   const openFeedback = useChatOpenFeedback(onOpen, onBring);
   const menuKey = useRef<string | undefined>(undefined);
   const [menuTarget, setMenuTarget] = useState<string | undefined>(undefined);
