@@ -17,6 +17,8 @@ public final class ChiefAttachmentBytes: @unchecked Sendable {
     /// Hashes, the one used longest ago first.
     private var order: [String] = []
     private var total = 0
+    /// The first bytes of files whose read stopped partway, by hash (``part(_:)``).
+    private var parts: [String: Data] = [:]
 
     public init(byteLimit: Int = ChiefAttachmentBytes.byteLimit) {
         limit = byteLimit
@@ -48,11 +50,35 @@ public final class ChiefAttachmentBytes: @unchecked Sendable {
         }
     }
 
+    /// The first bytes of `hash` a read brought before it stopped (a reply that timed out, a link
+    /// that dropped): the next read asks for the rest only. On the cellular relay a 2 MB photo
+    /// was asked for whole again after every failure (2026-12-11), 33 times in one session.
+    public func part(_ hash: String) -> Data? {
+        lock.withLock { parts[hash] }
+    }
+
+    /// Keeps the first bytes of `hash` (none: forgets them). Parts together stay within the
+    /// limit; the others leave first, since `hash` is the one being read.
+    public func keepPart(_ data: Data?, hash: String) {
+        lock.withLock {
+            guard let data, !data.isEmpty, data.count <= limit else {
+                parts[hash] = nil
+                return
+            }
+            parts[hash] = data
+            var held = parts.values.reduce(0) { $0 + $1.count }
+            for other in parts.keys.sorted() where held > limit && other != hash {
+                held -= parts.removeValue(forKey: other)?.count ?? 0
+            }
+        }
+    }
+
     public func removeAll() {
         lock.withLock {
             kept = [:]
             order = []
             total = 0
+            parts = [:]
         }
     }
 
