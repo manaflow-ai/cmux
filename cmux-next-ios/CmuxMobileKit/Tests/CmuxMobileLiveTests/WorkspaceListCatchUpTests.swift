@@ -43,8 +43,8 @@ import Testing
         #expect(mac.pageRequests == pagesBefore, "the list was read as pages again")
         #expect(mac.snapshotsMade == wholeReads)
         #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
-        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(7) }?.name == "renamed seven")
-        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(299) }?.name == "renamed last")
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(7) }?.title == "renamed seven")
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(299) }?.title == "renamed last")
         #expect(!tree.workspaces.contains { $0.id == CatchUpMac.key(42) })
         #expect(tree.workspaces.contains { $0.id == CatchUpMac.key(made) })
         #expect(trees == 1, "one publication for the merged list, as for a list read whole")
@@ -77,11 +77,11 @@ import Testing
         channel.event(#"{"event":"notification","id":1,"surface":11,"source":"agent","title":"done","body":"finished"}"#)
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(20)
-        while sync.tree?.workspaces.first(where: { $0.id == CatchUpMac.key(11) })?.name != "agent finished", clock.now < deadline {
+        while sync.tree?.workspaces.first(where: { $0.id == CatchUpMac.key(11) })?.title != "agent finished", clock.now < deadline {
             await sync.waitForUpdates()
             try await Task.sleep(for: .milliseconds(2)) // test: polls for the event's list; the deadline above bounds it
         }
-        #expect(sync.tree?.workspaces.first { $0.id == CatchUpMac.key(11) }?.name == "agent finished")
+        #expect(sync.tree?.workspaces.first { $0.id == CatchUpMac.key(11) }?.title == "agent finished")
         #expect(mac.sinceRequests > asksBefore)
         #expect(mac.pageRequests == pagesBefore, "a notification read the whole list again")
         await sync.unbind()
@@ -113,7 +113,7 @@ import Testing
         #expect(mac.pageRequests == pagesBefore, "the reconnect read the list as pages again")
         #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
         #expect(tree.workspaces.first?.id == CatchUpMac.key(250))
-        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(3) }?.name == "renamed while away")
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(3) }?.title == "renamed while away")
         #expect(!tree.workspaces.contains { $0.id == CatchUpMac.key(200) })
         #expect(tree.workspaces.contains { $0.id == CatchUpMac.key(made) })
 
@@ -153,7 +153,7 @@ import Testing
         #expect(third.setupAskedSince)
         #expect(mac.pageRequests == pagesBefore, "the channel after a cut bind read the list as pages again")
         #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
-        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(8) }?.name == "renamed while away")
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(8) }?.title == "renamed while away")
         await sync.unbind()
     }
 
@@ -179,13 +179,13 @@ import Testing
         #expect(mac.staleReplies == 1)
         #expect(mac.snapshotsMade == before + 1, "a stale place is one whole read")
         #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
-        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(5) }?.name == "after the restart")
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(5) }?.title == "after the restart")
 
         let pages = mac.pageRequests
         mac.rename(6, "later")
         let later = try await sync.listNow()
         #expect(mac.pageRequests == pages)
-        #expect(later.workspaces.first { $0.id == CatchUpMac.key(6) }?.name == "later")
+        #expect(later.workspaces.first { $0.id == CatchUpMac.key(6) }?.title == "later")
         await sync.unbind()
     }
 
@@ -207,13 +207,13 @@ import Testing
         #expect(mac.staleReplies == 1)
         #expect(mac.snapshotsMade == before + 1)
         #expect(tree.workspaces.count == 120)
-        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(2) }?.name == "two")
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(2) }?.title == "two")
 
         let pages = mac.pageRequests
         mac.rename(3, "three")
         let next = try await sync.listNow()
         #expect(mac.pageRequests == pages)
-        #expect(next.workspaces.first { $0.id == CatchUpMac.key(3) }?.name == "three")
+        #expect(next.workspaces.first { $0.id == CatchUpMac.key(3) }?.title == "three")
         await sync.unbind()
     }
 
