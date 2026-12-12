@@ -145,8 +145,8 @@ await requireBrowserLane("composer-moves-as-one-browser.test.ts", async () => {
       w.__log = [];
       (w as unknown as { __dom: string[] }).__dom = [];
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-      w.__stop = window.cmuxAfterPaint(() => {
-        const frame: Record<string, number> = {};
+      w.__stop = window.cmuxAfterPaint((time) => {
+        const frame: Record<string, number> = { "dbg.t": time };
         const thread = document.querySelector<HTMLElement>(".acpmux-thread");
         if (thread) {
           const style = getComputedStyle(thread);
