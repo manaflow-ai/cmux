@@ -392,6 +392,7 @@ if write_out:
                 **git_env,
                 "PATH": f"{stubs}:{os.environ['PATH']}",
                 "FAKE_STORE": str(store),
+                # short knob: pin-cmux-tui.sh reads 0 as "skip the wait" (resolve once, no publisher poll)
                 "CMUX_TUI_TREE_TIP_WAIT_SECONDS": "0",
                 "CMUX_TUI_TREE_REQUIRE_X86_64": "1",
             }
