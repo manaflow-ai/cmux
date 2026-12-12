@@ -311,15 +311,15 @@ class SlowCaptureTests(unittest.TestCase):
             ended.append(time.monotonic())
 
         kills: list[float] = []
-        real_kill = subprocess.Popen.kill
+        real_terminate = module.terminate_tree  # a hung client's whole tree is stopped (ci_process_tree)
 
-        def kill(proc) -> None:
+        def kill(proc, *args, **kwargs):
             kills.append(time.monotonic())
-            real_kill(proc)
+            return real_terminate(proc, *args, **kwargs)
 
         with mock.patch.dict(os.environ, {"STUB_MODE": mode}), \
                 mock.patch.object(module.Soak, "_capture", slow_capture), \
-                mock.patch.object(subprocess.Popen, "kill", kill), \
+                mock.patch.object(module, "terminate_tree", kill), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             status = module.soak(str(stub), out, call_seconds=2, **kwargs)
         report = json.loads((out / "report.json").read_text())

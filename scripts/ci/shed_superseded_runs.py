@@ -62,6 +62,7 @@ from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 API = "https://api.github.com"
 LIST_CAP = 1000  # GitHub answers a filtered run listing with at most this many results.
@@ -375,7 +376,7 @@ class GitHub:
                "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {auth}", "GIT_TERMINAL_PROMPT": "0"}
         last = ""
         for _ in range(3):
-            proc = subprocess.run(["git", "ls-remote", "--heads", f"https://github.com/{self.repo}.git"],
+            proc = run_bounded(["git", "ls-remote", "--heads", f"https://github.com/{self.repo}.git"],
                                   capture_output=True, text=True, env=env, timeout=120)
             tips = parse_ls_remote(proc.stdout) if proc.returncode == 0 else {}
             if tips:

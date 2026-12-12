@@ -19,6 +19,7 @@ import ast
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts" / "ci"
@@ -29,132 +30,7 @@ SESSION_KEYWORDS = {"start_new_session", "process_group", "preexec_fn"}
 # popen, a Popen outside its own session). Most are short git, ps or tool calls with no children of their own; each
 # moves to run_bounded (or its own session) when it is next touched.
 ALLOWED = frozenset({
-    "base_merge_warning.py:gh:run",
-    "base_merge_warning.py:git:run",
-    "base_merge_warning.py:is_ancestor:run",
-    "base_red_excuse.py:git:run",
-    "base_red_excuse.py:git_cache:run",
-    "base_red_excuse.py:github_token:run",
-    "base_red_excuse.py:run:run",
     "ci_process_tree.py:process_tree:run",
-    "cmux_next_cloud_pair_proof.py:run:run",
-    "cmux_next_pair_e2e.py:__init__:popen",
-    "cmux_next_pair_e2e.py:_forget_tag_files:run",
-    "cmux_next_pair_e2e.py:_security:run",
-    "cmux_next_pair_e2e.py:forget_keychain:run",
-    "cmux_next_pair_e2e.py:no_answer_evidence:run",
-    "cmux_next_pair_e2e.py:run_bounded:run",
-    "cmux_next_pair_e2e.py:scanner:run",
-    "cmux_next_push_attribution.py:first_parent_chain:run",
-    "cmux_next_push_attribution.py:pull_requests_for_commit:run",
-    "cmux_next_route.py:base_workflow_text:run",
-    "cmux_next_route.py:git:run",
-    "cmux_tui_publisher_testing.py:jobs:run",
-    "cmux_tui_superseded_push.py:asks_for_daemon_tests:run",
-    "cmux_tui_superseded_push.py:ls_remote:run",
-    "cmux_tui_tree_key.py:git:run",
-    "cmux_tui_tree_key.py:make_tree:run",
-    "cmux_tui_tree_key.py:tree_objects:run",
-    "cmux_tui_tree_key.py:tree_key:run",
-    "dev_landing_place.py:git:run",
-    "dev_release_product_reuse.py:download:run",
-    "find_admitted_build.py:gh_api:run",
-    "fleet_admission_transport.py:verify_authority:run",
-    "fresh_home_launch_smoke.py:copy_app:run",
-    "fresh_home_launch_smoke.py:copy_app_from_dmg:run",
-    "fresh_home_launch_smoke.py:defaults:run",
-    "fresh_home_launch_smoke.py:detach:run",
-    "fresh_home_launch_smoke.py:gui_session_problem:run",
-    "fresh_home_launch_smoke.py:screenshot:run",
-    "fresh_home_launch_smoke.py:system_log_errors:run",
-    "fresh_home_launch_smoke.py:terminal_host_pids:run",
-    "fresh_home_launch_smoke.py:user_processes:run",
-    "git_fetch_retry.py:gitmodules_paths:run",
-    "git_tree.py:_blob:popen",
-    "git_tree.py:_git:run",
-    "glaeda_log.py:cached_job_log:run",
-    "guard_attribution.py:run_steps:run",
-    "guard_attribution.py:verified_fixes:run",
-    "hung_test_watchdog.py:sample_stacks:run",
-    "ios_internal_builder.py:_git_has_builder_script:run",
-    "ios_internal_builder.py:changed_files:run",
-    "ios_internal_builder.py:tick:run",
-    "ios_internal_notes.py:resolve:run",
-    "job_input_fingerprint.py:git:run",
-    "job_input_fingerprint.py:object_ids:run",
-    "job_input_fingerprint.py:product_inputs:run",
-    "main_fix_evidence.py:run:popen",
-    "measure-r2-artifact-run.py:gh_json:run",
-    "measure-r2-artifact-run.py:log_for_job:run",
-    "nightly_builder.py:_heads:run",
-    "nightly_builder.py:_notify:run",
-    "nightly_next_supersede.py:ls_remote_sha:run",
-    "nightly_next_train_drive.py:one:run",
-    "nightly_now.py:ls_remote_sha:run",
-    "nightly_publish_guard.py:__call__:run",
-    "nightly_publish_guard.py:__init__:run",
-    "nightly_publish_guard.py:build_commit:run",
-    "nightly_publish_guard.py:fetch:run",
-    "nightly_publish_guard.py:read_list:run",
-    "nightly_release_notes.py:request:run",
-    "node_product_cache.py:github_metadata:run",
-    "owned_build_state.py:bucket_compare:run",
-    "owned_build_state.py:submodules:run",
-    "owned_spm_scratch.py:bonsplit_commit:run",
-    "owned_spm_scratch.py:source_files:run",
-    "owned_spm_scratch.py:toolchain_parts:run",
-    "package_interface_fingerprint.py:build_interface:run",
-    "package_interface_fingerprint.py:extract_base:popen",
-    "peer_product_source.py:lan_fetch_exact:run",
-    "post_edit_checks.py:main:run",
-    "pr_media_ocr_tesseract.py:frames:run",
-    "pr_media_ocr_tesseract.py:read_picture:run",
-    "pr_media_privacy.py:local_names:run",
-    "pr_media_privacy.py:ocr_binary:run",
-    "pr_media_privacy.py:ocr_file:run",
-    "pr_red_checks_comment.py:git_head:run",
-    "pr_status.py:app_token:run",
-    "projection_check.py:journey:run",
-    "prune_media_derived_data.py:executable:run",
-    "prune_media_derived_data.py:open_paths:run",
-    "publish-release-assets.py:_request:run",
-    "r2_cas.py:runner_worker_pid:run",
-    "react_doctor_gate.py:scan:run",
-    "rebuild_mirror.py:candidate:run",
-    "relaunch_restore_check.py:cmux:run",
-    "relaunch_restore_check.py:process_home:run",
-    "release_thanks.py:fetch_authors:run",
-    "restore-r2-artifact.py:actions_identity:run",
-    "restore-r2-artifact.py:download:run",
-    "restore-r2-artifact.py:github_metadata:run",
-    "reuse_app_host_products.py:read:run",
-    "reuse_app_host_products.py:switch_root:run",
-    "reuse_package_results.py:call:run",
-    "risk_tier.py:merge_base_of:run",
-    "risk_tier.py:recent_reverts:run",
-    "seed_decide.py:gh_api:run",
-    "seed_decide.py:warm_tier:run",
-    "seed_derived_data.py:lineage:run",
-    "stable_next_ui_journey.py:cmux:run",
-    "stable_next_ui_journey.py:shot:run",
-    "stable_next_ui_journey.py:start_recording:popen",
-    "swiftpm_build_metrics.py:run_command:popen",
-    "swiftpm_prefetch_binary_artifacts.py:curl_download:run",
-    "swiftpm_prefetch_binary_artifacts.py:dump_package:run",
-    "swiftpm_prefetch_binary_artifacts.py:pin_manifests:run",
-    "swiftpm_test_product.py:read:run",
-    "verify-link-root-boundary.py:run_root:run",
-    "verify-r2-canary.py:metadata:run",
-    "verify-r2-canary.py:request:run",
-    "warm_distance.py:collect:run",
-    "warm_distance.py:fetch_bases:run",
-    "warm_distance.py:git:run",
-    "xcode_build_timeline.py:read_log:run",
-    "xcode_pin_audit.py:version:run",
-    "xcodebuild_noninteractive.py:app_host_pids:run",
-    "xcodebuild_noninteractive.py:compiler_process_snapshot:run",
-    "xcodebuild_noninteractive.py:sample_app_host:run",
-    "xcodebuild_noninteractive.py:sample_compilers:run",
 })
 
 
@@ -183,21 +59,27 @@ def scan(directory: Path = SCRIPTS) -> set[str]:
 
 
 class TimeoutKillsTree(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Repository assertions share an immutable snapshot; detector fixtures
+        # below still scan their own temporary trees directly.
+        cls.findings = frozenset(scan())
+
     def test_no_new_script_ends_only_the_process_it_started(self):
-        unlisted = sorted(scan() - ALLOWED)
+        unlisted = sorted(self.findings - ALLOWED)
         self.assertEqual(unlisted, [], "these calls stop only the process they started on a timeout, so its children "
                          "keep running: use ci_process_tree.run_bounded, or Popen(start_new_session=True) and stop "
                          "the group (cmux#41752 review F1)")
 
     def test_the_allowlist_only_shrinks(self):
-        gone = sorted(ALLOWED - scan())
+        gone = sorted(ALLOWED - self.findings)
         self.assertEqual(gone, [], "ALLOWED lists calls that are fixed or gone: drop them")
 
     def test_the_fixed_guards_are_not_allowed(self):
         """The three the cmux#41752 review reached: a timeout there stops the whole tree."""
         for key in ("submodule_forward_only.py:run:run", "generated_files_guard.py:run_check:run",
                     "car_guards.py:run_one:run"):
-            self.assertNotIn(key, ALLOWED | scan())
+            self.assertNotIn(key, ALLOWED | self.findings)
 
     def test_the_detector_tells_the_shapes_apart(self):
         cases = {
@@ -300,14 +182,18 @@ def scan_group_kills(root: Path = ROOT, directories: tuple[str, ...] = GROUP_DIR
 
 
 class GroupKillAfterGrace(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.findings = frozenset(scan_group_kills())
+
     def test_no_script_sigkills_a_group_only_while_its_leader_lives(self):
-        unlisted = sorted(scan_group_kills() - GROUP_ALLOWED)
+        unlisted = sorted(self.findings - GROUP_ALLOWED)
         self.assertEqual(unlisted, [], "these SIGTERM a process group and SIGKILL it only if the leader has not "
                          "exited, so a child that ignores SIGTERM outlives them: SIGKILL the group after the grace "
                          "period whether or not the leader is gone (cmux#41767 review F1)")
 
     def test_the_group_allowlist_only_shrinks(self):
-        self.assertEqual(sorted(GROUP_ALLOWED - scan_group_kills()), [])
+        self.assertEqual(sorted(GROUP_ALLOWED - self.findings), [])
 
     def test_the_detector_tells_the_group_shapes_apart(self):
         head = "import os, signal, subprocess\n"
@@ -333,6 +219,32 @@ class GroupKillAfterGrace(unittest.TestCase):
                 (Path(tmp) / "d" / name).write_text(text, encoding="utf-8")
             self.assertEqual(sorted(scan_group_kills(Path(tmp), ("d",))),
                              ["bad_except.py:a", "bad_loop.py:b", "bad_term_only.py:c"])
+
+
+class RepositoryScanReuse(unittest.TestCase):
+    def test_repository_assertions_scan_once_per_detector(self):
+        cases = (
+            (TimeoutKillsTree, "scan", ALLOWED, (
+                "test_no_new_script_ends_only_the_process_it_started",
+                "test_the_allowlist_only_shrinks",
+                "test_the_fixed_guards_are_not_allowed",
+            )),
+            (GroupKillAfterGrace, "scan_group_kills", GROUP_ALLOWED, (
+                "test_no_script_sigkills_a_group_only_while_its_leader_lives",
+                "test_the_group_allowlist_only_shrinks",
+            )),
+        )
+        for cls, detector, allowed, methods in cases:
+            with self.subTest(detector=detector):
+                # Restore any class snapshot created by the outer suite.
+                with mock.patch.object(cls, "findings", create=True), \
+                        mock.patch(__name__ + "." + detector, return_value=set(allowed)) as scan_once:
+                    result = unittest.TestResult()
+                    unittest.TestSuite(cls(name) for name in methods).run(result)
+                    self.assertTrue(result.wasSuccessful(), (result.errors, result.failures))
+                    self.assertEqual(result.testsRun, len(methods))
+                    scan_once.assert_called_once_with()
+                    self.assertIsInstance(cls.findings, frozenset)
 
 
 if __name__ == "__main__":

@@ -90,6 +90,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
 import pr_head_ref  # noqa: E402  (every PR head fetch: a missing refs/pull/N/head falls back to the head commit)
+from ci_process_tree import run_bounded  # noqa: E402
 
 BRANCH = "feat-cmux-next"
 PR_NUMBER = re.compile(r"^[0-9]{1,7}$")
@@ -857,7 +858,7 @@ def fixit_lint(repo: Path, base: str, merge: str, deadline: float | None) -> Non
     script = Path(__file__).resolve().parent / "oops" / "fixit_lint.py"
     print("::group::fixit-lint", flush=True)
     try:
-        subprocess.run([sys.executable, "-I", str(script), "run", "--base", base, "--merge", merge, "--repo", str(repo),
+        run_bounded([sys.executable, "-I", str(script), "run", "--base", base, "--merge", merge, "--repo", str(repo),
                         "--seconds", str(int(seconds))], cwd=repo, timeout=seconds + 60, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"fixit-lint: {type(exc).__name__}: {exc}", flush=True)

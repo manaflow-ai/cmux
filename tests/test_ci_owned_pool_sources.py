@@ -519,6 +519,26 @@ class WorkflowTwins(unittest.TestCase):
         feat = self.tree({"a.yml": _sweep(feat_on, False)})
         self.assertEqual(workflow_twins.drift(feat, main, known=set()), [])
 
+    def test_a_literal_an_expression_compares_against_is_no_label(self) -> None:
+        # 2026-12-12: feat-cmux-next's ci-infra-overlay.yml fetch-public reads `inputs.name == 'pr-router' &&
+        # 'ubuntu-24.04'` (cmux#80333; main has no pr-router caller). 'pr-router' is the input compared against, not a
+        # runner: both copies land on ubuntu-24.04 or cmux-lane-host-linux, one runner.
+        feat_on = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.name == 'pr-router' && "
+                   "'ubuntu-24.04' || 'cmux-lane-host-linux' }}")
+        main_on = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}"
+        self.assertEqual(workflow_twins.runs_on({"runs-on": feat_on}), "cmux-lane-host-linux ubuntu-24.04")
+        main = self.tree({"a.yml": _sweep(main_on, False)})
+        feat = self.tree({"a.yml": _sweep(feat_on, False)})
+        self.assertEqual(workflow_twins.drift(feat, main, known=set()), [])
+        # A label that differs still fails, on either side of the comparison.
+        other = self.tree({"a.yml": _sweep(feat_on.replace("&& 'ubuntu-24.04' || 'cmux", "&& 'cmux-linux' || 'cmux"),
+                                           False)})
+        self.assertEqual(len(workflow_twins.drift(other, main, known=set())), 1)
+        # A function's argument is no label either (cmux#81200's gate-prefix test).
+        prefixed = ("${{ startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS || '{}').small || "
+                    "'cmux-lane-host-linux' }}")
+        self.assertEqual(workflow_twins.runs_on({"runs-on": prefixed}), "cmux-lane-host-linux")
+
     def test_known_drift_passes_and_an_entry_that_agrees_again_is_named_not_failed(self) -> None:
         main = self.tree({"a.yml": _sweep(JIT, True)})
         feat = self.tree({"a.yml": _sweep("cmux-linux", True)})

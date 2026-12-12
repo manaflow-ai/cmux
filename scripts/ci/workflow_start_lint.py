@@ -36,6 +36,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 IGNORED_KINDS = frozenset({"runner-label"})
@@ -110,7 +112,7 @@ def findings(actionlint: str, tree: Path, files: list[str] | None = None) -> lis
         args = [path for path in files if (tree / path).is_file()]
         if not args:
             return []
-    proc = subprocess.run([actionlint, "-shellcheck=", "-pyflakes=", "-format", "{{json .}}", *args], cwd=tree,
+    proc = run_bounded([actionlint, "-shellcheck=", "-pyflakes=", "-format", "{{json .}}", *args], cwd=tree,
                           capture_output=True, text=True, timeout=300, check=False)
     # 0: none; 1: findings; anything else is actionlint failing to run.
     if proc.returncode not in (0, 1):

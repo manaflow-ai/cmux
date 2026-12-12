@@ -28,6 +28,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # Packages whose importer-visible surface is only their Swift modules: no
 # resources, plugins, generated code, C or Objective-C targets, unsafe flags,
@@ -99,7 +101,7 @@ def build_interface(package: Path, modules: tuple[str, ...], scratch: Path) -> s
     ]
     for module in modules:
         command += ["--target", module]
-    result = subprocess.run(
+    result = run_bounded(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, timeout=BUILD_TIMEOUT_SECONDS,
     )
@@ -121,7 +123,7 @@ def extract_base(repo: Path, base_rev: str, pkgdir: str, dest: Path) -> Path | N
     archive = subprocess.Popen(
         ["git", "-C", str(repo), "archive", "--format=tar", base_rev, "--", pkgdir],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )
+     start_new_session=True)
     extract = subprocess.run(["tar", "-x", "-C", str(dest)], stdin=archive.stdout, stderr=subprocess.DEVNULL)
     archive.stdout.close()
     if archive.wait() != 0 or extract.returncode != 0:

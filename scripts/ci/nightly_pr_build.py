@@ -184,7 +184,7 @@ def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-        )
+         start_new_session=True)
         assert process.stdout is not None
         for line in process.stdout:
             print(f"[{name}] {line}", end="", flush=True)

@@ -58,10 +58,16 @@ def main() -> int:
     parser.add_argument("--download-workers", type=int, choices=range(1, 5), default=2,
                         help="Maximum concurrent missing DMG downloads (default: 2)")
     parser.add_argument("--older-than-hours", type=float, action="append", default=[])
+    parser.add_argument("--target-size", type=int, default=0,
+                        help="Byte size of the new DMG; when positive, skip bases smaller than --min-size-ratio of it")
+    parser.add_argument("--min-size-ratio", type=float, default=0.5,
+                        help="Minimum old/new DMG byte-size ratio when --target-size is set (default: 0.5)")
     parser.add_argument("--out", required=True)
     parser.add_argument("--dates-out", help="JSON file mapping each fetched build to its upload time")
     parser.add_argument("--reuse-dir", type=Path, help="read existing <sha256>.dmg objects without writing to the cache")
     args = parser.parse_args()
+    if not (0.0 < args.min_size_ratio <= 1.0):
+        parser.error("--min-size-ratio must be in (0, 1]")
 
     pattern = re.compile(
         rf"^{re.escape(args.name_prefix)}{re.escape(args.variant)}-(?P<build>\d+)\.dmg$"
@@ -84,6 +90,8 @@ def main() -> int:
             continue
         candidates.append((build, asset))
     candidates, ambiguous = unique_candidates(candidates)
+    if args.target_size > 0:
+        candidates = filter_size_compatible(candidates, args.variant, args.target_size, args.min_size_ratio)
     candidates.sort(key=lambda item: item[0], reverse=True)
     chosen = candidates[: args.count]
     now = datetime.now(timezone.utc)
@@ -154,6 +162,34 @@ def unique_candidates(candidates: list[tuple[int, dict]]) -> tuple[list[tuple[in
             ambiguous.add(name)
             del by_name[name]
     return list(by_name.values()), ambiguous
+
+
+def filter_size_compatible(
+    candidates: list[tuple[int, dict]],
+    variant: str,
+    target_size: int,
+    min_size_ratio: float,
+) -> list[tuple[int, dict]]:
+    """Skip bases far smaller than the target DMG: their delta cannot beat a near-full download.
+
+    When a release adds a large payload (e.g., Chromium Embedded Framework jumping a universal RC DMG from
+    165 MB to 650 MB), diffing from a pre-payload base guarantees a >=75% (empirically ~94%) delta while
+    burning 20-35 minutes of CPU and hundreds of MB of upload. Assets without a listed positive size pass
+    through untouched.
+    """
+    min_bytes = int(target_size * min_size_ratio)
+    kept: list[tuple[int, dict]] = []
+    for build, asset in candidates:
+        size = asset.get("size")
+        if isinstance(size, int) and size > 0 and size < min_bytes:
+            pct = int(round(min_size_ratio * 100))
+            print(
+                f"skipping previous {variant} build {build}: {asset['name']} "
+                f"({size} bytes < {pct}% of target {target_size} bytes; delta would be near full DMG)"
+            )
+            continue
+        kept.append((build, asset))
+    return kept
 
 
 def uploaded_at(asset: dict) -> datetime | None:

@@ -34,6 +34,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE_BRANCH = "origin/feat-cmux-next"
@@ -50,7 +52,7 @@ def load_test_reds():
 
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True,
+    return run_bounded(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True,
                           timeout=60).stdout.strip()
 
 

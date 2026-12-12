@@ -76,6 +76,7 @@ class DecidePublishedSourceTests(unittest.TestCase):
         self.assertEqual(output["published_sha"], source)
         self.assertEqual(output["should_build"], "false")
         self.assertIn(source, output["__notice"])
+        self.assertEqual(output["decision_reason"], output["__notice"])
 
     def test_release_marker_remains_fallback_when_feed_read_fails(self) -> None:
         source = "b" * 40

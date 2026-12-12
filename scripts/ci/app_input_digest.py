@@ -152,7 +152,7 @@ def read_blob(oid: str) -> bytes | None:
 def _read_blob_locked(oid: str) -> bytes | None:
     global _BATCH
     if _BATCH is None:
-        _BATCH = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        _BATCH = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
     try:
         _BATCH.stdin.write(oid.encode() + b"\n")
         _BATCH.stdin.flush()

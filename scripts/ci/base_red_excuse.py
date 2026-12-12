@@ -1000,13 +1000,13 @@ def conditional_read(args: list[str], root: Path) -> str | None:
             *(["--jq", jq] if jq is not None else [])]
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
         try:
-            process = subprocess.Popen(argv, stdout=output, stderr=errors, stdin=subprocess.DEVNULL)
+            process = subprocess.Popen(argv, stdout=output, stderr=errors, stdin=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             return None
         try:
             process.wait(timeout=CONDITIONAL_SECONDS)
         except subprocess.TimeoutExpired:
-            process.kill()
+            terminate_tree(process)
             process.wait()
             return None
         if output.tell() > _evidence.MAX_OUTPUT:
@@ -1387,7 +1387,7 @@ def mirror_git(mirror: Path, *args: str, lazy: bool = False) -> bytes:
     if not lazy:
         env["GIT_NO_LAZY_FETCH"] = "1"
     try:
-        done = subprocess.run(["git", "--git-dir", str(mirror), "--no-replace-objects", *args], capture_output=True,
+        done = run_bounded(["git", "--git-dir", str(mirror), "--no-replace-objects", *args], capture_output=True,
                               env=env, timeout=MIRROR_GIT_SECONDS, stdin=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         raise MirrorMiss(f"git {args[0]} ran past {MIRROR_GIT_SECONDS} s") from None
@@ -1640,7 +1640,7 @@ def git_cache(repo: str) -> Callable[..., subprocess.CompletedProcess] | None:
         where = source_cache() / (repo.replace("/", "__") + ".git")
 
         def git(*args: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
+            return run_bounded(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
                                   timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
 
         try:
@@ -1649,7 +1649,7 @@ def git_cache(repo: str) -> Callable[..., subprocess.CompletedProcess] | None:
             pass  # an unlockable cache is still read, only never rebuilt
         if not (where / "HEAD").is_file():
             where.mkdir(parents=True, exist_ok=True)
-            if subprocess.run(["git", "init", "-q", "--bare", str(where)], capture_output=True,
+            if run_bounded(["git", "init", "-q", "--bare", str(where)], capture_output=True,
                               timeout=GIT_SECONDS, stdin=subprocess.DEVNULL).returncode:
                 return None
             try:
@@ -5938,6 +5938,8 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
 # pool_rerun_note makes that POST once per head). Its description names no failure, so the base sharing it excuses
 # nothing.
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 POOL_CONTROLLER_DEFAULT = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
@@ -10261,7 +10263,7 @@ def github_token() -> str | None:
         if os.environ.get(name, "").strip():
             return os.environ[name].strip()
     try:
-        said = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)
+        said = run_bounded(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         return None
     token = said.stdout.strip()

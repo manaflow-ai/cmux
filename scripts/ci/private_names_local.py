@@ -17,6 +17,9 @@ import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REST_READS = 0
 GIT_READS = 0
@@ -33,7 +36,7 @@ def promisor_remote(git_dir: str) -> str:
     """The remote the head commit came from (private-names.yml names it pr-head, so the pool's git shim leaves it
     shallow and blobless); origin when none is marked."""
     try:
-        rows = subprocess.run(["git", "-C", git_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        rows = run_bounded(["git", "-C", git_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
                               capture_output=True, text=True, timeout=30, check=False).stdout.split("\n")
     except (subprocess.SubprocessError, OSError):
         return "origin"
@@ -49,14 +52,14 @@ def prefetch(git_dir: str, sha: str, paths: list[str]) -> None:
     if not paths:
         return
     try:
-        tree = subprocess.run(["git", "-C", git_dir, "ls-tree", "-r", "-z", "--format=%(objecttype) %(objectname)\t%(path)",
+        tree = run_bounded(["git", "-C", git_dir, "ls-tree", "-r", "-z", "--format=%(objecttype) %(objectname)\t%(path)",
                                sha, "--", *paths], capture_output=True, text=True, timeout=120, check=True).stdout
     except (subprocess.SubprocessError, OSError):
         return
     oids = [row.split("\t", 1)[0].split(" ")[1] for row in tree.split("\0") if row.startswith("blob ")]
     if not oids:
         return
-    subprocess.run(["git", "-C", git_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags",
+    run_bounded(["git", "-C", git_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags",
                     "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin",
                     promisor_remote(git_dir)],
                    input="\n".join(oids) + "\n", text=True, capture_output=True, timeout=300, check=False)
@@ -64,7 +67,7 @@ def prefetch(git_dir: str, sha: str, paths: list[str]) -> None:
 
 def local_blob(git_dir: str, sha: str, path: str) -> bytes | None:
     try:
-        done = subprocess.run(["git", "-C", git_dir, "cat-file", "blob", f"{sha}:{path}"], capture_output=True,
+        done = run_bounded(["git", "-C", git_dir, "cat-file", "blob", f"{sha}:{path}"], capture_output=True,
                               timeout=60, check=True)
     except (subprocess.SubprocessError, OSError):
         return None

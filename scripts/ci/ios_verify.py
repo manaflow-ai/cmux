@@ -63,6 +63,7 @@ import fleet_config  # noqa: E402
 import proof_record  # noqa: E402
 import select_flows  # noqa: E402
 import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
+from ci_process_tree import run_bounded  # noqa: E402
 
 # The loop runs from the PR's checkout, so a head older than a fix to the loop runs the old loop. Merging the base
 # into the head (merge_base_first) brings the fix, but only onto disk; the old code is still the one running and
@@ -402,7 +403,7 @@ def leased_hosts() -> set[str]:
     """Short names of the hosts an active fleet lease holds (`cmux-ci lease list --json --active`), or an empty set
     when the controller cannot say: the refusal check in run_step still catches a lease this read missed."""
     try:
-        p = subprocess.run(["cmux-ci", "lease", "list", "--json", "--active"], capture_output=True, text=True,
+        p = run_bounded(["cmux-ci", "lease", "list", "--json", "--active"], capture_output=True, text=True,
                            timeout=60)
         rows = (json.loads(p.stdout or "{}").get("leases") or []) if p.returncode == 0 else []
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
@@ -476,7 +477,7 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
         return None
     t0 = time.monotonic()
     try:
-        take = subprocess.run([str(IOS_LIVE), "lease", "take", "120"], cwd=REPO_ROOT, env=env,
+        take = run_bounded([str(IOS_LIVE), "lease", "take", "120"], cwd=REPO_ROOT, env=env,
                               capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f"ios verify: {step['name']}: no ios-live slot ({e}); the fleet runs it", file=sys.stderr, flush=True)
@@ -492,7 +493,7 @@ def slot_step(step: dict, head: str, pr: int, attempt: str = "1") -> dict | None
         # A lease drop that hangs or fails must not throw away the test that already ran: the lease ends at its
         # own expiry (lease take MIN), so a failed drop only holds the slot until then (cmux#71236).
         try:
-            subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
+            run_bounded([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
         except (OSError, subprocess.TimeoutExpired) as e:
             print(f"ios verify: {step['name']}: dropping the ios-live lease failed ({e}); it expires on its own",
                   file=sys.stderr, flush=True)
@@ -666,7 +667,7 @@ def signed_key_fresh(step: dict, head: str, pr: int, strict: bool, attempt: str)
 def cancel_step(step_id: str, why: str) -> bool:
     """`cmux-ci cancel STEP_ID`; True when the controller took it."""
     try:
-        p = subprocess.run(["cmux-ci", "cancel", step_id, "--reason", f"cmux ios verify: {why}"],
+        p = run_bounded(["cmux-ci", "cancel", step_id, "--reason", f"cmux ios verify: {why}"],
                            capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return False
@@ -716,7 +717,7 @@ def client_detaches() -> bool:
     """Whether this cmux-ci takes `run --detach` (an older gateway client does not: it then waits as before)."""
     if not _DETACH_CLIENT:
         try:
-            p = subprocess.run(["cmux-ci", "run", "--help"], capture_output=True, text=True, timeout=60)
+            p = run_bounded(["cmux-ci", "run", "--help"], capture_output=True, text=True, timeout=60)
             _DETACH_CLIENT.append(p.returncode == 0 and "--detach" in p.stdout and "--report-check" in p.stdout)
         except (OSError, subprocess.SubprocessError):
             _DETACH_CLIENT.append(False)
@@ -733,7 +734,7 @@ def report_check_name(step: dict) -> str:
 def head_jobs(head: str) -> list[dict] | None:
     """Every fleet job on HEAD, hot and archived (`cmux-ci status --ref`, one small read), or None when unread."""
     try:
-        p = subprocess.run(["cmux-ci", "status", "--ref", head], capture_output=True, text=True, timeout=120)
+        p = run_bounded(["cmux-ci", "status", "--ref", head], capture_output=True, text=True, timeout=120)
         jobs = json.loads(p.stdout) if p.returncode == 0 else None
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
@@ -851,7 +852,7 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     if run["result"] == "queued" and sign_in(step) and sid:
         # Its sign-in session is delivered only by this client, so a signed step left queued would later run
         # unsigned and fail at pairing: drop it; the head's next run sends it again.
-        subprocess.run(["cmux-ci", "cancel", sid, "--reason", "cmux ios verify: signed step past its queue bound"],
+        run_bounded(["cmux-ci", "cancel", sid, "--reason", "cmux ios verify: signed step past its queue bound"],
                        capture_output=True, text=True, timeout=120)
     return run
 
@@ -895,7 +896,7 @@ def finished_step(step: dict, head: str, ids: list[str]) -> dict | None:
     read with `cmux-ci status`. It counts only when it ran this tool's script at HEAD with STEP's args, so another
     head's or another shard's pass is never borrowed."""
     for sid in ids:
-        p = subprocess.run(["cmux-ci", "status", sid], capture_output=True, text=True, timeout=120)
+        p = run_bounded(["cmux-ci", "status", sid], capture_output=True, text=True, timeout=120)
         try:
             job = json.loads(p.stdout) if p.returncode == 0 else {}
         except ValueError:

@@ -15,6 +15,9 @@ import re
 import stat
 import subprocess
 import tempfile
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 class Unproven(Exception):
@@ -27,7 +30,7 @@ def git(repo: Path, *args: str, input_bytes: bytes | None = None) -> bytes:
     env = {"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C",
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"}
-    return subprocess.run(["git", "--no-replace-objects", "-C", str(repo), *args],
+    return run_bounded(["git", "--no-replace-objects", "-C", str(repo), *args],
                           input=input_bytes, capture_output=True, check=True,
                           timeout=120, env=env).stdout
 

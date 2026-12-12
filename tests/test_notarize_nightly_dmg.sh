@@ -1646,3 +1646,27 @@ PATH="$CREATE_BIN:$PATH" CMUX_TEST_CALL_LOG="$LOG" CMUX_SIGNING_KEYCHAIN_STATE_D
   "$ROOT_DIR/scripts/ci/signing-keychain.sh" delete
 CMUX_SIGNING_KEYCHAIN_STATE_DIR="$CREATE_STATE" "$ROOT_DIR/scripts/ci/signing-keychain.sh" assert-deleted
 echo "PASS: signing-keychain.sh create, assert-deleted and delete"
+
+# Parallel mounted-DMG verification checks must still fail closed when any
+# individual check (licenses) fails, without leaving the mounted DMG attached.
+cat > "$FAKE_BIN/licenses" <<'EOF'
+#!/usr/bin/env bash
+printf 'licenses %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+if [[ "$1" == */cmux-nightly-mount/* ]]; then
+  echo "simulated mounted license check failure" >&2
+  exit 1
+fi
+EOF
+chmod +x "$FAKE_BIN/licenses"
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+if CMUX_DEFER_LAUNCH_SMOKES=true run_helper >/dev/null 2>"$TMP_DIR/fail-lic.err"; then
+  echo "FAIL: parallel mounted-app verification must fail when licenses check fails" >&2
+  exit 1
+fi
+if [ -e "$IMMUTABLE" ] || ! grep -q "simulated mounted license check failure" "$TMP_DIR/fail-lic.err"; then
+  echo "FAIL: parallel mounted-app failure did not report error or still wrote immutable DMG" >&2
+  cat "$TMP_DIR/fail-lic.err" >&2
+  exit 1
+fi
+echo "PASS: parallel mounted-DMG verification checks fail closed and surface errors"

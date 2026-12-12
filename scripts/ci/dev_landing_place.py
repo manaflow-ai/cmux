@@ -79,6 +79,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -170,7 +172,7 @@ def holder_sha(artifacts: Sequence[Mapping[str, Any]], host: str, repository_id:
 
 def git(repo: str, *args: str, timeout: float = 20) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=timeout)
+        return run_bounded(["git", "-C", repo, *args], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
 

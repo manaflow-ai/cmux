@@ -30,6 +30,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # --- per repository -------------------------------------------------------------------------------------------------
 ROOT_GUESS = Path(__file__).resolve().parents[2]
@@ -375,7 +377,7 @@ PYTEST_FUNCTION = re.compile(r"^(async )?def test_", re.M)
 def run_one(path: str, root: Path, timeout: int) -> tuple[str, bool, str]:
     cmd, cwd = command(path, root)
     try:
-        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+        p = run_bounded(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or "") + (e.stderr or "") if isinstance(e.stdout, str) else ""

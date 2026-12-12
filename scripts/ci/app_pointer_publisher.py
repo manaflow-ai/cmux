@@ -50,6 +50,7 @@ from typing import Callable, Optional
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 UPLOADER = HERE / "upload-r2-object.py"
 TIMEOUT = 20
@@ -205,7 +206,7 @@ def append_row(day: list, row: dict) -> list:
 # ---- git, HTTPS and R2 (thin wrappers) ----
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=120).stdout
+    return run_bounded(["git", *args], check=True, capture_output=True, text=True, timeout=120).stdout
 
 
 def first_parent(head: str, depth: int) -> list[str]:
@@ -213,7 +214,7 @@ def first_parent(head: str, depth: int) -> list[str]:
 
 
 def is_ancestor(older: str, newer: str) -> bool:
-    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], capture_output=True,
+    return run_bounded(["git", "merge-base", "--is-ancestor", older, newer], capture_output=True,
                           timeout=60).returncode == 0
 
 

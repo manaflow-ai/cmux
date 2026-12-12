@@ -37,6 +37,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 STAGED = "staged"  # under a ci-infra/stable tree: staged/tests/X; under cmux-infra: cmux/staged/tests/X
 
@@ -66,7 +68,7 @@ def tree_reader(tree: Path):
 
 def git_reader(repo: Path, sha: str):
     def read(rel: str) -> bytes | None:
-        p = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{sha}:{rel}"], capture_output=True,
+        p = run_bounded(["git", "-C", str(repo), "cat-file", "blob", f"{sha}:{rel}"], capture_output=True,
                            timeout=120, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         return p.stdout if p.returncode == 0 else None
     return read
@@ -95,7 +97,7 @@ def keep(root: Path, read) -> list[str]:
 
 
 def gh_json(*args: str):
-    p = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=300)
+    p = run_bounded(["gh", "api", *args], capture_output=True, text=True, timeout=300)
     if p.returncode:
         raise SystemExit(f"staged_tests: gh api {' '.join(args)}: {p.stderr.strip()[-400:]}")
     return json.loads(p.stdout or "null")
@@ -161,7 +163,7 @@ def promote(infra: Path, cmux: Path) -> list[str]:
 
 
 def run(cmd: list[str], cwd: Path) -> None:
-    p = subprocess.run(cmd, cwd=cwd, timeout=600)
+    p = run_bounded(cmd, cwd=cwd, timeout=600)
     if p.returncode:
         raise SystemExit(f"staged_tests: {' '.join(cmd)} exited {p.returncode}")
 

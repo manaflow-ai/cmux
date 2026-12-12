@@ -44,6 +44,7 @@ import gh_pages  # noqa: E402
 import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 import merge_main_resolver as mmr  # noqa: E402
 import next_batch_groups as groups  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 TOOLS_ROOT = Path(__file__).resolve().parents[2]
 BASE = "feat-cmux-next"
@@ -695,7 +696,7 @@ def freeze_check(repo: str, number: int, env: dict[str, str]) -> tuple[int, str]
 
     A freeze opened after the PR's own `merge freeze` check ran still stops it here."""
     try:
-        done = subprocess.run([sys.executable, str(TOOLS_ROOT / "scripts/ci/merge_freeze.py"), "check", "--repo", repo,
+        done = run_bounded([sys.executable, str(TOOLS_ROOT / "scripts/ci/merge_freeze.py"), "check", "--repo", repo,
                                "--pr", str(number), "--base", BASE], capture_output=True, text=True, env=env, timeout=120)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 2, str(error)

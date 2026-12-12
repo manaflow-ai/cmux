@@ -380,7 +380,7 @@ class GitHub:
             text += f": {detail}"
         if shown:
             text += f" ({shown})"
-        if limited and not getattr(self, "_snapshotting", False):
+        if limited and not getattr(self._snapshotting_state(), "active", False):
             # Which limit refused it: every response header (GitHub sends no secrets in them) and
             # the token's /rate_limit (free), so a red names the resource and its numbers.
             every = "; ".join(f"{name}={value}" for name, value in sorted(headers.items())).replace(self.token, "***")
@@ -388,9 +388,17 @@ class GitHub:
             print(f"/rate_limit at the refusal: {self.rate_limit_snapshot()}", file=sys.stderr, flush=True)
         return RequestError(text, status=status, rate_limited=limited, wait=wait)
 
+    def _snapshotting_state(self) -> threading.local:
+        state = getattr(self, "_snapshotting_tls", None)
+        if state is None:
+            state = threading.local()
+            self._snapshotting_tls = state
+        return state
+
     def rate_limit_snapshot(self) -> str:
         """This token's /rate_limit, one line; never raises (it costs no budget)."""
-        self._snapshotting = True
+        tls = self._snapshotting_state()
+        tls.active = True
         try:
             data = self._request("GET", f"{self.api_url}/rate_limit")
             resources = (data or {}).get("resources") or {}
@@ -399,7 +407,7 @@ class GitHub:
         except Exception as error:  # noqa: BLE001 - diagnostics only
             return f"unreadable ({str(error)[:120]})"
         finally:
-            self._snapshotting = False
+            tls.active = False
 
     def release_id(self, tag: str) -> int:
         url = f"{self.api_url}/repos/{self.repo}/releases/tags/{quote(tag, safe='')}"

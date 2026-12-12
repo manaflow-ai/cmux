@@ -26,6 +26,9 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Iterable
 from urllib.parse import urlencode
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ARTIFACT_PREFIX = "swift-package-passed-"
 RUNS_TO_CHECK = 6
@@ -82,7 +85,7 @@ def github(repository: str) -> tuple[Callable[[str], list[dict]], Callable[[int]
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("package result lookup deadline reached")
-        return subprocess.check_output(["gh", "api", path], timeout=min(REQUEST_TIMEOUT_SECONDS, remaining))
+        return run_bounded(["gh", "api", path], timeout=min(REQUEST_TIMEOUT_SECONDS, remaining), stdout=subprocess.PIPE, check=True).stdout
 
     def runs(branch: str) -> list[dict]:
         query = urlencode({"event": "pull_request", "branch": branch, "per_page": RUNS_TO_CHECK + 1})

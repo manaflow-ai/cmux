@@ -285,4 +285,24 @@ with tempfile.TemporaryDirectory() as folder:
         fetch.assert_called_once()
 print("PASS: bounded parallel misses, duplicate path coalescing, and isolated failure")
 PY
-echo "PASS: previous nightly builds are fetched per track by asset id, verified, newest first, and optional"
+
+# Size-incompatible bases (<50% of target DMG, e.g. pre-Chromium 165 MB RC vs
+# 650 MB target) are skipped before download so CI never burns 20+ min building
+# a ~94%-of-DMG delta. Assets with no listed size pass through untouched.
+{
+  printf '{"assets":[\n'
+  printf ' {"id":41,"name":"cmux-rc-macos-universal-500.dmg","state":"uploaded","size":649000000,"apiUrl":"https://api.example.invalid/assets/41","digest":"%s"},\n' "$(digest 41)"
+  printf ' {"id":42,"name":"cmux-rc-macos-universal-490.dmg","state":"uploaded","size":165000000,"apiUrl":"https://api.example.invalid/assets/42","digest":"%s"},\n' "$(digest 42)"
+  printf ' {"id":43,"name":"cmux-rc-macos-universal-480.dmg","state":"uploaded","apiUrl":"https://api.example.invalid/assets/43","digest":"%s"}\n' "$(digest 43)"
+  printf ']}\n'
+} > "$TMP_DIR/sized.json"
+: > "$CMUX_TEST_CALL_LOG"
+CMUX_TEST_RELEASE_JSON="$TMP_DIR/sized.json" run_tool --release-tag rc --name-prefix cmux-rc-macos- \
+  --variant universal --exclude-build 510 --target-size 650000000 --count 3 --out "$TMP_DIR/sized" \
+  >"$TMP_DIR/sized.out"
+[ -f "$TMP_DIR/sized/cmux-rc-macos-universal-500.dmg" ] || fail "compatible-size base was skipped"
+[ ! -e "$TMP_DIR/sized/cmux-rc-macos-universal-490.dmg" ] || fail "size-incompatible 25% base was downloaded"
+[ -f "$TMP_DIR/sized/cmux-rc-macos-universal-480.dmg" ] || fail "sizeless base was unexpectedly skipped"
+grep -q "skipping previous universal build 490:" "$TMP_DIR/sized.out" || fail "skipped base was not logged"
+[ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "expected 2 downloads after skipping small base"
+echo "PASS: previous nightly builds are fetched per track by asset id, verified, newest first, size-checked, and optional"

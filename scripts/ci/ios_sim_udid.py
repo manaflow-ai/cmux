@@ -30,6 +30,8 @@ import pathlib
 import re
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PIN_FILE = pathlib.Path(__file__).resolve().parent / "ios-sim-runtime-pin.txt"
 PREFER_ENV = "CMUX_CI_IOS_SIM_RUNTIME_PREFER"
@@ -91,7 +93,7 @@ def make_target(runtimes: list[dict], prefer: set[str] = frozenset()) -> tuple[s
 
 def main() -> int:
     def simctl(*args: str) -> dict:
-        out = subprocess.run(["xcrun", "simctl", "list", *args, "-j"], check=True,
+        out = run_bounded(["xcrun", "simctl", "list", *args, "-j"], check=True,
                              capture_output=True, text=True, timeout=120).stdout
         return json.loads(out)
 
@@ -101,8 +103,8 @@ def main() -> int:
     udid = pick(devices, runtimes, prefer)
     target = None if udid else make_target(runtimes, prefer)
     if target:
-        made = subprocess.run(["xcrun", "simctl", "create", MADE_NAME, *target], capture_output=True, text=True,
-                              timeout=120, check=False)
+        made = run_bounded(["xcrun", "simctl", "create", MADE_NAME, *target], capture_output=True, text=True,
+                           timeout=120, check=False)
         udid = made.stdout.strip() if made.returncode == 0 else ""
         print(f"made {MADE_NAME} {udid or 'failed: ' + made.stderr.strip()[-200:]} ({target[0]}, {target[1]})",
               file=sys.stderr)

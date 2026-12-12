@@ -88,15 +88,16 @@ class FakeClient:
                 raise publisher.RequestError("HTTP 401", status=401)
             if mode == "timeout":
                 raise publisher.RequestError("curl timeout")
-            if mode == "starter":
-                self.stored[name] = {**remote(asset), "state": "starter", "size": 0, "digest": None}
-                raise publisher.RequestError("HTTP 502", status=502)
-            self.stored[name] = remote(asset, len(self.stored) + 1)
-            if mode == "committed_timeout":
-                raise publisher.RequestError("response lost")
-            if mode == "corrupt":
-                self.stored[name]["digest"] = "sha256:wrong"
-            return self.stored[name]
+            with self.lock:
+                if mode == "starter":
+                    self.stored[name] = {**remote(asset), "state": "starter", "size": 0, "digest": None}
+                    raise publisher.RequestError("HTTP 502", status=502)
+                self.stored[name] = remote(asset, len(self.stored) + 1)
+                if mode == "committed_timeout":
+                    raise publisher.RequestError("response lost")
+                if mode == "corrupt":
+                    self.stored[name]["digest"] = "sha256:wrong"
+                return self.stored[name]
         finally:
             with self.lock:
                 self.active -= 1

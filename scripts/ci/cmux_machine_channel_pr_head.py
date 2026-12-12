@@ -28,6 +28,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
@@ -81,15 +83,15 @@ def github_api(repo: str, token: str, fallback: str = "") -> Api:
 def tree_key(rev: str) -> str:
     # --depth=1 only in a checkout that is already shallow (CI): in a full clone it would write .git/shallow
     # for every worktree sharing it (tests/test_ci_no_shallow_dev_fetch.py).
-    shallow = subprocess.run(
+    shallow = run_bounded(
         ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
         check=False, capture_output=True, text=True, timeout=30,
     ).stdout.strip() == "true"
-    subprocess.run(
+    run_bounded(
         ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
         check=False, capture_output=True, timeout=120,
     )
-    out = subprocess.run(
+    out = run_bounded(
         [sys.executable, str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev],
         check=False, capture_output=True, text=True, timeout=120,
     )
@@ -97,7 +99,7 @@ def tree_key(rev: str) -> str:
 
 
 def git_tree(rev: str) -> str:
-    out = subprocess.run(
+    out = run_bounded(
         ["git", "-C", str(ROOT), "rev-parse", f"{rev}^{{tree}}"],
         check=False, capture_output=True, text=True, timeout=60,
     )
@@ -119,7 +121,7 @@ def train_tip(api: Api, tree: str) -> str:
 
 
 def commit_subject(rev: str) -> str:
-    out = subprocess.run(
+    out = run_bounded(
         ["git", "-C", str(ROOT), "log", "-1", "--format=%s", rev],
         check=False, capture_output=True, text=True, timeout=60,
     )

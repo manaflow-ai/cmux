@@ -257,7 +257,7 @@ class GithubJsonPagingTests(unittest.TestCase):
             jobs = [{"id": i} for i in range(sizes[len(calls) - 1])]
             return Mock(stdout=json.dumps({"total_count": 0, "jobs": jobs}).encode())
 
-        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission.subprocess, "run", fake_run):
+        with patch.dict(admission.os.environ, {"GH_TOKEN": "t"}), patch.object(admission, "run_bounded", fake_run):
             pages = admission.github_json(f"{REPO}/actions/runs/1/attempts/1/jobs?per_page=100", paginate=True)
         return calls, pages
 
@@ -305,7 +305,7 @@ class PublicStatusTests(unittest.TestCase):
                 opener = Mock()
                 opener.open.side_effect = HTTPError("https://api.github.com", code, "", {}, None)
                 with patch.object(admission.urllib.request, "build_opener", return_value=opener), patch.object(
-                    admission.subprocess, "run",
+                    admission, "run_bounded",
                 ) as auth:
                     self.assertIsNone(admission.public_terminal(FIRST))
                 auth.assert_not_called()

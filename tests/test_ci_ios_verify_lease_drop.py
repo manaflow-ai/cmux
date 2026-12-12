@@ -34,7 +34,7 @@ class LeaseDrop(unittest.TestCase):
 
         def stream(cmd, tag, env=None, timeout=None):
             return 1, done_line(1, "artifacts/none")
-        with mock.patch.object(ios_verify.subprocess, "run", run), mock.patch.object(ios_verify, "stream", stream):
+        with mock.patch.object(ios_verify, "run_bounded", run), mock.patch.object(ios_verify, "stream", stream):
             return ios_verify.slot_step(dict(STEP), HEAD, 7)
 
     def test_a_hung_drop_keeps_the_verdict(self):

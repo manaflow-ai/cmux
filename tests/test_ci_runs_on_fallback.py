@@ -634,12 +634,14 @@ def session_label_problems(text: str) -> list[str]:
 # Such a job takes an idle owned Mac, else a free Blacksmith macOS slot, and never waits on one busy side
 # label: on 2026-10-29 the NEXT post-publish launch smoke waited 45 minutes to 2 hours on
 # glaeda-side-std-xcode-26.6 (build 4086860262501 published 12:18Z, smoked from 13:14Z).
-CASCADE_PLACED = {("nightly-next-launch-smoke.yml", "smoke"): ("pick", "launch-smoke")}
+# cmux#75263 (CI v2 step 9, hq#49042) moved the launch smoke off this placement onto the CI controller's GUI grant
+# (GUI_GRANTED below), so no job is placed this way now; the rule stays, held to a fixture of the placed smoke.
+CASCADE_PLACED: dict[tuple[str, str], tuple[str, str]] = {}
 # Placed jobs whose Blacksmith macOS arm cmux#75070 folded out with the switch that gated it: CI_BLACKSMITH_MACOS is set
 # nowhere (the Blacksmith macOS off switch, note-350), so `vars.CI_BLACKSMITH_MACOS == 'on' && (<slot reads>) || ...` read
 # as `...` on every run. Their placement still lists them, so setting the switch again means putting the slot reads back,
 # and a runs-on that reads a slot output again is held to the whole rule below.
-BLACKSMITH_MACOS_FOLDED = {("nightly-next-launch-smoke.yml", "smoke"): "cmux#75070 folded vars.CI_BLACKSMITH_MACOS (unset)"}
+BLACKSMITH_MACOS_FOLDED: dict[tuple[str, str], str] = {}
 SLOT_READ = re.compile(r"\bneeds\.[\w-]+\.outputs\.blacksmith_\d+_jobs\b|\bvars\.CI_BLACKSMITH_MACOS\b")
 
 
@@ -683,7 +685,45 @@ def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key
 # (workflow, job) -> the placing job. A re-run of failed jobs keeps the placing job's outputs from the
 # attempt that ran it, so the owned read must hold only on that attempt; a later attempt would wait on
 # a Mac that may be gone or busy (main's cmux#27704).
-OWNED_PICKED = {("nightly-next-launch-smoke.yml", "smoke"): "pick"}
+OWNED_PICKED: dict[tuple[str, str], str] = {}
+
+# Side-workflow Mac jobs the CI controller places (cmux#75263, hq#49042; one mac-gui label since cmux#81072): attempt 1
+# of an owned-pool run asks for the GUI label, which the controller hands an idle owned GUI Mac, and never waits on the busy side label
+# (the 2026-10-29 smoke above waited 45 minutes to 2 hours on it). A rerun takes the plain route, and the job reads
+# no picker output or Blacksmith slot the controller no longer writes.
+GUI_GRANT = "vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && 'mac-gui'"
+GUI_GRANTED = {("nightly-next-launch-smoke.yml", "smoke"): "pick"}
+
+
+def gui_grant_failures(name: str, job_id: str, jobs: dict, placer: str) -> list[str]:
+    """Why `job_id` can wait on the side label on attempt 1, or read a placement nobody writes."""
+    runs_on = runs_on_text(jobs[job_id])
+    failures = []
+    alternatives = [unwrap(a) for e in EXPRESSION.findall(runs_on) for a in split_top(unwrap(e), "||")]
+    if GUI_GRANT not in alternatives:
+        failures.append(f"{name} {job_id}: runs-on does not ask for the GUI grant on attempt 1")
+    else:
+        grant = alternatives.index(GUI_GRANT)
+        side = [i for i, a in enumerate(alternatives) if "CI_SIDE_LANE_RUNNER" in a]
+        if side and min(side) < grant:
+            failures.append(f"{name} {job_id}: the side label comes before the GUI grant")
+    if f"needs.{placer}.outputs.runner" in runs_on or SLOT_READ.search(runs_on):
+        failures.append(f"{name} {job_id}: runs-on reads a placement the controller no longer writes")
+    return failures
+
+
+def placed_smoke_fixture() -> dict:
+    """The launch smoke as cmux placed it before cmux#75263: the rule fixtures below."""
+    jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
+    place = {"id": "place", "run": "python3 scripts/ci/side_lane_placement.py",
+             "if": "steps.route-token.outputs.token != '' && (github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')",
+             "env": {"JOBS": "launch-smoke", "CASCADE_JOBS": "launch-smoke", "CASCADE_RUNS": " launch-smoke ", "FRESH_JOBS": "launch-smoke"}}
+    outputs = {**(jobs["pick"].get("outputs") or {}), "runner": "${{ steps.place.outputs.runner }}",
+               "blacksmith_12_jobs": "${{ steps.place.outputs.blacksmith_12_jobs }}",
+               "blacksmith_6_jobs": "${{ steps.place.outputs.blacksmith_6_jobs }}",
+               "placed_attempt": "${{ steps.place.outcome == 'success' && format('{0}', github.run_attempt) || '' }}"}
+    pick = workflow_jobs.copy_job(jobs["pick"], {"steps": [*jobs["pick"]["steps"], place], "outputs": outputs})
+    return {**jobs, "pick": pick}
 
 
 def owned_pick_failures(name: str, job_id: str, jobs: dict, placer: str) -> list[str]:
@@ -696,6 +736,26 @@ def owned_pick_failures(name: str, job_id: str, jobs: dict, placer: str) -> list
                     term.strip() for term in conjuncts(alternative)}:
                 failures.append(f"{name} {job_id}: {alternative.strip()}")
     return failures
+
+
+BUILDER_LITERAL = re.compile(r"nightly-only-m4pro-builder|nightly-only-xl-builder|CI_NIGHTLY_ONLY_BUILDER_RUNNER")
+RC_FIRST_ATTEMPT = {"startsWith(github.ref, 'refs/heads/rc/')", "github.run_attempt == 1"}
+
+
+def builder_literal_alternatives(runs_on: str) -> list[str]:
+    """The runs-on alternatives naming a warm nightly builder outside cmux#80376's first-attempt rc/* XL route."""
+    hits = []
+    for expression in EXPRESSION.findall(runs_on):
+        for alternative in split_top(unwrap(expression), "||"):
+            if not BUILDER_LITERAL.search(alternative):
+                continue
+            terms = {term.strip() for term in conjuncts(unwrap(alternative))}
+            if not ("nightly-only-xl-builder" in alternative and "m4pro-builder" not in alternative
+                    and "CI_NIGHTLY_ONLY_BUILDER_RUNNER" not in alternative and RC_FIRST_ATTEMPT <= terms):
+                hits.append(alternative.strip())
+    if BUILDER_LITERAL.search(EXPRESSION.sub("", runs_on)):
+        hits.append(runs_on)
+    return hits
 
 
 def smoke_tooling():
@@ -715,7 +775,7 @@ class CascadePlacedSideJobs(unittest.TestCase):
 
     def test_a_folded_job_reads_no_slot_or_takes_the_whole_rule(self) -> None:
         self.assertLessEqual(set(BLACKSMITH_MACOS_FOLDED), set(CASCADE_PLACED))
-        jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
+        jobs = placed_smoke_fixture()
         self.assertNotRegex(runs_on_text(jobs["smoke"]), SLOT_READ)
         # A slot read put back after the side label is caught again, folded entry or not.
         late = {**jobs, "smoke": workflow_jobs.copy_job(jobs["smoke"], {"runs-on": "${{ vars.CI_SIDE_LANE_RUNNER || "
@@ -725,7 +785,7 @@ class CascadePlacedSideJobs(unittest.TestCase):
         self.assertTrue(cascade_placed_failures("nightly-next-launch-smoke.yml", "smoke", late, "pick", "launch-smoke"))
 
     def test_the_rule_catches_a_job_left_on_the_side_label(self) -> None:
-        jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
+        jobs = placed_smoke_fixture()
         pinned = {**jobs, "smoke": workflow_jobs.copy_job(jobs["smoke"], {"runs-on": "${{ github.run_attempt == 1 && "
                                                                           "vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26' }}"})}
         self.assertTrue(cascade_placed_failures("x.yml", "smoke", pinned, "pick", "launch-smoke"))
@@ -764,6 +824,26 @@ class OwnedPickedSideJobs(unittest.TestCase):
                          ["x.yml smoke: needs.pick.outputs.owned_jobs != '' && needs.pick.outputs.runner"])
 
 
+class GuiGrantedSideJobs(unittest.TestCase):
+    def test_a_granted_side_job_asks_for_the_grant_before_the_side_label(self) -> None:
+        failures = []
+        for (name, job_id), placer in GUI_GRANTED.items():
+            failures += gui_grant_failures(name, job_id, load(WORKFLOWS / name)["jobs"], placer)
+        self.assertEqual(failures, [], "a granted side job takes the controller's GUI grant on attempt 1, ahead of the side label")
+
+    def test_the_rule_catches_a_lost_grant_a_late_grant_and_a_stale_pick_read(self) -> None:
+        jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
+        def with_runs_on(text: str) -> dict:
+            return {**jobs, "smoke": workflow_jobs.copy_job(jobs["smoke"], {"runs-on": text})}
+        self.assertTrue(gui_grant_failures("x.yml", "smoke", with_runs_on("${{ vars.MACOS_RUNNER_26 || 'macos-26' }}"), "pick"))
+        self.assertTrue(gui_grant_failures("x.yml", "smoke", with_runs_on(
+            "${{ vars.CI_SIDE_LANE_RUNNER || " + GUI_GRANT + " || 'macos-26' }}"), "pick"))
+        self.assertTrue(gui_grant_failures("x.yml", "smoke", with_runs_on(
+            "${{ " + GUI_GRANT + " || needs.pick.outputs.runner || 'macos-26' }}"), "pick"))
+        self.assertTrue(gui_grant_failures("x.yml", "smoke", with_runs_on(
+            "${{ vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || 'macos-26' }}"), "pick"))
+
+
 class OneLaunchSmokePerBuild(unittest.TestCase):
     """The post-publish launch smoke's ticks never queue a second smoke of a build (up to three per build
     on 2026-10-29, each holding a side-label slot): a scheduled tick skips a build whose smoke another run
@@ -776,8 +856,10 @@ class OneLaunchSmokePerBuild(unittest.TestCase):
         self.assertEqual(jobs["pick"]["outputs"]["in_flight"], "${{ steps.in-flight.outputs.in_flight }}")
         self.assertIn("(github.event_name != 'schedule' || needs.pick.outputs.in_flight == '')", jobs["smoke"]["if"])
         self.assertEqual(jobs["smoke"]["name"], "smoke ${{ needs.pick.outputs.build }}")
-        # A smoke that does run (a dispatch, a pull request) is still placed: only a skipped tick is not.
-        self.assertIn("(github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')", steps["place"]["if"])
+        # A smoke that does run (a dispatch, a pull request) is still placed: the controller's grant reads no
+        # event (cmux#75263), so only a skipped tick is not.
+        self.assertNotIn("place", steps)
+        self.assertEqual(gui_grant_failures("nightly-next-launch-smoke.yml", "smoke", jobs, "pick"), [])
 
     def test_a_second_smoke_of_a_build_cannot_start(self) -> None:
         tooling = smoke_tooling()
@@ -827,10 +909,22 @@ class RunsOnFallbackTests(unittest.TestCase):
         # One runner per dedicated Mac carries it, so a queue on it could wait a whole build. Only
         # nightly_build_runner.nightly_only_builder_route() names it, and only while one is idle now;
         # otherwise, and when unread, the build takes the plain ten-runner glaeda-nightly-only-m4pro.
+        # cmux#80376: attempt 1 of a protected rc/* build with an x86_64 compile names the XL builder (the M4 Pro
+        # ran out of disk on it); a rerun keeps the plain route, so a queue on it never holds a second attempt.
         failures = [f"{path.name} {job_id}" for path in workflows()
                     for job_id, job in (load(path).get("jobs") or {}).items()
-                    if re.search(r"nightly-only-m4pro-builder|nightly-only-xl-builder|CI_NIGHTLY_ONLY_BUILDER_RUNNER", runs_on_text(job, path.name, job_id))]
+                    if builder_literal_alternatives(runs_on_text(job, path.name, job_id))]
         self.assertEqual(failures, [], "the warm nightly builder label is a pick, never a runs-on literal")
+
+    def test_the_builder_rule_allows_only_a_first_attempt_rc_build(self) -> None:
+        rc = ("github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && "
+              "github.run_attempt == 1 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'")
+        self.assertEqual(builder_literal_alternatives("${{ " + rc + " || 'glaeda-nightly-only-m4pro' }}"), [])
+        self.assertTrue(builder_literal_alternatives("${{ " + rc.replace("github.run_attempt == 1 && ", "") + " || 'x' }}"))
+        self.assertTrue(builder_literal_alternatives("${{ " + rc.replace("startsWith(github.ref, 'refs/heads/rc/') && ", "") + " || 'x' }}"))
+        self.assertTrue(builder_literal_alternatives("${{ vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER || 'x' }}"))
+        self.assertTrue(builder_literal_alternatives("${{ github.run_attempt == 1 && 'glaeda-nightly-only-m4pro-builder' || 'x' }}"))
+        self.assertTrue(builder_literal_alternatives("glaeda-nightly-only-xl-builder"))
 
     def test_a_single_host_variable_always_has_a_fallback(self) -> None:
         failures = []

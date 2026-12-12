@@ -34,6 +34,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "feat-cmux-next"
@@ -67,7 +69,7 @@ def step_routed(root: Path) -> bool | None:
     sys.path.insert(0, str(root / "scripts" / "ci"))
     try:
         import ci_steps  # noqa: PLC0415
-        diff = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"],
+        diff = run_bounded(["git", "-C", str(root), "diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"],
                               capture_output=True, text=True, check=True, timeout=60).stdout
         table = ci_steps.load(root / "ci" / "steps.toml")
         return STEP in ci_steps.route(table, [p for p in diff.splitlines() if p]).get(JOB, [])

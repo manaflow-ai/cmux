@@ -486,7 +486,7 @@ class HostBuildRoot(unittest.TestCase):
     compilation cache keys and the kept DerivedData are the same whichever slot builds."""
     SCRIPTS = ('scripts/ci/nightly-steps/app-host-build-root.sh', 'scripts/ci/canonical-build-root.sh',
                'scripts/ci/apfs_clone.py', 'scripts/ci/sync_tree.py', 'scripts/cmux-next/host_build_lock.py',
-               'scripts/ci/nightly_build_state.py')
+               'scripts/ci/nightly_build_state.py', 'scripts/ci/ci_process_tree.py')
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

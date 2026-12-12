@@ -34,7 +34,7 @@ class PairE2EGuardTests(unittest.TestCase):
             sent.write_bytes(picked.read_bytes())
             count = picked.stat().st_size
             dimensions = subprocess.CompletedProcess([], 0, "pixelWidth: 2048\npixelHeight: 1536\n")
-            with patch.object(PAIR.subprocess, "run", return_value=dimensions):
+            with patch.object(PAIR, "run_bounded", return_value=dimensions):
                 ready = PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={picked}")
                 self.assertEqual(ready["bytes"], count)
                 self.assertEqual(ready["width"], 2048)
@@ -54,7 +54,7 @@ class PairE2EGuardTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "read-back"):
                     PAIR.attachment_image_sent(root, event, None)
             dimensions.stdout = "pixelWidth: 4096\npixelHeight: 3072\n"
-            with patch.object(PAIR.subprocess, "run", return_value=dimensions):
+            with patch.object(PAIR, "run_bounded", return_value=dimensions):
                 with self.assertRaisesRegex(ValueError, "dimensions"):
                     PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={picked}")
 
@@ -225,6 +225,7 @@ class TerminalLegTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out, \
                 patch.object(PAIR.shutil, "which", return_value="/usr/bin/axe"), \
                 patch.object(PAIR.subprocess, "run", side_effect=phone.run), \
+                patch.object(PAIR, "run_bounded", side_effect=phone.run), \
                 patch.object(PAIR, "_ui_tap", side_effect=tap), \
                 patch.object(PAIR.time, "sleep", side_effect=sleep), \
                 patch.object(PAIR.time, "monotonic", side_effect=lambda: clock[0]):

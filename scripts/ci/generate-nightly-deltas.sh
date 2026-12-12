@@ -41,10 +41,57 @@ fi
 scripts_dir="$(cd "$(dirname "$0")/.." && pwd)"
 feed="$(basename "$FULL_FEED")"
 test -s "$DMG"
+dmg_size="$(wc -c < "$DMG" | tr -d ' ')"
+# Deltas at or above this share of the full DMG are discarded so Sparkle users
+# download the full DMG instead of an oversized patch (and CI skips uploading it).
+MAX_DELTA_RATIO_PERCENT="${NIGHTLY_DELTA_MAX_RATIO_PERCENT:-70}"
+case "$MAX_DELTA_RATIO_PERCENT" in
+  ''|*[!0-9]*) echo "NIGHTLY_DELTA_MAX_RATIO_PERCENT must be an integer 1..100, got: $MAX_DELTA_RATIO_PERCENT" >&2; exit 2 ;;
+esac
+if [[ "$MAX_DELTA_RATIO_PERCENT" -lt 1 || "$MAX_DELTA_RATIO_PERCENT" -gt 100 ]]; then
+  echo "NIGHTLY_DELTA_MAX_RATIO_PERCENT must be 1..100, got: $MAX_DELTA_RATIO_PERCENT" >&2
+  exit 2
+fi
+# LZFSE compresses ~2.8x faster and applies ~3x faster than LZMA on Sparkle
+# format 4 deltas with modest size growth; callers may override explicitly.
+export SPARKLE_DELTA_COMPRESSION="${SPARKLE_DELTA_COMPRESSION:-lzfse}"
 mkdir -p "$OUT_DIR"
 previous="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-delta-previous.XXXXXX")"
 previous_dates="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-delta-dates.XXXXXX")"
 trap 'rm -rf "$previous" "$previous_dates"' EXIT
+
+prune_oversized_deltas() {
+  local dir="$1" feed_xml="${2:-}"
+  [[ "$MAX_DELTA_RATIO_PERCENT" -lt 100 && "$dmg_size" -gt 0 ]] || return 0
+  python3 - "$dir" "$dmg_size" "$MAX_DELTA_RATIO_PERCENT" "$feed_xml" <<'PY'
+import pathlib, re, sys, urllib.parse
+out_dir = pathlib.Path(sys.argv[1])
+dmg_size = int(sys.argv[2])
+max_pct = int(sys.argv[3])
+feed_path = pathlib.Path(sys.argv[4]) if sys.argv[4] else None
+limit = (dmg_size * max_pct) // 100
+dropped = []
+for delta in sorted(out_dir.glob("*.delta")):
+    size = delta.stat().st_size
+    if size >= limit:
+        pct = (size * 100.0) / dmg_size
+        print(f"discarding oversized delta {delta.name} ({size} bytes = {pct:.1f}% of {dmg_size}-byte DMG >= {max_pct}%)")
+        delta.unlink()
+        dropped.append(delta.name)
+if dropped and feed_path and feed_path.is_file():
+    xml = feed_path.read_text(encoding="utf-8")
+    for name in dropped:
+        names = {name, urllib.parse.quote(name)}
+        for candidate in names:
+            xml = re.sub(
+                r"\s*<enclosure\b[^>]*url=\"[^\"]*/" + re.escape(candidate) + r"\"[^>]*/>",
+                "",
+                xml,
+            )
+    xml = re.sub(r"\s*<sparkle:deltas>\s*</sparkle:deltas>", "", xml)
+    feed_path.write_text(xml, encoding="utf-8")
+PY
+}
 
 reuse_args=()
 if [[ -n "${NIGHTLY_DELTA_BASE_REUSE_DIR:-}" ]]; then
@@ -56,6 +103,7 @@ python3 "$scripts_dir/ci/fetch-previous-nightly-dmgs.py" \
   --name-prefix "${CHANNEL_DMG_PREFIX}-" \
   --variant "$NIGHTLY_VARIANT" \
   --exclude-build "$NIGHTLY_BUILD" \
+  --target-size "$dmg_size" \
   --count "$RECENT_BASES" \
   $(printf -- '--older-than-hours %s ' "${OLDER_BASE_HOURS[@]}") \
   --out "$previous" \
@@ -75,6 +123,7 @@ if [[ "${NIGHTLY_DELTAS_PREBUILD_ONLY:-}" == 1 ]]; then
   SPARKLE_PREVIOUS_ARCHIVES_DIR="$previous" \
   SPARKLE_MAXIMUM_DELTAS="$(find "$previous" -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')" \
     "$scripts_dir/sparkle_generate_appcast.sh" "$DMG" "$CHANNEL_RELEASE_TAG"
+  prune_oversized_deltas "$OUT_DIR"
   exit 0
 fi
 SPARKLE_PRIVATE_KEY="$("$scripts_dir/ci/nightly-sparkle-key.sh")"
@@ -115,3 +164,4 @@ python3 "$scripts_dir/ci/appcast_carry_description.py" "$FULL_FEED" "$OUT_DIR/$f
 # get this run's time. Keep each build's first-publish date: this build's from
 # the full feed it was published with, earlier builds' from their upload time.
 python3 "$scripts_dir/ci/appcast_keep_pubdates.py" "$OUT_DIR/$feed" --feed "$FULL_FEED" --dates "$previous_dates"
+prune_oversized_deltas "$OUT_DIR" "$OUT_DIR/$feed"

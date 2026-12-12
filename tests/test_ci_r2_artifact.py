@@ -81,8 +81,10 @@ class TransportTests(unittest.TestCase):
         work.mkdir()
         seen = {}
 
-        def fake_check_output(args, text, timeout):
+        def fake_check_output(args, text, timeout, stdout, check):
             self.assertTrue(text)
+            self.assertIs(stdout, subprocess.PIPE)
+            self.assertTrue(check)
             self.assertEqual(timeout, 15)
             self.assertNotIn("oidc-request-token", args)
             self.assertIn("--config", args)
@@ -90,7 +92,7 @@ class TransportTests(unittest.TestCase):
             seen["mode"] = stat.S_IMODE(config.stat().st_mode)
             seen["config"] = config.read_text()
             seen["url"] = args[-1]
-            return '{"value":"header.payload.signature"}'
+            return subprocess.CompletedProcess(args, 0, '{"value":"header.payload.signature"}', None)
 
         environment = {
             "ACTIONS_ID_TOKEN_REQUEST_URL":
@@ -98,7 +100,7 @@ class TransportTests(unittest.TestCase):
             "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "oidc-request-token",
         }
         with patch.dict(os.environ, environment, clear=False), \
-             patch.object(transport.subprocess, "check_output", fake_check_output):
+             patch.object(transport, "run_bounded", fake_check_output):
             self.assertEqual(transport.actions_identity(work), "header.payload.signature")
 
         self.assertEqual(seen["mode"], 0o600)
@@ -113,7 +115,7 @@ class TransportTests(unittest.TestCase):
             with self.subTest(host=host), patch.dict(os.environ, {
                 "ACTIONS_ID_TOKEN_REQUEST_URL": f"https://{host}/oidc?api-version=2.0",
                 "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "oidc-request-token",
-            }, clear=False), patch.object(transport.subprocess, "check_output", fake_check_output):
+            }, clear=False), patch.object(transport, "run_bounded", fake_check_output):
                 self.assertEqual(transport.actions_identity(work), "header.payload.signature")
 
     def test_actions_oidc_identity_rejects_foreign_or_nonstandard_issuer(self):
@@ -129,7 +131,7 @@ class TransportTests(unittest.TestCase):
             with self.subTest(url=url), patch.dict(os.environ, {
                 "ACTIONS_ID_TOKEN_REQUEST_URL": url,
                 "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "oidc-request-token",
-            }, clear=False), patch.object(transport.subprocess, "check_output") as command:
+            }, clear=False), patch.object(transport, "run_bounded") as command:
                 with self.assertRaises(ValueError):
                     transport.actions_identity(work)
                 command.assert_not_called()
@@ -156,7 +158,7 @@ class TransportTests(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0,
                                                stdout=f"200 0.125 0.625 {len(self.zip)}", stderr="")
 
-        with patch.object(transport.subprocess, "run", fake_run):
+        with patch.object(transport, "run_bounded", fake_run):
             record = transport.download("https://broker.example/artifact", target, len(self.zip),
                                         "header.payload.signature", work)
 

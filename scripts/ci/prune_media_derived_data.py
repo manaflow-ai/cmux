@@ -49,6 +49,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 PREFIX = "cmux-"
 MEDIA_NAME = re.compile(r"^cmux-ci-media-[A-Za-z0-9._-]+$")
@@ -85,7 +87,7 @@ def last_used(path: Path) -> float:
 def open_paths() -> list[tuple[int, str]] | None:
     """(pid, path) for every file any visible process has open, or None if lsof failed."""
     try:
-        result = subprocess.run(
+        result = run_bounded(
             ["lsof", "-w", "-Fpn"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -127,7 +129,7 @@ def executable(pid: int) -> str | None:
     except OSError:
         pass
     try:
-        done = subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=30)
+        done = run_bounded(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout.strip() or None

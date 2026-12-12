@@ -70,6 +70,8 @@ import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 UPLOADER = HERE / "upload-r2-object.py"
@@ -364,7 +366,7 @@ def canonical_pq_message(name: str, length: int, sha256_hex: str, signed_at: int
 
 def _openssl_supports_mldsa87(binary: str) -> bool:
     try:
-        probe = subprocess.run(
+        probe = run_bounded(
             [binary, "list", "-signature-algorithms"],
             capture_output=True,
             text=True,
@@ -414,7 +416,7 @@ def sign_mldsa87(message: bytes, key_pem: str, openssl_bin: str | None = None) -
             key_path = Path(key_pem)
             if not key_path.is_file():
                 raise RuntimeError("ML-DSA-87 signing key file not found (or inline PEM missing '-----BEGIN ' header)")
-        proc = subprocess.run(
+        proc = run_bounded(
             [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key_path), "-in", str(msg_path), "-out", str(sig_path)],
             capture_output=True,
             text=True,
@@ -670,12 +672,12 @@ def mirror_source_order(live_source: str, candidate_source: str) -> bool | None:
             continue
         git = ["git", "--git-dir", str(mirror)]
         try:
-            held = all(subprocess.run(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
+            held = all(run_bounded(git + ["cat-file", "-e", f"{sha}^{{commit}}"], check=False,
                                       capture_output=True, timeout=30).returncode == 0
                        for sha in (live_source, candidate_source))
             if not held:
                 continue
-            ancestry = subprocess.run(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
+            ancestry = run_bounded(git + ["merge-base", "--is-ancestor", live_source, candidate_source],
                                       check=False, capture_output=True, timeout=60)
         except (OSError, subprocess.TimeoutExpired):
             continue

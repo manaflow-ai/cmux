@@ -176,6 +176,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apfs_clone  # noqa: E402
 import owned_spm_scratch  # noqa: E402
 import seed_derived_data as seed  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STAMP = "stamp.json"
 DERIVED = "derived-data"
@@ -948,9 +949,9 @@ def bucket_compare(key: str, workspace: Path) -> list[str] | None:
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     if repository:
         try:
-            head = subprocess.run(["git", "-C", str(workspace), "rev-parse", "HEAD"],
+            head = run_bounded(["git", "-C", str(workspace), "rev-parse", "HEAD"],
                                   check=True, capture_output=True, text=True, timeout=30).stdout.strip()
-            files = json.loads(subprocess.run(
+            files = json.loads(run_bounded(
                 ["gh", "api", f"repos/{repository}/compare/{key.rsplit('-', 1)[-1]}...{head}",
                  "--jq", "[.files[]? | .filename, (.previous_filename // empty)]"],
                 check=True, capture_output=True, text=True, timeout=60,
@@ -986,7 +987,7 @@ def files_rebuild_app(files: list[str] | None, workspace: Path) -> bool | None:
 def submodules(workspace: Path) -> set[str]:
     """The submodule paths .gitmodules declares, or none if it cannot be read."""
     try:
-        listed = subprocess.run(
+        listed = run_bounded(
             ["git", "config", "-f", str(workspace / ".gitmodules"), "--get-regexp", r"\.path$"],
             check=True, capture_output=True, text=True, timeout=30,
         ).stdout

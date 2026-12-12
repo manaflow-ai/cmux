@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's 
 import app_host_test_products as products  # noqa: E402
 import parallel_artifact_download as parallel
 import product_input_identity as product_inputs
+from ci_process_tree import run_bounded  # noqa: E402
 
 RECEIPT = "cmux-product-reuse.json"
 PREFIX = "app-host-products-v1-"
@@ -164,7 +165,7 @@ CANONICAL_DERIVED_DATA = (
 
 
 def read(*args):
-    return subprocess.check_output(args, text=True, timeout=30).strip()
+    return run_bounded(args, text=True, timeout=30, stdout=subprocess.PIPE, check=True).stdout.strip()
 
 
 def contract_sdkroot(sdkroot):
@@ -293,7 +294,7 @@ def switch_root(root, wait_seconds=ROOT_SWITCH_WAIT_S):
     CMUX_CI_CANONICAL_ROOT at it; the DerivedData and cache paths follow here.
     """
     try:
-        result = subprocess.run(
+        result = run_bounded(
             [str(ROOT_HELPER), "take", str(root), "--switch", "--wait", str(wait_seconds)],
             text=True, capture_output=True, timeout=wait_seconds + 60)
     except (OSError, subprocess.SubprocessError) as error:

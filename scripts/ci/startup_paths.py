@@ -45,6 +45,9 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 QUARANTINE_FLAGS = 0x0083  # what Safari writes: downloaded, by a browser, quarantined
 GATE_LOG = ('process == "syspolicyd" OR process BEGINSWITH[c] "xprotect" OR process == "amfid" '
@@ -77,7 +80,7 @@ def _readable(fds, timeout=None):
 
 def run_text(args: list[str], timeout: float = 120) -> tuple[int, str]:
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        done = run_bounded(args, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as error:
         return -1, f"error: {error}"
     return done.returncode, (done.stdout + done.stderr).strip()
@@ -185,7 +188,7 @@ class CuaSession:
     def __init__(self, argv: list[str], timeout: float = 60.0):
         self.timeout, self.n = timeout, 0
         self.p = subprocess.Popen(argv + ["mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
         self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                 "clientInfo": {"name": "startup_paths", "version": "1"}})
         self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
@@ -238,7 +241,7 @@ class CuaSession:
             self.p.stdin.close()
             self.p.wait(timeout=5)
         except (OSError, subprocess.SubprocessError):
-            self.p.kill()
+            terminate_tree(self.p)
 
 
 _SESSION: CuaSession | None = None
@@ -498,13 +501,13 @@ def install(smoke, dmg: Path, root: Path) -> tuple[Path, dict]:
     image = root / dmg.name
     shutil.copyfile(dmg, image)
     value = quarantine_value()
-    subprocess.run(["xattr", "-w", "com.apple.quarantine", value, str(image)], check=True, timeout=30)
+    run_bounded(["xattr", "-w", "com.apple.quarantine", value, str(image)], check=True, timeout=30)
     info: dict = {"dmg_quarantine": xattr_quarantine(image)}
     mount = root / "mnt"
     mount.mkdir()
     try:
         started = time.monotonic()
-        subprocess.run(["hdiutil", "attach", str(image), "-nobrowse", "-readonly", "-noautofsck", "-mountpoint", str(mount)],
+        run_bounded(["hdiutil", "attach", str(image), "-nobrowse", "-readonly", "-noautofsck", "-mountpoint", str(mount)],
                        check=True, stdout=subprocess.DEVNULL, timeout=600)
         info["mount_ms"] = round((time.monotonic() - started) * 1000)
         apps = sorted(mount.glob("*.app"))
@@ -514,7 +517,7 @@ def install(smoke, dmg: Path, root: Path) -> tuple[Path, dict]:
         dest = root / "Applications" / apps[0].name
         dest.parent.mkdir()
         started = time.monotonic()
-        subprocess.run(["ditto", str(apps[0]), str(dest)], check=True, timeout=900)
+        run_bounded(["ditto", str(apps[0]), str(dest)], check=True, timeout=900)
         info["copy_ms"] = round((time.monotonic() - started) * 1000)
     finally:
         smoke.detach(mount)
@@ -522,7 +525,7 @@ def install(smoke, dmg: Path, root: Path) -> tuple[Path, dict]:
     info["app_quarantine"] = xattr_quarantine(dest)
     if info["app_quarantine"] is None:
         # The image did not hand its quarantine to the copy: put it on the bundle, as a browser download's copy has.
-        subprocess.run(["xattr", "-w", "com.apple.quarantine", value, str(dest)], check=True, timeout=30)
+        run_bounded(["xattr", "-w", "com.apple.quarantine", value, str(dest)], check=True, timeout=30)
         info["app_quarantine"], info["quarantine_set_by_harness"] = xattr_quarantine(dest), True
     return dest, info
 
@@ -610,7 +613,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
     looks = {"asked": 0, "answered": 0}  # snapshot.get calls while Home was awaited, and how many answered
     next_look = 0.5
     opened_wall, opened = time.time(), time.monotonic()
-    opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
     try:
         while True:
             elapsed = time.monotonic() - opened
@@ -669,7 +672,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
         try:
             opener.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            opener.kill()
+            terminate_tree(opener)
     record = root / "h" / "Library" / "Application Support" / bundle_id / "launch-times.jsonl"
     try:
         launch_times = json.loads(record.read_text().splitlines()[-1])

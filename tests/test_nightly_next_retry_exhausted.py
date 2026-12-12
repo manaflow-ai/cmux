@@ -68,11 +68,11 @@ class RetryExhausted(unittest.TestCase):
             calls.append(cmd)
             return subprocess.CompletedProcess(cmd, 0, "\x1b[36;1mline\x1b[0m\n", "")
 
-        real, mod.subprocess.run = mod.subprocess.run, run
+        real, mod.run_bounded = mod.run_bounded, run
         try:
             lines = mod.GitHub("o/r").job_log(7)
         finally:
-            mod.subprocess.run = real
+            mod.run_bounded = real
         self.assertEqual(lines, ["\x1b[36;1mline\x1b[0m\n"])
         [cmd] = calls
         self.assertIn("--allow-escape-sequences", cmd)

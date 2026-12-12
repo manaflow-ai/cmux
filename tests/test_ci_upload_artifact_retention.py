@@ -36,6 +36,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -76,7 +77,12 @@ UPLOAD_USES = re.compile(r"actions/upload(-pages)?-artifact(/merge)?@")
 INPUT_DAYS = re.compile(r"^\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}$")
 
 
-def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
+def workflow_documents(root: Path = ROOT) -> dict[Path, dict]:
+    """Parse each workflow or composite action once for an immutable checkout."""
+    return {path: yaml.safe_load(path.read_text()) or {} for path in workflow_files(root)}
+
+
+def reusable_workflow_findings(root: Path = ROOT, *, documents: dict[Path, dict] | None = None) -> list[str]:
     """Problems with `retention-days: ${{ inputs.X }}` in a reusable workflow, whose value a caller sets.
 
     The input's default must be a number from 1 to MAX_DAYS and every caller (a job `uses:` this file)
@@ -84,9 +90,8 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
     """
     findings: list[str] = []
     callers: dict[str, list[tuple[str, dict]]] = {}
-    docs: dict[Path, dict] = {}
-    for path in workflow_files(root):
-        docs[path] = doc = yaml.safe_load(path.read_text()) or {}
+    docs = workflow_documents(root) if documents is None else documents
+    for path, doc in docs.items():
         for job_id, job in (doc.get("jobs") or {}).items():
             uses = str((job or {}).get("uses", ""))
             if uses.startswith("./.github/workflows/"):
@@ -94,7 +99,7 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
                     (f"{path.relative_to(root).as_posix()}::{job_id}", (job or {}).get("with") or {}))
     for path, doc in docs.items():
         rel = path.relative_to(root).as_posix()
-        for key, options in upload_steps(path, root):
+        for key, options in upload_steps(path, root, document=doc):
             days = options.get("retention-days")
             match = INPUT_DAYS.match(days) if isinstance(days, str) else None
             if not match:
@@ -112,9 +117,9 @@ def reusable_workflow_findings(root: Path = ROOT) -> list[str]:
     return sorted(set(findings))
 
 
-def upload_steps(path: Path, root: Path = ROOT):
+def upload_steps(path: Path, root: Path = ROOT, *, document: dict | None = None):
     """(key, step `with:` mapping) for every upload-artifact step in one file."""
-    doc = yaml.safe_load(path.read_text()) or {}
+    doc = (yaml.safe_load(path.read_text()) or {}) if document is None else document
     rel = path.relative_to(root).as_posix()
     if "runs" in doc:
         jobs = {"(composite)": {"steps": (doc.get("runs") or {}).get("steps") or []}}
@@ -169,10 +174,11 @@ def problems(options: dict) -> list[str]:
     return out
 
 
-def violations(root: Path = ROOT) -> dict[str, list[str]]:
+def violations(root: Path = ROOT, *, documents: dict[Path, dict] | None = None) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
-    for path in workflow_files(root):
-        for key, options in upload_steps(path, root):
+    rows = ((path, None) for path in workflow_files(root)) if documents is None else documents.items()
+    for path, document in rows:
+        for key, options in upload_steps(path, root, document=document):
             issues = problems(options)
             if issues:
                 found.setdefault(key, [])
@@ -223,6 +229,43 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(sorted(violations(root)), [".github/workflows/w.yml::j::same",
                                                         ".github/workflows/w.yml::j::same#2",
                                                         ".github/workflows/w.yml::j::same#3"])
+
+
+class WorkflowInventoryTests(unittest.TestCase):
+    def test_shared_documents_preserve_findings_and_fresh_scans_see_edits(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf = root / ".github/workflows"
+            wf.mkdir(parents=True)
+            lib = wf / "lib.yml"
+            lib.write_text(
+                "on:\n  workflow_call:\n    inputs:\n      keep:\n        default: 30\n        type: number\n"
+                "jobs:\n  j:\n    steps:\n      - uses: actions/upload-artifact@v4\n        with:\n"
+                "          name: x\n          retention-days: ${{ inputs.keep }}\n")
+            caller = wf / "caller.yml"
+            caller.write_text("jobs:\n  c:\n    uses: ./.github/workflows/lib.yml\n    with:\n      keep: 30\n")
+            nested = root / ".github/actions/a/b"
+            nested.mkdir(parents=True)
+            action = nested / "action.yaml"
+            action.write_text("runs:\n  using: composite\n  steps:\n"
+                              "    - uses: actions/upload-pages-artifact@v3\n"
+                              "      with: {name: site}\n")
+            expected = violations(root)
+            expected_reusable = reusable_workflow_findings(root)
+            self.assertEqual(len(expected), 2)
+            self.assertEqual(len(expected_reusable), 2)
+            with mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                docs = workflow_documents(root)
+                for _ in range(2):
+                    self.assertEqual(violations(root, documents=docs), expected)
+                    self.assertEqual(reusable_workflow_findings(root, documents=docs), expected_reusable)
+                    self.assertEqual(list(upload_steps(action, root, document=docs[action])),
+                                     [(".github/actions/a/b/action.yaml::(composite)::site", {"name": "site"})])
+                self.assertEqual(parse.call_count, 3)
+                caller.write_text(caller.read_text().replace("keep: 30", "keep: 3"))
+                self.assertEqual(len(reusable_workflow_findings(root)), 1)
+                self.assertEqual(parse.call_count, 6)
 
 
 class RetentionClassTests(unittest.TestCase):
@@ -289,9 +332,15 @@ class RetentionClassTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # The repository assertions are read-only. Explicit fixture roots still
+        # use fresh scans, even when files at the same path have been edited.
+        cls.documents = workflow_documents()
+
     def test_every_upload_is_short_lived_and_small_or_allowlisted(self):
         allow = load_allowlist()
-        found = violations()
+        found = violations(documents=self.documents)
         unlisted = {k: v for k, v in found.items() if k not in allow}
         self.assertEqual(unlisted, {}, "\n".join(
             [f"{k}: {'; '.join(v)}" for k, v in sorted(unlisted.items())]
@@ -302,7 +351,8 @@ class WorkflowTests(unittest.TestCase):
     def test_every_upload_sets_retention_days_even_when_allowlisted(self):
         # The class is deliberate per step: 1 day for a same-run handoff, 3 for a report a person
         # reads, longer only for a listed handoff (e.g. one that waits on an environment approval).
-        missing = sorted(key for path in workflow_files() for key, options in upload_steps(path)
+        missing = sorted(key for path, doc in self.documents.items()
+                         for key, options in upload_steps(path, document=doc)
                          if options.get("retention-days") in (None, ""))
         self.assertEqual(missing, [], "these upload steps set no retention-days, so they keep the "
                          "90-day default; set it explicitly (an allowlist entry does not excuse it)")
@@ -312,8 +362,8 @@ class WorkflowTests(unittest.TestCase):
         # not an unbounded one: a number from 1 to MAX_ALLOWED_DAYS, or a reusable workflow's input
         # that the next test bounds at its default and at every caller.
         too_long = {}
-        for path in workflow_files():
-            for key, options in upload_steps(path):
+        for path, doc in self.documents.items():
+            for key, options in upload_steps(path, document=doc):
                 days = options.get("retention-days")
                 if isinstance(days, str) and INPUT_DAYS.match(days):
                     continue
@@ -327,7 +377,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(too_long, {}, f"retention-days must be 1..{MAX_ALLOWED_DAYS} on every upload step")
 
     def test_a_reusable_workflow_retention_input_is_bounded_at_default_and_callers(self):
-        self.assertEqual(reusable_workflow_findings(), [])
+        self.assertEqual(reusable_workflow_findings(documents=self.documents), [])
 
     def test_reusable_workflow_findings_catch_a_long_caller_and_default(self):
         import tempfile
@@ -358,7 +408,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_allowlist_has_reasons_and_no_stale_entries(self):
         allow = load_allowlist()
-        found = violations()
+        found = violations(documents=self.documents)
         self.assertTrue(all(reason.strip() for reason in allow.values()))
         stale = sorted(set(allow) - set(found))
         self.assertEqual(stale, [], "these allowlist entries match no failing step; remove them")

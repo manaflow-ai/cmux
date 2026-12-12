@@ -700,36 +700,45 @@ class OvermacRoute(unittest.TestCase):
 
 
 class AutofixActionExportsRoute(unittest.TestCase):
-    """Review of #27201 at 8a5fe9af: action exports need a logged-in session. Attempt 1 and a person's re-run take
-    the owned gui label only when their own idle read found a gui runner free (mac_runner), else Blacksmith macOS;
-    a rescue bot's re-run takes Blacksmith macOS, never vars.MACOS_RUNNER_26, which may name a generic owned pool
-    with no session. They never name the session label, whatever vars.CI_SESSION_LABEL says (cmux#24295's 90-minute
-    waits)."""
+    """Review of #27201 at 8a5fe9af: action exports need a logged-in session. Since cmux#75263 (CI v2 step 9, RFD 0106)
+    the CI controller places them: attempt 1 and a person's re-run ask for the GUI label mac-gui (cmux#81072),
+    which the controller gives only on a console carrier with a granted CuaDriver, one display job per GUI user. A
+    rescue bot's re-run takes the side lane (or the pool's macOS label), never the grant and never vars.MACOS_RUNNER_26,
+    which may name a generic owned pool with no session. They never name the session label, whatever
+    vars.CI_SESSION_LABEL says (cmux#24295's 90-minute waits)."""
 
     READS = {"cmux-next-pr-autofix.yml": "action-areas", "cmux-next-base-autofix.yml": "pushed-exports"}
+    GRANT = "mac-gui"
+    SIDE_LANE = "glaeda-side-std-xcode-26.6"
 
-    def context(self, name: str, attempt: str, actor: str, mac_runner: str = GUI) -> dict:
+    def context(self, name: str, attempt: str, actor: str) -> dict:
         context = github_context("pull_request", ref="refs/pull/1/merge", CI_PR_POOL_OWNED="1",
-                                 MACOS_RUNNER_26="glaeda-std-xcode-26.6")
+                                 MACOS_RUNNER_26="glaeda-std-xcode-26.6", CI_SIDE_LANE_RUNNER=self.SIDE_LANE)
         context["github"].update(repository="manaflow-ai/cmux", run_attempt=attempt, triggering_actor=actor,
                                  event={"pull_request": {"head": {"repo": {"full_name": "manaflow-ai/cmux"}}}})
-        context["needs"] = {self.READS[name]: {"outputs": {"mac_runner": mac_runner}}}
+        context["needs"] = {self.READS[name]: {"outputs": {"mac_runner": "", "grant_jobs": "", "grant_runner": ""}},
+                            "action-areas": {"outputs": {"grant_jobs": "", "grant_runner": ""}}}
         return context
 
-    def test_an_idle_gui_runner_on_attempt_1_and_a_persons_rerun_blacksmith_otherwise(self):
+    def test_the_gui_grant_on_attempt_1_and_a_persons_rerun_the_side_lane_otherwise(self):
         for name in self.READS:
             runs_on = runs_on_route(yaml.safe_load((WORKFLOWS / name).read_text())["jobs"]["action-exports"], "action-exports")
             with self.subTest(workflow=name):
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), GUI)
-                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), GUI)
-                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo", mac_runner="")), FALLBACK)
+                self.assertEqual(evaluate(runs_on, self.context(name, "1", "teamleaderleo")), self.GRANT)
+                self.assertEqual(evaluate(runs_on, self.context(name, "2", "teamleaderleo")), self.GRANT)
                 for bot in RESCUE_BOTS:
                     for attempt in ("2", "3"):
-                        self.assertEqual(evaluate(runs_on, self.context(name, attempt, bot)), FALLBACK, (bot, attempt))
+                        self.assertEqual(evaluate(runs_on, self.context(name, attempt, bot)), self.SIDE_LANE,
+                                         (bot, attempt))
+                owned_off = self.context(name, "1", "teamleaderleo")
+                owned_off["vars"]["CI_PR_POOL_OWNED"] = ""
+                self.assertNotEqual(evaluate(runs_on, owned_off), self.GRANT)
                 session = self.context(name, "2", "teamleaderleo")
                 session["vars"]["CI_SESSION_LABEL"] = "1"
-                self.assertEqual(evaluate(runs_on, session), GUI)
+                self.assertEqual(evaluate(runs_on, session), self.GRANT)
                 self.assertNotIn(SESSION, runs_on)
+                self.assertNotIn("glaeda-std-xcode-26.6", [evaluate(runs_on, self.context(name, a, b))
+                                                           for a in ("1", "2", "3") for b in RESCUE_BOTS])
 
 
 LIGHT_SIDE = "glaeda-side-light-xcode-26.6"

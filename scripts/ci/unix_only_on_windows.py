@@ -352,7 +352,7 @@ class Tree:
             self.batch = subprocess.Popen(
                 ["git", "-C", root, "cat-file", "--batch"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            )
+             start_new_session=True)
 
     def exists(self, path: str) -> bool:
         path = os.path.normpath(path)

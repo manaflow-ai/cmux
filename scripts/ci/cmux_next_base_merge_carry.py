@@ -40,6 +40,8 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Callable
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -57,7 +59,7 @@ Git = Callable[..., str]
 
 def run_git(*args: str, cwd: str | None = None) -> str:
     """One git command's stdout; CalledProcessError (or TimeoutExpired) when it fails."""
-    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+    return run_bounded(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
                           timeout=GIT_TIMEOUT_S).stdout.strip()
 
 

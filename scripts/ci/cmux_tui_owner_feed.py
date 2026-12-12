@@ -37,6 +37,8 @@ import os
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 FEED_URL = "https://gh-events.cmux.com/v1/github/actions?repo=manaflow-ai/cmux"
 ACTIVE = ("queued", "in_progress", "waiting", "pending", "requested")
@@ -66,7 +68,7 @@ def fetch(url: str, cache: str | None) -> dict | None:
         except (OSError, ValueError):
             pass
     try:
-        body = subprocess.run(
+        body = run_bounded(
             ["curl", "--fail", "--silent", "--show-error", "--compressed", "--connect-timeout", "5",
              "--max-time", "20", url],
             capture_output=True, text=True, check=True, timeout=30).stdout

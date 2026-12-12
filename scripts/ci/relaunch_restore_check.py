@@ -57,6 +57,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'cmux-next'))
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -126,7 +128,7 @@ class Instance:
         try:
             # --app-socket: app actions (chat new's tab) ignore CMUX_NEXT_SOCKET_PATH and look for the build's default
             # socket under HOME ("app.unreachable", nightly 4191131679101).
-            done = subprocess.run([self.cli, "--json", "--app-socket", self.sock, *argv], env=env, cwd=self.home or "/",
+            done = run_bounded([self.cli, "--json", "--app-socket", self.sock, *argv], env=env, cwd=self.home or "/",
                                   capture_output=True, text=True, timeout=timeout)
         except (OSError, subprocess.SubprocessError) as error:
             return {"error": str(error)}
@@ -148,7 +150,7 @@ class Instance:
 def process_home(pid: str) -> str | None:
     """HOME from a running process's environment (`ps eww`, same user), None when it cannot be read."""
     try:
-        line = subprocess.run(["ps", "eww", "-o", "command=", "-p", pid], capture_output=True, text=True, timeout=10).stdout
+        line = run_bounded(["ps", "eww", "-o", "command=", "-p", pid], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     for word in line.split():
@@ -367,7 +369,7 @@ DIAG_APP_WORDS = ("daemon", "end sessions", "quit", "owner", "ensure", "terminal
 def app_processes(app: Path) -> list[str]:
     """This run's own processes (their command line names the app bundle): pid, ppid, pgid, age and command."""
     try:
-        done = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,pgid=,etime=,command="], capture_output=True,
+        done = run_bounded(["ps", "-axww", "-o", "pid=,ppid=,pgid=,etime=,command="], capture_output=True,
                               text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         return [f"ps: {error}"]
@@ -691,7 +693,7 @@ def symbolize_frames(app: Path, frames: list[str]) -> list[str]:
     if not picked:
         return frames
     try:
-        done = subprocess.run(["xcrun", "atos", "-o", str(app / "Contents" / "MacOS" / executable), "-l", "0x100000000",
+        done = run_bounded(["xcrun", "atos", "-o", str(app / "Contents" / "MacOS" / executable), "-l", "0x100000000",
                                *[hex(0x100000000 + off) for _, off in picked]], capture_output=True, text=True, timeout=60)
     except Exception:
         return frames

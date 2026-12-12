@@ -8918,16 +8918,20 @@ class Script(unittest.TestCase):
                 pass
 
             def wait(self, timeout=None):
-                if timeout is None:  # the reap after kill(), as GitHub.run does it
+                if timeout is None:  # the reap after terminate_tree(), as GitHub.run does it
                     return 0
                 raise subprocess.TimeoutExpired(cmd="gh", timeout=timeout)
 
             def kill(self):
                 pass
 
-        with unittest.mock.patch.object(evidence.subprocess, "Popen", Process):
+        stopped = []
+        with unittest.mock.patch.object(evidence.subprocess, "Popen", Process), \
+                unittest.mock.patch.object(evidence, "terminate_tree", stopped.append):
             with self.assertRaises(evidence.Unread) as caught:
                 evidence.GitHub().run(["api", "repos/x/y"])
+        # The timed-out gh is stopped with its whole tree (ci_process_tree), not left running.
+        self.assertEqual([type(p) for p in stopped], [Process])
         self.assertIn("90 seconds", str(caught.exception))
         # And it names the read, so the next timeout says which of the ~60 reads spent the 90 s.
         self.assertIn("gh api repos/x/y", str(caught.exception))
@@ -10254,7 +10258,7 @@ class ReadRetriedAtItsReset(unittest.TestCase):
     def read(self, answers, *, judgement=True):
         sent, waits = [], []
 
-        def gh(argv, *, stdout, stderr, env=None):
+        def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
             sent.append(argv)
             said = answers[min(len(sent), len(answers)) - 1]
             if isinstance(said, bytes):
@@ -10350,7 +10354,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 suites, fixture.run = fixture.run, excuse.GitHub().run
                 calls = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     calls.append(argv)
                     try:
@@ -10380,7 +10384,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 with self.subTest(rooted=rooted, reason=reason):
                     calls, waits = [], []
 
-                    def gh(argv, *, stdout, stderr, env=None):
+                    def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                         calls.append(argv)
                         stderr.write(reason.encode())
                         return unittest.mock.Mock(returncode=1)
@@ -10414,7 +10418,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 fixture.run = excuse.GitHub().run
                 sent, waits = [], []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     sent.append(next(arg for arg in argv if arg.startswith("query=")))
                     if "nodes(ids:" in sent[-1]:
@@ -10477,7 +10481,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 suites, fixture.run = fixture.run, excuse.GitHub().run
                 scopes = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     scope = (env or os.environ).get("GH_REPO")
                     scopes.append(scope)
@@ -10513,7 +10517,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 answer, fixture.run = fixture.run, excuse.GitHub().run
                 sent = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     query = next(arg for arg in argv if arg.startswith("query="))
                     sent.append(query)
@@ -10570,7 +10574,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 "(see GRAPHQL_ROOT_FIELDS, GRAPHQL_FIELDS)\n")
         calls = []
 
-        def gh(argv, *, stdout, stderr, env=None):
+        def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
             calls.append(argv)
             stderr.write(said.encode())
             return unittest.mock.Mock(returncode=1)
@@ -10597,7 +10601,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 ("gh: lane-gh call api manaflow-ai/cmux: refused: rate limited, retry after 02:28Z\n", False),
                 ("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)\n", False)):
             with self.subTest(said=said):
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     stderr.write(said.encode())
                     return unittest.mock.Mock(returncode=1)
 
@@ -11154,10 +11158,17 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
                                              + [f"100644 blob {hashlib.sha1(text.encode()).hexdigest()}\t{path}\0".encode()
                                                 for path, text in sorted(files.items())])
             return answer
+        real_bounded = excuse.run_bounded
+
+        def bounded(argv, *args, **kwargs):
+            return run(argv, *args, **kwargs) if argv and argv[0] == "git" else real_bounded(argv, *args, **kwargs)
         cache = tempfile.TemporaryDirectory(prefix="bre-git-")
         self.addCleanup(cache.cleanup)
         for patch in (unittest.mock.patch.object(excuse, "git_text", REAL_GIT_TEXT),
                       unittest.mock.patch.object(subprocess, "run", run),
+                      unittest.mock.patch.object(excuse, "run_bounded", bounded),
+                      # The tree listing (git_tree_entries) runs git through git_tree's own run_bounded.
+                      unittest.mock.patch.object(git_tree, "run_bounded", bounded),
                       unittest.mock.patch.dict(os.environ, {excuse.SOURCE_CACHE_ENV: cache.name})):
             patch.start()
             self.addCleanup(patch.stop)

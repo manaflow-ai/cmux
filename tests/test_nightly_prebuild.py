@@ -138,7 +138,7 @@ class Take(unittest.TestCase):
                     patch.object(pb, "sign_only", return_value=False),
                     patch.object(pb, "archive_size", return_value=None),
                     patch.object(pb.time, "monotonic", return_value=waited),
-                    patch.object(pb.subprocess, "run", side_effect=stall) as run,
+                    patch.object(pb, "run_bounded", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
                 ):
                     self.assertEqual(pb.main(["take", "--workdir", str(workdir)]), 0)
@@ -167,7 +167,7 @@ class Take(unittest.TestCase):
                 patch.object(pb, "sign_only", return_value=True),
                 patch.object(pb, "archive_size", return_value=None),
                 patch.object(pb.time, "monotonic", return_value=100.0),
-                patch.object(pb.subprocess, "run", side_effect=stall),
+                patch.object(pb, "run_bounded", side_effect=stall),
                 contextlib.redirect_stdout(io.StringIO()) as log,
             ):
                 self.assertEqual(pb.main(["take", "--workdir", str(root / "downloads")]), 1)
@@ -292,7 +292,7 @@ class R2Take(unittest.TestCase):
             with (
                 patch.dict(os.environ, {"CI_CACHE_R2_ENDPOINT": "https://account.r2.cloudflarestorage.com",
                                         "CI_CACHE_R2_BUCKET": "cmux-ci-cache"}, clear=False),
-                patch.object(pb.subprocess, "run") as run,
+                patch.object(pb, "run_bounded") as run,
             ):
                 r2 = pb.R2Handoff("https://ci-cache.cmux.com", REPO, RUN, "1")
                 r2.publish(handoff / pb.ARCHIVE_NAME)
@@ -399,7 +399,7 @@ class SignOnlyDownload(unittest.TestCase):
                 patch("nightly_release_product_reuse.unpack"),
                 own_sleep(pb, sleep),
                 patch.object(pb.time, "monotonic", side_effect=lambda: clock["t"]),
-                patch.object(pb.subprocess, "run", side_effect=download),
+                patch.object(pb, "run_bounded", side_effect=download),
                 contextlib.redirect_stdout(log),
                 contextlib.redirect_stderr(err),
             ):
@@ -982,7 +982,7 @@ class R2MissFallsBack(unittest.TestCase):
                     patch.object(pb.time, "monotonic", side_effect=lambda: clock[0]),
                     patch.object(pb, "stage_direct_archive", return_value=None),
                     patch.object(pb, "service_download", side_effect=service),
-                    patch.object(pb.subprocess, "run", side_effect=rest),
+                    patch.object(pb, "run_bounded", side_effect=rest),
                     patch.object(pb, "source_sha", return_value="a" * 40),
                     patch.object(pb, "check_handoff", return_value={"sha256": "x", "source_sha": "a" * 40}),
                     patch("nightly_release_product_reuse.unpack") as unpack,

@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Optional
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -368,7 +370,7 @@ def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedPr
         command += ["-e", token]
     timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
+        result = run_bounded(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
     except subprocess.TimeoutExpired:
         return None
     return result if result.returncode in (0, 1) else None
@@ -2502,8 +2504,7 @@ def plan_line(reason: str, fallbacks: list[tuple[str, str]]) -> str:
 def emit_plan(line: str) -> None:
     print(line)
     if os.environ.get("GITHUB_ACTIONS") == "true":
-        # An annotation, so the roll-up reads it from the check run
-        # without downloading the job log.
+        # An annotation, so the roll-up reads it from the check run without downloading the job log.
         print(f"::notice title=ci-plan::{line}")
 
 

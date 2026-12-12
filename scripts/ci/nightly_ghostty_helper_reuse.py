@@ -48,6 +48,8 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("artifact_download", Path(__file__).with_name("download-run-artifact.py"))
 download = importlib.util.module_from_spec(spec)
@@ -85,9 +87,9 @@ def git_tree_ids(sha: str) -> dict[str, tuple[str, str]] | None:
         listed = ls_tree()
         if listed.returncode != 0:
             # --depth=1 only in a checkout that is already shallow (tests/test_ci_no_shallow_dev_fetch.py).
-            shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"],
+            shallow = run_bounded(["git", "rev-parse", "--is-shallow-repository"],
                                      capture_output=True, text=True, timeout=30).stdout.strip() == "true"
-            subprocess.run(["git", "fetch", "--quiet", "--no-tags", *(["--depth=1"] if shallow else []),
+            run_bounded(["git", "fetch", "--quiet", "--no-tags", *(["--depth=1"] if shallow else []),
                             "--filter=blob:none", "origin", sha],
                            capture_output=True, text=True, timeout=120)
             listed = ls_tree()

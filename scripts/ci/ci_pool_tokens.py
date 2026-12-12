@@ -43,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 PEM_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S)
@@ -60,7 +61,7 @@ def app_jwt(app_id: int, pem: str, now: int) -> str:
         f.write(pem)
         key = f.name
     try:
-        sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key], input=f"{head}.{body}".encode(),
+        sig = run_bounded(["openssl", "dgst", "-sha256", "-sign", key], input=f"{head}.{body}".encode(),
                              capture_output=True, timeout=20, check=True).stdout
     finally:
         os.unlink(key)

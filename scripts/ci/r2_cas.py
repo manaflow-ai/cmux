@@ -66,6 +66,8 @@ import sys
 import time
 import urllib.error
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("upload_r2_object", Path(__file__).with_name("upload-r2-object.py"))
 r2 = importlib.util.module_from_spec(_spec)
@@ -269,7 +271,7 @@ def runner_worker_pid(pid: int | None = None) -> int | None:
     pid = pid or os.getpid()
     for _ in range(64):
         try:
-            out = subprocess.run(["ps", "-o", "ppid=", "-o", "args=", "-p", str(pid)],
+            out = run_bounded(["ps", "-o", "ppid=", "-o", "args=", "-p", str(pid)],
                                  capture_output=True, text=True, timeout=10, check=False).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return None

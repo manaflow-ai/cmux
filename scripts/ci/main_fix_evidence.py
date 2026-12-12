@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_pages  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 RELEASE = "cmux-next Release compile (Xcode 26)"
 DEBUG = "cmux app scheme compile (Debug)"
@@ -128,11 +129,11 @@ class GitHub:
         # kept. A long API call has a deadline instead of an observation loop.
         with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
             env = {**os.environ, "GH_REPO": repo} if repo else None
-            process = subprocess.Popen(["gh", *args], stdout=output, stderr=errors, env=env)
+            process = subprocess.Popen(["gh", *args], stdout=output, stderr=errors, env=env, start_new_session=True)
             try:
                 process.wait(timeout=90)
             except subprocess.TimeoutExpired:
-                process.kill()
+                terminate_tree(process)
                 process.wait()
                 raise Unread(f"GitHub evidence request exceeded 90 seconds: {read_name(args)}") from None
             if output.tell() > MAX_OUTPUT or errors.tell() > MAX_OUTPUT:

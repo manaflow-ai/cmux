@@ -502,7 +502,7 @@ def api_base() -> str:
 def api(path: str, token: str, *, timeout: float = 30) -> Any:
     if not token:
         raise RuntimeError("no GH_TOKEN")
-    _, body, _ = gh_http.request(_request(f"{api_base()}/{path}", token), 30, raise_errors=True)
+    _, body, _ = gh_http.request(_request(f"{api_base()}/{path}", token), timeout, raise_errors=True)
     return json.loads(body)
 
 

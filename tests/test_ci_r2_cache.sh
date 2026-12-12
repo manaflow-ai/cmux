@@ -101,7 +101,8 @@ output_of() { GITHUB_OUTPUT="$WORK/out" bash "$SCRIPT" "$@" >"$WORK/log" 2>&1; l
 # pipeline; a shortened archive must never upload an incomplete range.
 (
   set -euo pipefail
-  source <(sed -n '/^upload_part() {/,/^# Prints the HTTP status:/p' "$SCRIPT")
+  sed -n '/^upload_part() {/,/^# Prints the HTTP status:/p' "$SCRIPT" > "$WORK/upload_part.sh"
+  source "$WORK/upload_part.sh"
   part_work="$WORK/multipart-ranges"
   mkdir -p "$part_work"
   part_bytes=5242880
@@ -144,7 +145,8 @@ echo "PASS: multipart ranges are exact under pipefail; short input never reaches
 # Exercise the real coordinator with a deterministic transport/worker stub.
 (
   set -euo pipefail
-  source <(sed -n '/^multipart_upload() {/,/^publish_pointer() {/p' "$SCRIPT" | sed '$d')
+  sed -n '/^multipart_upload() {/,/^publish_pointer() {/p' "$SCRIPT" | sed '$d' > "$WORK/multipart_upload.sh"
+  source "$WORK/multipart_upload.sh"
   part_bytes=5
   part_jobs=2
   printf 'abcdefghijklmnopqrstuvwxyz' > "$WORK/multipart-batches"

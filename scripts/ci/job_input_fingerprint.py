@@ -72,6 +72,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cmux_next_route as route  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 VERSION = 4  # 2 keyed only full trees in actions/cache; 3 keyed input lists. No key of either may match.
 WORKFLOW = ".github/workflows/cmux-next.yml"
@@ -284,7 +285,7 @@ class Unresolved(Exception):
 
 
 def git(root: str, *args: str) -> str:
-    return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, check=True,
+    return run_bounded(["git", "-C", root, *args], capture_output=True, text=True, check=True,
                           timeout=120).stdout.strip()
 
 
@@ -373,7 +374,7 @@ def product_inputs(root: str, rev: str) -> dict[str, str]:
     Release compile's list and the web bundles' inputs: this workflow, .github/actions, docs/mdm,
     tests/fixtures/classic-to-next, web/data/model-catalog). Outside one a listed directory is
     still split, so Packages' test targets never count."""
-    listing = subprocess.run(["git", "-C", root, "ls-tree", "-r", "-t", "--full-tree", rev],
+    listing = run_bounded(["git", "-C", root, "ls-tree", "-r", "-t", "--full-tree", rev],
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
@@ -418,7 +419,7 @@ def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
     step = table.steps.get(spec.routed)
     if step is None or not step.inputs:
         raise Unresolved(f"ci/steps.toml at {rev} has no {spec.routed} step inputs")
-    listing = subprocess.run(["git", "-C", root, "ls-tree", "-r", "--full-tree", rev],
+    listing = run_bounded(["git", "-C", root, "ls-tree", "-r", "--full-tree", rev],
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")
@@ -445,7 +446,7 @@ def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
 
 def object_ids(root: str, rev: str, paths: list[str]) -> dict[str, str]:
     """`mode type oid` of each path at `rev` (submodule gitlinks included), or '-' when absent."""
-    listing = subprocess.run(["git", "-C", root, "ls-tree", "--full-tree", rev, "--", *paths],
+    listing = run_bounded(["git", "-C", root, "ls-tree", "--full-tree", rev, "--", *paths],
                              capture_output=True, text=True, timeout=120)
     if listing.returncode != 0:
         raise Unresolved(listing.stderr.strip() or f"git ls-tree {rev} failed")

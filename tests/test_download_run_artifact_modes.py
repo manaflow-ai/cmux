@@ -28,11 +28,15 @@ def artifact(id_: int, name: str, created: str, *, run: int = 77, expired: bool 
 
 
 class ModeTests(unittest.TestCase):
-    def test_only_rc_publisher_variant_downloads_default_to_one_attempt(self) -> None:
+    def test_only_rc_publisher_and_delta_prebuild_downloads_default_to_one_attempt(self) -> None:
         rc = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_JOB": "publish-nightly", "NIGHTLY_TRACK": "rc"}
+        deltas = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_JOB": "build-nightly-deltas"}
         for env, pattern, expected in (
             (rc, "cmux-rc-variant-*", 1),
             (rc, None, 3),
+            (deltas, None, 1),
+            (deltas, "cmux-nightly-variant-*", 1),
+            ({**deltas, "GITHUB_REPOSITORY": "example/cmux"}, None, 3),
             ({**rc, "NIGHTLY_TRACK": "nightly-next"}, "cmux-nightly-variant-*", 3),
             ({**rc, "GITHUB_JOB": "verify-final-dmg-nightly"}, "cmux-rc-variant-*", 3),
             ({**rc, "GITHUB_REPOSITORY": "example/cmux"}, "cmux-rc-variant-*", 3),

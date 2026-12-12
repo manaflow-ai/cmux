@@ -29,6 +29,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -70,7 +73,7 @@ def call(socket_path: Path, method: str, params: dict | None = None, timeout: fl
 
 def ax_dump(binary: Path, pid: int) -> tuple[int, dict | None, str]:
     try:
-        done = subprocess.run([str(binary), str(pid)], capture_output=True, text=True, timeout=90)
+        done = run_bounded([str(binary), str(pid)], capture_output=True, text=True, timeout=90)
     except (OSError, subprocess.SubprocessError) as error:
         return 127, None, str(error)
     if done.returncode != 0:
@@ -112,7 +115,7 @@ def journey(process, socket_path, env, app, out, report) -> list[str]:
         if out:
             (Path(out) / f"ax-{surface}.json").write_text(json.dumps(tree))
             # Evidence only, never the verdict (screencapture may lack the Screen Recording grant).
-            subprocess.run(["screencapture", "-x", str(Path(out) / f"shot-{surface}.png")], capture_output=True, timeout=30)
+            run_bounded(["screencapture", "-x", str(Path(out) / f"shot-{surface}.png")], capture_output=True, timeout=30)
         entry["snapshot"] = snap
         if out:
             (Path(out) / f"thread-{surface}.json").write_text(json.dumps(snap, indent=1))

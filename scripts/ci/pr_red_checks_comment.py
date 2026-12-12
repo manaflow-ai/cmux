@@ -397,7 +397,7 @@ def git_head(pr, remote=None):
     remote = remote or os.environ.get("PR_HEAD_REMOTE") or "origin"
     try:
         # pr-head-ref: a ref read (ls-remote), not a fetch
-        out = subprocess.run(["git", "ls-remote", remote, f"refs/pull/{int(pr)}/head"], capture_output=True,
+        out = run_bounded(["git", "ls-remote", remote, f"refs/pull/{int(pr)}/head"], capture_output=True,
                              text=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError, ValueError):
         return None

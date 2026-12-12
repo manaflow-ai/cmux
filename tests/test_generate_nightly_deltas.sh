@@ -219,4 +219,55 @@ run_script "$TMP_DIR/first"
 cmp -s "$TMP_DIR/input/appcast-arm64.xml" "$TMP_DIR/first/appcast-arm64.xml" || fail "a first build changed the full feed"
 [ -z "$(cd "$TMP_DIR/first" && ls ./*.delta 2>/dev/null)" ] || fail "a first build produced deltas"
 
-echo "PASS: nightly deltas come from the three newest earlier builds and a 24 h and a 72 h old one, signed, named per track, in the feed, each item keeping its first-publish date"
+# Oversized deltas (>=70% of full DMG size) are discarded in both keyed and
+# prebuild-only runs, and stripped from the revised appcast XML.
+printf '{"assets":[%s,%s,%s]}\n' \
+  "$(asset 1 "$PREFIX-arm64-106.dmg" 2)" \
+  "$(asset 2 "$PREFIX-arm64-107.dmg" 1)" \
+  "$(asset 3 "$PREFIX-arm64-$NEW.dmg" 0)" > "$TMP_DIR/oversized.json"
+cat > "$TMP_DIR/tools/generate_appcast" <<'EOF'
+#!/usr/bin/env python3
+import email.utils, os, pathlib, re, sys, urllib.parse
+args = sys.argv[1:]
+archives = pathlib.Path(args[-1])
+prefix = args[args.index("--download-url-prefix") + 1]
+maximum = int(args[args.index("--maximum-deltas") + 1]) if "--maximum-deltas" in args else 0
+builds = sorted((int(re.search(r"-(\d+)\.dmg$", p.name).group(1)), p.name) for p in archives.glob("*.dmg"))
+new, new_name = builds[-1]
+deltas = ""
+for old, _ in sorted(builds[:-1], reverse=True)[:maximum]:
+    name = f"cmux NEXT{new}-{old}.delta"
+    # 107 -> small (3 bytes = 27% of 11-byte DMG); 106 -> oversized (9 bytes = 82% >= 70%).
+    payload = b"ok!" if old == 107 else b"123456789"
+    (archives / name).write_bytes(payload)
+    deltas += (f'<enclosure url="{prefix}{urllib.parse.quote(name)}" sparkle:deltaFrom="{old}" '
+               f'length="{len(payload)}" type="application/octet-stream" sparkle:edSignature="sig-{old}"/>')
+items = []
+for build, name in reversed(builds):
+    extra = f"<sparkle:deltas>{deltas}</sparkle:deltas>" if build == new and deltas else ""
+    stamp = email.utils.formatdate((archives / name).stat().st_mtime)
+    items.append(f"<item><title>{build}</title><pubDate>{stamp}</pubDate><sparkle:version>{build}</sparkle:version>"
+                 f"<sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>"
+                 f'<enclosure url="{prefix}{name}" length="{(archives / name).stat().st_size}" type="application/octet-stream" sparkle:edSignature="sig-{build}"/>'
+                 f"{extra}</item>")
+(archives / "appcast.xml").write_text(
+    '<?xml version="1.0" encoding="utf-8"?><rss version="2.0" '
+    'xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><title>cmux NEXT</title>'
+    + "".join(items) + "</channel></rss>")
+with open(archives.parent / "comp.txt", "w", encoding="utf-8") as fh:
+    fh.write(os.environ.get("SPARKLE_DELTA_COMPRESSION", ""))
+EOF
+chmod +x "$TMP_DIR/tools/generate_appcast"
+CMUX_TEST_RELEASE_JSON="$TMP_DIR/oversized.json" run_script "$TMP_DIR/pruned"
+[ -s "$TMP_DIR/pruned/$PREFIX-arm64-$NEW-107.delta" ] || fail "healthy 27% delta was unexpectedly pruned"
+[ ! -e "$TMP_DIR/pruned/$PREFIX-arm64-$NEW-106.delta" ] || fail "oversized 82% delta was not pruned"
+grep -q "discarding oversized delta $PREFIX-arm64-$NEW-106.delta" "$TMP_DIR/pruned.log" || fail "oversized delta discard was not logged"
+grep -q "107\.delta" "$TMP_DIR/pruned/appcast-arm64.xml" || fail "healthy delta missing from pruned appcast"
+! grep -q "106\.delta" "$TMP_DIR/pruned/appcast-arm64.xml" || fail "oversized delta still referenced in appcast"
+
+# When every delta is oversized, the empty <sparkle:deltas> wrapper is removed too.
+CMUX_TEST_RELEASE_JSON="$TMP_DIR/oversized.json" NIGHTLY_DELTA_MAX_RATIO_PERCENT=20 run_script "$TMP_DIR/pruned-all"
+[ -z "$(cd "$TMP_DIR/pruned-all" && ls ./*.delta 2>/dev/null)" ] || fail "expected all deltas pruned at 20% cap"
+! grep -q "<sparkle:deltas>" "$TMP_DIR/pruned-all/appcast-arm64.xml" || fail "empty <sparkle:deltas> wrapper left in appcast"
+
+echo "PASS: nightly deltas come from the three newest earlier builds and a 24 h and a 72 h old one, signed, named per track, size-guarded, in the feed, each item keeping its first-publish date"

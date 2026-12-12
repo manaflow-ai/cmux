@@ -114,7 +114,7 @@ class GitTree(Tree):
                                 capture_output=True, text=True, check=True).stdout
         self.paths = set(listed.splitlines())
         self._batch = subprocess.Popen(["git", "-C", str(root), "cat-file", "--batch"], stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE)
+                                       stdout=subprocess.PIPE, start_new_session=True)
 
     def read(self, rel: str) -> str | None:
         if rel in self.overlay:

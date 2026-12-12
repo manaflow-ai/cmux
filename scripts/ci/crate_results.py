@@ -443,7 +443,7 @@ class GitTree:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.cat = subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE,
-                                    stdout=subprocess.PIPE)
+                                    stdout=subprocess.PIPE, start_new_session=True)
         self.blobs: dict[str, bytes | None] = {}
 
     def files(self, commit: str) -> Files:

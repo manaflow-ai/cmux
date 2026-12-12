@@ -88,6 +88,7 @@ sys.path.insert(0, str(HERE))
 import gh_http  # noqa: E402
 import gate_read  # noqa: E402
 import proof_record  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 STATUS_CONTEXT = "cmux/ui-proof"
 GATE_JOB = "ui proof status"
@@ -588,7 +589,7 @@ class GitTree:
 
     def __init__(self, rev: str = "HEAD", timeout: float = 120):
         self.rev, self.deadline = rev, time.monotonic() + timeout
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
+        out = run_bounded(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
                              timeout=timeout).stdout.decode("utf-8", "replace")
         self.blobs = {}
         for entry in out.split("\0"):
@@ -608,11 +609,11 @@ class GitTree:
             return
         env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
         try:
-            check = subprocess.run(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
+            check = run_bounded(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
                                    capture_output=True, text=True, timeout=self._left()).stdout
             missing = [line.split()[0] for line in check.splitlines() if line.endswith(" missing")]
             if missing:
-                subprocess.run(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
+                run_bounded(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
                                 "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
                                input="\n".join(missing) + "\n", capture_output=True, text=True, timeout=self._left())
         except (OSError, subprocess.SubprocessError):
@@ -630,7 +631,7 @@ class GitTree:
             raise OSError(path)
         self._left()
         if self._proc is None:
-            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
         self._proc.stdin.write(oid.encode() + b"\n")
         self._proc.stdin.flush()
         header = self._proc.stdout.readline().split()
@@ -1105,7 +1106,7 @@ def changed_files() -> list[str] | None:
 def show(path: str) -> str:
     """PATH's text at HEAD (a sparse checkout has not got it on disk; the blob filter fetches it)."""
     try:
-        return subprocess.run(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
+        return run_bounded(["git", "show", f"HEAD:{path}"], check=True, capture_output=True, text=True,
                               errors="replace", timeout=60).stdout
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise OSError(str(e)) from e
@@ -1116,7 +1117,7 @@ def show_both(path: str) -> list[str]:
     out = []
     for rev in ("HEAD", "HEAD^1"):
         try:
-            out.append(subprocess.run(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
+            out.append(run_bounded(["git", "show", f"{rev}:{path}"], check=True, capture_output=True, text=True,
                                       errors="replace", timeout=60).stdout)
         except subprocess.CalledProcessError:
             continue  # absent at that rev: added or deleted

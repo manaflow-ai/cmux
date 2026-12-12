@@ -42,6 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_paths_cover_inputs as filters  # noqa: E402  (GitHub's paths glob, the one implementation)
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -444,7 +445,7 @@ def merge_files(head_sha: str, root: Path = Path(".")) -> list[str] | None:
     `paths:` saw; an all-docs list proves nothing and the caller reads the API as before.
     """
     def git(*args: str) -> str:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True,
+        return run_bounded(["git", "-C", str(root), *args], capture_output=True, text=True, check=True,
                               timeout=60).stdout
     try:
         if git("rev-parse", "HEAD^2").strip() != head_sha:
@@ -519,7 +520,7 @@ def merge_commit_files(total: int) -> list[str] | None:
     for one label. ci.yml's fallback calls were 8,083 runner-min over 11-24 22Z..11-25 22Z. None when git cannot say,
     or lists fewer paths than the pull request's changed_files (TOTAL), which the caller treats as unread."""
     try:
-        done = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"],
+        done = run_bounded(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"],
                               capture_output=True, text=True, timeout=60, check=True)
     except (OSError, subprocess.SubprocessError):
         return None

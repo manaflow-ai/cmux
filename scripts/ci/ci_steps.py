@@ -171,6 +171,7 @@ CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
@@ -325,7 +326,7 @@ BUILT_INPUTS_CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".ca
 def _tree_key(root: Path, name: str) -> str | None:
     """A digest of the tree's contents as the builders read them, or None without git."""
     def git(*args: str) -> bytes:
-        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
+        return run_bounded(["git", "-C", str(root), *args], capture_output=True, check=True, timeout=60).stdout
 
     try:
         digest = hashlib.sha256(f"{name}\0".encode())
@@ -661,7 +662,7 @@ def reusable(step: Step) -> bool:
 def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
     """(path, mode, object id) of every tracked path of the checkout's HEAD; None when git cannot say."""
     try:
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"], cwd=root, capture_output=True,
+        out = run_bounded(["git", "ls-tree", "-r", "-z", "--full-tree", "HEAD"], cwd=root, capture_output=True,
                              timeout=60, check=True).stdout.decode("utf-8", "surrogateescape")
     except (OSError, subprocess.SubprocessError):
         return None
@@ -677,7 +678,7 @@ def tracked_files(root: Path) -> list[tuple[str, str, str]] | None:
 
 def head_tree(root: Path) -> str | None:
     try:
-        return subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=root, capture_output=True, text=True,
+        return run_bounded(["git", "rev-parse", "HEAD^{tree}"], cwd=root, capture_output=True, text=True,
                               timeout=30, check=True).stdout.strip() or None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -793,7 +794,7 @@ def diff_base_states(root: Path, base: str, paths: list[str]) -> dict[str, str] 
     if not paths:
         return {}
     try:
-        out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", *paths], cwd=root,
+        out = run_bounded(["git", "ls-tree", "-z", "--full-tree", base, "--", *paths], cwd=root,
                              capture_output=True, timeout=60, check=True).stdout.decode("utf-8", "surrogateescape")
     except (OSError, subprocess.SubprocessError):
         return None

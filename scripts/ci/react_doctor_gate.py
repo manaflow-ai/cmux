@@ -39,6 +39,8 @@ import os
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -110,7 +112,7 @@ def scan(binary, project, out_dir):
     env = {**os.environ, "REACT_DOCTOR_NO_TELEMETRY": "1", "NO_COLOR": "1"}
     cmd = [binary, ".", "-y", "--no-score", "--no-supply-chain", "--blocking", "none",
            "--json", "--json-out", out]
-    result = subprocess.run(cmd, cwd=directory, env=env, capture_output=True, text=True, timeout=1200)
+    result = run_bounded(cmd, cwd=directory, env=env, capture_output=True, text=True, timeout=1200)
     if result.returncode != 0 or not os.path.exists(out):
         sys.stderr.write(result.stderr[-4000:])
         raise RuntimeError(f"react-doctor exited {result.returncode} on {project}")

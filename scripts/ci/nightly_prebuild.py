@@ -77,6 +77,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from github_refusal import describe, refusal  # noqa: E402
 import gh_http  # noqa: E402
 import nightly_prebuild_r2 as r2_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
 # Every job that takes the app: today's one job, and the signer visit once the publication leaves the signer.
@@ -318,7 +319,7 @@ class R2Handoff:
             path = handoff.parent / name
             if not path.is_file():
                 raise R2Miss(f"the handoff has no {path}")
-            subprocess.run(
+            run_bounded(
                 [sys.executable, str(uploader), "--file", str(path), "--endpoint-url", endpoint,
                  "--bucket", bucket, "--key", f"{self.prefix}/{name}", "--cache-control", cache_control,
                  "--content-type", types[name], "--write-once"],
@@ -714,7 +715,7 @@ def source_sha() -> str:
     if sha:
         return sha
     try:
-        return subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
+        return run_bounded(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True,
                               timeout=30).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -994,7 +995,7 @@ def service_download(run_id: str, download: Path, timeout: float) -> bool:
     if not (os.environ.get("ACTIONS_RUNTIME_TOKEN") and os.environ.get("ACTIONS_RESULTS_URL")):
         return False
     try:
-        done = subprocess.run(
+        done = run_bounded(
             [sys.executable, str(Path(__file__).with_name("fetch_run_artifact.py")), "--name", artifact_name(run_id),
              "--dest", str(download), "--budget", str(max(30, int(timeout) - 10))],
             check=False, timeout=timeout, env={**os.environ, "TMPDIR": str(download)},
@@ -1066,7 +1067,7 @@ def stage_archive(run_id: str, workdir: Path, timeout: float, r2: R2Handoff | No
                     if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
                         shutil.rmtree(download, ignore_errors=True)
                         Path(download).mkdir()
-                    subprocess.run(
+                    run_bounded(
                         [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
                          "--name", artifact_name(run_id), "--out", download],
                         check=True, timeout=remaining("REST artifact download"), env={**os.environ, "TMPDIR": download},

@@ -144,7 +144,7 @@ class SlimTest(unittest.TestCase):
         step = {"name": "sim 1/1", "mode": "test", "worker": None, "args": ["test", "ui=X", "video", "slim"]}
         job = {"ref": "h" * 40, "script": ios_verify.SIM_SCRIPT, "args": ["test", "ui=X", "video"], "state": "done",
                "exit_code": 0}
-        with mock.patch.object(ios_verify.subprocess, "run",
+        with mock.patch.object(ios_verify, "run_bounded",
                                return_value=subprocess.CompletedProcess([], 0, json.dumps(job), "")):
             got = ios_verify.finished_step(step, "h" * 40, ["abc"])
         self.assertEqual(got["result"], "pass")

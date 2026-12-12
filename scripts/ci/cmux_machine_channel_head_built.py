@@ -39,6 +39,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 TARGETS = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl")
 ROUTER = "pr-router.yml"
@@ -80,15 +81,15 @@ def has_both(api: Api, run_id: int, prefix: str) -> bool:
 def tree_key(rev: str) -> str:
     """REV's v2 tree key, fetching REV at depth 1 first when the checkout is shallow (the route job's), or ''."""
     try:
-        shallow = subprocess.run(
+        shallow = run_bounded(
             ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
             check=False, capture_output=True, text=True, timeout=30,
         ).stdout.strip() == "true"
-        subprocess.run(
+        run_bounded(
             ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
             check=False, capture_output=True, timeout=30,
         )
-        out = subprocess.run(
+        out = run_bounded(
             [sys.executable, "-I", str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev],
             check=False, capture_output=True, text=True, timeout=30,
         )

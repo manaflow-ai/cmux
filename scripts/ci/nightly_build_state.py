@@ -72,6 +72,8 @@ import subprocess
 import sys
 import time
 from typing import Mapping
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 STATE_ROOT = 'Library/Caches/cmux-nightly-next'
 INCREMENTAL_STATE = 'incremental.json'
@@ -209,7 +211,7 @@ def worker_pid() -> int:
     pid = os.getpid()
     for _ in range(64):
         try:
-            out = subprocess.run(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True,
+            out = run_bounded(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True,
                                  timeout=10, check=False).stdout.split(None, 1)
         except (OSError, subprocess.TimeoutExpired):
             return 0
@@ -227,7 +229,7 @@ def live_worker(pid: int) -> bool:
     if pid <= 1:
         return False
     try:
-        command = subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True,
+        command = run_bounded(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True,
                                  timeout=10, check=False).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return True  # cannot tell: treat the holder as live

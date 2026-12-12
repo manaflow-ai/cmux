@@ -39,6 +39,8 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 RUNNER_PROCESSES = {"Runner.Worker", "Runner.Listener", "run.sh", "run-helper.sh", "runsvc.sh"}
 HOOK_VARIABLES = ("ACTIONS_RUNNER_HOOK_JOB_STARTED", "ACTIONS_RUNNER_HOOK_JOB_COMPLETED")
@@ -143,10 +145,10 @@ def linux_table(tracking: str) -> dict[int, Proc] | None:
 def mac_table(tracking: str) -> dict[int, Proc] | None:
     uid = str(os.getuid())
     try:
-        listing = subprocess.run(["/bin/ps", "-E", "-U", uid, "-ww", "-o", "pid=,ppid=,command="],
+        listing = run_bounded(["/bin/ps", "-E", "-U", uid, "-ww", "-o", "pid=,ppid=,command="],
                                  stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
                                  env={"LC_ALL": "C"}, errors="replace")
-        cwds = subprocess.run(["/usr/sbin/lsof", "-nP", "-w", "-a", "-u", uid, "-d", "cwd", "-Fpn"],
+        cwds = run_bounded(["/usr/sbin/lsof", "-nP", "-w", "-a", "-u", uid, "-d", "cwd", "-Fpn"],
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, errors="replace")
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -183,7 +185,7 @@ def developer_dir() -> str:
     if chosen:
         return chosen
     try:
-        return subprocess.run(["/usr/bin/xcode-select", "-p"], stdin=subprocess.DEVNULL, capture_output=True,
+        return run_bounded(["/usr/bin/xcode-select", "-p"], stdin=subprocess.DEVNULL, capture_output=True,
                               text=True, timeout=20).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""

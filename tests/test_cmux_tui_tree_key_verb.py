@@ -24,6 +24,11 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=ROOT, capture_output=True, text=True, timeout=120)
 
 
+def read(stdout: str) -> subprocess.CompletedProcess:
+    """A git read run_bounded answered with STDOUT."""
+    return subprocess.CompletedProcess([], 0, stdout, None)
+
+
 class TreeKeyVerb(unittest.TestCase):
     def test_key_verb_matches_bare_form(self):
         bare = run("--version", "v2", "HEAD")
@@ -66,12 +71,12 @@ class TreeKeyInputList(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_revision_own_list(self):
-        with mock.patch.object(self.module.subprocess, "check_output", return_value="tree revision-only\n"):
+        with mock.patch.object(self.module, "run_bounded", return_value=read("tree revision-only\n")):
             self.assertEqual(self.module.inputs_text("old"), "tree revision-only\n")
 
     def test_confirmed_legacy_absence_uses_checkout_list(self):
         missing = subprocess.CalledProcessError(128, ["git", "show"])
-        with mock.patch.object(self.module.subprocess, "check_output", side_effect=[missing, ""]):
+        with mock.patch.object(self.module, "run_bounded", side_effect=[missing, read("")]):
             self.assertEqual(self.module.inputs_text("old"), "tree checkout-only\n")
 
     def test_unreadable_tree_cannot_use_checkout_list(self):
@@ -80,7 +85,7 @@ class TreeKeyInputList(unittest.TestCase):
             subprocess.TimeoutExpired(["git", "ls-tree"], 60),
         ):
             with self.subTest(failure=failure), mock.patch.object(
-                self.module.subprocess, "check_output",
+                self.module, "run_bounded",
                 side_effect=[subprocess.CalledProcessError(128, ["git", "show"]), failure],
             ):
                 with self.assertRaisesRegex(RuntimeError, "cannot determine whether"):
@@ -89,8 +94,8 @@ class TreeKeyInputList(unittest.TestCase):
     def test_non_blob_input_list_is_rejected(self):
         listing = f"040000 tree {'a' * 40}\t{self.module.INPUTS_PATH}"
         with mock.patch.object(
-            self.module.subprocess, "check_output",
-            side_effect=[subprocess.CalledProcessError(128, ["git", "show"]), listing],
+            self.module, "run_bounded",
+            side_effect=[subprocess.CalledProcessError(128, ["git", "show"]), read(listing)],
         ):
             with self.assertRaisesRegex(RuntimeError, "is not a blob"):
                 self.module.inputs_text("old")

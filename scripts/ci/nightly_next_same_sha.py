@@ -18,6 +18,7 @@ import sys  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from nightly_version import Refused, SOURCE, published_source  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 def local_ancestor(sha, published, repo):
@@ -35,7 +36,7 @@ def local_ancestor(sha, published, repo):
         if not mirror.is_dir():
             continue
         try:
-            result = subprocess.run(
+            result = run_bounded(
                 ["git", "--no-replace-objects", "-c", f"safe.directory={mirror}", f"--git-dir={mirror}",
                  "merge-base", "--is-ancestor", sha, published],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, env=env,

@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterator
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA_GENERATION = 2
 FORMAT_GENERATION = "app-host-products-tar-gz-v1"
@@ -858,11 +860,11 @@ def acquire(
     return _fallback_result(store, started, waited=True)
 
 def github_metadata(identity: Identity) -> dict:
-    raw = subprocess.check_output(
+    raw = run_bounded(
         ["gh", "api", f"repos/{identity.repository}/actions/artifacts/{identity.artifact_id}"],
         text=True,
         timeout=20,
-    )
+     stdout=subprocess.PIPE, check=True).stdout
     return json.loads(raw)
 
 

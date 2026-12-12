@@ -70,6 +70,8 @@ import threading
 import time
 from pathlib import Path
 from urllib.parse import unquote
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SWIFTPM_VERBS = ("build", "test")
 SWIFTPM_TOOLS = ("swift-build", "swift-test")
@@ -252,7 +254,7 @@ def remote_pins(package: Path) -> list[tuple[str, str]]:
 
 
 def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = None) -> dict:
-    done = subprocess.run([swift, "package", "dump-package", "--package-path", str(path)],
+    done = run_bounded([swift, "package", "dump-package", "--package-path", str(path)],
                           capture_output=True, text=True, timeout=600, env={**os.environ, **(env or {})})
     if done.returncode != 0:
         raise RuntimeError(f"dump-package {path} exited {done.returncode}: {done.stderr.strip()[-400:]}")
@@ -260,12 +262,12 @@ def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = 
 
 
 def pin_manifest_blobs(git: list[str], ref: str, env: dict[str, str], *, local_timeout: int = 0) -> dict[str, bytes]:
-    names = subprocess.run(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
+    names = run_bounded(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
                            capture_output=True, text=True).stdout.split()
     manifests = [name for name in names if MANIFEST.fullmatch(name)]
     if "Package.swift" not in manifests:
         raise ValueError(f"{ref} has no Package.swift")
-    return {name: subprocess.run(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
+    return {name: run_bounded(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
                                  capture_output=True).stdout for name in manifests}
 
 
@@ -294,8 +296,8 @@ def pin_manifests(location: str, revision: str, into: Path) -> None:
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0",
                    GIT_HTTP_LOW_SPEED_LIMIT=os.environ.get("GIT_HTTP_LOW_SPEED_LIMIT", GIT_HTTP_LOW_SPEED_LIMIT),
                    GIT_HTTP_LOW_SPEED_TIME=os.environ.get("GIT_HTTP_LOW_SPEED_TIME", GIT_HTTP_LOW_SPEED_TIME))
-        subprocess.run(git + ["init", "-q"], check=True, env=env, timeout=60)
-        subprocess.run(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
+        run_bounded(git + ["init", "-q"], check=True, env=env, timeout=60)
+        run_bounded(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
                        check=True, env=env, timeout=600, capture_output=True)
         blobs = pin_manifest_blobs(git, "FETCH_HEAD", env)
     for name, body in blobs.items():
@@ -435,7 +437,7 @@ def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[s
 
 def toolchain_identity(swift: str) -> str:
     found = shutil.which(swift)
-    version = subprocess.run([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
+    version = run_bounded([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
     return f"{os.path.realpath(found) if found else swift} {os.environ.get('DEVELOPER_DIR', '')} {version.strip()}"
 
 

@@ -216,6 +216,8 @@ import urllib.parse
 import urllib.request
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 FULL_CI = "full-ci"
 # The start of the red-head base merge rule's reason (head_tier docstring, cut b).
@@ -426,7 +428,7 @@ def local_compare(base: str, sha: str) -> dict | None:
     shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
     def have(rev: str) -> bool:
-        return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+        return run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                               timeout=30).returncode == 0
 
     def fetch(rev: str, depth: int) -> None:
@@ -453,7 +455,7 @@ def local_compare(base: str, sha: str) -> dict | None:
             break
         if deepen:
             _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
-        found = subprocess.run(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
+        found = run_bounded(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
         if found.returncode == 0 and found.stdout.strip():
             merge_base = found.stdout.strip()
             break
@@ -1027,7 +1029,7 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=60).stdout
+    return run_bounded(["git", *args], check=True, capture_output=True, text=True, timeout=60).stdout
 
 
 def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchronize",)) -> dict | None:
@@ -1053,7 +1055,7 @@ def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchr
             return parents, int(stamp.split()[-2]), message.strip()
 
         def have(rev: str) -> bool:
-            return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+            return run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                                   timeout=30).returncode == 0
 
         # A depth only bounds the download in a checkout that is already shallow (CI's); in a full clone it would
@@ -1143,7 +1145,7 @@ def pushed_on_top(before: str, sha: str, depth: int = 30) -> bool:
         shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
         def commit(rev: str) -> tuple[str, list[str]]:
-            if subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+            if run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                               timeout=30).returncode != 0:
                 _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth + 1}"] if shallow else []),
                      "--filter=tree:0", "origin", sha)
@@ -1213,7 +1215,7 @@ def _load_at_head(root: str, rel: str) -> dict:
     if data:
         return data
     try:
-        out = subprocess.run(["git", "-C", root, "show", f"HEAD:{rel}"], capture_output=True, text=True,
+        out = run_bounded(["git", "-C", root, "show", f"HEAD:{rel}"], capture_output=True, text=True,
                              timeout=20, check=False)
         parsed = json.loads(out.stdout) if out.returncode == 0 else {}
     except (OSError, ValueError, subprocess.SubprocessError):
