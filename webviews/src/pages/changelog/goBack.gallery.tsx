@@ -3,8 +3,9 @@
 // reverting the app to the previous nightly was slow, sometimes did not work, and needed a better
 // UI. One entry names the build ("Go Back to nightly 4288034 from Nov 10"); "Other builds" opens
 // the last few, each with its date and first change. Three looks, `footer` ships.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { componentEntry } from "../../gallery/format";
+import { installScrollers, SCROLLER_FADE_ATTRIBUTE } from "../../scrollers";
 import { createStrings } from "../shared/i18n";
 import type { GoBackLook } from "./GoBack";
 import table from "./generated/strings.json";
@@ -92,6 +93,30 @@ const builds: RecentBuildRow[] = [
   },
 ];
 
+const manyBuilds: RecentBuildRow[] = [
+  ...builds,
+  {
+    build: "4274811904401",
+    version: "1.0.0-nightly.4274811904401",
+    date: "2026-11-08",
+    installed: false,
+    kept: false,
+    switchable: true,
+    pulled: false,
+    titles: ["Tighten startup listener sizing and workspace wrapper admission"],
+  },
+  {
+    build: "4269304112201",
+    version: "1.0.0-nightly.4269304112201",
+    date: "2026-11-07",
+    installed: false,
+    kept: false,
+    switchable: true,
+    pulled: false,
+    titles: ["Use sparse checkout pattern for fast worktree clones"],
+  },
+];
+
 type State = { kind: "idle" } | { kind: "going"; build?: string } | { kind: "failed"; message: string };
 
 type Props = {
@@ -102,11 +127,30 @@ type Props = {
   nothingKept?: boolean;
   theme?: "dark" | "light";
   compact?: boolean;
+  many?: boolean;
 };
 
-function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark", compact = false }: Props) {
+function GoBackGallery({
+  look,
+  open,
+  state,
+  nothingKept = false,
+  theme = "dark",
+  compact = false,
+  many = false,
+}: Props) {
   const [strings] = useState(() => createStrings(table));
   const noop = () => undefined;
+  const rows = many ? manyBuilds : builds;
+  useEffect(() => {
+    const root = document.documentElement;
+    const hadFade = root.hasAttribute(SCROLLER_FADE_ATTRIBUTE);
+    root.setAttribute(SCROLLER_FADE_ATTRIBUTE, "");
+    installScrollers(document);
+    return () => {
+      if (!hadFade) root.removeAttribute(SCROLLER_FADE_ATTRIBUTE);
+    };
+  }, []);
   const width = compact ? 288 : 340;
   return (
     <div className="wn-gallery-stage" style={{ colorScheme: theme, width: width + 20, padding: "var(--ds-space-2)" }}>
@@ -134,11 +178,11 @@ function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark",
             openChangelog: noop,
             dismiss: noop,
             goBack: async () => null,
-            builds: async () => builds,
+            builds: async () => rows,
           }}
           look="release"
           goBackLook={look}
-          goBackFixture={{ builds, open, state }}
+          goBackFixture={{ builds: rows, open, state }}
         />
       </div>
     </div>
@@ -171,6 +215,16 @@ export default componentEntry<Props>({
       props: { look: "footer", open: true },
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelectorAll(".wn-goback-build").length === builds.length);
+      },
+    },
+    "footer-open-scrolling": {
+      note: "Six builds overflowing the list: the reserved composer scrollbar lane stays clear of the clickable rows and their Go back pills.",
+      props: { look: "footer", open: true, many: true },
+      play: async (ctx) => {
+        await ctx.waitFor(() => {
+          const list = ctx.document.querySelector<HTMLElement>(".wn-goback-builds");
+          return list != null && list.scrollHeight > list.clientHeight;
+        });
       },
     },
     "footer-light": {

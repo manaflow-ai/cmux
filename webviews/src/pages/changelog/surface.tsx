@@ -9,7 +9,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { languageDirection, UiProvider } from "../../ui/UiProvider";
 import { routeChipHost } from "./ChangePullRequest";
-import { CARD_SCROLL_ATTRIBUTE } from "../../scrollers";
+import { CARD_SCROLL_ATTRIBUTE, SCROLLER_FADE_ATTRIBUTE } from "../../scrollers";
 import { NATIVE_GLASS_ATTRIBUTE } from "../../ui/glass/glassState";
 import type { PageClient } from "../shared/pageClient";
 import { createStrings } from "../shared/i18n";
@@ -83,6 +83,8 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   // The sidebar draws the Updated card's glass natively under this page (SidebarUpdatedCardHost):
   // the lens draws no wallpaper copy over it, not even around a tooltip's glass.
   if (kind === "updated") document.documentElement.setAttribute(NATIVE_GLASS_ATTRIBUTE, "");
+  // Shown scrollers in the popover (GoBack build list) auto-fade at rest like the composer and sidebar.
+  if (kind === "updated-notes") document.documentElement.setAttribute(SCROLLER_FADE_ATTRIBUTE, "");
   const call = (op: string, params: unknown = {}) => void client?.call(op, params).catch(() => undefined);
   // A row (the card's list, or its changes beside the sidebar) opens What's New at its change. Only a
   // row's target goes to the host: a button's click event passed along is not one.
