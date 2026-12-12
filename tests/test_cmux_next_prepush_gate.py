@@ -1916,6 +1916,37 @@ let package = Package(
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_the_visible_only_check_judges_the_whole_tree_and_blocks(self):
+        # The gate judges only what a push adds: #45106 and #46112 merged with a hit in a new file (no baseline row)
+        # before a gate had judged them on the tip, and no job ran the check on the whole tree, so the base stayed red
+        # unseen for 12 days. The checks job runs it whole-tree, blocking, on pull requests too.
+        command = "python3 -I scripts/cmux-next/check-visible-only.py"
+        name = "Lists draw only the visible rows"
+        workflow = (SOURCE / ".github/workflows/cmux-next.yml").read_text(encoding="utf-8")
+        self.assertIn(f"      - name: {name}\n        id: visible-only\n        continue-on-error: true\n"
+                      f"        run: {command}\n", workflow, "the checks job has no whole-tree visible-only step")
+        self.assertIn(f"${{{{ steps.visible-only.outcome }}}}|{name}\n", workflow, "the verdict step must read it")
+        style = workflow.split("          STYLE_CHECKS: |\n", 1)[1].split("          EVENT_NAME:", 1)[0]
+        self.assertNotIn(name, style, "a warn-only step lets the hit merge")
+        pr_checks = (SOURCE / "scripts/ci/cmux-next-pr-checks.txt").read_text(encoding="utf-8").splitlines()
+        self.assertIn(command, pr_checks, "the fast gates' checks-job gate must run it on a pull request")
+        # What that command answers for the leak: a hit in a new file with no row, in a tree that was clean.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            new = root / "Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FileExplorer/TableRows.swift"
+            new.parent.mkdir(parents=True)
+            new.write_text("func show(table: NSTableView) {\n    table.reloadData()\n}\n", encoding="utf-8")
+            (root / "scripts/cmux-next").mkdir(parents=True)
+            (root / "scripts/cmux-next/visible-only-baseline.tsv").write_text("# path\trule\thits\n", encoding="utf-8")
+            result = subprocess.run(["python3", "-I", str(SOURCE / "scripts/cmux-next/check-visible-only.py"), str(root)],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("TableRows.swift has 1 [visible-only-reload-data] hit(s), baseline 0", result.stderr)
+        # And this tree is clean, so the step is green where it lands.
+        result = subprocess.run(["python3", "-I", str(SOURCE / "scripts/cmux-next/check-visible-only.py"), str(SOURCE)],
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_the_app_id_special_cases_guard_rules_hold(self):
         # Zero first-party privilege (docs/app-store-platonic-ideal.md 5): the guard's own rule tests.
         result = subprocess.run(["bash", str(SOURCE / "scripts/cmux-next/tests/check-app-id-special-cases.test.sh")],

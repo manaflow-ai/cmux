@@ -79,6 +79,8 @@ python3 -I scripts/cmux-next/check-perf-source-guard.py
 # No fleet host names in gallery fixtures
 python3 tests/test_cmux_next_fixture_host_names.py
 python3 -I scripts/cmux-next/check-fixture-host-names.py
+# Lists draw only the visible rows
+python3 -I scripts/cmux-next/check-visible-only.py
 # Kill switches are declared, tied to a PR and unexpired
 python3 tests/test_cmux_next_kill_switches.py
 python3 -I scripts/cmux-next/check-kill-switches.py

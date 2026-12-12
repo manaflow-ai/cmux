@@ -22,10 +22,8 @@ Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlanOfferRow.sw
 Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/AddressSuggestions.swift	visible-only-eager-stack-in-scroll	1
 Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PageMenu.swift	visible-only-eager-stack-in-scroll	2
 Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PageMenu.swift	visible-only-foreach-unstable-id	1
-Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoContent.swift	visible-only-subviews-teardown	2
+Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoContent.swift	visible-only-subviews-teardown	1
 Packages/macOS/CmuxNext/Sources/CmuxNextAgentPermissions/UI/PermissionRequestCardView.swift	visible-only-subviews-teardown	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FileExplorerSectionView.swift	visible-only-reload-data	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FindSectionView.swift	visible-only-reload-data	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/BrowserDownloadsPopup.swift	visible-only-eager-stack-in-scroll	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/HostPressure/HostPressurePopover.swift	visible-only-subviews-teardown	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/PromptBarView.swift	visible-only-subviews-teardown	1

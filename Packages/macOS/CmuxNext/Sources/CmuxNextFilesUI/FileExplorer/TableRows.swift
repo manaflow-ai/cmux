@@ -64,7 +64,7 @@ package final class TableRows<Row: Equatable, ID: Hashable> {
         switch RowDiff.between(old, new, id: id, limit: Self.diffLimit) {
         case .reloadAll:
             fullReloads += 1
-            table.reloadData()
+            table.reloadData()  // visible-only: the fallback past RowDiff's diffLimit; cells only for rows in view
         case .update(let removed, let inserted, let changed):
             if !removed.isEmpty || !inserted.isEmpty {
                 table.beginUpdates()

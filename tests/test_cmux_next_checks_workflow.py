@@ -247,6 +247,7 @@ class ChecksJobStructure(unittest.TestCase):
         "Daemon capabilities export is fresh",
         "App capability references are listed",
         "Capability texts never say update the app",
+        "Lists draw only the visible rows",
     }
 
     def style_checks(self) -> list[str]:

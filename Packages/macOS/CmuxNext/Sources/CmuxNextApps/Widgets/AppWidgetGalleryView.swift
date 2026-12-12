@@ -47,6 +47,8 @@ final class AppWidgetGalleryView: NSView {
 
     /// Shows `rows` (none: the empty state).
     func show(_ rows: [Row]) {
+        // visible-only: rebuilt once per popup open (AppWidgetGallery.show), one row per widget the installed apps
+        // declare, each a live preview laid out by hand; not a list that changes while it is shown.
         document.subviews.forEach { $0.removeFromSuperview() }
         let width = Self.width
         let inset = Metrics.space4

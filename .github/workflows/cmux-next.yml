@@ -227,6 +227,7 @@ on:
       - scripts/cmux-next/check-ui-font.py
       - tests/test_ui_font.py
       - scripts/cmux-next/check-fixture-host-names.py
+      - scripts/cmux-next/*visible-only*
       - tests/test_cmux_next_fixture_host_names.py
       - schemas/instrument/**
       - scripts/cmux-next/gen-instrument-tokens.py
@@ -642,6 +643,7 @@ on:
       - scripts/cmux-next/check-ui-font.py
       - tests/test_ui_font.py
       - scripts/cmux-next/check-fixture-host-names.py
+      - scripts/cmux-next/*visible-only*
       - tests/test_cmux_next_fixture_host_names.py
       - schemas/instrument/**
       - scripts/cmux-next/gen-instrument-tokens.py
@@ -2179,6 +2181,12 @@ jobs:
           python3 tests/test_cmux_next_fixture_host_names.py
           python3 -I scripts/cmux-next/check-fixture-host-names.py
 
+      # Why: 2026-12-01-checks-visible-only.md
+      - name: Lists draw only the visible rows
+        id: visible-only
+        continue-on-error: true
+        run: python3 -I scripts/cmux-next/check-visible-only.py
+
       # Why: 2026-11-24-checks-45.md, note-158
       - name: Kill switches are declared, tied to a PR and unexpired
         id: kill-switches
@@ -2387,6 +2395,7 @@ jobs:
             ${{ steps.app-store-rules.outcome }}|App Store review rules (cmux-next-ios intents, Info.plist)
             ${{ steps.perf-source-guard.outcome }}|Perf source guard (no window capture or CATransaction.flush)
             ${{ steps.fixture-host-names.outcome }}|No fleet host names in gallery fixtures
+            ${{ steps.visible-only.outcome }}|Lists draw only the visible rows
             ${{ steps.kill-switches.outcome }}|Kill switches are declared, tied to a PR and unexpired
             ${{ steps.checks-structure.outcome }}|Checks job structure
             ${{ steps.tier-routing.outcome }}|Tier routing
