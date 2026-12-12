@@ -298,7 +298,9 @@ async fn take_over_holder(
         map.insert(listener_handover::PARAM_INIT.to_owned(), serde_json::json!(true));
         map.insert(listener_handover::PARAM_PROMPTS.to_owned(), serde_json::json!(true));
     }
+    crate::daemon::hgd(format_args!("timing ask shutdown"));
     let answer = client.request(crate::rpc::method::MUX_SHUTDOWN, params).await;
+    crate::daemon::hgd(format_args!("timing shutdown answered ok={}", answer.is_ok()));
     #[cfg(unix)]
     if let (Some(side), Ok(answer)) = (side, &answer) {
         let kinds: Vec<String> = answer

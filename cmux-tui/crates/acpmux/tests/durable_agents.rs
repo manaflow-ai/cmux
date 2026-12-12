@@ -249,7 +249,8 @@ impl Daemon {
         let mut command = std::process::Command::new(&self.exe);
         daemon_env::apply(&mut command, &self.home, daemon_env::Agents::StandIn, &[]);
         command
-            .args(["daemon", "run", "--listen", "127.0.0.1:0", "--ready-fd", "1", "--log", "warn"])
+            .args(["daemon", "run", "--listen", "127.0.0.1:0", "--ready-fd", "1", "--log"])
+            .arg(std::env::var("HGAP_LOG").unwrap_or_else(|_| "warn".to_owned()))
             .args(extra)
             .env("ACPMUX_HOME", &self.home)
             .env("ACPMUX_SOCKET", &self.socket)
@@ -370,10 +371,23 @@ impl Daemon {
 /// A started daemon's ready line (`"ready":true`), past any log line it printed first; empty when
 /// its stdout closed without one.
 fn ready_line(child: &mut Child) -> String {
+    let pid = child.id();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
     let mut ready = String::new();
     while stdout.read_line(&mut ready).unwrap() > 0 && !ready.contains("\"ready\":true") {
+        if std::env::var_os("HGAP_LOG").is_some() {
+            eprint!("[d{pid}] {ready}");
+        }
         ready.clear();
+    }
+    if std::env::var_os("HGAP_LOG").is_some() {
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            while stdout.read_line(&mut line).unwrap_or(0) > 0 {
+                eprint!("[d{pid}] {line}");
+                line.clear();
+            }
+        });
     }
     ready
 }

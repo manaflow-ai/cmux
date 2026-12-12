@@ -3934,7 +3934,7 @@ async fn dispatch_method(
         // A chat's older turns, read from its Claude Code transcript (`hub/native_history.rs`).
         method::MUX_NATIVE_HISTORY => crate::hub::native_history::handle(hub, &params).await,
         method::MUX_SHUTDOWN => {
-            tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: handler");
+            crate::daemon::hgd(format_args!("timing handler"));
             // Stopping the daemon ends what runs at the VM boundary too: the owner's call only
             // (`hub/vm_boundary.rs`).
             let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
@@ -3991,7 +3991,7 @@ async fn dispatch_method(
             // answer, and the daemon serves on.
             let restart = params.get("restart").and_then(Value::as_bool) == Some(true);
             let handoff = if restart {
-                tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: prepare");
+                crate::daemon::hgd(format_args!("timing prepare"));
                 // Build off this frame too: direct boxing leaves a large stack temporary.
                 let reason = shutdown_reason(&params);
                 heap(|| crate::daemon::prepare_handoff(&reason)).await

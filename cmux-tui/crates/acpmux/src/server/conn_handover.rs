@@ -185,6 +185,10 @@ impl Movable {
     pub(crate) fn settle(&self, between_lines: bool) -> bool {
         let plain = self.plain.load(Ordering::SeqCst);
         let parks = between_lines && (plain || self.asked_to_capture());
+        crate::daemon::hgd(format_args!(
+            "settle fd{} between_lines={between_lines} plain={plain} parks={parks}",
+            self.fd
+        ));
         let state = match (parks, plain) {
             (false, _) => KEPT,
             (true, true) => PARKED,
@@ -223,6 +227,13 @@ impl Movable {
     /// it: the connection reads on and ends as it did before captures.
     pub(crate) async fn resumed(&self) {
         let waited = tokio::time::timeout(BEGIN_WITHIN, self.resume.notified()).await;
+        if waited.is_err() {
+            crate::daemon::hgd(format_args!(
+                "cap fd{} begin_within passed state={}",
+                self.fd,
+                self.state.load(Ordering::SeqCst)
+            ));
+        }
         if waited.is_err()
             && self
                 .state
@@ -265,7 +276,16 @@ impl Movable {
     }
 
     /// The writer reached the fence: nothing of this connection is written from here.
+    pub(crate) fn fd_dbg(&self) -> i32 {
+        self.fd
+    }
+
     pub(crate) fn fenced(&self) {
+        crate::daemon::hgd(format_args!(
+            "cap fd{} fenced prev_state={}",
+            self.fd,
+            self.state.load(Ordering::SeqCst)
+        ));
         self.moved.store(true, Ordering::SeqCst);
         self.state.store(CAPTURED, Ordering::SeqCst);
     }
@@ -326,6 +346,18 @@ pub(crate) async fn hand(
     while !parked.0.iter().all(|m| m.settled()) && tokio::time::Instant::now() < until {
         tokio::time::sleep(LOOK).await;
     }
+    for m in parked.0.iter() {
+        crate::daemon::hgd(format_args!(
+            "hand fd{} state={} movable={} plain={} waited_ms={}",
+            m.fd,
+            m.state.load(Ordering::SeqCst),
+            m.movable(),
+            m.plain.load(Ordering::SeqCst),
+            (tokio::time::Instant::now() + SETTLE_WITHIN)
+                .saturating_duration_since(until)
+                .as_millis()
+        ));
+    }
     let mut sent = 0;
     for movable in parked.0.iter().filter(|m| m.movable()) {
         // Before the send: from here this daemon neither writes to the socket nor shuts it down.
@@ -334,7 +366,9 @@ pub(crate) async fn hand(
         // the descriptor is this connection's open socket for the whole call.
         let fd = unsafe { std::os::fd::BorrowedFd::borrow_raw(movable.fd) };
         let state = movable.captured.lock().unwrap_or_else(PoisonError::into_inner).take();
+        crate::daemon::hgd(format_args!("hand send fd{}", movable.fd));
         if let Err(e) = send(fd, state) {
+            crate::daemon::hgd(format_args!("hand send fd{} failed: {e}", movable.fd));
             movable.moved.store(false, Ordering::SeqCst);
             tracing::warn!("connection handover stopped after {sent}: {e}");
             break;
