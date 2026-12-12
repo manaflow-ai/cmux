@@ -202,13 +202,13 @@ enum BluetoothStrings {
         t("phone.bluetooth.connectCable", "Connect this iPhone to the Mac with a cable and unlock it.")
     }
     static var permission: String {
-        t("phone.bluetooth.permission", "Allow cmux Remote to use Bluetooth in System Settings > Privacy & Security.")
+        t("phone.bluetooth.permission", "Allow cmux to use Bluetooth: open Set Up iPhone and click Allow Bluetooth.")
     }
     static var helperOff: String {
-        t("phone.bluetooth.helperOff", "Turn on Computer Use in cmux to drive this iPhone over Bluetooth.")
+        t("phone.bluetooth.helperOff", "cmux can’t use Bluetooth yet: open Set Up iPhone and click Allow Bluetooth.")
     }
     static var pair: String {
-        t("phone.bluetooth.pair", "Turn on Bluetooth on the iPhone and the Mac, and pair them in the iPhone's Bluetooth settings.")
+        t("phone.bluetooth.pair", "Pair this iPhone with the Mac: open Set Up iPhone and follow the Pair step.")
     }
 
     private static func t(_ key: StaticString, _ english: String.LocalizationValue) -> String {

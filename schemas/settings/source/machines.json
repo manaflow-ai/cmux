@@ -1,5 +1,5 @@
 {
-  "$comment": "Settings rows of this Mac's machines, phones, Cloud and connectors (Computer Use, free model, SSH links, Cloud workspaces, worktree and build cache cleanup, iPhone, Mac Screen, cmux Remote, Device Hub, iMessage). Each list is one run of rows in SettingsSchema.all; gen-settings-sources.py writes the Swift (SettingsSchema+Machines*.generated.swift).",
+  "$comment": "Settings rows of this Mac's machines, phones, Cloud and connectors (Computer Use, iPhone Use, free model, SSH links, Cloud workspaces, worktree and build cache cleanup, iPhone, Mac Screen, cmux Remote, Device Hub, iMessage). Each list is one run of rows in SettingsSchema.all; gen-settings-sources.py writes the Swift (SettingsSchema+Machines*.generated.swift).",
   "lists": [
     {
       "name": "computerUse",
@@ -76,135 +76,6 @@
             "permission",
             "look only",
             "approve"
-          ]
-        },
-        {
-          "key": "iphoneUse.mode",
-          "name": "iphoneUseMode",
-          "note": "How much agents may do with the phones this Mac sees (iPhone Use); the raw values are cmux-phone-core's (iphone_use::Mode). Simulators are always approved under Approved Phones.",
-          "title": {
-            "key": "settings.iphoneUse.mode",
-            "text": "iPhone Use"
-          },
-          "help": {
-            "key": "settings.iphoneUse.mode.help",
-            "text": "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time."
-          },
-          "summary": {
-            "key": "settings.iphoneUse.mode.summary",
-            "text": "What agents may do with your phones"
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "approvedPhones",
-              "title": {
-                "key": "settings.iphoneUse.mode.approvedPhones",
-                "text": "Approved Phones"
-              }
-            },
-            {
-              "value": "askEveryTime",
-              "title": {
-                "key": "settings.iphoneUse.mode.askEveryTime",
-                "text": "Ask Every Time"
-              }
-            },
-            {
-              "value": "fullAccess",
-              "title": {
-                "key": "settings.iphoneUse.mode.fullAccess",
-                "text": "Full Access"
-              }
-            },
-            {
-              "value": "off",
-              "title": {
-                "key": "settings.iphoneUse.mode.off",
-                "text": "Off"
-              }
-            }
-          ],
-          "default": "approvedPhones",
-          "swift_enum": {
-            "name": "IPhoneUseMode",
-            "generated": true
-          },
-          "keywords": [
-            "iphone use",
-            "iphone",
-            "phone",
-            "simulator",
-            "agents",
-            "automation",
-            "access",
-            "permission",
-            "approve"
-          ]
-        },
-        {
-          "key": "iphoneUse.driver",
-          "name": "iphoneUseDriver",
-          "note": "Which driver drives a real iPhone when an agent names none (iPhone Use); the raw values are cmux-phone-core's (iphone_use::DriverSetting). Bluetooth is iPhone Use's way (the owner, 2026-12-11) and the default; Automatic tries bluetooth, xctest, mirroring; xctest and mirroring are for development. An agent's `driver` argument still wins.",
-          "title": {
-            "key": "settings.iphoneUse.driver",
-            "text": "iPhone Driver"
-          },
-          "help": {
-            "key": "settings.iphoneUse.driver.help",
-            "text": "How cmux drives a real iPhone. Bluetooth is the supported way; the others are for development."
-          },
-          "summary": {
-            "key": "settings.iphoneUse.driver.summary",
-            "text": "How cmux drives a real iPhone"
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "bluetooth",
-              "title": {
-                "key": "settings.iphoneUse.driver.bluetooth",
-                "text": "Bluetooth"
-              }
-            },
-            {
-              "value": "auto",
-              "title": {
-                "key": "settings.iphoneUse.driver.auto",
-                "text": "Automatic"
-              }
-            },
-            {
-              "value": "xctest",
-              "title": {
-                "key": "settings.iphoneUse.driver.xctest",
-                "text": "Developer"
-              }
-            },
-            {
-              "value": "mirroring",
-              "title": {
-                "key": "settings.iphoneUse.driver.mirroring",
-                "text": "iPhone Mirroring"
-              }
-            }
-          ],
-          "default": "bluetooth",
-          "page_hidden": "Bluetooth is iPhone Use's way; the other drivers are for development, set from the palette, cmux settings or MCP",
-          "palette_shown": true,
-          "swift_enum": {
-            "name": "IPhoneUseDriver",
-            "generated": true
-          },
-          "keywords": [
-            "iphone use",
-            "iphone",
-            "driver",
-            "developer mode",
-            "xctest",
-            "bluetooth",
-            "mirroring",
-            "real phone"
           ]
         },
         {
@@ -585,6 +456,145 @@
             "pointer",
             "advanced",
             "background"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "iphoneUse",
+      "section": "general",
+      "group": {
+        "key": "settings.group.iphoneUse",
+        "text": "iPhone Use"
+      },
+      "rows": [
+        {
+          "key": "iphoneUse.mode",
+          "name": "iphoneUseMode",
+          "note": "How much agents may do with the phones this Mac sees (iPhone Use); the raw values are cmux-phone-core's (iphone_use::Mode). Simulators are always approved under Approved Phones.",
+          "title": {
+            "key": "settings.iphoneUse.mode",
+            "text": "iPhone Use"
+          },
+          "help": {
+            "key": "settings.iphoneUse.mode.help",
+            "text": "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time."
+          },
+          "summary": {
+            "key": "settings.iphoneUse.mode.summary",
+            "text": "What agents may do with your phones"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "approvedPhones",
+              "title": {
+                "key": "settings.iphoneUse.mode.approvedPhones",
+                "text": "Approved Phones"
+              }
+            },
+            {
+              "value": "askEveryTime",
+              "title": {
+                "key": "settings.iphoneUse.mode.askEveryTime",
+                "text": "Ask Every Time"
+              }
+            },
+            {
+              "value": "fullAccess",
+              "title": {
+                "key": "settings.iphoneUse.mode.fullAccess",
+                "text": "Full Access"
+              }
+            },
+            {
+              "value": "off",
+              "title": {
+                "key": "settings.iphoneUse.mode.off",
+                "text": "Off"
+              }
+            }
+          ],
+          "default": "approvedPhones",
+          "swift_enum": {
+            "name": "IPhoneUseMode",
+            "generated": true
+          },
+          "keywords": [
+            "iphone use",
+            "iphone",
+            "phone",
+            "simulator",
+            "agents",
+            "automation",
+            "access",
+            "permission",
+            "approve"
+          ]
+        },
+        {
+          "key": "iphoneUse.driver",
+          "name": "iphoneUseDriver",
+          "note": "Which driver drives a real iPhone when an agent names none (iPhone Use); the raw values are cmux-phone-core's (iphone_use::DriverSetting). Bluetooth is iPhone Use's way (the owner, 2026-12-11) and the default; Automatic tries bluetooth, xctest, mirroring; xctest and mirroring are for development. An agent's `driver` argument still wins.",
+          "title": {
+            "key": "settings.iphoneUse.driver",
+            "text": "iPhone Driver"
+          },
+          "help": {
+            "key": "settings.iphoneUse.driver.help",
+            "text": "How cmux drives a real iPhone. Bluetooth is the supported way; the others are for development."
+          },
+          "summary": {
+            "key": "settings.iphoneUse.driver.summary",
+            "text": "How cmux drives a real iPhone"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "bluetooth",
+              "title": {
+                "key": "settings.iphoneUse.driver.bluetooth",
+                "text": "Bluetooth"
+              }
+            },
+            {
+              "value": "auto",
+              "title": {
+                "key": "settings.iphoneUse.driver.auto",
+                "text": "Automatic"
+              }
+            },
+            {
+              "value": "xctest",
+              "title": {
+                "key": "settings.iphoneUse.driver.xctest",
+                "text": "Developer"
+              }
+            },
+            {
+              "value": "mirroring",
+              "title": {
+                "key": "settings.iphoneUse.driver.mirroring",
+                "text": "iPhone Mirroring"
+              }
+            }
+          ],
+          "default": "bluetooth",
+          "page_hidden": "Bluetooth is iPhone Use's way; the other drivers are for development, set from the palette, cmux settings or MCP",
+          "palette_shown": true,
+          "swift_enum": {
+            "name": "IPhoneUseDriver",
+            "generated": true
+          },
+          "keywords": [
+            "iphone use",
+            "iphone",
+            "driver",
+            "developer mode",
+            "xctest",
+            "bluetooth",
+            "mirroring",
+            "real phone"
           ]
         }
       ]

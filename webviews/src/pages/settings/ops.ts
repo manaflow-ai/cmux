@@ -269,7 +269,7 @@ export type HostLists = {
   settings_file?: string | null;
   /** Computer Use Setup (Agents): helper grants; null while unknown. */
   computer_use?: ComputerUseState | null;
-  /** Settings > Computer Use > iPhone Use: the saved iPhone approvals; null or absent until the app sends them. */
+  /** Settings > iPhone Use: the saved iPhone approvals; null or absent until the app sends them. */
   iphone_use?: IPhoneUseState | null;
   /** Settings > Mobile: iPhone host status, space and phones; text localized by host. */
   iphone?: IPhoneHostState | null;
@@ -3293,9 +3293,9 @@ export const settingsPageActions = [
   // Settings > Computer Use > Saved Approvals: forget or change an app's answer (args `{app_id}`, `{app_id, decision}`), run via the worker's approvals control message.
   "computerUse.approval.forget",
   "computerUse.approval.set",
-  // Settings > Computer Use > iPhone Use > Saved iPhone Approvals: forget a phone's answer (args `{phone}`).
+  // Settings > iPhone Use > Saved iPhone Approvals: forget a phone's answer (args `{phone}`).
   "phone.approval.forget",
-  // Settings > Computer Use > iPhone Use: Set up iPhone… opens Set Up iPhone (args `{}`).
+  // Settings > iPhone Use: Set up iPhone… opens Set Up iPhone (args `{}`).
   "phone.setupGuide",
   "import.card",
   "importFromBrowser",

@@ -339,7 +339,7 @@ pub(super) const RULES: &str = "cmux iPhone Use: see and drive the iPhones and s
     password or a one-time code, and stop before sending a message, paying, buying, deleting or \
     changing an account or security setting that the person did not ask for: say what is left. \
     A refused call (iphone_use_off, phone_never_allowed, approval_denied) is final: tell the \
-    person which setting in Settings > Computer Use > iPhone Use would allow it.";
+    person which setting in Settings > iPhone Use would allow it.";
 
 impl IpTool {
     pub(super) fn descriptor_json(&self) -> Value {

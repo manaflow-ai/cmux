@@ -31,6 +31,25 @@ import Testing
         #expect(Set(choices.map(\.value)) == ["fullAccess", "approvedPhones", "askEveryTime", "off"])
     }
 
+    /// iPhone Use is its own feature (the owner, 2026-12-11): its rows are their own group, drawn on their own
+    /// Settings page beside Computer Use, and nothing of it is on the Computer Use page.
+    @Test func iPhoneUseHasItsOwnSettingsPage() throws {
+        for path in [IPhoneUseSettings.modePath, IPhoneUseSettings.driverPath] {
+            let row = try #require(SettingsSchema.descriptor(for: path))
+            #expect(row.group == "iPhone Use", Comment(rawValue: row.id))
+        }
+        let page = try #require(SettingsPageLayout.specs.first { $0.id == "iphoneUse" })
+        #expect(page.symbol == "iphone")
+        #expect(page.groups.contains { $0.group == "settings.group.iphoneUse" })
+        #expect(page.lead.contains(.iphoneUse))
+        let computerUse = try #require(SettingsPageLayout.specs.first { $0.id == "computerUse" })
+        #expect(!computerUse.lead.contains(.iphoneUse))
+        #expect(!computerUse.groups.flatMap(\.keys).contains { $0.hasPrefix("iphoneUse.") })
+        let order = SettingsPageLayout.specs.map(\.id)
+        let cu = try #require(order.firstIndex(of: "computerUse")), ip = try #require(order.firstIndex(of: "iphoneUse"))
+        #expect(ip == cu + 1, "beside Computer Use in the sidebar")
+    }
+
     @Test(arguments: IPhoneUseMode.allCases)
     func aModeInTheFileApplies(_ mode: IPhoneUseMode) {
         let snapshot = iphoneUse(.object(["iphoneUse": .object(["mode": .string(mode.rawValue)])]))

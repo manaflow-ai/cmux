@@ -1538,14 +1538,14 @@ Object.assign(variants, {
     steps: [wait('[data-card="computer-use"] [data-denied-app="name:Notes"]'), focusDenied],
     note: "A short custom deny list: Restore Defaults is enabled; Add a Running App offers Safari, Notes and Figma.",
   }),
-  // Settings > Computer Use > iPhone Use (IPhoneUseCard, plans/cmux-next/iphone-use.md): Approved Phones
+  // Settings > iPhone Use, its own page (IPhoneUseCard, plans/cmux-next/iphone-use.md): Approved Phones
   // by default with no saved answers, saved iPhone approvals with Forget, Full Access, and Off.
-  "iphone-use-default": variant("computerUse", {
+  "iphone-use-default": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },
     steps: [wait('[data-card="iphone-use"] [data-iphone-mode]'), focusIPhoneUse],
     note: "Approved Phones by default: simulators need no approval, each iPhone asks once; no saved answers yet.",
   }),
-  "iphone-use-approvals": variant("computerUse", {
+  "iphone-use-approvals": variant("iphoneUse", {
     host: {
       ...host,
       computer_use: computerUseReady,
@@ -1559,13 +1559,13 @@ Object.assign(variants, {
     steps: [wait('[data-card="iphone-use"] [data-iphone-approval]'), focusIPhoneApprovals],
     note: "Saved iPhone Approvals: one phone always allowed, one never, each with Forget (phone.approval.forget).",
   }),
-  "iphone-use-full-access": variant("computerUse", {
+  "iphone-use-full-access": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },
     options: { values: { "iphoneUse.mode": "fullAccess" } },
     steps: [wait('[data-card="iphone-use"] [data-iphone-mode="fullAccess"][data-checked]'), focusIPhoneUse],
     note: "Full Access: agents use any iPhone or simulator without asking.",
   }),
-  "iphone-use-off": variant("computerUse", {
+  "iphone-use-off": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },
     options: { values: { "iphoneUse.mode": "off" } },
     steps: [wait('[data-card="iphone-use"] [data-iphone-mode="off"][data-checked]'), focusIPhoneUse],

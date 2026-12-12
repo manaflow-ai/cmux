@@ -4,6 +4,7 @@
   "type": "MachineSettingsSchema",
   "lists": {
     "computerUse": ["computerUse", "ComputerUseSettings"],
+    "iphoneUse": ["iphoneUse", "IPhoneUseSettings"],
     "freeModel": ["freeModel", "FreeModelSettings"],
     "sshLinks": ["sshLinks", "SSHLinkHostsSetting"],
     "hosts": ["hosts", "HostsSetting"],

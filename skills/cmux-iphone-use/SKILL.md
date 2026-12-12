@@ -41,8 +41,8 @@ A real phone is driven over Bluetooth: the Mac is its keyboard and
 pointer. Leave `driver` out; cmux uses the setting `iphoneUse.driver`
 (`bluetooth` by default; `xctest` and `mirroring` are for development
 only). When `ip_status` shows no driver ready, ask the person to open
-**Set Up iPhone** (the phone tab's link, Settings > Computer Use >
-iPhone Use, or `cmux phone setup`); the phone steps are theirs.
+**Set Up iPhone** (the phone tab's link, Settings > iPhone Use, or
+`cmux phone setup`); the phone steps are theirs.
 
 ## Scripting it in one call
 
@@ -69,8 +69,8 @@ steps are `not_run`.
 
 ## Permission
 
-The person's setting Settings > Computer Use > iPhone Use
-(`iphoneUse.mode`) decides:
+The person's setting Settings > iPhone Use (`iphoneUse.mode`)
+decides:
 
 - **Approved phones** (default): simulators freely; a real phone asks the
   person the first time, and they can remember the answer.

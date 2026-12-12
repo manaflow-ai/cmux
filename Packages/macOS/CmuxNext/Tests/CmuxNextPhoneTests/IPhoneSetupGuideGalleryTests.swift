@@ -4,8 +4,9 @@ import ImageIO
 import Testing
 @testable import CmuxNextPhone
 
-/// Set Up iPhone's stills, light and dark, for every state: no phone, the Mac's Bluetooth off, the helper off, each
-/// Bluetooth step current, ready (Try It), a Mac that can't, a development driver set, and a failed step. Written as PNGs under
+/// Set Up iPhone's stills, light and dark, for every state: looking, no phone, a phone not trusted yet, Bluetooth
+/// permission, the Mac's Bluetooth off, pairing (and waiting), AssistiveTouch (test, asking, no pointer), ready
+/// (Try It), a Mac that can't, a development driver set, and a failed step. Written as PNGs under
 /// `iphone-setup-guide-gallery/` in the package and bundled to `iphone-setup-guide-gallery.tar` for
 /// `cmux-ci run --artifact`. Runs only with `CMUX_TEST_REQUIRE_GUI` set (the fleet's opt-in for drawing tests).
 @MainActor @Suite(.serialized) struct IPhoneSetupGuideGalleryTests {
@@ -14,33 +15,38 @@ import Testing
 
     struct Variant {
         var name: String
-        var phone: PhoneDevice? = IPhoneSetupGuideTests.phone
-        var readiness: IPhoneDriverReadiness?
-        var mac: Bool? = true
-        var setting: IPhoneDriverSetting = .default
+        var facts: IPhoneSetupGuide.Facts
         var notice: String?
     }
 
     static var variants: [Variant] {
-        [
-            Variant(name: "no-phone", phone: nil, readiness: nil),
-            Variant(name: "mac-bluetooth-off", readiness: nil, mac: false),
-            Variant(name: "helper-off", readiness: .unavailable(BluetoothStrings.helperOff)),
-            Variant(name: "allow-bluetooth", readiness: .needsSetup(BluetoothStrings.permission)),
-            Variant(name: "cable-and-trust", readiness: .needsSetup(BluetoothStrings.connectCable)),
-            Variant(name: "pair", readiness: .needsSetup(BluetoothStrings.pair)),
-            Variant(name: "ready-try-it", readiness: .ready),
-            Variant(name: "unavailable", readiness: .unavailable(BluetoothStrings.unavailable)),
-            Variant(name: "other-driver-set", readiness: .needsSetup(BluetoothStrings.pair), setting: .xctest),
-            Variant(name: "step-failed", readiness: .needsSetup(BluetoothStrings.pair),
-                    notice: "Couldn’t reach the iPhone. Check that it’s connected."),
+        let phone = IPhoneSetupGuideTests.phone
+        func facts(_ readiness: IPhoneDriverReadiness?, trusted: Bool? = true, mac: Bool? = true, pairing: Bool = false,
+                   pointer: IPhoneSetupGuide.PointerCheck = .untested, setting: IPhoneDriverSetting = .default) -> IPhoneSetupGuide.Facts {
+            IPhoneSetupGuide.Facts(phone: phone, trusted: trusted, readiness: readiness, macBluetoothOn: mac, pairing: pairing,
+                                   pointer: pointer, setting: setting, macName: "Aziz’s MacBook Pro")
+        }
+        return [
+            Variant(name: "looking", facts: IPhoneSetupGuide.Facts(phone: nil, looked: false)),
+            Variant(name: "no-phone", facts: IPhoneSetupGuide.Facts(phone: nil, macName: "Aziz’s MacBook Pro")),
+            Variant(name: "phone-not-trusted", facts: facts(.unavailable(BluetoothStrings.helperOff), trusted: false)),
+            Variant(name: "needs-bluetooth-permission", facts: facts(.needsSetup(BluetoothStrings.permission))),
+            Variant(name: "mac-bluetooth-off", facts: facts(.unavailable(BluetoothStrings.unavailable), mac: false)),
+            Variant(name: "needs-pairing", facts: facts(.needsSetup(BluetoothStrings.pair))),
+            Variant(name: "pairing-waiting", facts: facts(.needsSetup(BluetoothStrings.pair), pairing: true)),
+            Variant(name: "needs-assistivetouch", facts: facts(.ready)),
+            Variant(name: "assistivetouch-asking", facts: facts(.ready, pointer: .asking)),
+            Variant(name: "assistivetouch-no-pointer", facts: facts(.ready, pointer: .notSeen)),
+            Variant(name: "ready", facts: facts(.ready, pointer: .seen)),
+            Variant(name: "unavailable", facts: facts(.unavailable(BluetoothStrings.unavailable))),
+            Variant(name: "other-driver-set", facts: facts(.needsSetup(BluetoothStrings.pair), setting: .xctest)),
+            Variant(name: "step-failed", facts: facts(.ready), notice: "Couldn’t reach the iPhone. Check that it’s connected."),
         ]
     }
 
     static func render(_ variant: Variant, dark: Bool) throws -> CGImage {
         _ = NSApplication.shared
-        let guide = IPhoneSetupGuide.make(phone: variant.phone, readiness: variant.readiness, macBluetoothOn: variant.mac,
-                                          setting: variant.setting, macName: "Aziz’s MacBook Pro")
+        let guide = IPhoneSetupGuide.make(variant.facts)
         let view = IPhoneSetupGuideView()
         view.notice = variant.notice
         view.show(guide)

@@ -271,7 +271,7 @@ fn off_and_never_refuse_with_a_next_step_but_listing_still_works() {
     let off = decide("off", "sim:A", "look", json!({}), json!([]));
     assert_eq!(off["decision"], "deny");
     assert_eq!(off["reason"], "iphone_use_off");
-    assert!(off["message"].as_str().unwrap().contains("Settings > Computer Use > iPhone Use"));
+    assert!(off["message"].as_str().unwrap().contains("Settings > iPhone Use"));
     assert_eq!(decide("off", "sim:A", "discover", json!({}), json!([]))["decision"], "allow");
     let never = decide("fullAccess", "dev:B", "act", json!({"never": ["dev:B"]}), json!(["dev:B"]));
     assert_eq!(never["reason"], "phone_never_allowed");

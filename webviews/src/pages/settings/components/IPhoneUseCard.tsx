@@ -1,10 +1,10 @@
-// Settings > Computer Use > iPhone Use (plans/cmux-next/iphone-use.md): what agents may do with the
+// Settings > iPhone Use, its own page (plans/cmux-next/iphone-use.md): what agents may do with the
 // iPhones and simulators on this Mac. The card draws the mode (the schema row `iphoneUse.mode`,
 // which SectionView does not draw a second time: IPHONE_USE_ROWS) with a plain line per choice, and
 // the saved iPhone approvals from the host lists' `iphone_use`, live through
 // cmux.settings.host.changed, each with Forget, which runs the app action `phone.approval.forget`.
-// No permission rows: the grants iPhone Use needs are the Computer Use helper's, shown on the
-// Computer Use card above.
+// Set up iPhone… opens the Bluetooth onboarding (the app action `phone.setupGuide`), which asks for
+// the one Bluetooth permission itself; no permission rows here.
 import { useId } from "react";
 import { Button } from "../../../ui/Button";
 import { useRowState, useSettingsState, useStore } from "../context";

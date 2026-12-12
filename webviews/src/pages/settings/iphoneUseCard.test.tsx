@@ -1,4 +1,4 @@
-// Settings > Computer Use > iPhone Use (plans/cmux-next/iphone-use.md): the card under Computer Use
+// Settings > iPhone Use (plans/cmux-next/iphone-use.md): its own page, not part of Computer Use; the card
 // draws iphoneUse.mode as a picker with a line per mode (written through cmux.settings.set) and the
 // saved iPhone approvals from the host lists' `iphone_use`, live; Forget runs the app action
 // `phone.approval.forget` with the phone's id.
@@ -12,7 +12,7 @@ const restore = installDom();
 afterAll(() => restore());
 const { renderPage, settle } = await import("./testing");
 
-const PATH = "/settings/computerUse";
+const PATH = "/settings/iphoneUse";
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="iphone-use"]');
 type Entry = { op: string; params: unknown };
 const wrote = (log: Entry[], key: string, value: unknown) =>
@@ -36,14 +36,13 @@ const saved: IPhoneUseState = {
   ],
 };
 
-test("iPhone Use draws under Computer Use, and its mode row is drawn once", async () => {
+test("iPhone Use is its own page, and its mode row is drawn once", async () => {
   const page = await renderPage({ path: PATH });
   await settle();
-  const computerUse = page.container.querySelector<HTMLElement>('[data-card="computer-use"]')!;
   const element = card(page.container)!;
   expect(element).not.toBeNull();
-  // After the Computer Use card, in document order.
-  expect(computerUse.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Not part of Computer Use: that card is on its own page.
+  expect(page.container.querySelector('[data-card="computer-use"]')).toBeNull();
   expect(page.container.querySelectorAll('[data-row-key="iphoneUse.mode"]')).toHaveLength(1);
   expect(element.textContent).toContain("iPhone Use");
   expect(element.textContent).toContain("What agents may do with the iPhones and simulators this Mac sees.");
@@ -110,5 +109,14 @@ test("saved iPhone approvals list each phone's answer, follow the host live, and
   expect(ran(page.provider.log, "phone.approval.forget", { phone: "dev:00008140-AAAA" })).toBe(true);
   expect(card(page.container)!.querySelector('[data-iphone-approval="dev:00008140-AAAA"]')).toBeNull();
   expect(card(page.container)!.querySelector('[data-iphone-approval="dev:00008160-001074203A080036"]')).not.toBeNull();
+  page.unmount();
+});
+
+test("Computer Use no longer draws iPhone Use", async () => {
+  const page = await renderPage({ path: "/settings/computerUse" });
+  await settle();
+  expect(page.container.querySelector('[data-card="computer-use"]')).not.toBeNull();
+  expect(card(page.container)).toBeNull();
+  expect(page.container.querySelectorAll('[data-row-key="iphoneUse.mode"]')).toHaveLength(0);
   page.unmount();
 });

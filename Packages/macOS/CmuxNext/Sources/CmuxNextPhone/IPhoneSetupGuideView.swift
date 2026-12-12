@@ -1,7 +1,8 @@
 public import AppKit
 
-/// Draws an ``IPhoneSetupGuide``: a title, one numbered checklist (done, next, later), the Mac-side button on the
-/// next step, and when every step is done a Try It state; Check Again and Done at the bottom. No state of its own:
+/// Draws an ``IPhoneSetupGuide``: a title, a line saying what this does, one numbered checklist (done steps checked,
+/// one current step highlighted with its buttons, later steps dimmed), and when every step is done a Try It card;
+/// Check Again and Done at the bottom. No state of its own:
 /// ``show(_:)`` redraws from the model.
 @MainActor
 public final class IPhoneSetupGuideView: NSView {
@@ -53,14 +54,12 @@ public final class IPhoneSetupGuideView: NSView {
         header.orientation = .horizontal
         header.spacing = 10
         add(header, width: inner)
-        let subtitle = guide.phoneName.map(IPhoneSetupStrings.forPhone) ?? IPhoneSetupStrings.noPhone
-        add(label(subtitle, size: 12, weight: .medium, color: .secondaryLabelColor, width: inner), width: inner)
+        add(phoneLine(guide, width: inner), width: inner)
         add(label(IPhoneSetupStrings.intro, size: 12, color: .secondaryLabelColor, width: inner), width: inner)
         if let notice { add(label(notice, size: 12, color: .systemOrange, width: inner), width: inner) }
         switch guide.overall {
-        case .ready: add(readyCard(width: inner), width: inner)
         case .unavailable(let why): add(unavailableCard(why, width: inner), width: inner)
-        case .settingUp, .noPhone: break
+        case .ready, .settingUp, .noPhone, .looking: break
         }
         let list = NSStackView()
         list.orientation = .vertical
@@ -84,6 +83,7 @@ public final class IPhoneSetupGuideView: NSView {
             row.widthAnchor.constraint(equalToConstant: inner).isActive = true
         }
         add(list, width: inner)
+        if guide.overall == .ready { add(readyCard(width: inner), width: inner) }
         if let other = guide.otherDriver {
             add(label(IPhoneSetupStrings.otherDriver(IPhoneSetupStrings.driverName(other)), size: 11, color: .secondaryLabelColor, width: inner),
                 width: inner)
@@ -98,6 +98,23 @@ public final class IPhoneSetupGuideView: NSView {
     }
 
     // MARK: pieces
+
+    private func phoneLine(_ guide: IPhoneSetupGuide, width: CGFloat) -> NSView {
+        let text: String
+        let symbolName: String
+        let tint: NSColor
+        switch (guide.phoneName, guide.overall) {
+        case (let name?, _): (text, symbolName, tint) = (IPhoneSetupStrings.forPhone(name), "iphone", .labelColor)
+        case (nil, .looking): (text, symbolName, tint) = (IPhoneSetupStrings.looking, "iphone", .secondaryLabelColor)
+        default: (text, symbolName, tint) = (IPhoneSetupStrings.noPhone, "iphone.slash", .secondaryLabelColor)
+        }
+        let row = NSStackView(views: [symbol(symbolName, size: 13, tint: tint),
+                                      label(text, size: 13, weight: .semibold, color: tint, width: width - 24)])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.setAccessibilityIdentifier("phone.setupGuide.phone")
+        return row
+    }
 
     private func stepRow(_ step: IPhoneSetupGuide.Step, number: Int, macName: String, width: CGFloat) -> NSView {
         let mark: NSView
@@ -114,35 +131,60 @@ public final class IPhoneSetupGuideView: NSView {
         case .todo: mark.setAccessibilityElement(false)
         }
         let textWidth = width - 28 - 28
+        let titleColor: NSColor = switch step.state {
+        case .done: .secondaryLabelColor
+        case .current: .labelColor
+        case .todo: .tertiaryLabelColor
+        }
         let title = label(IPhoneSetupStrings.title(step.id), size: 13, weight: step.state == .current ? .semibold : .regular,
-                          color: step.state == .done ? .secondaryLabelColor : .labelColor, width: textWidth)
+                          color: titleColor, width: textWidth)
         let column = NSStackView(views: [title])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 4
-        if step.state != .done {
+        if step.state == .current {
             column.addArrangedSubview(label(IPhoneSetupStrings.detail(step.id, macName: macName), size: 11.5,
-                                            color: step.state == .current ? .secondaryLabelColor : .tertiaryLabelColor, width: textWidth))
+                                            color: .secondaryLabelColor, width: textWidth))
         }
-        if let action = step.action {
-            let button = self.button(IPhoneSetupStrings.button(action), primary: true, id: "step.\(action.rawValue)") { [weak self] in
-                self?.onStep(action)
-            }
+        if let note = step.note {
+            let color: NSColor = note == .macBluetoothOff || note == .noPointer ? .systemOrange : .labelColor
+            let line = label(IPhoneSetupStrings.note(note), size: 11.5, weight: .medium, color: color, width: textWidth)
+            line.setAccessibilityIdentifier("phone.setupGuide.note.\(note)")
+            column.addArrangedSubview(line)
+        }
+        if !step.actions.isEmpty {
+            let buttons = NSStackView(views: step.actions.enumerated().map { index, action in
+                self.button(IPhoneSetupStrings.button(action), primary: index == 0, id: "step.\(action.rawValue)") { [weak self] in
+                    self?.onStep(action)
+                }
+            })
+            buttons.orientation = .horizontal
+            buttons.spacing = 8
             column.setCustomSpacing(8, after: column.arrangedSubviews.last ?? title)
-            column.addArrangedSubview(button)
+            column.addArrangedSubview(buttons)
         }
         let row = NSStackView(views: [mark, column])
         row.orientation = .horizontal
         row.alignment = .top
         row.spacing = 10
         row.edgeInsets = NSEdgeInsets(top: 11, left: 14, bottom: 11, right: 14)
+        if step.state == .current {
+            row.wantsLayer = true
+            row.layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.08).cgColor
+        }
         row.setAccessibilityIdentifier("phone.setupGuide.step.\(step.id.rawValue)")
         return row
     }
 
+    /// The last state: every step done, what to try, and a button that shows the phone.
     private func readyCard(width: CGFloat) -> NSView {
-        card(symbol: "checkmark.seal.fill", tint: .systemGreen, title: IPhoneSetupStrings.readyTitle, body: IPhoneSetupStrings.readyBody,
-             width: width, id: "ready")
+        let card = card(symbol: "checkmark.seal.fill", tint: .systemGreen, title: IPhoneSetupStrings.readyTitle,
+                        body: IPhoneSetupStrings.readyBody, width: width, id: "ready")
+        guard let row = card as? NSStackView, let text = row.arrangedSubviews.last as? NSStackView else { return card }
+        let show = button(IPhoneSetupStrings.button(.tryIt), primary: true, id: "step.tryIt") { [weak self] in self?.onStep(.tryIt) }
+        text.setCustomSpacing(8, after: text.arrangedSubviews.last ?? show)
+        text.addArrangedSubview(show)
+        return card
     }
 
     private func unavailableCard(_ why: String, width: CGFloat) -> NSView {

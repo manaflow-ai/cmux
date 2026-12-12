@@ -97,10 +97,10 @@ public struct IPhoneUseRules {
                                saved: IPhoneUseSavedApprovals, session: Set<String>) -> IPhoneUseDecision {
         if access == .discover { return .allow }
         if mode == .off {
-            return .deny(code: "iphone_use_off", message: "iPhone Use is off on this Mac. The person can turn it on in Settings > Computer Use > iPhone Use (setting iphoneUse.mode).")
+            return .deny(code: "iphone_use_off", message: "iPhone Use is off on this Mac. The person can turn it on in Settings > iPhone Use (setting iphoneUse.mode).")
         }
         switch saved.decision(phone.description) {
-        case "never": return .deny(code: "phone_never_allowed", message: "The person chose Never for this phone. They can change it in Settings > Computer Use > iPhone Use.")
+        case "never": return .deny(code: "phone_never_allowed", message: "The person chose Never for this phone. They can change it in Settings > iPhone Use.")
         case "always": return .allow
         default: break
         }

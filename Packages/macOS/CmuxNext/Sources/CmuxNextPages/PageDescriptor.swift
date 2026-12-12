@@ -240,7 +240,7 @@ public extension PageDescriptor {
                   "palette.computerUse.setup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording", "palette.computerUse.restart",
                   // Settings › Computer Use › Saved Approvals (the person's own forget / always / never).
                   "computerUse.approval.forget", "computerUse.approval.set", "phone.approval.forget",
-                  // Settings › Computer Use › iPhone Use: Set up iPhone… opens the guide (no change of its own).
+                  // Settings › iPhone Use: Set up iPhone… opens the guide (no change of its own).
                   "phone.setupGuide",
                   // Settings › Import's cards (CmuxNextImportCards): a card's button, and Import from Browser.
                   "import.card", "importFromBrowser",
