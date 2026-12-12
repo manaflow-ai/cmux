@@ -89,7 +89,6 @@ Listed for the record, not changed here. Each one is either in `scripts/icon-sca
 | `sidebarGlyphInk` | tabIconSize × 11/16 | | Ink size inside the tab icon box. |
 | `OverflowButton.glyphSize` | iconRowSize | | |
 
-The remote-machine `cloud` is drawn by `TabItem+ShellIconTheme.swift`, `SidebarMapping+MachineIcon.swift`, `RemoteMachinesSidebar.swift` and `CloudPageService.swift` at these tokens. Its ink was enlarged in #53295 (20.5 × 16 in the 24 grid). The slot was left as it was.
 
 ## Open question for the design system lead
 
