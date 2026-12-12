@@ -1182,7 +1182,8 @@ final class ChatScrollBench: NSObject {
             // Loaded and still for a second, and the push has had two seconds to land.
             guard readyFrames >= 60, now - startedAt > 2 else { return }
         }
-        port.animateJumps()
+        // `CMUX_MOBILE_CHAT_BENCH_KEEP_REDUCE_MOTION=1`: the slot's Reduce Motion stays as it is (the jump's still route).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KEEP_REDUCE_MOTION"] != "1" { port.animateJumps() }
         plan(screen: scrollView.bounds.height)
         lastHeight = scrollView.contentSize.height
         lastCounts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk, list.layout.items.count]
