@@ -160,6 +160,13 @@ class WorkflowShape(unittest.TestCase):
                     result = subprocess.run(["bash", "-n"], input=run, text=True, capture_output=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_serial_rust_retry_uses_the_same_base_clippy_verdict(self):
+        steps = {step.get("id"): step for step in job(workflow(), "compile-rust")["steps"]}
+        verdict = "${{ steps.base-verdict.outputs.file }}"
+        for step_id in ("compile", "compile-serial"):
+            with self.subTest(step=step_id):
+                self.assertEqual(steps[step_id]["env"].get("CMUX_CLIPPY_BASE_VERDICT"), verdict)
+
     def test_name_job_and_runner(self):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
