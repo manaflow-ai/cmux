@@ -5,9 +5,13 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Pure voice-mode relay lifecycle reducer shared by cmux surfaces"
+description = "Shared voice relay lifecycle and dictation provider catalog"
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+url.workspace = true
 
 [lints]
 workspace = true
