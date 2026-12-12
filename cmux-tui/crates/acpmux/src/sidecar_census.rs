@@ -783,8 +783,16 @@ fn relays_for(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> boo
                 .and_then(|prefix| prefix.strip_suffix('-'))
                 .is_some_and(|prefix| !prefix.is_empty())
     });
-    program.starts_with('/')
-        && !is_interpreter(program)
+    // An agent may start under a bare name (`codex`): the path it was exec'd from then names it.
+    let program = if program.starts_with('/') {
+        program.as_str()
+    } else {
+        match who.exec.as_deref().and_then(Path::to_str) {
+            Some(exec) if exec.starts_with('/') => exec,
+            _ => return false,
+        }
+    };
+    !is_interpreter(program)
         && named
         && carries_wrapper_args(args, wrapper.args)
         && runs_file(who, program)
@@ -802,19 +810,36 @@ fn carries_wrapper_args(args: &[String], passed: &[String]) -> bool {
     if carries(passed) {
         return true;
     }
-    let mut own = Vec::new();
+    // The wrapper's own flags split what it passes on into runs; each run must reach the agent.
+    // `--settings VALUE` is one of them: the wrapper turns an inline JSON value into a file of
+    // its own, so the agent's `--settings` names that file, not the value the wrapper was given.
+    let mut runs: Vec<Vec<String>> = vec![Vec::new()];
+    let mut dropped = false;
     let mut words = passed.iter();
     while let Some(w) = words.next() {
         match w.as_str() {
-            "--autocompact" => {
+            "--autocompact" | "--settings" => {
                 words.next();
+                dropped = true;
+                runs.push(Vec::new());
             }
-            "--app" => {}
-            w if w.starts_with("--autocompact=") => {}
-            _ => own.push(w.clone()),
+            "--app" => {
+                dropped = true;
+                runs.push(Vec::new());
+            }
+            w if w.starts_with("--autocompact=") || w.starts_with("--settings=") => {
+                dropped = true;
+                runs.push(Vec::new());
+            }
+            _ => {
+                if let Some(run) = runs.last_mut() {
+                    run.push(w.to_owned());
+                }
+            }
         }
     }
-    own.len() < passed.len() && carries(&own)
+    runs.retain(|r| !r.is_empty());
+    dropped && !runs.is_empty() && runs.iter().all(|r| carries(r))
 }
 
 /// Whether `who` is a Claude Code Bash-tool shell: `/bin/zsh -c source ~/.claude/shell-snapshots/...`
