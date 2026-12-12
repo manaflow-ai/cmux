@@ -770,3 +770,28 @@ fn the_newest_page_asked_past_the_end_holds_to_the_logs_last_record() {
     }
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A reader at the log's end (a peer's cursor) gets the page the read would give, empty and held
+/// through the last record, without the log being opened; a cursor one short still reads it.
+#[test]
+fn a_cursor_at_the_logs_end_gets_an_empty_delta_without_a_read() {
+    let hub = hard_stopped();
+    let at_end =
+        handle(&hub, method::MUX_EVENTS, &json!({"sessionId": "c", "afterSeq": 5}), None).unwrap();
+    assert_eq!(seqs(&at_end), Vec::<u64>::new());
+    assert_eq!(at_end["hasMore"], false);
+    assert_eq!(at_end["lastSeq"], 5);
+    assert_eq!(at_end["pageThrough"], 5);
+    assert!(at_end.get("createdAt").is_some());
+    let short =
+        handle(&hub, method::MUX_EVENTS, &json!({"sessionId": "c", "afterSeq": 4}), None).unwrap();
+    assert_eq!(seqs(&short), [5]);
+    assert_eq!(short["pageThrough"], 5);
+    // Only a plain forward read is answered so: a page back, the prompt index and a recap read.
+    assert!(caught_up(Some(5), None, 5, 1, false, false).is_some());
+    assert!(caught_up(Some(5), Some(9), 5, 1, false, false).is_none());
+    assert!(caught_up(Some(5), None, 5, 1, true, false).is_none());
+    assert!(caught_up(Some(5), None, 5, 1, false, true).is_none());
+    assert!(caught_up(Some(4), None, 5, 1, false, false).is_none());
+    assert!(caught_up(None, None, 5, 1, false, false).is_none());
+}

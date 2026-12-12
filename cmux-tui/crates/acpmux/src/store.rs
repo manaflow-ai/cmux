@@ -885,7 +885,10 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
     Ok(window)
 }
 
+mod forward_seek;
 mod log_line;
+#[cfg(test)]
+pub(crate) use forward_seek::COLD_SEEK_OFF;
 pub(crate) use log_line::{Needle, SPAWN_AGENT, SUBAGENT_OBJECT};
 pub use log_line::{RecordHead, line_head};
 

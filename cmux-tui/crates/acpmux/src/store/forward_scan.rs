@@ -52,9 +52,16 @@ impl LocalStore {
         let start = self.segment_starts.start(id, &segments, after)?;
         for (n, (seg_index, path)) in segments.get(start..).unwrap_or_default().iter().enumerate() {
             let mut file = cold_segments::open_segment(path)?;
-            if n == 0 && after > 0 && file.local().is_some() {
-                let from = self.forward_seek_offset(id, *seg_index, &mut file, after)?;
-                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
+            // The segment that holds `after + 1` is read from a line at or before it, not from
+            // its start: a local one from the turn index's hint (`forward_seek_offset`), a cold
+            // one from its index's chunk first seqs (`forward_seek::seek_to_seq`).
+            if n == 0 && after > 0 {
+                if file.local().is_some() {
+                    let from = self.forward_seek_offset(id, *seg_index, &mut file, after)?;
+                    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(from))?;
+                } else {
+                    forward_seek::seek_to_seq(&mut file, after.saturating_add(1))?;
+                }
             }
             let mut reader = BufReader::with_capacity(256 * 1024, file);
             loop {
