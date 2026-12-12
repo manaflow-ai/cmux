@@ -263,7 +263,11 @@ class HandoffContract(unittest.TestCase):
                     self.values = values
                     self.archive_digest = values["archive_digest"]
 
-            fake_cache = types.SimpleNamespace(Identity=Identity)
+            fake_cache = types.SimpleNamespace(
+                Identity=Identity,
+                configured_existing_store=lambda: None,
+                materialize_nightly=lambda *_args: False,
+            )
 
             def fetch(_identity, destination, _helper):
                 destination.mkdir(parents=True)
