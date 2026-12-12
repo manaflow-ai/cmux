@@ -69,11 +69,14 @@ class ColdDarwinReroute(unittest.TestCase):
     def test_a_pinned_unit_divides_the_host_load_by_the_host_cores(self) -> None:
         # Run 49017385773 (2026-12-12): a unit pinned to 6 of 128 CPUs read "load 301.9 on 6 cores" and spilled; the
         # load is the host's, so its cores are the host's (nproc --all), whatever this process's affinity is.
-        cores = os.cpu_count() or 1
-        if not hasattr(os, "sched_setaffinity") or cores < 4:
+        if not hasattr(os, "sched_setaffinity"):
+            self.skipTest("needs Linux affinity")
+        cores = int(subprocess.run(["nproc", "--all"], capture_output=True, text=True, check=True).stdout)
+        if cores < 4:
             self.skipTest("needs Linux affinity and at least 4 CPUs")
         names = [step.get("name", "") for step in build_steps()]
         step = build_steps()[names.index(STEP)]
+        one = min(os.sched_getaffinity(0))  # a CPU this runner may use: a pinned runner may not have CPU 0
         load = 0.5 * cores - 0.5  # under the threshold on the host's cores, past it on one pinned CPU
         with tempfile.TemporaryDirectory() as tmp:
             loadavg = Path(tmp) / "loadavg"
@@ -81,7 +84,7 @@ class ColdDarwinReroute(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if k != "CORES"}
             env.update({"COLD": "false", "CROWDED_LOAD": "0.5", "LOADAVG": str(loadavg)})
             done = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True,
-                                  preexec_fn=lambda: os.sched_setaffinity(0, {0}))
+                                  preexec_fn=lambda: os.sched_setaffinity(0, {one}))
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn(f"on {cores} cores", done.stdout)
 
