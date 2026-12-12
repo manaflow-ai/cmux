@@ -77,7 +77,8 @@ import { projectForCloudOptions, useChatCloudOptions } from "./cloudOptions/chat
 import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
 import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
-import { errorMessage, isStartCancelled, knownRefusalText, startErrorMessage } from "./transportErrors";
+import { errorMessage, isStartCancelled, knownRefusalText, startCancelled, startErrorMessage } from "./transportErrors";
+import { canSubmitToAcpmux, type PendingSubmit } from "./sendWhenReady";
 import { pageHostClient } from "./pageHost";
 import { type NewTabChat, type NewTabHost, pickedNewTabApp } from "./newTabModel";
 import type { NewTabScreenActions } from "./newtab/NewTabScreen";
@@ -1273,26 +1274,35 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const reconnectingRef = useRef(false);
   /// The handshake named a chat acpmux still has to attach: the page draws it once the client's first frame (rows, title, modes) is in, or the open's hold has passed.
   const [awaitsChat, setAwaitsChat] = useState(false);
-  /// New Tab submits made before acpmux answered, run in order after (never dropped).
-  const pendingSubmits = useRef<Array<() => void>>([]);
-  const whenHandshaken = (run: () => void) => {
-    if (handshakenRef.current) run();
-    else pendingSubmits.current.push(run);
+  /// New Tab submits made before acpmux connected (or while reconnecting), run in order once actions are ready.
+  const newTabStartGeneration = useRef(0);
+  const pendingSubmits = useRef<PendingSubmit[]>([]);
+  const whenHandshaken = (run: () => void, cancel?: () => void) => {
+    if (canSubmitToAcpmux(handshakenRef.current)) run();
+    else pendingSubmits.current.push({ run, ...(cancel ? { cancel } : {}) });
   };
-  /// New Tab screen actions with submits (a prompt, a recent session) held until the handshake: the field types from first render, a chat needs acpmux.
+  /// New Tab screen actions with submits (a prompt, a recent session) held until acpmux actions are ready: the field types from first render, a chat needs acpmux.
   const withSubmitAfterHandshake = (actions: NewTabScreenActions): NewTabScreenActions => ({
     ...actions,
     onAsk: (...args) => {
+      const generation = newTabStartGeneration.current;
       setNewTabStartPage(newTabGeneration);
       newTabRetainsDraft.current = true;
       return new Promise<void>((resolve, reject) => {
-        whenHandshaken(() => {
-          try {
-            Promise.resolve(actions.onAsk(...args)).then(() => resolve(), reject);
-          } catch (error) {
-            reject(error);
-          }
-        });
+        whenHandshaken(
+          () => {
+            if (newTabStartGeneration.current !== generation) {
+              reject(startCancelled());
+              return;
+            }
+            try {
+              Promise.resolve(actions.onAsk(...args)).then(() => resolve(), reject);
+            } catch (error) {
+              reject(error);
+            }
+          },
+          () => reject(startCancelled()),
+        );
       });
     },
     onOpenSession: (...args) => whenHandshaken(() => actions.onOpenSession(...args)),
@@ -4768,7 +4778,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   /// when the chat composer is empty (the switch hands it back later).
   const startLeftDraft = useRef<{ text: string; attachments: ComposerAttachment[] } | undefined>(undefined);
   const returnedDraft = useRef<{ text: string; attachments: ComposerAttachment[] } | undefined>(undefined);
-  const newTabStartGeneration = useRef(0);
+  // A newer New Tab start, chat selection, or Cmd-T adoption fences any earlier pending start.
   const [sessionSelection, setSessionSelection] = useState<
     { sessionId: string; state: "pending" | "failed" } | undefined
   >();

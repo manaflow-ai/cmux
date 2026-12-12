@@ -191,3 +191,18 @@ export function untilAcpmuxTakesSends(page: { cmuxAcpmuxActions?: Record<string,
 export function acpmuxSendsReady(): void {
   for (const ready of [...connectWaiters]) ready();
 }
+
+export type PendingSubmit = { run: () => void; cancel?: () => void };
+
+/// Whether New Tab chat submits (`chat.new`, `chat.send`, `chat.select`) can run now:
+/// the host handshake completed and either the page's acpmux actions are installed or the host
+/// answered that this page has no acpmux daemon (`paneSends.noAcpmux`).
+export function canSubmitToAcpmux(
+  handshaken: boolean,
+  page: { cmuxAcpmuxActions?: Record<string, unknown> } = window,
+): boolean {
+  if (!handshaken) return false;
+  if (paneSends.noAcpmux) return true;
+  const actions = page.cmuxAcpmuxActions;
+  return Boolean(actions?.["chat.new"] && actions?.["chat.send"] && actions?.["chat.select"]);
+}
