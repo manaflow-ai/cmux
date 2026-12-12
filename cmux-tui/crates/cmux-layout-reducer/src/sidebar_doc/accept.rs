@@ -30,6 +30,15 @@
 //! workspace of the list. A drag that holds both kinds, or pinned rows of two
 //! top sections, refuses everywhere. Pin, Unpin and Add to Top are menu
 //! actions. Links, tabs and apps are not in the tier.
+//!
+//! A drag of live rows rests before a list's archived run: the reducer keeps
+//! an archived item after its unarchived siblings and puts a live row moved
+//! among the archived ones before the first of them (`archived_side`). So
+//! beside that run the table offers only the one gap the row rests in, where
+//! the two runs meet ([`live_gaps`]). The place after an archived group that
+//! ends the list, the gap under its last member as the card's edge reads it,
+//! is not offered: the row came to rest above the group's header. Inside an
+//! archived group every gap stays (the drop joins the group, `drop_plan`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -211,11 +220,42 @@ fn beside(dragged: &Dragged, parent: Option<&str>) -> Result<(), Refusal> {
     }
 }
 
+/// Whether a drag of live rows rests in the gaps before and after `row`: beside the archived run of the row's
+/// list, only before the run's first item (`archived_side`). Every gap among the members of an archived group,
+/// or a group under one, stays: the drop joins that group. `runs` keeps each list's first archived item, so a
+/// list is walked once per drag, not once per row.
+fn live_gaps<'a>(
+    doc: &'a Doc,
+    row: &Row,
+    runs: &mut HashMap<(String, Option<String>), Option<&'a str>>,
+) -> (bool, bool) {
+    let Some(item) = row.item.as_deref().and_then(|id| doc.item(id)) else { return (true, true) };
+    if !item.archived() {
+        return (true, true);
+    }
+    let in_archived_group =
+        row.parent.as_deref().and_then(|id| doc.item(id)).is_some_and(|group| {
+            group.archived() || doc.ancestors(group).iter().any(|above| above.archived())
+        });
+    if in_archived_group {
+        return (true, true);
+    }
+    let first = *runs.entry((row.section.clone(), row.parent.clone())).or_insert_with(|| {
+        doc.list(&row.section, row.parent.as_deref())
+            .find(|sibling| sibling.archived())
+            .map(|sibling| sibling.id.as_str())
+    });
+    (first == Some(item.id.as_str()), false)
+}
+
 /// The acceptance of every row for dragging `items` (item ids, or the row
 /// keys of unplaced live workspaces).
 pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String, Acceptance> {
     let dragged = dragged(doc, rows, items);
     let mut trees = TreeMachines::new();
+    let mut runs = HashMap::new();
+    // A drag of live rows only (no dragged item is archived): the gaps beside an archived run ([`live_gaps`]).
+    let live = !items.iter().any(|key| doc.item(key).is_some_and(Item::archived));
     let mut table = BTreeMap::new();
     for row in rows {
         if dragged.keys.contains(&row.key)
@@ -252,10 +292,21 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
             }
             _ => None,
         };
+        let (before, after) =
+            if live && sides.is_ok() { live_gaps(doc, row, &mut runs) } else { (true, true) };
         table.insert(
             row.key.clone(),
-            Acceptance { before: sides.is_ok(), into: into.is_ok(), after: sides.is_ok(), refusal },
+            Acceptance {
+                before: sides.is_ok() && before,
+                into: into.is_ok(),
+                after: sides.is_ok() && after,
+                refusal,
+            },
         );
     }
     table
 }
+
+#[cfg(test)]
+#[path = "accept_live_tests.rs"]
+mod live_tests;
