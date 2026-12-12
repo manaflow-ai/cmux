@@ -194,6 +194,7 @@ workflow_sha = "${{ github.sha }}"
 matrix_tools = {
     ".gitmodules", "scripts/ci/macos_matrix_gate.py", "scripts/ci/github_refusal.py",
     "scripts/ci/nightly-steps/macos-matrix-gate.sh", "scripts/ci/nightly-steps/toolchain-verify.sh",
+    "scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh",
     "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/gh_http.py", "scripts/ci/deadline_http.py",
     "scripts/fuzz/macos-matrix", "rust-toolchain.toml",
     "**/rust-toolchain.toml", ".node-version", ".node-version-22",
@@ -211,7 +212,7 @@ tool_checkouts = {
     "macos-matrix-vm-fallback": [matrix_tools],
     "publish-nightly-reel": [reel_tools, reel_tools | {"/scripts/ci/"}],
     # The shadow comparison reads recent git history and excludes the iOS verification tree.
-    "shadow-release-publisher": [{"/*", "!/cmux-next-ios/verify/"}],
+    "shadow-release-publisher": [{"/*", "!/cmux-next-ios/verify/", "/scripts/ci/result_key.py"}],
 }
 for name, expected_paths in tool_checkouts.items():
     if name not in workflow_jobs:
@@ -227,7 +228,9 @@ for name, expected_paths in tool_checkouts.items():
             ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
         check(checkout.get("ref") == ref, f"{name} must pin its tooling checkout to {ref}")
         sparse = checkout.get("sparse-checkout", checkout.get("sparse", ""))
-        check(set(sparse.split()) == sparse_paths, f"{name} must check out its expected tooling paths: {sorted(sparse_paths)}")
+        actual_paths = set(sparse.split())
+        check(actual_paths == sparse_paths, f"{name} tooling checkout: missing {sorted(sparse_paths - actual_paths)}, "
+              f"unexpected {sorted(actual_paths - sparse_paths)}")
 exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
           "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
           "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
