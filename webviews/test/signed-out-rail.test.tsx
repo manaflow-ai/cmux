@@ -233,7 +233,7 @@ test("a signed-out harness offers its own Log In alone, never credits or a key t
   const asked: string[] = [];
   const signIn = {
     signedOut: { codex: "codex login" },
-    logIn: () => undefined,
+    logIn: (harness: string, command: string) => asked.push(`${harness}: ${command}`),
     access: { addCredits: () => asked.push("credits") },
   };
   const { sent, catalog } = await mount({ harness: "claude", signIn });
@@ -242,24 +242,18 @@ test("a signed-out harness offers its own Log In alone, never credits or a key t
     openQuickPicker();
   });
   await act(async () => tabFor(codex.name)!.click());
-  // The models column and the account card (the avatar opens it) are where a sign-in shows.
-  const profile = dom.window.document.querySelector<HTMLButtonElement>(".acpmux-cols-profile");
-  expect(profile, "the account avatar").not.toBeNull();
-  await act(async () => profile!.click());
-  const card = dom.window.document.querySelector<HTMLElement>(".acpmux-cols-card");
-  expect(card, "the account card").not.toBeNull();
-  const labels = [
-    // The card is its own popover beside the menu (cmux#66084), so its rows sit outside .acpmux-cols.
-    ...dom.window.document.querySelectorAll<HTMLElement>(
-      ".acpmux-cols .acpmux-cols-row, .acpmux-cols button, .acpmux-cols-card .acpmux-cols-row, .acpmux-cols-card button",
-    ),
-  ].map((item) => item.textContent);
-  expect(labels).toContain("Log In");
-  expect(labels).toContain(`Sign in to ${codex.name}…`);
+  expect(columnRows().map((row) => row.textContent)).toContain("Log In");
+  const profile = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar")!;
+  await act(async () => profile.click());
+  const panel = dom.window.document.querySelector<HTMLElement>('[data-testid="picker-accounts-panel"]')!;
+  const labels = [...panel.querySelectorAll("button, [role=button]")].map((item) => item.textContent);
   expect(labels).not.toContain("Add Credits…");
   expect(labels).not.toContain("Add API Key…");
   expect(labels).not.toContain("Use an API key…");
   expect(asked).toEqual([]);
+  const login = panel.querySelector<HTMLButtonElement>(".acpmux-cols-signin")!;
+  await act(async () => login.click());
+  expect(asked).toEqual(["codex: codex login"]);
   expect(sent).toEqual([]);
 });
 

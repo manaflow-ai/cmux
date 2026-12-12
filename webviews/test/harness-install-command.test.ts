@@ -38,7 +38,8 @@ function run(command: string, withNpm: boolean, curlExit = 0, drops = 0): { code
   stub("curl", `${probe}; echo "curl $*" >> "${log}"; ${dropped}; ${curlScript}`);
   // The wait between network checks takes no time here.
   stub("sleep", "exit 0");
-  stub("brew", `echo "brew $*" >> "${log}"`);
+  stub("brew", `echo "brew $*" >> "${log}"
+if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi`);
   stub("cargo", `echo "cargo $*" >> "${log}"`);
   // Only builtins: PATH holds nothing but these stubs.
   stub("bash", `IFS= read -r script; echo "bash <$script>" >> "${log}"`);
@@ -48,7 +49,7 @@ function run(command: string, withNpm: boolean, curlExit = 0, drops = 0): { code
     "sh",
     `IFS= read -r script; if [ -n "$CODEX_NON_INTERACTIVE" ]; then echo "sh <$script> CODEX_NON_INTERACTIVE=$CODEX_NON_INTERACTIVE" >> "${log}"; else echo "sh <$script>" >> "${log}"; fi`,
   );
-  if (withNpm) stub("npm", `echo "npm $*" >> "${log}"`);
+  stub(withNpm ? "npm" : "pending-npm", `echo "npm $*" >> "${log}"`);
   const result = Bun.spawnSync(["/bin/sh", "-c", command], { env: { PATH: dir, HOME: dir } });
   return {
     code: result.exitCode,
@@ -126,7 +127,10 @@ test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capabl
       code: 0,
       log: [`npm install -g --engine-strict ${packages}`],
     });
-    expect(run(INSTALL_COMMANDS[id]!, false).log[0]).toBe("brew install node");
+    expect(run(INSTALL_COMMANDS[id]!, false)).toEqual({
+      code: 0,
+      log: ["brew install node", `npm install -g --engine-strict ${packages}`],
+    });
   }
 });
 
