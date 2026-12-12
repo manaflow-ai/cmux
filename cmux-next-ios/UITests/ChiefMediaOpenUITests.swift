@@ -132,12 +132,14 @@ final class ChiefMediaOpenUITests: XCTestCase {
         for dark in [false, true] {
             for reduceMotion in [false, true] {
                 let name = "loading-\(dark ? "dark" : "light")\(reduceMotion ? "-reduce-motion" : "")"
-                var extra = ["-cmux-conversation-media-load-delay", "20"]
+                var extra = ["-cmux-conversation-media-load-delay", "12"]
                 if reduceMotion { extra += ["-cmux-conversation-reduce-motion", "YES"] }
                 let app = launch(.photo, dark: dark, extra: extra)
                 let row = app.cells["conversation.message.msg_local_10"]
                 reveal(row, in: app)
                 let bubble = try self.bubble(in: row, app)
+                // The transcript is at rest before the tile is measured.
+                pause(0.6)
                 let waiting = bubble.frame
                 // Six looks at the tile over a second and a half: a sweep (0.7 s of every 1.4 s) crosses some of them.
                 var shots: [XCUIScreenshot] = []
@@ -154,13 +156,7 @@ final class ChiefMediaOpenUITests: XCTestCase {
                     XCTAssertGreaterThan(moved, 0.15, "the band sweeps while the picture loads")
                 }
                 // The picture arrives in the same frame: nothing shifted.
-                let before = XCUIScreen.main.screenshot()
-                var arrived = false
-                for _ in 0..<70 where !arrived {
-                    pause(0.5)
-                    arrived = difference(before, XCUIScreen.main.screenshot(), in: waiting) > 4
-                }
-                try require(arrived, "the picture in the tile", app)
+                try require(waitForPicture(in: waiting, band: moved), "the picture in the tile", app)
                 pause(0.6)
                 step(app, "\(name)-1-arrived")
                 XCTAssertEqual(bubble.frame.minY, waiting.minY, accuracy: 0.5, "the tile's top did not move")
@@ -179,20 +175,14 @@ final class ChiefMediaOpenUITests: XCTestCase {
     func testVideoPosterLoadingKeepsThePlayButton() throws {
         for dark in [false, true] {
             let name = "loading-video-\(dark ? "dark" : "light")"
-            let app = launch(.video, dark: dark, extra: ["-cmux-conversation-media-load-delay", "20"])
+            let app = launch(.video, dark: dark, extra: ["-cmux-conversation-media-load-delay", "8"])
             let row = app.cells["conversation.message.msg_local_10"]
             let waiting = row.frame
             pause(0.5)
             step(app, "\(name)-0-waiting")
             pause(0.35)
             step(app, "\(name)-1-waiting")
-            var arrived = false
-            let before = XCUIScreen.main.screenshot()
-            for _ in 0..<50 where !arrived {
-                pause(0.5)
-                arrived = difference(before, XCUIScreen.main.screenshot(), in: waiting) > 4
-            }
-            try require(arrived, "the poster in the tile", app)
+            try require(waitForPicture(in: waiting, band: 6), "the poster in the tile", app)
             pause(0.6)
             step(app, "\(name)-2-arrived")
             XCTAssertEqual(row.frame.minY, waiting.minY, accuracy: 0.5, "the row did not move")
@@ -281,6 +271,18 @@ final class ChiefMediaOpenUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    /// Waits for the picture to replace the loading tile in `rect`: a change far larger than the
+    /// band's own (`band`, the largest frame-to-frame difference the sweep made).
+    private func waitForPicture(in rect: CGRect, band: Double) -> Bool {
+        let before = XCUIScreen.main.screenshot()
+        let threshold = max(12, band * 3)
+        for _ in 0..<120 {
+            pause(0.5)
+            if difference(before, XCUIScreen.main.screenshot(), in: rect) > threshold { return true }
+        }
+        return false
+    }
 
     private func pause(_ seconds: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))

@@ -14,7 +14,7 @@ public enum ConversationVideoPreview {
     public static let discDiameter: CGFloat = 34
     public static let glyphSize = CGSize(width: 13.7, height: 15.3)
     public static let glyphOffset: CGFloat = 1
-    public static let glyphCornerRadius: CGFloat = 1.6
+    public static let glyphCornerRadius: CGFloat = 1.4
     public static let glyphOpacity: CGFloat = 0.94
     /// White over the blurred poster inside the disc.
     public static let discTint: CGFloat = 0.25
@@ -45,7 +45,8 @@ public enum ConversationVideoPreview {
         return CGRect(x: (diameter - size.width) / 2 + glyphOffset * scale, y: (diameter - size.height) / 2, width: size.width, height: size.height)
     }
 
-    /// A play triangle with rounded corners filling `rect`, pointing right.
+    /// A play triangle with rounded corners, pointing right, whose drawn
+    /// extent is exactly `rect` (the measured size is of the rounded shape).
     public static func glyphPath(in rect: CGRect) -> CGPath {
         let radius = min(glyphCornerRadius * rect.width / glyphSize.width, rect.width / 4)
         let points = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.midY), CGPoint(x: rect.minX, y: rect.maxY)]
@@ -55,7 +56,13 @@ public enum ConversationVideoPreview {
         path.addArc(tangent1End: points[1], tangent2End: points[2], radius: radius)
         path.addArc(tangent1End: points[2], tangent2End: points[0], radius: radius)
         path.closeSubpath()
-        return path
+        // Rounding pulls the corners in: stretch the shape back out to the box.
+        let drawn = path.boundingBoxOfPath
+        guard drawn.width > 0, drawn.height > 0 else { return path }
+        var fit = CGAffineTransform(translationX: rect.minX, y: rect.minY)
+            .scaledBy(x: rect.width / drawn.width, y: rect.height / drawn.height)
+            .translatedBy(x: -drawn.minX, y: -drawn.minY)
+        return path.copy(using: &fit) ?? path
     }
 }
 

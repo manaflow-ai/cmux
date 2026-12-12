@@ -219,6 +219,8 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
         videoSurface.playerLayer?.player = player
         videoSurface.playerLayer?.videoGravity = .resizeAspect
         videoSurface.isUserInteractionEnabled = false
+        videoSurface.frame = imageView.bounds
+        videoSurface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         videoSurface.isAccessibilityElement = true
         videoSurface.accessibilityLabel = ConversationVideoStrings.videoQuote
         videoSurface.accessibilityIdentifier = "conversation.video.player"

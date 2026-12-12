@@ -19,11 +19,16 @@ import Testing
         #expect(abs(glyph.height * 3 - 46) < 1)
         #expect(abs((glyph.midX - disc.width / 2) * 3 - 3) < 0.5)
         #expect(abs(glyph.midY - disc.height / 2) < 0.01)
-        // The triangle's path stays inside its box and reaches its three sides.
-        let box = ConversationVideoPreview.glyphPath(in: glyph).boundingBoxOfPath
-        #expect(glyph.insetBy(dx: -0.01, dy: -0.01).contains(box))
-        #expect(box.width > glyph.width * 0.85)
-        #expect(box.height > glyph.height * 0.9)
+        // The rounded triangle's drawn extent is its box: the measured size is of what shows.
+        let path = ConversationVideoPreview.glyphPath(in: glyph)
+        let box = path.boundingBoxOfPath
+        #expect(abs(box.minX - glyph.minX) < 0.01 && abs(box.maxX - glyph.maxX) < 0.01)
+        #expect(abs(box.minY - glyph.minY) < 0.01 && abs(box.maxY - glyph.maxY) < 0.01)
+        // It points right: the tip is on the middle row, the top-left corner is cut round.
+        #expect(path.contains(CGPoint(x: glyph.maxX - 0.3, y: glyph.midY)))
+        #expect(path.contains(CGPoint(x: glyph.minX + 0.3, y: glyph.midY)))
+        #expect(!path.contains(CGPoint(x: glyph.maxX - 0.3, y: glyph.minY + 1)))
+        #expect(!path.contains(CGPoint(x: glyph.minX + 0.1, y: glyph.minY + 0.1)))
     }
 
     /// The flight back draws the button with its bubble: twice the bubble, twice the disc.
