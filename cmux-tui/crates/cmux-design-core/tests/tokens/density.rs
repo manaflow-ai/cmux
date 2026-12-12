@@ -87,13 +87,13 @@ fn reference_is_default_unscaled() {
     let r = reference_tokens();
     assert_eq!(
         (r.id.as_str(), r.name.as_str(), r.level, r.spacing, r.font_size),
-        ("cozy", "Default", 0.5, 1.0, Some(14.0))
+        ("cozy", "Default", 0.5, 1.0, Some(16.0))
     );
     assert_eq!(r.tokens.len(), 39);
     assert_eq!(r.token("sidebarRowHeight"), Some(28.0));
     assert_eq!(r.token("omnibarHeight"), Some(28.0 / 0.9));
     assert_eq!(r.uniform_scale(), None);
-    assert_eq!(r.text_size(12.0, 13.0), 14.0);
+    assert_eq!(r.text_size(12.0, 13.0), 16.0);
     assert_eq!(dt::reference_values().len(), 39);
 }
 
@@ -122,7 +122,7 @@ fn preset_tables() {
 fn cozy_tokens_pinned() {
     let d = tokens(DensityPreset::Cozy);
     assert_eq!((d.id.as_str(), d.name.as_str()), ("cozy", "Default"));
-    assert_eq!((d.level, d.spacing, d.font_size), (0.5, 1.0, Some(14.0)));
+    assert_eq!((d.level, d.spacing, d.font_size), (0.5, 1.0, Some(16.0)));
     let t = |k: &str| d.token(k).unwrap();
     assert_eq!(t("sidebarRowHeight"), 28.0);
     assert_eq!(t("browserRowHeight"), 30.0);
@@ -136,7 +136,7 @@ fn cozy_tokens_pinned() {
     assert_eq!(t("omnibarStarGlyphSize"), 28.0);
     assert_eq!(t("omnibarFontSize"), (11.0 - 0.31) / 0.70459);
     assert_eq!(t("omnibarIconSize"), 18.0);
-    assert_eq!(t("tabTitleSize"), 14.0);
+    assert_eq!(t("tabTitleSize"), 16.0);
     assert_eq!(t("tabCornerRadius"), 9.0);
     assert_eq!(t("densityScale"), 1.0);
     assert_eq!(t("composerZoom"), 1.0);
@@ -144,8 +144,8 @@ fn cozy_tokens_pinned() {
     assert_eq!(d.token("tabToOmnibarGap"), None);
     assert_eq!(d.family(), Family::Comfortable);
     assert!(d.is_built_in() && d.uses_default_row_fill());
-    assert_eq!(d.body_size(), 14.0);
-    assert_eq!(dt::sidebar_title_size(d), 14.0);
+    assert_eq!(d.body_size(), 16.0);
+    assert_eq!(dt::sidebar_title_size(d), 16.0);
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn other_presets_pinned() {
     assert!(close(c.level, 3.5 * 0.9 - 3.0));
     assert_eq!(c.family(), Family::Compact);
     assert_eq!(c.spacing, 0.9);
-    assert_eq!(c.font_size, Some(14.0 * 0.9));
+    assert_eq!(c.font_size, Some(16.0 * 0.9));
 
     let s = tokens(DensityPreset::Spacious);
     assert_eq!(s.token("browserRowGap"), Some(4.5));
@@ -197,9 +197,9 @@ fn resolve_text_size_space_and_font_token() {
     assert_eq!(custom(0.5, 1.0, None, &[]).text_size(12.0, 13.0), 12.5);
     assert_eq!(custom(0.5, 1.0, Some(15.0), &[]).text_size(12.0, 13.0), 15.0);
     assert_eq!(custom(0.0, 1.0, Some(13.0), &[]).text_size(11.0, 12.0), half(11.0 * 13.0 / 12.0));
-    // Uniform scale with a font override: reference text times scale times font/(14*scale).
+    // Uniform scale with a font override: reference text times scale times font/(16*scale).
     let u = custom(0.5, 1.0, Some(15.0), &[("densityScale", 1.1)]);
-    assert!(close(u.text_size(12.0, 13.0), 14.0 * 1.1 * (15.0 / (14.0 * 1.1))));
+    assert!(close(u.text_size(12.0, 13.0), 16.0 * 1.1 * (15.0 / (16.0 * 1.1))));
 
     assert_eq!(custom(0.0, 1.0, None, &[]).space(7.0), 7.0);
     assert_eq!(custom(0.0, 1.3, None, &[]).space(7.0), half(9.1));
@@ -217,7 +217,7 @@ fn resolve_text_size_space_and_font_token() {
         Some(21.0 * 0.9),
         [("x".to_string(), 10.0)].into(),
     );
-    assert!(close(based.font_token("x").unwrap(), 10.0 * 18.9 / 14.0));
+    assert!(close(based.font_token("x").unwrap(), 10.0 * 18.9 / 16.0));
 }
 
 #[test]
@@ -228,8 +228,8 @@ fn level_body_and_user_scale() {
     assert_eq!(custom(2.0, 1.0, None, &[]).body_size(), 14.0);
     let cozy = tokens(DensityPreset::Cozy);
     assert_eq!(dt::user_scale(cozy, None, 1.0), 1.0);
-    assert_eq!(dt::user_scale(cozy, Some(21.0), 1.0), 1.5);
-    assert_eq!(dt::user_scale(cozy, Some(21.0), 2.0), 3.0);
+    assert_eq!(dt::user_scale(cozy, Some(21.0), 1.0), 1.3125);
+    assert_eq!(dt::user_scale(cozy, Some(21.0), 2.0), 2.625);
     assert_eq!(dt::sidebar_title_size(&custom(0.0, 1.0, None, &[])), 12.0);
 }
 
@@ -270,17 +270,17 @@ fn density_ops() {
         ),
         9.0
     );
-    assert_eq!(op("density_font_token", json!({"density": cozy, "key": "tabTitleSize"})), 14.0);
+    assert_eq!(op("density_font_token", json!({"density": cozy, "key": "tabTitleSize"})), 16.0);
     assert_eq!(op("density_font_token", json!({"density": cozy, "key": "nope"})), Value::Null);
     let info = op("density_info", json!({"density": cozy}));
     assert_eq!(
         info,
         json!({"family": "comfortable", "isBuiltIn": true, "uniformScale": 1.0, "usesDefaultRowFill": true,
-        "levelBodySize": 12.5, "bodySize": 14.0, "sidebarTitleSize": 14.0})
+        "levelBodySize": 12.5, "bodySize": 16.0, "sidebarTitleSize": 16.0})
     );
     assert_eq!(
         op("density_user_scale", json!({"density": cozy, "fontOverride": 21, "interfaceScale": 2})),
-        3.0
+        2.625
     );
     assert!(matches!(call("tokens.density_nope", &json!({})), Err(OpError::Unknown)));
     assert!(matches!(
@@ -549,7 +549,7 @@ fn page_density_scale_pins() {
     assert_eq!(page::page_density_scale(&mine, 1.0, 45.0, 30.0), 1.5);
     assert_eq!(page::page_row_icon_scale(16.5), 1.0);
     assert_eq!(page::page_row_icon_scale(33.0), 2.0);
-    assert_eq!(page::page_row_text_scale(&custom(0.0, 1.0, None, &[]), 2.0), 12.0 / 14.0 * 2.0);
+    assert_eq!(page::page_row_text_scale(&custom(0.0, 1.0, None, &[]), 2.0), 12.0 / 16.0 * 2.0);
 }
 
 /// ChatTextScaleTests.
@@ -559,26 +559,26 @@ fn chat_text_scale_is_defaults_at_every_preset() {
     let default = page::page_chat_text_scale(cozy, None, 1.0);
     assert_eq!(default, 1.0);
     let default_large = page::page_chat_text_scale(cozy, Some(15.6), 1.0);
-    assert!(default_large > 1.1);
+    assert!((default_large - 0.975).abs() < 1e-6);
     for p in DensityPreset::ALL {
         assert_eq!(page::page_chat_text_scale(p.tokens(), None, 1.0), default, "{p:?}");
         assert_eq!(page::page_chat_text_scale(p.tokens(), Some(15.6), 1.0), default_large, "{p:?}");
     }
     let chat = page::chat_user_scale(Some(14.0), 1.0);
-    assert_eq!(chat, 1.0);
+    assert_eq!(chat, 0.875);
     assert_eq!(page::chat_user_scale(None, 2.0), 2.0);
-    assert_eq!(page::chat_user_scale(Some(21.0), 1.0), 1.5);
+    assert_eq!(page::chat_user_scale(Some(21.0), 1.0), 1.3125);
     // A density's chat scale token multiplies Default's body.
     let mine = custom(0.0, 1.0, None, &[("chatTextScale", 1.25)]);
     assert_eq!(page::page_chat_text_scale(&mine, None, 2.0), 2.5);
-    assert_eq!(page::page_chat_text_scale(&mine, Some(7.0), 1.0), 0.5);
+    assert_eq!(page::page_chat_text_scale(&mine, Some(7.0), 1.0), 0.4375);
 }
 
 #[test]
 fn page_density_text_and_home_scale() {
     let compact = tokens(DensityPreset::Compact);
     assert!(close(page::page_density_text_scale(compact, None, 1.0), 0.9));
-    assert_eq!(page::page_density_text_scale(compact, Some(21.0), 2.0), 3.0);
+    assert_eq!(page::page_density_text_scale(compact, Some(21.0), 2.0), 2.625);
     assert_eq!(page::home_chat_density_scale(compact), 1.0);
     assert_eq!(
         page::home_chat_density_scale(&custom(0.0, 1.0, None, &[("homeTextScale", 1.3)])),
@@ -604,11 +604,11 @@ fn page_ops() {
             "density_page_density_text_scale",
             json!({"density": compact, "fontOverride": 21, "interfaceScale": 2})
         ),
-        3.0
+        2.625
     );
     assert_eq!(
         op("density_page_chat_text_scale", json!({"density": compact, "fontOverride": 21})),
-        1.5
+        1.3125
     );
     assert_eq!(op("density_chat_user_scale", json!({"interfaceScale": 2})), 2.0);
     assert_eq!(
@@ -641,7 +641,7 @@ fn card_default_is_the_old_sizes() {
     );
     // Text Size scales the cards.
     let big = page::card_sizes(page::card_text_factor(cozy, dt::user_scale(cozy, Some(21.0), 1.0)));
-    assert_eq!((big.title, big.body, big.caption), (19.5, 18.0, 16.5));
+    assert_eq!((big.title, big.body, big.caption), (17.0, 16.0, 14.5));
 }
 
 /// CardScaleDensityTests: per preset the card sits under the sidebar title, sizes step down and
@@ -697,8 +697,8 @@ fn card_size_and_type_scale() {
     );
     assert_eq!(page::card_size(13.0, 0.9), 11.5);
     assert_eq!(page::card_size(12.0, 1.125), 13.5);
-    // A custom density at level 0 without a font: 12/14 of the old sizes.
-    assert_eq!(page::card_text_factor(&custom(0.0, 1.0, None, &[]), 1.0), 12.0 / 14.0);
+    // A custom density at level 0 without a font: 12/16 of Default's body baseline.
+    assert_eq!(page::card_text_factor(&custom(0.0, 1.0, None, &[]), 1.0), 12.0 / 16.0);
 }
 
 #[test]

@@ -13,7 +13,7 @@ import Testing
         DensityTokens.$scoped.withValue(DensityPreset.cozy.tokens) {
             #expect(Metrics.chromeRowHeight == 30)
             #expect(Metrics.sidebarRowHeight == 28)
-            #expect(Typography.tabTitle.pointSize == 14)
+            #expect(Typography.tabTitle.pointSize == 16)
             #expect(Metrics.tabIconSize == 16.5)
             // Its 30 pt tabs with its 3.5 pt strip padding above and below (`defaultStripPadding`, #76543).
             #expect(Metrics.tabStripHeight == 37)
@@ -83,7 +83,7 @@ import Testing
         #expect(tokens.tokens["browserRowGap"] == gap)
         #expect(tokens.tokens["tabStripHeight"] == row + 2 * gap)
         #expect(tokens.spacing == t)
-        #expect(tokens.fontSize == 14 * t)
+        #expect(tokens.fontSize == 16 * t)
         let ratios = ["sidebarLineBoxBaseline", "omnibarLineBoxBaseline", "densityScale", "composerZoom"]
         let fonts = ["tabTitleSize", "sidebarTitleSize", "omnibarFontSize"]
         let exceptions = ratios + ["sidebarRowHeight", "browserRowHeight", "browserRowGap", "tabStripHeight"]
@@ -117,7 +117,7 @@ import Testing
             #expect(abs(Metrics.chromeRowHeight - row) < 0.0001)
             #expect(abs(SidebarRowTokens.current.listRowHeight - row) < 0.0001)
             #expect(Metrics.space1 == CGFloat(half(2 * t)))
-            #expect(abs(Typography.sidebarTitle.pointSize / 14 - t) < 0.0001)
+            #expect(abs(Typography.sidebarTitle.pointSize / 16 - t) < 0.0001)
             #expect(Metrics.tabIconSize == CGFloat(half(16.5 * t)))
             let omnibarHeight = try #require(tokens.tokens["omnibarHeight"])
             let omnibarFont = try #require(tokens.tokens["omnibarFontSize"])
@@ -140,7 +140,7 @@ import Testing
     }
 
     /// A custom density made from a built-in grows its exact title and URL sizes with its own body size: a Default
-    /// copy at 20 pt kept 14 pt tab and sidebar titles (review 2026-11-16).
+    /// copy at 20 pt kept 16 pt tab and sidebar titles (review 2026-11-16).
     @Test(arguments: DensityPreset.allCases)
     func aCustomBodySizeScalesTheExactFontTokens(preset: DensityPreset) {
         let base = preset.tokens

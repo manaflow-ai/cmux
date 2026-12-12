@@ -30,7 +30,7 @@ describe("slider rows", () => {
     expect(card.querySelector(`[data-row-key="${key}"]`)).not.toBeNull();
     expect(page.container.querySelectorAll(`[data-row-key="${key}"]`).length).toBe(1);
     const readout = () => card.querySelector(".crafted-step-readout")!.textContent;
-    expect(readout()).toBe("14 pt");
+    expect(readout()).toBe("16 pt");
     await run(() => page!.store.set(key, 15));
     expect(readout()).toBe("15 pt");
   });

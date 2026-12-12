@@ -62,13 +62,13 @@ public nonisolated enum DensityPreset: String, Sendable, CaseIterable {
     // The unscaled reference also resolves sizes that use the legacy compact/comfortable pairs: ``DensityTokens`` reads it
     // on every layout pass, so it stays here beside the Rust port's copy (`tokens.rs` `reference_values`, pinned equal by
     // `reference_is_default_unscaled`).
-    static let referenceTokens = DensityTokens(id: cozy.rawValue, name: "Default", level: 0.5, fontSize: 14,
+    static let referenceTokens = DensityTokens(id: cozy.rawValue, name: "Default", level: 0.5, fontSize: 16,
                                                tokens: reference)
 
     // Default's sizes, the reference every density scales.
     private static let reference: [String: Double] = [
         "sidebarRowHeight": 28, "browserRowHeight": 30, "browserRowGap": 3, "tabStripHeight": 36,
-        "tabTitleSize": 14, "sidebarTitleSize": 14, "chatEditorMin": 35,
+        "tabTitleSize": 16, "sidebarTitleSize": 16, "chatEditorMin": 35,
         "sidebarContentInset": 7, "sidebarLineBoxBaseline": 1,
         "sidebarIconColumn": 16.5, "sidebarIconGap": 7,
         "tabIconSize": 16.5, "tabIconTitleGap": 7, "tabGap": 3, "tabMaxWidth": 201,

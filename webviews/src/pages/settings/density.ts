@@ -28,7 +28,7 @@ export const SPACING_RANGE = { min: 0.5, max: 2 } as const;
 export const FONT_RANGE = { min: 9, max: 20 } as const;
 
 /** Default's chrome body text in points: the ChatGPT and Codex desktop apps' size. */
-const DEFAULT_BODY_POINTS = 14;
+const DEFAULT_BODY_POINTS = 16;
 
 /** Swift `DensityTokens.half`: the nearest half point. */
 const half = (value: number) => Math.round(value * 2) / 2;
@@ -39,8 +39,8 @@ const REFERENCE_TOKENS: Record<string, number> = {
   browserRowHeight: 30,
   browserRowGap: 3,
   tabStripHeight: 36,
-  tabTitleSize: 14,
-  sidebarTitleSize: 14,
+  tabTitleSize: 16,
+  sidebarTitleSize: 16,
   chatEditorMin: 35,
   sidebarContentInset: 7,
   sidebarLineBoxBaseline: 1,

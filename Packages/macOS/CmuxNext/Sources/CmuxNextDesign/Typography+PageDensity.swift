@@ -21,7 +21,7 @@ public extension Typography {
         Metrics.tabIconSize / max(1, CGFloat(DensityPreset.cozy.tokens.tokens["tabIconSize"] ?? 16))
     }
     /// The text scale beside ``pageDensityScale`` (`--cmux-density-text-scale`): the chrome body size
-    /// (Text Size, else the density's) over Default's 13 pt, in both directions.
+    /// (Text Size, else the density's) over Default's 16 pt, in both directions.
     static var pageDensityTextScale: CGFloat {
         let interfaceScale = DesignSettings.shared.interfaceScaleEnabled ? DesignSettings.shared.interfaceScale : 1
         let body = DesignSettings.shared.overrides[.chromeFontSize] ?? Metrics.tokens.bodySize
