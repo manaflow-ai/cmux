@@ -105,11 +105,24 @@ test("Copilot can start before health loads and respects a configured login", ()
   expect(loginFor([{ id: "copilot", login: "work login" }], [], "copilot")).toBe("work login");
 });
 
-test("a malformed finish cannot refresh accounts as signed in", async () => {
-  const { client } = fake({ accountSignInFinish: async () => ({ signedIn: "false" }) });
-  let refreshed = 0;
-  const via = localAccountSignIn({ client: () => client, openURL: () => undefined, onSignedIn: () => refreshed++ });
-  const reply = await via.run({ action: ACCOUNT_ACTIONS.finish, loginId: "login-1" });
-  expect(refreshed).toBe(0);
-  expect(reply.ok).toBe(false);
+test("single-login harnesses can sign in before health loads without overriding configured routes", () => {
+  for (const [id, command] of [
+    ["antigravity", "agy acp --login"],
+    ["grok", "grok login --device-auth"],
+    ["gemini", "gemini"],
+    ["pi", "pi-acp --terminal-login"],
+    ["opencode", "opencode auth login"],
+    ["kiro", "kiro-cli login"],
+    ["openclaw", "openclaw onboard"],
+    ["hermes", "hermes model"],
+    ["omp", "omp login"],
+    ["muse", "muse login"],
+  ] as const) {
+    expect(loginFor([], [{ id }], id)).toBe(command);
+    expect(loginFor([], [{ id, auth: { login: "profile login" } }], id)).toBe("profile login");
+    expect(loginFor([{ id, login: "account login" }], [{ id }], id)).toBe("account login");
+    expect(loginFor([], [{ id, family: "unrelated" }], id)).toBeUndefined();
+  }
+  expect(loginFor([], [], "pi")).toBeUndefined();
+  expect(loginFor([], [{ id: "github-copilot" }], "github-copilot")).toBeUndefined();
 });

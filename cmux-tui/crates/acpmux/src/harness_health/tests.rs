@@ -448,3 +448,20 @@ fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
 
     let _ = std::fs::remove_dir_all(home);
 }
+
+#[test]
+fn discovered_harnesses_have_terminal_sign_in_commands() {
+    for (family, command) in [
+        ("grok", "grok login --device-auth"),
+        ("pi", "pi-acp --terminal-login"),
+        ("opencode", "opencode auth login"),
+        ("antigravity", "agy acp --login"),
+        ("kiro", "kiro-cli login"),
+        ("openclaw", "openclaw onboard"),
+        ("gemini", "gemini"),
+        ("copilot", "copilot login"),
+    ] {
+        assert_eq!(super::builtin_login(family), Some(command), "{family}");
+    }
+    assert_eq!(super::builtin_login("github-copilot"), None);
+}

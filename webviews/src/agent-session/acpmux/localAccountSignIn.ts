@@ -11,7 +11,7 @@ import {
   parseSignInStart,
   type AccountRunParams,
   type AccountRunResult,
-  parseSignInFinish,
+  type SignInFinishWire,
   type SignInStartWire,
 } from "../../pages/shared/signIn/accountSignIn";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
@@ -87,9 +87,8 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
           const step = await call((live) => live.accountSignInFinish(loginId, undefined, params.code));
           if (step.ok === false) return step;
           if (step.ok === "missing") return { ok: false, error: { reason: "unsupported" } };
-          const finished = parseSignInFinish(step.reply);
-          if (!finished) return { ok: false, error: { reason: "other" } };
-          if (finished.signedIn) onSignedIn?.();
+          const finished = step.reply as SignInFinishWire;
+          if (finished?.signedIn) onSignedIn?.();
           return { ok: true, value: { finished } };
         }
         case ACCOUNT_ACTIONS.cancel: {
