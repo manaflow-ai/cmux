@@ -152,8 +152,15 @@ def settled_rows(conversation, records):
 def open_chat(conversation, records):
     reply = run("home.openConversation", {"conversation": conversation})
     require("open %s" % conversation, reply.get("ok") is not False and "error" not in reply, reply)
-    selected = poll(lambda: dock().get("messages_shown") == conversation, 30)
-    require("Home selected %s" % conversation, selected, dock() if not selected else {})
+    newest_text = records[-1]["text"]
+
+    def loaded():
+        state = dock()
+        return (state.get("messages_shown") == conversation and state.get("messages_visible")
+                and newest_text in (state.get("transcript_tail") or []))
+
+    ready = poll(loaded, 30)
+    require("Home loaded fixture transcript %s" % conversation, ready, dock() if not ready else {})
     return settled_rows(conversation, records)
 
 
