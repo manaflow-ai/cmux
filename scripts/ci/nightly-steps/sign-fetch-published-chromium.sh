@@ -44,7 +44,13 @@ case "$mode" in
     result=0
     python3 "$background_build" join --state "$state" published-chromium --timeout 300 || result=$?
     python3 "$background_build" stop --state "$state" || result=1
-    exit "$result" ;;
+    # The reuse only saves signing time: a fetch that ran past the wait (run 49016452800: the DMG download took
+    # over 300 s) or failed leaves no reuse input, and sign-cef.sh signs the framework itself. It never fails the sign.
+    if [[ "$result" != 0 ]]; then
+      echo "::warning::no published Chromium framework to reuse (the fetch did not finish in 300 s or failed); signing the embedded one"
+      clear_output || exit 1
+    fi
+    exit 0 ;;
   fetch) clear_output || exit 1 ;;
   *) echo "usage: sign-fetch-published-chromium.sh start|join|fetch <out-dir>" >&2; exit 2 ;;
 esac
@@ -80,8 +86,27 @@ PY
 )" || skip "$feed_url has no full archive"
 case "$dmg_url" in https://*) ;; *) skip "the feed's archive is not https: $dmg_url" ;; esac
 
-curl -fsSL --retry 3 --max-time 600 -A "cmux-cef-reuse/1" -o "$work/app.dmg" "$dmg_url" ||
-  skip "could not download $dmg_url"
+# The DMG (about 300 MB, files-next.cmux.com, not cached at the edge) is immutable per URL. The green run 49015880341
+# fetched it in 31 s; run 49016452800 ran past the 300 s join. So it is kept on the runner (a rerun or the next tick on
+# the same build never downloads twice) and a download that crawls (under 2 MB/s for 15 s) is cut and resumed with a
+# range request instead of crawling on, all inside one 270 s budget (the join waits 300 s).
+cache="${CMUX_CEF_REUSE_CACHE:-${HOME:-$work}/.cache/cmux-cef-reuse}"
+mkdir -p "$cache" 2>/dev/null || cache="$work"
+dmg="$cache/$(printf '%s' "$dmg_url" | shasum -a 256 | cut -c1-16).dmg"
+if [[ ! -s "$dmg" ]]; then
+  deadline=$(( SECONDS + 270 ))
+  for attempt in 1 2 3 4 5 6 7 8; do
+    left=$(( deadline - SECONDS ))
+    (( left > 5 )) || break
+    curl -fsSL -C - --speed-limit 2000000 --speed-time 15 --connect-timeout 15 --max-time "$left" \
+      -A "cmux-cef-reuse/1" -o "$dmg.part" "$dmg_url" && { mv "$dmg.part" "$dmg"; break; }
+    echo "published Chromium download attempt $attempt stopped after $(( SECONDS - (deadline - 270) )) s ($(stat -f %z "$dmg.part" 2>/dev/null || echo 0) bytes so far); resuming" >&2
+  done
+fi
+[[ -s "$dmg" ]] || skip "could not download $dmg_url"
+# Older copies are dropped; the part file of a stopped download stays for the next try.
+find "$cache" -maxdepth 1 -name "*.dmg" -mmin +180 -delete 2>/dev/null || true
+cp -c "$dmg" "$work/app.dmg" 2>/dev/null || ln -s "$dmg" "$work/app.dmg"
 mkdir "$mnt"
 hdiutil attach -quiet -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$work/app.dmg" ||
   skip "could not attach $dmg_url"

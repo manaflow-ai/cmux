@@ -688,6 +688,7 @@ tests/test_triage_radar.py
 tests/test_triage_rules.py
 tests/test_tui_clippy_seed_cargo_home.py
 tests/test_tui_focused_filter_guard.py
+tests/test_ui_proof_again_pending_bounded.py
 tests/test_ui_proof_checked_outputs.py
 tests/test_ui_proof_post_refused.py
 tests/test_unittest_results.py

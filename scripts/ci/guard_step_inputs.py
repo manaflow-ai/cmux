@@ -48,7 +48,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_CHANGED = 400
@@ -1150,7 +1150,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--verify", action="store_true",
                         help="run each selectable step traced and fail on a read outside its inputs")
     parser.add_argument("--step", action="append", default=[], help="with --verify: only this step")
-    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
+    parser.add_argument("--jobs", type=int, default=usable_cpus())
     args = parser.parse_args(argv)
     tree = Tree()
     steps = guard_steps()

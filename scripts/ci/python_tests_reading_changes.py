@@ -132,7 +132,7 @@ def base_push_files(event: str, files: list[str], tests: list[dict], own: list[s
     return own
 
 
-def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:
+def usable_cpus(proc_cgroup: Path = PROC_CGROUP, cgroup_root: Path = CGROUP_ROOT) -> int:  # as ci_process_tree's
     """The CPUs this process may run on: its affinity set, under every cgroup v2 cpu.max quota on its path (a pool
     slot's cmux-ci.slice CPUQuota), not the host's thread count os.cpu_count() reads."""
     try:

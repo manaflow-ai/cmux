@@ -74,7 +74,8 @@ if [ "$mode" != run ]; then
   [ -n "$dir" ] || usage
 fi
 if [ -z "$jobs" ]; then
-  cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
+  # The slot's CPUs (affinity under its cgroup cpu.max), not the host's: getconf counts every thread of the VM.
+  cpus="$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/ci_process_tree.py" 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
   jobs=$((cpus * 2))
 fi
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || { echo "error: --jobs is a positive whole number" >&2; exit 2; }

@@ -596,7 +596,12 @@ READ_JOBS = 8
 
 
 def _raw_reads_of(texts: list[str]) -> dict[str, tuple[set[str], set[str], bool]]:
-    jobs = min(READ_JOBS, os.cpu_count() or 1)
+    try:
+        from ci_process_tree import usable_cpus  # the slot's CPUs, not the host's
+        cpus = usable_cpus()
+    except ImportError:  # a sparse checkout without it
+        cpus = os.cpu_count() or 1
+    jobs = min(READ_JOBS, cpus)
     if jobs > 1 and len(texts) > 64:
         from concurrent.futures import ProcessPoolExecutor
 

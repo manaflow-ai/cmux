@@ -35,7 +35,7 @@ import sys
 import tempfile
 from typing import IO, Iterable, Sequence
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
@@ -180,7 +180,7 @@ def run_one(repo: Path, check: Check, audit: bool) -> Result:
 
 
 def run_all(repo: Path, checks: Sequence[Check], audit: bool) -> dict[str, Result]:
-    with ThreadPoolExecutor(max_workers=max(1, min(len(checks), os.cpu_count() or 2))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(len(checks), usable_cpus()))) as pool:
         futures = {check.name: pool.submit(run_one, repo, check, audit) for check in checks}
         return {name: future.result() for name, future in futures.items()}
 

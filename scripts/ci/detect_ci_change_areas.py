@@ -17,7 +17,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Optional
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -445,7 +445,7 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
     if len(paths) < NAME_INDEX_MIN_FILES:
         return None
     names = frozenset("\n".join(paths).encode("utf-8", errors="surrogateescape").translate(_NAME_BYTES).split())
-    step = max(1, min(16, os.cpu_count() or 1))
+    step = max(1, min(16, usable_cpus()))
     parts: dict[int, tuple[int, bytearray]] = {}
     try:
         for first in range(step):

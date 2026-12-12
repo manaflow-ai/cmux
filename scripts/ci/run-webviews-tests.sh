@@ -310,7 +310,8 @@ elif [ "${CMUX_BROWSER_TESTS:-}" = 1 ] && [ "${GITHUB_ACTIONS:-}" != true ]; the
 fi
 
 timeout_seconds="${CMUX_WEB_TEST_FILE_TIMEOUT:-120}"
-default_jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+# The slot's CPUs (affinity under its cgroup cpu.max), not the host's: getconf counts every thread of the VM.
+default_jobs="$(python3 -I "$ci_dir/ci_process_tree.py" 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
   default_jobs="$CMUX_CI_CPU_BUDGET"
 fi

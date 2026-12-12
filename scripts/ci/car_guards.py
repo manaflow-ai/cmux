@@ -78,7 +78,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import focused_tests  # noqa: E402
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 QUARANTINE = "scripts/cmux-next/quarantine.json"
 LINUX_LANES = {"linux-guard"}
@@ -98,13 +98,13 @@ TIMEOUT = {"guard": 600, "python": 300, "cargo": 1500, "swift": 900, "swift-buil
 RETRY_TIMEOUT = {"guard": 900, "python": 450}
 # Seconds the retries of entries the car does not touch may start within; past it they are not retried (and warn).
 RETRY_BUDGET = 900
-JOBS = int(os.environ.get("CAR_GUARDS_JOBS", str(max(2, (os.cpu_count() or 4)))))
+JOBS = int(os.environ.get("CAR_GUARDS_JOBS", str(max(2, usable_cpus()))))
 # A planned python file with at least SHARD_MIN_TESTS test methods in at least two TestCase classes runs as SHARDS
 # commands, its classes split across them by test count, side by side in the cheap pool; its verdict stays one result.
 # Run 46068974948's class: a 681-file car ran tests/test_base_red_excuse.py (1139 tests, ~254 s) and
 # tests/test_app_ffi_release_workflow.py (131 tests, ~202-354 s) each as one command, the car's longest entries.
 SHARD_MIN_TESTS = int(os.environ.get("CAR_GUARDS_SHARD_MIN_TESTS", "100"))
-SHARDS = int(os.environ.get("CAR_GUARDS_SHARDS", str(max(2, (os.cpu_count() or 4) // 8))))
+SHARDS = int(os.environ.get("CAR_GUARDS_SHARDS", str(max(2, usable_cpus() // 8))))
 # The whole car's bound, in seconds. The train stops a car guard at 1800 s and keeps nothing it did (run 46068974948:
 # pr-62654 and pr-58290 each "timed out after 1800 seconds", no verdict, no name of what was slow). Every entry takes
 # at most the time left, so a slow car ends before the train's bound with a verdict that names what it did not run.

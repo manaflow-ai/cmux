@@ -51,7 +51,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cargo_affected  # noqa: E402
 import focused_tests  # noqa: E402
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
 DEFAULT_SOURCE = "https://github.com/manaflow-ai/cmux.git"
 RUST_WS = "cmux-tui"
@@ -157,7 +157,7 @@ class Worker:
         self.state = state.resolve()
         self.tree = self.state / "tree"
         self.source = source
-        self.jobs = jobs or max(2, (os.cpu_count() or 4) // 2)
+        self.jobs = jobs or max(2, usable_cpus() // 2)
         self.meta: dict | None = None
         self.meta_sha = ""
         self.seconds_path = self.state / "python-test-seconds.json"

@@ -768,7 +768,7 @@ class CarGuardBounds(unittest.TestCase):
             out, warnings = drive.run_car_guards([train.Car(id="pr-1", kind="pr", commits=["a" * 40], pr=1)], command)
         self.assertEqual((out, warnings), ([], []))
         jobs, deadline = (tmp / "env.txt").read_text().split()
-        self.assertEqual(int(jobs), max(2, (os.cpu_count() or 4) // drive.GUARD_CARS))
+        self.assertEqual(int(jobs), max(2, drive.usable_cpus() // drive.GUARD_CARS))
         self.assertLess(float(deadline), drive.GUARD_TIMEOUT_S)
 
     def test_a_guard_past_the_bound_is_stopped_with_its_children(self):

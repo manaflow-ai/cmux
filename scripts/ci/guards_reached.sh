@@ -58,7 +58,8 @@ steps=()
 while IFS= read -r step; do
   [ -n "$step" ] && steps+=(--step "$step")
 done < "$tmp/reached.txt"
-jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+# The slot's CPUs (affinity under its cgroup cpu.max), not the host's: getconf counts every thread of the VM.
+jobs="$(python3 -I "$root/scripts/ci/ci_process_tree.py" 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 # The head pass gets two thirds of what is left; a base re-run needs the rest.
 head_deadline=$(( (budget - (SECONDS - started)) * 2 / 3 ))
 [ "$head_deadline" -lt 60 ] && head_deadline=60

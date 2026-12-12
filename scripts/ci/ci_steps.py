@@ -171,7 +171,7 @@ CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fleet_config  # noqa: E402
-from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
@@ -1420,7 +1420,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
         elif ready:
             # Advisory steps wait on the network, not a CPU: they all start at once, as before.
             local = [s for s in steps if not s.remote]
-            limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, os.cpu_count() or 1))
+            limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, usable_cpus()))
             # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
             # that finished and which one was running.
             red = threading.Event()

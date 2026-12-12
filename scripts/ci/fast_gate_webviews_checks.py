@@ -56,6 +56,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
+try:
+    from ci_process_tree import usable_cpus  # noqa: E402  (the slot's CPUs, not the host's)
+except ImportError:  # a sparse checkout without it
+    def usable_cpus() -> int:
+        return os.cpu_count() or 2
 
 CHECKS = (
     "check:effect-cleanup",
@@ -535,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
         # The checks are independent reads of the one installed tree: run them side by side (the serial sum was
         # 280 s of 35 checks on 2026-11-28, the longest 63 s), then judge them in CHECKS order so the output and
         # the base comparison read as before. WEBVIEWS_CHECKS_JOBS=1 restores the serial order.
-        jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(os.cpu_count() or 2, 6)))
+        jobs = max(1, int(os.environ.get("WEBVIEWS_CHECKS_JOBS") or min(usable_cpus(), 6)))
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
         futures = {check: pool.submit(run_check, webviews, check, True) for check in submit_order(checks)}
         # A killed check runs again after the rest are done (crash_retried()), so its second run has the memory
