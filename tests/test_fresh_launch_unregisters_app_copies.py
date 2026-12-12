@@ -10,8 +10,6 @@ before it deletes the root.
 """
 from __future__ import annotations
 
-import os
-import sys
 import importlib.util
 from pathlib import Path
 import re
@@ -22,8 +20,9 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "scripts" / "ci" / "fresh_home_launch_smoke.py"
 NFL = ROOT / "scripts" / "measure" / "nightly-fresh-launch.py"
-sys.path.insert(0, os.path.dirname(str(SMOKE)))
-import fresh_home_launch_smoke as smoke  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("fresh_home_launch_smoke_forget", SMOKE)
+smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke)
 
 
 class ForgetApps(unittest.TestCase):

@@ -20,7 +20,6 @@ spelled out (listed in the PR), so fixing the selector turns it into an unexpect
 
 from __future__ import annotations
 
-import os
 import importlib.util
 import json
 import sys
@@ -33,20 +32,11 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 
 def _load(name: str):
-    # By name, never by path: one module object per file, whichever test loads it first
-    # (tests/test_script_module_loads.py).
-    script = os.fspath(ROOT / "scripts" / "ci" / f"{name}.py")
-    sys.path.insert(0, os.path.dirname(script))
-    name = os.path.basename(script)[:-3]
-    if "-" not in name:
-        return importlib.import_module(name)
-    canon = name.replace("-", "_")  # a hyphenated script has no import name: one canonical one
-    if canon not in sys.modules:
-        spec = importlib.util.spec_from_file_location(canon, script)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[canon] = module
-        spec.loader.exec_module(module)
-    return sys.modules[canon]
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / "ci" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # @dataclass reads its module
+    spec.loader.exec_module(module)
+    return module
 
 
 affected_jobs = _load("affected_jobs")

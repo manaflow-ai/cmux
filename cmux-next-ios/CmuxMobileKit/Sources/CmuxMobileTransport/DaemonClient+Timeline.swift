@@ -1,4 +1,3 @@
-import CmuxSurfaceLatency
 import CmuxTelemetryUplink
 import Foundation
 
@@ -19,28 +18,9 @@ extension DaemonClient {
     /// The channel's words (`mac`, `trace`, `service`), when it has them.
     private var timelineTags: [String: TimelineWord] { (channel as? any TimelineTagged)?.timelineCodes ?? [:] }
 
-    /// The conversation requests the session timeline names beyond the `rpc` catalog (whose
-    /// `other` hid which Chief request answered 2.7 MB and timed out, 2026-12-11). Looked up only
-    /// while the timeline is on, so the `rpc` surface every account reports gets no new op.
-    static let timelineOps: [String: String] = [
-        "conversation-snapshot": "daemon_conversation_snapshot",
-        "conversation-history": "daemon_conversation_history",
-        "conversation-thread": "daemon_conversation_thread",
-        "conversation-attachment-read": "daemon_attachment_read",
-        "conversation-attachment-upload": "daemon_attachment_upload",
-        "conversation-op": "daemon_conversation_op",
-        "conversation-inbox-op": "daemon_conversation_inbox_op",
-        "conversation-typing": "daemon_conversation_typing",
-    ]
-
-    /// What the timeline calls a `cmd` request whose `rpc` op is `op`.
-    static func timelineOp(_ op: String?, cmd: String) -> String? {
-        op == RPCCatalog.other ? timelineOps[cmd] ?? op : op
-    }
-
-    func timelineBegin(_ id: String, op: String?, cmd: String) {
+    func timelineBegin(_ id: String, op: String?) {
         guard SessionTimeline.shared.isOn else { return }
-        timelineRequests[id] = TimelineRequest(op: Self.timelineOp(op, cmd: cmd), began: .now)
+        timelineRequests[id] = TimelineRequest(op: op, began: .now)
     }
 
     func timelineSent(_ ids: [String], bytes: Int) {

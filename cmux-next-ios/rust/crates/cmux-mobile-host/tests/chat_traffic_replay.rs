@@ -51,30 +51,14 @@ struct Out {
     last_rows: std::collections::HashMap<String, u64>,
 }
 
-fn replay(
-    lines: &[(f64, String)],
-    attached: &[String],
-    every: Duration,
-    deflate_from: usize,
-    end_ms: f64,
-) -> (Out, RowPace) {
+fn replay(lines: &[(f64, String)], attached: &[String], every: Duration, deflate_from: usize, end_ms: f64) -> (Out, RowPace) {
     let base = Instant::now();
     let at = |ms: f64| base + Duration::from_micros((ms * 1000.0) as u64);
     let mut pace = RowPace::new(every);
     for chat in attached {
-        pace.note_request(
-            &json!({"jsonrpc": "2.0", "id": 1, "method": "_acpmux/attach", "params": {"sessionId": chat}})
-                .to_string(),
-        );
+        pace.note_request(&json!({"jsonrpc": "2.0", "id": 1, "method": "_acpmux/attach", "params": {"sessionId": chat}}).to_string());
     }
-    let mut out = Out {
-        link: 0,
-        text: 0,
-        messages: 0,
-        row_waits: Vec::new(),
-        event_wait_max: 0.0,
-        last_rows: Default::default(),
-    };
+    let mut out = Out { link: 0, text: 0, messages: 0, row_waits: Vec::new(), event_wait_max: 0.0, last_rows: Default::default() };
     let mut held_since: std::collections::HashMap<String, f64> = Default::default();
     let send = |out: &mut Out, text: &str| {
         out.link += on_link(text, deflate_from);
@@ -88,10 +72,7 @@ fn replay(
             *last = seq;
         }
     };
-    let flush_until = |pace: &mut RowPace,
-                       out: &mut Out,
-                       held_since: &mut std::collections::HashMap<String, f64>,
-                       until_ms: f64| {
+    let flush_until = |pace: &mut RowPace, out: &mut Out, held_since: &mut std::collections::HashMap<String, f64>, until_ms: f64| {
         while let Some(due) = pace.due(base) {
             let due_ms = due.saturating_duration_since(base).as_secs_f64() * 1000.0;
             if due_ms > until_ms {
@@ -150,13 +131,8 @@ fn chat_traffic_replay() {
         let body = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let mut rows = body.lines();
         let head: Value = serde_json::from_str(rows.next().expect("a header line")).expect("header");
-        let attached: Vec<String> = head["attached"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+        let attached: Vec<String> =
+            head["attached"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
         let secs = head["secs"].as_f64().unwrap_or(60.0);
         let lines: Vec<(f64, String)> = rows
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -188,101 +164,4 @@ fn chat_traffic_replay() {
             );
         }
     }
-}
-
-/// A chat's list row of about 3.3 KB of text, as the rows of Aziz's Mac were on 2026-12-11 (a
-/// watch's first page of 100 rows was 330 KB), from words picked by a fixed sequence so the text
-/// compresses about as a real row does (his list pages went 5.3 to 1 onto the link).
-fn list_row(chat: usize) -> String {
-    const WORDS: [&str; 24] = [
-        "the", "build", "passes", "fleet", "review", "branch", "merge", "tests", "phone", "link", "chat",
-        "list", "reads", "rows", "since", "cursor", "agent", "reply", "sent", "open", "page", "bytes",
-        "host", "watch",
-    ];
-    let mut state = chat as u64 * 2_654_435_761 + 12_345;
-    let mut text = String::new();
-    while text.len() < 3_000 {
-        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        let word = WORDS.get((state >> 33) as usize % WORDS.len()).copied().unwrap_or("row");
-        text.push_str(word);
-        let hex = "0123456789abcdef".get(..((state >> 40) % 16) as usize).unwrap_or(" ");
-        text.push_str(if (state >> 20).is_multiple_of(7) { hex } else { " " });
-    }
-    json!({"sessionId": format!("01a2{chat:04x}-392c-7c11-9f3a-5d2e8b7a{chat:04x}"), "name": format!("chat-{chat}"),
-        "title": format!("Chat {chat}"), "harness": "claude", "cwd": "/Users/me/src/app", "status": "idle",
-        "preview": text, "pendingPermissions": 0, "lastSeq": 4000 + chat, "updatedAt": 1_800_000_000_000_u64 - chat as u64})
-    .to_string()
-}
-
-/// What one link-up costs the link in chat list replies: the whole list, as a phone read it on
-/// every new channel, against the follow a phone that holds the list asks for
-/// (`acpmux_list_follow.rs`). 2,900 rows: the size of the list Aziz's Mac sent (a first page of
-/// 100 rows and nine pages of about 1 MB of text, 2026-12-11), with 12 rows changed and one gone
-/// while the phone was away. One `REPLAY {json}` line per policy, the link bytes as this host
-/// compresses a reply (from 1 KiB).
-#[test]
-fn a_link_up_follows_the_chat_list_instead_of_reading_it() {
-    const CHATS: usize = 2_900;
-    const PAGE_TEXT: usize = 1 << 20;
-    let rows: Vec<String> = (0..CHATS).map(list_row).collect();
-    let reply = |id: usize, body: String| format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{body}}}"#);
-    let page = |id: usize, rows: &[String], next: Option<usize>| {
-        let cursor = next.map_or("null".to_owned(), |at| format!("\"c{at}\""));
-        reply(
-            id,
-            format!(
-                r#"{{"listEpoch":"9f3a","listSeq":812,"sessions":[{}],"nextCursor":{cursor}}}"#,
-                rows.join(",")
-            ),
-        )
-    };
-    // The whole list: the watch's first 100 rows, then pages cut at 1 MiB of text.
-    let mut whole = vec![("reply:watch", page(2, rows.get(..100).unwrap_or_default(), Some(100)))];
-    let mut at = 100;
-    while at < rows.len() {
-        let (mut end, mut text) = (at, 0);
-        while end < rows.len() && text + rows.get(end).map_or(0, String::len) < PAGE_TEXT {
-            text += rows.get(end).map_or(0, String::len) + 1;
-            end += 1;
-        }
-        whole.push((
-            "reply:sessions",
-            page(3, rows.get(at..end).unwrap_or_default(), (end < rows.len()).then_some(end)),
-        ));
-        at = end;
-    }
-    // The follow: the 12 rows that changed and the one that went.
-    let changed: Vec<String> = (0..12).map(|i| list_row(i * 37)).collect();
-    let follow = vec![(
-        "reply:watch:follow",
-        reply(
-            2,
-            format!(
-                r#"{{"follow":true,"listEpoch":"9f3a","listSeq":840,"more":false,"gone":[{{"sessionId":"01a20999-392c"}}],"sessions":[{}]}}"#,
-                changed.join(",")
-            ),
-        ),
-    )];
-    let mut link = Vec::new();
-    for (policy, replies) in [("whole_list", &whole), ("follow", &follow)] {
-        let text: usize = replies.iter().map(|(_, text)| text.len()).sum();
-        let bytes: usize = replies.iter().map(|(_, text)| on_link(text, 1 << 10)).sum();
-        let sessions = replies.iter().filter(|(kind, _)| *kind == "reply:sessions").count();
-        println!(
-            "REPLAY {}",
-            json!({"case": "chat_list_link_up", "policy": policy, "chats": CHATS, "replies": replies.len(),
-                "sessions_replies": sessions, "text_bytes": text, "link_bytes": bytes})
-        );
-        link.push((sessions, bytes));
-    }
-    let (whole, follow) =
-        (link.first().copied().unwrap_or_default(), link.get(1).copied().unwrap_or_default());
-    assert_eq!(whole.0, 9, "the whole list is nine `_acpmux/sessions` pages, as measured");
-    assert_eq!(follow.0, 0, "a follow reads no `_acpmux/sessions` page");
-    assert!(
-        follow.1 * 50 < whole.1,
-        "a follow of 12 rows costs {} B on the link, the whole list {} B",
-        follow.1,
-        whole.1
-    );
 }

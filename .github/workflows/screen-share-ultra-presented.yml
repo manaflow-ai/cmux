@@ -59,10 +59,9 @@ jobs:
       deployment: false
     permissions:
       contents: read
-    # Not on a packed cmux-ctl-linux-x64 slot: that slot submits by OIDC on the controller's public route, which admits
-    # only listed ci-step scripts and carries no sign-in delivery, so this scripts/measure step with --sign-in agent is
-    # refused there ("script is not a ci-step script", as chat-move readback run 48891418363 was).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803

@@ -41,6 +41,8 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         2, "debt: `sudo apt-get install ffmpeg`, reached only when ffmpeg is missing"),
     ("cmux-next-media.yml", "whats-new-clips"): (
         2, "debt: `sudo apt-get install webp ffmpeg` fails on an owned secret runner unless the packages are baked"),
+    ("cmux-tui-spec.yml", "acpmux-tests"): (
+        1, "debt: `sudo sysctl` for unprivileged user namespaces"),
     ("fast-checks.yml", "checks"): (
         4, "debt: two `sudo apt-get` for clang; `sudo fuser`/`sudo lsof` are diagnostics under `|| true`"),
 }

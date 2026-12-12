@@ -382,21 +382,5 @@ class MemHogShare(unittest.TestCase):
             self.assertEqual(lab.own_memory_share(800 << 30, Path(tmp), cpus=128, pinned=8), 50 << 30)
 
 
-class WorkflowRust(unittest.TestCase):
-    """The webview part builds webviews, whose postinstall compiles githubRefs.wasm.ts from cmux-tui crate
-    cmux-github-refs (scripts/gen-github-refs-wasm.mjs). A runner without rustup skipped it under --best-effort
-    and the bench's vite build then failed "Could not resolve './githubRefs.wasm'" (run 48693603497, jobs
-    webview-x0.1-idle and webview-x0.1-cpu on two hosts with no rustup)."""
-
-    def test_webview_part_sets_up_rust_with_the_wasm_target(self):
-        workflow = (HERE.parents[2] / ".github" / "workflows" / "cmux-next-degenerate-lab.yml").read_text(encoding="utf-8")
-        steps = workflow.split("\n      - ")
-        rust = [s for s in steps if "uses: ./.github/actions/setup-cmux-tui-rust" in s]
-        self.assertTrue(rust, "the lab sets up the pinned Rust toolchain")
-        webview = [s for s in rust if "'webview'" in s.split("uses:", 1)[0]]
-        self.assertTrue(webview, "a Rust setup step runs for the webview part")
-        self.assertIn("wasm32-unknown-unknown", webview[0])
-
-
 if __name__ == "__main__":
     unittest.main()

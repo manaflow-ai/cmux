@@ -738,9 +738,6 @@ pub(crate) fn answer(home: &std::path::Path, session: &str, input: Value) -> Opt
     if auto_mode::on(&input) {
         return auto_mode::answer(home, session, &input);
     }
-    if let Some(refusal) = crate::bg_run::wait_command::bash_refusal(&input) {
-        return Some(refusal);
-    }
     let self_words = || {
         let this = crate::self_command::SelfCommand::current()
             .unwrap_or_else(|_| crate::self_command::SelfCommand::new("acpmux".into(), Vec::new()));

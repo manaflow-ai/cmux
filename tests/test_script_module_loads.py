@@ -140,6 +140,7 @@ def test_files(root: Path = ROOT) -> list[Path]:
 # entry is found in one overlay and not the next: three came from GitHub's run (job 150513707558 at 4a51886e05b) and
 # the shrink-only removal below holds only files outside scripts/ci.
 TWO_OBJECTS_LEFT = frozenset({
+    "cmux-next-ios/scripts/app_review_gate.py",
     "scripts/ci/affected_jobs.py",
     "scripts/ci/affected_tests.py",
     "scripts/ci/cargo_test_verdict.py",
@@ -167,7 +168,20 @@ TWO_OBJECTS_LEFT = frozenset({
     "scripts/ci/warm-verdict-worker.py",
     "scripts/ci/web_subareas.py",
     "scripts/ci/webviews_affected.py",
+    "scripts/cmux-next/arch_counts.py",
+    "scripts/cmux-next/guardrails.py",
+    "scripts/cmux-next/hot-verify.py",
+    "scripts/cmux-next/prepush-gate.py",
+    "scripts/cmux-next/swift-logic-lines.py",
+    "scripts/cmux-next/tag_teardown.py",
+    "scripts/perf-bench/xbench.py",
+    "scripts/verification_receipt.py",
+    "tests/allowlist_json.py",
     "tests/git_fixture_env.py",
+    "tests/test_base_red_excuse.py",
+    "tests/test_ci_pr_runs_cancel_superseded.py",
+    "tests/test_ci_sparse_checkout_imports.py",
+    "tests/test_side_instance_remake_clears_old_identity.py",
 })
 
 

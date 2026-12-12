@@ -258,10 +258,6 @@ path = "tests/test_ci_cmux_tui_tree_targets.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_compile_output_cache.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_compile_preflight.py"
 lane = "linux-guard"
 

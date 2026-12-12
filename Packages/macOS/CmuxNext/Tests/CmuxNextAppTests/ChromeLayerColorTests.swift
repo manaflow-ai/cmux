@@ -64,8 +64,8 @@ import Testing
         return (window, root)
     }
 
-    /// Where each region is sampled, in root coordinates: the sidebar list's exposed leading inset
-    /// (``openSidebarY(_:)``), the footer band's leading inset, and the titlebar row over the main column.
+    /// Where each region is sampled, in root coordinates: the sidebar list's leading inset in its longest stretch no
+    /// row covers (``openSidebarY(_:)``), the footer band's leading inset, and the titlebar row over the main column.
     static func points(_ root: WindowRootView) -> [String: CGPoint] {
         let side = root.sidebar.frame
         let x = side.minX + 3
@@ -76,17 +76,18 @@ import Testing
         ]
     }
 
-    /// The middle of the sidebar's longest exposed stretch at its leading inset, in root coordinates.
-    /// Group headers can span the list, and a group rail can paint the leading inset beside its rows.
-    /// Both cover the list's own surface and can hide a change to its dim.
+    /// The middle of the sidebar's longest vertical stretch at its leading inset that no row covers, in root
+    /// coordinates: the list's own surface. A group header is a full-width bar in the group's colour, so a fixed
+    /// point is not the list's surface for long: from #44449 (every density Default scaled, Compact rows 20 to 27 pt)
+    /// the window's midpoint, the point this suite sampled first, fell on the cyan "Panes & layout" header and read
+    /// #116A6E (dark) and #A7E5E8 (light) where the list paints #1E1E1E and #FEFFFF.
     static func openSidebarY(_ root: WindowRootView) -> CGFloat {
         let side = root.sidebar.frame
         let x = side.minX + 3
         var covered: [ClosedRange<CGFloat>] = []
         func walk(_ view: NSView) {
-            guard !view.isHidden else { return }
             let name = String(describing: type(of: view))
-            if name.hasSuffix("RowView") || name.hasSuffix("HeaderView") || view is GroupLineView {
+            if name.hasSuffix("RowView") || name.hasSuffix("HeaderView") {
                 let frame = view.convert(view.bounds, to: root)
                 if frame.minX <= x, frame.maxX >= x, frame.height > 0 { covered.append(frame.minY...frame.maxY); return }
             }
@@ -216,23 +217,23 @@ import Testing
                 let (window, root) = Self.openRoot(dark: item.dark)
                 defer { window.close() }
                 root.themeDidChange()
-                @MainActor func sample(at spots: [String: CGPoint]) -> [String: String] {
+                let spots = Self.points(root)
+                @MainActor func sample() -> [String: String] {
                     var row = ["case": item.name, "theme": item.theme, "isDark": String(item.dark),
                                "background": item.art?.rawValue ?? "none"]
                     for region in Self.regions { row[region] = Self.hex(Self.painted(at: spots[region]!, in: root)) }
                     return row
                 }
-                var last = sample(at: Self.points(root))
+                var last = sample()
                 await Self.settle(root) {
-                    let now = sample(at: Self.points(root))
+                    let now = sample()
                     defer { last = now }
                     return now == last && (item.art == nil || !root.backdropView.artView.isHidden)
                 }
                 if item.art != nil {
                     #expect(!root.backdropView.artView.isHidden, "\(item.name): the window never showed its picture")
                 }
-                let spots = Self.points(root)
-                let row = sample(at: spots)
+                let row = sample()
                 if let recorded = try? Self.fileRows()[item.name], recorded != row {
                     for region in Self.regions where recorded[region] != row[region] {
                         print("ChromeLayerColorTests \(item.name) \(region) at \(spots[region]!) (sidebar \(root.sidebar.frame), window \(root.window?.frame ?? .zero), "

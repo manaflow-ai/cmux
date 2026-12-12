@@ -903,13 +903,16 @@ PIPELINE_LABEL_GUARD = '!(github.event_name == \'pull_request\' && github.event.
 # cmux#72470: a pull request never builds the iPhone app. The ios job and its macOS leg
 # ios-macos lead with this, so a push or a dispatch alone reaches the rest of their condition.
 PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
-# #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches web-browser, whose environment holds no secret, on every
-# event. linux never reads it (#79871: a secret-holding job never reads overflow or a vendor label;
-# tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
+# #76204: the overflow switch (vars.CI_OVERFLOW_LINUX) reaches the pipeline's Linux jobs. linux's environment holds
+# secrets on a push, so it overflows on a pull request only; web-browser's holds none, so it overflows on every event
+# (tests/test_ci_overflow_holds_no_secret.py). A fork pull request and a fork's own run stay on GitHub's runners.
 PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
-PIPELINE_LINUX_RUNS_ON = PIPELINE_RUNS_ON_FORKS + "'cmux-linux' }}"
+# These jobs are measured over 8 GiB under their callers, so they read the L overflow label first (#78288).
+PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
+                          + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
 # Both measure over the 4x8 overflow shape under pr-router.yml (11.3 and 15.0 GiB): the L label first (overflow_memory_floor.py).
 PIPELINE_WEB_BROWSER_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                                 + "vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")

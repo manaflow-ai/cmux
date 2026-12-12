@@ -9,7 +9,6 @@ DerivedData and starts clean on the rules nightly_build_state.py lists.
 """
 import json
 import os
-import time
 import re
 from pathlib import Path
 import subprocess
@@ -306,12 +305,7 @@ class DedicatedBuilder(unittest.TestCase):
         # Swift packages from R2 (280-320 s) and compiled cold. No builder label is needed any more.
         nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-3'
         self.assertTrue(state.nightly_only(nightly_only))
-        self.assertTrue(state.nightly_only('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.nightly_only('builder-a-glaeda-nightly-only-xl-3'))
-        self.assertTrue(state.keeps_state('builder-glaeda-nightly-only-xl-1'))
-        self.assertTrue(state.dedicated('builder-glaeda-nightly-only-xl-1'))
         self.assertFalse(state.nightly_only('cmux15-glaeda-nightly-only-'))
-        self.assertFalse(state.nightly_only('builder-glaeda-nightly-only-xl-'))
         self.assertTrue(state.keeps_state(nightly_only))
         self.assertTrue(state.dedicated(nightly_only))
         self.assertFalse(state.dedicated('blacksmith-6vcpu-macos-26-x'))
@@ -346,23 +340,6 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
 
-    def test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot(self):
-        """RC builds routed to glaeda-nightly-only-xl-builder (builder-glaeda-nightly-only-xl-K)
-        get warm kept state and the RC host build root instead of compiling cold."""
-        github_env = self.root / 'env-rc'
-        github_env.write_text('')
-        self.outputs.write_text('')
-        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'builder-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
-                   'GITHUB_WORKSPACE': str(self.workspace), 'HOME': str(self.home)})
-        with mock.patch.dict(os.environ, environ), mock.patch.object(state, 'toolchain_identity',
-                                                                   return_value='Xcode 27.2'):
-            self.assertEqual(state.main(['nightly_build_state.py', 'prepare', 'rc']), 0)
-        self.assertIn('mode=clean', self.outputs.read_text())
-        self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
-        self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
-        self.assertTrue((self.workspace / 'build-universal').is_symlink())
-        self.assertIn('rc-builder-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
-
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
         workspace; deleting it made xcodebuild re-fetch every package (up to 222 s, run 41439348303)."""
@@ -390,7 +367,6 @@ class FlaggedBuilder(DedicatedBuilder):
     # By runner name only; the flag keeps state on any name and never offers the host build root (below).
     test_only_the_dedicated_builder_keeps_derived_data = None
     test_prepare_offers_the_host_build_root_to_a_plain_nightly_only_slot = None
-    test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot = None
 
     def test_its_fallback_tree_never_prints_a_release_build_line(self):
         """Run 48480828372 printed "NEXT Release build: clean DerivedData (no earlier build on this builder)" for this
@@ -485,8 +461,7 @@ class HostBuildRoot(unittest.TestCase):
     """Both dedicated slots of a nightly Mac build in one root (app-host-build-root.sh), so the
     compilation cache keys and the kept DerivedData are the same whichever slot builds."""
     SCRIPTS = ('scripts/ci/nightly-steps/app-host-build-root.sh', 'scripts/ci/canonical-build-root.sh',
-               'scripts/ci/apfs_clone.py', 'scripts/cmux-next/host_build_lock.py',
-               'scripts/ci/nightly_build_state.py')
+               'scripts/ci/apfs_clone.py', 'scripts/cmux-next/host_build_lock.py', 'scripts/ci/nightly_build_state.py')
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -645,35 +620,11 @@ class HostBuildRoot(unittest.TestCase):
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         out = self.build('2')
         self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%) with 30 GiB free', out)
-        self.assertIn('after evicting every idle cache this script owns', out)
         self.assertIn('kept DerivedData', out)
         self.assertIn('NEXT Release build: incremental', out)
         self.assertNotIn('NEXT Release build: clean', out)
         self.assertIn('kept=yes', out)
         self.assertFalse((self.host / 'CompilationCache/blob').exists())
-
-    def test_idle_identity_trees_go_before_the_host_cas(self):
-        """A retired source path's identity tree (compilation cache, package checkouts) idle past IDENTITY_IDLE_HOURS
-        goes at the next host build, logged, before the host root's own cache; a recent one and the host root stay."""
-        self.build('1')
-        state_root = self.host.parent
-        idle = state_root / ('a' * 32)
-        recent = state_root / ('b' * 32)
-        for tree in (idle, recent):
-            (tree / 'CompilationCache').mkdir(parents=True)
-            (tree / 'CompilationCache/blob').write_text('cas')
-        old = time.time() - 20 * 3600
-        for path in (idle, idle / 'CompilationCache'):
-            os.utime(path, (old, old))
-        (self.host / 'CompilationCache/blob').write_text('cas')
-        self.commit({'Sources/a.swift': 'let a = 3\n'})
-        out = self.build('2')
-        self.assertIn(f'NEXT build cache evicted: {idle} (', out)
-        self.assertIn('no build for 20 h (over 12)', out)
-        self.assertFalse(idle.exists())
-        self.assertTrue(recent.exists())
-        self.assertTrue((self.host / 'CompilationCache/blob').exists())
-        self.assertIn('swift-build: incremental reason=', out)
 
     def test_a_full_share_with_room_left_keeps_the_cas_and_derived_data(self):
         """A big shared volume over 90% with room for builds left builds incrementally: the prune would free only
@@ -789,55 +740,6 @@ class HostBuildRoot(unittest.TestCase):
         self.env['CMUX_NIGHTLY_HOST_BUILD_ROOT'] = ''
         self.assertIn('root=\n', self.build('1'))
         self.assertFalse(self.host.exists())
-
-    def test_rc_track_uses_isolated_derived_data_and_seeds_packages_from_nightly_next(self):
-        """RC keeps its own incremental DerivedData (different ARCHS/defines/icon from nightly-next) while sharing
-        the notices crate cache, seeding SourcePackages from nightly-next, and sharing the R2 compilation cache key."""
-        nightly_only = 'builder-mac-mini-glaeda-nightly-only-6'
-        self.assertTrue(state.prepare(self.slots['1'], self.home, nightly_only, 'rc', 'Xcode 26.6'))
-        derived = self.slots['1'] / 'build-universal'
-        self.assertTrue(derived.is_symlink())
-        self.assertIn(f'rc-{nightly_only}', str(derived.resolve()))
-        self.assertTrue(state.mark_built(self.slots['1'], self.home, nightly_only))
-
-        # Host root SourcePackages for rc seeds from sibling nightly-next/SourcePackages when workspace .spm-cache is empty.
-        fleet_root = self.root / 'fleet-xcode'
-        nn_pkg = fleet_root / 'nightly-next' / 'SourcePackages'
-        (nn_pkg / 'checkouts/pkg').mkdir(parents=True)
-        (nn_pkg / 'checkouts/pkg/source.swift').write_text('seeded from nightly-next')
-        (nn_pkg / 'workspace-state.json').write_text('{"stale": true}')
-        rc_root = fleet_root / 'rc'
-        rc_root.mkdir(parents=True)
-        empty_ws = self.root / 'empty-rc-ws'
-        empty_ws.mkdir()
-        state.seed_packages(rc_root / 'SourcePackages', empty_ws)
-        self.assertEqual((rc_root / 'SourcePackages/checkouts/pkg/source.swift').read_text(), 'seeded from nightly-next')
-        self.assertFalse((rc_root / 'SourcePackages/workspace-state.json').exists())
-
-        # Compilation cache key matches between nightly-next and rc on owned minis.
-        fake_bin = self.root / 'fake-bin'
-        fake_bin.mkdir()
-        (fake_bin / 'xcodebuild').write_text('#!/bin/sh\necho "Xcode 26.6"\n')
-        (fake_bin / 'xcodebuild').chmod(0o755)
-        keys = {}
-        for track in ('nightly-next', 'rc'):
-            out_file = self.root / f'out-{track}.txt'
-            out_file.write_text('')
-            env = {'PATH': f'{fake_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
-                   'RUNNER_NAME': 'builder-glaeda-1', 'GITHUB_WORKSPACE': '/w/cmux',
-                   'CACHE_KEY_TRACK': track, 'GITHUB_OUTPUT': str(out_file)}
-            subprocess.run(['bash', str(ROOT / 'scripts/ci/nightly-steps/app-compilation-cache-key.sh')],
-                           env=env, check=True, stdin=subprocess.DEVNULL, timeout=30)
-            keys[track] = out_file.read_text().strip()
-        self.assertEqual(keys['nightly-next'], keys['rc'])
-
-        # Both step callers pass track=rc into nightly_build_state.py and take the rc host build root.
-        start_step = (ROOT / 'scripts/ci/nightly-steps/app-start-release-derived-data-empty.sh').read_text()
-        self.assertIn('[ "${DECIDE_TRACK}" = rc ]', start_step)
-        self.assertIn('prepare "$DECIDE_TRACK"', start_step)
-        host_step = (ROOT / 'scripts/ci/nightly-steps/app-host-build-root.sh').read_text()
-        self.assertIn('"${BUILD_TRACK:-}" == rc', host_step)
-        self.assertIn('/Users/Shared/cmux-build-fleet/xcode/rc', host_step)
 
 
 if __name__ == '__main__':

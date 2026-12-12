@@ -82,7 +82,6 @@
     "react-doctor": "react-doctor . --full --no-score --fail-on none",
     "react-doctor:ci": "react-doctor . --full --no-score --fail-on none",
     "gallery:build": "node scripts/pages/gen-strings.mjs && vp build --config vite.config.gallery.ts",
-    "gallery:card": "bun scripts/gallery/render-card.ts",
     "gallery:dev": "bun run protocol:codegen && node scripts/pages/gen-strings.mjs && vp dev --config vite.config.gallery-dev.ts",
     "gallery:perturb": "bun scripts/gallery/perturb.ts",
     "check:transcript-icons": "bun scripts/check-transcript-icons.ts",

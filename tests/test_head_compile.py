@@ -196,10 +196,9 @@ class HeadCompileTests(unittest.TestCase):
 # the build controller refused the `feat-parity-check.sh head-check BASE` step before anything ran, and cmux-ci
 # exited 1, the code a red step gives.
 REFUSED = """cmux-ci: warning: --queue-timeout 300 s is shorter than the p90 queue wait of class light steps (1562 s over the last 24 h); this client may stop waiting before the step starts (it stays queued).
-cmux-ci: controller HTTP 400: invalid ci-step: script @FPC@ takes one of [sdk-rust sdk-msrv cef-shim-cpp web notices], [rust-workspace swift-portable] and one path, or [clippy-changed react-doctor] and one commit
+cmux-ci: controller HTTP 400: invalid ci-step: script scripts/ci/feat-parity-check.sh takes one of [sdk-rust sdk-msrv cef-shim-cpp web notices], [rust-workspace swift-portable] and one path, or [clippy-changed react-doctor] and one commit
 Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md#builds-from-a-host-outside-the-company-tailnet
 """
-REFUSED = REFUSED.replace("@FPC@", "scripts/ci/feat-parity-check.sh")  # deleted-ref-ok: the controller's recorded refusal
 # A step that ran and found a compile error, as `cmux-ci run ... feat-parity-check.sh head-check BASE` prints it:
 # step()'s "=== step NAME: CMD" lines, cargo's --message-format=short diagnostics (path:line:col: error[E...]),
 # finish's summary (pass / FAIL (exit N)) and its own verdict, the worker's "ci-step KEY exited N", then cmux-ci's step
@@ -348,7 +347,7 @@ class HeadCompileReadsTheClient(unittest.TestCase):
     def test_a_refused_app_compile_is_no_verdict_never_red(self):
         # Today's `cmux-ci compile-check` turns a refused submit into 69 itself; this holds the script to the same
         # reading if a client ever exits 1 on one.
-        refused = REFUSED.replace("script scripts/ci/feat-parity-check.sh takes", "compile-check takes")  # deleted-ref-ok: the controller's recorded refusal
+        refused = REFUSED.replace("script scripts/ci/feat-parity-check.sh takes", "compile-check takes")
         done = self.head_compile("app", self.env((0, ""), (1, refused)))
         self.assertEqual(done.returncode, 75, done.stdout)
         self.assertNotIn("app red", done.stdout)
@@ -587,7 +586,7 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         # The contract: head-check ends in finish, whose RED line is the one head-compile.sh reads; it runs cargo-locks
         # (whose stale line is read here) and cargo check (whose short-format errors are); the runner fault codes are
         # the build legs' own.
-        script = (ROOT / "scripts" / "ci" / "feat-parity-check.sh").read_text()
+        script = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
         reader = (ROOT / "scripts/ci/head-compile.sh").read_text()
         self.assertIn('echo "feat-parity-check: RED (first red step exit $first_rc)"', script)
         self.assertIn("printf '%-36s %-16s %s\\n' \"$a\" \"$b\" \"$c\"", script)

@@ -8,7 +8,6 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextChiefViews
 import CmuxNextCompat
-import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDaemonRecovery
 import CmuxNextDesign
@@ -80,23 +79,26 @@ final class DebugSettingsService: InternalPageProvider {
         controller?.window ?? services.pages.window(showing: .debugSettings, windows: services.windows.controllers)?.window
     }
 
-    /// Reads `debug-tunables.json` off the main thread at launch (DEV and NIGHTLY only).
-    nonisolated static func startLaunchRead(launch: LaunchIdentity, environment: [String: String] = ProcessInfo.processInfo.environment, devTools: Bool = DevTools.isEnabled) -> Task<TunableStore.LaunchRead?, Never> {
-        TunableStore.startLaunchRead(enabled: devTools, resolve: { Self.fileURL(environment: environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build) },
-                                     prepare: { ClassicFolderItemsMove().moveDebugTunables(to: $0, tag: launch.tag, bundleID: launch.bundleID) })
-    }
-
-    /// Registers the catalog and activates the store before any window lays out (dev tools only).
-    func start(launch preloaded: TunableStore.LaunchRead? = nil, store: TunableStore = .shared, applyProcessSideEffects: Bool = true) {
-        guard isAvailable else { return InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil)) }
-        store.register(TunableCatalog.all); AgentPaneTunables.registerRenames(store)
+    /// Registers the catalog and activates the store (dev tools only).
+    func start() {
+        guard isAvailable else { // Release and RC: no file, so in-tree pages are on unless CMUX_IN_TREE_PAGES=0.
+            return InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil))
+        }
+        let store = TunableStore.shared
+        store.register(TunableCatalog.all)
+        for registerRenames in [AgentPaneTunables.registerRenames] { registerRenames(store) }
         let launch = services.environment.launch
-        let url = preloaded?.fileURL ?? Self.fileURL(environment: ProcessInfo.processInfo.environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build)
-        if preloaded == nil { ClassicFolderItemsMove().moveDebugTunables(to: url, tag: launch.tag, bundleID: launch.bundleID) }
-        fileURL = url; if let preloaded { store.activate(launch: preloaded) } else { store.activate(file: url) }
-        guard applyProcessSideEffects else { return }
+        let url = Self.fileURL(environment: ProcessInfo.processInfo.environment, tag: launch.tag,
+                               bundleID: launch.bundleID, build: launch.build)
+        // One lstat, and once one rename of a kept-name build's file out of classic's cmux, before the store reads it.
+        ClassicFolderItemsMove().moveDebugTunables(to: url, tag: launch.tag, bundleID: launch.bundleID)
+        fileURL = url
+        store.activate(file: url)
+        // CmuxNextCloud does not see tunables; Release keeps CloudAuth's default (automatic).
         services.cloud.auth.signInWindow = { .init(rawValue: AccountTunables.signInWindow.value.rawValue) ?? .automatic }
-        IconPack.useOverlay((preloaded != nil ? IconFamily.tunable.value(in: store) : Self.launchIconFamily(url)).overlay)
+        // The store loads the file off the main actor, after the first icons draw: the family is read here.
+        IconPack.useOverlay(Self.launchIconFamily(url).overlay)
+        // In-tree pages are decided once, before the first window or page: the file's switch as it is now.
         InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: true, file: url))
     }
 

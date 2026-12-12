@@ -38,10 +38,7 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 sys.path.insert(0, str(TESTS))
-import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)
-_gfe_spec = _gfe_util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
-git_fixture_env = _gfe_util.module_from_spec(_gfe_spec)
-_gfe_spec.loader.exec_module(git_fixture_env)
+import git_fixture_env  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-build-package.yml"
@@ -619,8 +616,9 @@ import importlib.util  # noqa: E402
 from test_ci_tui_routes_avoid_nightly_label import route  # noqa: E402
 
 ARTIFACTS = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts" / "ci" / "cmux_tui_linux_retry_plan.py")))
-import cmux_tui_linux_retry_plan as plan_module  # by name: one module object per file (tests/test_script_module_loads.py)
+_plan_spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", ROOT / "scripts" / "ci" / "cmux_tui_linux_retry_plan.py")
+plan_module = importlib.util.module_from_spec(_plan_spec)
+_plan_spec.loader.exec_module(plan_module)
 COLD_X64 = "Hand a cold owned Linux x86_64 leg to the warm route"
 X86 = "build-linux / build x86_64-unknown-linux-musl"
 ARM = "build-linux / build aarch64-unknown-linux-musl"

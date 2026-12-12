@@ -149,13 +149,6 @@ else
     trap 'rm -f "$log"; rm -rf -- "$derived_data"' EXIT
   fi
 fi
-compile_command=("$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" --)
-compile_cache_adapter="$repo_root/scripts/ci/lib/compile-output-cache.sh"
-if [[ -f "$compile_cache_adapter" ]]; then
-  # shellcheck source=scripts/ci/lib/compile-output-cache.sh
-  source "$compile_cache_adapter"
-  compile_command=(cmux_compile_cache_run next-pr "$repo_root" "$derived_data/Build/Products/$configuration" . -- "${compile_command[@]}")
-fi
 build_attempt=0
 extra_settings=()
 while IFS= read -r setting; do
@@ -187,7 +180,7 @@ build() {
   if [[ -n "$metrics_dir" ]]; then
     log="$metrics_dir/xcodebuild-attempt-${build_attempt}.log"
   fi
-  "${compile_command[@]}" \
+  "$repo_root/scripts/ci/run-xcodebuild-with-diagnostics.sh" -- \
     xcodebuild -skipPackagePluginValidation -scheme CmuxNextApp -configuration "$configuration" \
     -destination 'generic/platform=macOS' \
     -derivedDataPath "$derived_data" \

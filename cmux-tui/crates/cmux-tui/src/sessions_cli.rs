@@ -347,7 +347,7 @@ fn backfill() -> anyhow::Result<usize> {
         &mut found,
     );
     backfill_by_name(&home.join(".cursor/chats"), "cursor", &mut found);
-    backfill_opencode(&home, &mut found);
+    backfill_by_name(&home.join(".local/share/opencode/storage/session"), "opencode", &mut found);
     backfill_by_name(&home.join(".pi/agent/sessions"), "pi", &mut found);
     let machine = session_ledger::machine();
     let mut added = 0;
@@ -443,59 +443,6 @@ fn backfill_codex(home: &Path, found: &mut Found) {
     }
 }
 
-/// OpenCode: reads the SQLite store (`$XDG_DATA_HOME/opencode/opencode.db`, or
-/// `~/.local/share/opencode/opencode.db`) for active top-level sessions, and also checks the
-/// legacy `storage/session` directory layout.
-fn backfill_opencode(home: &Path, found: &mut Found) {
-    let mut roots = Vec::new();
-    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        roots.push(PathBuf::from(xdg).join("opencode"));
-    }
-    let default_root = home.join(".local/share/opencode");
-    if !roots.contains(&default_root) {
-        roots.push(default_root);
-    }
-    for root in roots {
-        backfill_opencode_db(&root.join("opencode.db"), found);
-        backfill_by_name(&root.join("storage/session"), "opencode", found);
-    }
-}
-
-fn backfill_opencode_db(db_path: &Path, found: &mut Found) {
-    use rusqlite::{Connection, OpenFlags};
-
-    if !db_path.is_file() {
-        return;
-    }
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
-        return;
-    };
-    let _ = conn.busy_timeout(std::time::Duration::from_millis(200));
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT id, directory, time_created, time_updated \
-         FROM session \
-         WHERE parent_id IS NULL AND time_archived IS NULL",
-    ) else {
-        return;
-    };
-    let Ok(rows) = stmt.query_map([], |row| {
-        let id: String = row.get(0)?;
-        let directory: Option<String> = row.get(1)?;
-        let created: Option<i64> = row.get(2)?;
-        let updated: Option<i64> = row.get(3)?;
-        Ok((id, directory, created, updated))
-    }) else {
-        return;
-    };
-    for (id, directory, created, updated) in rows.flatten() {
-        let cwd = directory.filter(|dir| !dir.trim().is_empty());
-        let first = created.and_then(|ms| u64::try_from(ms).ok());
-        let last = updated.and_then(|ms| u64::try_from(ms).ok());
-        found.push(("opencode", id, cwd, first, last));
-    }
-}
-
 /// A CLI whose session store names each session by a file or folder name
 /// (its stem) somewhere below `root`.
 fn backfill_by_name(root: &Path, harness: &'static str, found: &mut Found) {
@@ -527,7 +474,3 @@ fn set(row: &mut Value, key: &str, to: Value) {
         fields.insert(key.to_owned(), to);
     }
 }
-
-#[cfg(test)]
-#[path = "sessions_cli_tests.rs"]
-mod tests;

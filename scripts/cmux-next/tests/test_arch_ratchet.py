@@ -49,8 +49,6 @@ SRC = "Packages/macOS/CmuxNext/Sources"
 
 
 def load(name: str, path: Path):
-    if name in sys.modules:  # one module object per file, whichever test loads it first
-        return sys.modules[name]  # (tests/test_script_module_loads.py)
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -60,7 +58,7 @@ def load(name: str, path: Path):
 
 counts = load("cmux_next_arch_counts", SCRIPTS / "arch_counts.py")
 ratchet = load("cmux_next_arch_ratchet_under_test", SCRIPTS / "arch-ratchet.py")
-guardrails = load("cmux_next_guardrails", SCRIPTS / "guardrails.py")
+guardrails = load("cmux_next_guardrails_under_test", SCRIPTS / "guardrails.py")
 
 STATEFUL = "public final class Store {\n    private var items: [String] = []\n    public init() {}\n}\n"
 MANIFEST = """// swift-tools-version: 6.2

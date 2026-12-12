@@ -334,14 +334,10 @@ extension AcpmuxHub {
         return try await Self.pendingPages { try await self.request("_acpmux/sessions", $0, timeout: timeout) }
     }
 
-    /// The newest ``AcpmuxSessionCap/newestRows`` chats, for the Feed's refresh. From a Mac whose
-    /// list the hub follows: the rows it holds, after one read of the rows changed since. From any
-    /// other: one `_acpmux/sessions {limit}` page (which acpmux may cut shorter by bytes), not
-    /// laid into the hub, instead of the whole list.
+    /// The newest ``AcpmuxSessionCap/newestRows`` chats (one `_acpmux/sessions {limit}` page,
+    /// which acpmux may cut shorter by bytes), not laid into the hub: the Feed's refresh on a Mac
+    /// whose list it cannot follow, instead of the whole list.
     public func newestChats(timeout: Duration) async throws -> [AcpmuxSession] {
-        // A list the hub follows is brought up to now by the rows changed since, and the newest
-        // rows are the ones held (`AcpmuxHub+ListFollow.swift`).
-        if try await followList(timeout: timeout) { return newestHeld }
         let reply = try await request("_acpmux/sessions", .object([
             "limit": .number(Double(AcpmuxSessionCap.newestRows)),
         ]), timeout: timeout)

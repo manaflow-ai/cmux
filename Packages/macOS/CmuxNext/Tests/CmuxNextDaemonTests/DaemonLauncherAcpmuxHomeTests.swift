@@ -21,13 +21,6 @@ struct DaemonLauncherAcpmuxHomeTests {
             build: build, processEnvironment: ["HOME": "/Users/someone/"], accountHome: account).isEmpty)
     }
 
-    @Test func aFixedHomeGetsTheAppsBuildHomeEvenWhenHomeMatches() {
-        let fixed = URL(fileURLWithPath: "/tmp/step/home", isDirectory: true)
-        let environment = DaemonAcpmuxHome.environment(
-            build: build, processEnvironment: ["HOME": fixed.path, "CFFIXED_USER_HOME": fixed.path], accountHome: fixed)
-        #expect(environment["ACPMUX_HOME"] == build.acpmuxHome(userHome: fixed).path)
-    }
-
     @Test func aTestRootOrNoHomeAddsNothing() {
         #expect(DaemonAcpmuxHome.environment(
             build: build, processEnvironment: ["HOME": "/tmp/x", "CMUX_NEXT_ACPMUX_ROOT": "/tmp/root"],

@@ -62,7 +62,7 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: ${{ github.event_name != 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.repo.full_name == github.repository)) && (github.event_name != 'pull_request' || (github.event.action == 'labeled' && (github.event.label.name == 'full-ci' || (github.event.label.name == 'ready-to-land' && vars.CI_IOS_GESTURES_PER_PR == '1'))) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && vars.CI_IOS_GESTURES_PER_PR == '1' && github.event.action != 'labeled')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-gestures

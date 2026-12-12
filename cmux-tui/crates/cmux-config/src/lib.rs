@@ -59,7 +59,6 @@ pub mod site_engines;
 pub mod store;
 pub mod text;
 pub mod theme_file;
-pub mod theme_sides;
 pub mod transcript_look;
 pub mod value;
 pub mod watch;

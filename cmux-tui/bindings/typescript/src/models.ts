@@ -98,10 +98,6 @@ export interface WorkspaceSnapshot extends Snapshot<WorkspaceId> {
   readonly sessionId: SessionId;
   readonly index: number;
   readonly focused: boolean;
-  readonly pinned?: boolean;
-  readonly groupId?: string | null;
-  readonly groupName?: string | null;
-  readonly sidebarPosition?: number | null;
 }
 export interface ScreenSnapshot extends Snapshot<ScreenId> {
   readonly name: string | null;

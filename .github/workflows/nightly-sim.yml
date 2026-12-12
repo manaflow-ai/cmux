@@ -7,11 +7,31 @@ name: nightly-sim
 # token, seconds. Iterate locally: scripts/nightly-sim/README.md. It tests this pull request's own tree with ci-stable's
 # scripts/ci laid over it, as nightly.yml runs (RFD 0284): a step script that moved to cmux-infra is in the tree here.
 on:
-  # A feat-cmux-next pull request starts this only through pr-router.yml (one router per push, RFD 0023): the router
-  # calls it when the change reaches the paths its own pull_request trigger had (scripts/ci/pr_router.json
-  # "nightly-sim.yml": nightly.yml and its sibling workflows, the actions and scripts/ci they start, the simulator and
-  # its tests, the cmux-infra overlay and origin-net.sh), drafts included.
-  workflow_call:
+  pull_request:
+    branches: [feat-cmux-next]
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/nightly.yml"
+      - ".github/workflows/nightly-*.yml"
+      - ".github/workflows/nightly-sim.yml"
+      # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
+      - ".github/workflows/cmux-tui-artifacts.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/cmux-next.yml"
+      - ".github/workflows/private-names.yml"
+      - ".github/workflows/pr-checks.yml"
+      - ".github/workflows/pr-router.yml"
+      - ".github/actions/**"
+      - "scripts/ci/**"
+      - "scripts/nightly-sim/**"
+      - "tests/test_nightly_sim_scenarios.py"
+      - "tests/test_nightly_timing.py"
+      - "tests/test_verify_final_dmg_staple_modes.py"
+      # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
+      - ".github/workflows/ci-infra-overlay.yml"
+      # Its README is prose: a docs-only change starts nothing (tests/test_ci_docs_only_prs.py).
+      - "!scripts/nightly-sim/**/*.md"
+      - "scripts/cmux-next/lib/origin-net.sh"
   workflow_dispatch:
 
 env:

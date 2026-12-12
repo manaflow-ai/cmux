@@ -3,7 +3,7 @@
 
 extension AgentBrandID {
     /// Every brand with a mark, in manifest order.
-    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .antigravity, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .particle, .cmux, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
+    public static let allCases: [AgentBrandID] = [.claude, .anthropic, .openai, .opencode, .pi, .omp, .hermes, .deepseek, .gemini, .cursor, .amp, .copilot, .github, .grok, .kiro, .factory, .qoder, .kimi, .particle, .cmux, .meta, .codebuddy, .rovodev, .goose, .aider, .qwen, .mistral, .ollama, .openrouter, .lmstudio, .zai, .minimax, .morph, .groq, .together, .fireworks, .cerebras, .baseten, .nvidia, .huggingface, .vercel, .prime, .cloudflare, .bedrock, .azure]
     public static let claude = AgentBrandID(rawValue: "claude")
     public static let anthropic = AgentBrandID(rawValue: "anthropic")
     public static let openai = AgentBrandID(rawValue: "openai")
@@ -13,7 +13,6 @@ extension AgentBrandID {
     public static let hermes = AgentBrandID(rawValue: "hermes")
     public static let deepseek = AgentBrandID(rawValue: "deepseek")
     public static let gemini = AgentBrandID(rawValue: "gemini")
-    public static let antigravity = AgentBrandID(rawValue: "antigravity")
     public static let cursor = AgentBrandID(rawValue: "cursor")
     public static let amp = AgentBrandID(rawValue: "amp")
     public static let copilot = AgentBrandID(rawValue: "copilot")
@@ -171,22 +170,6 @@ extension AgentBrandCatalog {
                 AgentBrandGradient(x1: 7, y1: 15.5, x2: 11, y2: 12, stops: [AgentBrandGradientStop(offset: 0, color: 0x08B962, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0x08B962, opacity: 0)]),
                 AgentBrandGradient(x1: 8, y1: 5.5, x2: 11.5, y2: 11, stops: [AgentBrandGradientStop(offset: 0, color: 0xF94543, opacity: 1), AgentBrandGradientStop(offset: 1, color: 0xF94543, opacity: 0)]),
                 AgentBrandGradient(x1: 3.5, y1: 13.5, x2: 17.5, y2: 12, stops: [AgentBrandGradientStop(offset: 0, color: 0xFABC12, opacity: 1), AgentBrandGradientStop(offset: 0.46, color: 0xFABC12, opacity: 0)]),
-            ]
-        ),
-        .antigravity: AgentBrandSpec(
-            name: "Antigravity",
-            isWordmark: false,
-            viewBox: AgentBrandRect(x: 13.9, y: 15.1, width: 83.6, height: 83.6),
-            tone: AgentBrandTone(dark: 0x3186FF, light: 0x3186FF),
-            paths: [
-                AgentBrandPathSpec(d: "M89.7 93.7C94.37 97.2 101.37 94.86 94.95 88.44C75.7 69.78 79.78 18.44 55.87 18.44C31.95 18.44 36.03 69.78 16.78 88.44C9.78 95.44 17.37 97.19 22.03 93.69C40.12 81.44 38.95 59.86 55.87 59.86C72.78 59.86 71.62 81.44 89.7 93.69"),
-            ],
-            small: nil,
-            tile: nil,
-            overlays: [
-                AgentBrandGradient(x1: 24, y1: 42, x2: 52, y2: 66, stops: [AgentBrandGradientStop(offset: 0, color: 0x08B962, opacity: 1), AgentBrandGradientStop(offset: 0.72, color: 0x08B962, opacity: 0)]),
-                AgentBrandGradient(x1: 82, y1: 32, x2: 56, y2: 64, stops: [AgentBrandGradientStop(offset: 0, color: 0xF94543, opacity: 1), AgentBrandGradientStop(offset: 0.85, color: 0xF94543, opacity: 0)]),
-                AgentBrandGradient(x1: 50, y1: 16, x2: 56, y2: 48, stops: [AgentBrandGradientStop(offset: 0, color: 0xFABC12, opacity: 1), AgentBrandGradientStop(offset: 0.75, color: 0xFABC12, opacity: 0)]),
             ]
         ),
         .cursor: AgentBrandSpec(
@@ -644,12 +627,12 @@ extension AgentBrandCatalog {
     /// Agent, alias, provider and brand ids, lowercased, to a brand; nil means known but without a mark.
     static let lookup: [String: AgentBrandID?] = [
         "acli": .rovodev,
-        "agy": .antigravity,
+        "agy": .gemini,
         "aider": .aider,
         "amazon-bedrock": .bedrock,
         "amp": .amp,
         "anthropic": .anthropic,
-        "antigravity": .antigravity,
+        "antigravity": .gemini,
         "azure": .azure,
         "baseten": .baseten,
         "bedrock": .bedrock,
@@ -751,7 +734,7 @@ extension AgentBrandCatalog {
         AgentDescriptor(id: "copilot", name: "GitHub Copilot", brand: .copilot),
         AgentDescriptor(id: "grok", name: "Grok", brand: .grok),
         AgentDescriptor(id: "kiro", name: "Kiro", brand: .kiro),
-        AgentDescriptor(id: "antigravity", name: "Antigravity", brand: .antigravity),
+        AgentDescriptor(id: "antigravity", name: "Antigravity", brand: .gemini),
         AgentDescriptor(id: "factory", name: "Factory Droid", brand: .factory),
         AgentDescriptor(id: "qoder", name: "Qoder", brand: .qoder),
         AgentDescriptor(id: "kimi", name: "Kimi", brand: .kimi),
@@ -790,8 +773,8 @@ extension AgentBrandCatalog {
         ("grok-build", .grok),
         ("factory-droid", .factory),
         ("qwen-code", .qwen),
-        ("antigravity-acp", .antigravity),
-        ("agy", .antigravity),
+        ("antigravity-acp", .gemini),
+        ("agy", .gemini),
         ("amp-acp", .amp),
         ("codebuddy-code", .codebuddy),
         ("prime-agent", .prime),

@@ -8,8 +8,6 @@ new id, HOME=NAME/home (the account's login PATH, so installed agent CLIs stay f
 again. PlistBuddy, codesign, xattr, defaults, security and tccutil are stand-ins.
 """
 
-import os
-import sys
 import importlib.util
 import plistlib
 import subprocess
@@ -17,8 +15,9 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, os.path.dirname(str(HERE / "test_side_instance_remake_clears_old_identity.py")))
-import test_side_instance_remake_clears_old_identity as remake  # by name: one module object per file (tests/test_script_module_loads.py)
+_spec = importlib.util.spec_from_file_location("remake", HERE / "test_side_instance_remake_clears_old_identity.py")
+remake = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(remake)
 
 
 class SideInstanceFreshTests(remake.SideInstanceRemakeTests):

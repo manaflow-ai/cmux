@@ -1,7 +1,5 @@
-import CmuxNextCompat
 import CmuxNextDesignTokens
 import Foundation
-import Observation
 import Testing
 
 /// `Tunable.settledValue`: the override, else the default, for a read at a launch step that cannot wait for the
@@ -61,27 +59,5 @@ import Testing
         }
         #expect(Self.toggle.override(in: store) == true, "the store's own read of the file never landed")
         #expect(Self.toggle.value(in: store) == Self.toggle.settledValue(in: store))
-    }
-
-    /// Preloaded launch activation populates validated overrides synchronously before any window lays out,
-    /// without leaving an asynchronous load pending that would mutate observers after the first frame.
-    @Test func activateWithPreloadedDataAppliesSynchronously() async throws {
-        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "preloaded-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let data = Data(#"{"version": 1, "values": {"settledValueTest.toggle": true}}"#.utf8)
-        let store = TunableStore()
-        store.register([Self.toggle.descriptor])
-        store.activate(file: file, preloadedData: data)
-
-        #expect(store.isActive)
-        #expect(Self.toggle.value(in: store) == true, "preloaded override was not available synchronously")
-        #expect(Self.toggle.settledValue(in: store) == true)
-
-        let mutations = CmuxNextCompat.Atomic<Int>(0)
-        withObservationTracking { _ = Self.toggle.value(in: store) } onChange: {
-            mutations.wrappingAdd(1, ordering: .relaxed)
-        }
-        for _ in 0..<20 { await Task.yield() }
-        #expect(mutations.load(ordering: .relaxed) == 0, "preloaded activation left an asynchronous load that mutated observers later")
     }
 }

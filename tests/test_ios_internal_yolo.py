@@ -24,8 +24,10 @@ SPEC = importlib.util.spec_from_file_location("ios_internal_yolo", ROOT / "scrip
 yolo = importlib.util.module_from_spec(SPEC)
 sys.modules["ios_internal_yolo"] = yolo  # its dataclasses look their module up
 SPEC.loader.exec_module(yolo)
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/ios_internal_notes.py")))
-import ios_internal_notes as notes  # by name: one module object per file (tests/test_script_module_loads.py)
+NOTES_SPEC = importlib.util.spec_from_file_location("ios_internal_notes", ROOT / "scripts/ci/ios_internal_notes.py")
+notes = importlib.util.module_from_spec(NOTES_SPEC)
+sys.modules["ios_internal_notes"] = notes
+NOTES_SPEC.loader.exec_module(notes)
 
 UTC = dt.timezone.utc
 NOW = dt.datetime(2026, 11, 23, 10, 30, tzinfo=UTC)

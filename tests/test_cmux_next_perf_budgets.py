@@ -15,12 +15,9 @@ import unittest
 from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-pb = sys.modules.get("perf_budgets")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
-if pb is None:
-    spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(ROOT, "scripts/cmux-next/perf-budgets.py"))
-    pb = importlib.util.module_from_spec(spec)
-    sys.modules["perf_budgets"] = pb
-    spec.loader.exec_module(pb)
+spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(ROOT, "scripts/cmux-next/perf-budgets.py"))
+pb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pb)
 
 
 class ScrollPlanTests(unittest.TestCase):

@@ -212,10 +212,6 @@ fn mutation_value(result: cmux_sdk::MutationResult<cmux_sdk::WorkspaceSnapshot>)
     json!({
         "workspace_id": result.value.id.as_str(),
         "name": result.value.name,
-        "pinned": result.value.pinned,
-        "group_id": result.value.group_id,
-        "group_name": result.value.group_name,
-        "sidebar_position": result.value.sidebar_position,
         "generation": result.generation,
         "revision": result.revision.to_string(),
         "replayed": result.replayed,

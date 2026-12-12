@@ -1170,9 +1170,7 @@ impl Hub {
             });
             // Another agent's message that waited only for a turn that takes agent steers
             // (`QueuedPrompt::agent_steer`): one that is not the person's or a trigger's.
-            let agents_turn = turn_runs
-                && session.turn().is_some_and(|t| !t.persons)
-                && !session.rate_hold.limited();
+            let agents_turn = turn_runs && session.turn().is_some_and(|t| !t.persons);
             let steer =
                 session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(
                     |q| {

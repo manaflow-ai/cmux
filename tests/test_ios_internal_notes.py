@@ -7,7 +7,6 @@ dispatch does not know it. Design: plans/cmux-next/ios-testflight-builder-DESIGN
 """
 from __future__ import annotations
 
-import os
 import contextlib
 import importlib.util
 import io
@@ -29,8 +28,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/ios_internal_notes.py")))
-import ios_internal_notes as notes  # by name: one module object per file (tests/test_script_module_loads.py)
+SPEC = importlib.util.spec_from_file_location("ios_internal_notes", ROOT / "scripts/ci/ios_internal_notes.py")
+notes = importlib.util.module_from_spec(SPEC)
+sys.modules["ios_internal_notes"] = notes
+SPEC.loader.exec_module(notes)
 
 E = notes.Entry
 SHA = "80357c06808ae21e2296631f4476ce556f8a60a1"

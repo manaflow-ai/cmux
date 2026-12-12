@@ -23,7 +23,6 @@ import { receiveNativeRowToolInvocation } from "./header/nativeRowTools";
 import { setFloatingState } from "./floatingState";
 import { configureNativeSidebarPreviewVariant } from "./sidebarPreview";
 import { setExperimentSwitches } from "../../experiments/switches";
-import { setSuggestedTasks } from "./offer/offersShown";
 import { receivePromptUploadState } from "./promptUploadState";
 import { setComputerUsePreview } from "./computerUse/computerUsePreview";
 import { setComputerUseState } from "./computerUse/computerUseState";
@@ -109,9 +108,6 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
       return bridge?.applyPreview?.(event.value === true);
     case "liveTree":
       return bridge?.applyLiveTree?.(event.value === true);
-    case "suggestedTasks":
-      // Direct, like experiments: a push before the chat mounts is kept, and every mounted view redraws.
-      return void setSuggestedTasks(event.value === true);
     case "workflowLabs":
       // Separate from the existing preview environment toggle. The host can opt the
       // experimental workflow summary in without changing preview semantics.

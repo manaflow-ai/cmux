@@ -406,10 +406,7 @@ impl Hub {
             if agent_message && super::cancel::is_stopping(session, turn_id) {
                 stop_held.store(true, std::sync::atomic::Ordering::SeqCst);
                 true
-            } else if trigger
-                || session.turn().is_some_and(|t| t.trigger)
-                || (agent_message && session.rate_hold.limited())
-            {
+            } else if trigger || session.turn().is_some_and(|t| t.trigger) {
                 true
             } else if inbox_notice {
                 super::inbox::notice_held(session)

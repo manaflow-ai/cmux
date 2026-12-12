@@ -1155,31 +1155,11 @@ jobs:
             echo "::warning::RC input mirror did not serve the expected source; using the normal source fallback"
           fi
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
-      # Why: docs/ci/nightly-workflow-notes/2026-12-05-nightly-source-from-the-host-mirror.md
-      - &nightly-source-mirror
-        name: Check out the build source from the host's git mirror
-        id: nightly-source-mirror
-        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1')
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: bash
-        env:
-          SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          SELF_SHA: ${{ github.sha }}
-        run: |
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then
-              for at in "$SELF_SHA" "$SHA"; do
-                git -c safe.directory="$c" --git-dir="$c" show "$at:scripts/ci/nightly-source.sh" >"$RUNNER_TEMP/nightly-source-mirror.sh" 2>/dev/null && exec bash "$RUNNER_TEMP/nightly-source-mirror.sh" mirror "$SHA" "$c"
-              done
-            fi
-          done
-          echo "no ready host git mirror; this run's pack serves the build source"
       - &nightly-source-download-first
         name: Download the build source
         id: nightly-source-get-first
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
-        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != '' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1') && steps.nightly-source-mirror.outputs.ok != 'true'
+        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != '' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1')
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1198,12 +1178,10 @@ jobs:
       - &nightly-source-unpack
         name: Check out the build source from this run's pack
         id: nightly-source
-        if: steps.nightly-source-get-first.outcome == 'success' || steps.nightly-source-get.outcome == 'success' || steps.nightly-source-mirror.outputs.ok == 'true'
+        if: steps.nightly-source-get-first.outcome == 'success' || steps.nightly-source-get.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
-        run: |
-          if [ "${{ steps.nightly-source-mirror.outputs.ok }}" = true ]; then echo "ok=true" >>"$GITHUB_OUTPUT"; exit 0; fi
-          bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
+        run: bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
       - &checkout-build-ref
         name: Checkout build ref
         id: checkout-build-ref
@@ -2085,9 +2063,6 @@ jobs:
         name: Build the web bundles (cmux-next)
         if: *shared-if-2
         env:
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
@@ -2151,9 +2126,6 @@ jobs:
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RC_ARM64_REUSE_DIR: ${{ steps.rc-arm64-product.outputs.products_dir }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
@@ -2478,7 +2450,6 @@ jobs:
         run: echo "The original run's daemon assets were retained by the unsigned resume."
 
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -2500,9 +2471,6 @@ jobs:
         name: Build immutable SSH daemon assets once for every app variant
         if: *same-if-3
         env:
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           BUILD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.daemon_build }}
           TRACK: *same-decide-track-4
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
@@ -2861,7 +2829,6 @@ jobs:
       fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
     steps:
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -2910,7 +2877,6 @@ jobs:
       red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
     steps:
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3093,7 +3059,6 @@ jobs:
 
 
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3323,7 +3288,6 @@ jobs:
 
 
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3444,7 +3408,6 @@ jobs:
 
 
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -4084,7 +4047,6 @@ jobs:
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -4207,7 +4169,6 @@ jobs:
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
     steps:
       - *github-token-for-git
-      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -7225,9 +7186,6 @@ jobs:
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: "Shadow: capture the fresh unsigned Release manifest"
         id: golden-shadow-capture
@@ -8006,8 +7964,6 @@ jobs:
       - name: Place the hedge off nightly-next-one's Mac
         id: place
         env:
-          # Polls every 30 s to 2 min for up to 45 min: on the CI pool's hours first, the job token last.
-          POOL_TOKENS: *pool-tokens
           GITHUB_TOKEN: ${{ github.token }}
           PICK: ${{ toJSON(needs.pick-nightly-next-signer.outputs) }}
         run: python3 .publish-tooling/scripts/ci/nightly_next_hedge_place.py
@@ -8087,9 +8043,6 @@ jobs:
       - name: Build the web bundles (cmux-next, unsigned store packages)
         if: steps.nightly-product.outputs.hit != 'true'
         env:
-          CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
-          CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
-          CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
       - *x32

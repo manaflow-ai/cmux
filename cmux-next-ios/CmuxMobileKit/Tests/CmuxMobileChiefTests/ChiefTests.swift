@@ -179,8 +179,6 @@ final class FakeDaemon: @unchecked Sendable {
     /// Every `begin`, and every read as (hash, variant), in order.
     private(set) var begins: [[String: Any]] = []
     private(set) var reads: [(hash: String, variant: String)] = []
-    /// The offset each `conversation-attachment-read` asked from, in order.
-    private(set) var readOffsets: [Int] = []
     /// Chunks received, as (piece, byte count).
     private(set) var chunks: [(piece: String, bytes: Int)] = []
 
@@ -363,7 +361,6 @@ final class FakeDaemon: @unchecked Sendable {
                 reads.append((hash, variant))
                 let bytes = (variant == "poster" ? storedPosters[hash] : stored[hash]) ?? Data()
                 let offset = object["offset"] as? Int ?? 0
-                readOffsets.append(offset)
                 let length = object["length"] as? Int ?? bytes.count
                 let piece = bytes.subdata(in: min(offset, bytes.count)..<min(bytes.count, offset + length))
                 return [ok(["hash": hash, "mime_type": variant == "poster" ? "image/jpeg" : "image/png", "byte_count": bytes.count,

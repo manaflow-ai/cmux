@@ -100,7 +100,6 @@ export function sendHeldFork(
   const pick = heldFork(sessionId);
   if (!pick) return undefined;
   return fork({
-    expectedSessionId: pick.sessionId,
     harness: pick.harness,
     ...(pick.model ? { model: pick.model } : {}),
     ...(pick.effort ? { effort: pick.effort } : {}),
@@ -124,8 +123,6 @@ export function sendHeldFork(
 
 /// What `chat.switchModel` gets from a send with a held pick (sendHeldFork).
 export type HeldForkParams = {
-  /// Local page action ownership; never forwarded as an ACP wire parameter.
-  expectedSessionId: string;
   harness: string;
   model?: string;
   effort?: string;

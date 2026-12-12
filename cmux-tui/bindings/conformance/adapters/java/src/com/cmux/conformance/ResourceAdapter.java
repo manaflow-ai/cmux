@@ -147,10 +147,6 @@ public final class ResourceAdapter {
         return Map.of(
             "workspace_id", result.value().id().value(),
             "name", result.value().name(),
-            "pinned", result.value().pinned().orElseThrow(),
-            "group_id", result.value().groupId().orElseThrow(),
-            "group_name", result.value().groupName().orElseThrow(),
-            "sidebar_position", result.value().sidebarPosition().orElseThrow(),
             "generation", result.generation(),
             "revision", result.revision().toWire(),
             "replayed", result.replayed()

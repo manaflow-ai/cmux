@@ -57,12 +57,10 @@ else:
     TOOLS = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cmux-lint-tools"
 TOOLS = Path(os.environ.get("CMUX_LINT_TOOLS_DIR", TOOLS))
 
-guardrails = sys.modules.get("cmux_next_guardrails")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
-if guardrails is None:
-    _spec = importlib.util.spec_from_file_location("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
-    guardrails = importlib.util.module_from_spec(_spec)
-    sys.modules["cmux_next_guardrails"] = guardrails
-    _spec.loader.exec_module(guardrails)
+_spec = importlib.util.spec_from_file_location("cmux_next_guardrails", SOURCE / "scripts/cmux-next/guardrails.py")
+guardrails = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = guardrails
+_spec.loader.exec_module(guardrails)
 
 HOT = """import Foundation
 final class Router {
@@ -509,12 +507,9 @@ class RuleTests(Fixture):
         self.write(f"{KIT}/Conflict.swift", "<<<<<<< HEAD\nlet a = 1\n=======\nlet a = 2\n>>>>>>> topic\n")
         self.commit("a main hop and a conflict")
         self.assertEqual([rule for rule, _ in self.refused()], ["main-async"])
-        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-        if gate is None:
-            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
-            gate = importlib.util.module_from_spec(spec)
-            sys.modules['prepush_gate'] = gate
-            spec.loader.exec_module(gate)
+        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         try:
             markers = gate.conflict_markers(self.repo, self.base, "HEAD")
@@ -535,12 +530,9 @@ class RuleTests(Fixture):
         self.assertEqual([(r.id, [(h.number, h.text.strip()) for h in hits]) for r, hits in refusals],
                          [("main-async", [(4, "DispatchQueue.main.async { }")])], warnings)
         self.assertEqual([w for w in warnings if w[0] == "guardrails"], [])
-        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-        if gate is None:
-            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
-            gate = importlib.util.module_from_spec(spec)
-            sys.modules['prepush_gate'] = gate
-            spec.loader.exec_module(gate)
+        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         try:
             markers = gate.conflict_markers(self.repo, self.base, "HEAD")
@@ -2477,12 +2469,9 @@ class BlobReadTests(Fixture):
         self.commit("an escaped main hop")
         with self.assertRaises(Exception):
             self.check()
-        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-        if gate is None:
-            spec = importlib.util.spec_from_file_location('prepush_gate', SOURCE / "scripts/cmux-next/prepush-gate.py")
-            gate = importlib.util.module_from_spec(spec)
-            sys.modules['prepush_gate'] = gate
-            spec.loader.exec_module(gate)
+        spec = importlib.util.spec_from_file_location("cmux_next_prepush_gate", SOURCE / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
         saved = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith("GIT_")}
         stderr = io.StringIO()
         try:
@@ -2491,7 +2480,7 @@ class BlobReadTests(Fixture):
                 refused = gate.guardrails(self.repo, ranges, gate.start_guardrails(self.repo, ranges, SOURCE / "scripts/cmux-next"))
         finally:
             os.environ.update(saved)
-            sys.modules["cmux_next_guardrails"] = guardrails
+            sys.modules[_spec.name] = guardrails
         self.assertFalse(refused, stdout.getvalue())
         self.assertIn("guardrails.py failed", stderr.getvalue())
         self.assertNotIn("[main-async]", stdout.getvalue())

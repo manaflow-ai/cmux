@@ -303,6 +303,23 @@ impl WgNet {
         reply_rx.await.map_err(|_| WgError::Shutdown)
     }
 
+    /// The longest the tunnel stays silent while it has a session: with
+    /// `Some(floor)`, an empty keepalive goes once `floor` passed with
+    /// nothing sent, sooner than the persistent keepalive would. A phone's
+    /// radio that hears nothing for its inactivity timer (5 to 12 s on LTE
+    /// carriers) sleeps, and the next key then waits for its promotion and
+    /// paging slot; the link sets a floor below that timer while the person
+    /// looks at the app. `None` (the default): only the persistent
+    /// keepalive. Not while held.
+    pub async fn set_air_floor(&self, floor: Option<Duration>) -> Result<(), WgError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.commands
+            .send(Command::AirFloor { floor, reply: reply_tx })
+            .await
+            .map_err(|_| WgError::Shutdown)?;
+        reply_rx.await.map_err(|_| WgError::Shutdown)
+    }
+
     async fn send_rebind(&self, rebind: Rebind) -> Result<(), WgError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.commands
@@ -392,7 +409,6 @@ enum Command {
     AirFloor { floor: Option<Duration>, reply: oneshot::Sender<()> },
     BindDatagram { port: u16, reply: oneshot::Sender<Result<mpsc::Receiver<Datagram>, WgError>> },
     UnbindDatagram { port: u16 },
-    PortRank { port: u16, rank: u8 },
     SendDatagram { from_port: u16, to: SocketAddr, payload: Vec<u8>, priority: Priority },
     SendLiveness { from_port: u16, to: SocketAddr, payload: Vec<u8>, answer: bool },
     Rebind { rebind: Rebind, reply: oneshot::Sender<()> },
@@ -1069,7 +1085,6 @@ impl Driver {
                     self.datagram_ports.remove(&port);
                 }
             }
-            Command::PortRank { port, rank } => self.pacer.set_port_rank(port, rank),
             Command::SendDatagram { from_port, to, payload, priority } => {
                 self.send_datagram(from_port, to, &payload, priority);
             }
@@ -1194,9 +1209,6 @@ mod carrier_ops;
 
 #[path = "net_datagrams.rs"]
 mod datagram_ops;
-
-#[path = "net_tuning.rs"]
-mod tuning_ops;
 pub use datagram_ops::{Datagram, DatagramDrops, WgDatagramSocket};
 
 #[cfg(test)]

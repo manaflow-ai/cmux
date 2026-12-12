@@ -204,86 +204,11 @@ fn payload_str<'a>(native: &'a Value, keys: &[&str]) -> Option<&'a str> {
     keys.iter().find_map(|key| native.get(*key).and_then(Value::as_str)).filter(|s| !s.is_empty())
 }
 
-const SESSION_KEYS: &[&str] =
-    &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"];
-const CWD_KEYS: &[&str] = &["cwd", "workspace_root", "project_dir", "directory", "worktree"];
-
-fn has_parent_session(native: &Value) -> bool {
-    native
-        .get("context")
-        .and_then(|ctx| ctx.get("parent_session_id"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty())
-}
-
-/// Extracts the resumable top-level session id from a one-shot hook payload or a plugin-stream
-/// payload (`{ event, context: { session_id, root_session_id, parent_session_id, ... } }`).
-pub(crate) fn payload_session(native: &Value) -> Option<&str> {
-    if let Some(id) = payload_str(native, SESSION_KEYS) {
-        return Some(id);
-    }
-    let ctx = native.get("context")?;
-    if has_parent_session(native)
-        && let Some(root) = payload_str(ctx, &["root_session_id"])
-    {
-        return Some(root);
-    }
-    payload_str(ctx, SESSION_KEYS).or_else(|| payload_str(ctx, &["root_session_id"]))
-}
-
-/// Extracts the working directory from a hook or plugin-stream payload.
-pub(crate) fn payload_cwd(native: &Value) -> Option<&str> {
-    payload_str(native, CWD_KEYS)
-        .or_else(|| native.get("context").and_then(|ctx| payload_str(ctx, CWD_KEYS)))
-}
-
 /// What one hook event is to the ledger.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LedgerEvent {
     Start,
     End,
-}
-
-/// Classifies one streaming plugin event (`opencode`, `pi`, `amp`), deduplicating `Start` per
-/// session so both fresh sessions (`session.created`) and resumed sessions (first `session.status`
-/// / `session.updated` / `session.idle` carrying a session id) record once without spamming.
-pub(crate) fn classify_plugin_event<'a>(
-    cli: &AgentCli,
-    event: &str,
-    native: &'a Value,
-    started_session: &mut Option<String>,
-) -> Option<(LedgerEvent, &'a str)> {
-    let session = payload_session(native).filter(|id| usable_session_id(id))?;
-    if cli.end_events.contains(&event) {
-        if has_parent_session(native) {
-            return None;
-        }
-        if started_session.as_deref() == Some(session) {
-            *started_session = None;
-        }
-        return Some((LedgerEvent::End, session));
-    }
-    if started_session.as_deref() == Some(session) {
-        return None;
-    }
-    *started_session = Some(session.to_string());
-    Some((LedgerEvent::Start, session))
-}
-
-/// Record one plugin-stream event (`opencode`, `pi`, `amp`) in the session ledger and emit its
-/// OSC 7577 resume record once per session.
-pub(crate) fn record_plugin_event(
-    source: &str,
-    event: &str,
-    native: &Value,
-    started_session: &mut Option<String>,
-    own_terminal: bool,
-) {
-    let Some(cli) = agent_cli(source) else { return };
-    let Some((kind, session)) = classify_plugin_event(cli, event, native, started_session) else {
-        return;
-    };
-    record_classified(cli, kind, session, native, own_terminal);
 }
 
 /// Record hook `event` of CLI `source` with payload `native`: the ledger
@@ -297,27 +222,18 @@ pub(crate) fn record_hook_event(source: &str, event: &str, native: &Value, own_t
     let kind = if cli.start_events.contains(&event) {
         LedgerEvent::Start
     } else if cli.end_events.contains(&event) {
-        if has_parent_session(native) {
-            return;
-        }
         LedgerEvent::End
     } else {
         return;
     };
-    let Some(session) = payload_session(native).filter(|id| usable_session_id(id)) else {
+    let Some(session) = payload_str(
+        native,
+        &["session_id", "sessionId", "conversation_id", "conversationId", "thread_id"],
+    )
+    .filter(|id| usable_session_id(id)) else {
         return;
     };
-    record_classified(cli, kind, session, native, own_terminal);
-}
-
-fn record_classified(
-    cli: &AgentCli,
-    kind: LedgerEvent,
-    session: &str,
-    native: &Value,
-    own_terminal: bool,
-) {
-    let cwd = payload_cwd(native)
+    let cwd = payload_str(native, &["cwd", "workspace_root", "project_dir"])
         .map(str::to_string)
         .or_else(|| std::env::current_dir().ok().map(|dir| dir.to_string_lossy().into_owned()));
     let reason = payload_str(native, &["reason", "source", "end_reason"]).map(str::to_string);
@@ -432,7 +348,3 @@ fn tty_name() -> Option<String> {
         None
     }
 }
-
-#[cfg(test)]
-#[path = "session_ledger_tests.rs"]
-mod tests;

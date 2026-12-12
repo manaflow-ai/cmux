@@ -37,17 +37,12 @@ describe("every provider mark, light and dark", () => {
     }
   }
 
-  test("Antigravity draws the Antigravity mark in colour, while Gemini keeps the Gemini sparkle", () => {
+  test("Antigravity draws the Gemini sparkle in colour, not white", () => {
     for (const dark of [true, false]) {
-      const agy = renderToStaticMarkup(<AgentMark agent="antigravity" size={16} onDark={dark} />);
-      expect(agy).toContain('data-agent="antigravity"');
-      expect(paints(agy)).toEqual(expect.arrayContaining(["#3186FF", "#08B962", "#F94543", "#FABC12"]));
-      expect(paints(agy)).not.toContain(dark ? "#fff" : "#000");
-
-      const gemini = renderToStaticMarkup(<AgentMark agent="gemini" size={16} onDark={dark} />);
-      expect(gemini).toContain('data-agent="gemini"');
-      expect(paints(gemini)).toEqual(expect.arrayContaining(["#3186FF", "#08B962", "#F94543", "#FABC12"]));
-      expect(paints(gemini)).not.toContain(dark ? "#fff" : "#000");
+      const html = renderToStaticMarkup(<AgentMark agent="antigravity" size={16} onDark={dark} />);
+      expect(html).toContain('data-agent="gemini"');
+      expect(paints(html)).toEqual(expect.arrayContaining(["#3186FF", "#08B962", "#F94543", "#FABC12"]));
+      expect(paints(html)).not.toContain(dark ? "#fff" : "#000");
     }
   });
 

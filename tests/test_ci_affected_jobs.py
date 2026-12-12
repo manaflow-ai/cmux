@@ -1,6 +1,5 @@
 """scripts/ci/affected_jobs.py: pull-request jobs route by the cmux-tui crate graph, never skip an input, and run
 everything on a push, the full-ci label, a router change or a path the graph cannot place."""
-import os
 import importlib.util
 import json
 import posixpath
@@ -18,8 +17,10 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/affected_jobs.py")))
-import affected_jobs as jobs  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("affected_jobs", ROOT / "scripts/ci/affected_jobs.py")
+jobs = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = jobs  # @dataclass reads its module from sys.modules (Python 3.12 raises without it)
+spec.loader.exec_module(jobs)
 git_tree = jobs.git_tree
 verdict = jobs.cargo_test_verdict
 

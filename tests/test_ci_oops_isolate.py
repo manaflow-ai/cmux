@@ -6,7 +6,6 @@ optional unit that alone fails to compile, reports it as a CI_OOPS soft fail, an
 """
 from __future__ import annotations
 
-import os
 import importlib.util
 import json
 import re
@@ -47,8 +46,9 @@ CARGO_CORE = CARGO_OPTIONAL + "error: could not compile `acpmux` (lib test) due 
 
 
 def load_fast_gate():
-    sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/fast_gate_webviews_checks.py")))
-    import fast_gate_webviews_checks as module  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    spec = importlib.util.spec_from_file_location("fast_gate", ROOT / "scripts/ci/fast_gate_webviews_checks.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
     return module
 
 

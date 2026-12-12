@@ -259,9 +259,6 @@ fn favorite_rotated(request: &Value) -> Result<Value, OpError> {
         _ => {}
     }
     let current = at(root, &["appearance", "theme"]).and_then(Value::as_str);
-    if let Some(raw) = current.filter(|raw| crate::theme_sides::is_pair(raw)) {
-        return Ok(json!({"next": rotated_slots(raw, &favorite_names(root))}));
-    }
     if current
         .and_then(ThemeSpec::parse)
         .is_some_and(|s| s.light != s.dark || current != Some(s.light.as_str()))
@@ -269,25 +266,6 @@ fn favorite_rotated(request: &Value) -> Result<Value, OpError> {
         return Ok(json!({"next": null}));
     }
     Ok(json!({"next": next_after(current, &favorite_names(root))}))
-}
-
-/// A light and a dark scheme (`crate::theme_sides`): each slot turns to the next starred scheme of
-/// its own side (a starred theme of no known side counts on both); a side with fewer than two keeps
-/// its scheme. None when neither slot turns.
-fn rotated_slots(raw: &str, favorites: &[String]) -> Option<String> {
-    use crate::theme_sides::{Slots, builtin_side};
-    use cmux_theme_tokens::Appearance;
-    let slots = Slots::from_spec(raw, builtin_side)?;
-    let turned = |side: Appearance| {
-        let own: Vec<String> = favorites
-            .iter()
-            .filter(|name| !matches!(builtin_side(name), Some(other) if other != side))
-            .cloned()
-            .collect();
-        next_after(Some(slots.get(side)), &own).unwrap_or_else(|| slots.get(side).to_owned())
-    };
-    let next = Slots { light: turned(Appearance::Light), dark: turned(Appearance::Dark) };
-    (next != slots).then(|| next.spec())
 }
 
 fn day(request: &Value) -> Result<Value, OpError> {

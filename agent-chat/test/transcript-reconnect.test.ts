@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { handleSessionMessage } from "../server";
-import { setTranscriptRpcForTest, TranscriptTail } from "../adapters/transcript";
+import { setTranscriptRpcForTest } from "../adapters/transcript";
 
 const priorHooks = process.env.CMUX_AGENT_HOOK_STATE_DIR;
 const priorClaude = process.env.CMUX_CLAUDE_HOOK_STATE_PATH;
@@ -43,34 +43,6 @@ try {
   root = await mkdtemp(join(scratch, "transcript-reconnect-"));
   process.env.CMUX_AGENT_HOOK_STATE_DIR = root;
   delete process.env.CMUX_CLAUDE_HOOK_STATE_PATH;
-
-  // Join the initial poll explicitly: no sleep or timer race. A missing file
-  // is retryable; a genuinely empty readable file completes the snapshot.
-  for (const initialText of ["recovered history\n", ""]) {
-    const path = join(root, crypto.randomUUID() + ".jsonl");
-    const received: string[] = [];
-    let completions = 0;
-    const tail = new TranscriptTail(path, (lines) => received.push(...lines), {
-      pollMs: 60_000,
-      onInitialLoad: () => { completions++; },
-    });
-    try {
-      tail.start();
-      await tail.poll();
-      assert.equal(completions, 0, "an absent transcript is still loading");
-      await writeFile(path, initialText);
-      await tail.poll();
-      assert.equal(completions, 1, "the first successful read completes history");
-      assert.deepEqual(received, initialText ? ["recovered history"] : []);
-      await writeFile(path, initialText + "live append\n");
-      await tail.poll();
-      assert.equal(completions, 1, "live events do not complete history again");
-      assert.deepEqual(received, initialText ? ["recovered history", "live append"] : ["live append"]);
-    } finally {
-      tail.stop();
-    }
-  }
-
   await Promise.all(["claude", "codex"].map((agent) => writeFile(join(root!, `${agent}-hook-sessions.json`), "{}")));
 
   for (const agent of ["claude", "codex"] as const) {
@@ -125,7 +97,6 @@ try {
     await record(newPath);
     subscribe();
     assert.deepEqual(texts(history()?.events), [], "the old file's history must not replay after transcript redirection");
-    await until(() => history()?.session?.historyLoading === false, `${agent} empty redirected history`);
     await writeFile(newPath, userLine("new transcript input"));
     await until(() => messages.some((message) => message.kind === "event" && message.evt?.text === "new transcript input"), `${agent} redirected transcript event`);
 

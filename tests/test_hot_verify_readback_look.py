@@ -9,8 +9,6 @@ shot: no merged change could be read back on screen. --readback (scripts/measure
 """
 from __future__ import annotations
 
-import os
-import sys
 import importlib.util
 import tempfile
 import unittest
@@ -19,12 +17,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-if hv is None:
-    spec = importlib.util.spec_from_file_location('hot_verify', ROOT / "scripts/cmux-next/hot-verify.py")
-    hv = importlib.util.module_from_spec(spec)
-    sys.modules['hot_verify'] = hv
-    spec.loader.exec_module(hv)
+spec = importlib.util.spec_from_file_location("hot_verify_readback", ROOT / "scripts/cmux-next/hot-verify.py")
+hv = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hv)
 
 HEAD = "d" * 40
 

@@ -66,8 +66,10 @@ MAX_COPY_FILES = 1500
 # What a set runs, unless it says: each file it names by exact path with one of these suffixes.
 RUN_SUFFIXES = (".py", ".sh", ".js", ".mjs", ".cjs", ".ts")
 
-sys.path.insert(0, os.path.dirname(str(Path(__file__).resolve().parent / "test_ci_sparse_checkout_imports.py")))
-import test_ci_sparse_checkout_imports as sparse_imports  # by name: one module object per file (tests/test_script_module_loads.py)
+_spec = importlib.util.spec_from_file_location(
+    "sparse_imports", Path(__file__).resolve().parent / "test_ci_sparse_checkout_imports.py")
+sparse_imports = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sparse_imports)
 sys.path.insert(0, str(ROOT / "scripts" / "nightly-sim"))
 import sim as nightly_sim  # noqa: E402
 

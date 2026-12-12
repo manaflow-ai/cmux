@@ -7,7 +7,6 @@ wall time and the order.
 """
 from __future__ import annotations
 
-import os
 import importlib.util
 import sys
 import tempfile
@@ -16,8 +15,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/cmux_next_fast_gates.py")))
-import cmux_next_fast_gates as fast_gates  # by name: one module object per file (tests/test_script_module_loads.py)
+SPEC = importlib.util.spec_from_file_location("cmux_next_fast_gates", ROOT / "scripts/ci/cmux_next_fast_gates.py")
+fast_gates = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(fast_gates)
 
 
 def sleeper(seconds: float, marker: Path | None = None, wait_for: Path | None = None,
@@ -57,8 +57,9 @@ class GateLanes(unittest.TestCase):
 
     def test_every_check_left_to_web_lint_is_a_webviews_check_web_lint_runs(self) -> None:
         import json  # noqa: PLC0415
-        sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/fast_gate_webviews_checks.py")))
-        import fast_gate_webviews_checks as checks  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        spec = importlib.util.spec_from_file_location("fgwc", ROOT / "scripts/ci/fast_gate_webviews_checks.py")
+        checks = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checks)
 
         pieces = json.loads((ROOT / "webviews/package.json")
                             .read_text())["scripts"]["check:pieces"]

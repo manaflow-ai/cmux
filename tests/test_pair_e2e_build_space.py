@@ -4,16 +4,15 @@ A tagged dev Mac's hostd registers in dev:<tag> (CMUX_BUILD_SPACE); a phone list
 The plain Demo phone build is in the default space, lists 0 Macs and refuses the Mac's code, which the rig
 reported as "the phone took the code" (GHA run 45045971899 and every VM run since #49943).
 """
-import os
-import sys
 import importlib.util
 from pathlib import Path
 import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/cmux_next_pair_e2e.py")))
-import cmux_next_pair_e2e as pair  # by name: one module object per file (tests/test_script_module_loads.py)
+SPEC = importlib.util.spec_from_file_location("cmux_next_pair_e2e", ROOT / "scripts/ci/cmux_next_pair_e2e.py")
+pair = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(pair)
 
 
 class DevAutoApproveTests(unittest.TestCase):

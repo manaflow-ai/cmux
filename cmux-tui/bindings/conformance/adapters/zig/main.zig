@@ -189,10 +189,6 @@ fn mutationValue(
         "name",
         result.value.name,
     );
-    try output.put("pinned", .{ .bool = result.value.pinned orelse return error.MissingPinned });
-    try putString(&output, allocator, "group_id", result.value.group_id orelse return error.MissingGroupId);
-    try putString(&output, allocator, "group_name", result.value.group_name orelse return error.MissingGroupName);
-    try output.put("sidebar_position", .{ .integer = result.value.sidebar_position orelse return error.MissingSidebarPosition });
     try putString(
         &output,
         allocator,

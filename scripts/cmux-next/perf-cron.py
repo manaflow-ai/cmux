@@ -715,12 +715,9 @@ def hours_between(a, b):
 
 
 def load_budgets_module():
-    mod = sys.modules.get("perf_budgets")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
-    if mod is None:
-        spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(HERE, "perf-budgets.py"))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["perf_budgets"] = mod
-        spec.loader.exec_module(mod)
+    spec = importlib.util.spec_from_file_location("perf_budgets", os.path.join(HERE, "perf-budgets.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
     return mod
 
 

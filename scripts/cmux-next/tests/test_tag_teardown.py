@@ -7,8 +7,9 @@ ancestors never match. Run: python3 -I scripts/cmux-next/tests/test_tag_teardown
 import importlib.util, json, os, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(str(os.path.join(HERE, "..", "tag_teardown.py"))))
-import tag_teardown  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("tag_teardown", os.path.join(HERE, "..", "tag_teardown.py"))
+tag_teardown = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tag_teardown)
 
 APP = "/Users/me/Library/Developer/Xcode/DerivedData/cmux-sweep/Build/Products/Debug/cmux DEV sweep.app"
 # The same tag built at another path (another worktree, a second fleet job dir, the other half of an A/B pair).

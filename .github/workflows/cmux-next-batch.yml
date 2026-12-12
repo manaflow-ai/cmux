@@ -82,7 +82,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai') || (github.event_name != 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && vars.CMUX_NEXT_BATCH_ENABLED == '1' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.pull_request.head.ref, 'next-batch/')))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-batch

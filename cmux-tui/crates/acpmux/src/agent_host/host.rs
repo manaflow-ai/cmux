@@ -766,16 +766,12 @@ impl Started {
                 else {
                     return;
                 };
+                // Who sent it goes to the home's `agent-host-signals.log` (`daemon/term_sender.rs`).
                 crate::term_sender::record();
-                while term.recv().await.is_some() {
-                    let sender = crate::term_sender::settled_and_clear().await;
-                    let ignored =
-                        sender.is_some_and(crate::term_sender::is_app_exit_subordinate_sweep);
-                    note_term(&signals_log, &session, sender, ignored);
-                    if !ignored {
-                        let _ = tx.send(Event::Term).await;
-                        break;
-                    }
+                if term.recv().await.is_some() {
+                    let sender = crate::term_sender::settled().await;
+                    note_term(&signals_log, &session, sender);
+                    let _ = tx.send(Event::Term).await;
                 }
             });
         }
@@ -1869,9 +1865,14 @@ pub(crate) const SIGNALS_LOG: &str = "agent-host-signals.log";
 
 /// Appends one line for a SIGTERM this host ends on: when, which host and session, and its
 /// sender when the kernel named one. Best effort: a failed write changes nothing.
-fn note_term(log: &Path, session: &str, sender: Option<i32>, ignored: bool) {
+fn note_term(log: &Path, session: &str, sender: Option<i32>) {
     use std::io::Write as _;
-    let line = crate::term_sender::host_signal_line(session, sender, ignored);
+    let from = sender.map_or_else(|| "an unknown sender".to_owned(), crate::term_sender::describe);
+    let line = format!(
+        "{} agent host {} (session {session}) stopping: SIGTERM from {from}\n",
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+        std::process::id()
+    );
     if let Ok(mut file) = crate::home_fs::OpenOptions::new().create(true).append(true).open(log) {
         let _ = file.write_all(line.as_bytes());
     }

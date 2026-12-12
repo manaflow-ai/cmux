@@ -72,39 +72,20 @@ pub(super) fn arm() {
     let [read_fd, write_fd] = fds;
     let spawned =
         std::thread::Builder::new().name("acpmux-term-backstop".into()).spawn(move || {
-            let mut packet = [0u8; 8];
+            let mut byte = [0u8; 1];
             loop {
-                let mut offset = 0usize;
-                while offset < packet.len() {
-                    // SAFETY: reads into the remaining slice of `packet` from a descriptor this
-                    // thread owns.
-                    let n = unsafe {
-                        libc::read(
-                            read_fd,
-                            packet.as_mut_ptr().add(offset).cast(),
-                            packet.len() - offset,
-                        )
-                    };
-                    if n > 0 {
-                        offset += n as usize;
-                        continue;
-                    }
-                    let error = std::io::Error::last_os_error();
-                    if n < 0 && error.kind() == std::io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    // Not reached in a running daemon: the write end stays open for good.
-                    tracing::warn!(n, %error, "the stop backstop's pipe ended; a stop the runtime never reads runs to SIGKILL");
-                    return;
+                // SAFETY: reads one byte into a live buffer from a descriptor this thread owns.
+                let n = unsafe { libc::read(read_fd, byte.as_mut_ptr().cast(), 1) };
+                if n == 1 {
+                    break;
                 }
-                let sig = i32::from_ne_bytes([packet[0], packet[1], packet[2], packet[3]]);
-                let sender = i32::from_ne_bytes([packet[4], packet[5], packet[6], packet[7]]);
-                if sig == libc::SIGTERM
-                    && super::term_sender::is_app_exit_subordinate_sweep(sender)
-                {
+                let error = std::io::Error::last_os_error();
+                if n < 0 && error.kind() == std::io::ErrorKind::Interrupted {
                     continue;
                 }
-                break;
+                // Not reached in a running daemon: the write end stays open for good.
+                tracing::warn!(n, %error, "the stop backstop's pipe ended; a stop the runtime never reads runs to SIGKILL");
+                return;
             }
             std::thread::sleep(bound);
             tracing::error!(
@@ -125,18 +106,14 @@ pub(super) fn arm() {
     }
     WRITE_FD.store(write_fd, std::sync::atomic::Ordering::SeqCst);
     for signal in [libc::SIGTERM, libc::SIGINT] {
-        // SAFETY: the action does an atomic load, reads siginfo's si_pid, and performs one
-        // non-blocking 8-byte write(2) (<= PIPE_BUF), all async-signal-safe; errno is saved and
-        // restored around it.
+        // SAFETY: the action does an atomic load and one non-blocking write(2), both
+        // async-signal-safe; errno is saved and restored around them.
         let registered = unsafe {
-            signal_hook_registry::register_sigaction(signal, move |info: &libc::siginfo_t| {
+            signal_hook_registry::register_sigaction(signal, |_: &libc::siginfo_t| {
                 let fd = WRITE_FD.load(std::sync::atomic::Ordering::SeqCst);
                 if fd >= 0 {
                     let saved = errno();
-                    let mut packet = [0u8; 8];
-                    packet[0..4].copy_from_slice(&signal.to_ne_bytes());
-                    packet[4..8].copy_from_slice(&info.si_pid().to_ne_bytes());
-                    let _ = libc::write(fd, packet.as_ptr().cast(), packet.len());
+                    let _ = libc::write(fd, [1u8].as_ptr().cast(), 1);
                     set_errno(saved);
                 }
             })

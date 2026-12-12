@@ -139,58 +139,6 @@ public nonisolated final class TunableStore: Observable, Sendable {
         }
     }
 
-    /// The launch's read of `debug-tunables.json`, started off the main thread while AppKit starts,
-    /// so `activate(launch:)` applies every saved override synchronously before any window lays out.
-    public nonisolated struct LaunchRead: Sendable {
-        public let fileURL: URL
-        public let data: Data?
-
-        public init(fileURL: URL, data: Data?) {
-            self.fileURL = fileURL
-            self.data = data
-        }
-    }
-
-    /// Reads the override file at `resolve()` off the main actor. `prepare` runs once before the read
-    /// (for example, moving a kept-name build's legacy file out of classic's folder).
-    public static func startLaunchRead(
-        enabled: Bool,
-        resolve: @escaping @Sendable () -> URL,
-        prepare: @escaping @Sendable (URL) -> Void = { _ in }
-    ) -> Task<LaunchRead?, Never> {
-        guard enabled else { return Task { nil } }
-        return Task.detached(priority: .userInitiated) {
-            let url = resolve()
-            prepare(url)
-            return LaunchRead(fileURL: url, data: try? Data(blockingContentsOf: url))
-        }
-    }
-
-    /// Turns overrides on with a preloaded `LaunchRead` synchronously before any window lays out.
-    public func activate(launch: LaunchRead) {
-        activate(file: launch.fileURL, preloadedData: launch.data)
-    }
-
-    /// Turns overrides on with the file's bytes already read off the main actor: validates and
-    /// applies every override synchronously before any window lays out, so the first frame renders
-    /// with the saved overrides rather than flipping from defaults after launch.
-    public func activate(file: URL, preloadedData: Data?) {
-        self.file.withLock { $0 = file }
-        writer.withLock { $0 = TunableFileWriter(url: file) }
-        let valid = preloadedData.map { validate(TunableFile.decode($0)) } ?? [:]
-        let fresh = state.withLock { state -> [String: TunableValue] in
-            state.loading = false
-            defer { state.cleared = [] }
-            return valid.filter { state.overrides[$0.key] == nil && !state.cleared.contains($0.key) }
-        }
-        if !fresh.isEmpty {
-            mutate(Array(fresh.keys), persist: false) { overrides in
-                for (key, value) in fresh where overrides[key] == nil { overrides[key] = value }
-            }
-        }
-        active.store(true, ordering: .releasing)
-    }
-
     // MARK: Reads
 
     /// The override for `key`, if any. Registers an Observation dependency.

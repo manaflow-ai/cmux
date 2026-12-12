@@ -134,8 +134,6 @@ if (!["all", "main", "grown-many", "running", "long", "long-many"].includes(CASE
 const GROW_OPEN = process.env.GROW_OPEN === "1";
 const HEAP_SNAPSHOT = process.env.HEAP_SNAPSHOT;
 const HEAP_RETAINERS = process.env.HEAP_RETAINERS === "1";
-// Past this many MB of renderer PSS the HEAP_RETAINERS snapshot is skipped: it crashes the renderers it measures.
-const HEAP_RETAINERS_MAX_PSS_MB = Number(process.env.HEAP_RETAINERS_MAX_PSS_MB ?? 1000);
 const retainerBase = new Map<number, Retainers>();
 const WAKES = process.env.WAKES === "1";
 const TRACE = process.env.TRACE;
@@ -1581,31 +1579,10 @@ try {
         console.log(`heap-retainers ${name}: row lists ${rowLists.join(" ")}`);
         const domCounters = (await shownPage.cdp.send("Memory.getDOMCounters")) as Record<string, number>;
         console.log(`heap-retainers ${name}: shown page DOM counters ${JSON.stringify(domCounters)}`);
-        // Snapshot-free per-page counters (every page, hidden ones too): JS heap in use and DOM nodes, so a grown
-        // launch past the snapshot bound still says which pages hold the memory.
-        const perPage: string[] = [];
-        for (const [index, { cdp }] of pages.entries()) {
-          try {
-            const usage = (await cdp.send("Runtime.getHeapUsage")) as { usedSize: number };
-            const dom = (await cdp.send("Memory.getDOMCounters")) as { nodes: number; documents: number };
-            perPage.push(`${index}:${(usage.usedSize / 1048576).toFixed(0)}MB/${dom.nodes}n`);
-          } catch {
-            perPage.push(`${index}:gone`);
-          }
-        }
-        console.log(`heap-retainers ${name}: per page JS heap and DOM nodes ${perPage.join(" ")}`);
-        // A heap snapshot of a heap this big crashes the renderers it measures (grown x5 at 1.8 GB PSS, grown x20 at
-        // 3.9 GB): past the bound, skip it and keep the run's other numbers.
-        if (mb > HEAP_RETAINERS_MAX_PSS_MB) {
-          console.log(
-            `heap-retainers ${name}: snapshot skipped, renderers' PSS ${mb.toFixed(0)} MB is over HEAP_RETAINERS_MAX_PSS_MB=${HEAP_RETAINERS_MAX_PSS_MB}`,
-          );
-        } else {
-          const snapshot = await takeSnapshot(shownPage.cdp);
-          const base = name.startsWith("empty") ? undefined : retainerBase.get(count);
-          const summary = printRetainers(name, snapshot, base);
-          if (name.startsWith("empty")) retainerBase.set(count, summary);
-        }
+        const snapshot = await takeSnapshot(shownPage.cdp);
+        const base = name.startsWith("empty") ? undefined : retainerBase.get(count);
+        const summary = printRetainers(name, snapshot, base);
+        if (name.startsWith("empty")) retainerBase.set(count, summary);
       }
       if (count === 1 && RESIZE) {
         const { page, cdp } = pages[0]!;

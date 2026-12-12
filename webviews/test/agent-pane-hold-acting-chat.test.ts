@@ -275,25 +275,3 @@ test("an MCP Reconnect during a switch's hold goes to the chat on screen, not th
     client.close();
   }
 });
-
-test("a delayed fork must still own both the selected and the acting chat", async () => {
-  const socket = new HoldingSocket();
-  const client = await connect(socket);
-  try {
-    expect(client.matchesForkSource(SESSION_A)).toBe(true);
-    expect(client.matchesForkSource(SESSION_B)).toBe(false);
-    const switching = client.select(SESSION_B);
-    await socket.attachingB;
-    // A is still drawn but B is selected. Neither can receive a delayed send yet.
-    const aDuringAttach = client.matchesForkSource(SESSION_A);
-    const bDuringAttach = client.matchesForkSource(SESSION_B);
-    socket.releaseB();
-    await switching;
-    expect(aDuringAttach).toBe(false);
-    expect(bDuringAttach).toBe(false);
-    expect(client.matchesForkSource(SESSION_A)).toBe(false);
-    expect(client.matchesForkSource(SESSION_B)).toBe(true);
-  } finally {
-    client.close();
-  }
-});

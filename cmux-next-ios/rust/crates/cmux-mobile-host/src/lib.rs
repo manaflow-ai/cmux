@@ -11,7 +11,6 @@
 //! (`media_session.rs`).
 
 pub mod acpmux_lean;
-pub mod acpmux_list_follow;
 pub mod acpmux_policy;
 pub mod acpmux_row_pace;
 pub mod activity;
@@ -54,7 +53,6 @@ mod notify_secfix_tests;
 pub mod notify_terminal;
 mod notify_waiting;
 pub mod pairing;
-pub mod path_probe;
 pub mod peer;
 pub mod policy;
 pub mod push_keys;

@@ -22,12 +22,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 KEY = ROOT / "scripts/cmux-next/web-bundle-key.py"
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
-hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
-if hv is None:
-    spec = importlib.util.spec_from_file_location('hot_verify', ROOT / "scripts/cmux-next/hot-verify.py")
-    hv = importlib.util.module_from_spec(spec)
-    sys.modules['hot_verify'] = hv
-    spec.loader.exec_module(hv)
+spec = importlib.util.spec_from_file_location("hot_verify_sparse", ROOT / "scripts/cmux-next/hot-verify.py")
+hv = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hv)
 
 ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.test",

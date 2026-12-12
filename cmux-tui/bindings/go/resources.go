@@ -43,16 +43,12 @@ type SessionSnapshot struct {
 }
 
 type WorkspaceSnapshot struct {
-	ID              WorkspaceID          `json:"id"`
-	SessionID       SessionID            `json:"session_id"`
-	Name            string               `json:"name"`
-	Index           uint32               `json:"index"`
-	Focused         bool                 `json:"focused"`
-	Pinned          *bool                `json:"pinned,omitempty" cmux:"nonnullable"`
-	GroupID         *string              `json:"group_id,omitempty"`
-	GroupName       *string              `json:"group_name,omitempty"`
-	SidebarPosition *uint32              `json:"sidebar_position,omitempty"`
-	Extra           map[string]JSONValue `json:"extra,omitempty"`
+	ID        WorkspaceID          `json:"id"`
+	SessionID SessionID            `json:"session_id"`
+	Name      string               `json:"name"`
+	Index     uint32               `json:"index"`
+	Focused   bool                 `json:"focused"`
+	Extra     map[string]JSONValue `json:"extra,omitempty"`
 }
 
 type LayoutDirection string
@@ -1479,14 +1475,9 @@ func validateRequiredJSON(
 				}
 				return fmt.Errorf("%s omitted required field %s", path, name)
 			}
-			fieldType := field.Type
-			// A pointer can distinguish omission from a zero value even when null is invalid.
-			if field.Tag.Get("cmux") == "nonnullable" && fieldType.Kind() == reflect.Pointer {
-				fieldType = fieldType.Elem()
-			}
 			if err := validateRequiredJSON(
 				fieldRaw,
-				fieldType,
+				field.Type,
 				path+"."+name,
 			); err != nil {
 				return err

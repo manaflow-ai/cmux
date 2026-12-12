@@ -157,19 +157,6 @@ import Testing
 }
 
 /// A daemon channel the test answers by hand: it records each request's id by command.
-/// The timeline names the conversation requests, so a row says which one was large or timed out
-/// (2026-12-11: a 2.7 MB `conversation-attachment-read` showed as `other`); the `rpc` catalog
-/// every account reports is as it was.
-@Suite struct DaemonClientTimelineOpTests {
-    @Test func theTimelineNamesConversationRequests() {
-        #expect(DaemonClient.timelineOp("other", cmd: "conversation-attachment-read") == "daemon_attachment_read")
-        #expect(DaemonClient.timelineOp("other", cmd: "conversation-snapshot") == "daemon_conversation_snapshot")
-        #expect(DaemonClient.timelineOp("daemon_conversation_list", cmd: "conversation-list") == "daemon_conversation_list")
-        #expect(DaemonClient.timelineOp("other", cmd: "a-future-command") == "other")
-        #expect(DaemonClient.timelineOp(nil, cmd: "conversation-snapshot") == nil)
-    }
-}
-
 final class ManualDaemonChannel: LinkChannel, @unchecked Sendable {
     let id: UInt32 = 1
     private let lock = NSLock()

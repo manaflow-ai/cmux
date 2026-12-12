@@ -77,11 +77,7 @@ public final class Snapshots {
         String name,
         long index,
         boolean focused,
-        Map<String, Object> extra,
-        Optional<Boolean> pinned,
-        Optional<String> groupId,
-        Optional<String> groupName,
-        Optional<Long> sidebarPosition
+        Map<String, Object> extra
     ) implements ResourceEntitySnapshot {
         public WorkspaceSnapshot {
             Objects.requireNonNull(id, "id");
@@ -89,17 +85,6 @@ public final class Snapshots {
             Objects.requireNonNull(name, "name");
             nonnegative(index, "index");
             extra = copy(extra);
-            pinned = opt(pinned);
-            groupId = opt(groupId);
-            groupName = opt(groupName);
-            sidebarPosition = opt(sidebarPosition);
-        }
-
-        public WorkspaceSnapshot(Ids.WorkspaceId id, Ids.SessionId sessionId,
-                                 String name, long index, boolean focused,
-                                 Map<String, Object> extra) {
-            this(id, sessionId, name, index, focused, extra, Optional.empty(),
-                 Optional.empty(), Optional.empty(), Optional.empty());
         }
     }
 

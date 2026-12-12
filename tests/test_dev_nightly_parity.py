@@ -15,7 +15,6 @@ and on an allowlist row that no longer diverges, so the file stays the true list
 """
 from __future__ import annotations
 
-import sys
 import importlib.util
 import os
 import plistlib
@@ -24,8 +23,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, os.path.dirname(str(ROOT / "tests" / "allowlist_json.py")))
-import allowlist_json as _allowlist_json  # by name: one module object per file (tests/test_script_module_loads.py)
+_spec = importlib.util.spec_from_file_location("allowlist_json", ROOT / "tests" / "allowlist_json.py")
+_allowlist_json = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_allowlist_json)
 ALLOWLIST_PATH = ROOT / "tests" / "dev_nightly_parity_allowlist.json"
 ALLOWLIST = _allowlist_json.load(ALLOWLIST_PATH)
 HINT = f"record it with its reason in {ALLOWLIST_PATH.relative_to(ROOT)} (intended) or fix the divergence"

@@ -42,10 +42,6 @@ function mutationValue(result) {
   return {
     workspace_id: snapshot.id,
     name: snapshot.name,
-    pinned: snapshot.pinned,
-    group_id: snapshot.groupId,
-    group_name: snapshot.groupName,
-    sidebar_position: snapshot.sidebarPosition,
     generation: result.generation,
     revision: result.revision,
     replayed: result.replayed,

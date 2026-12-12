@@ -47,10 +47,6 @@ pub struct Config {
     pub codeload: String,
     /// The release asset and archive cache's size in bytes (`archive`).
     pub archive_cap: u64,
-    /// Aggregate byte cap across all git mirrors under `cache_root` (`0` disables LRU eviction).
-    pub mirror_cap: u64,
-    /// Minimum idle grace window before a mirror may be evicted by the LRU cap.
-    pub mirror_evict_grace: Duration,
     /// crates.io's sparse index and download bases (`crates`).
     pub crates_index: String,
     pub crates_dl: String,
@@ -101,8 +97,6 @@ impl Config {
             stats_file: None,
             codeload: "https://codeload.github.com".to_owned(),
             archive_cap: crate::archive::DEFAULT_CAP,
-            mirror_cap: crate::mirror::DEFAULT_CAP,
-            mirror_evict_grace: crate::mirror::DEFAULT_EVICT_GRACE,
             crates_index: crate::crates::INDEX_UPSTREAM.to_owned(),
             crates_dl: crate::crates::DL_UPSTREAM.to_owned(),
             mirror_bound: MIRROR_BOUND,
@@ -270,15 +264,9 @@ impl State {
             probe,
             archives: crate::archive::Archives::default(),
             auth: AuthCache::new(cfg.auth_ttl),
-            mirrors: {
-                let mirrors = Mirrors::new(cfg.cache_root.clone())
-                    .with_http(http.clone())
-                    .with_quiet_gate(cfg.quiet_gate)
-                    .with_max_bytes(cfg.mirror_cap)
-                    .with_evict_grace(cfg.mirror_evict_grace);
-                mirrors.evict_over_cap(None);
-                mirrors
-            },
+            mirrors: Mirrors::new(cfg.cache_root.clone())
+                .with_http(http.clone())
+                .with_quiet_gate(cfg.quiet_gate),
             stats: Arc::new(Stats::default()),
             crate_stats: crate::crates::CrateStats::default(),
             cfg,
@@ -358,10 +346,6 @@ async fn health(axum::extract::State(state): axum::extract::State<Arc<State>>) -
         object.insert("tenant".to_owned(), state.cfg.tenant.clone().into());
         object.insert("peers".to_owned(), state.cfg.peers.clone().into());
         object.insert("upstreamFailing".to_owned(), state.breaker.is_open().into());
-        let (evicted_mirrors, evicted_bytes) = state.mirrors.eviction_stats();
-        object.insert("mirrorCapBytes".to_owned(), state.cfg.mirror_cap.into());
-        object.insert("evictedMirrors".to_owned(), evicted_mirrors.into());
-        object.insert("evictedBytes".to_owned(), evicted_bytes.into());
     }
     ([(header::CONTENT_TYPE, "application/json")], body.to_string()).into_response()
 }
@@ -1000,7 +984,6 @@ async fn upload_pack_inner(
                 let started = std::time::Instant::now();
                 match Mirrors::keep(&dir, v2, &wants, rx).await {
                     Ok(bytes) => {
-                        Mirrors::touch(&dir);
                         st.stats.kept_packs.fetch_add(1, Ordering::Relaxed);
                         st.stats.kept_bytes.fetch_add(bytes, Ordering::Relaxed);
                         st.write_stats();
@@ -1013,7 +996,6 @@ async fn upload_pack_inner(
                     Err(e) => eprintln!("git-cache: {key} pack not kept: {e}"),
                 }
                 drop(guard);
-                st.mirrors.evict_later(Some(dir.clone()));
                 st.mirrors.fill_later(dir, upstream_url, auth);
             });
         } else {
@@ -1127,7 +1109,6 @@ async fn serve_local(
     served: Served,
     bound: Duration,
 ) -> Result<Response, String> {
-    let serve_guard = state.mirrors.begin_serve(dir);
     let sideband = pkt::sideband_pack(&body, v2);
     let mut cmd = git();
     cmd.args(["upload-pack", "--stateless-rpc", "--strict"]).arg(dir);
@@ -1164,7 +1145,6 @@ async fn serve_local(
     first.truncate(n);
     // Cancelled (the server closing), the child is dropped: cmux_process ends its group.
     state.scope.spawn_until_cancelled("upload-pack reap", async move {
-        let _serve_guard = serve_guard;
         let mut err = String::new();
         let _ = stderr.read_to_string(&mut err).await;
         if let Ok(status) = reap(child).await

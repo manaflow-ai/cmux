@@ -443,26 +443,17 @@ export async function restoreTranscript(io: BlobIO, agent: AgentKind, home: stri
   const sessionFile = files.find((f) => f.kind === "session")?.rel;
   for (const f of files) {
     const dest = transcriptDest(agent, home, cwd, f.rel, sessionFile);
-    const parent = dirname(dest);
-    mkdirSync(parent, { recursive: true });
-    // Each restore owns its partial download. Keep it on the destination filesystem for the final rename.
-    const staging = mkdtempSync(join(parent, ".cmux-incoming-"));
-    try {
-      const incoming = join(staging, "transcript");
-      await downloadFile(io, f.blob, incoming);
-      if (existsSync(dest)) {
-        const previous = readFileSync(dest);
-        if (previous.equals(readFileSync(incoming))) continue;
-        // Publish the backup without moving the live transcript out from under another reader.
-        const backup = join(staging, "backup");
-        writeFileSync(backup, previous, { mode: 0o600 });
-        renameSync(backup, `${dest}.before-cloud-copy`);
+    const tmp = `${dest}.incoming`;
+    await downloadFile(io, f.blob, tmp);
+    if (existsSync(dest)) {
+      if (sha256(readFileSync(dest)) === sha256(readFileSync(tmp))) {
+        rmSync(tmp);
+        continue;
       }
-      renameSync(incoming, dest);
-      written.push(dest);
-    } finally {
-      rmSync(staging, { recursive: true, force: true });
+      renameSync(dest, `${dest}.before-cloud-copy`);
     }
+    renameSync(tmp, dest);
+    written.push(dest);
   }
   return written;
 }

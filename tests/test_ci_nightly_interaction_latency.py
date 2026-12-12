@@ -4,7 +4,6 @@ the state that carries a stale interaction until it is measured. No network, no 
 Run: python3 -I tests/test_ci_nightly_interaction_latency.py (also runs in nightly-interaction-latency.yml)."""
 from __future__ import annotations
 
-import sys
 import importlib.util
 import json
 import os
@@ -13,8 +12,10 @@ import tempfile
 import unittest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.dirname(str(os.path.join(ROOT, "scripts", "ci", "nightly_interaction_latency.py"))))
-import nightly_interaction_latency as nil  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location(
+    "nightly_interaction_latency", os.path.join(ROOT, "scripts", "ci", "nightly_interaction_latency.py"))
+nil = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(nil)
 
 
 def empty():

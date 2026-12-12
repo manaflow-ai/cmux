@@ -377,7 +377,6 @@ fn set_text(
     check_managed(state, &path)?;
     // A pasted YouTube address in a background row is stored as its `youtube:` id.
     let value = match row {
-        Some(row) if row.key == crate::theme_sides::THEME_KEY => place_theme(source, value),
         Some(row) => normalize_backdrop(row, value),
         None => value,
     };
@@ -400,18 +399,6 @@ fn set_text(
     }
     let text = without_replaced(source.to_string(), &path)?;
     jsonc::set(&text, &path, &value).map_err(unreadable)
-}
-
-/// One scheme name written to `appearance.theme` edits its light or dark slot and keeps the other
-/// (`crate::theme_sides::placed`); a pair or a theme of no known side is stored as written.
-fn place_theme(source: &str, value: Value) -> Value {
-    let Value::String(text) = &value else { return value };
-    let root = jsonc::parse(source).ok();
-    let current = root.as_ref().and_then(crate::theme_sides::stored);
-    match crate::theme_sides::placed(text, current, crate::theme_sides::builtin_side) {
-        Some(pair) => Value::String(pair),
-        None => value,
-    }
 }
 
 fn overrides_group_background(

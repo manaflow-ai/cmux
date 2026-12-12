@@ -19,8 +19,9 @@ import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1] / "scripts" / "ci"
-sys.path.insert(0, os.path.dirname(str(HERE / "changed_test_files.py")))
-import changed_test_files as ctf  # by name: one module object per file (tests/test_script_module_loads.py)
+spec = importlib.util.spec_from_file_location("changed_test_files", HERE / "changed_test_files.py")
+ctf = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ctf)
 spec = importlib.util.spec_from_file_location("changed_test_files_replay", HERE / "changed_test_files_replay.py")
 replay = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(replay)

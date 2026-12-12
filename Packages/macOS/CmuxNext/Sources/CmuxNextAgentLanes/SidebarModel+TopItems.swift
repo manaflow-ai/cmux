@@ -17,20 +17,16 @@ extension SidebarModel {
     public func followTopItems(chief: ChiefSidebar = .shared,
                                document: @escaping @MainActor @Sendable () -> SidebarDocStore?,
                                additional: @escaping @MainActor @Sendable () -> [SidebarTransientItem] = { [] }) -> Task<Void, Never> {
-        let (initial, later) = ObservationStream.current { [weak self] in
-            // Placed in a band, or anywhere in the sidebar document (a group or a machine list): never this window's
-            // rows, which its workspace membership filters, so every window's feed tells the same. Each is a keyed
-            // read (`layoutRefs`, `placesItem`): a workspace made, closed or moved wakes none of them.
-            (Self.topItems(chief: chief) + additional(), self.map { $0.layoutRefs.places(.builtIn(.chief)) } == true
-                || document()?.placesItem(with: .builtIn(.chief)) == true,
-             self.map { model in SidebarTransientItem.chiefAnchors.contains { model.layoutRefs.places($0) } } == true)
-        }
-        if transientTopItems != initial.0 { transientTopItems = initial.0 }
-        if chief.isPlaced != initial.1 { chief.isPlaced = initial.1 }
-        if chief.showsThread != initial.2 { chief.showsThread = initial.2 }
         // task-owner: the bridge (cancelled in teardown); event-driven (Observation)
-        return Task { [weak self] in
-            for await items in later {
+        Task { [weak self] in
+            for await items in ObservationStream({ [weak self] in
+                // Placed in a band, or anywhere in the sidebar document (a group or a machine list): never this window's
+                // rows, which its workspace membership filters, so every window's feed tells the same. Each is a keyed
+                // read (`layoutRefs`, `placesItem`): a workspace made, closed or moved wakes none of them.
+                (Self.topItems(chief: chief) + additional(), self.map { $0.layoutRefs.places(.builtIn(.chief)) } == true
+                    || document()?.placesItem(with: .builtIn(.chief)) == true,
+                 self.map { model in SidebarTransientItem.chiefAnchors.contains { model.layoutRefs.places($0) } } == true)
+            }) {
                 guard let self else { return }
                 if transientTopItems != items.0 { transientTopItems = items.0 }
                 if chief.isPlaced != items.1 { chief.isPlaced = items.1 }

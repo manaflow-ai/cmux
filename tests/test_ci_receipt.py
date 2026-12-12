@@ -22,10 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import ci_receipt  # noqa: E402
 
 sys.path.insert(0, str(ROOT / "tests"))
-import importlib.util as _gfe_util  # noqa: E402  private copy, never registered (PRIVATE_COPIES, tests/test_script_module_loads.py)
-_gfe_spec = _gfe_util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
-git_fixture_env = _gfe_util.module_from_spec(_gfe_spec)
-_gfe_spec.loader.exec_module(git_fixture_env)
+import git_fixture_env  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 CANONICAL = "python3 scripts/ci/ci_receipt.py produce fast-gates"
