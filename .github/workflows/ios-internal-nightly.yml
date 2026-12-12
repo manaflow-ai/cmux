@@ -380,6 +380,8 @@ jobs:
           # pins from GitHub or recompile cold: a CAS under $RUNNER_TEMP is wiped after every job.
           if [ "$HOSTED_FALLBACK" = true ]; then
             export CMUX_MOBILE_SPM_CACHE="$HOME/Library/Caches/cmux-mobile-internal/spm"
+            # Same for the cargo target dir, so an R2 seed miss builds the xcframework incrementally.
+            export CMUX_MOBILE_RUST_TARGET="$HOME/Library/Caches/cmux-mobile-internal/rust-target"
             export CMUX_MOBILE_COMPILATION_CACHE_DIR="$HOME/Library/Caches/cmux-mobile-internal/compilation-cache"
           fi
           cmux-next-ios/scripts/testflight-build.sh --ref "$SHA" --unsigned --no-asc \
