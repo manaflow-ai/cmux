@@ -1458,6 +1458,25 @@ def test_package_attestation_stays_bound_to_caller_digest_and_ref() -> None:
     ) in attest
 
 
+def test_stable_npm_attestation_uses_a_repo_scoped_app_token() -> None:
+    release = yaml.load(workflow("cmux-tui-release.yml"), Loader=yaml.BaseLoader)
+    assert release["jobs"]["build-package"]["secrets"]["CMUX_BOT_APP_KEY"] == (
+        "${{ secrets.CMUX_BOT_APP_KEY }}"
+    )
+    package = _package_workflow_document()
+    steps = package["jobs"]["attest-npm-packages"]["steps"]
+    by_name = {step["name"]: step for step in steps}
+    mint = by_name["Mint the cmux-bot token for package attestations"]
+    assert "startsWith(github.ref, 'refs/tags/cmux-tui-v')" in mint["if"]
+    assert mint["continue-on-error"] == "true"
+    assert mint["with"]["repositories"] == "${{ github.event.repository.name }}"
+    assert mint["with"]["permission-attestations"] == "write"
+    expected = "${{ steps.package-attestation-token.outputs.token || github.token }}"
+    assert by_name["Attest native npm package binaries"]["with"]["github-token"] == expected
+    assert by_name["Retry native npm package binary attestation"]["with"]["github-token"] == expected
+    assert by_name["Verify native npm package attestations"]["env"]["GH_TOKEN"] == expected
+
+
 def test_package_attestation_rejects_divergent_checkout_ref() -> None:
     workflow_text = workflow("cmux-tui-build-package.yml")
     attest_job = workflow_job(workflow_text, "attest-npm-packages")

@@ -230,6 +230,7 @@ on:
       CI_CACHE_R2_ACCESS_KEY_ID: { required: false }
       CI_CACHE_R2_SECRET_ACCESS_KEY: { required: false }
       CI_CACHE_R2_ACCOUNT_ID: { required: false }
+      CMUX_BOT_APP_KEY: { required: false }
     outputs:
       # cmux-tui-artifacts.yml publishes the Windows daemon in its own pass
       # only when this is true: an optional (windows_optional) Windows build
@@ -3120,11 +3121,25 @@ jobs:
             --archive dist/npm-packages.tar.gz \
             --out dist
 
+      - name: Mint the cmux-bot token for package attestations
+        id: package-attestation-token
+        if: github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/tags/cmux-tui-v') && vars.CMUX_BOT_CLIENT_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-attestations: write
+
       - name: Attest native npm package binaries
         id: attest-native-npm-packages
         continue-on-error: true
         uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
         with:
+          github-token: ${{ steps.package-attestation-token.outputs.token || github.token }}
           subject-path: |
             dist/npm-packages/cmux-tui-*/bin/cmux-tui*
             dist/npm-packages/cmux-tui-*/bin/cmux-agent-screen-detection
@@ -3135,6 +3150,7 @@ jobs:
         if: steps.attest-native-npm-packages.outcome == 'failure'
         uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
         with:
+          github-token: ${{ steps.package-attestation-token.outputs.token || github.token }}
           subject-path: |
             dist/npm-packages/cmux-tui-*/bin/cmux-tui*
             dist/npm-packages/cmux-tui-*/bin/cmux-agent-screen-detection
@@ -3143,7 +3159,7 @@ jobs:
 
       - name: Verify native npm package attestations
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.package-attestation-token.outputs.token || github.token }}
         run: |
           set -euo pipefail
           mapfile -d '' binaries < <(
