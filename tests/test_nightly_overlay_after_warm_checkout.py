@@ -19,7 +19,9 @@ WF = Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml"
 class OverlayAfterWarmCheckout(unittest.TestCase):
     def test_each_warm_checkout_is_followed_by_the_overlay(self) -> None:
         lines = WF.read_text(encoding="utf-8").splitlines()
-        runs = [i for i, l in enumerate(lines) if re.match(r"^\s+run: bash .*nightly-steps/warm-checkout\.sh\s*$", l)]
+        runs = [i for i, l in enumerate(lines)
+                if re.match(r"^\s+run: (?:&warm-checkout-run )?bash .*nightly-steps/warm-checkout\.sh\s*$", l)
+                or re.match(r"^\s+run: \*warm-checkout-run\s*$", l)]
         self.assertGreaterEqual(len(runs), 2, "warm-checkout.sh steps not found")
         for i in runs:
             nxt = next(l for l in lines[i + 1:] if l.strip() and not l.strip().startswith("#"))
