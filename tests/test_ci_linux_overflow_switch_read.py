@@ -315,16 +315,21 @@ class LinuxRunsOnReadsTheOverflowSwitch(unittest.TestCase):
 
     def test_tui_spec_acpmux_sim_reads_the_switch(self) -> None:
         """2026-12-09: acpmux-sim waited on cmux-linux,cmux-l with the owned pool held under pressure and no
-        overflow read; it takes the L overflow pool while the switch is on and keeps its size class owned."""
+        overflow read; it takes the L overflow pool while the switch is on and keeps its size class owned.
+
+        Its owned label is the class-l pool label cmux-need-l (RFD 0106; cmux#81452 moved its sibling acpmux jobs
+        to the same tail), no longer the cmux-linux,cmux-l pair, so it is not a `cmux-linux` tail OVERFLOW_SWITCH
+        reads: the whole tail is pinned here instead, the switch first, then the L overflow pool, then class l."""
         text = (WORKFLOWS / "cmux-tui-spec.yml").read_text(encoding="utf-8")
         body = re.search(r"^  acpmux-sim:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.S | re.M)
         self.assertIsNotNone(body)
         runs_on = re.search(r"^    runs-on: (.*)$", body.group(1), re.M)
         self.assertIsNotNone(runs_on)
-        self.assertRegex(runs_on.group(1), OVERFLOW_SWITCH)
-        # The L overflow pool, read from RUNNER_POOLS (it was vars.CI_OVERFLOW_LINUX_L), behind the switch.
-        self.assertIn("vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l", runs_on.group(1))
-        self.assertTrue(runs_on.group(1).rstrip().endswith("""fromJSON('["cmux-linux","cmux-l"]') }}"""), runs_on.group(1))
+        # The L overflow pool, read from RUNNER_POOLS (it was vars.CI_OVERFLOW_LINUX_L), behind the switch, and the
+        # owned class-l pool when the switch is off.
+        self.assertRegex(runs_on.group(1),
+                         r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*&&\s*fromJSON\(vars\.RUNNER_POOLS\s*\|\|\s*'\{\}'\)\.overflow_linux_l"
+                         r"\s*\|\|\s*'cmux-need-l'\s*}}\s*$")
 
     def test_backend_gates_that_block_a_push_read_the_switch(self) -> None:
         text = (WORKFLOWS / "backend.yml").read_text(encoding="utf-8")

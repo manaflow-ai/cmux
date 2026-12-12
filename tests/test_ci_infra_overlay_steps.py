@@ -111,7 +111,8 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             args = step.get("with") or {}
             dest = str(args.get("path", "")).rstrip("/")
             # Check the action before the label: both forms use the same name.
-            inline = (uses == "./.github/actions/ci-infra-lay" or
+            # A job whose only cmux tree is nested calls the action from that checkout (./NESTED/.github/actions/...).
+            inline = (re.fullmatch(r"\./(?:[\w.-]+/)*\.github/actions/ci-infra-lay", uses) is not None or
                       uses.startswith("manaflow-ai/cmux/.github/actions/ci-infra-lay@"))
             if inline and args.get("what", "scripts") == "tests":
                 continue
