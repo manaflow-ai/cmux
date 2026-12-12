@@ -1,6 +1,8 @@
 // cmux-web-test-timeout: 600
 // Leo, 2026-12-10: "but as for 79066 the same is true of the post-highlight Add to chat thing it needs to also
 // follow": the selection toolbar is drawn in the same scroller layer, tested below the same way.
+// Leo, 2026-12-12: "please fix the annotation text box so that it ALSO has the fix for following the scroll
+// like the annotation number does": the open comment editor is drawn in the same layer, tested the same way.
 // Leo, 2026-12-09, on a reply annotation's numbered marker: "this annotation thing is it possible to make it
 // follow hte scroll a little more without regressing perf?"
 //
@@ -207,6 +209,116 @@ await requireBrowserLane("annotation-marker-scroll-browser.test.ts", async () =>
         expect(
           await page.evaluate(() => Boolean(document.querySelector(".acpmux-scroll .cv-annotation-toolbar"))),
         ).toBe(true);
+        await page.close();
+      } finally {
+        await pane.close();
+      }
+    });
+
+  // An annotation added, its comment editor left open (no press elsewhere), and a reference dot in its
+  // row at the editor's top left.
+  const openEditor = (page: Page) =>
+    page.evaluate(async () => {
+      const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+      await wait(500);
+      const box = scroller.getBoundingClientRect();
+      const mid = box.top + box.height * 0.55;
+      const rows = Array.from(document.querySelectorAll<HTMLElement>(".acpmux-row.acpmux-assistant"));
+      const row = rows.sort(
+        (a, b) => Math.abs(a.getBoundingClientRect().top - mid) - Math.abs(b.getBoundingClientRect().top - mid),
+      )[0];
+      const walker = document.createTreeWalker(row.querySelector(".acpmux-markdown") ?? row, NodeFilter.SHOW_TEXT);
+      let text = walker.nextNode() as Text | null;
+      while (text && text.data.trim().length < 12) text = walker.nextNode() as Text | null;
+      if (!text) return "no text";
+      const range = document.createRange();
+      const start = text.data.search(/\S/);
+      range.setStart(text, start);
+      range.setEnd(text, start + 10);
+      document.getSelection()!.removeAllRanges();
+      document.getSelection()!.addRange(range);
+      document.dispatchEvent(new Event("selectionchange"));
+      await wait(300);
+      const button = document.querySelector<HTMLElement>(".cv-annotation-toolbar__button");
+      if (!button) return "no toolbar";
+      button.click();
+      await wait(500);
+      const editor = document.querySelector<HTMLElement>(".cv-annotation-editor");
+      if (!editor) return "no editor";
+      const own = editor.getBoundingClientRect();
+      const rowBox = row.getBoundingClientRect();
+      const dot = document.createElement("div");
+      dot.id = "annotation-editor-ref";
+      Object.assign(dot.style, {
+        position: "absolute",
+        width: "6px",
+        height: "6px",
+        left: `${own.left - rowBox.left - 3}px`,
+        top: `${own.top - rowBox.top - 3}px`,
+      });
+      row.appendChild(dot);
+      await wait(100);
+      return "ok";
+    });
+
+  const scrollEditor = (page: Page, by: number) =>
+    page.evaluate(
+      (by) =>
+        new Promise<{ offset: number; restyles: number; moved: number; focused: boolean }>((resolve) => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          let restyles = 0;
+          const watch = new MutationObserver((records) => {
+            for (const record of records) if ((record.target as Element).closest?.(".cv-annotation-editor")) restyles++;
+          });
+          watch.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["style"] });
+          const from = scroller.scrollTop;
+          scroller.scrollTop = from + by;
+          requestAnimationFrame(() => {
+            const own = document.querySelector(".cv-annotation-editor")!.getBoundingClientRect();
+            const dot = document.getElementById("annotation-editor-ref")!.getBoundingClientRect();
+            watch.disconnect();
+            resolve({
+              offset:
+                Math.round(
+                  Math.hypot(own.top - (dot.top + dot.height / 2), own.left - (dot.left + dot.width / 2)) * 10,
+                ) / 10,
+              restyles,
+              moved: scroller.scrollTop - from,
+              focused: document.activeElement?.classList.contains("cv-annotation-editor__field") ?? false,
+            });
+          });
+        }),
+      by,
+    );
+
+  for (const [engine, type] of engines)
+    test(`${engine}: the open comment editor rides the scroll with its words and marker, no script per frame`, async () => {
+      const browser = await type.launch({ headless: true });
+      browsers.push(browser);
+      const pane = await papercutPane(() => browser, { turns: 40, running: false });
+      try {
+        const page = await pane.open({ width: 900, height: 760 });
+        await page.waitForFunction(() => document.body.innerText.includes("Answer 40:"));
+        expect(await openEditor(page)).toBe("ok");
+        await page.keyboard.type("why this?");
+        const rest = await scrollEditor(page, 0);
+        const steps: { offset: number; restyles: number; moved: number; focused: boolean }[] = [];
+        for (const by of [60, 60, -90, 45, -75]) steps.push(await scrollEditor(page, by));
+        expect(steps.every((step) => Math.abs(step.moved) > 0)).toBe(true);
+        expect(steps.map((step) => Math.abs(step.offset - rest.offset) <= 0.5)).toEqual(steps.map(() => true));
+        expect(steps.reduce((sum, step) => sum + step.restyles, 0)).toBe(0);
+        // Still the person's field, words kept, drawn in the scroller.
+        expect(steps.every((step) => step.focused)).toBe(true);
+        expect(
+          await page.evaluate(() => ({
+            inScroller: Boolean(document.querySelector(".acpmux-scroll .cv-annotation-editor--anchored")),
+            words: document.querySelector<HTMLTextAreaElement>(".cv-annotation-editor__field")?.value,
+          })),
+        ).toEqual({ inScroller: true, words: "why this?" });
+        const shots = process.env.CMUX_TEST_ARTIFACTS;
+        if (shots) await page.screenshot({ path: `${shots}/annotation-editor-${engine}.png` });
         await page.close();
       } finally {
         await pane.close();
