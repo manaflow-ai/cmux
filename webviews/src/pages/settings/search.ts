@@ -740,7 +740,7 @@ export function modelSettingsMatches(query: string): { models: boolean; cloud: b
     t("settingsWindow.models.personal.title"),
     t("settingsWindow.models.key.field"),
     t("settingsWindow.models.endpoint.title"),
-    ...providerCatalog.filter((provider) => !provider.detectedOnly).map(providerName),
+    ...providerCatalog.filter((provider) => !provider.detectedOnly && !provider.disabledReason).map(providerName),
   ];
   const modelsText = shared.join(" ").toLowerCase();
   const modelTokens = tokenize(modelsText);

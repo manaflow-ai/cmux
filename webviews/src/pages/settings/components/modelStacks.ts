@@ -7,6 +7,14 @@ import { markOf } from "./modelConnections";
 
 export type StackLoginMethodId = "browser" | "device" | "token" | "cli" | "key" | "endpoint";
 
+/// The device sign-ins the daemon starts: ChatGPT's (`_acpmux/connections/chatgpt.device.begin`),
+/// Kimi Code's and OpenRouter's (`_acpmux/connections/subscription.begin`, acpmux
+/// server/connections.rs `MUX_CONNECTIONS_SUBSCRIPTION_BEGIN`; OpenRouter's is its browser
+/// approval, `subscriptions/openrouter.rs`) and Grok Build's own login (the app's `grokDevice`,
+/// SettingsModels+ChatGPTDevice.swift). That handler refuses Copilot ("This subscription cannot
+/// be connected here"), so a stack never offers it: the form showed, and its Connect always failed.
+export const STARTABLE_DEVICE_SIGN_INS: readonly ModelDeviceProvider[] = ["chatgpt", "grok", "kimi", "openrouter"];
+
 export type StackLoginMethod = {
   id: StackLoginMethodId;
   label: string;
@@ -100,6 +108,9 @@ const FAMILY_DESCRIPTORS: Record<string, StackDescriptor> = {
   "kimi-code": { id: "kimi-code", name: "Kimi Code", mark: { agent: "kimi" }, family: "kimi", catalogId: "kimi-code" },
   openrouter: { id: "openrouter", name: "OpenRouter", mark: { agent: "openrouter" }, catalogId: "openrouter" },
 };
+
+/** The ids of the built-in provider stacks (`stackById` answers each). */
+export const BUILTIN_STACK_IDS: readonly string[] = [...new Set(Object.values(FAMILY_DESCRIPTORS).map(({ id }) => id))];
 
 export function descriptorForConnection(c: ModelConnection): StackDescriptor {
   // Handle native-login rows before provider fallback (older daemons mapped Antigravity to provider="openai").
@@ -296,17 +307,9 @@ export function methodsForStack(desc: StackDescriptor): StackLoginMethod[] {
           catalogId: "kimi-code",
         },
       ];
+    // No way to add one (STARTABLE_DEVICE_SIGN_INS): a Copilot plan connected before keeps its row.
     case "copilot":
-      return [
-        {
-          id: "device",
-          label: "Device code",
-          desc: "GitHub account",
-          icon: "iphone",
-          deviceProvider: "copilot",
-          catalogId: "copilot",
-        },
-      ];
+      return [];
     default: {
       const catalog = desc.catalogId ? providerById(desc.catalogId) : undefined;
       if (!catalog || catalog.detectedOnly) return [];
@@ -510,8 +513,6 @@ export function stackRouteForCatalogId(catalogId: string): { stackId: string; me
       return { stackId: "grok", methodId: "device" };
     case "xai":
       return { stackId: "grok", methodId: "key" };
-    case "copilot":
-      return { stackId: "copilot", methodId: "device" };
     case "openrouter":
       return { stackId: "openrouter", methodId: "device" };
     case "kimi-code":

@@ -39,7 +39,7 @@ import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 
 /** Stacks whose first sign-in opens their own drawer from Add Provider. Antigravity keeps its own
  * form below: it installs agy first when it is missing. */
-const SIGN_IN_STACKS = new Set(["grok", "copilot"]);
+const SIGN_IN_STACKS = new Set(["grok"]);
 
 export function ModelConnectionDialog({
   visit,
@@ -149,7 +149,7 @@ export function ModelConnectionDialog({
           ? "codex"
           : undefined
       : undefined;
-  // A first sign-in for a provider with no stack yet (SuperGrok, Copilot) gets the
+  // A first sign-in for a provider with no stack yet (SuperGrok) gets the
   // same drawer its stack shows, opened on the picked way. Its API key keeps the key form below.
   const pickedRoute = provider ? stackRouteForCatalogId(provider.id) : null;
   const pickedSignInStack =

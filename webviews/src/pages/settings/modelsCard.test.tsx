@@ -465,10 +465,10 @@ test("Connect enables supported subscriptions and excludes unsupported providers
   await click(add());
   expect(catalog().querySelectorAll('[aria-disabled="true"]')).toHaveLength(0);
   expect(choice("grok")?.getAttribute("aria-disabled")).toBeNull();
-  expect(choice("copilot")?.getAttribute("aria-disabled")).toBeNull();
   expect(catalog().textContent).not.toContain("Soon");
-  for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity"])
+  // GitHub Copilot: the daemon starts no sign-in for it (STARTABLE_DEVICE_SIGN_INS), so Connect leaves it out.
+  for (const id of ["cursor", "perplexity", "vertex", "copilot"]) expect(Boolean(choice(id))).toBe(false);
+  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "morph", "antigravity"])
     expect(Boolean(choice(id))).toBe(true);
   // Antigravity covers the Google models: the picker has no Gemini plan (listedInConnectPicker).
   expect(Boolean(choice("gemini"))).toBe(false);
@@ -1722,7 +1722,7 @@ test("changing the endpoint URL clears a draft key", async () => {
   expect(action(form, "addEndpoint")!.disabled).toBe(true);
 });
 
-test.each(["grok", "copilot"])("Connect opens %s sign-in dialog", async (provider) => {
+test.each(["grok"])("Connect opens %s sign-in dialog", async (provider) => {
   await render(mockModels.empty);
   await click(add());
   await click(choice(provider)!);

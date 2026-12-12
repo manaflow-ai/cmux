@@ -759,7 +759,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
     "antigravity",
     "chatgpt",
     "claude",
-    "copilot",
     "deepseek",
     "google",
     "kimi-code",
@@ -773,6 +772,8 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   // Antigravity covers the Google models: no Gemini plan here either (listedInConnectPicker).
   expect(all).not.toContain("gemini");
   expect(all).not.toContain("grok");
+  // The daemon starts no GitHub Copilot sign-in (modelStacks.ts STARTABLE_DEVICE_SIGN_INS).
+  expect(all).not.toContain("copilot");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [
