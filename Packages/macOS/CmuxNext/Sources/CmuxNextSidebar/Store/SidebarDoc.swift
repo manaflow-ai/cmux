@@ -281,6 +281,9 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
     public var revision: UInt64 = 0
     public var sections: [String: SidebarDocSection] = [:]
     public var items: [String: SidebarDocItem] = [:]
+    /// Each item's place key among its siblings (the wire's `order`), kept only to tell a fold alone from a fold that
+    /// came with a move: the rows draw no order (the mirror's `view` does). Absent for an item no wire named one for.
+    var orders: [String: String] = [:]
 
     public init(revision: UInt64 = 0, sections: [String: SidebarDocSection] = [:], items: [String: SidebarDocItem] = [:]) {
         self.revision = revision
@@ -308,7 +311,10 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
         let wire = try JSONDecoder().decode(SidebarDocWire.Document.self, from: data)
         revision = wire.revision.value ?? 0
         for section in wire.sections.compactMap(\.value) { sections[section.id] = section.record }
-        for item in wire.items.compactMap(\.value) { items[item.id] = item.record }
+        for item in wire.items.compactMap(\.value) {
+            items[item.id] = item.record
+            orders[item.id] = item.order
+        }
     }
 
     /// Applies one batch's `state_upsert` / `state_delete` changes. Returns the groups the batch
@@ -321,9 +327,10 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
         for change in batch.changes.compactMap(\.value) {
             switch (change.kind, change.resource) {
             case ("state_upsert", "sidebar_item"):
-                guard let new = change.item?.record, let old = items[new.id],
-                      let collapsed = Self.foldOnly(from: old, to: new) else { folds = nil; continue }
-                folds?[new.id] = collapsed
+                // A fold that came with a move (its `order` changed) is no fold alone: the rows must be rebuilt.
+                guard let wire = change.item, let old = items[wire.id], orders[wire.id] == wire.order,
+                      let collapsed = Self.foldOnly(from: old, to: wire.record) else { folds = nil; continue }
+                folds?[wire.id] = collapsed
             case (_, "sidebar_section"), ("state_delete", "sidebar_item"):
                 folds = nil
             default:
@@ -335,21 +342,6 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
         return folds?.isEmpty == false ? folds : nil
     }
 
-    /// The new fold when `new` changes only the fold of group `old`; nil for any other change.
-    /// Only a change of the fold alone: an upsert that changes nothing the record shows may still
-    /// move the item (its place lives in the reducer's order), so it redraws.
-    ///
-    /// Compares whole values, with no expression pattern on `old.body`: Swift 6.3.3 (Xcode 26.6)
-    /// crashed in Release (CopyPropagation, "Found outside of lifetime use") on
-    /// `case .group(name, color, icon, _) = old.body` with `old` borrowed from `items`.
-    static func foldOnly(from old: SidebarDocItem, to new: SidebarDocItem) -> Bool? {
-        guard let collapsed = new.body.groupCollapsed, let wasCollapsed = old.body.groupCollapsed,
-              collapsed != wasCollapsed else { return nil }
-        var refolded = old
-        refolded.body = old.body.withGroupCollapsed(collapsed)
-        return refolded == new ? collapsed : nil
-    }
-
     private mutating func applyChanges(_ batch: SidebarDocWire.Batch) {
         for change in batch.changes.compactMap(\.value) {
             switch (change.kind, change.resource) {
@@ -358,26 +350,17 @@ public nonisolated struct SidebarDocRecords: Hashable, Sendable {
             case ("state_delete", "sidebar_section"):
                 sections[change.id] = nil
             case ("state_upsert", "sidebar_item"):
-                if let item = change.item { items[item.id] = item.record }
+                if let item = change.item {
+                    items[item.id] = item.record
+                    orders[item.id] = item.order
+                }
             case ("state_delete", "sidebar_item"):
                 items[change.id] = nil
+                orders[change.id] = nil
             default:
                 break
             }
         }
-    }
-}
-
-nonisolated extension SidebarDocBody {
-    /// A group's fold; nil for any other item.
-    var groupCollapsed: Bool? {
-        if case let .group(_, _, _, collapsed) = self { collapsed } else { nil }
-    }
-
-    /// This body with its group fold set to `collapsed`; any other body unchanged.
-    func withGroupCollapsed(_ collapsed: Bool) -> SidebarDocBody {
-        guard case let .group(name, color, icon, _) = self else { return self }
-        return .group(name: name, color: color, icon: icon, collapsed: collapsed)
     }
 }
 
