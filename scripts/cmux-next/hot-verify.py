@@ -3218,6 +3218,19 @@ def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
     return steps, info
 
 
+# action.run answers after about 2 s while the action goes on: {"error": {"code": "timeout", "data": {"state":
+# "in_progress", "not_run": false, ...}}}. That step was taken, not failed. cmux#79690 (2026-12-11, 12-12): the
+# agent-chat route's `workspace new --focus` answered so, arrive() stopped, and three looks shot Chief Home.
+IN_PROGRESS = (re.compile(r'"code"\s*:\s*"timeout"'), re.compile(r'"state"\s*:\s*"in_progress"'),
+               re.compile(r'"not_run"\s*:\s*false'))
+IN_PROGRESS_SETTLE = 8.0
+
+
+def still_running(said: str) -> bool:
+    """Whether SAID (a step's error reply) says the app took the step and is still running it."""
+    return all(p.search(said or "") for p in IN_PROGRESS)
+
+
 def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, env: dict | None = None) -> bool:
     """STEPS (route_plan's) on the copy before STAGE's shots, recorded in INFO's passes; stops at the first that
     fails. INFO["arrived"] says every pass got there: a release copy cannot read back its top page (that is
@@ -3237,17 +3250,21 @@ def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict, e
             if step.get("rpc"):
                 answer = rpc(sock, step["rpc"], step.get("params") or {})
                 ok, said = "error" not in answer, json.dumps(answer.get("error"), default=str)[:300]
+                running = not ok and still_running(json.dumps(answer, default=str))
             else:
                 ran = subprocess.run([str(cli), "--app-socket", sock, *step["cmux"]], capture_output=True, text=True,
                                      timeout=STEP_SECONDS, env=env)
                 ok, said = ran.returncode == 0, (ran.stderr or ran.stdout)[-300:].strip()
+                running = not ok and still_running(f"{ran.stdout}\n{ran.stderr}")
         except (OSError, ValueError, LookError, subprocess.SubprocessError) as error:
-            ok, said = False, str(error)[:300]
+            ok, said, running = False, str(error)[:300], False
+        if running:
+            ok = True  # the app took the step and is still doing it: wait it out below, never stop the route here
         done.append({"step": name, "ok": ok, "ms": round((time.monotonic() - started) * 1000),
-                     **({} if ok else {"error": said})})
+                     **({"in_progress": True} if running else {}), **({} if ok else {"error": said})})
         if not ok:
             break
-        time.sleep(min(float(step.get("wait") or 0), MAX_WAIT))
+        time.sleep(min(float(step.get("wait") or 0) + (IN_PROGRESS_SETTLE if running else 0), MAX_WAIT))
     got = bool(done) and all(d["ok"] for d in done)
     info["passes"].append({"stage": stage, "ok": got, "steps": done})
     info["arrived"] = all(p["ok"] for p in info["passes"])
