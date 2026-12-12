@@ -78,7 +78,7 @@ extension NewTabPage {
         // to this Mac's acpmux, and that pane's chat starts on its machine at the first send (cx-k21v).
         // No spare either while an idle page waits (the untouched New Tab page that this pane leaves now, when no other window of the workspace draws that tab or has it selected, or one that no window shows): the new
         // tab takes that one when the pane shows it (`AgentTabStore.idlePage`), in this turn, so a hold of this key makes no page and uses no spare.
-        let spare = seed == nil && pane.daemon.isLocal && services.agentTabs.idlePage(leaving: pane) == nil
+        let spare = seed == nil && pane.daemon.isLocal && page.home != nil && services.agentTabs.idlePage(leaving: pane) == nil // home nil: a host's page beside its reference tab (D3), never This Mac's spare
             ? BenchSpans.measure("newTab.take", { services.newTabSpares.take(for: pane.view.window, size: NewTabSparePool.newTabContentSize(in: pane), still: { [weak strip = pane.view.stripView] in strip?.whenStill($0) }) })
             : nil
         // The tab shows at once (a store intent); the store's tab replaces it when it answers.
