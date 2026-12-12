@@ -88,8 +88,7 @@ case "${1:-}" in
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
     # The size budget is not joined here: it reads its own clone of the final DMG (verify-final-dmg-bundle-size-
-    # budget.sh). A bounded join stops it before the Sparkle stray-process fence (run 49012428062); `size-budget-join`
-    # reports its result after the feed.
+    # budget.sh), so the feed never waits on it; `size-budget-join` reads it after the feed.
     for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
