@@ -754,6 +754,8 @@ pub enum Fetched {
         commit: String,
         /// The archive's commit (the same unless an increment applied).
         archive: String,
+        /// Unix seconds when the archive manifest was written.
+        archive_created: u64,
         /// Why the increment did not apply, when it did not; the caller's fetch covers it.
         increment_skipped: Option<String>,
         bytes: u64,
@@ -913,6 +915,7 @@ fn fill(
         branch: branch.clone(),
         commit,
         archive: manifest.commit.clone(),
+        archive_created: manifest.created,
         increment_skipped,
         bytes: manifest.archive.size,
         download_ms,
