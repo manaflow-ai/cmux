@@ -288,7 +288,7 @@
             "text": "The conversation stays visible behind the notices and the Needs your input row above the composer."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "experiments",
             "experimental",

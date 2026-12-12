@@ -5108,7 +5108,7 @@
       "type" : "boolean"
     },
     "experiments.seeThroughDock" : {
-      "default" : false,
+      "default" : true,
       "description" : "The conversation stays visible behind the notices and the Needs your input row above the composer.",
       "title" : "See-Through Dock",
       "type" : "boolean"
