@@ -31,7 +31,7 @@ public import Glibc
 @inlinable @inline(__always)
 public func assertBlockingAllowed(_ kind: BlockingKind, fileID: StaticString = #fileID, line: UInt = #line) {
     #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-    if pthread_main_np() != 0 {
+    if BlockingViolationTable.isEnabledForProcess && pthread_main_np() != 0 {
         BlockingViolationTable.mainThreadBlocked(kind, fileID: fileID, line: line)
     }
     #endif
@@ -62,7 +62,7 @@ public func blockingCall<Result, Failure: Error>(
     _ kind: BlockingKind, fileID: StaticString = #fileID, line: UInt = #line, _ body: () throws(Failure) -> Result
 ) throws(Failure) -> Result {
     #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-    guard pthread_main_np() != 0 else { return try body() }
+    guard BlockingViolationTable.isEnabledForProcess && pthread_main_np() != 0 else { return try body() }
     assertBlockingAllowed(kind, fileID: fileID, line: line)
     let previous = BlockingOpenCall.enter(kind, fileID: fileID, line: line)
     defer { BlockingOpenCall.leave(previous) }
@@ -92,7 +92,7 @@ public func allowBlocking<Result, Failure: Error>(
     _ reason: BlockingAllowance, _ body: () throws(Failure) -> Result
 ) throws(Failure) -> Result {
     #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
-    guard pthread_main_np() != 0 else { return try body() }
+    guard BlockingViolationTable.isEnabledForProcess && pthread_main_np() != 0 else { return try body() }
     let table = BlockingViolationTable.active
     let token = table.enterAllowance(reason)
     defer { table.leaveAllowance(token) }

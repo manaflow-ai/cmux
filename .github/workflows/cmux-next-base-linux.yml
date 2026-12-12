@@ -117,7 +117,7 @@ jobs:
       group: cmux-next-base-linux-${{ github.ref_name }}-${{ matrix.key }}
       cancel-in-progress: false
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && needs.coalesce.outputs.run != 'false' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
     container: ${{ '' }}
     # The save step's R2 write keys are next-cache-writer's secrets (deployment branches: feat-cmux-next), so only a
