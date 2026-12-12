@@ -61,7 +61,7 @@ fn pull(daemon: &DeviceKey, got: Answer, store: &mut MemoryStore, env: &mut MemE
             got
         },
         VM,
-        Some(daemon.private_bytes()),
+        daemon.x25519_private(),
         store,
         env,
     )
@@ -73,7 +73,7 @@ fn state(store: &MemoryStore) -> State {
 
 #[test]
 fn a_delivery_is_written_beside_the_lines_the_vault_does_not_own() {
-    let daemon = DeviceKey::generate().unwrap();
+    let daemon = DeviceKey::generate_x25519().unwrap();
     let mut store = MemoryStore::default();
     let mut env = MemEnv { text: "export MAC_SENT='from-the-mac'\n".into(), ..MemEnv::default() };
     let got = answer(VM, vec![item(&daemon, VM, "personal", "API_KEY", 1, "s3cret 'quoted'")]);
@@ -93,7 +93,7 @@ fn a_delivery_is_written_beside_the_lines_the_vault_does_not_own() {
 
 #[test]
 fn the_same_answer_again_rewrites_nothing_and_personal_wins_over_team() {
-    let daemon = DeviceKey::generate().unwrap();
+    let daemon = DeviceKey::generate_x25519().unwrap();
     let mut store = MemoryStore::default();
     let mut env = MemEnv::default();
     let items = || {
@@ -117,7 +117,7 @@ fn the_same_answer_again_rewrites_nothing_and_personal_wins_over_team() {
 
 #[test]
 fn a_name_the_vault_stopped_sending_is_removed_and_other_lines_stay() {
-    let daemon = DeviceKey::generate().unwrap();
+    let daemon = DeviceKey::generate_x25519().unwrap();
     let mut store = MemoryStore::default();
     let mut env = MemEnv { text: "export KEEP='mac'\n".into(), ..MemEnv::default() };
     let both = vec![
@@ -145,7 +145,7 @@ fn a_name_the_vault_stopped_sending_is_removed_and_other_lines_stay() {
 
 #[test]
 fn a_rollback_is_refused_and_the_held_value_is_kept() {
-    let daemon = DeviceKey::generate().unwrap();
+    let daemon = DeviceKey::generate_x25519().unwrap();
     let mut store = MemoryStore::default();
     let mut env = MemEnv::default();
     pull(
@@ -176,7 +176,7 @@ fn a_rollback_is_refused_and_the_held_value_is_kept() {
 
 #[test]
 fn another_machines_answer_or_value_is_refused() {
-    let daemon = DeviceKey::generate().unwrap();
+    let daemon = DeviceKey::generate_x25519().unwrap();
     let mut store = MemoryStore::default();
     let mut env = MemEnv::default();
     pull(
@@ -211,7 +211,7 @@ fn another_machines_answer_or_value_is_refused() {
 
 #[test]
 fn off_unreachable_and_refused_answers_change_nothing() {
-    let daemon = DeviceKey::generate().unwrap();
+    let daemon = DeviceKey::generate_x25519().unwrap();
     let not_found = json!({"error": {"code": "vault.not_found", "message": "m"}});
     for (got, expected) in [
         (Answer::Http { status: 404, body: not_found }, Outcome::Off),

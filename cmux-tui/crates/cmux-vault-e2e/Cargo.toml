@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "cmux vault (vault-v1): the end-to-end encrypted secrets vault's crypto, .env import, delivery plan and sans-I/O client, shared by the CLI, the daemon, the iPhone and cmux-host (cmuxterm-hq docs/design/e2e-vault.md)."
+description = "cmux vault: the end-to-end encrypted secrets vault's crypto, .env import, delivery plan and sans-I/O client, shared by the CLI, the daemon, the iPhone and cmux-host (cmuxterm-hq docs/design/e2e-vault.md)."
 
 [lints]
 workspace = true
@@ -15,6 +15,10 @@ base64 = "0.22"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 getrandom.workspace = true
 hpke = { version = "0.13", default-features = false, features = ["alloc", "x25519"] }
+# vault-v2 wraps: MLKEM1024-P384 (draft-ietf-hpke-pq), src/hybrid.rs.
+libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem1024"] }
+p384 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdh"] }
+sha3 = { version = "0.10", default-features = false }
 rand_core = { version = "0.9", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
