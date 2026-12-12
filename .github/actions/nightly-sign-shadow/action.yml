@@ -1,43 +1,65 @@
-name: NIGHTLY signer shadow on the fleet
+name: Sign a copy on the fleet sign workers (shadow)
 description: >-
-  RFD 0265 step 2, shadow only. Uploads the unsigned app tarball (prepared-app-handoff/cmux-prepared-app.tar.gz) by its
-  sha256 straight to the fleet's artifact store, then submits scripts/ci/nightly-sign-shadow.sh on a sign worker with
-  that one input. The submit carries this job's GitHub OIDC token (audience cmux-nightly-sign), which the controller
-  requires of every nightly-sign job. Submit-only: the job does not wait; the fleet signs, notarizes and checks a copy
-  while this job signs the real one. Nothing it makes ships.
+  RFD 0265: upload the unsigned prepared app to the build fleet artifact store and submit scripts/ci/nightly-sign-shadow.sh
+  with that digest as its one input. The submit carries this job's GitHub OIDC token (audience cmux-nightly-sign), which the
+  controller requires of every nightly-sign job. Submit-only: the job does not wait; the fleet signs, notarizes and checks a
+  copy while this job signs the real one. Nothing it makes ships.
+  Pass mode: start / join to overlap the fleet artifact upload with the GitHub artifact upload and pre-secret checks,
+  joining before refuse_stray_processes.py so zero background processes remain when secrets enter the job.
 inputs:
   controller:
-    description: The controller's URL (vars.CMUX_FLEET_CONTROLLER).
-    required: true
+    description: The controller's URL (vars.CMUX_FLEET_CONTROLLER). Required for sync and start modes.
+    required: false
+    default: ""
   ref:
-    description: The commit the step checks out (its script and entitlements).
-    required: true
+    description: The commit the step checks out (its script and entitlements). Required for sync and start modes.
+    required: false
+    default: ""
+  mode:
+    description: Execution mode (sync, start, or join).
+    required: false
+    default: "sync"
 runs:
   using: composite
   steps:
-    - uses: ./.github/actions/fleet-client
+    - if: ${{ inputs.mode != 'join' }}
+      uses: ./.github/actions/fleet-client
       with:
         controller: ${{ inputs.controller }}
     - name: Upload the unsigned app and submit the signer shadow step
+      if: ${{ inputs.mode == 'sync' }}
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+      run: bash scripts/ci/nightly-steps/sign-shadow-submit.sh
+    - name: Start uploading the unsigned app for the fleet signer shadow
+      if: ${{ inputs.mode == 'start' }}
       shell: bash
       env:
         REF: ${{ inputs.ref }}
       run: |
         set -euo pipefail
-        app=prepared-app-handoff/cmux-prepared-app.tar.gz
-        [[ -f "$app" ]] || { echo "::warning title=signer shadow::no $app: nothing to sign"; exit 0; }
-        digest="$(shasum -a 256 "$app" | awk '{print $1}')"
-        # The step's workspace and the upload's lane are one name, so only this run's step reads the bytes.
-        lane="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-        client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
-        if ! [[ -x "$client" ]]; then
-          echo "::warning title=signer shadow::fleet client missing ($client); skipping"
+        rm -f "$RUNNER_TEMP/signer-shadow-summary.md" "$RUNNER_TEMP/signer-shadow.json"
+        SHADOW_SUMMARY_FILE="$RUNNER_TEMP/signer-shadow-summary.md" \
+          python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" signer-shadow -- \
+          bash scripts/ci/nightly-steps/sign-shadow-submit.sh
+    - name: Join the fleet signer shadow upload before secrets
+      if: ${{ inputs.mode == 'join' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        state="$RUNNER_TEMP/nightly-helper-builds"
+        if [[ ! -f "$state/signer-shadow.pid" ]]; then
+          echo "::warning title=signer shadow::background upload was not started; skipping join"
           exit 0
         fi
-        started=$(date +%s)
-        "$client" artifact-put --file "$app" --sha256 "$digest" --lane "$lane"
-        echo "signer shadow: uploaded sha256:$digest in $(( $(date +%s) - started )) s"
-        "$client" run --class light --os macos --repo "$GITHUB_REPOSITORY" --ref "$REF" \
-          --script scripts/ci/nightly-sign-shadow.sh --input "prepared-app=sha256:$digest" --workspace "$lane" \
-          --key "nightly-sign-shadow-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${digest:0:12}" --submit-only | tee "$RUNNER_TEMP/signer-shadow.json"
-        echo "### Signer shadow submitted: $(cat "$RUNNER_TEMP/signer-shadow.json")" >> "$GITHUB_STEP_SUMMARY"
+        status=0
+        python3 scripts/ci/background_build.py join --state "$state" --timeout 300 signer-shadow || status=$?
+        if (( status != 0 )); then
+          # Stop any still-running upload before refuse_stray_processes.py checks the runner.
+          python3 scripts/ci/background_build.py stop --state "$state" signer-shadow || true
+        fi
+        if [[ -s "$RUNNER_TEMP/signer-shadow-summary.md" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          cat "$RUNNER_TEMP/signer-shadow-summary.md" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$status"

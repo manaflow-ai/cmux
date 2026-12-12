@@ -11,6 +11,7 @@
 //! (`media_session.rs`).
 
 pub mod acpmux_lean;
+pub mod acpmux_list_follow;
 pub mod acpmux_policy;
 pub mod acpmux_row_pace;
 pub mod activity;
@@ -28,6 +29,7 @@ pub mod config;
 pub mod control;
 pub(crate) mod creation_log;
 pub mod daemon_ready;
+pub mod file_range;
 pub mod folders;
 pub mod host;
 mod lane_buffer;
@@ -53,6 +55,7 @@ mod notify_secfix_tests;
 pub mod notify_terminal;
 mod notify_waiting;
 pub mod pairing;
+pub mod path_probe;
 pub mod peer;
 pub mod policy;
 pub mod push_keys;
@@ -69,6 +72,7 @@ pub mod surface_input;
 pub mod timeline;
 pub mod traffic;
 pub mod upload;
+mod upload_resume;
 
 mod side_completion;
 mod workspace_cache;

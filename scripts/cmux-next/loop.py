@@ -1750,7 +1750,7 @@ def live_since(prof: Path) -> float | None:
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
-# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a --build-only
+# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a build-only
 # run may never print, and then the CAS counts were never read.
 RELOAD_LOG = re.compile(r"^==> reload starting \(.*\blog: (.+)\)\s*$")
 
@@ -1788,7 +1788,7 @@ def live_build(p, state) -> str:
 
 
 def debug_build(p, state) -> str:
-    """The slot's incremental Debug build (reload.sh --build-only) in its own seat's DerivedData; the app's path."""
+    """The slot's incremental Debug build (reload.sh build-only, app kept) in its own seat's DerivedData; the app's path."""
     env = build_env(p, state)
     # --keep-app: reload.sh keeps the tagged app there (a build-only run otherwise deletes it after validating).
     keep = p["cache"] / "app" / f"cmux warm-{state['slot']}.app"
@@ -2381,6 +2381,21 @@ def lease_allows(lease: dict | None, lease_id: str | None, holder: str | None) -
     return not lease or (bool(lease_id) and lease_id == lease.get("id")) or (bool(holder) and holder == lease.get("holder"))
 
 
+def is_remote_prebuild(cmd: str, owner: str) -> bool:
+    """Recognize the exact slot-side argv constructed by remote(), not arbitrary command text."""
+    try:
+        argv = shlex.split(cmd)
+    except ValueError:
+        return False
+    match = re.fullmatch(r"prebuild pr/([0-9]+)", owner)
+    if match is None or len(argv) != 8:
+        return False
+    interpreter, script, verb, action, slot_flag, _slot, pr_flag, pr = argv
+    return bool(re.fullmatch(r"python3(?:\.[0-9]+)?", Path(interpreter).name)
+                and re.search(r"(?:^|/)\.cache/cmux-loop/loop-[0-9a-f]{16}\.py$", script)
+                and (verb, action, slot_flag, pr_flag, pr) == ("remote", "prebuild", "--slot", "--pr", match[1]))
+
+
 def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     """A lease outranks keep-warm's background build: stop that build (its process group: the loop process, its
     xcodebuild or cargo and their compilers; incremental state survives a kill) and wait for the slot's lock. Only a
@@ -2393,8 +2408,14 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     if not pid or not pgid or pgid == os.getpgid(0):
         return None
     cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False).stdout
-    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd):
-        return None
+    if not ("loop" in cmd and ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd)):
+        if not is_remote_prebuild(cmd, state["owner"]):
+            return None
+        try:
+            if os.getpgid(int(pid)) != int(pgid):
+                return None
+        except OSError:
+            return None
     # xcodebuild puts itself in a process group of its own, so the group alone misses it: the tree under the pid too.
     tree = descendants(int(pid))
     for target in tree:
@@ -2841,6 +2862,7 @@ GIB = 1 << 30
 DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
 CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
 CARGO_STALE_H = float(os.environ.get("LOOP_CARGO_STALE_H", "6"))
+UNMARKED_KEEP_H = float(os.environ.get("LOOP_UNMARKED_KEEP_H", "24"))
 CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
 SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
@@ -3026,25 +3048,44 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         # No cargo build has marked its live units yet: a profile from before touch_live_units, or every build since
         # skipped cargo because no Rust changed. Oldest-first then drops the dependency units the next build reuses
         # (a warm Mac 2026-12-10, after the deploy of the live mark: 15.7 GiB dropped from an unmarked profile), so
-        # keep it until the next cargo build marks them; trim_cargo's whole-target cap and the disk floor still bound it.
-        log(f"cargo {prof.name}: {total / GIB:.1f} GiB, over {cap / GIB:g} GiB, but no build marked its live units yet; "
-            f"kept until the next cargo build does")
-        return 0
+        # keep what was written lately until the next cargo build marks them. A failed build never marks (a Mac whose
+        # keep-warm build was stopped at the disk bound sat at 17 GiB over a 12 GiB budget for hours, every pass logging
+        # "kept", while the volume fell under its floor), so the keep is by age: UNMARKED_KEEP_H (24 h), and
+        # CARGO_STALE_H (6 h) while the volume is under the disk floor.
+        keep_h = UNMARKED_KEEP_H
+        try:
+            if shutil.disk_usage(prof).free < DISK_FLOOR_GB * GIB:
+                keep_h = min(keep_h, CARGO_STALE_H)
+        except OSError:
+            pass
+        live = time.time() - keep_h * 3600
+        log(f"cargo {prof.name}: {total / GIB:.1f} GiB, over {cap / GIB:g} GiB, no build marked its live units yet; "
+            f"dropping entries unwritten for {keep_h:g} h")
     aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
     freed = moved = 0
     try:
         aside.mkdir(exist_ok=True)
-        for mtime, path, size in sorted(sized, key=lambda r: r[0]):
-            if total - freed <= goal:
+        # Over the budget on the last LIVE_BUILDS builds' units, a second pass keeps only the newest build's: a cap
+        # that logs "kept" each pass is no cap. A slot Mac, 2026-12-12: slot-a's try/ sat at 17.1 GiB over a 6 GiB lean
+        # budget (every keep-warm pass logging "kept"), cargo-target was its fastest writer (+17.2 GB/day) and
+        # the pressure pass found 0 GB it could take. The units only older builds used go; the next build of an older
+        # tree recompiles them, which costs minutes, where keeping them cost the disk. Detector:
+        # scripts/cmux-next/test_loop_profile_budget.py.
+        newest = (live_marks(prof) or [live])[-1]
+        for since in dict.fromkeys((live, max(live, newest))):
+            for mtime, path, size in sorted(sized, key=lambda r: r[0]):
+                if total - freed <= (goal if since == live else cap):
+                    break
+                if mtime >= since - 1 or not os.path.lexists(path):
+                    continue
+                try:
+                    os.rename(path, aside / f"{path.parent.name}--{path.name}")
+                except OSError:
+                    continue
+                freed += size
+                moved += 1
+            if total - freed <= cap:
                 break
-            if mtime >= live - 1:
-                continue
-            try:
-                os.rename(path, aside / f"{path.parent.name}--{path.name}")
-            except OSError:
-                continue
-            freed += size
-            moved += 1
     except OSError as e:
         report.append({"path": str(prof), "error": str(e)})
         return 0
@@ -3054,7 +3095,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         aside.rmdir()
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
-            f"{LIVE_BUILDS} builds' own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
+            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
