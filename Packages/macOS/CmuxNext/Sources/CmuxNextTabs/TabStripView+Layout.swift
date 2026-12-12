@@ -95,9 +95,9 @@ extension TabStripView {
         }
         pinClosingTabs()
         updateCrowded()
-        scrollOffset = TabScrollMath.clamp(scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
+        scrollOffset = TabScrollMath.clamp(scrollOffset, contentWidth: scrollContentWidth, viewportWidth: viewportWidth)
         if keepsSelectedInView, drag == nil, let slot = model.selectedID.flatMap({ result.slot($0) }) {
-            scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
+            scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: scrollContentWidth, viewportWidth: viewportWidth,
                                                 margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
         }
         // No motion (not animated, a tab there at once, a window with no screen): a closing tab's room is
@@ -200,7 +200,7 @@ extension TabStripView {
         let target = TabScrollMath.offset(
             revealing: slot,
             current: scrollOffset,
-            contentWidth: result.contentWidth,
+            contentWidth: scrollContentWidth,
             viewportWidth: viewportWidth,
             margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin,
             fixedLeading: scrollMapping.band
@@ -225,7 +225,7 @@ extension TabStripView {
         guard scrollProbe.animationKeys()?.isEmpty == false else { return }
         // What the scroll parts add now (a view x is the content x minus the offset): the probe takes only them.
         let shown = MotionPath(scrollProbe, "position").value(at: CACurrentMediaTime()).x
-        scrollOffset = TabScrollMath.clamp(scrollOffset - (shown - scrollProbe.position.x), contentWidth: result.contentWidth,
+        scrollOffset = TabScrollMath.clamp(scrollOffset - (shown - scrollProbe.position.x), contentWidth: scrollContentWidth,
                                            viewportWidth: viewportWidth)
         var layers = [scrollProbe] + cells.values.map(\.layer) + groups.chips.values.map(\.layer)
         layers += groups.bands.values.flatMap { [$0.washLayer, $0.lineLayer] }
@@ -254,6 +254,11 @@ extension TabStripView {
     func shownX(_ id: TabID) -> CGFloat? {
         guard let cell = cells[id] else { return nil }
         return scrollMapping.contentX(TabStripMove.shownFrame(cell.layer).minX, isPinned: cell.item.isPinned)
+    }
+
+    /// Scroll clamp width: in closing mode at least ``TabClosingModeWatch/scrollExtent`` (Leo 2026-12-09: "a bit of a jolt").
+    var scrollContentWidth: CGFloat {
+        closingModeWidth == nil ? result.contentWidth : max(result.contentWidth, closingWatch.scrollExtent ?? 0)
     }
 
     /// The strip's scroll mapping now: pinned tabs fixed, unpinned tabs at the scroll's current value.
