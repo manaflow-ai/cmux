@@ -70,6 +70,7 @@ jobs:
             scripts/ci/ui_shot_check.py
             scripts/cmux-next/ui_routes.py
             cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The floor script lives on this branch (main), not in feat-cmux-next's sparse checkout above.
@@ -81,6 +82,13 @@ jobs:
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py
             .gitmodules
+            scripts/ci/deadline_http.py
+            scripts/ci/gate_read.py
+            scripts/ci/gh_http.py
+            scripts/ci/proof_record.py
+            scripts/ci/ui_proof_verdict.py
+            scripts/ci/ui_shot_check.py
+            scripts/cmux-next/ui_routes.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)

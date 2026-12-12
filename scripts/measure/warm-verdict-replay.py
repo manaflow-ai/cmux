@@ -30,10 +30,12 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("warm_verdict_worker", REPO / "scripts/ci/warm-verdict-worker.py")
-wv = importlib.util.module_from_spec(spec)
-sys.modules["warm_verdict_worker"] = wv
-spec.loader.exec_module(wv)
+wv = sys.modules.get("warm_verdict_worker")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+if wv is None:
+    spec = importlib.util.spec_from_file_location("warm_verdict_worker", REPO / "scripts/ci/warm-verdict-worker.py")
+    wv = importlib.util.module_from_spec(spec)
+    sys.modules["warm_verdict_worker"] = wv
+    spec.loader.exec_module(wv)
 
 
 def pct(values: list[float], q: float) -> float:

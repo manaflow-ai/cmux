@@ -181,13 +181,15 @@ class WorkflowShape(unittest.TestCase):
             # the decision takes no pool runner.
             if key == "resolve":
                 continue
-            # post holds the App key and a statuses write: since cmux#79871 a secret-holding job reads neither the
-            # overflow switch nor a vendor label, so it takes the gate label on attempt 1 and cmux-linux on a re-run.
-            # tests/test_ci_namespace_overflow_read.py holds its exact tail.
+            # post holds the App key and a statuses write, so it runs on owned runners only: the gate label on attempt
+            # 1, else cmux-linux; no overflow switch and no vendor label (cmux#79871 moved it off the hosted gate switch
+            # of cmux#77433). tests/test_ci_namespace_overflow_read.py OWNED_GATE_JOBS holds the same tail.
             if key == "post":
                 runs_on = str(each.get("runs-on"))
-                self.assertIn("|| github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}", runs_on)
-                self.assertNotIn("vars.CI_OVERFLOW_LINUX", runs_on)
+                self.assertTrue(runs_on.endswith("|| github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}"),
+                                runs_on)
+                for vendor in ("CI_GATE_LINUX", "CI_OVERFLOW_LINUX", "nscloud-", "blacksmith-"):
+                    self.assertNotIn(vendor, runs_on)
                 continue
             # compile-ts takes the m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint
             # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py
