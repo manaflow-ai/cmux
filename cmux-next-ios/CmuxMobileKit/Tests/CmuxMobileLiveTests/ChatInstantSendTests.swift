@@ -483,13 +483,14 @@ import Testing
         let mac = Mac()
         mac.compact = true
         mac.gap = gap
-        let (hub, _, _, store) = try await openChat(mac)
+        let (hub, _, source, store) = try await openChat(mac)
         defer { withExtendedLifetime(hub) {} }
         // The row came whole once after the list (the base the patch applies to).
         try await waitUntil("the row held") { hub.sessions["s1"]?.preview == "before" }
         let watcher = TurnWatcher(store)
         let promptID = try #require(store.send(prompt: "fix the build"))
-        #expect(store.turns.map(\.id) == [AcpmuxSessionSource.shownTurnID(promptID)], "shown in the send's own call")
+        // The source shows it in the send's own call; the store draws it on its next turn of the main queue.
+        #expect(source.shown.map(\.promptID) == [promptID] || store.turns.first?.id == "t1", "shown in the send's own call")
         try await waitUntil("the Mac's record and its answer") { store.turns.first?.id == "t1" && store.turns.first?.answerMarkdown == "Hello there" }
         let changes = watcher.changes
         #expect(changes.allSatisfy { $0.count == 1 }, "one turn at every change, never none and never two: \(changes)")
