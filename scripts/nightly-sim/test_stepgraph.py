@@ -132,6 +132,7 @@ class OverlayBins(unittest.TestCase):
             self.assertEqual(report["new"], [])
             self.assertEqual(code, 0)
 
+
 class RcArtifactDownloadBudget(unittest.TestCase):
     def test_rc_range_budget_fits_step_and_job_deadlines(self) -> None:
         workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())

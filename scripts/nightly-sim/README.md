@@ -126,7 +126,6 @@ the step that joins or stops it. For every change to step order or the critical 
 python3 scripts/nightly-sim/stepgraph.py show -v                       # steps, windows, resources
 python3 scripts/nightly-sim/stepgraph.py check --baseline-rev HEAD^1   # only new violations fail
 python3 scripts/nightly-sim/stepgraph.py check --overlay FILE --overlay-bin DIR   # the one-Mac runner's overlay
-python3 scripts/nightly-sim/stepgraph.py compare --overlay FILE --overlay-bin HEAD_DIR --base-overlay BASE_FILE --base-overlay-bin BASE_DIR
 python3 scripts/nightly-sim/stepgraph.py compare --workflow NEW.yml --base-workflow OLD.yml --durations FILE
 ```
 
