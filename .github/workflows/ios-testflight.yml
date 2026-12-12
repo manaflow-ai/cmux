@@ -443,6 +443,7 @@ jobs:
       # already chose to upload against a known prior upload; manual dispatch
       # and the twice-daily DEMO lane are never batched.
       - name: Check out the upload batching policy
+        id: checkout-first
         # Batching only delays uploads; a failure here must fall back to the
         # decide job's answer instead of stopping scheduled uploads.
         continue-on-error: true
@@ -451,6 +452,23 @@ jobs:
           github.event_name == 'schedule' &&
           steps.decide.outputs.variant == 'internal' &&
           steps.decide.outputs.last_uploaded_sha != ''
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # Commits and trees only: the batch counts first-parent commits and
+          # their changed paths, which never needs file contents.
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout: |
+            .github/workflows/ios-testflight.yml
+            ios/scripts/fetch-testflight-notes-history.sh
+            scripts/ci/ios_upload_batch_decision.py
+            .gitmodules
+          sparse-checkout-cone-mode: false
+
+      - name: Retry the checkout, so the Lay below never writes into a stale directory
+        # Runs only when the first try ran and failed (a skipped try is 'skipped').
+        if: steps.checkout-first.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false

@@ -232,6 +232,14 @@ def runs_whenever(checkout_if: str, download_if: str, step_ifs: Mapping[str, str
     return not checkout_if or checkout_if == download_if or strip_parens(checkout_if) in required(download_if, step_ifs)
 
 
+def covered_by_either(covering: list[str], download_if: str, step_ifs: Mapping[str, str] | None = None) -> bool:
+    """The download's condition requires an `||` of conditions each of which is a checkout's own (`steps.a.outcome
+    == 'success' || steps.b.outcome == 'success'` over two tries): whichever held, that checkout cleaned."""
+    own = {strip_parens(each) for each in covering if each}
+    return any(len(parts) > 1 and all(strip_parens(part) in own for part in parts)
+               for parts in (disjuncts(each) for each in required(download_if, step_ifs)))
+
+
 def cleans(options: Mapping[str, Any]) -> bool:
     """A checkout that removes the untracked files under its path: `clean` absent or literally true (an
     expression may be false)."""
@@ -289,7 +297,8 @@ def stale_downloads(job: Mapping[str, Any]) -> list[str]:
             when = condition(step)
             covering = [ran_if for directory, ran_if in cleaned if target is not None
                         and (not directory or target == directory or target.startswith(directory + "/"))]
-            if any(runs_whenever(ran_if, when, step_ifs) for ran_if in covering) or any(
+            if any(runs_whenever(ran_if, when, step_ifs) for ran_if in covering) or covered_by_either(
+                    covering, when, step_ifs) or any(
                     complementary(a, b) for i, a in enumerate(covering) for b in covering[i + 1:]):
                 continue
             found.append(f"{step.get('name') or uses}: path {path or '(the workspace)'!r}")
@@ -499,6 +508,18 @@ class SelfHostedDownloads(unittest.TestCase):
         # The tolerant checkout cleaned another directory.
         elsewhere = dict(checkout, **{"with": {"path": "tooling"}})
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [elsewhere, fetch, download])})), 1)
+
+    def test_a_download_under_either_tries_success_runs_after_one_cleaned(self) -> None:
+        first = {"uses": CHECKOUT, "id": "checkout", "continue-on-error": True}
+        retry = {"uses": CHECKOUT, "id": "retry", "if": "steps.checkout.outcome == 'failure'", "continue-on-error": True}
+        either = {"uses": DOWNLOAD, "with": {"name": "a", "path": "dist"},
+                  "if": "!cancelled() && (steps.checkout.outcome == 'success' || steps.retry.outcome == 'success')"}
+        self.assertEqual(problems({"w.yml": fixture(POOL, [first, retry, either])}), [])
+        # One operand is not a cleaning checkout's success: named.
+        loose = dict(either, **{"if": "steps.checkout.outcome == 'success' || steps.retry.outcome == 'failure'"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [first, retry, loose])})), 1)
+        elsewhere = dict(retry, **{"with": {"path": "tooling"}})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [first, elsewhere, either])})), 1)
 
     def test_the_host_mirror_checkout_and_its_fallback_clean_the_workspace(self) -> None:
         # The mirror-checkout action clears its path and sets served=true; actions/checkout runs on served != 'true'.

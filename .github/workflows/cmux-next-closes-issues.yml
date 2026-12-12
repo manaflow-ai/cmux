@@ -51,7 +51,19 @@ jobs:
     needs: ci-infra-overlay
     steps:
       - name: Check out the merged script
+        id: checkout-first
         continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/next_closes_issues.py
+            .gitmodules
+            scripts/ci/ci_process_tree.py
+          sparse-checkout-cone-mode: false
+      - name: Retry the checkout, so the Lay below never writes into a stale directory
+        if: steps.checkout-first.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}

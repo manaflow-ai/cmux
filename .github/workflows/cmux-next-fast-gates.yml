@@ -376,6 +376,7 @@ jobs:
       # A dispatch's router (Route the pull request) and a lane dispatch's verifier (Verify the local test receipt) come
       # out of git at the base: only their files, never the pull request's.
       - name: Checkout the base for the router and the receipt verifier (dispatch)
+        id: checkout-first
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && !startsWith(runner.name, 'cmux-runner-pool-') }}
         continue-on-error: true
         timeout-minutes: 2
@@ -408,6 +409,18 @@ jobs:
             scripts/ci/fleet_config.py
             scripts/ci/pr_head_ref.py
             scripts/ci/ci_process_tree.py
+
+      - name: Retry the checkout, so the Lay below never writes into a stale directory
+        if: steps.checkout-first.outcome == 'failure'
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ steps.resolve.outputs.base }}
+          fetch-depth: 1
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: *verifier-sparse
 
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}

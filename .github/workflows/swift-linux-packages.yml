@@ -101,8 +101,15 @@ jobs:
     needs: ci-infra-overlay
     steps:
       - name: Checkout the merge commit and its base
+        id: checkout-first
         if: github.event_name == 'pull_request'
         continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Retry the checkout, so the Lay below never writes into a stale directory
+        if: steps.checkout-first.outcome == 'failure'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
