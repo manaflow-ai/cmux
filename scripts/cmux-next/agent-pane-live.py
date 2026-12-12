@@ -261,36 +261,39 @@ try:
     def state():
         s = pane("chat_state", pane=PANE)
         return s if isinstance(s, dict) and "error" not in s and s.get("connection") else None
-    st = wait(state, 60, 0.5)
+    st = state()
     if not st and isinstance(opened, dict) and not opened.get("created"):
         # The action ran on a pane but opened nothing there: open the chat in the focused pane.
         opened = rpc("action.run", {"action": "palette.newAgentChat", "focus": True})
         say("open agent chat again in the focused pane", json.dumps(opened)[:300])
         PANE = None
-        st = wait(state, 60, 0.5)
     route = rpc("agent.acpmux", timeout=5)
     home_matches, socket_matches = daemon_route_matches(route, HOME_ACP, ACP_SOCKET)
     status = None
     if home_matches and socket_matches:
         status = wait_until(lambda: daemon_status(acp("_acpmux/status", timeout=1)),
                             "the isolated acpmux status", timeout=20, interval=0.25, raise_on_timeout=False)
+    open_to_status_ms = ready_latency_ms(status, open_started, time.monotonic())
+    if status:
+        st = wait(lambda: (state() or {}).get("connection") == "connected", 20, 0.25)
+    chat_connection = (state() or {}).get("connection")
     report["daemon_startup"] = {
         "home_matches": home_matches,
         "socket_matches": socket_matches,
         "socket_exists": os.path.exists(ACP_SOCKET),
-        "chat_connection": st.get("connection") if st else None,
+        "chat_connection": chat_connection,
         "pid": status.get("pid") if status else None,
-        "open_to_status_ms": ready_latency_ms(status, open_started, time.monotonic()),
+        "open_to_status_ms": open_to_status_ms,
+        "daemon_log_exists": os.path.isfile(os.path.join(HOME_ACP, "daemon.log")),
     }
     say("DAEMON STARTUP", json.dumps(report["daemon_startup"]))
     if not home_matches or not socket_matches:
         raise SystemExit("the app did not resolve the harness's isolated acpmux home and socket")
     if not status:
         raise SystemExit("the isolated acpmux socket did not answer status")
-    say("chat_state", json.dumps(st)[:1500])
-    if not st:
-        say("snapshot after open", json.dumps(rpc("snapshot.get"))[:3000])
-        raise SystemExit("no agent view")
+    if chat_connection != "connected":
+        raise SystemExit("the chat did not connect to the isolated daemon")
+    say("chat_state", json.dumps(state())[:1500])
     if STAGE == "readiness":
         raise SystemExit(0)
     say("daemon", {k: status.get(k) for k in ("pid", "build", "permissionPolicy")}, "pool", json.dumps(status.get("pool")))
