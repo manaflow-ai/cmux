@@ -8,9 +8,13 @@
 //! 2. iPhone Use off: refuse.
 //! 3. The person's saved "never" for the phone: refuse. Saved "always", or an
 //!    approval for this agent session: allow.
-//! 4. Full access: allow. Approved phones: a simulator (or emulator) is allowed, a real
-//!    phone asks once and the answer can be remembered. Ask every time: ask
-//!    once per agent session, simulators too.
+//! 4. Full access: allow. Approved phones: a real iPhone asks once and the answer can be
+//!    remembered. Ask every time: ask once per agent session.
+//!
+//! iPhone Use is for real iPhones (the owner, 2026-12-11): the `ip_*` tools list and pick only
+//! those, and simulators are Computer Use's. A virtual phone (a simulator or emulator) a script
+//! names is still let through under Approved phones without asking ([`virtual_phone`]); no
+//! user-facing text promises it.
 //!
 //! The app shows the question (Allow Once / for this Session / Always / Deny),
 //! records the answer with [`answer`] and keeps the saved approvals in its
@@ -28,7 +32,7 @@ pub enum Mode {
     Off,
     /// Ask in each agent session before a phone is used.
     AskEveryTime,
-    /// Simulators freely; a real phone asks the first time and can be remembered (the default).
+    /// Each real iPhone asks the first time and the answer can be remembered (the default).
     #[default]
     ApprovedPhones,
     /// Every phone, no questions.

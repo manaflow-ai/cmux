@@ -1377,7 +1377,7 @@
 			<key>pfm_default</key>
 			<string>approvedPhones</string>
 			<key>pfm_description</key>
-			<string>What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time.</string>
+			<string>What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time.</string>
 			<key>pfm_name</key>
 			<string>iphoneUse.mode</string>
 			<key>pfm_range_list</key>

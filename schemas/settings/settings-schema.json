@@ -16309,7 +16309,7 @@
       },
       "help" : {
         "key" : "settings.iphoneUse.mode.help",
-        "text" : "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time."
+        "text" : "What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time."
       },
       "kept_on_reset_all" : false,
       "key" : "iphoneUse.mode",

@@ -45,7 +45,7 @@ test("iPhone Use is its own page, and its mode row is drawn once", async () => {
   expect(page.container.querySelector('[data-card="computer-use"]')).toBeNull();
   expect(page.container.querySelectorAll('[data-row-key="iphoneUse.mode"]')).toHaveLength(1);
   expect(element.textContent).toContain("iPhone Use");
-  expect(element.textContent).toContain("What agents may do with the iPhones and simulators this Mac sees.");
+  expect(element.textContent).toContain("What agents may do with the iPhones connected to this Mac.");
   page.unmount();
 });
 
@@ -63,9 +63,9 @@ test("the mode picker lists every mode with its line, Approved Phones by default
   ]);
   expect(modes[1]!.dataset.checked).toBe("");
   expect(modes[0]!.textContent).toContain("without asking");
-  expect(modes[1]!.textContent).toContain("Simulators are always allowed");
+  expect(modes[1]!.textContent).toContain("Each iPhone asks the first time");
   expect(modes[2]!.textContent).toContain("in each agent session");
-  expect(modes[3]!.textContent).toContain("can't see or use");
+  expect(modes[3]!.textContent).toContain("No agent sees or uses an iPhone");
   await act(async () => modes[3]!.querySelector<HTMLInputElement>("input")!.click());
   await settle();
   expect(wrote(page.provider.log, "iphoneUse.mode", "off")).toBe(true);

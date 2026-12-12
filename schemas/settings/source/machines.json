@@ -471,14 +471,14 @@
         {
           "key": "iphoneUse.mode",
           "name": "iphoneUseMode",
-          "note": "How much agents may do with the phones this Mac sees (iPhone Use); the raw values are cmux-phone-core's (iphone_use::Mode). Simulators are always approved under Approved Phones.",
+          "note": "How much agents may do with the real iPhones connected to this Mac (iPhone Use); the raw values are cmux-phone-core's (iphone_use::Mode). iPhone Use drives real iPhones only; simulators are Computer Use's (the owner, 2026-12-11).",
           "title": {
             "key": "settings.iphoneUse.mode",
             "text": "iPhone Use"
           },
           "help": {
             "key": "settings.iphoneUse.mode.help",
-            "text": "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time."
+            "text": "What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time."
           },
           "summary": {
             "key": "settings.iphoneUse.mode.summary",

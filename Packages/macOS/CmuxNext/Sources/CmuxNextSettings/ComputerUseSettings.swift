@@ -156,7 +156,7 @@ extension ComputerUseSettings {
     /// so Settings > Computer Use (`computerUse.*`: the mode, the deny list, foreground input, the saved
     /// approvals) changes only with the person's own click or key, never one an agent posted to cmux:
     /// the Settings page, its Reset All, the `--confirm` sheet and Saved approvals check this.
-    /// `iphoneUse.*` (what agents may do with iPhones and simulators) is the same.
+    /// `iphoneUse.*` (what agents may do with the connected iPhones) is the same.
     public static func isPersonOnly(_ path: [String]) -> Bool {
         path.first == modePath.first || path.first == IPhoneUseSettings.modePath.first
     }

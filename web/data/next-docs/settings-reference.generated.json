@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 897,
+  "count": 898,
   "sections": [
     {
       "id": "general",
@@ -1427,10 +1427,10 @@
         {
           "key": "iphoneUse.mode",
           "title": "iPhone Use",
-          "help": "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time.",
+          "help": "What agents may do with the iPhones connected to this Mac. Under Approved Phones, each iPhone asks the first time.",
           "kind": "choice",
           "default": "approvedPhones",
-          "group": "Computer Use",
+          "group": "iPhone Use",
           "values": [
             "approvedPhones",
             "askEveryTime",
@@ -5984,9 +5984,9 @@
         {
           "key": "sidebar.showAgentSessions",
           "title": "Show Sessions Started by Agents",
-          "help": "Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows.",
+          "help": "Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "group": "Sidebar"
         },
         {
@@ -9477,7 +9477,7 @@
         {
           "key": "deviceHub.url",
           "title": "Device Hub Address",
-          "help": "The device hub for Mac Screen sharing. Empty uses the built-in one.",
+          "help": "The server Screen Sharing and Your Devices connect through, such as a local or staging hub. Empty uses cmux's built-in hub; an address that is not a valid URL turns sharing off. DEV builds only.",
           "kind": "url",
           "default": "",
           "group": "Device Hub"
@@ -9485,7 +9485,7 @@
         {
           "key": "macScreen.debug.relayOnly",
           "title": "Relay Only",
-          "help": "Mac Screen tabs connect only through the relay, to test it.",
+          "help": "Screen Sharing skips direct paths and sends every stream through the TURN relay, to check the relay works. Open tabs switch at once. DEV builds only.",
           "kind": "toggle",
           "default": false,
           "group": "Mac Screen"

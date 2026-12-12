@@ -1,5 +1,5 @@
 // Settings > iPhone Use, its own page (plans/cmux-next/iphone-use.md): what agents may do with the
-// iPhones and simulators on this Mac. The card draws the mode (the schema row `iphoneUse.mode`,
+// real iPhones connected to this Mac (simulators are Computer Use's). The card draws the mode (the schema row `iphoneUse.mode`,
 // which SectionView does not draw a second time: IPHONE_USE_ROWS) with a plain line per choice, and
 // the saved iPhone approvals from the host lists' `iphone_use`, live through
 // cmux.settings.host.changed, each with Forget, which runs the app action `phone.approval.forget`.

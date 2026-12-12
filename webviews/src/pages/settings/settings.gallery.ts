@@ -1543,7 +1543,7 @@ Object.assign(variants, {
   "iphone-use-default": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },
     steps: [wait('[data-card="iphone-use"] [data-iphone-mode]'), focusIPhoneUse],
-    note: "Approved Phones by default: simulators need no approval, each iPhone asks once; no saved answers yet.",
+    note: "Approved Phones by default: each iPhone asks the first time; no saved answers yet.",
   }),
   "iphone-use-approvals": variant("iphoneUse", {
     host: {
@@ -1635,13 +1635,13 @@ Object.assign(variants, {
     host: { ...host, computer_use: computerUseReady },
     options: { values: { "iphoneUse.mode": "fullAccess" } },
     steps: [wait('[data-card="iphone-use"] [data-iphone-mode="fullAccess"][data-checked]'), focusIPhoneUse],
-    note: "Full Access: agents use any iPhone or simulator without asking.",
+    note: "Full Access: agents use any connected iPhone without asking.",
   }),
   "iphone-use-off": variant("iphoneUse", {
     host: { ...host, computer_use: computerUseReady },
     options: { values: { "iphoneUse.mode": "off" } },
     steps: [wait('[data-card="iphone-use"] [data-iphone-mode="off"][data-checked]'), focusIPhoneUse],
-    note: "Off: no agent sees or uses an iPhone or simulator.",
+    note: "Off: no agent sees or uses an iPhone.",
   }),
   // Settings > Agents > Agent Harnesses (BRING-YOUR-OWN-HARNESS).
   "agents-harnesses": variant("agents", {
