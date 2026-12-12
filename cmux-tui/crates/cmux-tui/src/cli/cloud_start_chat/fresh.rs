@@ -750,6 +750,9 @@ pub(super) fn replace_stuck(
         let Some(name) = at(details, "machine_name").as_str().map(str::to_owned) else { break };
         let why = at(details, "why").clone();
         let stage = at(details, "stage").clone();
+        // The stuck answer's own words (the machine, its last state, how long it was given): a later failure of
+        // the run leads with them, so it never reads as the network's or `--timeout`'s.
+        let reason = at(error, "message").clone();
         let run_began =
             SystemTime::now().checked_sub(runner.now().saturating_duration_since(began));
         let released = release(runner, &name, deadline, true, run_began);
@@ -758,6 +761,9 @@ pub(super) fn replace_stuck(
             && let Some(fields) = row.as_object_mut()
         {
             fields.insert("stage".to_owned(), stage);
+        }
+        if let (Some(reason), Some(fields)) = (reason.as_str(), row.as_object_mut()) {
+            fields.insert("reason".to_owned(), json!(reason));
         }
         replaced.push(row);
         if let Some(reason) = kept(&released) {
@@ -822,6 +828,14 @@ pub(super) fn replace_stuck(
                     replaced.as_array().map_or(0, Vec::len)
                 );
                 error["message"] = json!(message);
+            } else if at(error, "code").as_str() != Some(STUCK_CODE)
+                && let Some(message) = error.get("message").and_then(Value::as_str)
+                && let Some(lead) = stuck_lead(&replaced)
+            {
+                // Leo's NIGHTLY 2026-12-01 (hq docs/findings/2026-12-01-cloud-from-leos-nightly.md): 4 of 5 starts
+                // read "--timeout ran out", "carrier_fault.timeout" or "mutation.outcome_unknown" after a machine
+                // that never left `provisioning`. The machine is the cause: it comes first, the run's end after it.
+                error["message"] = json!(format!("{lead}; then {message}"));
             }
             if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
                 details.insert("fresh_retry".to_owned(), replaced);
@@ -829,4 +843,36 @@ pub(super) fn replace_stuck(
         }
     }
     outcome
+}
+
+/// What came first in a run that replaced stuck machines (`replaced`, [`replace_stuck`]'s rows): each deleted one's
+/// own stuck answer with its id, and that the chat went on on a fresh machine. `None` when none was deleted.
+fn stuck_lead(replaced: &Value) -> Option<String> {
+    let lines: Vec<String> = replaced
+        .as_array()?
+        .iter()
+        .filter(|row| row["deleted"] == true)
+        .map(|row| {
+            let reason = at(row, "reason").as_str().map_or_else(
+                || {
+                    format!(
+                        "Machine `{}` didn't come up",
+                        at(row, "machine_name").as_str().unwrap_or("?")
+                    )
+                },
+                str::to_owned,
+            );
+            match at(row, "machine_id").as_str() {
+                Some(id) => format!("{reason} [{id}]"),
+                None => reason,
+            }
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{}, so cmux deleted it and started the chat on a fresh machine",
+        lines.join("; ")
+    ))
 }
