@@ -41,12 +41,11 @@ await requireBrowserLane("composer-narrow-no-overlap.browser.test.ts", async () 
       card: ".acpmux-running-tray",
       scope: ".acpmux-crown__bar",
       owners:
-        ".acpmux-crown__icon-badge, .acpmux-crown__name, .acpmux-crown__time, .acpmux-crown__state-slot, .acpmux-crown__tool, .acpmux-crown__chev",
+        ".acpmux-crown__icon-badge, .acpmux-crown__name, .acpmux-crown__time, .acpmux-crown__state-slot, .acpmux-crown__tool",
       stays: [
         '.acpmux-crown__icon-badge[data-badge-kind="agents"] .acpmux-crown__sub-badge',
         '.acpmux-crown__icon-badge[data-badge-kind="commands"] .acpmux-crown__sub-badge',
         ".acpmux-crown__state-slot",
-        ".acpmux-crown__chev",
       ],
       height: 420,
     },

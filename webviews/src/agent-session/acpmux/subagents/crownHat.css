@@ -534,7 +534,8 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: var(--grid-half-step);
+  /* Matches .acpmux-composer-actions gap so Hide and Panel line up over the composer trailing icons. */
+  gap: var(--acpmux-composer-action-gap, var(--ds-space-1));
 }
 
 .acpmux-crown__vdiv {
@@ -550,7 +551,7 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 24px;
+  width: var(--acpmux-composer-control, 28px);
   height: 24px;
   margin: 0;
   padding: 0;
@@ -592,7 +593,7 @@
   top: auto;
   right: auto;
   left: auto;
-  width: 24px;
+  width: var(--acpmux-composer-control, 28px);
   height: 24px;
   opacity: 1;
   pointer-events: auto;
@@ -615,27 +616,6 @@
 .acpmux-running-tray[data-crown] :is(.acpmux-running-tray__tuck, .acpmux-running-tray__open) > svg {
   width: 12px;
   height: 12px;
-}
-
-/* Trailing disclosure chevron on multi-item header: right when closed, down when open. */
-.acpmux-crown__chev {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--ds-radius-control, 6px);
-  color: var(--acpmux-crown-faint);
-  pointer-events: none;
-}
-
-.acpmux-crown__chev > svg {
-  transform: rotate(-90deg);
-  transition: transform var(--agent-motion-move, var(--cmux-motion-standard)) var(--agent-ease-out, var(--cmux-ease-out));
-}
-
-.acpmux-crown__chev[data-open] > svg {
-  transform: rotate(0deg);
 }
 
 /* ---------- Narrow bar: one order of giving up, never one thing over another (crownFit.ts) ----------
@@ -799,8 +779,6 @@
     .acpmux-crown__run-ind,
     .acpmux-crown__stop-wrap,
     .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume),
-    .acpmux-crown__chev,
-    .acpmux-crown__chev > svg,
     .acpmux-crown__tool,
     .acpmux-crown__nav-arrow,
     .acpmux-dock > :is(.acpmux-running-tray[data-crown], .acpmux-tray-pull) + .acpmux-composer > .acpmux-composer-box
@@ -823,8 +801,6 @@
     .acpmux-crown__run-ind,
     .acpmux-crown__stop-wrap,
     .acpmux-crown__stop-wrap :is(.cv-subagent__stop, .acpmux-session-info-stop, .cv-subagent-resume),
-    .acpmux-crown__chev,
-    .acpmux-crown__chev > svg,
     .acpmux-crown__tool,
     .acpmux-crown__nav-arrow,
     :root:not([data-bottom-stack="cards"])
