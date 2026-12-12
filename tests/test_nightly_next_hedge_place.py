@@ -187,6 +187,8 @@ class Wiring(unittest.TestCase):
         self.assertIn("nightly_next_hedge_place.py", place_job)
         self.assertIn("actions: read", place_job)
         self.assertIn("toJSON(needs.pick-nightly-next-signer.outputs)", place_job)
+        self.assertIn("nightly-next-build", place_job.split("needs:", 1)[1].split("\n", 1)[0])
+        self.assertIn("needs.nightly-next-build.result == 'skipped'", place_job)
         verdict = text[text.index("\n  nightly-next-hedge-verdict:\n"):]
         self.assertIn("needs.nightly-next-hedge.result != 'skipped'", verdict.split("steps:", 1)[0])
 
@@ -202,6 +204,16 @@ class Wiring(unittest.TestCase):
         one = text[text.index("\n  nightly-next-one:\n"):]
         one = one[:one.index("\n    runs-on:")]
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", one)
+
+
+
+class PoolWiring(unittest.TestCase):
+    """The placer polls on the CI pool tokens first (cmux-infra nightly_next_hedge_place.py read_tokens)."""
+
+    def test_workflow_passes_the_pool(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        step = text[text.index("place-nightly-next-hedge:"):text.index("nightly_next_hedge_place.py")]
+        self.assertIn("POOL_TOKENS: *pool-tokens", step)
 
 
 if __name__ == "__main__":

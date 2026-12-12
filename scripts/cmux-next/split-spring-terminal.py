@@ -87,6 +87,11 @@ if "--suite=power-user" in sys.argv:
 if "--suite=memory-agents" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-agents-cron.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=memory-agents"])
+# `--suite=memory-day`: the app's memory growth per simulated hour over a typical day replayed in minutes, per
+# process kind, as perf-cron rows (scripts/cmux-next/memory-day-replay.py on bench_memory.py and the acpmux test agent).
+if "--suite=memory-day" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "memory-day-replay.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=memory-day"])
 # `--suite=cef-resize`: late frames and commit time while panes and the window resize beside a Chromium page, as
 # perf-cron rows (scripts/cmux-next/cef-resize-cron.py, cef-resize-sync-bench.py's light bench).
 if "--suite=cef-resize" in sys.argv:
