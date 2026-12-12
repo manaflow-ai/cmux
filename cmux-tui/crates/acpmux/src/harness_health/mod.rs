@@ -97,6 +97,8 @@ pub struct Subject {
     pub id: String,
     pub program: String,
     pub family: String,
+    /// A verified Copilot CLI launch, including the registry's npx wrapper.
+    pub copilot_cli: bool,
     /// The profile's `auth.check` command.
     pub check: Vec<String>,
     /// The profile's env for the check (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`);
@@ -121,13 +123,15 @@ impl Subject {
     ) -> Option<Self> {
         let (resolved, unresolved): (Vec<_>, Vec<_>) =
             profile.env.iter().partition(|(_, v)| !v.contains("${"));
+        let copilot = crate::registry::copilot_login(id, &profile.argv);
         Some(Self {
+            copilot_cli: copilot.is_some(),
             id: id.to_owned(),
             program: profile.argv.first()?.clone(),
             family: crate::config::derive_family(id, profile),
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            login: auth.and_then(|a| a.login.clone()),
+            login: auth.and_then(|a| a.login.clone()).or(copilot),
             unresolved: unresolved.into_iter().map(|(k, _)| k.clone()).collect(),
             probe_error: None,
         })
@@ -187,6 +191,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "codex" => "codex login",
         "claude" => "claude auth login",
         "gemini" => "gemini",
+        "copilot" => "copilot login",
         // Muse's official CLI owns browser/API-key sign-in. The ACP adapter
         // starts that CLI, so keep the same command available to both health
         // cards and `cmux harness login muse`.
@@ -235,6 +240,13 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
     }
     let program = Path::new(&s.program).file_name()?.to_string_lossy().to_lowercase();
     let home_named = |key: &str| !s.unresolved.iter().any(|k| k == key);
+    if s.copilot_cli {
+        if !home_named("COPILOT_HOME") || !home_named("HOME") {
+            return None;
+        }
+        let env = crate::login_env::effective_for(Some("copilot"), &s.env);
+        return agent_files::file_auth("copilot", "copilot", &env);
+    }
     match s.family.as_str() {
         "codex" if program.contains("codex") && home_named("CODEX_HOME") => {
             let env = crate::login_env::effective_for(Some("codex"), &s.env);
