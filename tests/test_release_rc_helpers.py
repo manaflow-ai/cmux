@@ -17,22 +17,21 @@ def _job(name: str) -> dict:
     return document["jobs"][name]
 
 
-def _overlay_downloads(job: dict) -> list[dict]:
+def _overlay_lays(job: dict) -> list[dict]:
     return [
         step
         for step in job["steps"]
-        if step.get("uses", "").startswith("actions/download-artifact@")
-        and (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*"
+        if step.get("uses", "") == "./.github/actions/ci-infra-lay"
+        and (step.get("with") or {}).get("what", "scripts") == "scripts"
     ]
 
 
 class ReleaseRcHelpers(unittest.TestCase):
     def test_release_signing_has_one_overlay_download(self):
-        """The overlay is already prepared by ci-infra-overlay and must be laid once."""
-        downloads = _overlay_downloads(_job("build-sign-notarize"))
-        self.assertEqual(len(downloads), 1)
-        self.assertTrue(downloads[0]["with"]["merge-multiple"])
-        self.assertEqual(downloads[0]["with"]["path"], "scripts/ci")
+        """The job lays ci-stable scripts/ci once (.github/actions/ci-infra-lay, RFD 0284)."""
+        lays = _overlay_lays(_job("build-sign-notarize"))
+        self.assertEqual(len(lays), 1)
+        self.assertEqual(lays[0]["with"]["path"], "scripts/ci")
 
 
     def test_release_has_independent_rc_helpers(self):

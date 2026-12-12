@@ -93,13 +93,6 @@ env:
   CMUX_MOBILE_FFI_CRATE: cmux-mobile-ffi
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-mobile-ffi
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   rust:
     name: rust (fmt, clippy, tests)${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -107,7 +100,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -129,10 +121,8 @@ jobs:
           key: cmux-mobile-ffi-rust-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -160,6 +150,10 @@ jobs:
         working-directory: cmux-tui
         run: cargo fmt --check -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       - name: clippy
         working-directory: cmux-tui
         run: python3 "$GITHUB_WORKSPACE/scripts/ci/warnings_policy.py" run -- cargo clippy --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire --all-targets --keep-going -- -D warnings
@@ -181,7 +175,6 @@ jobs:
       tag: ${{ steps.assemble.outputs.tag }}
       checksum: ${{ steps.assemble.outputs.checksum }}
       source: ${{ steps.assemble.outputs.source }}
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -401,11 +394,9 @@ jobs:
         run: swift test
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+          path: "cmux-tui/crates/cmux-mobile-ffi/swift/scripts/ci"
       - name: Swift fixture tests (iOS simulator slice)
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
@@ -503,7 +494,6 @@ jobs:
       GRADLE_VERSION: "8.13"
       GRADLE_SHA256: 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
       ANDROID_PLATFORM: "24"
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -548,10 +538,8 @@ jobs:
           add-to-path: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install cargo-ndk and Gradle
         run: |
@@ -565,6 +553,10 @@ jobs:
           unzip -q "$zip" -d "$RUNNER_TEMP/gradle"
           echo "$RUNNER_TEMP/gradle/gradle-$GRADLE_VERSION/bin" >> "$GITHUB_PATH"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       - name: Build host library and Kotlin bindings
         working-directory: cmux-tui
         run: |

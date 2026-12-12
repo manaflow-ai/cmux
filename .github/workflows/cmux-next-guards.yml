@@ -105,19 +105,16 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -258,17 +255,14 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A router failure leaves the output empty, and the checks run.
       - name: Route the pull request (scripts/ci/fast_check_route.py)
         id: route
@@ -385,18 +379,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "!cancelled() && (steps.checkout.outcome == 'success' || steps.checkout-retry.outcome == 'success')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # The runner-size guards also run in the ci guard group, but a pull request into feat-cmux-next skips that group
       # unless labeled full-ci (Tier B), so #50338 and #47936 added literal blacksmith-6vcpu-macos-26 pins unseen and
       # the push's red was never fixed forward. These take about 20 s, so every pull request runs them here.
@@ -573,17 +564,14 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -683,17 +671,14 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A mini or fleet Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -814,17 +799,14 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .guard-base/scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+          path: scripts/ci
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .guard-base/scripts/ci
+          path: ".guard-base/scripts/ci"
+          what: tests
       # A pull request routes release-notary by its paths like the other groups (classify_feat,
       # RELEASE_NOTARY_INPUTS). A push runs every routed group, release-notary included, so every guard step a pull
       # request's run can fail has a verdict in the base's newest push run of this job, the run the merge gate's
@@ -1021,18 +1003,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # Traced input key, in shadow (cmuxterm-hq RFD 0148 row 9; scripts/ci/traced_inputs.py): the rows of
       # scripts/ci/receipt-inputs/static-checks.txt are what one strace'd run of every step below read (files,
       # directory listings, absent probes), not a hand-written glob, so a change to anything else keeps the key. A
@@ -1161,6 +1140,11 @@ jobs:
         timeout-minutes: 2
         run: python3 tests/test_defaults_guard.py
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.defaults-snapshot.outcome == 'success' && steps.step-keys.outputs.defaults-snapshot != '' && steps.defaults-snapshot-receipt.outputs.cache-hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1188,6 +1172,11 @@ jobs:
         timeout-minutes: 1
         run: python3 scripts/cmux-next/check-group-menus.py
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.group-menus.outcome == 'success' && steps.step-keys.outputs.group-menus != '' && steps.group-menus-receipt.outputs.cache-hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1245,6 +1234,11 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: ""
         run: node webviews/scripts/pages/gen-strings.mjs
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.page-strings.outcome == 'success' && steps.step-keys.outputs.page-strings != '' && steps.page-strings-receipt.outputs.cache-hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Recorded and saved here, not at the end of the job: a later step's failure or the job's timeout keeps it.
       # A pull request's entry is scoped to that pull request (its own reruns find it); a feat-cmux-next push's
       # entry is found by every later run.
@@ -1281,6 +1275,11 @@ jobs:
           echo "ci-receipt shadow: $line" >> "$GITHUB_STEP_SUMMARY"
           echo "would_skip=$HIT" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "always()"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The same comparison per step: a step whose receipt was found and whose own run did not pass.
       - name: Step receipts vs this run (shadow)
         id: step-verdicts
@@ -1291,6 +1290,11 @@ jobs:
           STEPS: ${{ toJSON(steps) }}
         run: python3 scripts/ci/receipt_input_key.py step-verdicts static-checks --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "success() && steps.static-key.outputs.input_key != '' && steps.static-receipt.outputs.cache-hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Record the receipt (shadow)
         if: ${{ success() && steps.static-key.outputs.input_key != '' && steps.static-receipt.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -1338,18 +1342,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "needs.static-checks.outputs.would_skip == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Trace every static-checks step and audit the committed list
         if: ${{ needs.static-checks.outputs.would_skip == 'true' }}
         timeout-minutes: 35
@@ -1361,6 +1362,11 @@ jobs:
           echo "::notice title=traced-input audit::static-checks $line"
           echo "traced-input audit: static-checks $line" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && needs.static-checks.outputs.step_would_skip == 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The step receipts' half (RFD 0148 row 34): trace only the steps that have their own receipt, each against
       # its own list. `audit STEP={"missed":0,...}` is a step whose list still covers every read.
       - name: Trace the steps with their own receipt and audit each list
@@ -1516,17 +1522,14 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # The pull request's own files: its merge commit against that commit's first parent, the base it was merged
       # onto. pull_request.base.sha lags that parent once the base moves, and a diff from it also lists every commit
       # merged into the base in between: run 46051655127 (cmux#62280, no shelf input) diffed fb1aef0c against a
@@ -1742,17 +1745,14 @@ jobs:
         run: python3 -I tests/test_ci_spec_checks.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Spec inventory, SDK schema, resource boundary, generated bindings
         timeout-minutes: 10
         env:
@@ -1878,17 +1878,14 @@ jobs:
             scripts/ci/ci_process_tree.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: Does this change touch a workflow or the lint
         id: touched
         timeout-minutes: 1
@@ -2098,18 +2095,15 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       - name: cmux-next crash ratchet
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -2245,21 +2239,18 @@ jobs:
           # 45305463226), and sparse settings in the workspace's own .git would leak into the next job on a reused
           # pool VM; the next job's checkout removes this folder as untracked.
           path: .base-red-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+          path: scripts/ci
+      - name: Lay ci-stable copied tests
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+          path: ".base-red-src/scripts/ci"
+          what: tests
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -2302,6 +2293,10 @@ jobs:
           path: .base-red-verdict/tooling-tests.json
           key: base-red-v1-cmux-next-guards-tooling-tests-none
           restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Red on the base right now?
         id: decide
         env:
@@ -2366,17 +2361,14 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # A self-hosted Linux host reuses its workspace: drop the submodule checkouts a previous job
       # left there (a no-op on Blacksmith, which starts with none).
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
@@ -3007,19 +2999,16 @@ jobs:
         with:
           persist-credentials: false
           path: .base-red-src
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+          path: scripts/ci
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+          path: ".base-red-src/scripts/ci"
+          what: tests
       - name: Write the verdict
         env:
           RESULT: ${{ needs.tooling-tests.result }}

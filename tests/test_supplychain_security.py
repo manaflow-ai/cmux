@@ -165,8 +165,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
 
     assert workflow_jobs.resolve(installer).environment is None
-    # cmux#78543 (RFD 0284) adds the overlay job every scripts/ci reader needs; the installer still waits for the public smoke.
-    assert sorted(installer.get("needs") or []) == ["ci-infra-overlay", "public-installer-smoke"]
+    # The installer lays ci-stable scripts/ci itself (RFD 0284, .github/actions/ci-infra-lay) and waits for the public smoke.
+    assert sorted(installer.get("needs") or []) == ["public-installer-smoke"]
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))

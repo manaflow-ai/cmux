@@ -194,13 +194,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-base-autofix
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # At most one run repairs per window (Once per window, above). A held run is cancelled here, and every
   # other job needs this one's run output, so a cancel that fails still skips them.
   window:
@@ -426,7 +419,7 @@ jobs:
     # The read App's key (GLAEDA_ROUTE_APP_KEY) is this environment's, as in
     # cmux-next-generated-catch-up.yml; on feat-cmux-next only.
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'ci-routing-agent' || '' }}
-    needs: [ci-infra-overlay, action-areas]
+    needs: [action-areas]
     if: >-
       ${{ !cancelled() && !failure() && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) && needs.action-areas.result == 'success' && ((needs.action-areas.outputs.actions == 'true' || needs.action-areas.outputs.settings == 'true') && needs.action-areas.outputs.mac_busy != 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
@@ -454,11 +447,8 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'"
         continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The wait reads through the manaflow-glaeda-route App's own budget, never the GITHUB_TOKEN
       # budget every workflow shares (tests/test_ci_no_github_token_polling.py). No key or a failed
@@ -607,10 +597,8 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
@@ -840,10 +828,8 @@ jobs:
           submodules: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -1019,7 +1005,7 @@ jobs:
   # the autofix job as a patch, which applies only webviews paths.
   webviews-fmt:
     name: webviews vp fmt
-    needs: [ci-infra-overlay, window, push-preflight]
+    needs: [window, push-preflight]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -1032,10 +1018,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -1097,7 +1081,7 @@ jobs:
   # nonsense... you need to assist or you need to start up more lanes."
   clippy-fix:
     name: cargo clippy --fix (read-only)
-    needs: [ci-infra-overlay, window, push-preflight]
+    needs: [window, push-preflight]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: ${{ vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -1133,10 +1117,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.areas.outputs.clippy == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install Linux build dependencies for clippy
         if: steps.areas.outputs.clippy == 'true'
@@ -1238,7 +1220,7 @@ jobs:
   # nonsense... you need to assist or you need to start up more lanes."
   cargo-repairs:
     name: cargo repairs (read-only, warm target)
-    needs: [ci-infra-overlay, window, push-preflight]
+    needs: [window, push-preflight]
     if: >-
       ${{ !cancelled() && needs.window.result == 'success' && needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: ${{ vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -1285,10 +1267,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.areas.outputs.build == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install Linux build dependencies for the cargo repairs
         if: steps.areas.outputs.build == 'true'
@@ -1322,6 +1302,10 @@ jobs:
         continue-on-error: true
         run: bash scripts/ci/pool-warm-target.sh restore base-autofix-cargo
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Always writes cargo.txt, so the autofix job takes this result (an empty patch when nothing needed repair) and
       # does not build again.
       - name: The cargo repairs
@@ -1617,10 +1601,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.areas.outputs.strings == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         if: steps.areas.outputs.strings == 'true'
@@ -1635,6 +1617,11 @@ jobs:
         with:
           node-version-file: .node-version
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'
         shell: bash
@@ -1666,6 +1653,11 @@ jobs:
             sudo apt-get install -y clang libclang-dev pkg-config
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.areas.outputs.clippy == 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Init the ghostty-next submodule for clippy
         if: steps.areas.outputs.clippy == 'true'
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -1698,6 +1690,11 @@ jobs:
           path: /home/runner/cmux-tui-clippy-warm
           commit: "false"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.warm-read.outcome == 'success'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Link the warm clippy target
         id: warm
         if: steps.warm-read.outcome == 'success'
@@ -1843,6 +1840,10 @@ jobs:
           scripts/cmux-next/base-autofix-repair.sh "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/autofix.txt"
           { echo "### Base autofix at ${GITHUB_SHA:0:12}"; echo; sed 's/^/- /' "$RUNNER_TEMP/autofix.txt"; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Commit the repairs
         id: commit
         env:

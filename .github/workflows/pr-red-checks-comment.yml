@@ -74,6 +74,7 @@ jobs:
             scripts/ci/gh_expressions.py
             .github/workflows/
             .gitmodules
+            .github/actions/ci-infra-lay
           # .gitmodules is listed because checkout's post-checkout `git submodule foreach` reads it: left out of the
           # sparse set it was fetched lazily from the promisor remote after auth was removed, stalled 60 s and failed
           # the job with no comment written (run 45648850755). That stall was most of this job's ~1.2 minutes per call
@@ -81,11 +82,9 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .red-checks-src/scripts/ci
+          path: ".red-checks-src/scripts/ci"
       - name: Update the red checks line
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -43,20 +43,12 @@ env:
   GATE_RECOVERY_MS: "5000"
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: screen-share-drop-gate
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   drop-gate:
     name: screen share recovers after 10 s and 60 s drops
     # The gate shapes a veth with tc netem. The capability label lets dedicated
     # runners register without a generic Linux label that would also match ordinary jobs.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-has-netem' }} # owned-only: needs cmux-has-netem, an owned-only label
     timeout-minutes: 30
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -80,10 +72,8 @@ jobs:
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The release features (cmux-rd-release.yml, machine-vault-e2e suite=machine-join) plus `bench`, the viewer the probe
       # drives (release builds leave it out): Cisco's OpenH264,

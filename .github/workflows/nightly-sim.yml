@@ -29,15 +29,7 @@ jobs:
   # RFD 0284: this workflow starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
   # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
   # Guard: tests/test_ci_infra_overlay_steps.py.
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: nightly-sim
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   simulate:
-    needs: ci-infra-overlay
     name: nightly-sim (simulate nightly.yml scenarios and lint it)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
@@ -51,10 +43,8 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
 
       - name: Set up Node (the decide harness)

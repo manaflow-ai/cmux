@@ -103,14 +103,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    if: ${{ github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0')) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-ios-verify-auto
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   request:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request cmux ios verify
@@ -273,7 +265,7 @@ jobs:
   verify-fleet:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: cmux ios verify
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
+    if: "${{ (github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0'))) && (github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') }}"
     # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
@@ -287,7 +279,6 @@ jobs:
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       cancel-in-progress: ${{ github.event_name != 'push' }}
-    needs: ci-infra-overlay
     steps:
       - name: Record the job's deadline
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
@@ -413,10 +404,8 @@ jobs:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.resolve.outputs.go == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Mint the CI pool's tokens
         if: ${{ steps.resolve.outputs.go == 'true' }}
@@ -451,6 +440,11 @@ jobs:
           else
             echo "go=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.proved.outputs.go == 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # ios_verify.py diffs merge-base...head (git diff --name-only reads trees, not blobs), so it needs
       # feat-cmux-next's history: that branch's alone, without blobs. checkout's fetch-depth 0 fetched every
       # branch and tag (44,922 refs) and took 3.5 of the job's 5.3 minutes (job 141049085298, 2026-11-28: the
@@ -805,14 +799,13 @@ jobs:
     concurrency:
       group: cmux-ios-verify-requeue
       cancel-in-progress: false
-    if: ${{ github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
+    if: "${{ (github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0'))) && (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') }}"
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
     timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
       actions: write
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -822,6 +815,7 @@ jobs:
             /.gitmodules
             scripts/ci/ios_verify_requeue.py
             scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this recurring pass sends
       # nothing on it and the next tick looks again (scripts/ci/job_token_floor.py; GET /rate_limit is free). The
@@ -836,13 +830,12 @@ jobs:
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py
             scripts/ci/ios_verify_requeue.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: main-floor/scripts/ci
+          path: scripts/ci
       - name: Read the GITHUB_TOKEN floor
         id: job-floor
         continue-on-error: true

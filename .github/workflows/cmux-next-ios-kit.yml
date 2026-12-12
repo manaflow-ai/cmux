@@ -56,13 +56,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-ios-kit
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # Pick an idle owned Mac with an iOS simulator, then fall back to Blacksmith
   # on retries. Keeping this picker ahead of the test job lets the rescue
   # sweeper re-admit a job that stalls on a dead owned label.
@@ -81,7 +74,6 @@ jobs:
       persistent: ${{ steps.pool.outputs.persistent }}
       # Same-tree reuse (scripts/ci/same_tree_reuse.py): kit-tests already passed on this merge tree.
       same_tree: ${{ steps.same-tree.outputs.same_tree }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -96,6 +88,7 @@ jobs:
             scripts/ci/same_tree_reuse.py
             .gitmodules
             scripts/ci/ci_process_tree.py
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Mint the owned-pool routing token
@@ -123,10 +116,8 @@ jobs:
           permission-administration: read
           permission-actions: read
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Pick the macOS pool
         id: pool
@@ -264,14 +255,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: CmuxMobileLinkFFI.xcframework key
         id: key
@@ -351,14 +340,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Exit 0 is both tarballs: one <Target>.xctest per kit test target with the .xctestrun naming each, as the Mac's
       # build-for-testing of CmuxMobileKit-Package writes them, and the platform's XCTest frameworks. The fleet fails
@@ -479,10 +466,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The xcframework is reused when nothing it is built from changed: the key is the git tree ids of every package
       # the FFI library compiles (its path dependencies into cmux-tui included), the lock, the toolchain, the build
@@ -607,6 +592,11 @@ jobs:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.xcf-key.outputs.key }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && contains(fromJSON('[\"shadow\",\"on\"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_IOS_KIT_SIM_FLEET == 'on'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # The iOS simulator tests on the fleet pool (vars.CMUX_IOS_SIM_LINUX): this Mac builds them for testing and
       # packs the products, and a pool phone runs them (scripts/ci/ios-sim-linux-test.sh) while the macOS swift test
       # runs here. "shadow": the pool run is advisory and the simulator step below still runs, so both are timed on
@@ -633,6 +623,11 @@ jobs:
           ARTIFACT: kit-sim-fleet-products-${{ github.run_id }}-${{ github.run_attempt }}
         run: bash scripts/ci/kit_sim_fleet.sh wait
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && contains(fromJSON('[\"shadow\",\"on\"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.sim-fleet.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Is there a pool to run them? With no runner on the Linux simsdk pool the controller says simsdk false and
       # refuses the step, so the pack and its 813 MB upload (437 s before the Mac's swift test, run 45996304968) buy
       # nothing: both are skipped and the simulator step below runs the tests here, as it always does in shadow.
@@ -701,6 +696,11 @@ jobs:
             { echo "ready=false"; echo "reason=the simulator test build did not upload ($UPLOADED)"; } >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.sim-products.outputs.ready == 'true' && !startsWith(runner.name, 'blacksmith')"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Submits from this owned Mac (a tailnet peer of the controller) and waits in the background, so the macOS
       # swift test below runs meanwhile; "Fleet pool result" collects it.
       - name: Start the fleet pool run
@@ -763,6 +763,11 @@ jobs:
         run: swift test --package-path cmux-next-ios/CmuxMobileKit --no-parallel --filter MockTerminalStreamMemoryTests --filter AcpmuxHubMemCapTests/residentMemoryStaysFlatFrom1000To10000Chats
 
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith'))"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-next-ios/CmuxMobileKit/scripts/ci"
       # LiveCoordinator, the banner and the FFI-backed transport are iOS only, so
       # their tests run only here. A simulator destination builds the arm64 slice
       # the xcframework has.
@@ -856,6 +861,11 @@ jobs:
           echo "::error title=iOS simulator tests::$REASON (fleet pool; the failures are in the Fleet pool result step)"
           exit 1
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && (vars.CMUX_IOS_SIM_LINUX || 'shadow') == 'on' && steps.sim-linux.outputs.verdict == 'none' && !(github.event_name == 'pull_request' && startsWith(runner.name, 'blacksmith'))"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-next-ios/CmuxMobileKit/scripts/ci"
       # With the pool as the check ("on"), this Mac runs the simulator tests only when the pool gave no verdict.
       - name: xcodebuild test (iOS simulator, Mac fallback)
         id: ios-sim-fallback
@@ -896,6 +906,11 @@ jobs:
           CMUX_INSTANT_PERF_OUT: ${{ runner.temp }}/instant-perf/macos.jsonl
         run: swift test --package-path cmux-next-ios/CmuxMobileKit --filter CmuxMobileInstantPerfTests
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && github.event_name != 'pull_request'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-next-ios/CmuxMobileKit/scripts/ci"
       # The same bench on the simulator, alone, on the build above when there is one (TEST_RUNNER_ passes the
       # variable through to the test process).
       - name: Instant list bench (iOS simulator)
@@ -999,6 +1014,11 @@ jobs:
           RECEIPT: ${{ fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].receipt }}
           KEY: ${{ fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].key }}
         run: echo "::error title=same-tree audit::kit-tests failed on the tree of $KEY, whose receipt $RECEIPT passed it"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "success() && fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].record"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Write the same-tree receipt
         if: ${{ success() && fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].record }}
         env:
@@ -1051,15 +1071,13 @@ jobs:
         if: ${{ steps.wait.outputs.uploaded == 'true' }}
         with:
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.wait.outputs.uploaded == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Does this runner reach the controller
         id: reach
@@ -1068,6 +1086,11 @@ jobs:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
         run: bash scripts/ci/kit_sim_fleet.sh reach
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.reach == 'yes' || steps.reach.outputs.reach == 'public'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Fleet pool run
         id: pool
         if: ${{ steps.reach.outputs.reach == 'yes' || steps.reach.outputs.reach == 'public' }}
@@ -1114,14 +1137,12 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           filter: blob:none
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Fleet pool run
         id: pool
@@ -1169,10 +1190,8 @@ jobs:
           fetch-depth: 400
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Tell the landings behind a new kit red
         continue-on-error: true

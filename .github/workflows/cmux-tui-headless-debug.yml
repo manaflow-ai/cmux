@@ -59,13 +59,6 @@ env:
   CMUX_GHOSTTY_VT_ZIG_CPU: baseline
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-tui-headless-debug
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   build:
     name: headless debug cmux-tui
     # A feat-cmux-next push saves the cargo build to R2; only next-cache-writer holds the write credentials, and its
@@ -77,7 +70,6 @@ jobs:
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       GHOSTTY_ZIG_SOURCE: ghostty-next
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -154,11 +146,9 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.headless-cache.outputs.cache-hit != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+          path: "cmux-tui/scripts/ci"
       - name: Build exact headless cmux-tui
         if: ${{ steps.headless-cache.outputs.cache-hit != 'true' }}
         working-directory: cmux-tui

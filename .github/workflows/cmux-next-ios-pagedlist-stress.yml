@@ -89,16 +89,6 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  ci-infra-overlay:
-    # Keep this event set identical to stress. Any event that can run the simulator must receive
-    # the ci-stable scripts/ci artifact before the job starts.
-    if: ${{ contains(fromJSON('["push","workflow_dispatch"]'), github.event_name) }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-ios-pagedlist-stress
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   stress:
     # A fork's pull request gets no owned Mac; it runs on a dispatch from a maintainer.
     # A pull request does not build the iPhone app. A push of feat-cmux-next and a dispatch still do.
@@ -109,7 +99,6 @@ jobs:
     # A simulator slot alone can still be on a host with only Xcode 26.6.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g","xcode-27.2"]') }}
     timeout-minutes: 150
-    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -125,10 +114,8 @@ jobs:
         # root so either suite can restore the input-matched framework from the shared seed.
         run: printf 'CMUX_CI_CACHE_DIR=%s\n' "${CMUX_CI_CACHE_DIR:-$RUNNER_TEMP/cmux-ci-cache}" >> "$GITHUB_ENV"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
       # /opt/homebrew ("Permission denied ... homebrew/locks" failed this step on such a user, 2026-12-09).

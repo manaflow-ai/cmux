@@ -52,13 +52,6 @@ env:
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: ios-testflight
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   decide:
     name: Order main uploads and resolve prior build
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -69,7 +62,6 @@ jobs:
       should_build: ${{ steps.batch.outputs.should_build || steps.decide.outputs.should_build }}
       last_uploaded_sha: ${{ steps.decide.outputs.last_uploaded_sha }}
       variant: ${{ steps.decide.outputs.variant }}
-    needs: ci-infra-overlay
     steps:
       - name: Decide whether a TestFlight upload is needed
         id: decide
@@ -463,14 +455,13 @@ jobs:
             ios/scripts/fetch-testflight-notes-history.sh
             scripts/ci/ios_upload_batch_decision.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.decide.outputs.should_build == 'true' && github.event_name == 'schedule' && steps.decide.outputs.variant == 'internal' && steps.decide.outputs.last_uploaded_sha != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Batch INTERNAL uploads by iOS commit count and age
         # fetch-testflight-notes-history.sh deepens history in a loop; the upload
@@ -634,10 +625,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.ghosttykit_prebuilt.outputs.available != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Fetch ghostty and install zig for GhosttyKit fallback
         if: ${{ steps.ghosttykit_prebuilt.outputs.available != 'true' }}
@@ -872,6 +861,10 @@ jobs:
           restore-keys: |
             ios-spm-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Sanitize iOS SwiftPM cache
         run: |
           set -euo pipefail

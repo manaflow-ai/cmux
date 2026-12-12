@@ -276,14 +276,12 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci
+          sparse-checkout: "scripts/ci\n.github/actions/ci-infra-lay"
           sparse-checkout-cone-mode: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Select binary targets
         id: targets
@@ -471,10 +469,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # A green leg of the same source tree (cmux_tui_tree_key.py v1, the key cmux-tui-artifacts publishes
       # under), inputs, matrix leg and runner kind already built these exact bytes, maybe at another commit with
@@ -779,6 +775,11 @@ jobs:
           scripts/ci/cmux-tui-mac-warm-target.sh restore ${{ matrix.build_target }} \
             || echo "warning: mac warm target restore failed; building as is" >&2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(matrix.cross == false) && steps.stored.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui (native)
         if: ${{ (matrix.cross == false) && steps.stored.outputs.hit != 'true' }}
         env:
@@ -1205,6 +1206,11 @@ jobs:
           echo "::notice title=Cold Linux x86_64 leg sent to the warm route::no exact artifact or R2 cargo target on the owned runner; build-linux-retry can reuse the configured runner's warm target"
           exit 1
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui (Linux cross)
         id: linux-cross
         if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
@@ -1345,6 +1351,11 @@ jobs:
           # of a warm leg (run 43497362002). "Stage binary" reads it as acpmux.
           cp "target/$t/release/acpmux-standalone" "target/$t/release/acpmux"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "( failure() && steps.linux-cross.outcome == 'failure' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (vars.FIXIT_HANDOFF || '1') != '0') && steps.stored.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       # A Linux cross build red with a rustc compile error (`error[E`) on a feat-cmux-next push: the check
       # fixit-handoff bisects with (fixit_handoff.py CHECKS["cargo"]) runs under fixit-compile, which writes a
       # MachineApplicable patch when every error has one, else the handoff record; `signal` then sets
@@ -1370,6 +1381,11 @@ jobs:
             -- cargo check --locked -p cmux-tui-lib --lib --tests || true
           python3 -I ../scripts/ci/oops/fixit_handoff.py signal | { grep -x 'nofix=true' || true; } >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(matrix.cross == true && runner.os == 'macOS') && steps.stored.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       - name: Build cmux-tui (macOS cross)
         if: ${{ (matrix.cross == true && runner.os == 'macOS') && steps.stored.outputs.hit != 'true' }}
         env:
@@ -1399,6 +1415,11 @@ jobs:
           # (a 16 GB mini ran out of memory building them at once).
           ../scripts/ci/cmux-tui-mac-cargo-builds.sh ${{ matrix.build_target }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(runner.os == 'macOS') && steps.stored.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "first-party-apps/cloud/server/scripts/ci"
       - name: Build cmux-cloud app server
         # The first-party Cloud app server (cmux/cloud) is its own Cargo
         # workspace with the same toolchain. The app supervisor runs it from
@@ -1422,6 +1443,11 @@ jobs:
             cargo build --bin cmux-cloud --release --locked --target "$CLOUD_SERVER_TARGET"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(runner.os == 'macOS') && steps.stored.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       - name: Build cmux-browser-host
         # The browser host (cmux-tui crate cmux-browser-host) runs beside the
         # daemon, which finds it as the sibling of its own executable. The Mac
@@ -1597,6 +1623,11 @@ jobs:
           # hosts and bins in one command: every cargo invocation at once.
           ./scripts/ci/macos-cross.sh all "$sha" "$ghostty" "$CMUX_TUI_DISTRIBUTION_VERSION"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "cmux-tui/scripts/ci"
       - name: Build agent screen-detection plugin
         # A macOS leg built on Linux already built it into the target directory (macos-cross.sh all).
         if: ${{ (inputs.build_agent_plugin && runner.os != 'Windows' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
@@ -2090,10 +2121,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The same stored result as the build job's (scripts/ci/build_result.py): a green run of the same commit,
       # workflow, inputs and runner kind already cross-built these exact bytes. A verified hit skips every build
@@ -2330,6 +2359,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
             cmux-tui/scripts
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: true
 
       - name: Download Windows binaries
@@ -2346,10 +2376,8 @@ jobs:
           path: dist-tests
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Wine prefix, Windows Python and pywinpty (pinned)
         run: bash scripts/ci/wine-smoke.sh setup
@@ -2384,6 +2412,7 @@ jobs:
             scripts/ci
             scripts/cmux-next
             cmux-tui/crates/cmux-server/src/pairing
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: true
 
       - name: Download Windows binaries
@@ -2393,10 +2422,8 @@ jobs:
           path: dist
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install wixl, msitools, osslsigncode and Wine
         run: bash scripts/ci/apt-ensure.sh wixl msitools osslsigncode wine64 wine
@@ -2577,10 +2604,8 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Install clang, lld, llvm and 7-Zip
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev lld llvm pkg-config p7zip-full
@@ -3028,10 +3053,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "matrix.architecture == 'arm64' && runner.arch != 'ARM64'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The arm64 leg runs on the regular x64 pool (cmux-linux) and runs the linux/arm64 containers under qemu.
       # Leo, 2026-11-30 (ask-2528c06cff), on the ARM Linux runners being down: "just use regular linux".

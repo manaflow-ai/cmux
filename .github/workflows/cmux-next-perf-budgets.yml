@@ -127,13 +127,6 @@ env:
 # measurement. It bypasses the opportunistic fleet plan; receipts carry
 # runner_class so rows from unlike hardware are never compared.
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-perf-budgets
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   blacksmith-mac:
     name: manual GUI perf (${{ inputs.tip_sha && inputs.tip_sha || 'none' }})
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.tip_sha != '' && inputs.parts != '' && github.repository == 'manaflow-ai/cmux' }}
@@ -141,7 +134,6 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 180
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -155,10 +147,8 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # reload.sh builds the web bundles with Bun, and the fade proof runs Bun too: every part needs it
       # (the GUI parts failed at "need bun 1.4.4" without it, run 41142613858).
@@ -675,7 +665,7 @@ jobs:
   linux:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: perf cron part (Linux) ${{ matrix.part }}
-    needs: [ci-infra-overlay, plan]
+    needs: [plan]
     # A tick's parts (the plan's linux_matrix), or the one long part of a run of its own (inputs.linux_matrix, with
     # linux_sha and linux_runner: the plan job is skipped there, hence !cancelled()).
     if: ${{ !cancelled() && ((inputs.linux_matrix != '' && inputs.linux_sha != '' && inputs.linux_runner != '' && inputs.tip_sha == '' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next') || (needs.plan.result == 'success' && needs.plan.outputs.action == 'part' && needs.plan.outputs.linux_matrix != '' && needs.plan.outputs.linux_matrix != '[]')) }}
@@ -708,10 +698,8 @@ jobs:
         run: ./scripts/install-rust-ci.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
@@ -735,6 +723,11 @@ jobs:
         with:
           engines: webkit
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "startsWith(matrix.part, 'web-ui')"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "webviews/scripts/ci"
       - name: Install Playwright browsers
         if: ${{ startsWith(matrix.part, 'web-ui') }}
         working-directory: webviews

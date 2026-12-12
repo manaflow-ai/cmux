@@ -37,16 +37,7 @@ jobs:
   # RFD 0284: this workflow starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
   # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
   # Guard: tests/test_ci_infra_overlay_steps.py.
-  ci-infra-overlay:
-    if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-tui-tree-loop
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   pass:
-    needs: ci-infra-overlay
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     runs-on: cmux-need-xl
     timeout-minutes: 90
@@ -100,12 +91,11 @@ jobs:
             scripts/ci
             scripts/cmux-next
             cmux-tui
+            .github/actions/ci-infra-lay
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # Every workflow shares the installation's hourly API limit: passes 48713573284 and 48714873631
       # (2026-12-11) failed on HTTP 403 "API rate limit exceeded for installation" at their dispatch. A refused

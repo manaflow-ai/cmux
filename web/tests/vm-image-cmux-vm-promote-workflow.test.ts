@@ -56,14 +56,14 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
   });
 
   test("the promote job's environment is cmux-next-vm-image-prod for production and cmux-next-vm-image-dev for dev", () => {
-    // ci-infra-overlay (RFD 0284, #78543) lays cmux-infra's ci-stable scripts/ci for the promote job.
-    expect(Object.keys(workflow.jobs)).toEqual(["ci-infra-overlay", "prod-gate", "promote"]);
+    // The promote job lays cmux-infra's ci-stable scripts/ci itself (RFD 0284, .github/actions/ci-infra-lay).
+    expect(Object.keys(workflow.jobs)).toEqual(["prod-gate", "promote"]);
     // vm-image-cmux-vm-prod-channel.test.ts evaluates it for both channels.
     expect(job.environment).toBe("${{ inputs.channel == 'production' && 'cmux-next-vm-image-prod' || 'cmux-next-vm-image-dev' }}");
     // The gate names no environment (a job naming a missing one would create it), runs for production only, and gates promote.
     expect(workflow.jobs["prod-gate"]!.environment).toBeUndefined();
     expect((workflow.jobs["prod-gate"] as Job).if).toBe("inputs.channel == 'production'");
-    expect(job.needs).toEqual(["ci-infra-overlay", "prod-gate"]);
+    expect(job.needs).toEqual(["prod-gate"]);
     expect(job.if).toBe("${{ !cancelled() && (needs.prod-gate.result == 'success' || (inputs.channel == 'dev' && needs.prod-gate.result == 'skipped')) }}");
   });
 
@@ -99,11 +99,8 @@ describe("cloud-vm-image-promote.yml trust boundary", () => {
   });
 
   test("the key is only FREESTYLE_KEY_SECRET in step env; a step that runs bun unsets it and passes a file", () => {
-    expect(new Set([...workflowText.matchAll(/secrets\.[A-Za-z_]+/g)].map((m) => m[0]))).toEqual(new Set(["secrets.FREESTYLE_API_KEY", "secrets.CMUX_UITEST_STACK_EMAIL", "secrets.CMUX_UITEST_STACK_PASSWORD", "secrets.CI_INFRA_DEPLOY_KEY"]));
+    expect(new Set([...workflowText.matchAll(/secrets\.[A-Za-z_]+/g)].map((m) => m[0]))).toEqual(new Set(["secrets.FREESTYLE_API_KEY", "secrets.CMUX_UITEST_STACK_EMAIL", "secrets.CMUX_UITEST_STACK_PASSWORD"]));
     // The cmux-infra deploy key goes only to the reusable overlay workflow, never to a step of this one.
-    const overlay = workflow.jobs["ci-infra-overlay"]!;
-    expect(overlay.uses).toBe("./.github/workflows/ci-infra-overlay.yml");
-    expect(overlay.secrets).toEqual({ CI_INFRA_DEPLOY_KEY: "${{ secrets.CI_INFRA_DEPLOY_KEY }}" });
     for (const j of Object.values(workflow.jobs)) for (const s of j.steps ?? []) expect(JSON.stringify(s)).not.toContain("CI_INFRA_DEPLOY_KEY");
     expect(job.env).not.toHaveProperty("FREESTYLE_KEY_SECRET");
     // Presence checks see whether a secret is set, never its value.

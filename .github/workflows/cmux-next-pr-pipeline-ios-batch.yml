@@ -45,13 +45,6 @@ env:
 
 jobs:
 
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-pr-pipeline-ios-batch
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # pr-pipeline.yml's ios job: every ios step but ios-kit-macos, on the Mac the controller grants, one iPhone simulator,
   # with its fleet pool steps (the kit's push run had them on every merge: kit-tests' sim-pool steps, then
   # kit-sim-pool).
@@ -74,7 +67,6 @@ jobs:
       id-token: write
       # ios-kit reads the `ios macos` job's verdict (scripts/ci/ios_macos_leg.py).
       actions: read
-    needs: ci-infra-overlay
     steps:
       - name: Checkout the commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -113,17 +105,14 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      - name: Lay ci-stable copied tests
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # GitHub 403s anonymous fetches from the office Macs' address; xcodebuild's SwiftPM clones send the job token.
       - name: Authenticate github.com fetches with the job token
         continue-on-error: true
@@ -269,7 +258,6 @@ jobs:
     permissions:
       contents: read
       id-token: write  # the route reads the repository and the commit from this job's OIDC token
-    needs: ci-infra-overlay
     steps:
       # ci/ for the route, scripts/ci for the fleet clients.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -279,6 +267,7 @@ jobs:
           sparse-checkout: |
             ci
             scripts/ci
+            .github/actions/ci-infra-lay
           persist-credentials: false
           fetch-depth: 2
       - name: List the paths the window changed
@@ -306,18 +295,15 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.routed.outputs.yes == '1'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
-      - name: Lay ci-stable copied tests (RFD 0284)
+      - name: Lay ci-stable copied tests
         if: "steps.routed.outputs.yes == '1'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-tests-*
-          merge-multiple: true
           path: tests
+          what: tests
       # Exit 0 is both tarballs: one <Target>.xctest per kit test target with the .xctestrun naming each, and the
       # platform's XCTest frameworks. Anything else hands nothing on.
       - name: Build the iOS simulator tests on the build fleet
@@ -350,6 +336,11 @@ jobs:
           retention-days: 1  # retention-class: handoff
           compression-level: 0
           if-no-files-found: error
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.upload.outcome == 'success'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # cmux-linux is also served by GCP pool runners off the tailnet: the shadow run asks first and, on a no, is left
       # out with a notice (the `ios` job's in-job submit covers the run the pool judges).
       - name: Does this runner reach the controller
@@ -358,6 +349,11 @@ jobs:
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
         run: bash scripts/ci/kit_sim_fleet.sh reach
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.reach == 'yes'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       - name: Fleet pool run on the fleet's build (shadow)
         if: steps.reach.outputs.reach == 'yes'
         continue-on-error: true

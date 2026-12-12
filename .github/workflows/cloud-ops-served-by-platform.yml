@@ -54,6 +54,7 @@ jobs:
             scripts/ci
             tests
             .github/workflows
+            .github/actions/ci-infra-lay
       - name: The readers on fixtures
         run: python3 tests/test_cloud_ops_served_by_platform.py
       - name: Mint the cmux-platform read token
@@ -75,14 +76,12 @@ jobs:
           path: .cmux-platform
           token: ${{ steps.platform-token.outputs.token }}
           persist-credentials: false
-          sparse-checkout: src
+          sparse-checkout: "src\n.github/actions/ci-infra-lay"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.platform-token.outputs.token != ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .cmux-platform/scripts/ci
+          path: scripts/ci
       - name: Every client Cloud op is one cmux-platform defines
         if: ${{ steps.platform-token.outputs.token != '' }}
         run: python3 scripts/ci/cloud_ops_served_by_platform.py --platform .cmux-platform

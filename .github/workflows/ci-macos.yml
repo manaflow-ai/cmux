@@ -373,10 +373,8 @@ jobs:
           PY
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Choose this job's canonical build root
         id: build-slot
@@ -1428,10 +1426,8 @@ jobs:
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Try node-local compiled product cache
         id: node-products
@@ -1855,10 +1851,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.PACKAGE_TESTS_VIA_STEP != '1'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Select package tests
         id: select
@@ -1869,6 +1863,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/ci/package-test-lane.sh select
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.full_suite == 'true' && inputs.release_build == 'true'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Resolve once for the helper producer and Release consumer. Nightly
       # still builds the shipped universal app independently of this policy.
       - name: Resolve Release check architectures
@@ -2008,6 +2007,11 @@ jobs:
             echo "valid=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.PACKAGE_TESTS_VIA_STEP != '1' && contains(runner.name, '-glaeda')"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # An owned Mac reuses this workspace, but checkout's clean deletes every
       # package's .build, so each job built its packages from nothing. Point
       # them at a per-runner directory outside the workspace instead
@@ -2055,6 +2059,11 @@ jobs:
           retention-days: 7  # retention-class: publish
           overwrite: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.PACKAGE_TESTS_VIA_STEP == '1'"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: scripts/ci
       # Phase 1 has no automatic fallback: when the fleet cannot take the step
       # the job fails, and the fix is a rerun or clearing the variable.
       - name: Run Swift package tests on the build fleet
@@ -2353,10 +2362,8 @@ jobs:
           df -h /
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Identify reusable unsigned Release product
         id: release-product-key

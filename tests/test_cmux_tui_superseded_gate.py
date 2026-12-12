@@ -158,10 +158,9 @@ class SupersededGateTest(unittest.TestCase):
     def test_an_unasked_branch_push_takes_no_runner(self) -> None:
         all_jobs = jobs()
         gate, preflight = all_jobs["push-gate"]["if"], all_jobs["tree-preflight"]["if"]
-        overlay = all_jobs["ci-infra-overlay"]["with"]["enabled"]
         for ref in ("refs/heads/lane/fix-thing", "refs/heads/ios/x", "refs/heads/scratch/probe", "refs/heads/leo/y"):
             with self.subTest(ref=ref):
-                for condition in (overlay, gate, preflight):
+                for condition in (gate, preflight):
                     self.assertFalse(evaluate(condition, context("push", ref)))
                     # A deleted branch's push has no head commit.
                     self.assertFalse(evaluate(condition, context("push", ref, message="")))
@@ -175,10 +174,7 @@ class SupersededGateTest(unittest.TestCase):
                     "refs/heads/release-next", "refs/heads/next-batch/42", "refs/heads/rc/0.70",
                     "refs/heads/feat-cmux-next-cloud-dev-stack"):
             with self.subTest(ref=ref):
-                self.assertTrue(evaluate(overlay, context("push", ref)))
                 self.assertTrue(evaluate(preflight, context("push", ref)))
-        self.assertFalse(evaluate(overlay, context("push", "refs/heads/cmux-tui-pin-abc", attempt=2)))
-        self.assertTrue(evaluate(overlay, context("workflow_dispatch", "refs/heads/lane/fix-thing")))
         self.assertTrue(evaluate(preflight, context("workflow_dispatch", "refs/heads/lane/fix-thing")))
         # A stale answer from the gate still stops the preflight.
         self.assertFalse(evaluate(preflight, context("push", "refs/heads/lane/x", attempt=2,

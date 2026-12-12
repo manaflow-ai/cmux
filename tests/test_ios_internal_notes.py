@@ -481,7 +481,7 @@ class WorkflowTests(unittest.TestCase):
         bounds = []
         for step in steps:
             name = step.splitlines()[0]
-            if "pattern: ci-infra-overlay-*" in step:  # RFD 0284's lay: a few KB from this run's own artifact
+            if "pattern: ci-infra-overlay-*" in step or "uses: ./.github/actions/ci-infra-lay" in step:  # RFD 0284's lay
                 continue
             if "upload-artifact" in step:  # the hand-off is a small file
                 bounds.append(3)

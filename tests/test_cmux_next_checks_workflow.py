@@ -4714,8 +4714,8 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
     # action, the RFD 0284 lay of ci-stable scripts/ci (this run's own overlay artifact: no token input, no
     # other run or repository; tests/test_ci_infra_overlay_steps.py), the stale-submodule reset and the action
     # itself (it exports CMUX_CI_CLIENT).
-    SETUP_USES = ("actions/checkout", "actions/download-artifact", "./.github/actions/fleet-client")
-    LAY_WITH = {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}
+    SETUP_USES = ("actions/checkout", "./.github/actions/ci-infra-lay", "./.github/actions/fleet-client")
+    LAY_WITH = {"path": "scripts/ci"}
     SETUP_RUNS = ("scripts/ci/reset-stale-submodules.sh",)
 
     def jobs(self) -> dict:
@@ -4761,9 +4761,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                         self.assertIn(step["uses"].split("@")[0], self.SETUP_USES)
                         if step["uses"].startswith("actions/checkout"):
                             self.assertIs(step["with"]["persist-credentials"], False)
-                        if step["uses"].startswith("actions/download-artifact"):
+                        if step["uses"] == "./.github/actions/ci-infra-lay":
                             self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
-                            self.assertEqual(step.get("with"), self.LAY_WITH, "only this run's overlay, no token")
+                            self.assertEqual(step.get("with"), self.LAY_WITH, "only ci-stable scripts/ci, no token input")
                         continue
                     if step.get("run") in self.SETUP_RUNS:
                         continue

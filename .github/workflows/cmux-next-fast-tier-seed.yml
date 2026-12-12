@@ -50,13 +50,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: cmux-next-fast-tier-seed
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml), RFD 0200 tier 3, behind
   # a switch checked in here, on by default like every other base-coalesce caller: only
   # vars.NEXT_FAST_TIER_SEED_COALESCE == '0' runs every push again (coordinators set no repo variables, forum
@@ -194,7 +187,7 @@ jobs:
   # fast tier jobs on 2026-11-23 (job 137511000146); with the pin cached they fetch
   # nothing. A pin the bucket holds exits after one HEAD request.
   ghostty-next-gitdir:
-    needs: [ci-infra-overlay, coalesce]
+    needs: [coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the ghostty-next submodule cache
     concurrency:
@@ -227,13 +220,12 @@ jobs:
             scripts/ghostty-zig-version.sh
             cmux-tui/build-support/notices/toolchains/toolchains.json
             cmux-tui/bindings/zig/build.zig.zon
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Save the ghostty-next git directory at its pin
         env:
@@ -292,7 +284,7 @@ jobs:
   # (697 / 580 / 1,357 s at p90) on 2026-11-23. scripts/ci/toolchain-r2.sh restore reads these copies; a key
   # the bucket holds exits after one HEAD request, and a failed seed is only a miss for the readers.
   toolchains:
-    needs: [ci-infra-overlay, coalesce]
+    needs: [coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the pinned Node, Bun and Rust copies
     concurrency:
@@ -316,13 +308,12 @@ jobs:
             scripts/ci/toolchain-archives.sha256
             cmux-tui/rust-toolchain.toml
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Save the pinned Node, Bun and Rust
         continue-on-error: true
@@ -359,7 +350,7 @@ jobs:
   # GitHub copy grew by carrying each week's leftovers into the next. A week's key R2 already has costs one
   # HEAD request per push.
   playwright-apt:
-    needs: [ci-infra-overlay, coalesce]
+    needs: [coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed Playwright's apt packages
     concurrency:
@@ -381,13 +372,12 @@ jobs:
             scripts/ci/r2-cache.sh
             scripts/ci/lan_cache_fetch.py
             .gitmodules
+            .github/actions/ci-infra-lay
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       - name: Save this week's Playwright apt packages
         # A failed seed is only a miss for the readers (they download from the mirror); it never reds this workflow.
@@ -413,7 +403,7 @@ jobs:
           done
 
   seed:
-    needs: [ci-infra-overlay, due]
+    needs: [due]
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' && !cancelled() && needs.due.result == 'success' }}
     name: Seed the fast-tier build cache (${{ matrix.pool }})
     strategy:
@@ -463,10 +453,8 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        uses: ./.github/actions/ci-infra-lay
         with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
           path: scripts/ci
       # The due job judged this pool by its workspace path's seeds, so the build runs
       # at that path: the checkout itself, an APFS clone of it beside it, or, on an
@@ -502,6 +490,11 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ matrix.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.root.outputs.root != ''"
+        uses: ./.github/actions/ci-infra-lay
+        with:
+          path: "${{ matrix.workspace }}/scripts/ci"
       # Before the build: the times the products are built from. The fast tier
       # replays them onto every file whose content is unchanged.
       - name: Record the build's input times
