@@ -1370,11 +1370,15 @@ fn a_whole_remount_after_the_head_daemon_ended_opens_the_barrier() {
     }
     drop(ended);
     assert!(matches!(probe(&at).unwrap(), Probe::Incomplete));
+    // A turn meanwhile waits for the Mac to mount it again, not refused as a failed copy
+    // (acpmux `repo_sync.rs`).
+    assert!(cmux_git::sync_barrier::ended_projection(&at));
 
     // The Mac's extend finds no mount and sends the whole folder.
     let (answer, full_mac, full_served) = dial(json!({}), full);
     assert_eq!(answer["ok"], true, "{answer}");
     assert!(matches!(probe(&at).unwrap(), Probe::Ready(_)));
+    assert!(!cmux_git::sync_barrier::ended_projection(&at));
     assert!(at.join("tail/x.txt").exists());
 
     full_mac.shutdown(std::net::Shutdown::Both).unwrap();

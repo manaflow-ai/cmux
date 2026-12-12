@@ -220,6 +220,47 @@ fn an_ended_head_sync_is_marked_ready_by_the_whole_remount() {
     assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
 }
 
+/// A Cloud chat on a folder of the person's Mac, after the machine paused: the daemon that held
+/// its head sync restarted at the resume before the Mac's whole listing, and every turn was
+/// refused "retry syncing the repository" (9 of 15 machines, 2026-12-03). A projected sync that
+/// ended short of ready says it is the Mac's to mount again; a failed git seed, a live sync and a
+/// ready folder do not, and the whole remount clears it.
+#[test]
+fn a_projected_head_that_ended_before_its_extend_waits_for_the_mac_not_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    let inside = repo.join("src/main.rs");
+
+    // No sync: nothing to wait for.
+    assert!(!ended_projection(&repo));
+
+    // A failed git seed (no projection): refused as before.
+    drop(Sync::begin(&repo).unwrap());
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert!(!ended_projection(&repo));
+
+    // A projected head, live: still syncing, not ended.
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.projected().unwrap();
+    sync.head_ready();
+    assert!(!ended_projection(&repo));
+    // Its daemon ends before the extend: the folder and a path inside it wait for the Mac.
+    drop(sync);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert!(ended_projection(&repo));
+    assert!(ended_projection(&inside));
+
+    // The Mac's whole remount marks it ready: nothing ended any more.
+    assert_eq!(reopen_ended(&repo).unwrap(), Reopen::Marked);
+    assert!(matches!(probe(&repo).unwrap(), Probe::Ready(_)));
+    assert!(!ended_projection(&repo));
+
+    // A git seed after it starts with no projection note left over.
+    drop(Sync::begin(&repo).unwrap());
+    assert!(matches!(probe(&repo).unwrap(), Probe::Incomplete));
+    assert!(!ended_projection(&repo));
+}
+
 /// A probe leases every folder of a path, and the path itself unless it is a regular file: no
 /// producer begins at a file. Each tool call's probe made one lease file per file it named.
 #[test]

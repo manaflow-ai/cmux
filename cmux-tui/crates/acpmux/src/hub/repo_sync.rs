@@ -17,6 +17,13 @@ pub(super) type Ready = cmux_git::sync_barrier::Ready;
 #[cfg(not(unix))]
 pub(super) type Ready = ();
 
+/// How long a turn waits for the person's Mac to mount a projected folder again
+/// ([`cmux_git::sync_barrier::ended_projection`]): its daemon ended before the Mac's whole listing
+/// (a restart at the machine's resume), and the Mac's next dial mounts it whole, which marks it
+/// ready. The first prompt after a resume races that dial.
+#[cfg(unix)]
+const PROJECTION_RECONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Only an active sync retries, for as long as it runs: its producer holds the marker's lock
 /// while it lives, and a failed or dead one leaves the checkout incomplete. Failure,
 /// cancellation and unreadable state refuse the operation; none turns a partial checkout into
@@ -98,14 +105,25 @@ async fn wait_until(
     {
         use cmux_git::sync_barrier::{Probe, probe};
         let started = tokio::time::Instant::now();
+        // When this wait first saw the folder as a projection whose daemon ended
+        // ([`PROJECTION_RECONNECT_WAIT`] counts from then, not from the turn's start): a sync that
+        // ran live for minutes and then ended still gives the Mac its whole window. A live sync
+        // seen again clears it.
+        let mut ended_since: Option<tokio::time::Instant> = None;
         loop {
             if cancelled() {
                 return Err(super::turns::stopped_before_prompt());
             }
             let path = path.clone();
-            let state = tokio::task::spawn_blocking(move || probe(&path))
-                .await
-                .map_err(|error| RpcError::internal(error.to_string()))?
+            let (state, projection) = tokio::task::spawn_blocking(move || {
+                let state = probe(&path);
+                let projection = matches!(state, Ok(Probe::Incomplete))
+                    && cmux_git::sync_barrier::ended_projection(&path);
+                (state, projection)
+            })
+            .await
+            .map_err(|error| RpcError::internal(error.to_string()))?;
+            let state = state
                 .map_err(|error| refusal(format!("cannot read repository sync state: {error}")))?;
             if cancelled() {
                 return Err(super::turns::stopped_before_prompt());
@@ -127,12 +145,24 @@ async fn wait_until(
                     );
                     return Ok(None);
                 }
+                // A folder of the person's Mac whose daemon ended before its whole listing: the
+                // Mac mounts it again when it reconnects. Wait a while for that, never on an
+                // empty or dead mount as if it were the folder.
+                Probe::Incomplete if projection => {
+                    let since = *ended_since.get_or_insert_with(|| {
+                        tracing::info!(session = %session.id, "projected folder ended short of its whole listing; waiting for the Mac to mount it again");
+                        tokio::time::Instant::now()
+                    });
+                    if since.elapsed() >= PROJECTION_RECONNECT_WAIT {
+                        return Err(projection_away());
+                    }
+                }
                 Probe::Incomplete => {
                     return Err(refusal(
                         "repository sync did not complete; retry syncing the repository",
                     ));
                 }
-                Probe::HeadReady | Probe::Syncing => {}
+                Probe::HeadReady | Probe::Syncing => ended_since = None,
             }
             // No timer remains after ready/cancel/failure. Unlike a blocking
             // flock, this wait cannot strand a worker after the turn is stopped.
@@ -144,4 +174,17 @@ async fn wait_until(
 #[cfg(unix)]
 fn refusal(message: impl Into<String>) -> RpcError {
     RpcError::new(-32000, message).with_data(json!({"reason": "repo_sync_incomplete"}))
+}
+
+/// A projected folder the Mac has not mounted again within [`PROJECTION_RECONNECT_WAIT`]: the
+/// person cannot "retry syncing"; their Mac reconnects the folder by itself while cmux runs there.
+#[cfg(unix)]
+pub(super) fn projection_away() -> RpcError {
+    RpcError::new(
+        -32000,
+        "this folder is read from the person's Mac, which has not connected it to this machine \
+         since the machine resumed; it reconnects by itself while cmux is open on that Mac. \
+         Send the message again once it does",
+    )
+    .with_data(json!({"reason": "projection_away"}))
 }

@@ -25,6 +25,13 @@
 //! `<marker>.want` ([`Sync::wants`]), and the producer fills it next. Both files are
 //! emptied by [`Sync::begin`], and the ledger is read only while its producer holds
 //! the owner lock past its head, so no earlier sync's ledger is ever believed.
+//!
+//! A producer that projects a folder of the person's Mac (cmux-tui `projection.rs`, a head mount
+//! the Mac's whole listing extends) says so ([`Sync::projected`]) in `<marker>.projected`, which
+//! [`Sync::begin`] empties too. Such a folder left short of ready by its producer's end (the
+//! daemon restarted at a Cloud machine's resume, before the extend) is no failed copy: the Mac
+//! mounts it again whole when it reconnects, which marks it ready (`reopen_ended`). A reader
+//! tells the two apart with [`ended_projection`].
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -49,6 +56,8 @@ pub struct Sync {
     /// `<marker>.partial` ([`partial`]): written by [`Sync::complete_partial`], removed by
     /// [`Sync::complete`].
     partial: PathBuf,
+    /// `<marker>.projected`, emptied when this sync began ([`Sync::projected`]).
+    projected: PathBuf,
 }
 
 /// Shared locks stay held through the caller's write, preventing a new seed
@@ -111,6 +120,37 @@ fn want_ledger(folder: &Path) -> io::Result<PathBuf> {
 
 fn partial_note(folder: &Path) -> io::Result<PathBuf> {
     sidecar(folder, ".partial")
+}
+
+fn projected_note(folder: &Path) -> io::Result<PathBuf> {
+    sidecar(folder, ".projected")
+}
+
+/// Whether `path` is short of ready because of a projection of the person's Mac whose producer
+/// ended before its whole listing ([`Sync::projected`]; module docs): its nearest folder that
+/// has a marker which no producer holds and which does not say ready. False for a live sync, a
+/// ready folder, one with no sync, and a git seed that failed. Only reads.
+pub fn ended_projection(path: &Path) -> bool {
+    let Ok(path) = resolved(path) else { return false };
+    for folder in path.ancestors().filter(|folder| folder.parent().is_some()) {
+        let Ok(marker_path) = marker(folder) else { return false };
+        let file = match open(&marker_path, false) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return false,
+        };
+        // A producer still holds it: live, not ended.
+        let Ok(Ok(mut held)) = try_take(file, Kind::Shared) else { continue };
+        let mut byte = [0];
+        if held.file_mut().read(&mut byte).is_ok_and(|n| n == 1) && byte[0] == b'1' {
+            continue;
+        }
+        return projected_note(folder)
+            .ok()
+            .and_then(|note| std::fs::read(note).ok())
+            .is_some_and(|text| text.first() == Some(&b'1'));
+    }
+    false
 }
 
 /// Why `folder` is ready with only part of its files ([`Sync::complete_partial`]): its copy's
@@ -314,7 +354,9 @@ impl Sync {
         open(&filled, true)?.set_len(0)?;
         open(&want, true)?.set_len(0)?;
         let partial = partial_note(folder)?;
-        Ok(Self { marker, head: Some(head), owner: Some(owner), filled, want, partial })
+        let projected = projected_note(folder)?;
+        open(&projected, true)?.set_len(0)?;
+        Ok(Self { marker, head: Some(head), owner: Some(owner), filled, want, partial, projected })
     }
 
     /// These parts of the checkout are in place ([`ledger_holds`] says what a line holds).
@@ -357,6 +399,17 @@ impl Sync {
     pub fn head_ready(&mut self) {
         // The drop unlocks it.
         self.head = None;
+    }
+
+    /// This sync projects a folder of the person's Mac ([`ended_projection`]): one that ends short
+    /// of ready is the Mac's to mount again, not a failed copy.
+    pub fn projected(&mut self) -> io::Result<()> {
+        let mut note = open(&self.projected, true)?;
+        note.set_len(0)?;
+        note.write_all(b"1")?;
+        // Durable before the head is in place: a machine that stops uncleanly must not keep the
+        // marker short of ready and lose this note, which is the permanent refusal again.
+        note.sync_data()
     }
 
     /// A failed durability step leaves the barrier incomplete.
