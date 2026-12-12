@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48961320886",
+  "recorded_at": "2026-12-12T10:18:57Z",
+  "reason": "cmux-tui 09d4f0bfa57d changes the image's cmux-tui (pinned 01665e2f567f)",
+  "dry_run": false,
+  "cmux_tui": "09d4f0bfa57d352179a33c60c5225efb2d50eb4d",
+  "fixes": [
+    {
+      "sha": "d3c755792b493c61d0849529d3cc913b8e3a40c6",
+      "mergedAt": "2026-12-12T09:01:57Z",
+      "subject": "cmux-tui: compile the Windows cargo check again (#70474)"
+    },
+    {
+      "sha": "6bf3bedb5f7b98ebde5fdb3786564d8ecb67ad09",
+      "mergedAt": "2026-12-12T08:57:00Z",
+      "subject": "cmux-tui-hook: preserve OpenCode --model/-m on session resume (#81281)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-12T10:18:57Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
