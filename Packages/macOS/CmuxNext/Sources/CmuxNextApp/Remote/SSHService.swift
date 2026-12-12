@@ -90,13 +90,8 @@ final class SSHService {
 
     func start() {
         observers.append(Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
-                self?.wakeAll(.appActivated)
-            }
-        })
-        observers.append(Task { [weak self] in
-            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification) {
-                self?.wakeAll(.systemWake)
+            for await signal in ReturnSignals.stream() {
+                self?.wakeAll(.init(signal))
             }
         })
         let machines = machines
