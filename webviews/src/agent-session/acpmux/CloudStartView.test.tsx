@@ -307,23 +307,26 @@ test("a plan refusal opens the pricing dialog over the message, with no startup 
   const pricing = document.querySelector('[role="dialog"]')!;
   expect(document.getElementById(pricing.getAttribute("aria-labelledby")!)?.textContent).toBe("Cloud needs a plan");
   expect(pricing.textContent).toContain("Your message sends as soon as your plan is active.");
-  // Smallest first, cmux NEXT Pro featured; each card names its monthly price and compute specs.
+  // Smallest first, cmux NEXT Pro featured; each card names its monthly price and machine limits.
   const cards = [...pricing.querySelectorAll<HTMLElement>("article[data-plan]")];
   expect(cards.map((el) => [el.dataset.plan, el.dataset.featured === "true"])).toEqual([
     ["next_plus", false],
     ["next_pro", true],
     ["next_max", false],
   ]);
-  for (const fact of [
-    "$10/mo",
-    "4 vCPU, 16 GB RAM",
+  expect(cards.map((el) => el.querySelector(".acpmux-pricing-card__price")?.textContent)).toEqual([
+    "$20/mo",
     "$50/mo",
-    "8 vCPU, 32 GB RAM",
     "$200/mo",
-    "32 vCPU, 64 GB RAM",
-    "Popular",
-  ])
-    expect(pricing.textContent).toContain(fact);
+  ]);
+  expect(
+    cards.map((el) => Array.from(el.querySelectorAll(".acpmux-pricing-card__specs li"), (li) => li.textContent)),
+  ).toEqual([
+    ["4 vCPU, 16 GB RAM", "64 GB disk per VM", "Up to 8 machines", "30,000 machine minutes"],
+    ["8 vCPU, 32 GB RAM", "128 GB disk per VM", "Up to 32 machines", "75,000 machine minutes"],
+    ["32 vCPU, 64 GB RAM", "256 GB disk per VM", "Up to 64 machines", "300,000 machine minutes"],
+  ]);
+  expect(pricing.textContent).toContain("Popular");
   expect([...pricing.querySelectorAll("footer button")].map((b) => b.getAttribute("data-action"))).toEqual([
     "run-here",
     "see-all-plans",
