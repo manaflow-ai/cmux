@@ -8,7 +8,9 @@
 //!   pressure warn, swap growing at the budget's rate), or the load reached
 //!   [`LOAD_WARN_FRACTION`] of its limit, before acpmux would warn;
 //! - critical: memory pressure is critical, or two parts are over at once
-//!   (a busy CPU alone is a busy Mac, not a freeze; Leo: "just limit it nicer").
+//!   (a busy CPU alone is a busy Mac, not a freeze; Leo: "just limit it nicer"),
+//!   or launchd holds half the Mach ports at which macOS panics
+//!   ([`crate::launchd_ports::CRITICAL`]).
 //!
 //! A level rises on the first verdict that reaches it and falls only after
 //! `calm_samples` verdicts in a row below it; a load warning also holds until
@@ -61,6 +63,9 @@ pub struct Reading {
     #[serde(default)]
     pub load1: Option<f64>,
     pub load_limit: f64,
+    /// launchd's Mach port names (macOS); `None` when not read.
+    #[serde(default)]
+    pub launchd_ports: Option<u64>,
 }
 
 impl From<&crate::Verdict> for Reading {
@@ -70,13 +75,15 @@ impl From<&crate::Verdict> for Reading {
             over: v.over.clone(),
             load1: v.load1,
             load_limit: v.load_limit,
+            launchd_ports: v.launchd_ports,
         }
     }
 }
 
 /// The level `reading` alone calls for while the app shows `holding`.
 pub fn level_for(reading: &Reading, holding: Level) -> Level {
-    if reading.pressure == "critical" || reading.over.len() >= 2 {
+    let launchd_near_cap = reading.launchd_ports.is_some_and(crate::launchd_ports::is_critical);
+    if reading.pressure == "critical" || reading.over.len() >= 2 || launchd_near_cap {
         return Level::Critical;
     }
     if !reading.over.is_empty() {

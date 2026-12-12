@@ -15,6 +15,7 @@ default = ["tokio"]
 tokio = ["dep:tokio"]
 
 [dependencies]
+cmux-process = { workspace = true }
 dirs = "6"
 libc = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

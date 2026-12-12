@@ -222,6 +222,10 @@ pub struct Sample {
     pub lateness_p95_ms: Option<f64>,
     /// The share of timer wakes more than 5 ms late (0..1).
     pub lateness_over_5ms_share: Option<f64>,
+    /// macOS: launchd's Mach port names, the last read of [`launchd_ports::current`] (at most
+    /// every 10 minutes). Judged: at [`launchd_ports::OVER`] the host is over budget, because
+    /// at [`launchd_ports::PORT_CAP`] launchd aborts and macOS panics.
+    pub launchd_ports: Option<u64>,
 }
 
 /// Reads a [`Sample`]; tests inject their own.
@@ -257,6 +261,13 @@ pub struct Verdict {
     /// The seconds the ring behind `cpu_p50_pct` covers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_window_s: Option<f64>,
+    /// launchd's Mach port names (macOS), as [`Sample::launchd_ports`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub launchd_ports: Option<u64>,
+    /// launchd is critical on its own ([`launchd_ports::is_critical`]). Written only when true;
+    /// the app's level reads it, so the line lives here alone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub launchd_ports_critical: bool,
     /// Why it is over budget, one phrase each; empty when within it.
     pub over: Vec<String>,
     pub ok: bool,
@@ -308,6 +319,9 @@ pub fn evaluate(
     if let Some(rate) = swap_mb_per_min.filter(|r| *r > f.swap_growth_mb_per_min) {
         over.push(format!("swap +{rate:.0} MB/min"));
     }
+    if let Some(ports) = sample.launchd_ports.filter(|p| *p >= launchd_ports::OVER) {
+        over.push(launchd_ports::reason(ports));
+    }
     let ok = over.is_empty();
     let warning = warning_line(host, &over);
     Verdict {
@@ -324,6 +338,8 @@ pub fn evaluate(
         cpu_busy_pct: sample.cpu_busy.and_then(busy_pct),
         cpu_p50_pct: None,
         cpu_window_s: None,
+        launchd_ports: sample.launchd_ports,
+        launchd_ports_critical: sample.launchd_ports.is_some_and(launchd_ports::is_critical),
         over,
         ok,
         warning,
@@ -419,6 +435,9 @@ pub use probe::{
     parse_psi_some_avg10, parse_thermal_millic_max, parse_vmstat_oom_kill, parse_vmstat_pswpout,
     parse_vmstat_reclaim, performance_cores, thermal_pressure_word,
 };
+
+// launchd's Mach port count, the limit that panics macOS: a read on its own thread, and the parser.
+pub mod launchd_ports;
 
 // Timer lateness, the interactive-speed signal (RFD 0072): a thread, and the pure window.
 pub mod lateness;

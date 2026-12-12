@@ -260,18 +260,21 @@ pub(crate) fn reading_at(level: crate::host_pressure::Level) -> Reading {
             over: Vec::new(),
             load1: Some(0.5),
             load_limit: 8.0,
+            launchd_ports: None,
         },
         Level::Warning => Reading {
             pressure: "normal".into(),
             over: vec!["load1 9.0 >= 8 (8 cores)".into()],
             load1: Some(9.0),
             load_limit: 8.0,
+            launchd_ports: None,
         },
         Level::Critical => Reading {
             pressure: "critical".into(),
             over: vec!["load1 20.0 >= 8 (8 cores)".into(), "memory pressure critical".into()],
             load1: Some(20.0),
             load_limit: 8.0,
+            launchd_ports: None,
         },
     }
 }
