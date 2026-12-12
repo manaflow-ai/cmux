@@ -1505,7 +1505,7 @@ jobs:
         with:
           name: objc-probe
           path: ${{ runner.temp }}/objc-probe/answers.json
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   autofix:
     name: autofix feat-cmux-next
