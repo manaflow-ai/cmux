@@ -433,6 +433,56 @@ class CheckPathGate(unittest.TestCase):
         self.assertEqual(api.dispatch("42", gate.BRANCH), 42687)
         self.assertIn("-F", api.calls[0])
 
+    # cosmic-gray, 2026-12-12 19:50-20:30Z: #81684, #81686, #81610 and #81652 refused with "gh api ... took over 60s"
+    # on four different endpoints, one after 1293 s of waiting, while gh-quota's shim waits up to 80 s for its hub to
+    # judge a call. One slow call is asked again; it never refuses the gate.
+    def test_a_gh_call_that_times_out_once_is_asked_again(self):
+        import subprocess
+        from unittest import mock
+        asked = []
+
+        def fake_run(cmd, **kwargs):
+            asked.append(kwargs.get("timeout"))
+            if len(asked) == 1:
+                raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+            return subprocess.CompletedProcess(cmd, 0, f"{TIP}\n", "")
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", fake_run), mock.patch.object(gate.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(api.tip(gate.BRANCH), TIP)
+        self.assertEqual(len(asked), 2)
+        self.assertIn("asking again", err.getvalue())
+
+    def test_each_gh_call_outlasts_the_shims_80s_hub_wait(self):
+        import subprocess
+        from unittest import mock
+        asked = []
+
+        def fake_run(cmd, **kwargs):
+            asked.append(kwargs.get("timeout"))
+            return subprocess.CompletedProcess(cmd, 0, f"{TIP}\n", "")
+
+        with mock.patch.object(gate.subprocess, "run", fake_run):
+            gate.Api("manaflow-ai/cmux").tip(gate.BRANCH)
+        self.assertGreater(asked[0], 80)
+
+    def test_a_gh_call_that_always_times_out_refuses_naming_its_endpoint(self):
+        import subprocess
+        from unittest import mock
+        asked = []
+
+        def fake_run(cmd, **kwargs):
+            asked.append(cmd)
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+        api = gate.Api("manaflow-ai/cmux")
+        with mock.patch.object(gate.subprocess, "run", fake_run), mock.patch.object(gate.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(gate.Refused, r"gh api repos/manaflow-ai/cmux/actions/workflows/\S+ took over"):
+                api.dispatch("42", gate.BRANCH)
+        self.assertEqual(len(asked), getattr(gate, "GH_ATTEMPTS", 3))
+
     def test_check_only_dispatches_nothing(self):
         landed = {(OLD, TIP): {"status": "ahead", "ahead_by": 1, "files": FILES_23365}}
         api = FakeApi([status(OLD)], compares=landed)
