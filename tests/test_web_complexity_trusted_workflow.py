@@ -997,14 +997,15 @@ def test_stale_branch_web_change_scans_only_its_own_files() -> None:
 def test_ephemeral_guard_admits_the_routed_runner() -> None:
     """The ephemeral-runner guard must pass the runner the job routes to.
 
-    cmux#48329 moved the job to cmux-gcp-pr-control-jit-x64 while the guard still
-    admitted only GitHub-hosted and Blacksmith names, so every run failed. A
+    cmux#48329 moved the job to the pr-control one-job label (now cmux-need-gate-control)
+    while the guard still admitted only GitHub-hosted and Blacksmith names, so every
+    run failed. A
     persistent pool runner (cmux-runner-pool-*) must still fail it.
     """
     import re
 
     job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["complexity"]
-    assert "cmux-gcp-pr-control-jit-x64" in job["runs-on"], job["runs-on"]
+    assert "cmux-need-gate-control" in job["runs-on"], job["runs-on"]
     guard = next(step for step in job["steps"] if step.get("name") == "Require an ephemeral runner")
     allowed = re.findall(r"!startsWith\(runner\.name, '([^']+)'\)", guard["if"])
     infixes = re.findall(r"!contains\(runner\.name, '([^']+)'\)", guard["if"])

@@ -25,8 +25,6 @@ LIST_ITEM = re.compile(r"^\s*-\s+")
 # in a reviewed CLA policy PR (scripts/ci/validate-cla-policy.rb pins their bytes).
 KEPT = {
     ".github/workflows/cla.yml": "CLA policy pin: its cmux-need-gate successor is pinned on main first, then it moves",
-    # A trusted policy file: the web complexity gate refuses any change to it outside its own reviewed update.
-    ".github/workflows/web-complexity-trusted.yml": "web complexity trusted policy: moves in its own reviewed update",
 }
 
 
