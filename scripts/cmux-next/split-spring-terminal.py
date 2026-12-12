@@ -129,6 +129,11 @@ if "--suite=graceful-swap" in sys.argv:
 if "--suite=infinite-tabs" in sys.argv:
     suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "measure", "infinite-tabs-cron.py")
     os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=infinite-tabs"])
+# `--suite=renderer-count`: Chromium renderer processes counted with the app empty, at N tabs, parked, and after every
+# tab closed, at N = 20 and 200: fails when closed tabs leave renderers behind (scripts/cmux-next/renderer-count.py).
+if "--suite=renderer-count" in sys.argv:
+    suite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "renderer-count.py")
+    os.execv(sys.executable, [sys.executable, suite] + [a for a in sys.argv[1:] if a != "--suite=renderer-count"])
 # `--suite=renderer-rest`: each Chromium renderer's footprint, pages and V8 heap every 5 s while the empty app rests,
 # then after a GC and a memory-pressure purge (scripts/cmux-next/renderer-rest.py, CMUX-571 ram-baseline).
 if "--suite=renderer-rest" in sys.argv:
