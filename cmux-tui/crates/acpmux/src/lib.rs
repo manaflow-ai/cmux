@@ -673,6 +673,7 @@ pub mod web_tailnet;
 pub mod wire_size;
 pub mod wireguard;
 pub(crate) mod wireguard_config;
+pub(crate) mod worker_term;
 pub mod workflow_journal;
 pub mod workflow_reply;
 pub mod workflow_runs;
