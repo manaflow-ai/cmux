@@ -3809,6 +3809,51 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
     assert found >= minimum, "setup-node inventory unexpectedly disappeared"
 
 
+def test_a_relayed_node_pin_read_by_a_step_script_is_judged_by_the_script() -> None:
+    # #79079 moved nightly.yml's inline run bodies into scripts/ci/nightly-steps/*.sh, decide's
+    # "Read the Node pins" among them. The relay check then judged the step's one-line `bash` call,
+    # which writes no output in a scratch tree, and failed every tree (base job
+    # dc3865708042240905b28e69: "nightly.yml:1238: job decide must read output node_version").
+    script = ROOT / "scripts" / "ci" / "nightly-steps" / "inline-01-read-the-node-pins.sh"
+    assert script.is_file(), script
+    with tempfile.TemporaryDirectory() as directory:
+        workflows = Path(directory)
+        (workflows / "w.yml").write_text(textwrap.dedent(f"""\
+            jobs:
+              decide:
+                steps:
+                  - id: node-pins
+                    run: bash {script.relative_to(ROOT)}
+              build:
+                needs: decide
+                steps:
+                  - uses: actions/setup-node@x
+                    with:
+                      node-version: ${{{{ needs.decide.outputs.node_version }}}}
+            """), encoding="utf-8")
+        _assert_setup_node_reads_a_pin_file(workflows, minimum=1)
+        # A script that writes no pin is still named.
+        (workflows / "w.yml").write_text(textwrap.dedent("""\
+            jobs:
+              decide:
+                steps:
+                  - id: node-pins
+                    run: bash scripts/ci/nightly-steps/no-such-step.sh
+              build:
+                needs: decide
+                steps:
+                  - uses: actions/setup-node@x
+                    with:
+                      node-version: ${{ needs.decide.outputs.node_version }}
+            """), encoding="utf-8")
+        try:
+            _assert_setup_node_reads_a_pin_file(workflows, minimum=1)
+        except AssertionError as error:
+            assert "job decide must read output node_version" in str(error), error
+        else:
+            raise AssertionError("a relay step that writes no pin passed")
+
+
 def test_setup_node_fails_on_a_pin_its_checkouts_cannot_have() -> None:
     # #44131 review: a job whose sparse checkout leaves out the pin setup-node reads fails before it
     # runs. Cone mode keeps the root's files (the pins too); no-cone keeps what its patterns name;
