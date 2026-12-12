@@ -35,6 +35,14 @@ final class AgentChatGalleryUITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testTitleMenu() {
+        for look in ["light", "dark"] {
+            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+            capture("answer-short", size: "default", look: look)
+        }
+    }
+
     /// The Mac's display-plan transcripts (I55, `mac-*`), as the chat opens and with every "Worked
     /// for" open, light and dark: the bottom of the chat, then a page at a time up to its top, for the
     /// side-by-side with the Mac pane's captures of the same transcripts. Attachments are named

@@ -5,6 +5,7 @@ import Foundation
 public enum LinkDeadline {
     public static func run<Value: Sendable>(
         timeout: Duration,
+        clock: any Clock<Duration> = ContinuousClock(),
         timeoutError: LinkError = LinkError(code: "reply_timeout", message: "reply timed out"),
         operation: @escaping @Sendable () async throws -> Value,
         onCancel: @escaping @Sendable () async -> Void = {},
@@ -12,7 +13,7 @@ public enum LinkDeadline {
     ) async throws -> Value {
         // Unstructured workers do not inherit a caller's cancellation.
         try Task.checkCancellation()
-        let race = LinkDeadlineRace(timeout: timeout, timeoutError: timeoutError,
+        let race = LinkDeadlineRace(sleepUntilTimeout: sleeper(clock, timeout: timeout), timeoutError: timeoutError,
                                     operation: operation, onCancel: onCancel, onDiscard: onDiscard)
         if timeout <= .zero {
             race.abandon(timeoutError)
@@ -20,10 +21,17 @@ public enum LinkDeadline {
         }
         return try await race.value()
     }
+
+    private static func sleeper<C: Clock<Duration>>(
+        _ clock: C, timeout: Duration
+    ) -> @Sendable () async throws -> Void {
+        let deadline = clock.now.advanced(by: timeout)
+        return { try await clock.sleep(until: deadline, tolerance: nil) }
+    }
 }
 
 private final class LinkDeadlineRace<Value: Sendable>: @unchecked Sendable { // crash-allow: immutable callbacks and lock-guarded state
-    private let timeout: Duration
+    private let sleepUntilTimeout: @Sendable () async throws -> Void
     private let timeoutError: LinkError
     private let operation: @Sendable () async throws -> Value
     private let onCancel: @Sendable () async -> Void
@@ -33,11 +41,11 @@ private final class LinkDeadlineRace<Value: Sendable>: @unchecked Sendable { // 
     private var continuation: CheckedContinuation<Value, any Error>?
     private var tasks: [Task<Void, Never>] = []
 
-    init(timeout: Duration, timeoutError: LinkError,
+    init(sleepUntilTimeout: @escaping @Sendable () async throws -> Void, timeoutError: LinkError,
          operation: @escaping @Sendable () async throws -> Value,
          onCancel: @escaping @Sendable () async -> Void,
          onDiscard: @escaping @Sendable (Value) async -> Void) {
-        self.timeout = timeout
+        self.sleepUntilTimeout = sleepUntilTimeout
         self.timeoutError = timeoutError
         self.operation = operation
         self.onCancel = onCancel
@@ -84,7 +92,7 @@ private final class LinkDeadlineRace<Value: Sendable>: @unchecked Sendable { // 
     }
 
     private func expire() async {
-        do { try await Task.sleep(for: timeout) } catch { return }
+        do { try await sleepUntilTimeout() } catch { return }
         abandon(timeoutError)
     }
 

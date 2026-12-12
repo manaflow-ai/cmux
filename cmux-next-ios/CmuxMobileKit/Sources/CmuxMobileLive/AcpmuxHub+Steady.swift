@@ -42,7 +42,7 @@ extension AcpmuxHub {
     /// Reads that change nothing on the Mac: safe to ask again on a fresh channel.
     nonisolated static let steadyMethods: Set<String> = [
         "_acpmux/sessions", "_acpmux/watch", "_acpmux/harnesses", "_acpmux/info",
-        "_acpmux/events", "_acpmux/models", "_acpmux/attachment", "_acpmux/status",
+        "_acpmux/events", "_acpmux/models", "_acpmux/attachment", "_acpmux/status", "_acpmux/race/list",
     ]
 
     /// The Mac's refusals of a channel that a fresh one answers: its credential, which the Mac app

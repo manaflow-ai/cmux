@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.task": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Task"}},"ar":{"stringUnit":{"state":"translated","value":"المهمة"}},"bs":{"stringUnit":{"state":"translated","value":"Zadatak"}},"da":{"stringUnit":{"state":"translated","value":"Opgave"}},"de":{"stringUnit":{"state":"translated","value":"Aufgabe"}},"es":{"stringUnit":{"state":"translated","value":"Tarea"}},"fr":{"stringUnit":{"state":"translated","value":"Tâche"}},"it":{"stringUnit":{"state":"translated","value":"Attività"}},"ja":{"stringUnit":{"state":"translated","value":"タスク"}},"km":{"stringUnit":{"state":"translated","value":"កិច្ចការ"}},"ko":{"stringUnit":{"state":"translated","value":"작업"}},"nb":{"stringUnit":{"state":"translated","value":"Oppgave"}},"pl":{"stringUnit":{"state":"translated","value":"Zadanie"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Tarefa"}},"ru":{"stringUnit":{"state":"translated","value":"Задача"}},"th":{"stringUnit":{"state":"translated","value":"งาน"}},"tr":{"stringUnit":{"state":"translated","value":"Görev"}},"uk":{"stringUnit":{"state":"translated","value":"Завдання"}},"vi":{"stringUnit":{"state":"translated","value":"Tác vụ"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"任务"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"任務"}}}}
+  },
+  "version": "1.0"
+}

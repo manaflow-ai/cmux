@@ -325,8 +325,8 @@ export type ComposerHandle = {
   /// Quote in Reply: appends after the draft regardless of focus, ready to type below.
   quoteReply(markdown: string): void;
   /// What it holds beyond acpmux's draft, for a page about to let go (`pane.wakeState`): file
-  /// chips and shell mode's unrun command. Shell runs and move chips stay with their page.
-  wakeState(): ComposerWake;
+  /// chips and shell mode's unrun command. `includeShell` also keeps run chips for an in-page panel.
+  wakeState(options?: { includeShell?: boolean }): ComposerWake;
   /// Sends the typed text and resolves once the host holds it: acpmux's draft with a session,
   /// else `chat.unsentDraft` (300 ms throttle flushed). Asked before a quit.
   settleDraft(): Promise<void>;
@@ -1575,8 +1575,10 @@ function ComposerFrame({
           field.current?.focus();
         }
       },
-      wakeState: () => {
-        const attachments = attachmentsRef.current.filter((chip) => !chip.shellRun);
+      wakeState: (options) => {
+        const attachments = options?.includeShell
+          ? attachmentsRef.current
+          : attachmentsRef.current.filter((chip) => !chip.shellRun);
         return {
           attachments,
           shell: shellRef.current.shell,

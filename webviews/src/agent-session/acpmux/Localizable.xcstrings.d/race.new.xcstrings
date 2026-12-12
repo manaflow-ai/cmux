@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.new": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"New race"}},"ar":{"stringUnit":{"state":"translated","value":"سباق جديد"}},"bs":{"stringUnit":{"state":"translated","value":"Nova utrka"}},"da":{"stringUnit":{"state":"translated","value":"Nyt løb"}},"de":{"stringUnit":{"state":"translated","value":"Neues Rennen"}},"es":{"stringUnit":{"state":"translated","value":"Nueva competencia"}},"fr":{"stringUnit":{"state":"translated","value":"Nouvelle course"}},"it":{"stringUnit":{"state":"translated","value":"Nuova gara"}},"ja":{"stringUnit":{"state":"translated","value":"新しいレース"}},"km":{"stringUnit":{"state":"translated","value":"ការប្រកួតថ្មី"}},"ko":{"stringUnit":{"state":"translated","value":"새 레이스"}},"nb":{"stringUnit":{"state":"translated","value":"Ny race"}},"pl":{"stringUnit":{"state":"translated","value":"Nowy wyścig"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Nova corrida"}},"ru":{"stringUnit":{"state":"translated","value":"Новая гонка"}},"th":{"stringUnit":{"state":"translated","value":"การแข่งขันใหม่"}},"tr":{"stringUnit":{"state":"translated","value":"Yeni yarış"}},"uk":{"stringUnit":{"state":"translated","value":"Нова гонка"}},"vi":{"stringUnit":{"state":"translated","value":"Cuộc đua mới"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"新竞赛"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"新競賽"}}}}
+  },
+  "version": "1.0"
+}

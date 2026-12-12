@@ -411,6 +411,7 @@ export type PaneBodyDeps = NewTabShown &
     /// The Environment card at the chat's top right (session-info/EnvironmentCard.tsx), null when off.
     environmentCardNode: React.JSX.Element | null;
     viewedSandbox: SandboxRun | undefined;
+    racePanel?: React.ReactNode;
     pendingWake: React.RefObject<ComposerWake | undefined>;
     sandboxWake: React.RefObject<ComposerWake | undefined>;
     setSandboxViewing: React.Dispatch<React.SetStateAction<boolean>>;
@@ -724,6 +725,7 @@ export function drawPaneBody({
   computerUsePreview,
   environmentCardNode,
   viewedSandbox,
+  racePanel,
   pendingWake,
   sandboxWake,
   setSandboxViewing,
@@ -1678,7 +1680,9 @@ export function drawPaneBody({
                     {snapshot.handoff.error}
                   </p>
                 )}
-                {viewedSandbox ? (
+                {racePanel ? (
+                  racePanel
+                ) : viewedSandbox ? (
                   // The person opened the tab's Sandboxed Run: it shows whatever the chat's state
                   // (its composer is hidden while it does).
                   <SandboxRunView

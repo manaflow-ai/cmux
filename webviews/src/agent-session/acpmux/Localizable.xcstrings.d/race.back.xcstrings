@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.back": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Back to chat"}},"ar":{"stringUnit":{"state":"translated","value":"العودة إلى المحادثة"}},"bs":{"stringUnit":{"state":"translated","value":"Nazad na chat"}},"da":{"stringUnit":{"state":"translated","value":"Tilbage til chat"}},"de":{"stringUnit":{"state":"translated","value":"Zurück zum Chat"}},"es":{"stringUnit":{"state":"translated","value":"Volver al chat"}},"fr":{"stringUnit":{"state":"translated","value":"Retour au chat"}},"it":{"stringUnit":{"state":"translated","value":"Torna alla chat"}},"ja":{"stringUnit":{"state":"translated","value":"チャットに戻る"}},"km":{"stringUnit":{"state":"translated","value":"ត្រឡប់ទៅជជែក"}},"ko":{"stringUnit":{"state":"translated","value":"채팅으로 돌아가기"}},"nb":{"stringUnit":{"state":"translated","value":"Tilbake til chat"}},"pl":{"stringUnit":{"state":"translated","value":"Wróć do czatu"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Voltar ao chat"}},"ru":{"stringUnit":{"state":"translated","value":"Вернуться в чат"}},"th":{"stringUnit":{"state":"translated","value":"กลับไปที่แชต"}},"tr":{"stringUnit":{"state":"translated","value":"Sohbete dön"}},"uk":{"stringUnit":{"state":"translated","value":"Повернутися до чату"}},"vi":{"stringUnit":{"state":"translated","value":"Quay lại trò chuyện"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"返回聊天"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"返回聊天"}}}}
+  },
+  "version": "1.0"
+}

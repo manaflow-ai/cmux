@@ -212,6 +212,22 @@ public final class AcpmuxHub {
     /// Where each chat keeps its newest records on this phone (nil: none kept, as in tests and
     /// Cloud chats). Set by the live coordinator before any chat opens.
     @ObservationIgnored public var transcriptCache: AgentTranscriptCache?
+    @ObservationIgnored private var raceReaders: [UUID: (parent: String, stream: AsyncStream<AgentRaceEvent>.Continuation)] = [:]
+
+    func raceEvents(parent: String) -> AsyncStream<AgentRaceEvent> {
+        let id = UUID()
+        return AsyncStream { continuation in
+            raceReaders[id] = (parent, continuation)
+            continuation.onTermination = { [weak self] _ in
+                Task { @MainActor in self?.raceReaders[id] = nil }
+            }
+        }
+    }
+
+    fileprivate func refreshRaces(parent: String? = nil) {
+        for reader in raceReaders.values where parent == nil || reader.parent == parent { reader.stream.yield(.refresh) }
+    }
+
     /// Watch-level events for the Feed: `(sessionId, notification)`.
     @ObservationIgnored public var onWatchEvent: (@MainActor (AcpmuxHub.WatchEvent) -> Void)?
     /// Signs an Allow or an answer with the phone's approval key
@@ -418,6 +434,7 @@ public final class AcpmuxHub {
             }
             let next = sessions
             isReady = true
+            refreshRaces()
             lastError = nil
             let waiters = readyWaiters
             readyWaiters = [:]
@@ -793,6 +810,11 @@ public final class AcpmuxHub {
         switch notification.method {
         case "_acpmux/event":
             let params = deltas.event(params)
+            if params["dir"]?.stringValue == "mux", params["kind"]?.stringValue == "race",
+               let msg = params["msg"], let race = try? AcpmuxRecords.decode(AgentModelRace.self, msg),
+               race.parent == sessionID {
+                for reader in raceReaders.values where reader.parent == race.parent { reader.stream.yield(.changed(race)) }
+            }
             if let sessionID {
                 for entry in sources[sessionID] ?? [] { entry.source?.receive(record: params) }
             }
@@ -834,6 +856,7 @@ public final class AcpmuxHub {
             // chats first, before the next notification: a record after the dropped ones must
             // be held for the refill, not applied ahead of it.
             for source in liveSources { source.refill() }
+            refreshRaces()
             // The watch runs again; its reply is not read, so one row is asked for, not the list.
             Task { [weak self] in
                 guard let self, let connection = self.connection else { return }
@@ -985,7 +1008,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// retries (a harness record, never `transcript`), so a retrying turn says so; and its
     /// `bookmarks` record, so a bookmark or pin made on the Mac shows here.
     static let chatKinds: JSONValue = .array(
-        ["transcript", "queue_updated", "queue_order", "queue_paused", "queue_resumed", "claude.system.api_retry", "bookmarks"]
+        ["transcript", "queue_updated", "queue_order", "queue_paused", "queue_resumed", "claude.system.api_retry", "bookmarks", "race"]
             .map { .string($0) })
     /// The sudo card's records (acpmux `hub/elevation.rs`), asked for only from a Mac whose acpmux
     /// serves `elevation-cards-v1`: an older one refuses an attach with more than 8 kinds.
@@ -2175,6 +2198,64 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
     }
 
+    public func races() async throws -> [AgentModelRace] {
+        let reply = try await raceCall("_acpmux/race/list", ["parent": .string(sessionID)])
+        return try AcpmuxRecords.decode([AgentModelRace].self, reply["races"] ?? .array([]))
+    }
+
+    public func startRace(prompt: String, candidates: [AgentRaceTarget], reviewer: AgentRaceTarget) async throws -> AgentModelRace {
+        let reply = try await raceCall("_acpmux/race/start", [
+            "parent": .string(sessionID), "prompt": .string(prompt),
+            "candidates": try AcpmuxRecords.convert(candidates, to: JSONValue.self),
+            "reviewer": try AcpmuxRecords.convert(reviewer, to: JSONValue.self)
+        ])
+        return try AcpmuxRecords.decode(AgentModelRace.self, reply)
+    }
+
+    public func cancelRace(_ id: String) async throws -> AgentModelRace {
+        let reply = try await raceCall("_acpmux/race/cancel", ["parent": .string(sessionID), "raceId": .string(id)])
+        return try AcpmuxRecords.decode(AgentModelRace.self, reply)
+    }
+
+    /// Readiness, list recovery, and the reply share one budget. Mutations use a single send.
+    nonisolated static let raceOperationTimeout: Duration = .seconds(30)
+
+    private func raceCall(_ method: String, _ params: [String: JSONValue]) async throws -> JSONValue {
+        let offline = LinkError(code: "offline", message: "Not connected to the Mac")
+        guard let hub else {
+            throw AgentFeatureUnavailable(Self.message(offline, macName: summary.macName))
+        }
+        do {
+            let clock = hub.steadyClock
+            return try await LinkDeadline.run(
+                timeout: Self.raceOperationTimeout,
+                clock: clock,
+                timeoutError: LinkError(code: "timeout", message: "no reply to \(method)"),
+                operation: { @MainActor in
+                    if !hub.isReady, hub.connection == nil { hub.onDown?() }
+                    if !hub.isReady {
+                        let ready = await hub.waitUntilReady(
+                            timeout: max(hub.readyGrace, LiveWorkspaceCreationBackend.agentsWait), clock: clock)
+                        try Task.checkCancellation()
+                        guard ready else { throw offline }
+                    }
+                    if method == "_acpmux/race/list" {
+                        return try await hub.request(method, .object(params))
+                    }
+                    return try await hub.requestOnce(method, .object(params), timeout: Self.raceOperationTimeout)
+                }
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as AcpmuxConnection.RPCError {
+            throw AgentFeatureUnavailable(error.message)
+        } catch {
+            throw AgentFeatureUnavailable(Self.message(error, macName: summary.macName))
+        }
+    }
+
+    public func raceEvents() -> AsyncStream<AgentRaceEvent> { hub?.raceEvents(parent: sessionID) ?? AsyncStream { $0.finish() } }
+
     public func handoffTargets() async throws -> [AgentHandoffTarget] {
         guard let hub else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
         // A workspace tab's folder is the Mac's as the sidebar spells it (`~/code/app`); acpmux
@@ -2781,6 +2862,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         startGapFill()
         emit(.historyLoading(false))
         saveKept()
+        // The attach now owns the live subscription. Reconcile anything that changed
+        // after the reconnect's list read but before this subscription was installed.
+        hub?.refreshRaces(parent: sessionID)
         // A read made while the link was down is told now, with the link back.
         if seenOwed { markSeen() }
         return false

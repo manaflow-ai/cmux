@@ -57,22 +57,13 @@ import WebKit
 enum DebugAgentPane {
     static let deadline = AgentPaneView.debugVerbDeadline
 
-    private static let functions: [String: String] = [
-        "seed_rows": "seedRows", "fling": "startFling", "fling_stats": "flingStats",
-        "perf_stats": "perfStats", "tick_watch": "tickWatch", "typing_stats": "typingStats", "reset_typing": "resetTyping",
-        "open_menu": "openMenu", "acp_log": "acpLog", "acp_log_export": "acpLogExport",
-        "chat_state": "chatState", "send_prompt": "sendPrompt", "new_chat": "newChat",
-        "select_session": "selectSession", "answer_permission": "answerPermission", "open_changes": "openChanges",
-        "set_model": "setModel", "models": "models", "stream": "stream", "pick_folder": "pickFolder",
-        "compose_send": "composeSend", "run_mode": "runMode", "toast": "toast", "select_text": "selectText",
-        "load_seed": "loadSeed", "load_run": "loadRun", "layout_watch": "layoutWatch", "idle_probe": "idleProbe", "paste_probe": "pasteProbe",
-    ]
+    private static let functions = AgentPaneDebugAutomationArguments.functions
 
     /// The chat verbs drive the chat as a person does, so each records a user gesture first: the
     /// relay treats a folder the verb names, a send, a pick or an answer as the user's (the trust
     /// question, not `transport.path_outside_roots`; cx-nn3e P0b). `answer_permission` records a click,
     /// as Allow once is one (cx-ocdz: an answer needs a fresh click). Measuring verbs record none.
-    static let userVerbs: Set<String> = ["new_chat", "send_prompt", "select_session", "answer_permission", "pick_folder", "compose_send", "run_mode"]
+    static let userVerbs = AgentPaneDebugAutomationArguments.userVerbs
 
     static func actAsUser(_ action: String, gestures: AgentPaneUserGestures) {
         if userVerbs.contains(action) { gestures.record(click: action == "answer_permission") }
@@ -199,7 +190,7 @@ enum DebugAgentPane {
             }
         }
         guard let function = functions[action] else {
-            return .object(["error": .string("unknown action; use seed_rows, fling, fling_stats, perf_stats, tick_watch, typing_stats, reset_typing, close_menus, open_menu, acp_log, acp_log_export, chat_state, send_prompt, new_chat, select_session, pick_folder, compose_send, run_mode, toast, answer_permission, open_changes, set_model, models, stream, layout_watch, idle_probe, readiness, cloud_auth, engine, focus_composer, composer_focused, click, query, open_subagent, resize_probe, pid, full_rate, gesture_state, session_info_action or inspector")])
+            return .object(["error": .string("unknown action; use seed_rows, fling, fling_stats, perf_stats, tick_watch, typing_stats, reset_typing, close_menus, open_menu, acp_log, acp_log_export, chat_state, send_prompt, new_chat, select_session, pick_folder, compose_send, run_mode, toast, answer_permission, open_changes, set_model, models, stream, layout_watch, idle_probe, race_start, race_state, readiness, cloud_auth, engine, focus_composer, composer_focused, click, query, open_subagent, resize_probe, pid, full_rate, gesture_state, session_info_action or inspector")])
         }
         do {
             let result = try await AgentPaneView.callDebugVerb(function, args: AgentPaneDebugAutomationArguments(action: action, parameters: params).values) {

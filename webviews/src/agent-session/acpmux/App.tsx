@@ -944,6 +944,8 @@ export { NewTabComposerChips, ChatComposerChips } from "./pane/ComposerChips";
 import { DefaultComposerChips } from "./pane/ComposerChips";
 import { drawPaneComposer } from "./pane/PaneComposer";
 import { drawPaneBody } from "./pane/PaneBody";
+import { RacePanel } from "./races/RacePanel";
+import type { RaceRecord } from "./races/model";
 import { usePaneHeld } from "./pane/paneHeld";
 import { preloadNewTabWhenIdle, useNewTabChunkDrawn } from "./newtab/newTabLoader";
 
@@ -1255,6 +1257,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [newSession, setNewSession] = useState(injectedStart?.newSession === true);
   /// The chat whose recorded history plays back read-only in its place (chat menu Replay, cx-osmw).
   const [replaying, setReplaying] = useState<string | undefined>();
+  const [raceParent, setRaceParent] = useState<string>();
+  const [raceInitial, setRaceInitial] = useState<RaceRecord>();
+  const raceWake = useRef<ComposerWake | undefined>(undefined);
   // Steer queue (steerQueue/, experiment): open state, the clock its ages read, and the person's record of where they stepped in.
   const [steering, setSteering] = useState(false);
   const [steerNow, setSteerNow] = useState(0);
@@ -6260,7 +6265,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     runHereSend.current = false;
     sendStartPrompt();
   }, [sandbox.mode]);
+  useEffect(() => {
+    raceWake.current = undefined;
+    setRaceParent(undefined);
+    setRaceInitial(undefined);
+  }, [snapshot.sessionId, newTabGeneration]);
   const viewedSandbox = sandboxViewing && snapshot.sessionId ? sandboxView : undefined;
+  const raceVisible = !!raceParent && raceParent === snapshot.sessionId;
+  const openRace = (race?: RaceRecord) => {
+    const parent = snapshotRef.current?.sessionId;
+    if (!parent || directClient.current?.selectedSession !== parent || (race && race.parent !== parent)) return;
+    if (!raceWake.current) raceWake.current = composerHandle.current?.wakeState({ includeShell: true });
+    setRaceInitial(race);
+    setRaceParent(parent);
+  };
   /// The chat view shows the tab's run as a card (SandboxRunView) with its own Check again.
   const sandboxCard =
     viewedSandbox !== undefined ||
@@ -8064,7 +8082,9 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     if (!entries.length) return [];
     const composer = closing ? undefined : composerHandle.current;
     // The chips the shown chat's composer keeps, which its kept chips are now (keptAttachments.ts).
-    const shownChips = closing ? (composerHandle.current?.wakeState().attachments ?? []) : undefined;
+    const shownChips = closing
+      ? (composerHandle.current?.wakeState().attachments ?? raceWake.current?.attachments ?? [])
+      : undefined;
     const where = whereHeldGoes(entries, snapshot.sessionId, Boolean(composer));
     const writes: Promise<unknown>[] = [];
     // `restore` puts what comes back first: the last goes in first so they read in order;
@@ -9632,6 +9652,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       earlyNewTab,
       checkSharedPart,
       automationView,
+      openRace,
+      raceWake,
       setShortcuts,
       setCloudPickRequest,
       setCloudStart,
@@ -10528,6 +10550,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const newBrowser = () => runSplitAction(HEADER_ACTIONS.browser, undefined, "open");
   const chatMenu = (): ChatMenuItem[] =>
     chatMenuItems({
+      openRace: snapshot.sessionId && directClient.current ? () => openRace() : undefined,
       paneView,
       accessGrants,
       archive,
@@ -12453,7 +12476,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       />
     ) : null;
   // The dock draws the composer (a draft restored after a refusal stays reachable even when the tab's run shows), with its quiet row: the dock's `data-foot` (bottomStack.css).
-  const dockFoot = (!sandboxHoldsChat || sandboxDraftMoved) && !viewedSandbox && (readOnlySubagent || !reviewing);
+  const dockFoot =
+    (!sandboxHoldsChat || sandboxDraftMoved) && !viewedSandbox && !raceVisible && (readOnlySubagent || !reviewing);
   // Managed banner's Hide: the chat is the person's again; the composer takes focus.
   const hideManaged = (sessionId: string) => {
     takeOverManaged(sessionId);
@@ -13036,7 +13060,25 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       onOpen={openImage}
     />
   );
+  const racePanel =
+    raceVisible && raceParent ? (
+      <RacePanel
+        key={raceParent}
+        parent={raceParent}
+        catalog={snapshot.catalog}
+        client={connected ? directClient.current : undefined}
+        initialRace={raceInitial}
+        onOpenSession={openOfferChat}
+        onClose={() => {
+          pendingWake.current = raceWake.current ?? pendingWake.current;
+          raceWake.current = undefined;
+          setRaceParent(undefined);
+          setRaceInitial(undefined);
+        }}
+      />
+    ) : undefined;
   const pane = drawPaneBody({
+    racePanel,
     held,
     cloudLast,
     modeFor,

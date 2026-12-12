@@ -318,6 +318,11 @@ public protocol AgentSessionSource: AnyObject {
     /// The chat's session status (`/status`, the Mac's Session status card): acpmux's own
     /// detail of the session, as labeled fields.
     func sessionStatus() async throws -> AgentSessionStatus
+    /// Model races under this chat, using the same Mac permissions as its other commands.
+    func races() async throws -> [AgentModelRace]
+    func startRace(prompt: String, candidates: [AgentRaceTarget], reviewer: AgentRaceTarget) async throws -> AgentModelRace
+    func cancelRace(_ id: String) async throws -> AgentModelRace
+    func raceEvents() -> AsyncStream<AgentRaceEvent>
     /// Harnesses this session can continue in.
     func handoffTargets() async throws -> [AgentHandoffTarget]
     /// Prepares (or returns the existing) continuation to `target`.
@@ -416,6 +421,13 @@ extension AgentSessionSource {
     public func sessionStatus() async throws -> AgentSessionStatus {
         throw AgentFeatureUnavailable("Status is unavailable for this chat.")
     }
+
+    public func races() async throws -> [AgentModelRace] { throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module)) }
+    public func startRace(prompt: String, candidates: [AgentRaceTarget], reviewer: AgentRaceTarget) async throws -> AgentModelRace {
+        throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module))
+    }
+    public func cancelRace(_ id: String) async throws -> AgentModelRace { throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module)) }
+    public func raceEvents() -> AsyncStream<AgentRaceEvent> { AsyncStream { $0.finish() } }
 
     public func handoffTargets() async throws -> [AgentHandoffTarget] {
         throw AgentFeatureUnavailable("This session can't continue in another agent.")

@@ -173,6 +173,7 @@ public final class AgentChatSurface {
     public var showArtifacts = false
     /// `/status`'s sheet while it is up.
     var showStatus = false
+    var showRaces = false
     /// The Copy rows' sheet (the Mac's AgentChatCopyActionCatalog).
     public var showCopyChoices = false
     /// Text and Width's sheet.
@@ -714,7 +715,7 @@ public struct AgentChatTranscript: View {
 
     /// A sheet or a full-screen preview this transcript presents covers it.
     private var covered: Bool {
-        filePreview != nil || surface.showArtifacts || surface.showStatus || surface.showCopyChoices
+        filePreview != nil || surface.showArtifacts || surface.showStatus || surface.showRaces || surface.showCopyChoices
             || surface.showDisplaySettings || surface.editingEarlier != nil
     }
 
@@ -791,6 +792,9 @@ public struct AgentChatTranscript: View {
         }
         .sheet(isPresented: $surface.showArtifacts) {
             SessionArtifactsSheet(store: store, surface: surface)
+        }
+        .sheet(isPresented: $surface.showRaces) {
+            AgentRaceSheet(store: store, actions: surface.tabActions)
         }
         .sheet(isPresented: $surface.showStatus) {
             SessionStatusSheet(store: store)
@@ -1173,6 +1177,8 @@ public struct AgentParityMenuItems: View {
             if store.source.supportsCheckpoints {
                 Button("Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }
             }
+            Button(String(localized: "race.title", defaultValue: "Model race", bundle: .module), systemImage: "flag.checkered") { surface.showRaces = true }
+                .accessibilityIdentifier("chat.race.open")
             Button("Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff }
         }
     }

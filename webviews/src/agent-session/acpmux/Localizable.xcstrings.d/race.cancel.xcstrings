@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.cancel": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Cancel race"}},"ar":{"stringUnit":{"state":"translated","value":"إلغاء السباق"}},"bs":{"stringUnit":{"state":"translated","value":"Otkaži utrku"}},"da":{"stringUnit":{"state":"translated","value":"Annuller løb"}},"de":{"stringUnit":{"state":"translated","value":"Rennen abbrechen"}},"es":{"stringUnit":{"state":"translated","value":"Cancelar competencia"}},"fr":{"stringUnit":{"state":"translated","value":"Annuler la course"}},"it":{"stringUnit":{"state":"translated","value":"Annulla gara"}},"ja":{"stringUnit":{"state":"translated","value":"レースをキャンセル"}},"km":{"stringUnit":{"state":"translated","value":"បោះបង់ការប្រកួត"}},"ko":{"stringUnit":{"state":"translated","value":"레이스 취소"}},"nb":{"stringUnit":{"state":"translated","value":"Avbryt race"}},"pl":{"stringUnit":{"state":"translated","value":"Anuluj wyścig"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Cancelar corrida"}},"ru":{"stringUnit":{"state":"translated","value":"Отменить гонку"}},"th":{"stringUnit":{"state":"translated","value":"ยกเลิกการแข่งขัน"}},"tr":{"stringUnit":{"state":"translated","value":"Yarışı iptal et"}},"uk":{"stringUnit":{"state":"translated","value":"Скасувати гонку"}},"vi":{"stringUnit":{"state":"translated","value":"Hủy cuộc đua"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"取消竞赛"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"取消競賽"}}}}
+  },
+  "version": "1.0"
+}

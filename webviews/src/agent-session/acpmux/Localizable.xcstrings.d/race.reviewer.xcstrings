@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.reviewer": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Reviewer"}},"ar":{"stringUnit":{"state":"translated","value":"المراجع"}},"bs":{"stringUnit":{"state":"translated","value":"Recenzent"}},"da":{"stringUnit":{"state":"translated","value":"Bedømmer"}},"de":{"stringUnit":{"state":"translated","value":"Prüfer"}},"es":{"stringUnit":{"state":"translated","value":"Revisor"}},"fr":{"stringUnit":{"state":"translated","value":"Évaluateur"}},"it":{"stringUnit":{"state":"translated","value":"Revisore"}},"ja":{"stringUnit":{"state":"translated","value":"レビュアー"}},"km":{"stringUnit":{"state":"translated","value":"អ្នកពិនិត្យ"}},"ko":{"stringUnit":{"state":"translated","value":"검토자"}},"nb":{"stringUnit":{"state":"translated","value":"Anmelder"}},"pl":{"stringUnit":{"state":"translated","value":"Recenzent"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Revisor"}},"ru":{"stringUnit":{"state":"translated","value":"Рецензент"}},"th":{"stringUnit":{"state":"translated","value":"ผู้ตรวจสอบ"}},"tr":{"stringUnit":{"state":"translated","value":"İnceleyici"}},"uk":{"stringUnit":{"state":"translated","value":"Рецензент"}},"vi":{"stringUnit":{"state":"translated","value":"Người đánh giá"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"评审者"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"審核者"}}}}
+  },
+  "version": "1.0"
+}

@@ -112,6 +112,7 @@ struct AgentChatGalleryHost: View {
     @State private var store: AgentChatStore
     @State private var surface = AgentChatSurface()
     @State private var ready = false
+    @State private var raceDestination: GalleryRaceDestination?
 
     init(scenario: AgentChatGalleryScenario, pushed: Bool = false) {
         self.scenario = scenario
@@ -124,9 +125,9 @@ struct AgentChatGalleryHost: View {
     var body: some View {
         Group {
             if pushed {
-                AgentChatScreen(store: store, surface: surface)
+                chat
             } else {
-                NavigationStack { AgentChatScreen(store: store, surface: surface) }
+                NavigationStack { chat }
             }
         }
         .overlay(alignment: .topLeading) {
@@ -139,9 +140,23 @@ struct AgentChatGalleryHost: View {
         .task { await prepare() }
     }
 
+    private var chat: some View {
+        AgentChatScreen(store: store, surface: surface)
+            .navigationDestination(item: $raceDestination) { destination in
+                AgentChatGalleryHost(scenario: destination.scenario, pushed: true)
+                    .accessibilityIdentifier("chatGallery.raceSession.\(destination.id)")
+            }
+    }
+
     private func prepare() async {
         surface.text = scenario.draft ?? ""
         surface.attachments = scenario.attachments
+        if scenario.modelRaces != nil {
+            surface.tabActions = AgentChatTabActions(fork: {}, editAndResend: { _, _ in false },
+                openSession: { session, harness, title in
+                    raceDestination = GalleryRaceDestination(id: session, harness: harness, title: title ?? "")
+                })
+        }
         // The replay is one batch on the store's own task: wait for it to land.
         for _ in 0..<100 where store.turns.isEmpty && scenario.expectsTurns {
             try? await Task.sleep(for: .milliseconds(20))
@@ -151,6 +166,7 @@ struct AgentChatGalleryHost: View {
         scenario.after?(store)
         if scenario.focus { surface.composerFocused = true }
         try? await Task.sleep(for: .milliseconds(400))
+        if scenario.showModelRaces { surface.showRaces = true }
         ready = true
     }
 
@@ -191,6 +207,21 @@ enum GalleryOpen: Hashable {
     case worked
 }
 
+/// The actual chat screen opened from a candidate or winner in the race fixture.
+private struct GalleryRaceDestination: Hashable, Identifiable {
+    let id: String
+    let harness: String
+    let title: String
+
+    @MainActor var scenario: AgentChatGalleryScenario {
+        .init(id: id, group: "Model races", title: "Race candidate chat",
+              harness: harness == "codex" ? .codex : .claude,
+              events: AgentChatGalleryFixtures.turn("candidate", title, [
+                AgentChatGalleryFixtures.say("Candidate session \(id).", "candidate-reply"),
+              ]))
+    }
+}
+
 /// A step of a scenario's live part, played after its replay.
 enum GalleryStep {
     case event(AgentSessionEvent)
@@ -213,16 +244,69 @@ final class GallerySession: AgentSessionSource {
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
     private var player: Task<Void, Never>?
     private var sent = 0
+    private var raceRecords: [AgentModelRace]
+    private var raceContinuation: AsyncStream<AgentRaceEvent>.Continuation?
 
     init(scenario: AgentChatGalleryScenario) {
         self.scenario = scenario
+        raceRecords = scenario.modelRaces ?? []
         summary = scenario.summary
         loadsHistory = scenario.loadsHistory
         isStarting = scenario.isStarting
         isOffline = scenario.isOffline
     }
 
-    isolated deinit { player?.cancel() }
+    isolated deinit {
+        player?.cancel()
+        raceContinuation?.finish()
+    }
+
+    func races() async throws -> [AgentModelRace] {
+        try requireModelRaces()
+        return raceRecords
+    }
+
+    func raceEvents() -> AsyncStream<AgentRaceEvent> {
+        let (stream, continuation) = AsyncStream<AgentRaceEvent>.makeStream(bufferingPolicy: .bufferingNewest(16))
+        raceContinuation?.finish()
+        raceContinuation = continuation
+        return stream
+    }
+
+    func startRace(prompt: String, candidates: [AgentRaceTarget], reviewer: AgentRaceTarget) async throws -> AgentModelRace {
+        try requireModelRaces()
+        var race = AgentChatGalleryFixtures.modelRace(id: "gallery-race-started", parent: summary.id,
+                                                     prompt: prompt, state: "running", targets: candidates)
+        race.reviewerSessionId = "\(race.id)-reviewer-\(reviewer.harness)"
+        raceRecords.insert(race, at: 0)
+        raceContinuation?.yield(.changed(race))
+        return race
+    }
+
+    func cancelRace(_ id: String) async throws -> AgentModelRace {
+        try requireModelRaces()
+        guard let index = raceRecords.firstIndex(where: { $0.id == id }) else {
+            throw AgentFeatureUnavailable("The gallery race does not exist.")
+        }
+        var race = raceRecords[index]
+        if race.canCancel {
+            race.state = "cancelled"
+            race.cleanupPending = false
+            race.updatedAt += 1
+            for candidate in race.candidates.indices where race.candidates[candidate].state == "running" {
+                race.candidates[candidate].state = "cancelled"
+            }
+            raceRecords[index] = race
+            raceContinuation?.yield(.changed(race))
+        }
+        return race
+    }
+
+    private func requireModelRaces() throws {
+        guard scenario.modelRaces != nil else {
+            throw AgentFeatureUnavailable("This gallery scenario does not provide model races.")
+        }
+    }
 
     func events() -> AsyncStream<AgentSessionEvent> {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
@@ -386,6 +470,9 @@ struct AgentChatGalleryScenario: Identifiable {
     /// The running turn a Stop ends.
     var runningTurn: String?
     var after: (@MainActor (AgentChatStore) -> Void)?
+    /// Nil keeps the ordinary session's unavailable behavior; an empty array is a race composer.
+    var modelRaces: [AgentModelRace]?
+    var showModelRaces = false
 
     var expectsTurns: Bool { (!events.isEmpty || load != nil || !records.isEmpty) && !loadsHistory }
 

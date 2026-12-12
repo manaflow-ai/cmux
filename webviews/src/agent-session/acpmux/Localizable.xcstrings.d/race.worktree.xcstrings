@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.worktree": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Worktree"}},"ar":{"stringUnit":{"state":"translated","value":"شجرة العمل"}},"bs":{"stringUnit":{"state":"translated","value":"Radno stablo"}},"da":{"stringUnit":{"state":"translated","value":"Arbejdsmappe"}},"de":{"stringUnit":{"state":"translated","value":"Arbeitsbaum"}},"es":{"stringUnit":{"state":"translated","value":"Árbol de trabajo"}},"fr":{"stringUnit":{"state":"translated","value":"Arbre de travail"}},"it":{"stringUnit":{"state":"translated","value":"Albero di lavoro"}},"ja":{"stringUnit":{"state":"translated","value":"ワークツリー"}},"km":{"stringUnit":{"state":"translated","value":"ដើមការងារ"}},"ko":{"stringUnit":{"state":"translated","value":"작업 트리"}},"nb":{"stringUnit":{"state":"translated","value":"Arbeidstre"}},"pl":{"stringUnit":{"state":"translated","value":"Drzewo robocze"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Árvore de trabalho"}},"ru":{"stringUnit":{"state":"translated","value":"Рабочее дерево"}},"th":{"stringUnit":{"state":"translated","value":"เวิร์กทรี"}},"tr":{"stringUnit":{"state":"translated","value":"Çalışma ağacı"}},"uk":{"stringUnit":{"state":"translated","value":"Робоче дерево"}},"vi":{"stringUnit":{"state":"translated","value":"Cây làm việc"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"工作树"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"工作樹"}}}}
+  },
+  "version": "1.0"
+}

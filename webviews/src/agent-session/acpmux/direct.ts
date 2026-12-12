@@ -1071,6 +1071,7 @@ const CHAT_OPEN_METHODS = new Set([
   "_acpmux/events",
 ]);
 const CHAT_OPEN_PROGRESS_MS = 10_000;
+const RACE_REQUEST_TIMEOUT_MS = 30_000;
 /// Chat whose kept tail drew then connect failed: retries redraw only once acpmux answers
 /// (`drawTailWhileConnecting`). Cleared on connect.
 let connectFailedAfterEarlyTail: string | undefined;
@@ -5686,24 +5687,28 @@ export class AcpmuxDirectClient {
   }
 
   startRace(request: RaceStart): Promise<RaceRecord> {
-    return this.request("_acpmux/race/start", request);
+    return this.raceRequest("_acpmux/race/start", request);
   }
 
   getRace(parent: string, raceId: string): Promise<RaceRecord> {
-    return this.request("_acpmux/race/get", { parent, raceId });
+    return this.raceRequest("_acpmux/race/get", { parent, raceId });
   }
 
   getRaceStats(parent: string): Promise<unknown> {
-    return this.request("_acpmux/race/stats", { parent });
+    return this.raceRequest("_acpmux/race/stats", { parent });
   }
 
   async listRaces(parent: string): Promise<RaceRecord[]> {
-    const result = await this.request("_acpmux/race/list", { parent });
+    const result = await this.raceRequest("_acpmux/race/list", { parent });
     return result.races;
   }
 
   cancelRace(parent: string, raceId: string): Promise<RaceRecord> {
-    return this.request("_acpmux/race/cancel", { parent, raceId });
+    return this.raceRequest("_acpmux/race/cancel", { parent, raceId });
+  }
+
+  private raceRequest(method: string, params: Record<string, unknown>): Promise<any> {
+    return this.request(method, params, undefined, undefined, RACE_REQUEST_TIMEOUT_MS);
   }
 
   watchRaces(listener: (race: RaceRecord) => void): () => void {
@@ -6344,6 +6349,7 @@ export class AcpmuxDirectClient {
     params: Record<string, unknown>,
     deadline?: number,
     maySend?: () => boolean,
+    replyTimeout?: number,
   ): Promise<any> {
     if (!this.browserMaySend(method)) return Promise.reject(browserDeviceError());
     if (this.socket?.readyState !== WebSocket.OPEN)
@@ -6383,9 +6389,13 @@ export class AcpmuxDirectClient {
       id,
       method,
       deadline ?? (this.chatOpenMethod(method) ? CHAT_OPEN_PROGRESS_MS : undefined),
-      waitsForSlot(method, params) ? send : undefined,
+      replyTimeout === undefined && waitsForSlot(method, params) ? send : undefined,
+      replyTimeout,
     );
     this.budget.admit(id, method, send, params);
+    // A bounded operation sends once. In particular, a race mutation may already have run
+    // when its reply is lost.
+    if (replyTimeout !== undefined) return result;
     // Old relay refused an unknown key (relaySkew.ts, cmux#55066): drop one per try; ends.
     return result.catch((error: unknown) => {
       const key = unknownParamRefused(error, params);
@@ -6403,20 +6413,42 @@ export class AcpmuxDirectClient {
   }
 
   /// `send` resends after a busy refusal; without it (native or non-read), busy fails.
-  private expectReply(id: number | string, method: string, deadline?: number, send?: () => void): Promise<any> {
+  private expectReply(
+    id: number | string,
+    method: string,
+    deadline?: number,
+    send?: () => void,
+    replyTimeout?: number,
+  ): Promise<any> {
     return new Promise((resolve, reject) => {
       // `deadline` is a progress mark, not a failure: a live daemon's late reply still wins.
-      const timer = deadline
-        ? setTimeout(() => {
-            const request = this.pending.get(id);
-            if (!request || request.waiting) return;
-            this.markWaiting(request);
-            // Waiting shows only after an unanswered probe (`probeDaemon`).
-            if (this.daemonUnprobed()) this.daemonWaitingSince ??= Date.now();
-            this.armDaemonLiveness();
-            this.emit("waiting: daemon");
-          }, deadline)
-        : undefined;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (replyTimeout !== undefined) {
+        timer = setTimeout(() => {
+          const request = this.pending.get(id);
+          if (!request) return;
+          this.noteRequestSettled(id);
+          this.pending.delete(id);
+          // A sent request still occupies a daemon slot until its reply or disconnect.
+          if (!this.budget.onWire(id)) this.budget.settled(id);
+          request.reject(
+            Object.assign(new Error(translate("error.timedOut")), {
+              code: "native.timed_out",
+              origin: "native",
+            }),
+          );
+        }, replyTimeout);
+      } else if (deadline) {
+        timer = setTimeout(() => {
+          const request = this.pending.get(id);
+          if (!request || request.waiting) return;
+          this.markWaiting(request);
+          // Waiting shows only after an unanswered probe (`probeDaemon`).
+          if (this.daemonUnprobed()) this.daemonWaitingSince ??= Date.now();
+          this.armDaemonLiveness();
+          this.emit("waiting: daemon");
+        }, deadline);
+      }
       this.pending.set(id, {
         resolve,
         reject: (error: unknown) => {
