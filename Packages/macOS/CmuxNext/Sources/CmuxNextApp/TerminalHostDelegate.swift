@@ -103,12 +103,13 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
             }.value
             switch target {
             case .url(let url)?: await self?.openWeb(url, request)
-            case .file(let url, isDirectory: true)?: linkRouter.showInFinder(url)
+            case .file(let url, isDirectory: true)?: self?.linkRouter.showInFinder(url)
             case .file(let url, isDirectory: false)?:
                 // `src/app.ts:3:5` opens the editor at line 3, column 5.
+                guard let self else { return }
                 let position = TerminalLinkResolver().location(text).map { FilePosition(line: $0.line, column: $0.column ?? 1) }
-                linkRouter.record("file:\(url.path)" + (position.map { ":\($0.pageText)" } ?? ""))
-                guard let services = self?.services else { return }
+                self.linkRouter.record("file:\(url.path)" + (position.map { ":\($0.pageText)" } ?? ""))
+                guard let services = self.services else { return }
                 services.linkOpener.openFile(url, from: services.linkOpener.source(tab: request.tab?.id), at: position)
             case nil: break
             }
