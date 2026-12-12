@@ -417,7 +417,6 @@
   flex-direction: row-reverse;
   align-self: flex-end;
   overflow-x: auto;
-  scrollbar-width: none;
 }
 
 /* ---- List (hover card of the chip, and of a reply's "Annotation N") ---- */
@@ -426,7 +425,6 @@
   position: fixed;
   z-index: var(--layer-tooltip);
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .cv-annotation-list__items {
   display: flex;

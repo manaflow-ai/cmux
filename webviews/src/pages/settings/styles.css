@@ -3784,11 +3784,6 @@ button.menu-disclosure {
   align-items: center;
   gap: 6px;
   overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.project-setup-dir-bar::-webkit-scrollbar {
-  display: none;
 }
 
 .project-setup-dir-tab-wrap {
