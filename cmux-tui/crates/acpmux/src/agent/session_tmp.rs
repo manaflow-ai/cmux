@@ -344,15 +344,14 @@ pub(super) fn remove_dir(dir: &Path) {
     }
     let removed = crate::home_fs::remove_dir_all(dir);
     #[cfg(unix)]
-    let removed = if removed
-        .as_ref()
-        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
-        && reopen_shut_dirs(dir) > 0
-    {
-        crate::home_fs::remove_dir_all(dir)
-    } else {
-        removed
-    };
+    let removed =
+        if removed.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+            && reopen_shut_dirs(dir) > 0
+        {
+            crate::home_fs::remove_dir_all(dir)
+        } else {
+            removed
+        };
     if let Err(e) = removed {
         tracing::info!(dir = %dir.display(), "session tmp folder not removed: {e}");
     }
@@ -374,10 +373,7 @@ fn reopen_shut_dirs(dir: &Path) -> usize {
             continue;
         }
         let mode = meta.permissions().mode() & 0o7777;
-        if mode & 0o700 != 0o700
-            && std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode | 0o700))
-                .is_ok()
-        {
+        if mode & 0o700 != 0o700 && crate::home_fs::set_mode(&folder, mode | 0o700).is_ok() {
             changed += 1;
         }
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };

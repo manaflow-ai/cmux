@@ -215,7 +215,7 @@ pub enum PeerNotice {
         gone: Vec<String>,
     },
     SessionChanged {
-        session: Value,
+        session: Arc<Value>,
         kind: String,
         seq: u64,
     },

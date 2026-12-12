@@ -6,6 +6,7 @@ use cmux_json::JsonSet as _;
 mod host_build;
 mod host_load;
 mod reserve_shadow;
+mod status_share;
 mod update_turns;
 
 pub(crate) use host_build::{
@@ -499,8 +500,18 @@ impl Hub {
 
     /// `enforcement` with the daemon's default policy (unknown only while
     /// the configuration is being written).
-    pub(super) fn session_enforcement(&self, m: &SessionMeta) -> Value {
-        enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy))
+    pub(crate) fn session_enforcement(&self, m: &SessionMeta) -> Value {
+        let mut report = enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy));
+        // Build, Plan and custom OpenCode agents are independent of the chat's approvals.
+        // Older daemons do not speak these two synthetic permission modes.
+        if m.family.as_deref().unwrap_or(&m.harness) == "opencode"
+            && !m.remote_origin
+            && !m.restricted
+            && matches!(report.get("policy").and_then(Value::as_str), Some("ask" | "approve-all"))
+        {
+            report.set("openCodeAccess", Value::Bool(true));
+        }
+        report
     }
 
     /// The session whose agent started this one, as the chat lists fold it (`spawnedBy`): its
@@ -783,7 +794,7 @@ impl Hub {
 
     /// Whether `fork_through.rs` and `fork.rs` fork this chat through any completed turn: its
     /// profile cuts a conversation at a turn (`config::turn_cut`), by kind, not by family name (a
-    /// Claude Code profile named `claude-sr2` with that family is Claude Code too). None (unknown)
+    /// Claude Code profile under a family name of its own is Claude Code too). None (unknown)
     /// while the configuration is being written: a config write emits session events under its
     /// lock, and a summary built then must not say false, which would take Fork and Edit off a
     /// Claude or Codex chat.
@@ -1201,7 +1212,9 @@ impl Hub {
         let mut v = self.session_summary(session);
         // Its permission modes (`permission_modes.rs`): the phone's Mode picker reads them.
         v.set("modes", super::permission_modes::of_session(&m).unwrap_or(Value::Null));
-        v.set("configOptions", m.config_options.as_deref().cloned().unwrap_or(Value::Null));
+        let mut options = m.config_options.as_deref().cloned().unwrap_or(Value::Null);
+        super::muse_effort::options(&m, &mut options);
+        v.set("configOptions", options);
         v.set("models", m.models.clone().unwrap_or(Value::Null));
         v.set("agentInfo", m.agent_info.clone().unwrap_or(Value::Null));
         v.set("agentCapabilities", m.agent_capabilities.clone().unwrap_or(Value::Null));
@@ -1286,7 +1299,13 @@ impl Hub {
         })
     }
 
+    /// `_acpmux/status`'s reply, shared by the callers that ask together and never older than
+    /// the request (`views/status_share.rs`).
     pub async fn status(&self) -> Value {
+        status_share::of(self).run(|| self.status_built()).await
+    }
+
+    async fn status_built(&self) -> Value {
         let loading = !self.store_loaded() || !self.startup_complete();
         let low = self
             .config
@@ -1326,6 +1345,8 @@ impl Hub {
             agents.map_or((Value::Null, Value::Null), |(l, o)| (json!(l), json!(o)));
         let stuck: Vec<Value> = sessions
             .iter()
+            // Read in place: a whole `SessionMeta` clone per live chat on every status was most
+            // of this scan, and nearly no chat is stuck.
             .filter_map(|s| {
                 let m = s.meta_shared();
                 let (reason, since, error) = (m.status != SessionStatus::Closed)
@@ -1588,14 +1609,14 @@ mod forks_any_turn_tests {
     #[test]
     fn a_claude_code_profile_under_any_family_forks_every_turn() {
         let mut config: crate::config::Config = serde_json::from_value(json!({"harnesses": {
-            "claude-sr2": {"argv": ["claude-sr2"], "kind": "claude-stdio", "family": "claude-sr2"},
+            "my-claude": {"argv": ["my-claude"], "kind": "claude-stdio", "family": "my-claude"},
             "codex": {"argv": ["codex-acp"]},
             "opencode": {"argv": ["opencode", "acp"], "family": "opencode"},
         }}))
         .unwrap();
         config.store.mode = crate::config::StoreMode::Memory;
         let hub = crate::hub::Hub::new(config, Box::new(crate::store::MemoryStore::default()));
-        assert_eq!(hub.forks_any_turn(&meta("claude-sr2")), Some(true));
+        assert_eq!(hub.forks_any_turn(&meta("my-claude")), Some(true));
         assert_eq!(hub.forks_any_turn(&meta("codex")), Some(true));
         assert_eq!(hub.forks_any_turn(&meta("opencode")), Some(false));
         assert_eq!(hub.forks_any_turn(&meta("gone")), Some(false));

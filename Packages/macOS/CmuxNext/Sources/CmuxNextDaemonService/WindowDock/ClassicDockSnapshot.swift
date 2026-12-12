@@ -1,5 +1,6 @@
 public import CmuxNextCompat
 public import CmuxNextDaemon
+public import CmuxNextWakeups
 public import Foundation
 
 /// Reads classic cmux's persisted window Dock (`windows[*].dock`, a `SessionSplitContainerSnapshot`) from
@@ -20,6 +21,14 @@ public nonisolated struct ClassicDockSnapshot: Sendable {
     /// Whether `bundle` is a classic cmux bundle identifier (delegated to ``BuildIdentity``).
     public static func isClassicBundleID(_ bundle: String) -> Bool {
         BuildIdentity.isClassicSessionBundleID(bundle)
+    }
+
+    /// Whether classic left a `session-<bundle>.json` in `sessionsDirectory` (default: this build's classic folder),
+    /// read on a blocking lane of `work`. A failed launch import says so only then, so a person who never ran classic
+    /// is not told an import failed.
+    public static func hasSavedSession(in sessionsDirectory: URL? = nil, work: BackgroundWork) async -> Bool {
+        let directory = sessionsDirectory ?? Self.sessionsDirectory()
+        return (try? await work.run(.userBlocking, mayBlock: .files) { newestSessionFile(in: directory) != nil }) ?? false
     }
 
     /// Reads the newest classic `session-<bundle>.json` in `sessionsDirectory` and returns the first window's

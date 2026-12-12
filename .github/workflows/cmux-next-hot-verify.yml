@@ -145,6 +145,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (github.event.action == 'closed' || contains(github.event.pull_request.labels.*.name, 'ready-to-land') || (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-hot-verify
@@ -342,15 +343,31 @@ jobs:
           if [[ "$tool" == scripts/cmux-next/hot-verify-ci.py ]] && grep -q '"nightly-commit"' "$tool" \
               && curl -fsS --retry 2 --max-time 30 "https://files-next.cmux.com/nightly-next/appcast-arm64.xml?reader=cmux-hot-verify-plan" -o "$RUNNER_TEMP/feed.xml"; then
             nightly="$(python3 "$tool" nightly-commit "$RUNNER_TEMP/feed.xml" || true)"
+            # This is an optional optimization: spend at most 90 seconds on its history, then use
+            # the already-connected PR merge base. Never deepen a moving PR ref or download 45 days
+            # of branch history just to locate a single immutable commit.
+            nightly_deadline=$((SECONDS + 90))
             if [[ "$nightly" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "$nightly^{commit}" 2>/dev/null; then
-              timeout 600 git fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="$(date -u -d '45 days ago' +%Y-%m-%d)" \
-                origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" 2>/dev/null || true
+              timeout 30 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules -q \
+                --no-tags --filter=blob:none --depth=1 origin "+$nightly:refs/remotes/pr/nightly" 2>/dev/null || true
             fi
-            if [[ "$nightly" =~ ^[0-9a-f]{40}$ ]] && { git cat-file -e "$nightly^{commit}" 2>/dev/null \
-                || timeout 120 git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$nightly" 2>/dev/null; } \
-                && git cat-file -e "$nightly^{commit}" 2>/dev/null; then
-              base=(--base "$nightly")
-              echo "hot verify plan: against the NEXT nightly's commit ${nightly:0:12}" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$nightly" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$nightly^{commit}" 2>/dev/null; then
+              # A raw SHA may be a shallow root. Deepen the exact two commits together, within the
+              # remaining optional budget; a successful final fetch must also be checked.
+              for depth in 200 800 3200 12800; do
+                git merge-base "$nightly" "$HEAD_SHA" > /dev/null 2>&1 && break
+                remaining=$((nightly_deadline - SECONDS))
+                (( remaining > 0 )) || break
+                timeout "$remaining" git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch \
+                  --no-recurse-submodules -q --no-tags --filter=blob:none --deepen="$depth" origin \
+                  "+$HEAD_SHA:refs/remotes/pr/head" "+$nightly:refs/remotes/pr/nightly" || break
+              done
+              if git merge-base "$nightly" "$HEAD_SHA" > /dev/null 2>&1; then
+                base=(--base "$nightly")
+                echo "hot verify plan: against the NEXT nightly's commit ${nightly:0:12}" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "hot verify plan: the NEXT nightly's commit ${nightly:0:12} is not connected to this head; against the merge base" >> "$GITHUB_STEP_SUMMARY"
+              fi
             else
               echo "hot verify plan: the NEXT nightly's commit is not readable here; against the merge base" >> "$GITHUB_STEP_SUMMARY"
             fi
@@ -508,6 +525,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -527,6 +545,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -651,6 +670,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -744,6 +764,7 @@ jobs:
             /scripts/ci/cmux_tui_tree_key.py
             /scripts/cmux-next/cmux-tui-tree-inputs.txt
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -761,6 +782,7 @@ jobs:
             /scripts/ci/cmux_tui_tree_key.py
             /scripts/cmux-next/cmux-tui-tree-inputs.txt
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -936,6 +958,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -967,6 +990,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: "Pool mirror: checkout the publisher"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}

@@ -82,9 +82,11 @@ class DownloadOutageTests(unittest.TestCase):
         self.assertEqual(found.returncode, 0, found.stdout + found.stderr)
 
     def test_without_a_budget_the_old_window_still_applies(self):
+        # Downloads are reads: with no budget they use READ_HANDOFF_WINDOW (cmux#80561), still shorter than writes.
         _, _, _, elapsed = self.run_download(None)
-        self.assertGreater(elapsed, 200.0)
-        self.assertLessEqual(elapsed, client.HANDOFF_WINDOW)
+        self.assertGreater(elapsed, client.READ_HANDOFF_WINDOW - 30)
+        self.assertLessEqual(elapsed, client.READ_HANDOFF_WINDOW)
+        self.assertLess(client.READ_HANDOFF_WINDOW, client.HANDOFF_WINDOW)
 
     def test_every_download_step_times_out_after_the_action_budget(self):
         action = (ROOT / ".github/actions/r2-artifact/download/action.yml").read_text()

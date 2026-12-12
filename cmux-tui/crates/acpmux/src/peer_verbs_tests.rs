@@ -157,7 +157,7 @@ fn built_pairs(text: &str, scopes: &[String]) -> Vec<String> {
 
 fn scopes() -> Vec<String> {
     let src = [
-        include_str!("../../cmux-tui/src/cli.rs"),
+        include_str!("../../cmux-tui/src/cli/extra_help.rs"),
         include_str!("../../cmux-tui/src/cli/intent.rs"),
     ];
     let mut out = vec!["repo".to_owned()];
