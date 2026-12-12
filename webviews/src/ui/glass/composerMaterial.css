@@ -4,7 +4,7 @@
 
    Each token is the composer's own formula (agent-session/acpmux/composerStates.css and styles.css),
    built from the host's theme tokens (WebTheme: --cmux-surface-solid, --cmux-text, --cmux-hairline)
-   and the design scale (--ds-transient-web-tint, --grid-composer-box, --grid-composer-radius), so a
+   and the design scale (--ds-transient-web-tint, --grid-composer-box, --grid-composer-corner), so a
    theme, a see-through window, Borders: none and Reduce Transparency change both surfaces alike.
    test/updated-card-composer-material.test.ts fails when either side drifts from the other.
    A surface that wears it says `data-composer-material`, so the tokens resolve against the theme in
@@ -38,7 +38,7 @@
   --composer-material-depth: 0 0 transparent;
   /* The one-line composer's box and corner (grid.md 5.1). */
   --composer-material-height: var(--grid-composer-box, 48px);
-  --composer-material-radius: var(--grid-composer-radius, 12px);
+  --composer-material-radius: var(--grid-composer-corner, 12px);
 }
 /* Previous glass (appearance.previousGlass) keeps the card's share from before: the popover level's,
    its art share over art. */

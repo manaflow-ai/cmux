@@ -17,7 +17,7 @@
   --cv-user-attachment-radius: 4px;
   /* The corners the toast, the composer and the cards read: 4 on controls, 8 on cards. */
   --surface-toast-radius: 8px;
-  --grid-composer-radius: 8px;
+  --grid-composer-corner: 8px;
   --climb-shell-radius: 8px;
 }
 /* The design scale's radii, set where every surface reads them (the two-class chain outranks the

@@ -10,6 +10,10 @@
    data-target="composer"; without a box the ring goes around the
    chat column. Only opacity animates, so a drag never relayouts the transcript. */
 .acpmux-drop-overlay {
+  /* The ring's corner with no box to measure (around the chat column): the 18 it drew when it read
+     design-scale's stale composer token, which RFD 0207 deleted for one --grid-composer-corner. A look
+     that sets the composer's corner (Hairline) sets it here too. */
+  --acpmux-drop-column-radius: var(--cmux-drop-column-radius, calc(18px * var(--page-density, 1)));
   --acpmux-drop-accent: var(--cmux-accent, var(--agent-accent));
   --acpmux-drop-tone: var(--acpmux-drop-accent);
   --acpmux-drop-in: var(--cmux-motion-micro, 120ms);
@@ -26,7 +30,7 @@
 .acpmux-drop-sheet {
   position: absolute;
   inset: var(--ds-space-2);
-  border-radius: var(--acpmux-drop-ring-radius, var(--ds-radius-composer));
+  border-radius: var(--acpmux-drop-ring-radius, var(--acpmux-drop-column-radius));
   animation: acpmux-drop-in var(--acpmux-drop-in) var(--cmux-ease-out, ease-out) backwards;
 }
 .acpmux-drop-overlay[data-target="composer"] .acpmux-drop-sheet {
@@ -41,7 +45,7 @@
 .acpmux-drop-ring {
   position: absolute;
   inset: -2px;
-  border-radius: calc(var(--acpmux-drop-ring-radius, var(--ds-radius-composer)) + 2px);
+  border-radius: calc(var(--acpmux-drop-ring-radius, var(--acpmux-drop-column-radius)) + 2px);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--acpmux-drop-tone) 35%, transparent);
   transition: box-shadow var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
 }

@@ -300,7 +300,7 @@ button.cv-subagent > :last-child {
   /* The one trailing column every chevron ends in: the header's and each line's. */
   --acpmux-tray-chevron-width: var(--acpmux-composer-control, 28px);
   /* A theme's hat corner (--cmux-composer-hat-radius), as TaskGoalStrip.css's --acpmux-goal-radius. */
-  --acpmux-tray-radius: var(--cmux-composer-hat-radius, var(--acpmux-composer-radius, var(--grid-composer-radius)));
+  --acpmux-tray-radius: var(--cmux-composer-hat-radius, var(--acpmux-composer-radius, var(--grid-composer-corner)));
   box-sizing: border-box;
   padding: 0;
   overflow: hidden;
