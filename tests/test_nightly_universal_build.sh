@@ -17,18 +17,19 @@ text = open(p).read()
 conds = dict(re.findall(r"^ *(?:- )?if: &([A-Za-z0-9_-]+) (.*)$", text, flags=re.M))
 text = re.sub(r"^( *(?:- )?if: )&[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
 text = re.sub(r"^( *(?:- )?if: )\*([A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + conds[m.group(2)], text, flags=re.M)
-# #80393 also shares repeated scalar values as YAML anchors (`KEY: &same-... VALUE`, then `KEY: *same-...`).
+# #80393 also shares repeated scalar values as YAML anchors (`KEY: &same-... VALUE`, then `KEY: *same-...`), and
+# #80506 more under any name (`runs-on: &first-attempt-runner ...`, `name: &fast-artifact ...`): each reads as its value.
 scalars = {
-    k: v for k, v in re.findall(r"^ *(?:- )?[A-Za-z0-9_-]+: &(same-[A-Za-z0-9_-]+) (.+)$", text, flags=re.M)
+    k: v for k, v in re.findall(r"^ *(?:- )?[A-Za-z0-9_-]+: &([A-Za-z0-9_-]+) (.+)$", text, flags=re.M)
     if v.strip() not in ("|", "|-", "|+", ">", ">-", ">+")
 }
 text = re.sub(
-    r"^( *(?:- )?[A-Za-z0-9_-]+: )&(same-[A-Za-z0-9_-]+) ",
+    r"^( *(?:- )?[A-Za-z0-9_-]+: )&([A-Za-z0-9_-]+) ",
     lambda m: m.group(1) if m.group(2) in scalars else m.group(0),
     text, flags=re.M,
 )
 text = re.sub(
-    r"^( *(?:- )?[A-Za-z0-9_-]+: )\*(same-[A-Za-z0-9_-]+)[ \t]*$",
+    r"^( *(?:- )?[A-Za-z0-9_-]+: )\*([A-Za-z0-9_-]+)[ \t]*$",
     lambda m: m.group(1) + scalars[m.group(2)] if m.group(2) in scalars else m.group(0),
     text, flags=re.M,
 )
@@ -855,8 +856,7 @@ for expected in \
   'if: needs.decide.outputs.fast_build != '\''true'\''' \
   'if: needs.decide.outputs.fast_build == '\''true'\''' \
   'name: cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}'; do
-  # #80506 names repeated values with YAML anchors (`name: &fast-artifact cmux-nightly-fast-...`): read the value.
-  if ! sed -E 's/^( *[^ #][^:]*:) &[A-Za-z0-9_-]+ /\1 /' "$WORKFLOW_FILE" | grep -Fq "$expected"; then
+  if ! grep -Fq "$expected" "$WORKFLOW_FILE"; then
     echo "FAIL: fast build workflow is missing: $expected"
     exit 1
   fi
