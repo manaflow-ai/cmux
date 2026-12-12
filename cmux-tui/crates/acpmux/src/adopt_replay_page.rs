@@ -59,18 +59,33 @@ pub struct ClaudePage {
 /// when the file cannot be read. It never reads more than [`PAGE_MAX_BYTES`] and a step.
 pub fn claude_page(file: &Path, end: Option<u64>, want: usize) -> ClaudePage {
     let Ok(mut f) = File::open(file) else { return ClaudePage::default() };
-    claude_page_open(&mut f, end, want)
+    claude_page_open(&mut f, end, want, 0)
 }
 
-fn claude_page_open(f: &mut File, end: Option<u64>, want: usize) -> ClaudePage {
+fn claude_page_open(f: &mut File, end: Option<u64>, want: usize, floor: u64) -> ClaudePage {
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
     let end = end.map_or(len, |end| end.min(len));
-    read_claude_page(f, end, want).unwrap_or_default()
+    read_claude_page(f, end, want, floor).unwrap_or_default()
 }
 
-fn read_claude_page(f: &mut File, end: u64, want: usize) -> std::io::Result<ClaudePage> {
+/// The page ending at `end`, as if the file began at `floor`: a fork's own work starts past the
+/// messages it copied from its parent (`hub/fork_lineage.rs`), and those show once, from the
+/// parent. A page that reaches `floor` reports `start` 0.
+fn read_claude_page(
+    f: &mut File,
+    end: u64,
+    want: usize,
+    floor: u64,
+) -> std::io::Result<ClaudePage> {
     let raw = scan_page(f, end, want, false, parse, |record| Prompt::from(is_prompt(record)))?;
-    let RawPage { lines, start, read, has_prompt, .. } = raw;
+    let RawPage { mut lines, start, read, has_prompt, .. } = raw;
+    let (lines, start, has_prompt) = if floor > 0 && start <= floor {
+        lines.retain(|(offset, _)| *offset >= floor);
+        let has_prompt = lines.iter().any(|(_, record)| is_prompt(record));
+        (lines, 0, has_prompt)
+    } else {
+        (lines, start, has_prompt)
+    };
     let mut turns: Vec<PastTurn> = Vec::new();
     // Beside `turns`: whether a compaction came just before each.
     let mut compacted: Vec<bool> = Vec::new();
@@ -292,10 +307,20 @@ pub(crate) fn claude_page_with_turns_open(
     end: Option<u64>,
     want: usize,
 ) -> ClaudePage {
-    let mut page = claude_page_open(file, end, want);
+    claude_page_with_turns_from(file, end, want, 0)
+}
+
+/// [`claude_page_with_turns_open`] over the part of the file from `floor` on.
+pub(crate) fn claude_page_with_turns_from(
+    file: &mut File,
+    end: Option<u64>,
+    want: usize,
+    floor: u64,
+) -> ClaudePage {
+    let mut page = claude_page_open(file, end, want, floor);
     let mut read = page.read;
     while page.turns.is_empty() && page.start > 0 && read < SCAN_MAX_BYTES {
-        page = claude_page_open(file, Some(page.start), want);
+        page = claude_page_open(file, Some(page.start), want, floor);
         read += page.read;
     }
     page.read = read;
@@ -313,7 +338,7 @@ pub fn newest_prompt_start(file: &Path, want: usize) -> Option<u64> {
 pub(crate) fn newest_prompt_start_open(file: &mut File, want: usize) -> Option<u64> {
     let (mut end, mut read) = (None, 0);
     loop {
-        let page = claude_page_open(file, end, want);
+        let page = claude_page_open(file, end, want, 0);
         read += page.read;
         if page.turns.first().is_some_and(|t| !t.prompt.is_empty()) {
             return Some(page.start);
