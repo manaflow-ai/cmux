@@ -3417,7 +3417,7 @@ cargo bench --profile gate -p acpmux --bench icount --locked -- check
 '''
 
 # The panic ratchet on the feat-cmux-next tip, naming the merges that took a crate over its row. A pull request's
-# check (cmux-tui-spec.yml's clippy job) charges a change only the hits on lines it adds (#60657), and the post-merge
+# check (cmux-next-fast-gates.yml's panic-ratchet job on the landing dispatch; cmux-tui-spec.yml's clippy job with full-ci) charges a change only the hits on lines it adds (#60657), and the post-merge
 # batch's strict run comes hours later and bisects to one commit; so acpmux indexing_slicing reached 881 against its
 # row of 869 (5 hit lines added after the row was written, by several landings) and no run said whose they were. Here
 # cmux-tui-clippy-changed.py lints the packages the commits since the last green tip reach, strictly against
@@ -3446,7 +3446,7 @@ inputs = [
 ]
 run = '''
 if [[ "${GITHUB_EVENT_NAME:-}" != push ]]; then
-  echo "base only: a pull request's panic ratchet is cmux-tui-spec.yml's clippy job (this run: ${GITHUB_EVENT_NAME:-local})"
+  echo "base only: a pull request's panic ratchet is cmux-next-fast-gates.yml's landing dispatch (this run: ${GITHUB_EVENT_NAME:-local})"
   exit 0
 fi
 head="$(git rev-parse HEAD)"

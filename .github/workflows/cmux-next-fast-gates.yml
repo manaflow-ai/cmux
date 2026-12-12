@@ -30,12 +30,13 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('cmux-next fast
 # success status with no gates run, on its own event and on each dispatch (the
 # panic ratchet's crates and baseline are gate inputs too).
 #
-# A dispatch also reruns the Rust panic ratchet (panic-ratchet) when the tip
-# lowered a rust-panic-baseline.json row of a crate the PR changes since its
-# merge base: cmux-tui-spec.yml's clippy job judged the PR against the old row,
-# so on 2026-10-30 #28182 and #28369 landed hits over rows lowered after their
-# checks ran. It lints those packages on the tip and on the merge and fails only
-# on counts over the tip's row that the tip does not already reach.
+# A dispatch (the landing verdict) also runs the Rust panic ratchet (panic-ratchet)
+# on every cmux-tui crate the PR changes Rust in since its merge base. cmux-tui-spec.yml's
+# clippy job, the ratchet's only pull request run, is skipped on a feat-cmux-next PR
+# without full-ci, so before this only a crate whose row the tip lowered was judged and
+# landings took acpmux and cmux-tui-lib over their indexing_slicing rows unseen (12-02,
+# 12-11). It lints those packages on the merge, and on the tip only when the merge is
+# over a row, and fails only on counts over the tip's row that the tip does not already reach.
 #
 # Pull request code never runs next to a write token: `resolve` names the head
 # and base and routes the change without running any code the pull request
@@ -2291,9 +2292,9 @@ jobs:
           BUN_CONFIG_HTTP_RETRY_COUNT: "5"
         run: python3 -I scripts/ci/cmux_next_fast_gates.py ts-check --workspaces "$WORKSPACES" --base "$(git rev-parse HEAD^1)" --summary "$GITHUB_STEP_SUMMARY"
 
-  # Only on a dispatch whose prepare found a lowered panic-ratchet row the PR
-  # changes (cmux_next_fast_gates.py ratchet_needed). The clippy setup is
-  # cmux-tui-spec.yml's clippy job's, and its cargo cache is read, never saved.
+  # Only on a dispatch whose PR changes cmux-tui Rust (cmux_next_fast_gates.py ratchet_needed): the landing
+  # verdict on its new panic sites. The clippy setup is cmux-tui-spec.yml's clippy job's, starting from the base's
+  # clippy seed as compile-rust does (cargo rechecks only the changed packages), and no cache is saved.
   panic-ratchet:
     name: panic ratchet (lowered baseline)
     needs: [resolve, fast-gates]
@@ -2306,6 +2307,11 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_GHOSTTY_SRC: ""
+      # The seed's build stamps and libghostty-vt CPU (compile-rust's env), so its units match the seed's.
+      CMUX_GHOSTTY_VT_ZIG_CPU: baseline
+      ACPMUX_BUILD_OVERRIDE: clippy-seed
+      CMUX_TUI_BUILD_COMMIT: clippy-seed
+      CMUX_TUI_BUILD_TIME: "0"
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -2373,10 +2379,44 @@ jobs:
           jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
+      # compile-rust's two seed steps: the base's whole-workspace clippy build under its CARGO_HOME, so this
+      # rechecks only what the change reaches instead of building the workspace's dependencies cold.
+      - name: Build under the clippy seed's CARGO_HOME
+        if: ${{ github.repository == 'manaflow-ai/cmux' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          have="${CARGO_HOME:-$HOME/.cargo}"
+          if ! want="$(bash scripts/ci/clippy-base-seed.sh cargo-home-prepare)"; then echo "the seed is skipped"; exit 0; fi
+          for name in config.toml config credentials.toml; do
+            if [[ -f "$have/$name" && ! -e "$want/$name" ]]; then ln -s "$have/$name" "$want/$name"; fi
+          done
+          echo "CARGO_HOME=$want" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$want (was $have)"
+
+      - name: Seed the ratchet target from the base's clippy build
+        id: clippy-seed
+        if: ${{ github.repository == 'manaflow-ai/cmux' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          dir="$GITHUB_WORKSPACE/.build/cmux-tui-clippy-target"
+          CARGO_INCREMENTAL=0 bash scripts/ci/clippy-base-seed.sh restore "$dir" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$(find "$dir" -maxdepth 4 -type d -name .fingerprint -print -quit 2>/dev/null)" ]]; then
+            echo "dir=$dir" >> "$GITHUB_OUTPUT"
+          else
+            echo "clippy base seed: miss; the ratchet builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Rust panic ratchet on the merge, against the tip
         env:
           BASE: ${{ needs.resolve.outputs.base }}
-        run: python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$BASE" --panic-ratchet "$RUNNER_TEMP/panic-clippy.jsonl" --compare-base
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+        run: |
+          if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
+          python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base "$BASE" --panic-ratchet "$RUNNER_TEMP/panic-clippy.jsonl" --compare-base
 
   # Writes the status from resolve's outputs and the gates jobs' results only; it
   # checks nothing out and reads nothing the gates jobs wrote. A skipped

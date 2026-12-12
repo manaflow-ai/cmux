@@ -1687,7 +1687,7 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["merge"], git(work, "rev-parse", "HEAD"))
         self.assertEqual(self.outputs()["checks"], "false")  # it changes no input of the webviews checks
-        self.assertEqual(self.outputs()["ratchet"], "false")  # cmux-tui-spec's clippy job ran it on this merge
+        self.assertEqual(self.outputs()["ratchet"], "false")  # the landing dispatch judges it
         self.assertNotIn("head_sha", self.outputs(), "head and base come from resolve, not from here")
 
     PANIC_ROWS = {"acpmux": {"unwrap_used": 3, "indexing_slicing": 700, "arithmetic_side_effects": 1430},
@@ -1754,6 +1754,27 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_a_workspace_wide_rust_input_reruns_for_any_lowered_row(self):
         result = self.ratchet_dispatch({"cmux-tui/Cargo.lock": "# lock\n"}, cmux_tui__unwrap_used=4)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+
+    # cmux-tui-spec.yml's clippy job (Tier B of the pull request replay) is skipped on feat-cmux-next pull requests
+    # unless they carry full-ci, so no pull request ratchet ran: 12-02 and 12-11 base reds (#73173, #73176, #80378,
+    # #80385) were landings that each added indexing_slicing hits no check saw. The landing dispatch judges every
+    # crate the pull request changes, with no lowered row needed.
+    def test_dispatch_runs_the_ratchet_on_a_changed_crate_with_no_lowered_row(self):
+        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("acpmux", result.stderr)
+
+    def test_dispatch_runs_the_ratchet_on_a_new_crate(self):
+        # A crate the baseline does not list starts at zero (rust_panic_ratchet.py); its first hits are new.
+        result = self.ratchet_dispatch({"cmux-tui/crates/cmux-brand-new/src/lib.rs": "fn f() {}\n"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+
+    def test_dispatch_runs_the_ratchet_on_a_workspace_wide_input_with_no_lowered_row(self):
+        result = self.ratchet_dispatch({"cmux-tui/Cargo.lock": "# lock\n"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "true")
 
