@@ -1321,6 +1321,22 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_file_size.py
 
+      # Warns, never fails: names the pull request that grows a workflow by more than 5,000 bytes while it is open,
+      # ahead of the size guard above (nightly.yml regrew 4.5 KB past it within two hours on 2026-12-11).
+      - name: Warn when this change grows a workflow by more than 5 KB
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          # The PR number from the event file: run_ci_guards.py cannot resolve the pull_request.number expression.
+          PR_NUMBER="$(python3 -c 'import json, os; e = json.load(open(os.environ["GITHUB_EVENT_PATH"])); print((e.get("pull_request") or {}).get("number") or "")' 2>/dev/null || true)"
+          python3 tests/test_ci_workflow_growth_warn.py
+          if [ -n "${BASE_SHA:-}" ] && ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA" || true
+          fi
+          python3 scripts/ci/workflow_growth_warn.py "${BASE_SHA:-}" --pr "${PR_NUMBER:-}"
+
       - name: Check that no workflow gates a step on hashFiles() outside the workspace
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_hashfiles_in_workspace.py
