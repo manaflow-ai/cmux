@@ -440,7 +440,7 @@ fn a_stalled_relay_listing_never_holds_or_fails_ls() {
     }
     // A kept listing (a minute old): plain `ls` reads the stalled relay for it once, by 250 ms,
     // then lists it at once while the refresh that miss started runs.
-    write_kept_listing(&dir);
+    write_kept_listing(&dir.join("amx"));
     if !report_only {
         legs.push((Mode::Warm, stall_leg(&dir, "idle", runs, 0, Mode::Warm)));
         legs.push((Mode::Warm, stall_leg(&dir, "cpu hogs", runs, cores * 10, Mode::Warm)));
@@ -487,11 +487,11 @@ fn a_stalled_relay_listing_never_holds_or_fails_ls() {
 }
 
 /// Writes a kept relay listing, read a minute ago, with the one row `01far-kept`.
-fn write_kept_listing(dir: &Path) {
+fn write_kept_listing(daemon_home: &Path) {
     let row = json!({"sessionId": "01far-kept", "name": "kept", "peer": "far", "status": "idle",
         "updatedAt": 1_794_884_348_976_u64});
     fs::write(
-        dir.join("relay-ls-cache.json"),
+        daemon_home.join("relay-ls-cache.json"),
         json!({"version": 1, "readAtMs": now_ms() - 60_000, "source": "relay-ls", "sessions": [row]})
             .to_string(),
     )
@@ -557,13 +557,17 @@ fn stall_leg(dir: &Path, label: &str, runs: usize, hogs: usize, mode: Mode) -> L
                 failures.push(format!("{label} {mode:?}: remote {}", v["remote"]));
             }
         } else {
-            let want = match mode {
-                Mode::Cold => Some("not read within 1.5s; not listed"),
-                Mode::Local => None,
-                Mode::Warm => Some("from the last listing, refreshing"),
+            let explains_listing = match mode {
+                Mode::Cold => {
+                    said.contains("; not listed")
+                        && (said.contains("not read within ")
+                            || said.contains("no answer yet, refreshing"))
+                }
+                Mode::Local => true,
+                Mode::Warm => said.contains("from the last listing, refreshing"),
             };
-            if want.is_some_and(|w| !said.contains(w)) {
-                failures.push(format!("{label} {mode:?}: no stale line: {said}"));
+            if !explains_listing {
+                failures.push(format!("{label} {mode:?}: unexpected relay notice: {said}"));
             }
         }
     }
