@@ -45,28 +45,30 @@ public struct WorkspaceClose {
     /// open and never answers: past it that daemon's store decides (``unanswered(_:on:connection:)``), not the timeout.
     /// Nil keeps the control deadline: an internal close (a repair, a half-made create, a lane's close, quit) that must
     /// end on time and shows no row that a late reply could make false.
+    ///
+    /// - Returns: The workspace revision the daemon's reply names (the store holds the close once it is there,
+    ///   ``storeSettled(_:answeredAt:on:connection:)``); nil when no reply says it (already closed, or decided from the store).
+    @discardableResult
     public static func close(_ key: WorkspaceKey, terminals: [Terminal], on connection: DaemonConnection, reason: CloseReason? = nil,
-                             ifEmpty: Bool = false, awaitingReplyOn daemon: DaemonService? = nil) async throws {
+                             ifEmpty: Bool = false, awaitingReplyOn daemon: DaemonService? = nil) async throws -> UInt64? {
         let bound = await daemon?.closeReplyBound
         do {
             if await connection.supportsBatchClose {
                 if let bound {
-                    _ = try await connection.closeWorkspaceAwaitingReply(key, endTerminals: true, reason: reason, ifEmpty: ifEmpty, within: bound)
-                } else {
-                    _ = try await connection.closeWorkspace(key, endTerminals: true, reason: reason, ifEmpty: ifEmpty)
+                    return try await connection.closeWorkspaceAwaitingReply(key, endTerminals: true, reason: reason, ifEmpty: ifEmpty, within: bound).workspaceRevision
                 }
-                return
+                return try await connection.closeWorkspace(key, endTerminals: true, reason: reason, ifEmpty: ifEmpty).workspaceRevision
             }
             for terminal in terminals { try? await connection.closeTerminal(terminal.id, incarnation: terminal.incarnation) }
             if let bound {
-                _ = try await connection.closeWorkspaceAwaitingReply(key, ifEmpty: ifEmpty, within: bound)
-            } else {
-                _ = try await connection.closeWorkspace(key, ifEmpty: ifEmpty)
+                return try await connection.closeWorkspaceAwaitingReply(key, ifEmpty: ifEmpty, within: bound).workspaceRevision
             }
+            return try await connection.closeWorkspace(key, ifEmpty: ifEmpty).workspaceRevision
         } catch where isAlreadyClosed(error) {
-            return
+            return nil
         } catch DaemonError.timedOut(_) where daemon != nil {
             if let daemon { try await unanswered([key], on: daemon, connection: connection) }
+            return nil
         }
     }
 
