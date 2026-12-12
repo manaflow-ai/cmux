@@ -330,3 +330,55 @@ async fn a_capacity_retry_restarts_the_stalled_count_and_holds_past_its_next_try
     let events = hub.events(&session.id, 0, 1_000).unwrap();
     assert_eq!(events.iter().filter(|e| e.kind == "turn_retrying").count(), 3);
 }
+
+#[test]
+fn retry_window_is_bounded_and_ends_with_a_clear_error() {
+    assert!(!retry_window_spent(0, RETRY_WINDOW_MS - 1, RETRY_WINDOW_MS));
+    assert!(retry_window_spent(0, RETRY_WINDOW_MS, RETRY_WINDOW_MS));
+    let answer = json!({"stopReason": "cancelled", "_meta": {"acpmux": {"retryWindow": {
+        "windowMs": RETRY_WINDOW_MS, "errorStatus": 429, "error": "rate_limit"}}}});
+    let e = Hub::retry_window_error(&answer).unwrap();
+    assert!(e.message.contains("90 min") && e.message.contains("429 rate_limit"), "{}", e.message);
+    assert_eq!(e.data.as_ref().unwrap()["detail"], "retry_window");
+    assert_eq!(
+        crate::turn_errors::transient_cause(&e.message),
+        None,
+        "not resent into the same refusal"
+    );
+    assert!(Hub::retry_window_error(&json!({"stopReason": "cancelled"})).is_none());
+}
+
+/// A turn whose retries run past the window ends; one the model answered in between starts over.
+#[tokio::test]
+async fn a_turn_retrying_past_its_window_ends() {
+    let (hub, session) = running_turn().await;
+    let retry = claude_retry(
+        &json!({"attempt": 3, "max_retries": 14, "error_status": 429, "error": "rate_limit"}),
+    );
+    hub.end_retry_window(&session, &retry);
+    *session.silent_turn.lock().unwrap() = Some("turn-1".into());
+    // Pretend the retries began a window ago.
+    RETRY_SINCE
+        .lock()
+        .unwrap()
+        .insert(session.id.clone(), ("turn-1".into(), crate::store::now_ms() - RETRY_WINDOW_MS));
+    hub.end_retry_window(&session, &retry);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_some(), "the spent window ends the turn");
+}
+
+#[tokio::test]
+async fn a_heard_model_restarts_the_retry_window() {
+    let (hub, session) = running_turn().await;
+    let retry = claude_retry(
+        &json!({"attempt": 3, "max_retries": 14, "error_status": 429, "error": "rate_limit"}),
+    );
+    RETRY_SINCE
+        .lock()
+        .unwrap()
+        .insert(session.id.clone(), ("turn-1".into(), crate::store::now_ms() - RETRY_WINDOW_MS));
+    // No silent mark: the model spoke since the old retries.
+    hub.end_retry_window(&session, &retry);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(session.steer_end.borrow().is_none());
+}

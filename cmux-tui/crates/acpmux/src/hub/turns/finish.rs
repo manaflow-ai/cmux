@@ -136,6 +136,10 @@ impl Hub {
         if let Some(e) = result.as_ref().ok().and_then(Self::route_unanswered_error) {
             result = Err(e);
         }
+        // acpmux ended a turn whose retries spent their window (`turn_retry.rs`).
+        if let Some(e) = result.as_ref().ok().and_then(Self::retry_window_error) {
+            result = Err(e);
+        }
         if let Some(e) = result.as_ref().ok().and_then(Self::capacity_retry_error) {
             result = Err(e);
         }
