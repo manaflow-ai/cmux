@@ -90,20 +90,21 @@ async fn app_client(hub: &Arc<Hub>) -> TestClient {
 
 #[tokio::test]
 async fn opencode_composer_permission_modes_are_local_policy_switches() {
-    let calls = std::env::temp_dir().join(format!("acpmux-opencode-access-{}", uuid::Uuid::now_v7()));
+    let calls =
+        std::env::temp_dir().join(format!("acpmux-opencode-access-{}", uuid::Uuid::now_v7()));
     let (hub, mut owner) = super::setup_opencode(BTreeMap::from([(
         "FAKE_CALLS".to_owned(),
         calls.to_string_lossy().into_owned(),
     )]))
     .await;
-    let s = owner
-        .request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []}))
-        .await
-        .unwrap();
+    let s =
+        owner.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
     let id = s["sessionId"].as_str().unwrap().to_owned();
     let mut app = app_client(&hub).await;
 
-    for (mode, policy) in [("cmux-opencode-ask", "ask"), ("cmux-opencode-full-access", "approve-all")] {
+    for (mode, policy) in
+        [("cmux-opencode-ask", "ask"), ("cmux-opencode-full-access", "approve-all")]
+    {
         let r = app
             .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": mode}))
             .await
@@ -111,11 +112,14 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         assert_eq!(r["enforcement"]["policy"], policy, "{r}");
     }
     let forwarded = std::fs::read_to_string(&calls).unwrap_or_default();
-    assert!(!forwarded.lines().any(|line| {
-        serde_json::from_str::<Value>(line)
-            .ok()
-            .is_some_and(|call| call["method"] == method::SESSION_SET_MODE)
-    }), "synthetic OpenCode permission picks were forwarded: {forwarded}");
+    assert!(
+        !forwarded.lines().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .ok()
+                .is_some_and(|call| call["method"] == method::SESSION_SET_MODE)
+        }),
+        "synthetic OpenCode permission picks were forwarded: {forwarded}"
+    );
 
     // A plain local socket, and an unproved app pane, cannot impersonate the app's person gesture.
     let local = owner
@@ -133,7 +137,10 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
     ));
     let mut unproved = TestClient { tx: in_tx, rx: out_rx, next: 0 };
     unproved
-        .request(method::INITIALIZE, json!({"protocolVersion": 1, "clientInfo": {"name": "unproved-app"}}))
+        .request(
+            method::INITIALIZE,
+            json!({"protocolVersion": 1, "clientInfo": {"name": "unproved-app"}}),
+        )
         .await
         .unwrap();
     let denied = unproved
@@ -151,17 +158,17 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         .await
         .unwrap();
     let denied = app
-        .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}))
+        .request(
+            method::SESSION_SET_MODE,
+            json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}),
+        )
         .await
         .unwrap_err();
     assert!(denied.contains("different permission policy"), "{denied}");
     assert_eq!(hub.session_summary(&session)["enforcement"]["policy"], "deny-all");
 
     // MDM's full-access bound also rejects the synthetic full-access choice.
-    owner
-        .request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"}))
-        .await
-        .unwrap();
+    owner.request(method::MUX_SET_POLICY, json!({"sessionId": id, "policy": "ask"})).await.unwrap();
     owner
         .request(
             "_acpmux/chat_settings",
@@ -171,7 +178,10 @@ async fn opencode_composer_permission_modes_are_local_policy_switches() {
         .await
         .unwrap();
     let denied = app
-        .request(method::SESSION_SET_MODE, json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}))
+        .request(
+            method::SESSION_SET_MODE,
+            json!({"sessionId": id, "modeId": "cmux-opencode-full-access"}),
+        )
         .await
         .unwrap_err();
     assert!(denied.contains("sessions.allowFullAccess"), "{denied}");
