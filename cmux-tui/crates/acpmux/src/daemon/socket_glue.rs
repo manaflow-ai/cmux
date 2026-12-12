@@ -144,3 +144,32 @@ pub(super) fn narrow_to_owner(path: &std::path::Path) {
 /// Windows: replaces a wider access list with the owner-only one.
 #[cfg(windows)]
 pub(super) use crate::owner_only::narrow as narrow_to_owner;
+
+/// dbg (not for merge): a wall-clock trace line on stderr.
+pub(crate) fn hgd(msg: std::fmt::Arguments<'_>) {
+    let msg = msg.to_string();
+    if ![
+        "timing ",
+        "adopt ",
+        "filter ",
+        "drain ",
+        "cleanup ",
+        "persist ",
+        "hand fd",
+        "req _acpmux/status ",
+    ]
+    .iter()
+    .any(|prefix| msg.starts_with(prefix))
+    {
+        return;
+    }
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    eprintln!("HGD {ms} p{} {msg}", std::process::id());
+}
+
+pub(crate) fn hgd_cut(s: &str) -> &str {
+    s.char_indices().nth(110).map_or(s, |(i, _)| &s[..i])
+}

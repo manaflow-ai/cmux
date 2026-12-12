@@ -8,7 +8,8 @@
 //! Before that close, [`drain_in_flight`]:
 //!
 //! 1. waits up to [`FINISH_WITHIN`] (at most a quarter of what is left of the stop) for the
-//!    requests in flight to finish on their own; a quick read is answered as it always was;
+//!    requests in flight but prompts to finish on their own; a quick read is answered as it
+//!    always was;
 //! 2. answers each still in flight on every connection of the hub with [`restarting_error`]
 //!    (`errorKind: daemon.restarting`, `retryable: true`), taken from its table as a cancel takes
 //!    it (`InFlight::drain_at_shutdown`), so it is answered exactly once and its task ends at
@@ -98,6 +99,14 @@ fn conns_of(hub: &Hub) -> Vec<Arc<Conn>> {
     conns
 }
 
+/// Whether `conn` has a request in flight the stop waits for: any but a prompt. A prompt's turn
+/// is the session's and the next daemon continues it (`cancel_prompt_tests`), so it is answered as
+/// restarting at once; waiting [`FINISH_WITHIN`] on a turn that runs on only held the take-over's
+/// first stop, the one with prompts in flight, that long (RFD 0082: the slowest take-over).
+fn holds_the_stop(conn: &Conn) -> bool {
+    !conn.in_flight.recent_methods(Duration::MAX, &[crate::rpc::method::SESSION_PROMPT]).is_empty()
+}
+
 /// Wait at most until `until` for `done`, looking every [`LOOK`].
 async fn wait_for(until: tokio::time::Instant, mut done: impl FnMut() -> bool) -> bool {
     loop {
@@ -118,7 +127,7 @@ pub(crate) async fn drain_in_flight(hub: &Hub, deadline: tokio::time::Instant) -
     let left = || deadline.saturating_duration_since(tokio::time::Instant::now());
     let now = tokio::time::Instant::now();
     let finish_by = now + std::cmp::min(FINISH_WITHIN, left() / 4);
-    wait_for(finish_by, || hub.requests_in_flight() == 0).await;
+    wait_for(finish_by, || conns_of(hub).iter().all(|conn| !holds_the_stop(conn))).await;
     crate::daemon::hgd(format_args!("drain finish-wait done left={}", hub.requests_in_flight()));
     let mut drained = Drained::default();
     let mut answered_on = Vec::new();

@@ -220,7 +220,7 @@ use socket_glue::{
     BoundSocketCleanup, narrow_to_owner, remove_bound_socket, socket_handed, write_ready,
 };
 pub(crate) use socket_glue::{
-    HANDOFF_TIMING, commit_handoff, dev_origins_permitted, handoffs, keeps_listeners,
+    HANDOFF_TIMING, commit_handoff, dev_origins_permitted, handoffs, hgd, hgd_cut, keeps_listeners,
     prepare_handoff,
 };
 
@@ -249,7 +249,7 @@ pub(crate) fn shutdown_budget(ends_agents: bool) -> Duration {
 /// may use the end of that lifetime while retaining this daemon's exclusive home lock.
 pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<()> {
     stop_watchdog::reset();
-    tracing::debug!(target: HANDOFF_TIMING, "handoff timing: run");
+    crate::daemon::hgd(format_args!("timing run"));
     // The start of every startup phase in `daemon status` is timed from (`gauges.rs`).
     let gauges = crate::gauges::global();
     // Memory stall as PSI from reclaim counters, warm by the time `machine load` asks (RFD 0182 B1).
@@ -376,6 +376,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             }
         },
     };
+    crate::daemon::hgd(format_args!("timing lock acquired"));
     // config.json again, now that this daemon holds the home: the lock wait has no limit (launchd's
     // start waits for the app's daemon for as long as the app runs), and the copy read before it
     // could carry a token rotated since or settings changed since, which the listener would serve
@@ -654,7 +655,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
 
     let store = crate::store::open(&config.store, &home())?;
     gauges.mark("store open");
-    tracing::debug!(target: HANDOFF_TIMING, "handoff timing: store open");
+    crate::daemon::hgd(format_args!("timing store open"));
     #[cfg(unix)]
     hung_holder::step("store");
     crate::mcp_gateway::start(&home()).await; // before any session starts
@@ -1177,7 +1178,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         "webUrl": crate::hub::web_url(&*hub.config.read().await),
     });
     gauges.mark("requests ready");
-    tracing::debug!(target: HANDOFF_TIMING, "handoff timing: requests ready");
+    crate::daemon::hgd(format_args!("timing requests ready"));
     // The web URL carries the token; the log (often a 0644 file) never does.
     tracing::info!(
         "acpmux ready pid={} socket={} listen={}",
@@ -1513,7 +1514,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         _ = shutdown => {}
     }
     tracing::info!("shutting down");
-    tracing::debug!(target: HANDOFF_TIMING, "handoff timing: stop");
+    crate::daemon::hgd(format_args!("timing stop"));
     // Handed its listeners to the daemon that takes over (`daemon/listener_handover.rs`): it
     // stops accepting now, so every connect from here on waits in the queue the new daemon
     // serves; the connections it has are answered (`shutdown_drain`) and closed as a restart
@@ -1673,7 +1674,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             // A signal can arrive while metadata loads. Snapshot every stored session before
             // detaching or ending hosts.
             let _ = metadata.await;
-            tracing::debug!(target: HANDOFF_TIMING, "handoff timing: stop has the index");
+            crate::daemon::hgd(format_args!("timing stop has the index"));
             if restarting {
                 hub.shutdown_for_handoff(true).await
             } else {

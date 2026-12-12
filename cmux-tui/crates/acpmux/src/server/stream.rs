@@ -372,8 +372,20 @@ async fn read_lines_inner<R: AsyncRead + Unpin>(
             }
             line = lines.next() => line,
         };
-        let Some(line) = line else { break };
+        let Some(line) = line else {
+            if let Some(m) = movable {
+                crate::daemon::hgd(format_args!("rd fd{} eof", m.fd_dbg()));
+            }
+            break;
+        };
         if let Some(movable) = movable {
+            if let Ok(l) = &line {
+                crate::daemon::hgd(format_args!(
+                    "rd fd{} {}",
+                    movable.fd_dbg(),
+                    crate::daemon::hgd_cut(l)
+                ));
+            }
             movable.saw(line.as_deref().ok());
         }
         // An HTTP request (a WebSocket upgrade, perhaps with the Cloud carrier's header) is for
@@ -515,6 +527,13 @@ async fn write_lines_fenced<W: AsyncWrite + Unpin>(
         {
             movable.fenced();
             break 'lines;
+        }
+        if let Some(m) = movable {
+            crate::daemon::hgd(format_args!(
+                "wr fd{} {}",
+                m.fd_dbg(),
+                crate::daemon::hgd_cut(next.trim_end())
+            ));
         }
         // `write` takes nothing when it is cancelled, so a line half written is finished before
         // the last one goes.

@@ -18,6 +18,7 @@ impl Drop for DaemonLock {
         use std::os::unix::io::AsRawFd;
         // SAFETY: flock on the descriptor this guard owns.
         unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        crate::daemon::hgd(format_args!("timing lock released"));
     }
 }
 

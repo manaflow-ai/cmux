@@ -151,6 +151,7 @@ impl Hub {
     }
 
     pub(crate) async fn wait_chat_adopted(&self, id: &str) {
+        crate::daemon::hgd(format_args!("adopt wait {id}"));
         let mut ready = self.adoption_ready.subscribe();
         loop {
             // Enabled before the plan is read, so an adoption that ends in between is not missed.
@@ -177,6 +178,7 @@ impl Hub {
 
     /// `id`'s own adoption ended, its recovery too: its prompts go on (`wait_adopted`).
     pub(crate) fn chat_adopted(&self, id: &str) {
+        crate::daemon::hgd(format_args!("adopt ready {id}"));
         self.load_plan.lock().unwrap_or_else(|e| e.into_inner()).adopted.insert(id.to_owned());
         self.chat_adopted_wake.notify_waiters();
     }

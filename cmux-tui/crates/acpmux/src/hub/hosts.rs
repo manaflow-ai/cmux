@@ -752,6 +752,7 @@ impl Hub {
         off: &OffLatch,
         hold: &mut Option<super::full_access_bound::FamilyHold>,
     ) -> anyhow::Result<()> {
+        crate::daemon::hgd(format_args!("adopt start {}", session.id));
         let incarnation = record.incarnation.clone();
         // A host whose agent was still starting when the last daemon stopped: the chat never
         // learned its conversation (no agent session id), so every prompt to it would answer
@@ -804,6 +805,7 @@ impl Hub {
             return Ok(());
         }
         let of = incarnation.clone();
+        crate::daemon::hgd(format_args!("adopt log {}", session.id));
         let (resume_after, subagents, turn_open) = self
             .read_whole_log(session, move |hub, s| {
                 // One fold of the log, which the reads below and recovery resume from.
@@ -819,6 +821,7 @@ impl Hub {
         let _adopted_turn = self.hold_adopted_turn(session, turn_open);
         let tap = self.session_tap(session);
         let caller_token = record.caller_token.clone();
+        crate::daemon::hgd(format_args!("adopt hello {}", session.id));
         let attached = ChildAgent::attach_hosted(
             &session.read_meta(|m| m.harness.clone()),
             record,
@@ -828,6 +831,7 @@ impl Hub {
             tap,
         )
         .await?;
+        crate::daemon::hgd(format_args!("adopt hello_done {}", session.id));
         let (child, adopted) = match attached {
             Attached::Ready(child, adopted, _) => (child, adopted),
             Attached::Incompatible { min, max, host_build } => {
@@ -881,6 +885,7 @@ impl Hub {
         };
         child.all_tools.store(all, std::sync::atomic::Ordering::Relaxed);
         // What the daemon that started it kept of its MCP servers (`hub/idle_census.rs`).
+        crate::daemon::hgd(format_args!("adopt restore {}", session.id));
         self.restore_launch(session, &child, &incarnation, kind).await;
         *session.child.lock().await = Some(child.clone());
         self.wake_idle_reaper();
@@ -895,6 +900,7 @@ impl Hub {
         let managed = off.off();
         // Claude login recovery uses the rebuilt work state to decide whether it may end this
         // host. The replay must reach the Resume boundary before that state is read.
+        crate::daemon::hgd(format_args!("adopt replayed {}", session.id));
         if claude_recovery || managed {
             replayed = replayed
                 && match child.learn_replay_end(REPLAY_STALL).await {

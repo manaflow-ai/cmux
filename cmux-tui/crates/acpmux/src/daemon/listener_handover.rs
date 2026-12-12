@@ -392,6 +392,7 @@ pub(crate) fn receive_connections(
             }
             let _entered = runtime.enter();
             if let Ok(stream) = tokio::net::UnixStream::from_std(stream) {
+                crate::daemon::hgd(format_args!("recv serve state={}", state.is_some()));
                 serve(stream, state);
                 served += 1;
             }
