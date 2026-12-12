@@ -44,6 +44,7 @@ pub mod notifications_panel;
 pub mod onboarding;
 pub mod onboarding_classic;
 pub mod onboarding_first_run;
+pub mod onboarding_gates;
 pub mod onboarding_steps;
 pub mod remote;
 pub mod restore;

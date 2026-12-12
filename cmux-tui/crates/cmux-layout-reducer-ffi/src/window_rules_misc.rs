@@ -10,6 +10,7 @@
 //! - `window_keybind_*`
 //! - `window_launch_*`
 //! - `window_notifications_*`
+//! - `window_onboarding_gates_*`
 //! - `window_remote_*`
 //! - `window_restore_*`
 //! - `window_run_banner_*`
@@ -35,6 +36,7 @@ use cmux_window_rules::launch_recovery;
 use cmux_window_rules::notification_policy;
 use cmux_window_rules::notifications;
 use cmux_window_rules::onboarding_classic;
+use cmux_window_rules::onboarding_gates;
 use cmux_window_rules::remote;
 use cmux_window_rules::restore;
 use cmux_window_rules::run_banner;
@@ -51,6 +53,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::ERR_INVALID;
+
+#[path = "window_rules_misc/onboarding_ops.rs"]
+mod onboarding_ops;
 
 #[path = "window_rules_misc/blueprint_ops.rs"]
 mod blueprint_ops;
@@ -81,6 +86,7 @@ const DOMAINS: &[&[u8]] = &[
     b"window_keybind_",
     b"window_launch_",
     b"window_notifications_",
+    b"window_onboarding_gates_",
     b"window_remote_",
     b"window_restore_",
     b"window_run_banner_",
@@ -642,6 +648,10 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             }
             let facts: Facts = read(request)?;
             json!({ "progress": onboarding_classic::progress(facts.handled, facts.total) })
+        }
+        // The onboarding gates' ops (window_rules_misc/onboarding_ops.rs).
+        operation if operation.starts_with(b"window_onboarding_gates_") => {
+            onboarding_ops::respond(operation, request)?
         }
         // A workspace's shape and its build plan (the app's `WorkspaceBlueprint` and its builder).
         operation if operation.starts_with(b"window_workspace_blueprint_") => {
