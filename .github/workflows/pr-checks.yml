@@ -275,8 +275,11 @@ jobs:
           git -C "$repo" remote add origin "$REMOTE"
           # Commits and trees only, back far enough to find where the previous head
           # last met the base; the merge and the diffs below fetch only the blobs they read.
+          # An open PR GitHub left with no refs/pull/N/head (5 of 9097 on 2026-12-09) is fetched by its head commit.
+          pr_src="refs/pull/$PR/head"
+          timeout 60 git -C "$repo" ls-remote --exit-code -q origin "$pr_src" > /dev/null 2>&1 || pr_src="$AFTER"
           timeout 150 git -C "$repo" fetch --no-recurse-submodules -q --no-tags --filter=blob:none --shallow-since="4 days ago" origin \
-            "+refs/pull/$PR/head:refs/remotes/pr/head" "+refs/heads/$BASE_REF:refs/remotes/origin/base" \
+            "+$pr_src:refs/remotes/pr/head" "+refs/heads/$BASE_REF:refs/remotes/origin/base" \
             || decide false "Could not fetch the head and $BASE_REF: every check runs."
           [ "$(git -C "$repo" rev-parse refs/remotes/pr/head)" = "$AFTER" ] || decide false "The branch moved past $AFTER: every check runs."
           # The new head's parents: the previous head, then a commit on the base.
@@ -450,6 +453,13 @@ jobs:
             docs/benches/relevance-map.toml
             docs/benches/templates/
             .gitmodules
+            scripts/ci/app_ffi_pin.py
+            scripts/ci/cargo_affected.py
+            scripts/ci/cmux_next_route.py
+            scripts/ci/gh_expressions.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
           sparse-checkout-cone-mode: false
 
       # The paths the description lints read, from the event's merge commit and its first parent (the base),

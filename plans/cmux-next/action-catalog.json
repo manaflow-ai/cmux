@@ -89182,78 +89182,6 @@
 
       ],
       "category" : "remote",
-      "cliName" : "machine switch",
-      "computed" : {
-        "canonical_action_id" : "machine.switch",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "daily"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "RemoteActionCatalog",
-      "hint" : null,
-      "id" : "machine.switch",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "host",
-        "machine",
-        "switch",
-        "go to",
-        "remote",
-        "ssh",
-        "cloud",
-        "server",
-        "mac",
-        "session"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : "machine",
-      "paletteTargetSource" : "hosts",
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "noObject",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard"
-      ],
-      "symbol" : "server.rack",
-      "targets" : [
-        "machine"
-      ],
-      "title" : "Switch Host…",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "remote",
       "cliName" : "remote new-workspace",
       "computed" : {
         "canonical_action_id" : "workspace.newOnMachine",
@@ -129541,7 +129469,6 @@
       "jumpToUnread",
       "keybindings.open",
       "macScreen.open",
-      "machine.switch",
       "newCloudWorkspace",
       "newTab",
       "newTab.default",

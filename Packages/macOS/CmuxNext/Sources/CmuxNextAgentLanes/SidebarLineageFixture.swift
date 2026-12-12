@@ -2,7 +2,7 @@ public import CmuxNextDaemon
 import CmuxNextSidebar
 
 /// Captures (`debug.sidebar_rows {lineage_fixture: {child: parent}}`): marks local workspaces as started by an agent, so
-/// a capture slot, which runs no agents, shows how an agent-started row draws with `sidebar.showAgentSessions` on.
+/// a capture slot, which runs no agents, shows how an agent-started row draws with `sidebar.showAgentSessions` off.
 @MainActor
 public struct SidebarLineageFixture {
     public init() {}

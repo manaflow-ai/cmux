@@ -185,6 +185,7 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
     init(title: String, target: AnyObject? = nil, action: Selector? = nil, card: Bool = false) {
         self.card = card
         super.init(cornerRadius: card ? HomeChiefFormGroup.corner : Metrics.buttonCornerRadius)
+        focusRingType = .exterior
         self.target = target
         self.action = action
         self.title = ""
@@ -203,6 +204,9 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
         ])
         applyTheme()
     }
+
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         bounds.contains(convert(point, from: superview)) ? self : nil
@@ -232,10 +236,13 @@ final class HomeChiefFooterButton: HomeChiefCardButton {
         layer?.cornerCurve = .continuous
         layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
         performWithTheme {
+            let rest = themeTokens.groupFill
+            let lightHover = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.hoverFill.alpha)).nsColor
+            let lightPressed = rest.withAlpha(1 - (1 - rest.alpha) * (1 - themeTokens.pressedFill.alpha)).nsColor
             let fill: NSColor = if isPressed {
-                Palette.pressedFill
+                themeTokens.isDark ? Palette.pressedFill : lightPressed
             } else if isHovering && DesignSettings.shared.showsHoverFills {
-                ChromeHover.raisedHoverFill
+                themeTokens.isDark ? ChromeHover.raisedHoverFill : lightHover
             } else {
                 Palette.groupFill
             }
