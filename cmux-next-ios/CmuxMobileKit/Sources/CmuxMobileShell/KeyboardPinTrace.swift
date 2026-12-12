@@ -334,6 +334,7 @@ final class KeyboardPinTrace: NSObject {
             followParts.joined(separator: " "),
             indicatorMeter.summary,
             sendMeter.summary,
+            "strm=\(UIAccessibility.isReduceMotionEnabled ? 1 : 0)",
             "demo=\(demo)",
             "file=" + filePath,
             "fjlog=" + jumpLog,

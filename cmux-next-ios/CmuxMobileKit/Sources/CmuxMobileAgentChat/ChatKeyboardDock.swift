@@ -209,7 +209,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     #if DEBUG
     /// The send that started a turn last, for the trace's `ChatSendTransitionMeter`: how many there
     /// were, when it was sent, whether the chat showed rows then, and the newest row it showed.
-    private var sendTraced: (serial: Int, at: CFTimeInterval, hadTurns: Bool, olderRow: String?)?
+    private var sendTraced: (serial: Int, at: CFTimeInterval, hadTurns: Bool, olderRow: String?, promptID: String)?
     #endif
     /// How long before its first frame the running chase began (`ChatFollowChase.step`'s `late`).
     private var chaseLate: Double = 0
@@ -996,7 +996,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #if DEBUG
         if ChatMotionLog.isOn {
             let rows = list.visibleRowIDs
-            sendTraced = ((sendTraced?.serial ?? 0) + 1, sent.at, !rows.isEmpty, rows.last)
+            sendTraced = ((sendTraced?.serial ?? 0) + 1, sent.at, !rows.isEmpty, rows.last, sent.promptID)
         }
         #endif
         let moves = !reducesMotion()
@@ -1233,15 +1233,21 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let rect = probe.onScreen(view, in: window)
             return rect.maxY > top + 1 && rect.minY < bottom - 1 && ChatSendTransitionMark.drawnOpacity(of: view) > 0.05
         }
-        let sentRow = list.sentRowID
-        let sentTurn = sentRow.map { String($0.dropFirst(2)) }
-        var message = sendFlight?.copy != nil
+        // The sent message's turn by its prompt id, not by `list.sentRowID`: that is set a pass
+        // after the rows are drawn, and the turn's id changes when the Mac's record replaces the
+        // shown one.
+        let sentTurn = list.turnID(ofPrompt: traced.promptID)
+        let sentRow = sentTurn.map { "u-\($0)" }
+        let flies = sendFlight?.copy != nil
+        var message = flies
         var working = false
         var older = sendScrollSnapshot != nil
         for id in list.visibleRowIDs {
             guard let cell = list.cell(for: id), shown(cell.contentView) else { continue }
             if id == sentRow {
-                message = true
+                // Without a flying copy the row itself is the message: a row still fading in is
+                // not the person's message on screen yet.
+                if flies || ChatSendTransitionMark.drawnOpacity(of: cell.contentView) >= 0.99 { message = true }
             } else if let sentTurn, list.row(id)?.turnID == sentTurn {
                 if id.hasPrefix("w-") { working = true }
             } else {

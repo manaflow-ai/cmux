@@ -2492,6 +2492,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The sent message's row, once the list shows it (`keepSentRoom`).
     var sentRowID: String? { layout.sentRow }
 
+    #if DEBUG
+    /// The newest turn that carries this prompt id (the send transition's trace).
+    func turnID(ofPrompt promptID: String) -> String? {
+        store.turns.last { $0.promptID == promptID }?.id
+    }
+    #endif
+
     func cell(for id: String) -> UICollectionViewCell? {
         dataSource.indexPath(for: id).flatMap { collectionView.cellForItem(at: $0) }
     }

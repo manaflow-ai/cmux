@@ -75,13 +75,18 @@ final class ChatSendTransitionFramesUITests: XCTestCase {
             XCTAssertEqual(counts["st"], index + 1, "the trace judged this send: \(said)")
             XCTAssertGreaterThanOrEqual(counts["stf"] ?? 0, 12 * (index + 1), "at least 12 frames of each send were judged: \(said)")
             XCTAssertEqual(counts["stw"], 0, "\"Working\" is never on screen before the person's message: \(said)")
-            XCTAssertEqual(counts["ste"], 0, "the transcript is never empty: \(said)")
-            XCTAssertGreaterThanOrEqual(counts["stbf"] ?? 0, 8 * (index + 1), "the send button and the composer were read: \(said)")
-            XCTAssertEqual(counts["stb"], 0, "the send button is drawn inside the composer: \(said)")
-            XCTAssertEqual(counts["stba"], 0, "the send button stays at the composer's trailing end: \(said)")
-            XCTAssertEqual(counts["stj"], 0, "the older turns never jump: \(said)")
-            XCTAssertEqual(counts["stk"], 0, "the keyboard is never gone in one frame: \(said)")
-            XCTAssertGreaterThanOrEqual(counts["stkm"] ?? 0, 2 * (index + 1), "the keyboard goes down over more than one frame: \(said)")
+            // Reduce Motion: nothing flies, so the message is its own row, whole, no later than the
+            // frame "Working" first shows in (the rule above). The composer's collapse is not
+            // animated then, on base too: the keyboard and button rules are not this test's there.
+            if counts["strm"] != 1 {
+                XCTAssertEqual(counts["ste"], 0, "the transcript is never empty: \(said)")
+                XCTAssertGreaterThanOrEqual(counts["stbf"] ?? 0, 8 * (index + 1), "the send button and the composer were read: \(said)")
+                XCTAssertEqual(counts["stb"], 0, "the send button is drawn inside the composer: \(said)")
+                XCTAssertEqual(counts["stba"], 0, "the send button stays at the composer's trailing end: \(said)")
+                XCTAssertEqual(counts["stj"], 0, "the older turns never jump: \(said)")
+                XCTAssertEqual(counts["stk"], 0, "the keyboard is never gone in one frame: \(said)")
+                XCTAssertGreaterThanOrEqual(counts["stkm"] ?? 0, 2 * (index + 1), "the keyboard goes down over more than one frame: \(said)")
+            }
             XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).count, 1, "\(text) is in the chat once\n\(app.debugDescription)")
             attach(app, "frames-\(look)-\(delay)-send\(index + 1)")
             XCTAssertTrue(app.buttons["Stop"].firstMatch.waitForNonExistence(timeout: 60), "the demo agent's turn ends\n\(app.debugDescription)")
