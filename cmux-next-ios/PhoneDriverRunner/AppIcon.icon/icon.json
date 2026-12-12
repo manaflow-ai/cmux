@@ -1,0 +1,56 @@
+{
+  "fill": "automatic",
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": true,
+          "image-name": "touch.svg",
+          "name": "touch",
+          "position": {
+            "scale": 0.8,
+            "translation-in-points": [
+              62,
+              215
+            ]
+          }
+        },
+        {
+          "glass": false,
+          "image-name": "chevron.png",
+          "name": "chevron",
+          "position": {
+            "scale": 0.48,
+            "translation-in-points": [
+              -22,
+              -50
+            ]
+          }
+        },
+        {
+          "glass": false,
+          "image-name": "phone.svg",
+          "name": "phone",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [
+              -30,
+              0
+            ]
+          }
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.5
+      },
+      "translucency": {
+        "enabled": true,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}

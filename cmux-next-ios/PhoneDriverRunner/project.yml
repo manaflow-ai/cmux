@@ -21,11 +21,17 @@ targets:
   CmuxPhoneDriver:
     type: application
     platform: iOS
-    sources: [Host]
+    sources:
+      - Host
+      # The cmux icon in an iPhone with a touch (Icon Composer; light, dark, clear and tinted come from it).
+      # scripts/brand_runner.py copies the compiled icon into the generated runner app too.
+      - path: AppIcon.icon
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.cmux.phonedriver
-        INFOPLIST_KEY_CFBundleDisplayName: cmux Driver
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: cmux iPhone Use
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
   CmuxPhoneDriverRunner:
