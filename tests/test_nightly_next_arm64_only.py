@@ -260,8 +260,11 @@ def compile_commands(outputs):
                    "CHANNEL_ICON_NAME": "AppIcon-Nightly",
                    "DECIDE_COLD_CACHE_DISABLE": "",  # needs.decide.outputs.cold_cache: not a cold measurement run
                    "IMPORT_VARIANT": "full", "SWIFT_IMPORT_FLAGS": "", "EMPTY_BROWSER_SOURCES": "false"}
-            subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
-                           capture_output=True, text=True, check=True)
+            done = subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
+                                  capture_output=True, text=True)
+            if done.returncode:
+                # Name the step and show what it printed: a bare CalledProcessError hides which line of the workflow drifted.
+                raise SystemExit(f"{owner} / {name}: exit {done.returncode}\n--- stdout\n{done.stdout[-4000:]}\n--- stderr\n{done.stderr[-4000:]}")
             if "background_build.py start" in script:
                 name = "acpmux" if "acpmux" in script else ("mobile-host" if "build-mobile-host.sh" in script else "optchat-chief")
                 subprocess.run(["/usr/bin/python3", "scripts/ci/background_build.py", "join", "--state",
