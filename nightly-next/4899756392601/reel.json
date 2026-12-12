@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "build": "4899756392601",
+  "notes": "notes/4899756392601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 80239,
+      "title": "iOS chat: a sent message shows at once and flies in on ChatGPT's measured curves",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80534,
+      "title": "ci: nightly helpers sparse checkout carries the files the helpers compile in (base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81590,
+      "title": "CmuxConversationCore tests: wait for the server's older page before checking its edit",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81517,
+      "title": "hot-verify engine: light fetch on a person's Mac, from the host registry",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81555,
+      "title": "fix(updater): install staged debug builds",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81589,
+      "title": "ci copy: ci-infra.manifest carries nightly_prebuild.py's cmux-infra digest (base red after #81568)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81443,
+      "title": "acpmux: first-byte bound on warm calls, with a stuck-call counter",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81550,
+      "title": "hot-verify: a kit look runs its route steps under the copy's own HOME",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81417,
+      "title": "acpmux: receive handed-over connections at the side socket, not at startup",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81579,
+      "title": "loop: a profile over its cargo budget keeps only the newest build's units",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81584,
+      "title": "measure: record Swift reload build inputs and both timing verdicts",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81320,
+      "title": "fix(webviews): composer newlines no longer bounce the transcript under load",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/81320/hv-b20617f8503f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 80353,
+      "title": "perf(acpmux): remove daemon hot-path store scans",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81404,
+      "title": "cmux-next: fix miscellaneous CEF base-red tests",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81586,
+      "title": "ci(shelf): seed the cargo build under the nightly shelf CARGO_HOME",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80760,
+      "title": "refactor(next): move daemon wire extensions beside transport dependencies",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81522,
+      "title": "memory mount: no conflict copies of generated indexes (MEMORY.md, INDEX-all.md)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
