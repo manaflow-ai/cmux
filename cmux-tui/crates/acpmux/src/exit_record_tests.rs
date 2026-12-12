@@ -108,18 +108,17 @@ fn the_death_record_names_what_it_slept_on_and_the_host_s_pressure() {
     };
     let pressure = Pressure {
         level: "warn".into(),
-        load1: Some(12.44),
         cores: 8,
         available_ram_fraction: Some(0.061),
-        cpu_busy_pct: None,
-        over: vec!["load over 8".into()],
+        cpu_busy_pct: Some(97.6),
+        over: vec!["CPU over 90%".into()],
     };
     let r = ExitRecord::new(&m, close, vec![]).with_death(Some(wchan), Some(pressure));
     let text = r.text(&[]);
     assert!(
         text.contains(
-            " It slept on `cargo test` for 12m (bound 10m, past it). Host pressure: warn: load \
-12.4 on 8 cores, 6% RAM free (load over 8). Folder:"
+            " It slept on `cargo test` for 12m (bound 10m, past it). Host pressure: warn: CPU \
+98% busy on 8 cores, 6% RAM free (CPU over 90%). Folder:"
         ),
         "{text}"
     );
@@ -127,7 +126,7 @@ fn the_death_record_names_what_it_slept_on_and_the_host_s_pressure() {
     assert_eq!(v["wchan"]["toolCallId"], "t9");
     assert_eq!(v["wchan"]["boundMs"], 600_000);
     assert_eq!(v["pressure"]["level"], "warn");
-    assert_eq!(v["pressure"]["over"][0], "load over 8");
+    assert_eq!(v["pressure"]["over"][0], "CPU over 90%");
     // Within its bound, untitled, and no meter sample yet: no "past it", the id, no pressure.
     let close = CloseRecord::new(CloseWhy::by("ttl", "idle"), &m, 90_000);
     let wchan =

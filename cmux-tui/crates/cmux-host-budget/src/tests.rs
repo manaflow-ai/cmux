@@ -3,7 +3,7 @@ use super::*;
 /// cosmic-gray at 23:10 PDT on 2026-10-21 (cmuxterm-hq#2995), read the way the probe reads it.
 pub(super) fn incident() -> Sample {
     Sample {
-        load1: Some(146.3),
+        cpu_busy: Some(0.99),
         // 5 Super + 10 Performance cores (an M5 Pro): `performance_cores`.
         performance_cores: Some(15),
         physical_cores: Some(15),
@@ -19,7 +19,7 @@ pub(super) fn incident() -> Sample {
 /// The same Mac running a normal lane load.
 pub(super) fn calm() -> Sample {
     Sample {
-        load1: Some(6.2),
+        cpu_busy: Some(0.30),
         vm_pressure_level: Some(1),
         available_ram_fraction: Some(0.55),
         ..incident()
@@ -28,9 +28,9 @@ pub(super) fn calm() -> Sample {
 
 /// A Mac with 12 performance cores (a load limit of 12) at these numbers, as the
 /// app's tracker tests read it: `pressure` is the macOS level (1, 2 or 4).
-pub(crate) fn gray(load: f64, pressure: u32, ram: f64, swap: f64, budget: &Budget) -> Verdict {
+pub(crate) fn gray(cpu_pct: f64, pressure: u32, ram: f64, swap: f64, budget: &Budget) -> Verdict {
     let sample = Sample {
-        load1: Some(load),
+        cpu_busy: Some(cpu_pct / 100.0),
         performance_cores: Some(12),
         physical_cores: Some(12),
         logical_cpus: 12,
@@ -48,37 +48,34 @@ fn a_calm_host_is_within_budget() {
     let v = evaluate("cosmic-gray", &calm(), Some(0.0), &Budget::default());
     assert!(v.ok, "{:?}", v.over);
     assert_eq!(v.warning, None);
-    assert_eq!((v.cores, v.cores_kind, v.load_limit), (15, "performance", 15.0));
+    assert_eq!((v.cores, v.cores_kind, v.cpu_limit_pct), (15, "performance", 90.0));
 }
 
 #[test]
 fn the_incident_is_over_on_every_count_and_says_so_in_one_line() {
     let v = evaluate("cosmic-gray", &incident(), Some(900.0), &Budget::default());
     assert!(!v.ok);
-    assert_eq!(
-        v.over,
-        ["load1 146.3 >= 15 (15 P-cores)", "memory pressure warn", "swap +900 MB/min"]
-    );
+    assert_eq!(v.over, ["CPU 99% busy >= 90%", "memory pressure warn", "swap +900 MB/min"]);
     assert_eq!(
         v.warning.as_deref(),
         Some(
-            "host-budget: cosmic-gray over its CPU/RAM budget: load1 146.3 >= 15 (15 P-cores); \
+            "host-budget: cosmic-gray over its CPU/RAM budget: CPU 99% busy >= 90%; \
              memory pressure warn; swap +900 MB/min"
         )
     );
 }
 
 #[test]
-fn load_is_measured_against_performance_cores_then_physical_then_logical() {
-    let at = |load: f64, s: Sample| {
-        evaluate("h", &Sample { load1: Some(load), ..s }, None, &Budget::default())
+fn cpu_is_a_percent_and_the_core_count_only_names_the_kind() {
+    let at = |pct: f64, s: Sample| {
+        evaluate("h", &Sample { cpu_busy: Some(pct / 100.0), ..s }, None, &Budget::default())
     };
-    // Under the P-core count, over at it.
-    assert!(at(14.9, calm()).ok);
-    assert!(!at(15.0, calm()).ok);
+    // Under the limit, over at it, whatever the core count.
+    assert!(at(89.9, calm()).ok);
+    assert!(!at(90.0, calm()).ok);
     // No perf levels (an Intel Mac): physical cores.
     let intel = Sample { performance_cores: None, physical_cores: Some(8), ..calm() };
-    assert_eq!((at(7.0, intel.clone()).load_limit, at(7.0, intel).ok), (8.0, true));
+    assert_eq!((at(70.0, intel.clone()).cores, at(70.0, intel).ok), (8, true));
     // Linux reports neither: the CPUs this process may use.
     let linux = Sample {
         performance_cores: None,
@@ -122,22 +119,22 @@ fn memory_pressure_ram_and_swap_each_trip_it_alone() {
 fn the_file_overrides_defaults_then_the_host_entry_overrides_the_file() {
     let file = br#"{
         "enforce": true,
-        "formula": {"load1_per_core": 1.5, "swap_growth_mb_per_min": 128},
-        "hosts": {"cosmic-gray": {"load1_per_core": 0.5}, "huge-blue": {"load1_per_core": 3}}
+        "formula": {"cpu_busy_pct": 80, "swap_growth_mb_per_min": 128},
+        "hosts": {"cosmic-gray": {"cpu_busy_pct": 50}, "huge-blue": {"cpu_busy_pct": 95}}
     }"#;
     let b = parse_budget(Some(file), "cosmic-gray");
     assert!(b.enforce);
-    assert_eq!(b.formula.load1_per_core, 0.5);
+    assert_eq!(b.formula.cpu_busy_pct, 50.0);
     assert_eq!(b.formula.swap_growth_mb_per_min, 128.0);
     assert_eq!(b.formula.sample_seconds, 3.0);
-    assert_eq!(evaluate("cosmic-gray", &calm(), None, &b).load_limit, 7.5);
-    assert_eq!(parse_budget(Some(file), "air-blue").formula.load1_per_core, 1.5);
+    assert_eq!(evaluate("cosmic-gray", &calm(), None, &b).cpu_limit_pct, 50.0);
+    assert_eq!(parse_budget(Some(file), "air-blue").formula.cpu_busy_pct, 80.0);
 }
 
 #[test]
 fn bad_values_and_bad_files_keep_the_defaults() {
     let b = parse_budget(
-        Some(br#"{"formula": {"load1_per_core": -1, "min_available_ram_fraction": 2, "cores": "all", "sample_seconds": "3"}}"#),
+        Some(br#"{"formula": {"cpu_busy_pct": -1, "min_available_ram_fraction": 2, "cores": "all", "sample_seconds": "3"}}"#),
         "h",
     );
     assert_eq!(b.formula, Formula::default());
@@ -150,7 +147,7 @@ fn the_override_file_must_be_a_small_regular_file() {
     let dir = std::env::temp_dir().join(format!("acpmux-host-budget-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let small = dir.join("small.json");
-    std::fs::write(&small, br#"{"formula": {"load1_per_core": 2}}"#).unwrap();
+    std::fs::write(&small, br#"{"formula": {"cpu_busy_pct": 85}}"#).unwrap();
     assert!(read_override(&small).is_some());
     let big = dir.join("big.json");
     std::fs::write(&big, vec![b' '; 70 << 10]).unwrap();
@@ -235,11 +232,11 @@ fn the_verdict_carries_the_contract_keys() {
             "available_ram_fraction",
             "cores",
             "cores_kind",
+            "cpu_busy_pct",
+            "cpu_limit_pct",
             "enforce",
             "formula",
             "host",
-            "load1",
-            "load_limit",
             "ok",
             "over",
             "pressure",
@@ -254,7 +251,7 @@ fn the_verdict_carries_the_contract_keys() {
         formula,
         [
             "cores",
-            "load1_per_core",
+            "cpu_busy_pct",
             "min_available_ram_fraction",
             "pressure",
             "psi_some_avg10",

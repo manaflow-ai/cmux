@@ -7,21 +7,21 @@ fn kinds(v: &Value) -> Vec<&'static str> {
 
 #[test]
 fn a_mac_verdict_has_cpu_and_memory_only() {
-    let v = json!({"load1": 9.6, "load_limit": 12.0, "cores_kind": "performance",
+    let v = json!({"cpu_busy_pct": 72.0, "cpu_limit_pct": 90.0, "cores_kind": "performance",
                    "pressure": "normal", "available_ram_fraction": 0.4});
     let g = gauges(&v);
     assert_eq!(kinds(&v), ["cpu", "memory"]);
     assert_eq!(g[0].percent, 80.0);
     assert_eq!(g[0].level, "warn");
-    assert_eq!(g[0].detail, "load 9.6 / 12 P-cores");
+    assert_eq!(g[0].detail, "CPU 72% busy (limit 90%)");
     assert_eq!(g[1].percent, 60.0);
     assert_eq!(g[1].level, "normal", "RAM in use is not pressure by itself");
 }
 
 #[test]
 fn a_load_past_its_limit_passes_100_and_is_critical() {
-    let g = gauges(&json!({"load1": 146.0, "load_limit": 12.0}));
-    assert_eq!(g[0].percent, 1216.7);
+    let g = gauges(&json!({"cpu_busy_pct": 100.0, "cpu_limit_pct": 90.0}));
+    assert_eq!(g[0].percent, 111.1);
     assert_eq!(g[0].level, "critical");
 }
 
@@ -60,7 +60,7 @@ fn tokens_cache_and_mac_slots_show_where_their_readings_are() {
 
 #[test]
 fn readings_that_cannot_be_read_give_no_gauge() {
-    let v = json!({"load1": null, "load_limit": 0.0, "cache_faults": {"calls": 0, "misses": 0},
+    let v = json!({"cpu_busy_pct": null, "cpu_limit_pct": 0.0, "cache_faults": {"calls": 0, "misses": 0},
                    "mac_slots": {"used": 1, "total": 0}, "token_stall": {"full": {}}});
     assert!(gauges(&v).is_empty());
     assert!(gauges(&json!("not a verdict")).is_empty());
@@ -68,7 +68,7 @@ fn readings_that_cannot_be_read_give_no_gauge() {
 
 #[test]
 fn with_gauges_sets_the_list_on_the_verdict() {
-    let mut v = json!({"load1": 3.0, "load_limit": 12.0});
+    let mut v = json!({"cpu_busy_pct": 22.5, "cpu_limit_pct": 90.0});
     with_gauges(&mut v);
     assert_eq!(v["gauges"][0]["kind"], "cpu");
     assert_eq!(v["gauges"][0]["percent"], 25.0);
