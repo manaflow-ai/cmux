@@ -145,9 +145,19 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
         for job_id, job in (jobs or {}).items():
             for step in (job or {}).get("steps") or []:
                 options = (step.get("with") or {}) if isinstance(step, dict) else {}
-                if (str(options.get("pattern") or "").startswith("ci-infra-overlay")
-                        # the checkout path's scripts/ci: `scripts/ci` or `.ci-sparse/JOB/scripts/ci`
-                        and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)):
+                artifact_overlay = (
+                    str(options.get("pattern") or "").startswith("ci-infra-overlay")
+                    # the checkout path's scripts/ci: `scripts/ci` or `.ci-sparse/JOB/scripts/ci`
+                    and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)
+                )
+                run = str(step.get("run") or "") if isinstance(step, dict) else ""
+                inline_overlay = (
+                    ("ci-infra/stable" in run or "CI_INFRA_PIN" in run)
+                    and OVERLAY_DIR in run
+                    # Inline fallback steps fetch ci-stable and copy its scripts/ci into the workspace.
+                    and re.search(r"\bcp(?:\s|[-])", run) is not None
+                )
+                if artifact_overlay or inline_overlay:
                     found.add((path.name, str(job_id)))
     return found
 
@@ -681,6 +691,40 @@ class FixTests(unittest.TestCase):
             'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
             'source "$here/second.sh"\n', encoding="utf-8")
         (overlay.parent / "second.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+
+    def test_inline_overlay_supplies_transitive_run_dependencies(self) -> None:
+        root = self._repo()
+        workflow = root / ".github/workflows/w.yml"
+        workflow.write_text(
+            "on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+            "      - uses: actions/checkout@v6\n        with:\n"
+            "          sparse-checkout: |\n            .github/workflows/w.yml\n"
+            "          sparse-checkout-cone-mode: false\n"
+            "      - name: Lay ci-infra/stable scripts/ci here\n"
+            "        env:\n"
+            "          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}\n"
+            "        run: |\n"
+            "          ref=ci-infra/stable\n"
+            "          src=\"$RUNNER_TEMP/scripts/ci\"\n"
+            "          mkdir -p scripts/ci\n"
+            "          cp -R \"$src/.\" scripts/ci/\n"
+            "      - run: bash scripts/ci/overlay.sh\n",
+            encoding="utf-8",
+        )
+        overlay = root / "scripts/ci/overlay.sh"
+        overlay.parent.mkdir(parents=True, exist_ok=True)
+        overlay.write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/first.sh"\n', encoding="utf-8")
+        (overlay.parent / "first.sh").write_text(
+            '#!/usr/bin/env bash\n'
+            'here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)\n'
+            'source "$here/second.sh"\n', encoding="utf-8")
+        (overlay.parent / "second.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+
+        self.assertEqual(jobs_with_the_overlay(root), {("w.yml", "job")})
         self.assertEqual(find_misses(workflow_sets(root), root), [])
 
     def test_fix_adds_a_run_script_from_a_nested_working_directory(self) -> None:
