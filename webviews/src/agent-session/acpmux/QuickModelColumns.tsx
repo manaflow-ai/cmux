@@ -52,6 +52,7 @@ import {
   useChatAccounts,
   type ChatAccount,
   mergePickerAccounts,
+  storedAccountEmail,
   type MergedPickerAccountGroup,
 } from "./chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
@@ -1685,7 +1686,7 @@ function Columns({
   };
   const activeGroupInfo = activeGroup ? describeGroup(activeGroup) : undefined;
   const fallbackRouteEmail = activeAccount
-    ? activeAccount.email?.trim() || accountEmails[activeAccount.id]?.trim() || undefined
+    ? activeAccount.email?.trim() || storedAccountEmail(activeAccount, accountEmails)
     : undefined;
   const fallbackActiveLabel = activeAccount
     ? accountLabels[activeAccount.id]?.trim() ||

@@ -104,6 +104,11 @@ fn enrich_route_view(
             let signed_in = route.file.secret.is_some()
                 && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp);
             obj.insert("signedIn".into(), json!(signed_in));
+            // A setup token says nothing about its account: the login on this Mac of the
+            // token's organization does (`claude_token_identity`).
+            if let Some(email) = super::claude_token_identity::email(state, route) {
+                obj.insert("email".into(), json!(email));
+            }
         }
         routes::RouteKind::DirectApiKey => {
             obj.insert("signedIn".into(), json!(route.file.secret.is_some()));
@@ -239,6 +244,9 @@ pub(super) async fn handle(
                 None => None,
             };
             let config = hub.config.read().await.clone();
+            // A setup token with no organization read yet: read in the background, for the
+            // next list.
+            super::claude_token_identity::learn_later(hub, dir.clone(), state.clone());
             tokio::task::spawn_blocking(move || {
                 let mut reply = list_response(dir.as_deref(), &state, session_info);
                 // The CLIs' own sign-ins (Antigravity, ...) beside Claude's and Codex's: signed in,

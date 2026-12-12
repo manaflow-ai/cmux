@@ -505,13 +505,16 @@ pub(crate) struct Login {
     pub(crate) org_id: Option<String>,
 }
 
+/// What [`Login::org`] says for a person's own organization.
+pub(crate) const PERSONAL_ORG: &str = "Personal";
+
 /// An organization name as a row shows it: Claude names a person's own one
 /// "<name>'s Organization", which reads as `Personal`.
 fn org_name(name: Option<String>) -> Option<String> {
     let name = name?;
     let personal =
         ["'s Organization", "\u{2019}s Organization"].iter().any(|end| name.ends_with(end));
-    Some(if personal { "Personal".to_owned() } else { name })
+    Some(if personal { PERSONAL_ORG.to_owned() } else { name })
 }
 
 /// A Codex login folder's sign-in: its `auth.json`, and the plan and email

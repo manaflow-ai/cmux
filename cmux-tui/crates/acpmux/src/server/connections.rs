@@ -628,7 +628,8 @@ fn list(
                 provider: "anthropic".into(),
                 families: vec!["claude".into()],
                 signed_in: file.secret.is_some(),
-                email: None,
+                // The login on this Mac of the token's organization (`claude_token_identity`).
+                email: super::claude_token_identity::email(home, &route),
                 plan: None,
                 builtin: false,
             },
@@ -1089,7 +1090,7 @@ fn resolve(id: &str, reference: &str) -> Result<String, RpcError> {
 /// The value a connection of KIND sends for `reference` ([`delivered`]). A Claude token kept in a
 /// `file:` is read with its line breaks too: the plain file read refuses a wrapped token as no
 /// single-line secret before [`delivered`] could take them out.
-fn resolve_delivered(kind: &str, id: &str, reference: &str) -> Result<String, RpcError> {
+pub(super) fn resolve_delivered(kind: &str, id: &str, reference: &str) -> Result<String, RpcError> {
     if let (true, Some(path)) = (kind == "claude-token", reference.strip_prefix("file:")) {
         return crate::config::profiles::file_secret_unwrapped(path)
             .map_err(|why| unresolved(id, &why));
@@ -1350,6 +1351,9 @@ pub(crate) async fn handle(
     };
     match m {
         method::MUX_CONNECTIONS => {
+            // A setup token with no organization read yet: read in the background; the state
+            // is announced again when its email is known.
+            super::claude_token_identity::learn_later(hub, dir.clone(), home.clone());
             let state = blocking(move || state(dir.as_deref(), &home, &sources)).await?;
             Ok(include_native_sign_ins(hub, state).await)
         }
@@ -1729,18 +1733,20 @@ pub(crate) async fn handle(
                 "claude-token",
                 blocking(move || resolve("the token", &reference)).await??,
             ));
-            claude_token_refusal(
-                &key_check::check(
-                    "anthropic",
-                    &token,
-                    key_check::ci_anthropic_check_base().as_deref(),
-                    key_check::CHECK_TIMEOUT,
-                )
-                .await,
-            )?;
+            // The same answer names the token's organization, which says whose it is
+            // (`claude_token_identity`).
+            let (verdict, org) = key_check::check_with_org(
+                "anthropic",
+                &token,
+                key_check::ci_anthropic_check_base().as_deref(),
+                key_check::CHECK_TIMEOUT,
+            )
+            .await;
+            claude_token_refusal(&verdict)?;
             let state = blocking(move || {
                 let added = routes::add_claude_token(dir.as_deref(), &secret, label.as_deref())
                     .map_err(|e| route_error(&e))?;
+                super::claude_token_identity::keep_added(&home, &added, org.as_deref());
                 let mut reply = state(dir.as_deref(), &home, &sources);
                 reply["added_connection"] =
                     json!({"id": added.id, "credential_instance": added.file.credential_instance});

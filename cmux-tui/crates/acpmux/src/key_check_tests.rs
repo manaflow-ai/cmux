@@ -64,11 +64,13 @@ fn fake(status: &'static str, seen: Arc<Mutex<Vec<String>>>) -> String {
                 }
             }
             let status = if good { "200 OK" } else { status };
+            // Anthropic names the key's organization on every answer.
+            let org = if good { "org-of-the-good-key" } else { "org-of-a-refused-key" };
             let body = "{}";
             let mut stream = stream;
             let _ = write!(
                 stream,
-                "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nanthropic-organization-id: {org}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
         }
@@ -144,6 +146,24 @@ async fn key_check_asks_anthropic_about_a_setup_token_as_a_bearer() {
     let lines = seen.lock().unwrap().clone();
     assert!(lines.contains(&"authorization".to_owned()), "{lines:?}");
     assert!(!lines.contains(&"x-api-key".to_owned()), "{lines:?}");
+}
+
+/// A setup token has no profile scope: the organization Anthropic names in its answer is the one
+/// thing that says whose it is. Only an accepted Anthropic key has one.
+#[tokio::test(flavor = "multi_thread")]
+async fn key_check_reads_the_organization_of_an_accepted_anthropic_key() {
+    let t = Duration::from_secs(5);
+    let base = fake("401 Unauthorized", Arc::default());
+    assert_eq!(
+        check_with_org("anthropic", "sk-ant-oat01-GOODKEY1", Some(&base), t).await,
+        (Verdict::Ok, Some("org-of-the-good-key".to_owned()))
+    );
+    assert_eq!(
+        check_with_org("anthropic", "sk-ant-oat01-REVOKED1", Some(&base), t).await,
+        (Verdict::BadKey(401), None)
+    );
+    assert_eq!(check_with_org("openai", GOOD, Some(&base), t).await, (Verdict::Ok, None));
+    assert_eq!(check_with_org("anthropic", "not a key", Some(&base), t).await.1, None);
 }
 
 /// Run 46450242852: the model stub's made-up Claude login is saved without asking Anthropic (which
