@@ -344,6 +344,10 @@
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet": {
+      "class": "macos-runtime-tests",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-next-car-guards.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."

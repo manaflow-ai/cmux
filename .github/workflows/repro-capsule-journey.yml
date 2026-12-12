@@ -55,7 +55,7 @@ jobs:
   replay:
     needs: self-edit
     if: ${{ !cancelled() && needs.self-edit.outputs.run != 'false' && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-4x16') }}  # frozen-label: LINUX_RUNNER (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}  # frozen-label: LINUX_RUNNER (#54437)
     environment:
       name: cmux-next-vm-image-dev
       deployment: false

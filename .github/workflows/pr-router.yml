@@ -160,6 +160,7 @@ jobs:
             scripts/ci/pr_router.json
             scripts/ci/pr_plan_shadow.py
             scripts/ci/ci_process_tree.py
+            scripts/ci/pr_merge_diff.py
             scripts/ci/pr_plan_outside.json
             scripts/ci/_vendor/
             docs/benches/relevance-map.toml

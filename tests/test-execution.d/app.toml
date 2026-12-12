@@ -46,5 +46,9 @@ path = "tests/test_app_symbol_map.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_app_token_admin_mints.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_app_token_steps.py"
 lane = "linux-guard"
