@@ -257,10 +257,36 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
     };
     let meta = session.meta();
     let home = super::subagent_transcript::claude_home(hub, &meta).await;
+    // The chat's earlier transcripts: recorded ids, then its fork lineage (`fork_lineage.rs`).
+    let current = transcript(hub, &session).await;
+    let (seed_floor, full) = {
+        let (meta, home, current) = (meta.clone(), home.clone(), current.clone());
+        tokio::task::spawn_blocking(move || {
+            chain::full_chain(&meta, home.as_deref(), current.as_deref())
+        })
+        .await
+        .unwrap_or_default()
+    };
     let (file, depth, seed, mark) =
-        which_transcript(hub, &session, &meta, home.clone(), mark).await?;
-    // Where paging goes on once this transcript is read to its start (`native_history_chain.rs`).
-    let older = chain::older_ids(&meta, seed.as_deref());
+        which_transcript(hub, &session, &meta, home.clone(), mark, &full).await?;
+    // Where paging goes on once this transcript is read to its start (`native_history_chain.rs`),
+    // and where its own work starts.
+    let (older, floor): (Vec<chain::Older>, u64) = match depth {
+        // The current transcript (or a watched one): the whole chain is before it.
+        0 if seed.is_none() || seed == meta.agent_session_id => (full.clone(), seed_floor),
+        // A seed recorded earlier (the chat has resumed since): what is before it.
+        0 => match full.iter().position(|o| Some(&o.id) == seed.as_ref()) {
+            Some(at) => (full[at + 1..].to_vec(), full[at].floor),
+            None => (Vec::new(), 0),
+        },
+        depth => {
+            let at = depth as usize;
+            (
+                full.get(at..).map(<[_]>::to_vec).unwrap_or_default(),
+                full.get(at - 1).map_or(0, |o| o.floor),
+            )
+        }
+    };
     let _turn = READS.acquire().await.map_err(|e| RpcError::internal(e.to_string()))?;
     let session = session.clone();
     let hub = hub.clone();
@@ -300,8 +326,12 @@ pub(crate) async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         let mut want = crate::adopt_replay::PAGE_TURNS;
         let mut reread = 0u64;
         let reply = loop {
-            let page =
-                crate::adopt_replay::claude_page_with_turns_open(&mut input, Some(before), want);
+            let page = crate::adopt_replay::claude_page_with_turns_from(
+                &mut input,
+                Some(before),
+                want,
+                floor,
+            );
             let page_read = page.read;
             let turn_count = page.turns.len();
             // The page and its marks use one descriptor. Recheck after reading for an in-place
@@ -351,8 +381,15 @@ async fn which_transcript(
     meta: &crate::store::SessionMeta,
     home: Option<PathBuf>,
     mark: Option<String>,
+    full: &[chain::Older],
 ) -> Result<(PathBuf, u32, Option<String>, Option<String>), RpcError> {
     if let Some(chained) = mark.as_deref().and_then(chain::parse) {
+        // A chained cursor names one of the chat's own earlier transcripts at its place in the
+        // chain: a recorded id, or a transcript of its fork lineage, whose file is known.
+        let listed = full.get(chained.depth as usize - 1).filter(|o| o.id == chained.id);
+        if let Some(file) = listed.and_then(|o| o.file.clone()) {
+            return Ok((file, chained.depth, Some(chained.id), Some(chained.inner)));
+        }
         let (Some(home), true) = (home, chain::authorized(meta, &chained.id)) else {
             return Err(stale());
         };
