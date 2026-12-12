@@ -239,14 +239,14 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   if (family.starred) return family.id;
   if (family.group) return family.group;
   const brand = agentBrand(family.mark ?? family.id);
-  return tabOfAgent(family.id) ?? brand ?? family.id;
+  const mappedBrand = brand && Object.hasOwn(TAB_OF_AGENT, brand) ? TAB_OF_AGENT[brand] : brand;
+  return tabOfAgent(family.id) ?? mappedBrand ?? family.id;
 };
 
-/// Harnesses that share another brand's rail tab: Antigravity is a route of the Gemini tab beside
-/// Gemini CLI, never a second tab (Lucas 2026-11-25: "we should probably just have the gemini
-/// symbol"). Keyed by the harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark:
-/// both draw Gemini's. Each route still lists every model its harness reports (including Claude
-/// and GPT-OSS models offered by `agy`).
+/// Harnesses that share the Antigravity rail tab (`GEMINI_TAB`): Antigravity and legacy Gemini CLI
+/// stay routes of one family tab, never a second tab. Keyed by agent (`agy`, `antigravity`,
+/// `antigravity-acp`) or brand (`antigravity`). Each route still lists every model its harness
+/// reports (including Claude and GPT-OSS models offered by `agy`).
 const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
 const tabOfAgent = (id: string | undefined) => {
@@ -291,12 +291,11 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
-    // The Gemini tab shows as Antigravity, Google's current name for its agent (Lawrence
-    // 2026-11-27: "let's call it antigravity"), under the Gemini mark (cmux#57125: "use the gemini
-    // logo everywhere instead of the antigravity logo").
+    // The Gemini/Antigravity family tab shows as Antigravity under the Antigravity mark, while
+    // Gemini models themselves (chipFace.ts) and Gemini CLI keep the Gemini icon.
     if (tab.key === GEMINI_TAB) {
       tab.name = "Antigravity";
-      tab.mark = GEMINI_TAB;
+      tab.mark = "antigravity";
     }
   }
   return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));

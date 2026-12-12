@@ -1,4 +1,5 @@
 import { knownMark } from "../shared/AgentMark";
+import { agentKey } from "../shared/agentKey";
 import { agentName } from "./agents";
 import { type ModelPickerProps } from "./modelPickerLayout";
 
@@ -87,7 +88,12 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
   for (const entry of ordered) {
     if (entry.folder || (entry.pickable === false && !entry.notInstalled)) continue;
     const name = agentName(entry.id, entry.name);
-    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}`;
+    // Distinct agent families that share a display name (e.g. legacy `gemini` and `antigravity`,
+    // both named "Antigravity") must stay separate routes for `familyTabs` / `leadRoute`, never
+    // collapse into one entry where Gemini CLI's effort-less catalog models or failed probe poison
+    // Antigravity's probed list.
+    const family = entry.family ?? agentKey(entry.id) ?? entry.id;
+    const key = entry.endpoint ? `endpoint:${entry.id}` : `name:${name}\u0000${family}`;
     const existing = byName.get(key);
     // An installed harness of the same name already stands for it.
     if (existing && entry.notInstalled) continue;
@@ -103,8 +109,21 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
           if (!models) {
             models = [...sources[0]!.models];
             for (const source of sources.slice(1)) {
-              const known = new Set(models.map((model) => model.id));
-              for (const model of source.models) if (!known.has(model.id)) models.push(model);
+              const byId = new Map(models.map((model, index) => [model.id, index] as const));
+              for (const model of source.models) {
+                const index = byId.get(model.id);
+                if (index === undefined) {
+                  byId.set(model.id, models.length);
+                  models.push(model);
+                } else if (!models[index]!.efforts?.length && model.efforts?.length) {
+                  models[index] = {
+                    ...models[index]!,
+                    efforts: model.efforts,
+                    ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
+                    ...(model.effortsDeclared !== undefined ? { effortsDeclared: model.effortsDeclared } : {}),
+                  };
+                }
+              }
             }
           }
           return models;
@@ -127,7 +146,8 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
     existing.sources.push(entry);
     existing.choice.ids.push(entry.id);
     existing.choice.family ??= entry.family;
-    existing.choice.unavailable ??= entry.unavailable;
+    // A healthy source keeps the merged entry available; a secondary stale source never poisons it.
+    if (!entry.unavailable) existing.choice.unavailable = undefined;
     existing.choice.top ??= entry.top;
   }
   return [...result, ...profiles];

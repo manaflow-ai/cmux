@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """test_touches_diff: per-file verdicts from a bun metafile, and a real bundle when bun is present."""
+import os
 import http.server
 import importlib.util
 import shutil
@@ -21,9 +22,8 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
-spec = importlib.util.spec_from_file_location("touches", ROOT / "scripts/ci/test_touches_diff.py")
-touches = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(touches)
+sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_touches_diff.py")))
+import test_touches_diff as touches  # by name: one module object per file (tests/test_script_module_loads.py)
 
 # The shape of PR #21651's case: the test reaches repository.ts through
 # routeHelpers.ts, and never reaches workflows.ts.
@@ -57,9 +57,9 @@ class Verdicts(unittest.TestCase):
                                          "services/vms/repository.ts"])
 
     def test_test_paths(self):
-        self.assertEqual(touches.test_path("tests/a.test.ts"), "web/tests/a.test.ts")
-        self.assertEqual(touches.test_path("./tests/a.test.ts"), "web/tests/a.test.ts")
-        self.assertEqual(touches.test_path("web/tests/a.test.ts"), "web/tests/a.test.ts")
+        self.assertEqual(touches.web_test_path("tests/a.test.ts"), "web/tests/a.test.ts")
+        self.assertEqual(touches.web_test_path("./tests/a.test.ts"), "web/tests/a.test.ts")
+        self.assertEqual(touches.web_test_path("web/tests/a.test.ts"), "web/tests/a.test.ts")
 
     def test_runner_files_reach_every_test(self):
         files = touches.verdicts(["web/bun.lock", "web/bunfig.toml"], EDGES, SIZES, ENTRIES)
