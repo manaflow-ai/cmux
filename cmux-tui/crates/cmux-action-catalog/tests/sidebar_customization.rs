@@ -26,3 +26,10 @@ fn sidebar_customization_is_discoverable_and_localized() {
         }
     }
 }
+
+#[test]
+fn custom_sidebar_starter_has_no_action_command_or_title() {
+    assert!(find("sidebar.custom.toggle").is_none());
+    assert!(cmux_action_catalog::actions().all(|a| a.cli_name != "sidebar toggle-custom"));
+    assert!(strings::entries().all(|(_, key, _)| key != "action.sidebar.custom.toggle"));
+}

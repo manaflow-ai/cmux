@@ -68,6 +68,12 @@ nonisolated struct RustActionCatalog: Sendable {
 
     init(root: [String: Any]) {
         var actions = root["actions"] as? [[String: Any]] ?? []
+        // The pinned library still lists the removed sidebar commands. Discard their
+        // descriptors before building menus, shortcuts and action requests.
+        actions.removeAll { row in
+            let id = row["id"] as? String
+            return id == "sidebar.custom.toggle" || id == "machine.switch"
+        }
         #if !DEBUG
         actions = Self.withoutDebugBuildEntries(actions, root["debug_build_only"] as? [String: Any] ?? [:])
         #endif

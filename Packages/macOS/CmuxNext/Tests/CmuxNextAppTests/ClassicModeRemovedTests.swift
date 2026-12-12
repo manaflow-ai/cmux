@@ -60,6 +60,11 @@ import Testing
         #expect(SettingsSchema.isRetired(["sidebar", "showWorkspaceTabs"]))
     }
 
+    @Test func customSidebarStarterIsAbsentFromTheLinkedCatalog() {
+        #expect(!ActionCatalog.all.contains { $0.id == "sidebar.custom.toggle" })
+        #expect(ActionCatalog.all.contains { $0.id == "sidebar.customize" })
+    }
+
     @Test func hostsSidebarIsRetiredAtEveryBoundary() {
         let snapshot = Self.snapshot(.object(["labs": .object(["hostsSidebar": .bool(true)])]))
         #expect(snapshot.diagnostics.isEmpty, "a removed Hosts Sidebar key loads quietly: \(snapshot.diagnostics)")
