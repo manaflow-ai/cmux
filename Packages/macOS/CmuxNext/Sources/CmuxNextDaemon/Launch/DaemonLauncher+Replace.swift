@@ -74,9 +74,15 @@ extension DaemonLauncher {
     }
 
     /// ``ensure()`` for the endpoint provider, recording how it ended in ``ensureOutcome``.
+    /// Every copy of this launcher shares one ``LaunchGate`` (``EnsureOutcome/gate``): one ensure at a time, a
+    /// backoff after a failure however often the reconnect is woken, reset by a new binary file (RFD 0112).
     func ensureRecordingOutcome() async throws -> EnsureResult {
         do {
-            let ensured = try await ensure()
+            let ensured = try await ensureOutcome.gate.run(executable: configuration.binary, waits: true, classify: { error in
+                error is CancellationError ? nil : LaunchGate.classify(ensure: error)
+            }) {
+                try await ensure()
+            }
             ensureOutcome.note(nil, pid: ensured.pid)
             return ensured
         } catch {
@@ -141,6 +147,9 @@ public final class EnsureOutcome: Sendable {
 
     private let state = Mutex(State())
 
+    /// The launches of this owner (``LaunchGate``): one at a time, with a backoff after a failure.
+    public let gate = LaunchGate()
+
     public init() {}
 
     /// The last ensure failed as a stuck owner makes it fail; false after one that succeeded.
@@ -203,6 +212,8 @@ public final class EnsureOutcome: Sendable {
     /// Records how an ensure ended (nil: it succeeded, finding or starting the owner `pid`).
     /// `freeBytes`: the free space on the state's volume after a failure (nil: unknown).
     func note(_ error: (any Error)?, pid: Int32? = nil, freeBytes: UInt64? = nil) {
+        // An owner that is ready (a Restart's replace too) ends the gate's failures.
+        if error == nil { gate.served() }
         let stuck = error.map(DaemonLauncher.isStuckOwnerFailure) ?? false
         let failure = error.map { DaemonStartFailure($0, freeBytes: freeBytes) }
         let (observer, watch) = state.withLock { state -> ((@MainActor @Sendable () -> Void)?, UnresponsiveOwnerWatch?) in
