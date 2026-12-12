@@ -788,7 +788,7 @@ daa43b316f000a9c4b1f2110099e561d4b01e232e9742170f0a0a15459e9e174  scripts/ci/nig
 2324014fb9341c5aaa2c8523892a26fe1fa8b80bb3383aa141729fd5b18f602d  scripts/ci/nightly-steps/inline-12-drop-the-mirror-borrowing-git.sh
 5270f3a6ab412975aa02625518a88203a2e90e341e0c4d1e50b3e64cc9c9d739  scripts/ci/nightly-steps/inline-13-clear-the-half-made-checkout-b.sh
 57a3f7b2ba34035525db4425cab70f71c7369fef6d908ab99f268c6d7573c4c6  scripts/ci/nightly-steps/inline-14-install-linux-build-dependenci.sh
-7879d334700ce652d4eacc46c39dacc8d5fb5188a340f3a150699775b337e87f  scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
+85ec2cd8dcf104ce6528420a4d8f6136882244a87083b73a21be136db0d05b98  scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
 cbb8d62e518f8699dd166b48c401f8f5b68e1478e80ba2975ed77b0ae125078c  scripts/ci/nightly-steps/inline-16-initialize-cmux-next-notices-s.sh
 08c0799a9b3c74382f3958de00121eec60af7ac47fb6df6856b5d5cf49102866  scripts/ci/nightly-steps/inline-17-restore-signed-app.sh
 a1ed984db2ed97eee823de8e3c186c130604d006fa64f1840a68f4ab9f5cd38c  scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
@@ -1017,7 +1017,7 @@ ac5434dc2cbc2b62b9624a7e70d0a250c08648d18614149c055ecd83826c8d94  scripts/ci/nig
 228456d488f485699f7947400a85511b116c34bf173f032db921511ede096b9d  scripts/ci/nightly_only_compile_paths.py
 1fa80bd4a2a3db599af91176cc4b77ac287ba7b9fca59af5fa40b6329d6b1c64  scripts/ci/nightly_path_table.py
 3575304d449a703108c0b12c730b880ce14cb5d92fc4e2b94e040d2ec0baf86f  scripts/ci/nightly_pr_build.py
-dca61c51ac095b3ffc58c63947ca915c36a0f2a59140ebe370f07179f9afc683  scripts/ci/nightly_prebuild.py
+190434e35c7aea7f7232a2065e9e71770a34da7549ae3ce3be927bca879dc2f9  scripts/ci/nightly_prebuild.py
 ff9284b2cbfbd32f29ffe8cc4ace178685525365bc6f455831e3222a1161c3f0  scripts/ci/nightly_prebuild_r2.py
 67ea656c83b375d89a140931900edb78577afc756b788bc5eb8649a9a8ca293e  scripts/ci/nightly_publish_guard.py
 51077eba82bc6c75c403c845bcfa02e325bf5d4d780d71c9f95859a1c67fc81f  scripts/ci/nightly_published_build.py
