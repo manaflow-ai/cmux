@@ -20,7 +20,7 @@ import Foundation
 /// (``DurableTabLink``), and a closed workspace a workspace link names,
 /// reopened from Recently Closed (``DurableWorkspaceLink``). An agent link (`agent/<harness>/<session>`)
 /// reveals a tab this app already shows that session in, else opens the acpmux chat it names as a
-/// session link does (``openAgentLink(_:bare:_:asking:notFound:)``).
+/// session link does (``openAgentLink(_:bare:_:asking:beside:notFound:)``).
 @MainActor
 struct DeepLinkNavigator {
     let services: AppServices
@@ -63,13 +63,13 @@ struct DeepLinkNavigator {
             }
             try reveal(workspace: workspace.id, intent)
         case .session(let id, let turn):
-            try openSession(id, turn: turn, intent, asking: asking)
+            try openSession(id, turn: turn, intent, asking: asking, beside: beside)
         case .chiefSession(let home, let session):
             // This app's Chief home only; its tab, else its chat as the subagent's sidebar row opens it (ChiefSidebar).
             guard ChiefSidebar.shared.openSubagentLink(session: session, chiefHost: "chief:" + home, registry: services.registry, besideTab: beside,
                                                        reveal: { services.revealTab($0, intent: intent) }) else { throw Self.gone }
         case .agent:
-            try openAgentLink(link, intent, asking: asking)
+            try openAgentLink(link, intent, asking: asking, beside: beside)
         case .group(let id, let workspace):
             // The named workspace when this Mac shows it; else the group's record from cmux Cloud
             // (CloudGroupLink), whose first workspace open here is shown.
@@ -116,9 +116,9 @@ struct DeepLinkNavigator {
     }
 
     /// Selects the tab that shows the session, else (after the person's Open, `SessionLinkGate`)
-    /// opens it in a new agent tab in the focused pane. A session acpmux does not have is refused
-    /// with no question. Then the page scrolls to the turn, a page not loaded yet once its row renders.
-    private func openSession(_ id: String, turn: String?, _ intent: WindowActivation.Intent, asking: Bool) throws {
+    /// opens it in a new agent tab beside the source tab when supplied, or in the focused pane.
+    /// A session acpmux does not have is refused without a question. The turn scrolls once its page renders.
+    private func openSession(_ id: String, turn: String?, _ intent: WindowActivation.Intent, asking: Bool, beside: String? = nil) throws {
         let tabs = services.agentTabs
         let reveal = { @MainActor () -> Bool in
             guard let shown = tabs.tab(showing: id), services.revealTab(shown, intent: intent) else { return false }
@@ -126,7 +126,7 @@ struct DeepLinkNavigator {
             return true
         }
         if reveal() { return }
-        guard let pane = services.windows.active?.focusedPane else { throw ActionFailure(message: MiscHandlerStrings.noPane) }
+        guard let pane = beside.flatMap({ services.linkOpener.source(tab: $0) }) ?? services.windows.active?.focusedPane else { throw ActionFailure(message: MiscHandlerStrings.noPane) }
         // The store commits the tab first; the turn waits for its page. A pane that left its
         // window while the question was up opens nothing.
         let openNew: @MainActor () -> Bool = { [weak pane] in
@@ -150,7 +150,7 @@ struct DeepLinkNavigator {
     /// `message=<id>` then scrolls that message into view (schemas/deeplinks/agent-link.json).
     /// `notFound` runs when acpmux lists no such chat (nil: the refusal shows, "not available to you" for an `aid-` id).
     /// `bare`: a harness session id, or a footer's opaque `aid-` id, to resolve instead (a cmux.com link with no harness).
-    func openAgentLink(_ link: DeepLink?, bare: String? = nil, _ intent: WindowActivation.Intent, asking: Bool,
+    func openAgentLink(_ link: DeepLink?, bare: String? = nil, _ intent: WindowActivation.Intent, asking: Bool, beside: String? = nil,
                        notFound: (@MainActor () -> Void)? = nil) throws {
         guard AgentPaneTunables.agentLinks.value else { throw ActionFailure(message: RefusalStrings.agentLinksOff) }
         let turn = link?.message.map(AgentTabStore.messageReveal)
@@ -165,7 +165,7 @@ struct DeepLinkNavigator {
         // task-owner: one resolve, then one open.
         Task { @MainActor in
             guard let id = try? await AcpmuxSessionPage(socketPath: socket).linked(query) else { return missing() }
-            do { try openSession(id, turn: turn, intent, asking: asking) } catch { hud.show((error as? ActionFailure)?.message ?? Self.gone.message, in: window) }
+            do { try openSession(id, turn: turn, intent, asking: asking, beside: beside) } catch { hud.show((error as? ActionFailure)?.message ?? Self.gone.message, in: window) }
         }
     }
 
