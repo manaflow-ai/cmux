@@ -421,6 +421,11 @@ class RuleTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_public_overlay_uses_configured_overflow_before_lane_host(self) -> None:
+        runs_on = {(path, name): value for path, name, value in jobs()}[("ci-infra-overlay.yml", "fetch-public")]
+        self.assertIn("vars.CI_OVERFLOW_LINUX", runs_on)
+        self.assertLess(runs_on.index("vars.CI_OVERFLOW_LINUX"), runs_on.index("'cmux-lane-host-linux'"))
+
     def test_fast_checks_reads_the_linux_pool(self) -> None:
         runs_on = {(path, name): value for path, name, value in jobs()}[("fast-checks.yml", "checks")]
         self.assertIn("needs.admit.outputs.runner", runs_on)
