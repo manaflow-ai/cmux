@@ -1,3 +1,4 @@
+import Foundation
 internal import GhosttyKit
 import Testing
 @testable import CmuxTerminalCore
@@ -6,14 +7,14 @@ import Testing
 struct GhosttyConfigurationContentIdentityTests {
     @Test
     func equalEffectiveConfigurationsHaveEqualIdentities() throws {
-        let first = try #require(ghostty_config_new())
-        let second = try #require(ghostty_config_new())
+        let first = try #require(Self.makeConfiguration())
+        let second = try #require(Self.makeConfiguration())
         defer {
             ghostty_config_free(first)
             ghostty_config_free(second)
         }
-        load("foreground = black", into: first)
-        load("foreground = black", into: second)
+        Self.load("foreground = black", into: first)
+        Self.load("foreground = black", into: second)
 
         let firstIdentity = try #require(
             GhosttyConfigurationContentIdentity(first)
@@ -25,16 +26,38 @@ struct GhosttyConfigurationContentIdentityTests {
         #expect(firstIdentity == secondIdentity)
     }
 
+    /// Finalizing a configuration reads libghostty's process arguments and
+    /// environment to choose the default command and working directory.
+    /// Swift Testing runs tests in parallel, so another test can initialize
+    /// libghostty between two configurations of one test: on
+    /// swift-package-tests two identical configurations serialized to 27684
+    /// and 27680 bytes. The body runs in a fresh process, where libghostty
+    /// starts uninitialized whatever other tests ran first.
+    @Test
+    func identityDoesNotDependOnWhenLibghosttyWasInitialized() async {
+        await #expect(processExitsWith: .success) {
+            let first = GhosttyConfigurationContentIdentityTests
+                .finalizedIdentity("foreground = black")
+            // Another test initializes libghostty between the two.
+            guard GhosttyRuntimeCInterop.initialize() == GHOSTTY_SUCCESS else {
+                exit(2)
+            }
+            let second = GhosttyConfigurationContentIdentityTests
+                .finalizedIdentity("foreground = black")
+            exit(first != nil && first == second ? 0 : 1)
+        }
+    }
+
     @Test
     func differentEffectiveConfigurationsHaveDifferentIdentities() throws {
-        let first = try #require(ghostty_config_new())
-        let second = try #require(ghostty_config_new())
+        let first = try #require(Self.makeConfiguration())
+        let second = try #require(Self.makeConfiguration())
         defer {
             ghostty_config_free(first)
             ghostty_config_free(second)
         }
-        load("foreground = black", into: first)
-        load("foreground = white", into: second)
+        Self.load("foreground = black", into: first)
+        Self.load("foreground = white", into: second)
 
         let firstIdentity = try #require(
             GhosttyConfigurationContentIdentity(first)
@@ -46,7 +69,20 @@ struct GhosttyConfigurationContentIdentityTests {
         #expect(firstIdentity != secondIdentity)
     }
 
-    private func load(
+    private static func finalizedIdentity(
+        _ directive: String
+    ) -> GhosttyConfigurationContentIdentity? {
+        guard let configuration = makeConfiguration() else { return nil }
+        defer { ghostty_config_free(configuration) }
+        load(directive, into: configuration)
+        return GhosttyConfigurationContentIdentity(configuration)
+    }
+
+    private static func makeConfiguration() -> ghostty_config_t? {
+        ghostty_config_new()
+    }
+
+    private static func load(
         _ directive: String,
         into configuration: ghostty_config_t
     ) {
