@@ -8,12 +8,14 @@ import SwiftUI
 import UIKit
 
 /// Synthetic host data, rendered by the production browser and TabsKit controls.
-/// Launch with `-cmux-mobile-browser-events empty|context|select|dialog|prompt|page-menu|video|resize|keyboard|under-light|under-dark|under-error`
+/// Launch with `-cmux-mobile-browser-events empty|context|select|dialog|prompt|page-menu|video|resize|keyboard|under-light|under-dark|under-error|page-bg-light|page-bg-dark|page-bg-theme|page-bg-legacy`
 /// (`video`: the page is a moving clip, no synthetic backdrop over it; `resize`: a page the
 /// synthetic Mac renders at each size the phone asks for, a beat late; `keyboard`: the
 /// same page focusing and blurring a field, so the keyboard rises and goes by itself;
 /// `under-light`, `under-dark`, `under-error`: a light, dark or error page rendered once, at the
-/// first size, so it runs under the key bar when the keyboard rises).
+/// first size, so it runs under the key bar when the keyboard rises; `page-bg-*`: a news page that
+/// scrolls under its hero and sticky header, with its background in `rb.page`: light, dark, a theme
+/// switch at runtime, or `legacy`, a Mac that does not send it).
 @MainActor
 public struct BrowserEventsDemoRoot: View {
     public static var isRequested: Bool {
@@ -102,7 +104,8 @@ private final class BrowserEventsDemoFixture {
             return
         }
         // The clip (or the resizing page) is the page itself: nothing drawn over the stream.
-        guard !["video", "resize", "keyboard", "under-light", "under-dark", "under-error"].contains(scene) else { return }
+        guard !["video", "resize", "keyboard", "under-light", "under-dark", "under-error"].contains(scene),
+              !scene.hasPrefix("page-bg-") else { return }
         installBackdrop(in: page)
         if scene == "context" {
             presentContextMenu(on: page)

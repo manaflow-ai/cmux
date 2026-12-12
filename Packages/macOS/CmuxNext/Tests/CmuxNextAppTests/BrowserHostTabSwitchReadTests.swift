@@ -61,23 +61,23 @@ struct BrowserHostTabSwitchReadTests {
         store.apply(snapshot: LargeSessionWindowFixture.tree(size))
 
         // Two facts, each waited for: the provider ended the connect attempt of the store's new connection state
-        // (idle: no daemon connection, so no credentials; it replaces no link after this), and its own pass holds
+        // (idle: no daemon connection, so no credentials; it replaces no link after this), and the app's list holds
         // every page of the session (the host's list follows the store by one main-actor turn).
         let pages = size.chromiumPages + size.webkitPages
-        let listed = await Self.until { provider.generation > attempts && provider.status == .idle && provider.latestTabs.count == pages }
-        try #require(listed, "fixture: the provider's list has \(provider.latestTabs.count) pages, not \(pages); status: \(provider.status)")
-        let chromium = provider.latestTabs.filter { $0.engine == .cef }.map(\.targetID)
+        let listed = await Self.until { provider.generation > attempts && provider.status == .idle && host.tabs.providerTabs.count == pages }
+        try #require(listed, "fixture: the app's list has \(host.tabs.providerTabs.count) pages, not \(pages); status: \(provider.status)")
+        // With no link, nothing is followed for the provider: it keeps no tab.
+        #expect(provider.latestTabs.isEmpty, "with no host linked, the provider follows \(provider.latestTabs.count) tabs")
+        let chromium = host.tabs.providerTabs.filter { $0.engine == .cef }.map(\.targetID)
         try #require(chromium.count == size.chromiumPages, "fixture: \(chromium.count) Chromium pages in the list, not \(size.chromiumPages)")
         let leaving = try #require(chromium.first), incoming = try #require(chromium.last)
         try #require(leaving != incoming, "fixture: the session has one Chromium page")
 
         // The pane shows the leaving tab (no page is made: the test counts the host's reads, not a page's work).
-        // No link yet: the provider keeps the tab's new fact, and the next link's first list carries it.
+        // No link yet: the next link's first list reads that the tab shows.
         let pane = HiddenPageHibernationTests.Pane()
         let cache: TabContentCache = services.cache
         cache.present(leaving, by: pane, presence: .visible)
-        #expect(provider.latestTabs.first { $0.targetID == leaving }?.visible == true,
-                "with no link, the provider did not keep that the tab shows: the next link would say it is hidden")
 
         // The provider's link: one end of a socket pair. A new link announces every listed tab.
         var fds: [Int32] = [-1, -1]

@@ -17,6 +17,11 @@ final class SidebarRegionDrag {
     var removesOnDrop = false
     /// The app's release monitor while this drag is the region's (`followPointerEnd`).
     var pointerEnd: Any?
+    /// The trackpad tick each time the band's order under the card changes (`DragReorderHaptics`): the sections'
+    /// ids and item ids, so a tile, row or section moving one place is one tap; leaving the band for the list changes depth.
+    var haptics = DragReorderHaptics<[[String]]>(pattern: { previous, next in
+        previous.joined().count == next.joined().count ? .alignment : .levelChange
+    })
 
     init(subject: SidebarRegionDragSubject, lift: DragLiftView, grab: CGPoint, followsBothAxes: Bool, hidden: [NSView]) {
         self.subject = subject
@@ -78,6 +83,12 @@ extension SidebarRegionView {
         reorder = SidebarRegionDrag(subject: subject, lift: lift, grab: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY),
                                     followsBothAxes: both, hidden: hidden)
         reorderSections = content.sections
+        if case .item = subject { reorder?.haptics.update(Self.hapticSlot(content.sections)) }
+    }
+
+    /// The order a region drag's tick reads: each section's id, then its item ids, in place.
+    static func hapticSlot(_ sections: [LayoutSection]?) -> [[String]]? {
+        sections.map { $0.map { [$0.id.rawValue] + $0.items.map(\.id.rawValue) } }
     }
 
     func updateDrag(to point: NSPoint) {
@@ -103,7 +114,11 @@ extension SidebarRegionView {
                     section.items.removeAll { $0.id == drag.subject.itemID }
                     return section
                 }
-                if reorderSections != without { reorderSections = without; relayout(animated: true) }
+                if reorderSections != without {
+                    reorderSections = without
+                    drag.haptics.update(Self.hapticSlot(without))
+                    relayout(animated: true)
+                }
                 return
             }
         }
@@ -113,6 +128,7 @@ extension SidebarRegionView {
         let probe = CGPoint(x: drag.followsBothAxes ? card.midX : point.x, y: card.midY)
         guard let moved = SidebarRegionReorder.move(drag.subject, at: probe, display: layoutResult, sections: sections) else { return }
         reorderSections = moved
+        if case .item = drag.subject { drag.haptics.update(Self.hapticSlot(moved)) }
         relayout(animated: true)
     }
 

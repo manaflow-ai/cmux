@@ -37,6 +37,9 @@ export interface NativeRowTool {
   /// The glass toolbar experiment asks the host to draw this native control on its chrome glass.
   /// Omitted when the experiment is off so the default payload remains unchanged.
   glass?: boolean;
+  /// This page draws what the button opens (nativeRowPopup.ts): the host sends the button's frame instead of
+  /// drawing `menu` as its own menu. Set for every tool with a click menu; right-click menus stay the host's.
+  popup?: boolean;
 }
 export interface NativeRowMenuItem {
   id: string;

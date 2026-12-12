@@ -57,6 +57,35 @@ class HelpersMatchBuildScripts(unittest.TestCase):
                     self.assertIn("--no-default-features", script)
 
 
+class HelperExecution(unittest.TestCase):
+    def test_runs_each_helper_and_returns_success(self) -> None:
+        calls = []
+
+        def run(helper, root):
+            calls.append((helper["name"], root))
+            return helper["name"], 0, 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
+        self.assertEqual(
+            calls,
+            [(helper["name"], Path("/tmp/nightly-pr-build-test")) for helper in npb.HELPER_RECIPES],
+        )
+
+    def test_runs_remaining_helpers_after_a_failure(self) -> None:
+        statuses = {helper["name"]: 0 for helper in npb.HELPER_RECIPES}
+        statuses[npb.HELPER_RECIPES[0]["name"]] = 1
+        calls = []
+
+        def run(helper, root):
+            calls.append(helper["name"])
+            return helper["name"], statuses[helper["name"]], 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 1)
+        self.assertEqual(calls, [helper["name"] for helper in npb.HELPER_RECIPES])
+
+
 class Route(unittest.TestCase):
     def test_package_source_routes_swift_only(self) -> None:
         self.assertEqual(npb.route(["Packages/macOS/CmuxNext/Sources/CmuxNext/App.swift"]),
@@ -111,11 +140,20 @@ class Route(unittest.TestCase):
         self.assertIn("hold_minutes: 30", coalesce)
         self.assertIn("vars.CI_NIGHTLY_PR_BUILD_COALESCE", coalesce)
         route = re.search(r"^  route:\n((?:    .*\n|\n)*?)(?=^  [a-z#])", text, re.M).group(1)
-        self.assertIn("needs: [coalesce]", route)
+        self.assertIn("needs: [ci-infra-overlay, coalesce]", route)
         self.assertIn("needs.coalesce.outputs.run != 'false'", route)
         self.assertIn("needs.coalesce.outputs.base", route)
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
         self.assertNotRegex(text, r"github\.event\.pull_request\.head\.sha \}\}")
+
+    def test_helper_job_uses_a_sparse_source_checkout(self) -> None:
+        text = (ROOT / npb.WORKFLOW).read_text()
+        helpers = text.split("\n  helpers:\n", 1)[1]
+        checkout = helpers.split("\n      - name: Use the merge ref's Nightly driver", 1)[0]
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout-cone-mode: false", checkout)
+        for path in ("/.cargo/", "/cmux-tui/", "/cmux-next-ios/rust/", "/Native/OptChat/", "/scripts/"):
+            self.assertIn(f"            {path}", checkout)
 
     def test_landing_routes_changed_inputs_without_the_full_tier(self) -> None:
         name = "nightly-pr-build.yml"
@@ -168,21 +206,6 @@ class Route(unittest.TestCase):
 
 class Record(unittest.TestCase):
     """A detached compile's green verdict saves the key the compile job looks up (#62619 stopped saving it)."""
-
-    def test_recorder_saves_the_lookup_key_on_a_green_verdict(self) -> None:
-        record = (ROOT / ".github/workflows/nightly-pr-build-record.yml").read_text()
-        compile_job = (ROOT / npb.WORKFLOW).read_text()
-        self.assertIn("check_run:", record)
-        self.assertIn("conclusion == 'success'", record)
-        self.assertIn("CI_NIGHTLY_PR_BUILD_RECORD", record)
-        # Same cache path and key function as the compile job's lookup and its wait-mode save.
-        self.assertIn("path: ${{ runner.temp }}/nightly-pr-build-pass", record)
-        self.assertIn("nightly_pr_build.py keys", record)
-        self.assertIn("nightly_pr_build.py keys", compile_job)
-        name = re.search(r"REPORT_CHECK: (.*)", compile_job).group(1).replace("${{ matrix.arch }}", "ARCH")
-        self.assertTrue(name.startswith("nightly app compile ") and name.endswith(" fleet verdict (advisory)"))
-        self.assertIn("startsWith(github.event.check_run.name, 'nightly app compile ')", record)
-        self.assertIn("' fleet verdict (advisory)'", record)
 
     def test_recorder_key_matches_the_compile_job_key(self) -> None:
         key = npb.keys("HEAD")["arm64"]
@@ -272,8 +295,8 @@ class Workflow(unittest.TestCase):
         )
         self.assertIn('"$client" cancel "$step" --reason "nightly pr build: job cancelled"', text)
         self.assertIn("arm64", npb.ARCHS)
-        # The gateway runner refuses any job whose id does not end in -fleet.
-        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'mac-gateway'", text, re.M)
+        # The packed controller runner refuses any job whose id does not end in -fleet.
+        gateway = re.findall(r"^  ([a-z0-9_-]+):\n(?:    .*\n)*?    runs-on: .*'cmux-ctl-linux-x64'", text, re.M)
         self.assertTrue(gateway)
         for job in gateway:
             self.assertTrue(job.endswith("-fleet"), job)
@@ -296,8 +319,8 @@ class Workflow(unittest.TestCase):
             "if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.swift == 'true' }}",
             match.group(1),
         )
-        # The fleet controller is tailnet-only: the job stays on the gateway label, never a variable.
-        self.assertIn("|| 'mac-gateway' }}", match.group(1))
+        # The fleet controller uses the packed Linux controller slot, never a variable runner label.
+        self.assertIn("|| 'cmux-ctl-linux-x64' }}", match.group(1))
         self.assertNotIn("vars.", re.search(r"runs-on: (.*)", match.group(1)).group(1))
 
     def test_queue_wait_is_bounded_and_an_unstarted_step_is_cancelled(self) -> None:

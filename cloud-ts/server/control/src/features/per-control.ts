@@ -18,6 +18,8 @@ const HOOKS = [
   "sessionEnv",
   "onThreadCreated",
   "onThreadEvent",
+  "onResume",
+  "onResumeMarked",
   "onMachineExt",
   "onClientExt",
   "onMachineBin",

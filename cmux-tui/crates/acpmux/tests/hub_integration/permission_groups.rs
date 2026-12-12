@@ -351,6 +351,8 @@ async fn a_web_answer_never_makes_a_lasting_grant() {
 /// this chat" is still no remote device's: a group allow counts only as an enrolled Mac's signed
 /// one-time allow of every member (`mac_approvers.rs`), and no signature grants a chat. Its
 /// unsigned allow once is the person's to give; its deny goes through.
+// `watch` (the phone stand-in) is unix-only.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_owners_phone_gives_a_group_no_lasting_grant() {
     let (hub, mut c) = setup(PermissionPolicy::Ask).await;

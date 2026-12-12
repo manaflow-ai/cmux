@@ -51,7 +51,6 @@ import type { MachineResources } from "../machineResources";
 import type { PlaceState } from "../place/placeModel";
 import { refreshCloudMachines, useCloudMachines } from "../cloudMachines";
 import { CHAT_COLUMN } from "../modelPickerLayout";
-import { SESSION_INFO } from "../session-info/sessionInfoSelectors";
 import { peerCloudMachine } from "../peerCloudMachine";
 import type { PlaceClaims } from "../place/usePlace";
 import { useMachineCard, useMachineName } from "../useMachineCard";
@@ -232,7 +231,6 @@ export function MachineChipView({
   const t = useT();
   const failedId = useId();
   const retrying = useRef(false);
-  const rowButton = useRef<HTMLButtonElement | null>(null);
   const where = machineWhere(place, machine);
   // The name on screen: never a raw id (useMachineName); the id stays for the lookup and the tooltip.
   const shown = useMachineName(where.kind, where.name);
@@ -327,7 +325,6 @@ export function MachineChipView({
           data-menu="Machine"
           data-state={state}
           aria-haspopup="menu"
-          buttonRef={rowButton}
         >
           <span className="acpmux-machine-chip-icon">
             {state === "ready" ? <EnvironmentIcon kind={where.kind} name={name} /> : <StateDot state={state} />}
@@ -357,12 +354,11 @@ export function MachineChipView({
       )}
       <MenuPopup
         label={label}
+        // Session Info's row: the menu opens at the row and covers the rows under it (Share screen, the folder, the
+        // branch) on purpose. Leo, 2026-12-05: 'you guys saying "waah overlap" well that's the whole point' /
+        // "you might as well just leave it overlapped". Never re-anchor it under the panel or to the left.
         side={row ? "bottom" : "top"}
         align={row ? "end" : "center"}
-        // Session Info's row: the menu hangs under the whole panel, at its trailing edge, so it covers none of the
-        // rows behind it (Share screen, the folder, the branch) the way a menu under the row did. Leo, 2026-12-05,
-        // on the one-list chooser: "i think those are actually kind of fine? we can fix forwrd".
-        {...(row ? { anchor: () => rowButton.current?.closest(SESSION_INFO) ?? rowButton.current } : {})}
         {...(!row ? { boundary: CHAT_COLUMN } : {})}
         className="acpmux-quick-menu acpmux-machine-menu"
       >

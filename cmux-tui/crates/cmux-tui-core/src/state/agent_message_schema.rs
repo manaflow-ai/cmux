@@ -52,7 +52,8 @@ pub(crate) fn create_agent_message_schema(transaction: &Transaction<'_>) -> anyh
            body TEXT NOT NULL,
            created_at_ms INTEGER NOT NULL CHECK(created_at_ms >= 0),
            in_reply_to TEXT,
-           references_json TEXT NOT NULL
+           references_json TEXT NOT NULL,
+           phone_lane TEXT
          );
          CREATE INDEX IF NOT EXISTS agent_messages_thread
            ON agent_messages(thread_id, sequence);
@@ -66,6 +67,17 @@ pub(crate) fn create_agent_message_schema(transaction: &Transaction<'_>) -> anyh
          INSERT OR IGNORE INTO agent_message_threads(thread_id, messages, updated_at_ms)
            SELECT thread_id, COUNT(*), MAX(created_at_ms) FROM agent_messages GROUP BY thread_id;",
     )?;
+    // The paired phone whose daemon lane sent a message (T45, `agent_message_store::phone_lane_of`):
+    // added to a registry made before it. NULL, the default, is every other sender's; an older
+    // binary names its columns and never reads it.
+    let has_phone_lane: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_messages') WHERE name = 'phone_lane')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_phone_lane {
+        transaction.execute_batch("ALTER TABLE agent_messages ADD COLUMN phone_lane TEXT;")?;
+    }
     let existing: Option<String> = transaction
         .query_row(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_message_deliveries'",

@@ -22,6 +22,9 @@ impl Hub {
             .sessions()
             .into_iter()
             .filter(|s| requested.is_empty() || requested.iter().any(|id| id == &s.id))
+            // A stopped or held chat is never warmed: a warm is no prompt, and warming one reopened
+            // it two seconds after its stop.
+            .filter(|s| s.status() != SessionStatus::Closed && !self.session_held(s))
             .collect();
         let mut seen_cwds = std::collections::HashSet::new();
         let mut warmed = Vec::new();

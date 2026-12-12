@@ -138,12 +138,24 @@ impl Hub {
         let own = self.subrouter_priority(session, &meta, for_person);
         let priority = self.inherit_priority(session, own);
         // fleet-only-ok: the existing priority module's own value; it is sent only through a gateway (`via_gateway`), so a person's own login sends nothing
-        let profile = &crate::subrouter_priority::profile_with(profile, priority);
+        let mut launch = crate::subrouter_priority::profile_with(profile, priority);
+        super::muse_effort::at_spawn(&mut launch.argv, &meta);
+        let profile = &launch;
         let tap = self.session_tap(session);
         let is_claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
+        // A transcript past its bound continues on a fresh one before anything resumes it
+        // (`transcript_rollover.rs`); a turn cut by a move goes on from its own file.
+        if is_claude
+            && fork_from.is_none()
+            && !session.resume_cut_ask.load(Ordering::SeqCst)
+            && let Some(sid) = existing_sid.clone()
+            && let Some(to) = self.rollover_at_start(session, &sid).await
+        {
+            existing_sid = Some(to);
+        }
         // Resume a Claude conversation only from a store that has it: one
         // that never finished a turn may not be stored at all, one that
         // another profile ran lives in that profile's store (a failover onto
@@ -177,7 +189,7 @@ impl Hub {
                 m.claude_unstored_work = false;
             }
             if !untouched {
-                session.rehydrate.store(true, Ordering::SeqCst);
+                session.mark_rehydrate();
             }
         }
         // The --permission-mode acpmux started a Claude process in.
@@ -455,6 +467,9 @@ impl Hub {
             .and_then(|c| c.get("loadSession"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let supports_resume = init
+            .pointer("/agentCapabilities/sessionCapabilities/resume")
+            .is_some_and(|v| !v.is_null());
         let steering = init
             .get("_meta")
             .and_then(|m| m.get("steering"))
@@ -569,8 +584,9 @@ impl Hub {
         // A fresh OpenCode fork: its own agent forks the chat's agent session now
         // (`fork_own_process.rs`). One that fails starts a new session fed the fork's transcript.
         let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
-            let params =
+            let mut params =
                 self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             self.fork_in_own_process(session, &child, params).await
         } else {
             None
@@ -600,13 +616,13 @@ impl Hub {
                     "resume_failed",
                     json!({"error": format!("{} could not fork the chat ({}), so this fork's agent starts from its transcript", meta.harness, e.message)}),
                 );
-                session.rehydrate.store(true, Ordering::SeqCst);
+                session.mark_rehydrate();
                 false
             }
             None => false,
         };
         let loaded = match existing {
-            Some(sid) if supports_load => {
+            Some(sid) if supports_load || supports_resume => {
                 let hold = ReplayHold::start(session, &child);
                 // A store acpmux does not read as turns: a chat that shows nothing yet (an
                 // adopt), and one whose conversation a terminal had, show the turns they miss
@@ -617,24 +633,40 @@ impl Hub {
                     && !crate::adopt::reads_transcript(&store)
                     && (session.terminal_ran.load(Ordering::SeqCst)
                         || !self.shows_history(session));
-                if shows_replay {
+                // Prefer `session/resume` when we do not need the agent's replayed history and
+                // the agent advertises `sessionCapabilities.resume` (ACP v1: resumes without
+                // replaying message history). Cloud v2 threads can have multi-megabyte logs
+                // that `session/load` would download and ReplayHold would discard anyway.
+                let use_resume = supports_resume && !(shows_replay && supports_load);
+                let mut used_load = !use_resume;
+                if shows_replay && used_load {
                     super::load_history::collect(session);
                 }
+                let mut params = self.acp_params(
+                    &session.id,
+                    &meta,
+                    profile,
+                    Some(&sid),
+                    &child,
+                    &codex_answer,
+                    &init,
+                );
+                attach_cloud_v2_chat_id(&mut params, &session.id, &family);
                 session.loading.store(true, Ordering::SeqCst);
-                let res = child
-                    .request(
-                        method::SESSION_LOAD,
-                        self.acp_params(
-                            &session.id,
-                            &meta,
-                            profile,
-                            Some(&sid),
-                            &child,
-                            &codex_answer,
-                            &init,
-                        ),
-                    )
-                    .await;
+                let res = if use_resume {
+                    match child.request(method::SESSION_RESUME, params.clone()).await {
+                        Err(e) if e.code == -32601 && supports_load => {
+                            used_load = true;
+                            if shows_replay {
+                                super::load_history::collect(session);
+                            }
+                            child.request(method::SESSION_LOAD, params).await
+                        }
+                        other => other,
+                    }
+                } else {
+                    child.request(method::SESSION_LOAD, params).await
+                };
                 session.loading.store(false, Ordering::SeqCst);
                 hold.end().await;
                 match res {
@@ -642,7 +674,11 @@ impl Hub {
                         self.absorb_session_response(session, &v);
                         self.health.record_acp_auth_success(
                             &meta.harness,
-                            "ACP session/load authenticated the harness",
+                            if used_load {
+                                "ACP session/load authenticated the harness"
+                            } else {
+                                "ACP session/resume authenticated the harness"
+                            },
                         );
                         self.append(
                             session,
@@ -650,7 +686,7 @@ impl Hub {
                             "resumed",
                             self.wake_marked(session, json!({"level": "exact"})),
                         );
-                        if shows_replay {
+                        if shows_replay && used_load {
                             self.show_loaded(session);
                             session.terminal_ran.store(false, Ordering::SeqCst);
                         }
@@ -659,7 +695,9 @@ impl Hub {
                     Err(e) => {
                         // A load that failed shows nothing of what it replayed.
                         drop(super::load_history::take(session));
-                        tracing::warn!(session = %session.id, "session/load failed: {e}");
+                        let op =
+                            if used_load { method::SESSION_LOAD } else { method::SESSION_RESUME };
+                        tracing::warn!(session = %session.id, "{op} failed: {e}");
                         if let Some(e) = super::adoption::unavailable_resume(&e) {
                             self.note_load_failed(session, &e);
                             self.end_cold_start(session).await;
@@ -667,6 +705,10 @@ impl Hub {
                         }
                         self.note_load_failed(session, &e);
                         if meta.harness == "cmux-harness" {
+                            return Err(Self::explain_start_failure(session, e).await);
+                        }
+                        if family == "cloud-v2" && !cloud_v2_unstarted_missing(&meta, &e) {
+                            self.end_cold_start(session).await;
                             return Err(Self::explain_start_failure(session, e).await);
                         }
                         false
@@ -679,8 +721,9 @@ impl Hub {
         let loaded = forked_here || loaded;
         if !loaded {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
-            let params =
+            let mut params =
                 self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
+            attach_cloud_v2_chat_id(&mut params, &session.id, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);
             let res = match child.request(method::SESSION_NEW, params).await {
@@ -721,7 +764,7 @@ impl Hub {
                 "ACP session/new authenticated the harness",
             );
             if had_history {
-                session.rehydrate.store(true, Ordering::SeqCst);
+                session.mark_rehydrate();
                 self.append(
                     session,
                     "mux",
@@ -730,7 +773,7 @@ impl Hub {
                 );
             } else if saved.parent_id.is_some() && saved.fork_seq.is_some() {
                 // An unstarted fork recovered after daemon restart still carries its transcript.
-                session.rehydrate.store(true, Ordering::SeqCst);
+                session.mark_rehydrate();
             }
         }
         // A guarded relay import may retire the source ACP id when its native agent files are
@@ -812,6 +855,7 @@ impl Hub {
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
+                    .filter(|o| !super::muse_effort::synthetic(o))
                     .filter_map(|o| {
                         Some((o.get("id")?.as_str()?.to_owned(), o.get("currentValue")?.clone()))
                     })
@@ -888,7 +932,52 @@ impl Hub {
                 Err(e) => tracing::warn!(session = %session.id, "replay {id}: {}", e.message),
             }
         }
+        // The harness may announce its defaults on a model set, then only acknowledge
+        // the restored options in RPC replies. Send the final options to attached clients.
+        if let Some(options) = session.read_meta(|m| m.config_options.clone()) {
+            let update = json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": options,
+            });
+            let msg = json!({
+                "jsonrpc": "2.0",
+                "method": method::SESSION_UPDATE,
+                "params": {"sessionId": sid, "update": update},
+            });
+            self.append(session, "in", "config_option_update", msg);
+        }
         self.append(session, "mux", "config", json!({"replayed": true}));
         super::held_mode::started_without_models(saved, &session.meta(), model_refused)
+    }
+}
+
+/// A Cloud v2 chat that never finished a turn (nor ran past its first prompt) and whose
+/// local draft record is absent (`-32002 no session ...` after the control plane also
+/// confirmed no thread for its `clientRef`) has no remote VM or files to lose, so it may
+/// start a fresh draft session. Every other failure on a Cloud v2 chat must keep its
+/// `agent_session_id` rather than silently detaching onto an empty Cloud machine.
+fn cloud_v2_unstarted_missing(meta: &SessionMeta, e: &RpcError) -> bool {
+    meta.last_turn.is_none()
+        && meta.turn_count <= 1
+        && e.code == -32002
+        && e.message.starts_with("no session ")
+}
+
+/// Cloud v2 binds each session to its acpmux chat id so a fallback or recovery can always
+/// rejoin the original remote thread and machine without relying on inherited shell env.
+fn attach_cloud_v2_chat_id(params: &mut Value, chat_id: &str, family: &str) {
+    if family != "cloud-v2" {
+        return;
+    }
+    let meta_obj = params
+        .as_object_mut()
+        .map(|root| root.entry("_meta").or_insert_with(|| json!({})))
+        .filter(|v| v.is_object())
+        .and_then(Value::as_object_mut);
+    if let Some(meta_obj) = meta_obj {
+        let acpmux = meta_obj.entry("acpmux").or_insert_with(|| json!({}));
+        if let Some(acpmux) = acpmux.as_object_mut() {
+            acpmux.insert("chatId".into(), json!(chat_id));
+        }
     }
 }

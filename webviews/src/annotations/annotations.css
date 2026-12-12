@@ -33,6 +33,13 @@
   width: max-content;
   pointer-events: none;
 }
+/* Anchored in the scroller of the selected words (AnnotationOverlay's toolbarLayer), as markers are:
+   the compositor moves it with the selection while it scrolls (Leo, 2026-12-10: "the post-highlight Add
+   to chat thing it needs to also follow"). */
+.cv-annotation-toolbar-anchor.cv-annotation-toolbar-anchor--anchored {
+  position: absolute;
+  user-select: none;
+}
 /* The layer's scope outranks the surface's own padding: the button fills the toolbar. */
 .cv-annotation-layer .cv-annotation-toolbar {
   flex-direction: row;
@@ -74,6 +81,17 @@
   inset: 0 auto auto 0;
   z-index: var(--layer-overlay);
   pointer-events: none;
+}
+/* Markers anchored in the scroller of their words (AnnotationOverlay's useScrollerLayers): a layer at the
+   scrolled content's top left, so the compositor moves each marker with its text while it scrolls and no
+   script places it per frame (Leo, 2026-12-09: "make it follow the scroll"). Clipped by the scroller and
+   drawn under what sits over it (the composer dock). */
+.cv-annotation-markers.cv-annotation-markers--anchored {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  z-index: var(--layer-raised);
 }
 .cv-annotation-marker {
   position: absolute;
@@ -239,14 +257,15 @@
 .cv-annotation-editor__save:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
 }
-/* The reference's tray: 28 px buttons 44 px down the 88 px editor, 16 px under them. */
+/* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
+   their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */
 .cv-annotation-editor__footer {
   display: flex;
   flex: 1;
   margin-top: -8px;
   align-items: flex-start;
   gap: 8px;
-  padding: 8px 12px 0 8px;
+  padding: 8px 8px 0;
   box-sizing: border-box;
 }
 .cv-annotation-editor__spacer {
@@ -269,7 +288,8 @@
   color: var(--agent-text);
 }
 .cv-annotation-editor__cancel,
-.cv-annotation-editor__save {
+.cv-annotation-editor__save,
+.cv-annotation-editor__send {
   height: 28px;
   padding: 0 8px;
   border-radius: 999px;
@@ -285,10 +305,23 @@
 .cv-annotation-editor__cancel:hover {
   background: var(--cv-annotation-hover);
 }
-.cv-annotation-editor__save {
+.cv-annotation-editor__save,
+.cv-annotation-editor__send {
   border: 1px solid transparent;
   background: var(--agent-text);
   color: var(--cmux-surface-solid, Canvas);
+}
+/* With Send beside it, Save steps back to Cancel's outline: Send is the one filled button. */
+.cv-annotation-editor__footer[data-sends] .cv-annotation-editor__save {
+  border-color: var(--cv-annotation-edge);
+  background: transparent;
+  color: var(--agent-text);
+}
+.cv-annotation-editor__footer[data-sends] .cv-annotation-editor__save:hover {
+  background: var(--cv-annotation-hover);
+}
+.cv-annotation-editor__send:hover {
+  background: color-mix(in srgb, var(--agent-text) 80%, transparent);
 }
 
 /* ---- Chip (composer strip and sent message) ---- */
@@ -315,8 +348,8 @@
   min-width: 0;
   align-items: center;
   gap: calc(4 * var(--ui-px, 1px));
-  /* 4 + 22 + 4 and its 1 px border: the 32 px chip. */
-  padding: calc(4 * var(--ui-px, 1px)) calc(24 * var(--ui-px, 1px)) calc(4 * var(--ui-px, 1px))
+  /* 4 + 22 + 4 and its 1 px border: the 32 px chip. The × sits after it, in the chip. */
+  padding: calc(4 * var(--ui-px, 1px)) calc(4 * var(--ui-px, 1px)) calc(4 * var(--ui-px, 1px))
     calc(8 * var(--ui-px, 1px));
   border: 0;
   border-radius: inherit;
@@ -348,41 +381,33 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* The × is in the chip, after the label, always there and quiet until hovered (Lucas, 2026-12-06:
+   "the x here is too janky"): no badge that appears over the label's end. RemoveGlyph's 8 px ×. */
 .cv-annotation-chip__remove {
-  position: absolute;
-  top: 50%;
-  inset-inline-end: calc(4 * var(--ui-px, 1px));
   display: flex;
   width: calc(20 * var(--ui-px, 1px));
   height: calc(20 * var(--ui-px, 1px));
+  flex-shrink: 0;
+  align-self: center;
   align-items: center;
   justify-content: center;
+  margin-inline-end: calc(4 * var(--ui-px, 1px));
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: var(--agent-text);
-  /* Cut out of the chip by a ring of its fill. */
-  outline: 2px solid var(--cv-annotation-surface);
-  color: var(--cv-annotation-surface);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-50%);
-}
-.cv-annotation-chip:hover .cv-annotation-chip__remove,
-.cv-annotation-chip:has([data-popup-open]) .cv-annotation-chip__remove,
-.cv-annotation-chip__remove:focus-visible,
-.cv-annotation-chip:has(:focus-visible) .cv-annotation-chip__remove {
-  opacity: 1;
-  pointer-events: auto;
+  border-radius: calc(6 * var(--ui-px, 1px));
+  background: transparent;
+  color: var(--agent-muted);
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-annotation-chip__remove:hover {
-  background: color-mix(in srgb, var(--agent-text) 80%, transparent);
+  background: color-mix(in srgb, var(--agent-text) 10%, transparent);
+  color: var(--agent-text);
 }
-@media (hover: none) {
-  .cv-annotation-chip__remove {
-    opacity: 1;
-    pointer-events: auto;
-  }
+.cv-annotation-chip__remove:focus-visible {
+  outline: 2px solid var(--agent-accent);
+  outline-offset: 1px;
 }
 /* A sent message's chip sits in its own row over the bubble, at the right. */
 .cv-user__annotations {
@@ -411,91 +436,134 @@
   list-style: none;
 }
 .cv-annotation-list__row {
-  position: relative;
-  display: flex;
   min-width: 0;
-  align-items: flex-start;
-  gap: calc(8 * var(--ui-px, 1px));
   padding: calc(8 * var(--ui-px, 1px)) 0;
 }
 .cv-annotation-list__row + .cv-annotation-list__row {
   border-top: 1px solid var(--cv-annotation-edge);
 }
-/* The row's hover fill reaches into the card's padding, 8 px short of its words. */
-.cv-annotation-list__go {
-  position: absolute;
-  inset: 0 -8px;
-  padding: 0;
-  border: 0;
-  border-radius: calc(8 * var(--ui-px, 1px));
-  background: transparent;
-  cursor: default;
-}
-.cv-annotation-list__go:hover {
-  background: var(--acpmux-pill-hover, color-mix(in srgb, var(--agent-text) 8%, transparent));
-}
-.cv-annotation-list__number {
-  position: relative;
-  color: var(--agent-muted);
-  line-height: calc(18 * var(--ui-px, 1px));
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-.cv-annotation-list__content {
-  position: relative;
+/* One line: the pin's number, the crop, the tag, then edit and delete at the end. */
+/* The 20 px number and a 4 px gap put the quote and comment at 24, on the spacing scale. */
+.cv-annotation-list__head {
   display: flex;
   min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  pointer-events: none;
-}
-.cv-annotation-list__heading {
-  display: block;
-  color: var(--agent-muted);
-  font-size: var(--text-detail);
-  font-weight: var(--weight-medium, 500);
-  line-height: calc(18 * var(--ui-px, 1px));
-}
-.cv-annotation-list__heading--comment {
-  margin-top: calc(8 * var(--ui-px, 1px));
-}
-.cv-annotation-list__value {
-  display: block;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  user-select: text;
-  pointer-events: auto;
-}
-/* A browser pick's crop of its element, under its words. */
-.cv-annotation-list__shot {
-  display: block;
-  max-width: 100%;
-  max-height: calc(120 * var(--ui-px, 1px));
-  margin-top: calc(8 * var(--ui-px, 1px));
-  border: 1px solid color-mix(in srgb, var(--agent-text) 12%, transparent);
-  border-radius: calc(6 * var(--ui-px, 1px));
-  object-fit: contain;
-  object-position: left top;
-}
-.cv-annotation-list__actions {
-  position: relative;
-  display: flex;
+  min-height: calc(28 * var(--ui-px, 1px));
+  align-items: center;
   gap: calc(4 * var(--ui-px, 1px));
 }
-.cv-annotation-list__action {
+/* The number's box: one quote line tall, so the number centres on the quote's first line. */
+.cv-annotation-list__lead {
   display: flex;
-  width: calc(24 * var(--ui-px, 1px));
-  height: calc(24 * var(--ui-px, 1px));
+  height: 1lh;
+  flex-shrink: 0;
+  align-items: center;
+}
+/* No crop or tag: number, quote, then edit and delete, all on the quote's first line. */
+.cv-annotation-list__head[data-inline] {
+  min-height: 0;
+  align-items: flex-start;
+}
+.cv-annotation-list__head[data-inline] .cv-annotation-list__quote {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.cv-annotation-list__head[data-inline] .cv-annotation-list__actions {
+  /* One line tall too: the 28 px buttons centre on that line and stand out of it equally. */
+  height: 1lh;
+  align-items: center;
+}
+/* The number the reply's marker and the page's pin show; a click goes to it. */
+.cv-annotation-list__number {
+  display: flex;
+  width: calc(20 * var(--ui-px, 1px));
+  height: calc(20 * var(--ui-px, 1px));
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   padding: 0;
   border: 0;
+  border-radius: 50%;
+  background: var(--agent-accent);
+  color: var(--agent-on-accent, #fff);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-semibold, 600);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.cv-annotation-list__number:focus-visible {
+  outline: 2px solid var(--agent-accent);
+  outline-offset: 2px;
+}
+/* A browser pick's crop of its element, as a thumbnail. */
+.cv-annotation-list__shot {
+  display: block;
+  width: calc(44 * var(--ui-px, 1px));
+  height: calc(28 * var(--ui-px, 1px));
+  flex-shrink: 0;
   border-radius: calc(6 * var(--ui-px, 1px));
+  box-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, var(--agent-text) 20%, transparent);
+  object-fit: cover;
+  object-position: left top;
+}
+.cv-annotation-list__tag {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 calc(8 * var(--ui-px, 1px));
+  border-radius: calc(6 * var(--ui-px, 1px));
+  background: color-mix(in srgb, var(--agent-text) 7%, transparent);
+  color: var(--agent-muted);
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: var(--text-detail);
+  line-height: calc(20 * var(--ui-px, 1px));
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.cv-annotation-list__quote {
+  display: -webkit-box;
+  margin: calc(4 * var(--ui-px, 1px)) 0 0 calc(24 * var(--ui-px, 1px));
+  overflow: hidden;
+  padding-inline-start: calc(8 * var(--ui-px, 1px));
+  border-inline-start: 2px solid color-mix(in srgb, var(--agent-text) 18%, transparent);
+  color: var(--agent-muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.cv-annotation-list__comment {
+  margin: calc(4 * var(--ui-px, 1px)) 0 0 calc(24 * var(--ui-px, 1px));
+  color: var(--agent-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  cursor: text;
+}
+.cv-annotation-list__actions {
+  display: flex;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  gap: calc(4 * var(--ui-px, 1px));
+}
+.cv-annotation-list__action {
+  display: flex;
+  width: calc(28 * var(--ui-px, 1px));
+  height: calc(28 * var(--ui-px, 1px));
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: calc(8 * var(--ui-px, 1px));
   background: transparent;
-  color: color-mix(in srgb, var(--agent-text) 85%, transparent);
+  color: var(--agent-muted);
+  transition:
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out),
+    color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 .cv-annotation-list__action:hover {
-  background: var(--acpmux-pill-hover, color-mix(in srgb, var(--agent-text) 8%, transparent));
+  background: var(--acpmux-pill-hover, color-mix(in srgb, var(--agent-text) 9%, transparent));
   color: var(--agent-text);
 }
 
@@ -523,7 +591,9 @@
   .cv-annotation-layer .cv-annotation-editor,
   .cv-annotation-editor__body,
   .cv-annotation-marker__bubble,
-  .cv-annotation-chip {
+  .cv-annotation-chip,
+  .cv-annotation-chip__remove,
+  .cv-annotation-list__action {
     animation: none;
     transition: none;
   }

@@ -38,14 +38,27 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// Shows the compose button (every list width; off while New Message is on screen).
-    var showsCompose: Bool {
-        get { !compose.isHidden }
-        set {
-            guard compose.isHidden == newValue else { return }
-            compose.isHidden = !newValue
-            needsLayout = true
+    /// Shows the top-left Chats and Compose buttons (`HomeTunables.topLeftButtons`).
+    var showsTopLeftButtons = true {
+        didSet {
+            guard showsTopLeftButtons != oldValue else { return }
+            updateButtonVisibility()
         }
+    }
+
+    /// Shows the compose button (every list width; off while New Message is on screen or when
+    /// top-left buttons are hidden).
+    var showsCompose = false {
+        didSet {
+            guard showsCompose != oldValue else { return }
+            updateButtonVisibility()
+        }
+    }
+
+    private func updateButtonVisibility() {
+        chats.isHidden = !showsTopLeftButtons
+        compose.isHidden = !showsTopLeftButtons || !showsCompose
+        needsLayout = true
     }
 
     /// The button sits on the traffic lights' line (the list header's top row, `homeLightsRow`),

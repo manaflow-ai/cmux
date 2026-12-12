@@ -259,9 +259,17 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             presentRetry(for: model)
             return
         }
-        if let imageView = cell.imageViews.first(where: { !$0.isHidden && $0.image != nil && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
-            presentPhotoViewer(from: imageView)
-            return
+        if let index = cell.imageViews.firstIndex(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
+            let media = model.message.mediaAttachments
+            // A video plays (also before its poster arrives); a photo opens once it shows.
+            if index < media.count, media[index].kind == .video {
+                playVideo(media[index], from: cell.imageViews[index])
+                return
+            }
+            if cell.imageViews[index].image != nil {
+                presentPhotoViewer(from: cell.imageViews[index])
+                return
+            }
         }
         if let fileView = cell.fileViews.first(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }),
            let attachment = fileView.attachment {
@@ -556,6 +564,13 @@ private final class SelectionToolbarView: UIView {
 extension MessageCell {
     /// Select mode: content slides right to reveal a leading selection circle.
     func setSelectionMode(_ selecting: Bool, selected: Bool, animated: Bool) {
+        // Outside select mode a row that never showed a circle needs none. Every row a scroll
+        // brought in used to make one, with its symbol image, to hide it (stack samples of a
+        // late frame, 2026-12-10).
+        if !selecting, contentView.viewWithTag(77) == nil {
+            if selectionShift != 0 { selectionShift = 0 }
+            return
+        }
         let circle: UIImageView
         if let existing = contentView.viewWithTag(77) as? UIImageView {
             circle = existing

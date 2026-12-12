@@ -66,19 +66,24 @@ extension AgentPaneView {
     /// clear above it. The loading state is off, and the ground, which lies over that picture, stays out until the
     /// picture goes (``pictureBelowWent()``). The page's paint does not bring it back: the picture can stay past it
     /// (until the window shows the page), and an opaque ground over it showed an empty pane meanwhile (2026-11-30).
+    /// A New Tab page's boot frame, an empty composer box, does not show over the picture either
+    /// (``AgentPaneModel/pictureCovers(_:)``): the page's own paint does, or the picture going first.
     public func standOverPicture() {
         ground.standsOverPicture = true
         showsLoadingState = false
         ground.isHidden = true
+        model.pictureCovers(true)
     }
 
     /// The picture under this view went: the ground paints again, and a chat that has not painted shows its loading
-    /// state (a New Tab page has none).
+    /// state (a New Tab page has none). A New Tab page whose boot frame painted under the picture shows it now, as
+    /// it does with no picture.
     public func pictureBelowWent() {
         ground.standsOverPicture = false
         ground.pageShowsOverPicture = []
         ground.isHidden = false
         if model.newTab == nil { showsLoadingState = true }
+        model.pictureCovers(false)
     }
 
     /// Runs `body` as the page shows over the picture that stands in below (``standOverPicture()``): as its loading

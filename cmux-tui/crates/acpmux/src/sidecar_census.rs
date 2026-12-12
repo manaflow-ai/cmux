@@ -20,8 +20,9 @@
 //! after a restart, an update or a crash judges it by the same servers. For a harness another
 //! daemon started with none kept (a build before those were kept), they are read from the
 //! running harness at its adoption: its argv and the environment it started with, as the kernel
-//! has them, and its configs as they are then (`LaunchServers::read_live`). When that read fails
-//! none are known: it ends only when nothing runs under it.
+//! has them, and its configs as they are then (`LaunchServers::read_live`). When its argv cannot
+//! be read none are known: it ends only when nothing runs under it; when only its configs miss the
+//! budget they are read again at idle time (`LaunchServers::retry`).
 //!
 //! Only a child of the harness can be a server, and only when its argv is exactly the server's:
 //! its program (as configured, or what `PATH` runs for a name), or an interpreter running that
@@ -76,8 +77,19 @@ pub(crate) struct Servers {
     pub(crate) path: Option<String>,
 }
 
-/// The most the idle pass waits for the configs to be read, or for `ps`.
+/// The most the idle pass waits for the configs to be read, or for `ps`, on an unloaded host;
+/// each wait stretches it with the host's load ([`under_load`]).
 pub(crate) const CENSUS_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `budget` stretched with this host's load (`hung_holder::load_stretch`, at most 8x). A fixed
+/// 3 s never fit a loaded host: a 15-core Mac at load ~195 (2026-12-07) took 1.8-2.6 s
+/// for `ps -axo` alone, so every pass missed it and 532 of 2,000 idle refusals were "not known",
+/// idle harnesses held up for good (Leo: "if they're idle they shouldn't be taking resources").
+pub(crate) fn under_load(budget: std::time::Duration) -> std::time::Duration {
+    #[cfg(unix)]
+    let budget = budget.mul_f64(crate::daemon::hung_holder::current_stretch());
+    budget
+}
 
 /// Interpreters that run a server as a script (its `#!` line): `node /usr/local/bin/npx`.
 const INTERPRETERS: &[&str] =
@@ -113,7 +125,7 @@ pub(crate) async fn host_census(
             classify(&found, pid, &servers, Some(&path), crate::agent_host::tree::identity);
         Some(matches!(census, Census::Clear))
     });
-    matches!(tokio::time::timeout(CENSUS_BUDGET, found).await, Ok(Ok(Some(true))))
+    matches!(tokio::time::timeout(under_load(CENSUS_BUDGET), found).await, Ok(Ok(Some(true))))
 }
 
 /// What the idle census knows of a harness's MCP servers (`ChildAgent::launch`).
@@ -195,7 +207,7 @@ impl LaunchServers {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
-        match tokio::time::timeout(CENSUS_BUDGET, read).await {
+        match tokio::time::timeout(under_load(CENSUS_BUDGET), read).await {
             Ok(Ok(servers)) => Self::Known { servers, path, cwd },
             _ => Self::Unknown(Box::new(retry)),
         }
@@ -227,7 +239,11 @@ impl LaunchServers {
     /// environment it was started with as the kernel has them (`tree::argv`, `tree::environ`),
     /// in `cwd`, its session's folder, with the configs as they are now. A server since removed
     /// from them keeps the harness up as unknown work does; one since added counts only when a
-    /// child of the harness runs exactly its argv. None when the harness cannot be read in time.
+    /// child of the harness runs exactly its argv. None when the harness cannot be read in time;
+    /// `Unknown` when only its configs miss the budget, so the idle pass reads them again
+    /// (`retry`). Before, that miss left an adopted harness with no servers known, so its own
+    /// `--mcp-config` server (a `python3` script) read as other work and kept it up
+    /// for good after a daemon restart on a loaded host.
     #[cfg(unix)]
     pub(crate) async fn read_live(
         pid: u32,
@@ -241,11 +257,8 @@ impl LaunchServers {
             let (program, args) = argv.split_first()?;
             Some(crate::agent::Launch::new(program, args, &env, &cwd))
         });
-        let launch = tokio::time::timeout(CENSUS_BUDGET, live).await.ok()?.ok()??;
-        match Self::read(&launch, family, kind).await {
-            known @ Self::Known { .. } => Some(known),
-            Self::Unknown(_) => None,
-        }
+        let launch = tokio::time::timeout(under_load(CENSUS_BUDGET), live).await.ok()?.ok()??;
+        Some(Self::read(&launch, family, kind).await)
     }
 }
 
@@ -331,20 +344,7 @@ fn from_launch(family: &str, launch: &crate::agent::Launch) -> Vec<Sidecar> {
     let Some(home) = env("HOME") else { return out };
     let cwd = &launch.cwd;
     if family == "claude" {
-        for pair in launch.args.windows(2) {
-            let [flag, value] = pair else { continue };
-            if flag != "--mcp-config" {
-                continue;
-            }
-            match serde_json::from_str::<Value>(value) {
-                Ok(inline) if inline.is_object() => out.extend(from_json(inline.get("mcpServers"))),
-                // A file, relative to the harness's folder.
-                _ => {
-                    let file = read_json(&cwd.join(value));
-                    out.extend(from_json(file.as_ref().and_then(|j| j.get("mcpServers"))));
-                }
-            }
-        }
+        out.extend(mcp_configs(&launch.args, Some(cwd)));
         if launch.args.iter().any(|a| a == "--strict-mcp-config") {
             return out;
         }
@@ -369,6 +369,58 @@ fn from_launch(family: &str, launch: &crate::agent::Launch) -> Vec<Sidecar> {
         }
     }
     out
+}
+
+/// The servers of each Claude Code `--mcp-config` in `args`: inline JSON, or a file, relative to
+/// `cwd` (none when the folder is not known).
+fn mcp_configs(args: &[String], cwd: Option<&Path>) -> Vec<Sidecar> {
+    let mut out = Vec::new();
+    for pair in args.windows(2) {
+        let [flag, value] = pair else { continue };
+        if flag != "--mcp-config" {
+            continue;
+        }
+        match serde_json::from_str::<Value>(value) {
+            Ok(inline) if inline.is_object() => out.extend(from_json(inline.get("mcpServers"))),
+            _ => {
+                let file = match cwd {
+                    _ if Path::new(value).is_absolute() => PathBuf::from(value),
+                    Some(cwd) => cwd.join(value),
+                    None => continue,
+                };
+                let json = read_json(&file);
+                out.extend(from_json(json.as_ref().and_then(|j| j.get("mcpServers"))));
+            }
+        }
+    }
+    out
+}
+
+/// `servers` plus those of each `--mcp-config` in the leader's own argv, as the kernel has it
+/// (`leader`, the harness acpmux started), that its launch did not name: a wrapper script
+/// acpmux runs adds its own before it execs the agent (`wrapper --mcp-config NAME.json` for a
+/// per-session tool server), so acpmux's read of its launch never saw them. Only the leader's
+/// argv, which the session's agent cannot change; each server still counts only for a child
+/// of the harness running exactly its argv (`runs`). Before, every such server read as other
+/// work and kept its idle harness up for good (15 of 92 idle sessions on one Mac).
+#[cfg(unix)]
+pub(crate) fn with_leader_configs(
+    mut servers: Vec<Sidecar>,
+    leader: &crate::agent_host::tree::Identity,
+    path: Option<&str>,
+) -> Vec<Sidecar> {
+    let cwd = leader.cwd.as_deref();
+    let added = mcp_configs(leader_args(leader), cwd);
+    if added.is_empty() {
+        return servers;
+    }
+    let folder = cwd.map(Path::to_path_buf).unwrap_or_default();
+    for s in resolved(added, path.unwrap_or_default(), &folder) {
+        if !servers.contains(&s) {
+            servers.push(s);
+        }
+    }
+    servers
 }
 
 /// The program `PATH` runs for `name`: its first executable file there.
@@ -605,13 +657,15 @@ fn launcher<'a>(
         return None;
     }
     let name = Path::new(script).file_name()?.to_str()?;
-    Some(Launcher { name, args, install: npm_install(Path::new(script))? })
+    Some(Launcher { name, script, args, install: npm_install(Path::new(script))? })
 }
 
 /// A launcher (`launcher`): its script's file name, the args after the script, and the npm install
 /// that holds the script (`npm_install`).
 struct Launcher<'a> {
     name: &'a str,
+    /// The script by the path the leader named it (`/home/u/.local/bin/gemini`).
+    script: &'a str,
     args: &'a [String],
     install: PathBuf,
 }
@@ -644,6 +698,33 @@ fn relays(who: &crate::agent_host::tree::Identity, launcher: &Launcher) -> bool 
         && args == launcher.args
         && runs_file(who, program)
         && std::fs::canonicalize(&who.exe).is_ok_and(|exe| exe.starts_with(&launcher.install))
+}
+
+/// Whether `who`, the leader's own child, is the launcher run again by the same interpreter with
+/// interpreter options of its own: gemini-cli relaunches itself as
+/// `.../node --max-old-space-size=N .../bin/gemini --experimental-acp` and that child is the
+/// agent. Before, it was no relay (an interpreter, not a native program), so every idle Gemini
+/// harness was refused for its own relaunch and its orphaned host never ended: on one Mac 58 such
+/// hosts ran for days and held 504 of its 511 pseudo-terminals, so no terminal could open
+/// (https://github.com/manaflow-ai/cmux/issues/76980). The child's executable must be the file
+/// the leader runs, its argv `INTERPRETER [-OPTION...] SCRIPT ARGS` with the leader's script path
+/// and exactly its args; an option's value must be joined to it (`--max-old-space-size=N`), so a
+/// word that is not an option can only be the script.
+#[cfg(unix)]
+fn relaunches(
+    who: &crate::agent_host::tree::Identity,
+    leader: &crate::agent_host::tree::Identity,
+    launcher: &Launcher,
+) -> bool {
+    let [interp, rest @ ..] = who.argv.as_slice() else { return false };
+    let options = rest.iter().take_while(|w| w.starts_with('-')).count();
+    let [script, args @ ..] = &rest[options..] else { return false };
+    is_interpreter(interp)
+        && options > 0
+        && runs_file(who, interp)
+        && (who.exe == leader.exe || same_file(&who.exe, &leader.exe))
+        && script == launcher.script
+        && args == launcher.args
 }
 
 /// A native wrapper (`wrapper`): the agent it names and the args it passes on.
@@ -705,8 +786,54 @@ fn relays_for(who: &crate::agent_host::tree::Identity, wrapper: &Wrapper) -> boo
     program.starts_with('/')
         && !is_interpreter(program)
         && named
-        && args.windows(wrapper.args.len()).any(|run| run == wrapper.args)
+        && carries_wrapper_args(args, wrapper.args)
         && runs_file(who, program)
+}
+
+/// Whether an agent's `args` hold its wrapper's `passed` in one run, unchanged. A wrapper's own
+/// flags (`--autocompact N`, `--app`: the wrapper draws or consumes them, `terminal_autocompact.rs`) may
+/// be gone or moved in the agent's argv, so the run without them counts too, when something is
+/// left to tell the agent apart (`--session-id S`, `--mcp-config F`). Before, a wrapper started
+/// with `--autocompact N --app ...` never matched its own `claude`, and idle chats whose
+/// tree was only that `claude` and one MCP server stayed up (190-204 MB each).
+#[cfg(unix)]
+fn carries_wrapper_args(args: &[String], passed: &[String]) -> bool {
+    let carries = |run: &[String]| !run.is_empty() && args.windows(run.len()).any(|w| w == run);
+    if carries(passed) {
+        return true;
+    }
+    let mut own = Vec::new();
+    let mut words = passed.iter();
+    while let Some(w) = words.next() {
+        match w.as_str() {
+            "--autocompact" => {
+                words.next();
+            }
+            "--app" => {}
+            w if w.starts_with("--autocompact=") => {}
+            _ => own.push(w.clone()),
+        }
+    }
+    own.len() < passed.len() && carries(&own)
+}
+
+/// Whether `who` is a Claude Code Bash-tool shell: `/bin/zsh -c source ~/.claude/shell-snapshots/...`
+/// or its `/bin/bash -c fifo=$1 out=$2 limit=$3 ...` wrapper, by absolute path, the file the kernel
+/// says it runs. One left under an idle harness is the finished turn's: a live background task is
+/// registered with the session and keeps it up before the census runs (`Hub::idle_ready`), so
+/// the census does not count these, and the harness's end takes them and what runs under them.
+/// Before, one such shell (with its ugrep or tail) kept 20 idle chats up, 190-567 MB each.
+#[cfg(unix)]
+fn is_tool_shell(who: &crate::agent_host::tree::Identity) -> bool {
+    let [program, flag, rest @ ..] = who.argv.as_slice() else { return false };
+    let name = Path::new(program).file_name().and_then(|n| n.to_str());
+    let script = rest.join(" ");
+    program.starts_with('/')
+        && matches!(name, Some("zsh" | "bash" | "sh"))
+        && flag == "-c"
+        && runs_file(who, program)
+        && ((script.starts_with("source ") && script.contains("/.claude/shell-snapshots/"))
+            || script.starts_with("fifo=$1 "))
 }
 
 #[cfg(unix)]
@@ -795,7 +922,10 @@ fn part_of(who: &crate::agent_host::tree::Identity, harness_programs: &[String])
     let beside = harness_programs.iter().map(Path::new).any(|h| {
         let program = Path::new(program);
         program.parent() == h.parent()
-            && named(h).zip(named(program)).is_some_and(|(h, p)| p.starts_with(&format!("{h}-")))
+            && named(h).zip(named(program)).is_some_and(|(h, p)| {
+                let stem = program_stem(&h);
+                p.starts_with(&format!("{stem}-"))
+            })
     });
     beside && runs_file(who, program)
 }
@@ -807,13 +937,60 @@ fn part_of(who: &crate::agent_host::tree::Identity, harness_programs: &[String])
 /// leader was the native program kept it, its `codex-code-mode-host` and its MCP servers up for
 /// good (29 of 42 idle sessions, about 3.6 GB, on one lane VM). A program in a shared folder
 /// (`/usr/local/bin/claude`) gets none: there `claude-*` is any program.
+///
+/// Codex's own installer puts the program in `.../packages/standalone/releases/<version>/bin/`
+/// and links it from a shared `bin` (`~/.local/bin/codex`), so the leader's argv names the link
+/// while its `codex-code-mode-host` runs from the release folder. For such a leader its helpers
+/// are the ones beside the file it runs (`standalone_install`). Before, the helper was never the
+/// harness's, so an idle Codex chat started through the link never hibernated: two such chats
+/// on one Mac kept 115 processes (their MCP servers, one set per agent thread) up for 17 and 36
+/// hours.
 #[cfg(unix)]
 fn native_leader(who: &crate::agent_host::tree::Identity) -> Option<String> {
     let program = who.argv.first().filter(|w| w.starts_with('/'))?;
-    (!is_interpreter(program)
-        && runs_file(who, program)
-        && std::fs::canonicalize(&who.exe).is_ok_and(|exe| npm_install(&exe).is_some()))
-    .then(|| program.clone())
+    if is_interpreter(program) || !runs_file(who, program) {
+        return None;
+    }
+    let exe = std::fs::canonicalize(&who.exe).ok()?;
+    if npm_install(&exe).is_some() {
+        return Some(program.clone());
+    }
+    (standalone_install(&exe) || package_install(&exe)).then(|| exe.to_string_lossy().into_owned())
+}
+
+/// The program's own name without what a rename appends: `codex` for `codex.heal-<stamp>`,
+/// `codex.stuck-<stamp>` or `codex.prev`. A healer copies a hung
+/// binary to `codex.heal-<stamp>` and points the link at it, so the running leader's executable
+/// is that copy while its `codex-code-mode-host` keeps its own name.
+fn program_stem(name: &str) -> &str {
+    name.split_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// Whether the canonical `exe` is a program of a Codex package install, told by the install
+/// itself, not by where it is: `<install>/bin/<program>` with `<install>/<stem>-package.json`,
+/// the manifest Codex's package layout writes beside `bin` (`codex-package.json`, naming
+/// `bin/codex` its entrypoint). Homebrew's cask (`.../Caskroom/codex/<version>/`) and Codex's
+/// own installer both lay it out so; a shared `bin` has no such manifest. Before, a leader
+/// installed by the cask had no helpers: its idle `codex-code-mode-host` was other work, so no
+/// idle cask Codex session ever hibernated (17 idle sessions stayed resident on one Mac against a
+/// cap of 16, `session pause` refusing each `not_idle`).
+fn package_install(exe: &Path) -> bool {
+    let Some(bin) = exe.parent() else { return false };
+    let Some(name) = exe.file_name().and_then(|n| n.to_str()) else { return false };
+    let manifest = format!("{}-package.json", program_stem(name));
+    bin.file_name().is_some_and(|n| n == "bin")
+        && bin.parent().is_some_and(|install| install.join(&manifest).is_file())
+}
+
+/// Whether the canonical `exe` is a program of Codex's standalone install:
+/// `.../packages/standalone/releases/<version>/bin/<program>`. A program there is never a shared
+/// `bin`'s, so `codex-*` beside it is the release's own.
+fn standalone_install(exe: &Path) -> bool {
+    let mut up = exe.ancestors().skip(1).map(Path::file_name);
+    up.next().flatten().is_some_and(|n| n == "bin")
+        && up.next().flatten().is_some()
+        && up.next().flatten().is_some_and(|n| n == "releases")
+        && up.next().flatten().is_some_and(|n| n == "standalone")
 }
 
 /// `Busy` with the first process that is neither a server (a child of the harness), under one, the
@@ -927,6 +1104,12 @@ pub(crate) fn unknowns<'a>(
             {
                 harness.push(p.pid);
                 harness_programs.extend(who.argv.first().cloned());
+            } else if p.ppid == leader
+                && let (Some(l), Some(leader_who)) = (&launched, &leader_identity)
+                && relaunches(who, leader_who, l)
+            {
+                // The launcher again with interpreter options (gemini-cli's relaunch): the agent.
+                harness.push(p.pid);
             } else if let Some(w) =
                 wrapped.as_ref().filter(|w| p.ppid == leader && relays_for(who, w))
             {
@@ -943,6 +1126,9 @@ pub(crate) fn unknowns<'a>(
                     let named = program.with_file_name(w.agent);
                     harness_programs.push(named.to_string_lossy().into_owned());
                 }
+            } else if is_tool_shell(who) {
+                // A leftover Bash-tool shell of the harness: ends with it, with what runs under it.
+                allowed.push(p.pid);
             } else if part_of(who, &harness_programs) {
                 parts.push(p.pid);
             } else {

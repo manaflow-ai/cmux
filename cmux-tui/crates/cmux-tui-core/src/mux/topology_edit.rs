@@ -124,7 +124,7 @@ impl Mux {
         let next = self
             .with_state(|state| state.resource_indexes.panes.get(&public_id).copied())
             .context("focused pane disappeared")?;
-        self.emit(MuxEvent::TreeChanged);
+        self.emit_selection_changed_for_pane(next);
         Ok(next)
     }
 
@@ -154,11 +154,12 @@ impl Mux {
         {
             return false;
         }
+        // The selection first: a client that holds the screen's panes applies the layout that
+        // follows with the active pane it names already set, and reads no tree for it.
+        self.emit_selection_changed_for_pane(pane);
         if let Some(screen) = layout_changed {
             self.emit_layout_changed(screen, None);
-        } else {
-            self.emit(MuxEvent::TreeChanged);
-        };
+        }
         true
     }
 
@@ -416,7 +417,14 @@ impl Mux {
         {
             return;
         }
-        self.emit(MuxEvent::TreeChanged);
+        let workspace = self.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .find(|ws| ws.screens.iter().any(|candidate| candidate.id == screen))
+                .map(|ws| ws.id)
+        });
+        self.emit_selection_changed_in(workspace);
     }
 
     /// Select a workspace by index or relative delta.
@@ -453,7 +461,9 @@ impl Mux {
         {
             return;
         }
-        self.emit(MuxEvent::TreeChanged);
+        // The delta names the focused workspace (`active_workspace`), so the one that lost
+        // the focus needs none of its own.
+        self.emit_selection_changed_in(Some(workspace));
     }
 
     pub fn swap_panes_as(self: &Arc<Self>, actor: &Actor, pane: PaneId, target: PaneId) -> bool {

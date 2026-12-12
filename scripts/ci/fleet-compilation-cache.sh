@@ -13,6 +13,23 @@ fleet_cache_setting=(
     # Xcode 26.6 emits one bounded remark per cache query. The build metrics
     # receipt turns those remarks into cacheable-task and hit counters.
     COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+    # Cached Swift jobs compile one file each. Xcode 27.2's build service
+    # aborts (SIGABRT, bad_optional_access in
+    # swift::FileSpecificDiagnosticConsumer::subconsumerForLocation under
+    # replayCachedDiagnostics) when it replays the diagnostics of a cached
+    # batch job, and the build fails with "The Xcode build system has
+    # crashed": 13 crash reports on one fleet Mac from 2026-11-30 to 2026-12-08,
+    # from CI jobs and the fleet writer's fill. Reproduced on that Mac: a
+    # 60-file package with project prefix mapping and a generated source
+    # batched with files that warn crashed on its second build every time;
+    # with batch mode off it hit 62 of 62 jobs and did not crash. Per file,
+    # an edited file also misses alone instead of with its whole batch.
+    # Targets with the cache off keep batch mode. The writer's admission
+    # fill (cmuxterm-hq build-fleet/catch-up/fill-admission.sh) sets the
+    # same macros, so its keys match the readers'.
+    'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES
 )
 # The project mapping above covers each package's own directory, its
 # intermediates and the products, nothing else. Everything else a compile job

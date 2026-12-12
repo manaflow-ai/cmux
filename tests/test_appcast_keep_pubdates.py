@@ -32,7 +32,7 @@ def dates(path: Path) -> dict[str, str | None]:
 
 
 def run(*args: str) -> None:
-    subprocess.run([sys.executable, str(TOOL), *args], check=True, capture_output=True, text=True)
+    subprocess.run([sys.executable, str(TOOL), *args], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
 
 def test_rewriting_the_feed_with_an_existing_item_keeps_its_date() -> None:
@@ -83,7 +83,15 @@ def test_a_published_feed_wins_over_an_upload_time() -> None:
         assert dates(target) == {"300": "Mon, 26 Oct 2026 19:36:56 +0000"}
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    test_rewriting_the_feed_with_an_existing_item_keeps_its_date()
-    test_a_published_feed_wins_over_an_upload_time()
-    print("PASS: a rewritten appcast keeps each item's first-publish pubDate")
+    import unittest
+
+    unittest.main()

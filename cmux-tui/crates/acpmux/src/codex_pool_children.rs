@@ -1,8 +1,9 @@
 //! The Codex pool's holds on the processes it starts (`codex_pool.rs`): the relay's on a version
-//! check (`quick_output`: ended within its bound, else killed) and on the keeper it started
-//! (reaped when it ends), and the keeper's on its shared app-server (`serve`: hearing that the
-//! server exited, and ending it). Each is a `cmux_process` child: dropped while it runs, it and
-//! its process group are ended and reaped.
+//! check (`quick_output`: ended within its bound, else killed) and on the keeper's starter
+//! (`codex_pool_start.rs`: the same, and the keeper itself is no child of the relay), and the
+//! keeper's on its shared app-server (`serve`: hearing that the server exited, and ending it).
+//! Each is a `cmux_process` child: dropped while it runs, it and its process group are ended
+//! and reaped.
 
 use std::time::{Duration, Instant};
 
@@ -24,22 +25,6 @@ pub(super) fn ended_within(child: &mut cmux_process::Child, limit: Duration) -> 
         std::thread::sleep(Duration::from_millis(10));
     }
     Some(true)
-}
-
-/// Reap `keeper`, detached (`start_keeper`: it outlives the relay that started it), whenever it
-/// ends while this relay still runs, so a relay that runs on leaves no zombie. The thread does
-/// only that wait: it ends with the keeper's reap (or with this process). `None` when no thread
-/// could start; the handle is the test's.
-#[cfg(unix)]
-pub(super) fn reap_when_it_ends(
-    mut keeper: cmux_process::Child,
-) -> Option<std::thread::JoinHandle<()>> {
-    std::thread::Builder::new()
-        .name("codex-pool-keeper-reap".into())
-        .spawn(move || {
-            let _ = keeper.wait();
-        })
-        .ok()
 }
 
 /// How often the keeper checks for the server's exit on a host with no exit event.
@@ -103,6 +88,7 @@ pub(super) async fn end_server(
     group: Option<u32>,
 ) {
     signal_group(group, libc::SIGTERM);
+    // timeout: escalate only after the child ignores graceful termination
     if tokio::time::timeout(Duration::from_secs(10), exit.ended(child)).await.is_err() {
         let _ = child.kill();
     }

@@ -10,7 +10,9 @@
  *
  *   1. sign in        Stack password sign-in as the agent test account; a `cli` install of its own, whose token the
  *                     daemon gets the way it gets the app's (`cmux --json auth token`, a stub that mints it here).
- *   2. store          GET /v1/auto-sessions answers (a 404 is a stack with no AUTO_SESSION_DO bound).
+ *   2. store          GET /v1/auto-sessions answers. A 404 is expected since cmux#76577 (2026-12-08) retired the
+ *                     Auto store (AUTO_SESSION_DO unbound, routes deleted; Leo, 2026-12-07: "we dont need to serve
+ *                     autocloud"): not a staging outage.
  *   3. machine        a new Cloud machine for this run, running, and the owner's Auto machine
  *                     (GET/PUT /v1/auto-sessions/machine). The same stand-in harness is installed on it.
  *   4. Mac daemon     `cmux-tui acp daemon run` in a fresh HOME with AutoCloud's switch `cloud.autoCloud` on (this
@@ -40,7 +42,7 @@
  *   bun scripts/cmux-next/auto-journey.ts --backend staging --cleanup DIR
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -64,6 +66,9 @@ const S4_SENDS = Math.max(1, Math.min(100, Number(process.env.AUTO_JOURNEY_S4_SE
  * daemon reads harness profiles. The Linux guest keeps `cmux`. */
 const NEXT_DIR = process.platform === "darwin" ? "cmux-next" : "cmux";
 const RAN_FILE = "auto-journey-ran.txt";
+/** The move to the Cloud: `store` (the owner's POST move, as the app's banner sends it) or `chat` (`_acpmux/chat_move
+ * {on: cloud}` on the Mac daemon, what `cmux chat move SESSION --on cloud` sends; ask-9337ad71cb). */
+const MOVE_VIA = process.env.AUTO_JOURNEY_MOVE === "chat" ? "chat" : "store";
 
 const argValue = (name: string, argv = process.argv): string | undefined => {
   const i = argv.indexOf(name);
@@ -84,7 +89,7 @@ const turnFailure = (records: Array<{ seq: number; record: unknown }>): string =
 const agentScript = (side: "mac" | "vm") => `#!/bin/sh
 p="$(cat | tr '\\n' ' ' | cut -c1-200)"
 printf '%s\\n' "side=${side} prompt=$p" >> ${RAN_FILE}
-${side === "mac" ? 'case "$p" in *slow*) sleep 150;; esac\n' : ""}echo "AUTO_JOURNEY_REPLY side=${side} prompt=$p"
+${side === "mac" ? 'case "$p" in *slow*) sleep 150;; esac\n' : ""}echo "AUTO_JOURNEY_REPLY side=${side} prompt=$p host=$(hostname -s 2>/dev/null || hostname)"
 `;
 const harnessProfile = (cmuxTui: string, script: string) =>
   `schema = 1\nid = "${HARNESS}"\nprotocol = "acp"\ncommand = ${JSON.stringify(cmuxTui)}\nargs = ["acp", "cli-agent", "--", ${JSON.stringify(script)}]\n`;
@@ -346,7 +351,7 @@ async function main(): Promise<number> {
     // 2. The store.
     await J.step("store answers (GET /v1/auto-sessions)", async () => {
       const r = await store("GET", "?limit=1");
-      if (r.status === 404) throw new Error("HTTP 404: the staging API has no Auto store bound (AUTO_SESSION_DO), or it runs a build older than the Auto routes");
+      if (r.status === 404) throw new Error("HTTP 404: the Auto store is retired (cmux#76577 removed AUTO_SESSION_DO and /v1/auto-sessions on 2026-12-08); this journey tests a removed feature, not a staging outage");
       if (r.status !== 200) throw new Error(`HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
       return { value: null, detail: `${r.body.sessions?.length ?? 0} session(s) on the first page` };
     });
@@ -426,7 +431,9 @@ async function main(): Promise<number> {
 
     // 4. The Mac daemon: a fresh HOME, AutoCloud on, the stand-in harness, the install's sign-in.
     const home = path.join(out, "home");
-    const socketPath = path.join(os.tmpdir(), `aj-${process.pid}.sock`);
+    // The daemon refuses a state directory under a writable, non-sticky ancestor (the runner's _temp is one), so the
+    // socket lives in its own 0700 folder under /tmp, which is sticky.
+    const socketPath = path.join(mkdtempSync(path.join("/tmp", "aj-")), "d.sock");
     const env: Record<string, string> = { ...(process.env as Record<string, string>) };
     for (const k of ["CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"]) delete env[k];
     const work = path.join(home, "work");
@@ -514,7 +521,13 @@ async function main(): Promise<number> {
     }
 
     // 6. To the Cloud, and a turn there.
-    await J.step("move to the Cloud (POST move {to: cloud})", async () => {
+    await J.step(MOVE_VIA === "chat" ? "move to the Cloud (cmux chat move --on cloud: _acpmux/chat_move)" : "move to the Cloud (POST move {to: cloud})", async () => {
+      if (MOVE_VIA === "chat") {
+        // Leo, 2026-12-01 (ask-9337ad71cb): "i supposed a hard move to cloud is doable".
+        const r = await S.call("_acpmux/chat_move", { sessionId: id, on: "cloud", reason: "auto-journey" }, MOVE_BUDGET_MS);
+        if (!["moved", "moving"].includes(r?.status)) throw new Error(`chat_move answered ${short(r)}`);
+        return { value: null, detail: `${r.status} ${r.from}->${r.to}; row ${short(r.autoSession)}` };
+      }
       const r = await store("POST", `/${encodeURIComponent(id)}/move`, { to: "cloud" });
       if (r.status !== 200) throw new Error(`HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
       return { value: null, detail: `wish ${short(r.body.session?.move)} keepInCloud ${r.body.session?.keepInCloud}` };
@@ -583,6 +596,26 @@ async function main(): Promise<number> {
         if (Date.now() > deadline) throw new Error(`no side=vm answer in the store's events after seq ${inCloud.lastSeq}: ${turnFailure(all.filter((e) => e.seq > inCloud.lastSeq))}; the machine's turn: ${await turnLines()}`);
         await sleep(3000);
       }
+    });
+    // The hard move's proof (ask-9337ad71cb): the moved chat keeps its history, its Cloud turn ran on another host than
+    // this runner, and a shell on the chat's machine (the Cloud API's exec: no app here to open a terminal tab) is that host.
+    await J.step("history kept on the Cloud (the Mac's turn in the chat's events)", async () => {
+      const text = (await events(id)).map((e) => JSON.stringify(e.record)).join("\n");
+      if (!/side=mac prompt=mac-1/.test(text)) throw new Error(`the chat's events lack the Mac's turn: ${text.slice(-400)}`);
+      return { value: null, detail: "mac-1 and its side=mac reply are in the chat's events" };
+    });
+    await J.step("the Cloud turn ran on the machine (hostname), and a shell there is the same host", async () => {
+      const text = (await events(id)).map((e) => JSON.stringify(e.record)).join("\n");
+      const hosts = [...text.matchAll(/side=vm prompt=cloud-1 host=([A-Za-z0-9][A-Za-z0-9._-]*)/g)].map((m) => m[1].split(".")[0].toLowerCase());
+      const agentHost = hosts.at(-1) ?? "";
+      const runner = os.hostname().split(".")[0].toLowerCase();
+      if (!agentHost) throw new Error(`the Cloud turn's reply carries no host=: ${text.slice(-400)}`);
+      if (agentHost === runner) throw new Error(`the Cloud turn ran on this runner (${runner})`);
+      const r = await exec(`hostname -s 2>/dev/null || hostname; echo "@@done"`, 60_000);
+      const shell = r.stdout.split("\n")[0].trim().split(".")[0].toLowerCase();
+      if (shell !== agentHost) throw new Error(`a shell on machine ${machine} is ${shell || "?"}, the agent ran on ${agentHost}`);
+      meta.cloud_host = agentHost;
+      return { value: null, detail: `agent ${agentHost}, shell on ${machine} ${shell}, runner ${runner}` };
     });
 
     // 7. Back home.

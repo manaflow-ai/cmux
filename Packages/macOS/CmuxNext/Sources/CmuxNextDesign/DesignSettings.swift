@@ -156,6 +156,9 @@ public final class DesignSettings {
             motionChanges.post(.speed)
         }
     }
+    /// `ui.haptics.dragReorder`: whether dragging to rearrange tabs in the vertical left sidebar
+    /// plays a trackpad tick (`DragReorderHaptics`). On by default.
+    public var dragReorderHaptics = true
     /// The categories whose `ui.animations.<category>` is false: their
     /// animations are instant (``MotionCategory``). Posts `Motion.speedDidChange`.
     public var disabledAnimationCategories: Set<MotionCategory> = [] {
@@ -244,8 +247,6 @@ public final class DesignSettings {
     /// `home.bubbleColors.*`: the bubble colours every Home chat starts with, `#RRGGBB` by role (`sent`,
     /// `sentText`, `received`, `receivedText`); empty keeps the bubble style's. A chat's own Chat Colors… go over it.
     public var homeBubbleColors: [String: String] = [:]
-    /// `home.chiefPetEnabled`: the floating Chief pet shows; the empty Chief conversation's pet row follows it.
-    public var homeChiefPetEnabled = false
     /// Per-metric overrides in points, clamped by `setOverride`.
     public private(set) var overrides: [MetricKey: CGFloat] = [:] {
         didSet {
@@ -288,17 +289,17 @@ public final class DesignSettings {
     /// The desktop picture's color (and its bands) while the Wallpaper or Pictorial group palette is chosen; nil under
     /// any other palette or until the first sample lands. Observed, so the sidebar's groups repaint when the picture changes.
     public var groupWallpaperTint: WallpaperTint?
-    /// `sidebar.hoverCards.enabled`: off, no hover card opens on hover (sidebar rows, tabs, and a
-    /// user's custom card). A change posts `hoverCardsDidChange` so a shown card goes at once.
+    /// `sidebar.hoverCards.enabled`: off, no hover card opens (rows, tabs, custom cards); a change posts `hoverCardsDidChange`.
     public var hoverCardsEnabled = true {
         didSet {
             guard hoverCardsEnabled != oldValue else { return }
             NotificationCenter.default.post(name: Self.hoverCardsDidChange, object: nil)
         }
     }
-    /// `developerTools.appPages`: cmux's own pages (an agent chat, Home, Markdown, Settings) offer
-    /// Inspect Element and open developer tools. On by default; browser tabs keep theirs either way.
+    /// `developerTools.appPages`: cmux's own pages offer Inspect Element and developer tools (on by default; browser tabs
+    /// keep theirs). `developerTools.pointAtElement`: menus offer Point at Element…, off by default (Leo 2026-12-10).
     public var pageDeveloperTools = true
+    public var pointAtElementInMenus = false
     /// `ui.calm` (``CalmMode``): Reduce Motion behavior, no hover cards and no hover fills, and
     /// with `still` no animation at all. A change posts the motion, Reduce Motion and hover-card
     /// notifications, so cached motion values re-read and a shown card goes at once.
@@ -451,7 +452,9 @@ public final class DesignSettings {
     public var sidebarSurface: SidebarSurface = .same
     /// `appearance.chromeStyle`: the window look whose defaults the finer
     /// keys refine (`ChromeStyle`).
-    public var chromeStyle: ChromeStyle = .default
+    public var chromeStyle: ChromeStyle = .flat {
+        didSet { if chromeStyle != oldValue { ThemeScope.app.store.repaintAll() } }
+    }
     /// `appearance.toolbarButtonStyle`: how a pane's top right buttons and the tab bar's + draw (`ToolbarButtonStyle`).
     public var toolbarButtonStyle: ToolbarButtonStyle = .standard
     /// `appearance.titleAreaContrast`: how strongly the chrome around the content (the titlebar, the tab
@@ -544,46 +547,5 @@ public final class DesignSettings {
     public func setPaneChrome(_ value: PaneChromeOverrides) {
         let clamped = value.clamped
         if paneChrome != clamped { paneChrome = clamped }
-    }
-
-    public static func allowedRange(_ key: MetricKey) -> ClosedRange<CGFloat> {
-        switch key {
-        case .sidebarWidth: 160...420
-        case .sidebarRowHeight: 20...48
-        case .spaceButtonSpacing: 18...48
-        case .tabStripHeight: 22...44
-        case .tabMaxWidth: 120...320
-        case .tabMinActiveWidth: 32...200
-        case .tabMinInactiveWidth: 16...120
-        case .tabPinnedWidth: 24...120
-        case .paletteRowHeight: 26...48
-        case .columnGap: 0...24
-        case .dividerThickness: 0...6
-        case .dividerHitWidth: 1...24
-        case .panelCornerRadius: 0...20
-        case .chromeFontSize: 10...20
-        case .tabFontSize: 10...18
-        case .titlebarHeight: 24...56
-        case .sidebarRowInset, .sidebarRowPadding: 0...24
-        case .sidebarRowGap: 0...12
-        case .sidebarRowHeightWithSubtitle: 28...96
-        case .toolbarButtonActiveFill: 0...0.4
-        case .headerDivider: 0...1
-        case .toolbarButtonSize: 16...40
-        case .toolbarButtonGap: 0...16
-        case .toolbarButtonCornerRadius: 0...20
-        case .spacingScale: 0.5...2
-        case .composerPadding: 0...24
-        case .composerMinHeight: 32...160
-        }
-    }
-
-    /// Clamps the app-wide interface scale to the supported range.
-    public static func clampedUIScale(_ value: CGFloat) -> CGFloat {
-        min(max(value, 0.25), 5)
-    }
-
-    public static func clampedInterfaceScale(_ value: CGFloat) -> CGFloat {
-        min(max(value, 0.9), 1.25)
     }
 }

@@ -101,6 +101,18 @@ nonisolated extension OmnibarStep {
         guard field.selection != state.edit.selection || field.marked != state.edit.marked else { return }
         state.lastEditKind = nil
         if state.phase == .focused {
+            if let selected = state.popup.selected, state.popup.rows.indices.contains(selected) {
+                let text = state.fieldText
+                state.phase = .editing
+                state.elided = false
+                state.edit.userText = text
+                state.edit.inlineCompletion = ""
+                state.edit.suppressCompletion = true
+                state.edit.marked = nil
+                state.edit.selection = OmnibarRules.clamped(field.selection, length: OmnibarRules.length(text))
+                refreshSuggestions()
+                return
+            }
             state.edit.selection = OmnibarRules.clamped(field.selection, length: OmnibarRules.length(state.fieldText))
             state.edit.marked = nil
             // Chromium `OnAfterPossibleChange`: a keystroke or caret move
@@ -111,7 +123,8 @@ nonisolated extension OmnibarStep {
         let compositionEnded = state.isComposing && field.marked == nil
         state.edit.marked = field.marked
         var requery = compositionEnded
-        if let selected = state.popup.selected, selected > 0, state.popup.rows.indices.contains(selected) {
+        if let selected = state.popup.selected, state.popup.rows.indices.contains(selected),
+           selected > 0 || state.isZeroPrefix {
             // Moving the caret in an arrowed row's text makes it the typed text.
             state.edit.userText = state.fieldText
             state.edit.inlineCompletion = ""

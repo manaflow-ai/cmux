@@ -92,6 +92,13 @@ public nonisolated struct HomeChiefFiles: Sendable {
         return read()?.snapshot.snapshot(turns: turns) ?? HomeChiefSnapshot(harness: nil, model: nil, effort: nil, avatar: nil, turns: turns)
     }
 
+    /// The files once `write` answered, with its report. They are read after the write, never before:
+    /// a snapshot read first shows the engine the write replaced.
+    func snapshot(after write: () async throws(HomeChiefEngineError) -> ChiefEngineReport) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
+        let report = try await write()
+        return snapshot().offering(report)
+    }
+
     /// The avatar value alone (text or a picture's file name).
     func avatar() -> String? { read()?.snapshot.avatar }
 
