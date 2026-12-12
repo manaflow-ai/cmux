@@ -101,7 +101,7 @@ def snapshot(conversation):
 def messages(conversation, count):
     def complete():
         records = snapshot(conversation).get("messages") or []
-        if len(records) >= count and all(record.get("id") for record in records):
+        if len(records) >= count and all(record.get("client_key") for record in records):
             return sorted(records, key=lambda record: record["seq"])
 
     records = poll(complete, 60)
@@ -109,32 +109,34 @@ def messages(conversation, count):
     return records
 
 
-def rows(reply, message_ids):
-    """The drawn bubble rows: {message id: bottom edge of its last bubble, window points from the bottom}."""
+def rows(reply, message_keys):
+    """Map each message's renderer key to its lowest visible bubble edge in window points."""
     out = {}
-    bottom = max(0, reply["hostY"])
-    top = reply["windowHeight"]
+    # AppKit's Y axis starts at the bottom; the flipped host's origin is at the top.
+    top = min(reply["hostY"], reply["windowHeight"])
     for row in reply.get("rows") or []:
-        if row["y"] >= top or row["y"] + row["height"] <= bottom:
+        balloon = row["balloon"]
+        y = balloon["y"]
+        if y >= top or y + balloon["height"] <= 0:
             continue
         prefix, separator, _ = row.get("key", "").rpartition(":")
         if separator and prefix.startswith("part:"):
             message = prefix[len("part:"):]
-            if message in message_ids:
-                out[message] = min(out.get(message, float("inf")), row["y"])
+            if message in message_keys:
+                out[message] = min(out.get(message, float("inf")), y)
     return out
 
 
 def settled_rows(conversation, records):
     """The rows once two reads half a second apart agree (the open's width measure has landed)."""
-    message_ids = {record["id"] for record in records}
+    message_keys = {record["client_key"] for record in records}
     last = None
     reply = {}
 
     def same():
         nonlocal last, reply
         reply = rpc("debug.home.drive", {"action": "rows"}) or {}
-        now = rows(reply, message_ids) if reply.get("ok") is True else {}
+        now = rows(reply, message_keys) if reply.get("ok") is True else {}
         stable = bool(now) and now == last
         last = now
         if not stable:
@@ -206,8 +208,7 @@ env.update({"HOME": HOME, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO
             "CMUX_NEXT_CHIEF_HOME": CHIEF, "ACPMUX_AGENT_LAUNCH": "deny"})
 env.pop("CMUX_NEXT_CLASSIC_HOME", None)  # the default, docked Home
 for path in SOCKETS:
-    if os.path.exists(path):
-        os.unlink(path)
+    require("the app tag must have an unused socket", not os.path.exists(path), path)
 app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/cmux DEV")], env=env, cwd=OUT, stdin=subprocess.DEVNULL,
                        stdout=open(os.path.join(OUT, "app.log"), "a"), stderr=subprocess.STDOUT, start_new_session=True)
 print("launched pid %d" % app.pid, flush=True)
@@ -247,7 +248,7 @@ try:
     require("the Messages list shows both created channels", listed, dock() if not listed else {})
     a, b = chats["A"], chats["B"]
     a_messages, b_messages = seeded["A"], seeded["B"]
-    a_newest, b_newest = a_messages[-1]["id"], b_messages[-1]["id"]
+    a_newest, b_newest = a_messages[-1]["client_key"], b_messages[-1]["client_key"]
 
     # 1. First open: the newest message.
     now = open_chat(a, a_messages)
@@ -273,7 +274,7 @@ try:
     send(a, late)
     a_messages = messages(a, COUNT + 1)
     require("the late message is A's newest", a_messages[-1].get("text") == late, a_messages[-1])
-    a_newest = a_messages[-1]["id"]
+    a_newest = a_messages[-1]["client_key"]
     now = open_chat(a, a_messages)
     ok, detail = same_place(reading, now)
     check("3. A, a new message meanwhile: still opens where the person was reading", ok and a_newest not in now, dict(detail, rows=now))
@@ -289,7 +290,8 @@ try:
     a_messages = messages(a, COUNT + 2)
     require("the new message is A's newest", a_messages[-1].get("text") == newest, a_messages[-1])
     now = open_chat(a, a_messages)
-    check("4. A, left at the bottom: opens at its newest message, the one that came meanwhile", a_messages[-1]["id"] in now, now)
+    check("4. A, left at the bottom: opens at its newest message, the one that came meanwhile",
+          a_messages[-1]["client_key"] in now, now)
     shot("4-a-reopened-at-newest")
 
     # 5. B was left at its newest: it opens there.
