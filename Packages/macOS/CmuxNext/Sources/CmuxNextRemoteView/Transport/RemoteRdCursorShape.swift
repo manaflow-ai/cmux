@@ -59,4 +59,7 @@ public nonisolated extension RemoteRdHello {
     /// a loss by coding against an acknowledged reference instead of a keyframe. A host without
     /// `--ltr 1` does not offer it back, and the session runs as before.
     static let ltrCap = "video.ltr"
+    /// `keys.mac` (cmux-rd-core `caps::KEYS_MAC`): this viewer's keyboard is a Mac's, so a
+    /// Linux or Windows host sends Command as Control and a lone Command tap as Super.
+    static let keysMacCap = "keys.mac"
 }

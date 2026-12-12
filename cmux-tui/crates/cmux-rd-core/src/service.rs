@@ -65,8 +65,13 @@ pub mod caps {
     /// its switching screen usage, not camera usage. A viewer that does not offer it gets the
     /// host's shipped usage. `CMUX_RD_OPENH264_USAGE` on the host still wins.
     pub const SHARP_TEXT: &str = "video.sharp_text";
+    /// The viewer's keyboard is a Mac's (Command, not Control, is its shortcut key): a Linux
+    /// or Windows host sends Command as Control and a lone Command tap as Super
+    /// (cmux-rd-host `mac_keys`), so Cmd+C, V, Z, T, W, L and F do there what they do on the
+    /// Mac. A macOS host never offers it; a viewer that does not offer it gets its keys as sent.
+    pub const KEYS_MAC: &str = "keys.mac";
     /// Every named cap.
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 17] = [
         INPUT_SERVICE,
         TILE,
         UP_MEDIA,
@@ -83,6 +88,7 @@ pub mod caps {
         H264_BASELINE,
         SHARP_TEXT,
         LTR,
+        KEYS_MAC,
     ];
 }
 

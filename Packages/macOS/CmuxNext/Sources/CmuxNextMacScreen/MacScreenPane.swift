@@ -617,8 +617,13 @@ public final class MacScreenPaneView: NSView {
         capture.frame = screenRect
         layer?.backgroundColor = style.backdrop.color(chrome.toolbar.colors).cgColor
         // Auto streams at the pane's size; the next session (Connect, a quality change) reads it.
-        let pixels = Int((screenRect.width * (window?.backingScaleFactor ?? 2)).rounded(.up))
+        let scale = window?.backingScaleFactor ?? 2
+        let pixels = Int((screenRect.width * scale).rounded(.up))
         if pixels > 0, let session = model.session, session.paneWidthPixels != pixels { session.paneWidthPixels = pixels }
+        // The pane's shape too, for a host whose desktop takes the pane's size (a Linux virtual display).
+        let heightPixels = Int((screenRect.height * scale).rounded(.up))
+        let viewSize = pixels > 0 && heightPixels > 0 ? "\(pixels)x\(heightPixels)@\(Int(scale.rounded()))" : nil
+        if let session = model.session, session.paneViewSize != viewSize { session.paneViewSize = viewSize }
         if let geometry {
             // The video's pixel space (cursor overlay) is the stream's, as input's is.
             if video.framePixels != geometry.framePixels { video.setFramePixels(geometry.framePixels) }

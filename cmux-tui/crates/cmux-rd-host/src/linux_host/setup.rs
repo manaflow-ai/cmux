@@ -184,7 +184,14 @@ const HOST_UNIT_TEXT: &str = include_str!("../../systemd/cmux-screen-host.servic
 /// `-noreset`: the host's idle check ([`display_in_use`], every 30 s) is often the display's
 /// only client, and without it Xvfb resets the server each time that check disconnects and
 /// forks xkbcomp again on the next one, a new process in the unit's log every 30 s.
+/// The screen is the largest desktop a session may ask for (`x11_fit::MAX`): Xvfb's RandR
+/// cannot grow past its framebuffer, so a 1920x1080 one refused every other size and a pane of
+/// another shape showed the desktop between bars. [`ensure_virtual_display`] sets it to
+/// `x11_fit::DEFAULT` when it starts it, and a session sizes it to the viewer's pane. A unit
+/// written before is rewritten by the next `enable` (the self-update runs one), and the
+/// on-demand display picks it up the next time it starts.
 pub fn display_unit(xvfb: &Path, display: u32) -> String {
+    let (w, h) = crate::x11_fit::MAX;
     format!(
         "# cmux virtual display: written by `cmux-rd linux-host enable` on a machine with no\n\
          # graphical session, so the screen host has a screen to share (src/linux_host/setup.rs).\n\
@@ -193,7 +200,7 @@ pub fn display_unit(xvfb: &Path, display: u32) -> String {
          \n\
          [Service]\n\
          Type=simple\n\
-         ExecStart={} :{display} -screen 0 1920x1080x24 -nolisten tcp -noreset\n\
+         ExecStart={} :{display} -screen 0 {w}x{h}x24 -nolisten tcp -noreset\n\
          Restart=on-failure\n\
          RestartSec=2\n\
          \n\
@@ -362,6 +369,11 @@ pub fn ensure_virtual_display(display: u32) -> Res<String> {
                 .into());
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Xvfb starts at its framebuffer's size (`x11_fit::MAX`); between sessions the desktop
+        // is the default one. A display from an older unit (a 1920x1080 framebuffer) already is.
+        if let Err(e) = crate::x11_fit::set_size(&format!(":{display}"), crate::x11_fit::DEFAULT) {
+            eprintln!("linux-host: the virtual display :{display} kept its start size: {e}");
         }
     }
     // The desktop on it (a display started before the session unit existed has none yet).

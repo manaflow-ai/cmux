@@ -537,7 +537,12 @@ fn private_ip(ip: IpAddr) -> bool {
     }
 }
 
-fn apply_input(event: &InputEvent, stream_width: u32, stream_height: u32) -> Res<()> {
+fn apply_input(
+    event: &InputEvent,
+    stream_width: u32,
+    stream_height: u32,
+    wheel: &mut crate::scroll_steps::WheelSteps,
+) -> Res<()> {
     match event {
         InputEvent::Key { usage, down } => {
             let Some(scan) = hid_to_scancode(*usage) else { return Ok(()) };
@@ -550,12 +555,14 @@ fn apply_input(event: &InputEvent, stream_width: u32, stream_height: u32) -> Res
             };
             send_mouse(0, 0, flags, data)
         }
-        InputEvent::Scroll { dx, dy, .. } => {
-            if *dy != 0 {
-                send_mouse(0, 0, 0x0800, (*dy).saturating_mul(6) / 5)?;
+        InputEvent::Scroll { dx, dy, precise } => {
+            // `scroll_steps`: a trackpad's points scaled to notches, not one notch each.
+            let (ux, uy) = wheel.windows_units(*dx, *dy, *precise);
+            if uy != 0 {
+                send_mouse(0, 0, 0x0800, uy)?;
             }
-            if *dx != 0 {
-                send_mouse(0, 0, 0x1000, (*dx).saturating_mul(6) / 5)?;
+            if ux != 0 {
+                send_mouse(0, 0, 0x1000, ux)?;
             }
             Ok(())
         }

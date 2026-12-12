@@ -564,6 +564,10 @@ fn serve_viewer<S: ViewerStream>(
     if crate::desktop::reports_cursor() {
         host_caps.push(caps::CURSOR);
     }
+    // A Mac viewer's Command as Control on this Linux desktop (`mac_keys`).
+    if cfg!(target_os = "linux") {
+        host_caps.push(caps::KEYS_MAC);
+    }
     // LTR is only advertised when asked for (`--ltr 1`, default off) and this host uses the
     // VideoToolbox encoder; OpenH264 and unknown viewers retain the IDR recovery path.
     if cfg!(target_os = "macos") && cfg.ltr {

@@ -27,6 +27,8 @@ pub struct X11Desktop {
     view: View,
     /// A one-window share: the window, how it is followed, and the view both halves read.
     window: Option<SharedWindow>,
+    /// The cursor as metadata (cap `cursor`): XShm reads never hold it (`x11_cursor`).
+    cursor: Option<crate::x11_cursor::X11Cursor>,
 }
 
 struct SharedWindow {
@@ -57,7 +59,7 @@ pub struct X11Frames {
 }
 
 /// Opens both halves of the X display `cfg.display`.
-pub fn open(cfg: &SessionCfg) -> Res<Halves> {
+pub fn open(cfg: &SessionCfg, cursor_metadata: bool) -> Res<Halves> {
     let damage = Capturer::new(&cfg.display, true)?;
     let cap = Capturer::with_region(&cfg.display)?;
     // x264 and 4:2:0 need even sizes; an odd last column or row is not sent.
@@ -103,6 +105,11 @@ pub fn open(cfg: &SessionCfg) -> Res<Halves> {
         cap: damage,
         view,
         window,
+        cursor: if cursor_metadata {
+            crate::x11_cursor::X11Cursor::open(&cfg.display)
+        } else {
+            None
+        },
     };
     let full = view.scaled().then(|| I420::new(view.src.w as usize, view.src.h as usize));
     let pic = I420::new(w as usize, h as usize);
@@ -204,6 +211,14 @@ impl Desktop for X11Desktop {
 
     fn release_all(&mut self) -> Res<()> {
         self.injector.release_all()
+    }
+
+    fn cursor(&mut self) -> Option<crate::cursor::CursorSample> {
+        let view = match self.window.as_ref() {
+            Some(w) => *w.view.lock().ok()?,
+            None => self.view,
+        };
+        self.cursor.as_mut()?.sample(&view)
     }
 
     fn pump(&mut self) -> Res<Option<std::time::Duration>> {
