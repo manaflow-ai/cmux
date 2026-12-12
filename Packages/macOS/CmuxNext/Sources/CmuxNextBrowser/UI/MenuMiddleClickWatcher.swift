@@ -74,6 +74,8 @@ import ObjectiveC
             CGEvent.tapEnable(tap: port, enable: true)
         }
         // The button's state as well: a tap this process may not create, or one the system turned off.
+        // wakeup-allow: polls only while a Back/Forward menu is open (menuWillOpen to menuDidClose); AppKit menu tracking delivers no middle-button event to any monitor
+        // concurrency-allow: a repeating poll of the mouse button during menu tracking, never a deadline or animation frame
         let timer = Timer(timeInterval: 1.0 / 120, repeats: true) { [weak self] _ in
             // main-proof: the timer is scheduled on RunLoop.main only.
             MainActor.assumeIsolated { self?.pollButton() }
