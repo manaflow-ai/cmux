@@ -929,7 +929,7 @@ mod tests {
     fn an_agent_gets_the_apps_browser_host_from_the_start() {
         let dir = Path::new("/tmp/acpmux-501/t/0/s");
         let app = PathBuf::from("/var/folders/ab/T/cmux-501/bh-0123456789ab/browser-host.sock");
-        let host = |pins: &[(&str, OsString)]| {
+        let host = |pins: &[(&'static str, OsString)]| {
             pins.iter()
                 .filter(|(k, _)| *k == "CMUX_BROWSER_HOST_SOCKET")
                 .cloned()
