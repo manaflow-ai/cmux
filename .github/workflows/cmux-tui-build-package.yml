@@ -895,8 +895,8 @@ jobs:
       # Dispatched runs too: cmux-next dispatches each feat-cmux-next tree and its pushes skip this
       # leg, so a push-only step never ran (jobs 139880980337, 139885468132: skipped, 1462 s and 1534 s cold).
       # Any ref and any slot that keeps HOME (pool-dir decides: cmux-runner-pool-*, or our own boxes'
-      # slots, which carry CMUX_RUNNER_HOME). Why: #71130 moved this leg to cmux-owned-build-x64 slots
-      # (hetzner-2-6, ovh-3-4), whose names the old runner.name check refused, and a chip build
+      # slots, which carry CMUX_RUNNER_HOME). Why: #71130 moved this leg to cmux-owned-build-x64 slots,
+      # whose names the old runner.name check refused, and a chip build
       # (`cmux app try` of a lane branch) is a dispatch on that branch, which the old feat-cmux-next
       # check refused: both built cold, 66 min for the build step (job 142573412669, run 46627521622),
       # 61 and 64 min (runs 46621536689, 46631549516). A slot's tree is correct on any ref: restore
