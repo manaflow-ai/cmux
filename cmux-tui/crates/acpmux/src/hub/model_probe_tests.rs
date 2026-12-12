@@ -1474,3 +1474,58 @@ async fn harness_health_sees_a_failure_during_its_retry_as_on_the_base() {
 async fn acme_health(hub: &Hub) -> Option<String> {
     hub.health_subjects().await.into_iter().find(|s| s.id == "acme").and_then(|s| s.probe_error)
 }
+
+/// The catalog's model list during a failed probe is the base's: a probe failure bars the
+/// update-only Codex models (release notes, `models_view.rs`) while it is retried too, exactly as
+/// once its reason stands; only the picker's status reads Checking.
+#[tokio::test]
+async fn the_model_list_during_a_failed_probe_is_the_base_s() {
+    use super::super::probe_retry::{PROBE_RETRY_DELAYS, ProbeKind};
+    let hub = hub_with_harnesses(json!({"codex": {"argv": ["codex", "app-server"]}}));
+    let model = serde_json::from_value(json!({"id": "old-model", "name": "Old model"})).unwrap();
+    hub.model_lists.put_live("codex", vec![model], None, hub.model_lists.stamp());
+    let row = serde_json::from_value(json!({
+        "id": "codex", "program": "codex", "channel": "npm", "version": "1.0.0", "latest": "1.1.0",
+        "outdated": true, "newCodexModels": {"new-model": "New model"}, "auth": "signedIn",
+        "checkedAt": 1,
+    }))
+    .unwrap();
+    hub.health.set_rows_for_test(vec![row]);
+    let ids = |catalog: Value| -> Vec<String> {
+        let row = catalog["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["harness"] == "codex")
+            .cloned()
+            .unwrap();
+        let mut ids: Vec<String> = row["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.extend(
+            row["topModels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|m| m.as_str().unwrap().to_owned()),
+        );
+        ids
+    };
+    assert!(
+        ids(hub.models_catalog().await).contains(&"new-model".to_owned()),
+        "the fixture offers it"
+    );
+    let hour = std::time::Duration::from_secs(3600);
+    hub.probe_failed_after("codex", "timed out".into(), ProbeKind::Live, [hour; 2]).await;
+    assert!(hub.probe_view("codex").2, "being retried: Checking");
+    let during = ids(hub.models_catalog().await);
+    assert!(!during.contains(&"new-model".to_owned()), "{during:?}");
+    for _ in 0..PROBE_RETRY_DELAYS.len() {
+        hub.probe_failed_after("codex", "timed out".into(), ProbeKind::Live, [hour; 2]).await;
+    }
+    assert!(!hub.probe_view("codex").2, "the reason stands, as on the base");
+    assert_eq!(ids(hub.models_catalog().await), during, "one list, retried or standing");
+}

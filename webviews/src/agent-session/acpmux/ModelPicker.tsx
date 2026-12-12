@@ -89,6 +89,7 @@ import { CloudServedContext, cloudPickerState, cloudPickerFamily, cloudPickerRea
 import { includedFirst } from "./cloudV2Inference";
 import { pickerHeightBounds, cloudPickerFloor, rememberLocalPickerHeight } from "./modelPickerLayout";
 import { focusRoute } from "../../ui/focusRoute";
+import { columnStatusNote, harnessStatus, railStatusNote } from "./harnessStatus";
 import { intl } from "../../ui/intl";
 import { Button } from "../../ui/Button";
 type ModelChoice = {
@@ -835,6 +836,11 @@ export function ModelPicker(given: ModelPickerProps) {
   const fastText = t("picker.fastOn");
   const unavailableText = t("picker.unavailable");
   const notInstalledText = t("harnesses.notInstalled");
+  const statusTexts = {
+    notInstalled: notInstalledText,
+    unavailable: unavailableText,
+    checking: t("harnesses.checking"),
+  };
   const signInNoteFor = useCallback(
     (entry: HarnessChoice) =>
       cloudNeedsConnection(entry)
@@ -1547,7 +1553,15 @@ export function ModelPicker(given: ModelPickerProps) {
       // A failed local probe means stale models. A started chat keeps its working route; a named
       // launch setup can still start from its tab.
       const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
-      const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
+      // The status both pickers show (harnessStatus.ts): Not installed, Unavailable or Checking….
+      const status = harnessStatus({
+        ...(entry.checking ? { checking: true } : {}),
+        missing,
+        ...(signInNote ? { signInNote } : {}),
+        unavailable,
+        launchSetup: launchSuffix(entry.id) !== undefined,
+      });
+      const statusNote = columnStatusNote(status, statusTexts);
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
       // The level a new chat of this harness starts on: the one picked last on it (acpmux's saved
       // default, start_defaults.rs), else the catalog's.
@@ -1566,10 +1580,8 @@ export function ModelPicker(given: ModelPickerProps) {
         more: more.map(tabRow),
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
-        ...(unavailableHere ? { note: unavailableText } : {}),
-        // acpmux is retrying its failed probe: unknown, so Checking…, its last list still picks.
-        ...(entry.checking && !unavailable && !missing && !signInNote ? { note: t("harnesses.checking") } : {}),
-        ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
+        ...(statusNote ? { note: statusNote } : {}),
+        ...(missing ? { notInstalled: true } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
         // (cmux#68911: a started chat had no Install at all, only "Not installed").
@@ -2080,7 +2092,15 @@ export function ModelPicker(given: ModelPickerProps) {
   const railTitle = (entry: HarnessChoice) => {
     const mark = entry.mark ?? agentBrand(entry.id) ?? entry.id;
     const shared = (markCounts.get(mark) ?? 0) > 1 && entry.name !== entry.id;
-    const signIn = missingHere(entry) ? notInstalledText : signInNoteFor(entry);
+    const signInNote = signInNoteFor(entry);
+    const status = harnessStatus({
+      ...(entry.checking ? { checking: true } : {}),
+      missing: missingHere(entry),
+      ...(signInNote ? { signInNote } : {}),
+      unavailable: staleHere(entry),
+      launchSetup: launchSuffix(entry.id) !== undefined,
+    });
+    const signIn = railStatusNote(status, signInNote, statusTexts);
     const ran = used && entry === current ? t("picker.usedHere") : undefined;
     return [shared ? `${entry.name} (${entry.id})` : entry.name, folderNote(entry), signIn, ran]
       .filter(Boolean)

@@ -334,7 +334,9 @@ impl Hub {
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let probe_errors = self.probe_errors();
+        // The base's store: a failed probe bars update-only Codex models whether or not it is
+        // being retried (only the picker's status reads the retry overlay).
+        let probe_errors = self.probe_failures_raw();
         let catalog = self.catalog.current();
         let health = self.health.rows();
         let mut out = Vec::new();
