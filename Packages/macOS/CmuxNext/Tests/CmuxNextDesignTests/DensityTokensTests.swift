@@ -80,13 +80,8 @@ import Testing
         let nudge = preset == .spacious ? DensityPreset.spaciousGapNudge : 0
         let gap = t >= 1 ? half(DensityPreset.defaultStripPadding * t) + nudge : half(3 * t)
         #expect(tokens.tokens["omnibarRowGap"] == (t >= 1 ? half(DensityPreset.chromeToolbarGap * t) + nudge : nil))
-        // Known-held: the app's tokens take Rust's 3.5 (`DEFAULT_STRIP_PADDING`), and Swift's copy stays 5 until
-        // manaflow-ai/cmux#76910 lands, which Leo holds (#77507). From Default up these two miss by that difference.
-        // When #76910 lands the issue stops showing up, this known issue then fails, and the wrapper comes out.
-        withKnownIssue("Swift's defaultStripPadding waits on #76910 (Leo's hold, #77507)") {
-            #expect(tokens.tokens["browserRowGap"] == gap)
-            #expect(tokens.tokens["tabStripHeight"] == row + 2 * gap)
-        } when: { t >= 1 }
+        #expect(tokens.tokens["browserRowGap"] == gap)
+        #expect(tokens.tokens["tabStripHeight"] == row + 2 * gap)
         #expect(tokens.spacing == t)
         #expect(tokens.fontSize == 14 * t)
         let ratios = ["sidebarLineBoxBaseline", "omnibarLineBoxBaseline", "densityScale", "composerZoom"]

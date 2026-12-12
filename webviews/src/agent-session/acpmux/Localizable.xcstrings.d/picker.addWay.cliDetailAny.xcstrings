@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "تسجيل الدخول الموجود في الأداة"
+            "state" : "needs_review",
+            "value" : "أعد استخدام تسجيل دخول CLI الحالي"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prijava koju CLI već ima"
+            "state" : "needs_review",
+            "value" : "Ponovo koristi postojeću CLI prijavu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Det login, CLI’en allerede har"
+            "state" : "needs_review",
+            "value" : "Genbrug dit eksisterende CLI-login"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Die Anmeldung, die das CLI schon hat"
+            "state" : "needs_review",
+            "value" : "Bestehende CLI-Anmeldung wiederverwenden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The login the CLI already has"
+            "value" : "Reuse your existing CLI sign-in"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "El inicio de sesión que ya tiene la CLI"
+            "state" : "needs_review",
+            "value" : "Reutiliza tu inicio de sesión de CLI actual"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "La connexion que la CLI a déjà"
+            "state" : "needs_review",
+            "value" : "Réutiliser votre connexion CLI existante"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "L’accesso che la CLI ha già"
+            "state" : "needs_review",
+            "value" : "Riutilizza l’accesso CLI esistente"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "CLI に既にあるログイン"
+            "state" : "needs_review",
+            "value" : "既存の CLI ログインを再利用"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "ការចូលដែល CLI មានរួចហើយ"
+            "state" : "needs_review",
+            "value" : "ប្រើការចូល CLI ដែលមានស្រាប់ឡើងវិញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "CLI에 이미 있는 로그인"
+            "state" : "needs_review",
+            "value" : "기존 CLI 로그인 다시 사용"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Innloggingen CLI-en allerede har"
+            "state" : "needs_review",
+            "value" : "Bruk eksisterende CLI-pålogging på nytt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Logowanie, które CLI już ma"
+            "state" : "needs_review",
+            "value" : "Użyj istniejącego logowania CLI"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "O login que a CLI já tem"
+            "state" : "needs_review",
+            "value" : "Reutilize seu login atual da CLI"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вход, который уже есть у CLI"
+            "state" : "needs_review",
+            "value" : "Использовать существующий вход CLI"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "การลงชื่อเข้าใช้ที่ CLI มีอยู่แล้ว"
+            "state" : "needs_review",
+            "value" : "ใช้การลงชื่อเข้าใช้ CLI ที่มีอยู่ซ้ำ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "CLI’nin zaten sahip olduğu oturum"
+            "state" : "needs_review",
+            "value" : "Mevcut CLI oturumunu yeniden kullanın"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вхід, який уже має CLI"
+            "state" : "needs_review",
+            "value" : "Повторно використати наявний вхід CLI"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Phiên đăng nhập CLI đã có"
+            "state" : "needs_review",
+            "value" : "Dùng lại phiên đăng nhập CLI hiện có"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "CLI 已有的登录"
+            "state" : "needs_review",
+            "value" : "复用现有的 CLI 登录"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "CLI 已有的登入"
+            "state" : "needs_review",
+            "value" : "重複使用現有的 CLI 登入"
           }
         }
       }

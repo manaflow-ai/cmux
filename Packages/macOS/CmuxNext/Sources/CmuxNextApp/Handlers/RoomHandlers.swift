@@ -188,7 +188,8 @@ enum RoomHandlers {
     /// Any other new space joins the instance of the active window, so that window lists it.
     static func create(invocation: ActionInvocation, _ context: AppActionContext, action: ActionID = "space.new",
                        inNewWindow: Bool = false, incognito: Bool = false, newInstance: Bool = false,
-                       enter: (@MainActor @Sendable (ProfileID, WindowState) -> Void)? = nil) throws {
+                       enter: (@MainActor @Sendable (ProfileID, WindowState) -> Void)? = nil,
+                       onCancel: (@MainActor @Sendable () -> Void)? = nil) throws {
         let store = context.services.machines.local.store, windows = context.services.windows
         let active = context.activeWindow?.state
         let instance = newInstance ? UUID().uuidString.lowercased() : incognito ? nil : active.flatMap { windows.instance(ofWindow: $0.id) }
@@ -219,6 +220,7 @@ enum RoomHandlers {
             return
         }
         services.registry.track(Task {
+            var didEnter = false; defer { if !didEnter { onCancel?() } }
             guard let connection = services.machines.local.connection else { return ActionWorkFailure(action.rawValue, DaemonError.notConnected) }
             do {
                 _ = try await connection.createProfile(name: name, id: id, color: color.rawValue, icon: icon, browserProfileID: browser)
@@ -230,6 +232,7 @@ enum RoomHandlers {
                 if incognito {
                     services.windows.newIncognitoWindow(space: id)
                 } else if let enter, let active, let state = services.windows.states[active.id] {
+                    didEnter = true
                     enter(id, state)
                 } else {
                     try await startNewSpace(id, from: inNewWindow ? nil : active?.id, windows: services.windows,

@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "موجود في {folder}"
+            "state" : "needs_review",
+            "value" : "أعد استخدام تسجيل دخول CLI الحالي"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pronađeno u {folder}"
+            "state" : "needs_review",
+            "value" : "Ponovo koristi postojeću CLI prijavu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fundet i {folder}"
+            "state" : "needs_review",
+            "value" : "Genbrug dit eksisterende CLI-login"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Gefunden in {folder}"
+            "state" : "needs_review",
+            "value" : "Bestehende CLI-Anmeldung wiederverwenden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Found in {folder}"
+            "value" : "Reuse your existing CLI sign-in"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Encontrado en {folder}"
+            "state" : "needs_review",
+            "value" : "Reutiliza tu inicio de sesión de CLI actual"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trouvée dans {folder}"
+            "state" : "needs_review",
+            "value" : "Réutiliser votre connexion CLI existante"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trovato in {folder}"
+            "state" : "needs_review",
+            "value" : "Riutilizza l’accesso CLI esistente"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{folder} で検出"
+            "state" : "needs_review",
+            "value" : "既存の CLI ログインを再利用"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "បានរកឃើញក្នុង {folder}"
+            "state" : "needs_review",
+            "value" : "ប្រើការចូល CLI ដែលមានស្រាប់ឡើងវិញ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{folder}에서 찾음"
+            "state" : "needs_review",
+            "value" : "기존 CLI 로그인 다시 사용"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Funnet i {folder}"
+            "state" : "needs_review",
+            "value" : "Bruk eksisterende CLI-pålogging på nytt"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Znaleziono w {folder}"
+            "state" : "needs_review",
+            "value" : "Użyj istniejącego logowania CLI"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Encontrado em {folder}"
+            "state" : "needs_review",
+            "value" : "Reutilize seu login atual da CLI"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Найден в {folder}"
+            "state" : "needs_review",
+            "value" : "Использовать существующий вход CLI"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "พบใน {folder}"
+            "state" : "needs_review",
+            "value" : "ใช้การลงชื่อเข้าใช้ CLI ที่มีอยู่ซ้ำ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{folder} içinde bulundu"
+            "state" : "needs_review",
+            "value" : "Mevcut CLI oturumunu yeniden kullanın"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Знайдено в {folder}"
+            "state" : "needs_review",
+            "value" : "Повторно використати наявний вхід CLI"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tìm thấy trong {folder}"
+            "state" : "needs_review",
+            "value" : "Dùng lại phiên đăng nhập CLI hiện có"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 {folder} 中找到"
+            "state" : "needs_review",
+            "value" : "复用现有的 CLI 登录"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 {folder} 中找到"
+            "state" : "needs_review",
+            "value" : "重複使用現有的 CLI 登入"
           }
         }
       }

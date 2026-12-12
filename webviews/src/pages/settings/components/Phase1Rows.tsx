@@ -1,4 +1,5 @@
-// Phase 1 bespoke rows (General > Local storage, Updates > Changelog, Appearance > Image).
+// Phase 1 bespoke rows (General > Local storage, Appearance > Image) and the Updates app card's
+// View changelog button (ChangelogButton).
 // Every action calls a real host operation via SettingsStore with zero synthetic placeholder numbers.
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -39,8 +40,6 @@ export function Phase1CustomRow({ rowKey }: { rowKey: Phase1CustomRowKey }) {
       return <LocalStorageRow />;
     case "general.resetAll":
       return <ResetAllSettingsRow />;
-    case "updates.changelog":
-      return <ChangelogRow />;
     case "keyboard.shortcuts":
       return <KeyboardShortcutsRow />;
   }
@@ -241,7 +240,10 @@ function LocalStorageRow() {
   );
 }
 
-function ChangelogRow() {
+/** The Updates app card's View changelog, next to the version (Leo 2026-12-08: the separate
+ * Changelog row is cut, "View changelog" sits on the app card): opens recent builds, pull requests
+ * and release notes across update channels in a dialog. */
+export function ChangelogButton() {
   const store = useStore();
   const [open, setOpen] = useState(false);
   const ring = useSettingsSelector((state) => state.rows.get("updates.channel")?.value);
@@ -250,25 +252,16 @@ function ChangelogRow() {
 
   return (
     <>
-      <div className="row" data-row-key="updates.changelog" data-kind="action" tabIndex={-1}>
-        <div className="row-main">
-          <div className="row-label">
-            <div className="row-title">Changelog</div>
-            <div className="row-help">Read what changed in recent cmux releases.</div>
-          </div>
-          <div className="row-control">
-            <Button
-              type="button"
-              variant="subtle"
-              className="button"
-              data-phase1-action="changelog"
-              onClick={() => setOpen(true)}
-            >
-              View changelog
-            </Button>
-          </div>
-        </div>
-      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="button update-changelog"
+        data-phase1-action="changelog"
+        onClick={() => setOpen(true)}
+      >
+        View changelog
+      </Button>
 
       <Dialog
         open={open}
