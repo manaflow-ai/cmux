@@ -238,10 +238,14 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
 }
 
 /** The scrollers markers (and a shown toolbar) are anchored in, the same array while the set stays the same. */
-function useScrollerSet(placed: readonly Placed[], toolbar?: Element): Element[] {
+function useScrollerSet(placed: readonly Placed[], toolbar?: Element, editor?: Element): Element[] {
   const last = useRef<Element[]>([]);
   const next = Array.from(
-    new Set([...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])), ...(toolbar ? [toolbar] : [])]),
+    new Set([
+      ...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])),
+      ...(toolbar ? [toolbar] : []),
+      ...(editor ? [editor] : []),
+    ]),
   );
   if (next.length !== last.current.length || next.some((scroller, index) => scroller !== last.current[index]))
     last.current = next;
@@ -493,13 +497,22 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   const annotations = draft.annotations;
   const place = () => placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>);
   const editing = draft.editing;
-  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller));
   // The open editor rides its words' scroller as their marker does (Leo, 2026-12-12: "please fix the
   // annotation text box so that it ALSO has the fix for following the scroll like the annotation
   // number does"): drawn in the marker's layer, so the compositor moves it and no script runs per
-  // scrolled frame. With no layer it is drawn fixed and placed again on each scroll.
+  // scrolled frame. With no layer it is drawn fixed and placed again on each scroll. Its scroller's
+  // layer is kept while it is open, also while its row is out of the list (a long chat's rows are
+  // virtual): the editor stays in the same parent, so it is never mounted again and keeps its words.
   const editingMarker = editing ? placed.find((marker) => marker.id === editing.id) : undefined;
-  const editorLayer = editingMarker?.scroller ? layers.get(editingMarker.scroller) : undefined;
+  const editorScrollerKept = useRef<{ id: string; scroller: Element }>();
+  const editorScroller =
+    editingMarker?.scroller ??
+    (editing && editorScrollerKept.current?.id === editing.id ? editorScrollerKept.current.scroller : undefined);
+  useLayoutEffect(() => {
+    editorScrollerKept.current = editing && editorScroller ? { id: editing.id, scroller: editorScroller } : undefined;
+  }, [editing, editorScroller]);
+  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller, editorScroller));
+  const editorLayer = editorScroller ? layers.get(editorScroller) : undefined;
   // Anchored markers and editor ride their scroller: no script runs per scrolled frame unless the
   // editor is drawn fixed (it keeps inside the band) or a marker is.
   useSurfaceChanges(
@@ -517,7 +530,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   // The editor stays mounted (its words kept) while its text scrolls out of view: hidden at its last
   // place until the text shows again. An anchored one is placed while its words are drawn, shown or
   // not: the scroller clips it, and no scroll measures it again.
-  const shownPlace = editingMarker && (editingMarker.shown || editorLayer) ? editingMarker : undefined;
+  const shownPlace = editingMarker && (editingMarker.shown || editingMarker.scroller) ? editingMarker : undefined;
   useLayoutEffect(() => {
     if (shownPlace) setLastPlace(shownPlace);
   }, [shownPlace]);
@@ -639,12 +652,12 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
                 mode={editing.mode}
                 marker={editingPlaced}
                 hidden={!shownPlace}
-                origin={editorLayer && shownPlace ? shownPlace.origin : undefined}
+                origin={editorLayer ? editingPlaced.origin : undefined}
                 doc={doc}
                 labels={labels}
               />
             );
-            return editorLayer && shownPlace ? createPortal(editor, editorLayer, editing.id) : editor;
+            return editorLayer && editingPlaced.origin ? createPortal(editor, editorLayer, editing.id) : editor;
           })()
         : null}
       {toolbarLayer ? createPortal(toolbar, toolbarLayer) : toolbar}

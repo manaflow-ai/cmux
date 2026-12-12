@@ -338,7 +338,7 @@
   max-width: 160px;
   align-items: center;
   gap: 4px;
-  padding: 0 2px 0 4px;
+  padding: 0 4px;
   box-sizing: border-box;
   border-radius: 8px;
   background: var(--acpmux-pill-fill, var(--cv-annotation-hover));

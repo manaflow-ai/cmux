@@ -11,6 +11,7 @@ import {
   annotationAttachmentName,
   attachmentChars,
   removeAnnotationAttachment,
+  withinDraftCap,
   annotationDraft,
   applyViewerAnnotation,
   viewerAnnotationChange,
@@ -454,4 +455,27 @@ test("files survive a reload; storage too full for them keeps the words", () => 
   store.removeItem(key);
   if (had) Object.defineProperty(globalThis, "localStorage", had);
   else delete (globalThis as { localStorage?: Storage }).localStorage;
+});
+
+test("a loaded draft keeps its files within the draft-wide cap, first come first kept", () => {
+  const half = "A".repeat(MAX_ANNOTATION_ATTACHMENT_CHARS / 2);
+  const list: ResponseAnnotation[] = [
+    { id: "l1", text: "one", source, attachments: [png("a", half)] },
+    { id: "l2", text: "two", source, attachments: [png("b", half), png("c", "A")] },
+    { id: "l3", text: "three", source },
+  ];
+  const capped = withinDraftCap(list);
+  expect(capped.map((item) => item.attachments?.map((file) => file.id))).toEqual([["a"], ["b"], undefined]);
+  const small: ResponseAnnotation[] = [{ id: "s", text: "s", source, attachments: [png("x")] }];
+  expect(withinDraftCap(small)).toBe(small);
+});
+
+test("a viewer's put of an annotation keeps the files the chat holds for it", () => {
+  applyViewerAnnotation("chat-vfiles", { op: "put", annotation: fileAnnotation });
+  addAnnotationAttachments("chat-vfiles", fileAnnotation.id, [png("v")]);
+  applyViewerAnnotation("chat-vfiles", { op: "put", annotation: { ...fileAnnotation, annotation: "edited" } });
+  const item = annotationDraft("chat-vfiles").annotations[0]!;
+  expect(item.annotation).toBe("edited");
+  expect(item.attachments?.map((file) => file.id)).toEqual(["v"]);
+  clearAnnotations("chat-vfiles");
 });

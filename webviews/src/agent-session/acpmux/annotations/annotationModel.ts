@@ -169,7 +169,7 @@ function load() {
   if (loaded) return;
   loaded = true;
   for (const [session, annotations] of parseRecord(storage()?.getItem(STORAGE_KEY)))
-    drafts.set(session, { annotations });
+    drafts.set(session, { annotations: withinDraftCap(annotations) });
   // Every pane of the app shares the record: another pane's save of a chat this pane did not change
   // shows here too.
   globalThis.addEventListener?.("storage", heardStorage);
@@ -182,7 +182,7 @@ function heardStorage(event: StorageEvent) {
   const stored = parseRecord(event.newValue);
   for (const session of new Set([...drafts.keys(), ...stored.keys()])) {
     if (dirty.has(session)) continue;
-    const annotations = stored.get(session) ?? [];
+    const annotations = withinDraftCap(stored.get(session) ?? []);
     const draft = drafts.get(session);
     if (JSON.stringify(draft?.annotations ?? []) === JSON.stringify(annotations)) continue;
     drafts.set(session, { ...draft, annotations, editing: annotations.length ? draft?.editing : undefined });
@@ -309,6 +309,23 @@ export function removeAnnotation(session: string, id: string) {
   write(session, { annotations, ...(editing ? { editing } : {}) }, true);
 }
 
+/** A loaded draft's files within the draft-wide cap (each annotation's were checked alone as parsed):
+ *  files past it are left out, first come first kept. */
+export function withinDraftCap(annotations: ResponseAnnotation[]): ResponseAnnotation[] {
+  let others = 0;
+  let changed = false;
+  const out = annotations.map((item) => {
+    if (!item.attachments?.length) return item;
+    const { kept } = fittingAttachments([], item.attachments, others);
+    others += kept.reduce((sum, file) => sum + attachmentChars(file), 0);
+    if (kept.length === item.attachments.length) return item;
+    changed = true;
+    const { attachments: _, ...rest } = item;
+    return kept.length ? { ...rest, attachments: kept } : rest;
+  });
+  return changed ? out : annotations;
+}
+
 /** Adds files to annotation `id`'s comment, as many as fit (`fittingAttachments`); the names of those
  *  that did not.
  *  An annotation gone while its files were read takes none. */
@@ -406,20 +423,25 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
     const composer = composers.get(session);
     if (!composer) return;
     const named = new Set(change.with ?? []);
-    const others = annotationDraft(session).annotations.filter(
-      (item) => named.has(item.id) && item.id !== change.annotation.id,
-    );
-    const sent = [...others, change.annotation];
+    const after = annotationDraft(session).annotations;
+    const others = after.filter((item) => named.has(item.id) && item.id !== change.annotation.id);
+    // The draft's copy: the put kept the files the chat holds for it.
+    const sent = [...others, after.find((item) => item.id === change.annotation.id) ?? change.annotation];
     composer.send(sent, () => {
       for (const item of sent) removeAnnotation(session, item.id);
     });
     return;
   }
   const at = draft.annotations.findIndex((item) => item.id === change.annotation.id);
+  // A viewer never holds a comment's files (viewerAnnotations): its put keeps the ones the chat has.
+  const kept = (item: ResponseAnnotation): ResponseAnnotation =>
+    item.attachments && !change.annotation.attachments
+      ? { ...change.annotation, attachments: item.attachments }
+      : change.annotation;
   const annotations =
     at === -1
       ? [...draft.annotations, change.annotation]
-      : draft.annotations.map((item, index) => (index === at ? change.annotation : item));
+      : draft.annotations.map((item, index) => (index === at ? kept(item) : item));
   write(session, { ...draft, annotations }, true);
 }
 
