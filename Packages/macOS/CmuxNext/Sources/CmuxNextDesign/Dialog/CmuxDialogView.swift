@@ -44,7 +44,6 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
         setAccessibilityModal(true)
         identifier = NSUserInterfaceItemIdentifier(spec.identifier ?? "cmux.dialog")
     }
-
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
