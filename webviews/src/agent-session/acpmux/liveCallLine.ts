@@ -25,20 +25,29 @@ import { sameButRows } from "./liveToolOutput";
 import { drewUnderClosedFold, hiddenUnderFold } from "./drawnRows";
 import { isThought } from "./conversation/thoughts";
 import { acpmuxPerf } from "./perf";
+import { isGroupLine, rowCopyOf } from "./rowSources";
+import { isSubagentGroup } from "./subagents/subagentRows";
 
 /// The line the transcript drew (`from`) and the line as the calls since have it (`to`).
 type Entry = { readonly from: AcpmuxRow; readonly to: AcpmuxRow; readonly seq: number };
+
+/// The rows the transcript drew past the running turn's prompt, by id, each id's in drawn order.
+type DrawnRows = ReadonlyMap<string, readonly AcpmuxRow[]>;
 
 /// The turn as the pane's rows hold it now, with the bypassed calls in it (`shape.turn`), the
 /// line the transcript drew, and the client snapshot those rows are (`basis`).
 /// `moved`: another bypass changed a row of `shape.turn` since `shape.shaped` was made of it.
 type Drawn = {
   readonly shape: LiveTurnShape;
-  readonly line: AcpmuxRow;
+  /// Undefined when the turn's work is drawn open with no live line under it (the concluding shape
+  /// once the final answer came, `liveTurnShapes`): a change then must leave every shaped row the
+  /// same or move only rows the transcript drew (`callOnly`).
+  readonly line: AcpmuxRow | undefined;
   readonly basis: AcpmuxSnapshot;
   readonly moved?: boolean;
-  /// The turn's work drawn open: the running turn's rows the transcript drew, by id (`drewLiveLine`).
-  readonly open?: ReadonlyMap<string, AcpmuxRow>;
+  /// The turn's work drawn open: the running turn's rows the transcript drew, by id, in drawn order
+  /// (`drewLiveLine`; an id can draw twice, `runningTurnRows`).
+  readonly open?: DrawnRows;
 };
 
 /// Under the open fold: the turn's rows a call moved without the pane, by the row the transcript drew
@@ -51,6 +60,9 @@ const openListeners = new Set<() => void>();
 let stamp = 0;
 /// The snapshot the pane last drew (`redraw`).
 let basis: AcpmuxSnapshot | undefined;
+/// The newest snapshot the pane took since, through the bypasses (`follow`): a thought's or a
+/// reply's row reads its own store, so the transcript's next pass can draw that row's newer object.
+let latest: AcpmuxSnapshot | undefined;
 let drawn: Drawn | undefined;
 /// Debug (replay bench RENDERS=1): why `drawn` was last let go.
 let lost = "init";
@@ -71,6 +83,7 @@ export const liveCallLine = {
     stamp += 1;
     liveTurnShapes.stamp(stamp);
     basis = next;
+    latest = next;
     drawn = undefined;
     lost = "redraw";
     ahead = false;
@@ -85,6 +98,7 @@ export const liveCallLine = {
   /// The pane took another bypass from `previous` to `next` (a reply's or a thought's chunk, a
   /// command's output, the usage numbers): the turn's rows move on with it, or the line is told again.
   follow(previous: AcpmuxSnapshot | undefined, next: AcpmuxSnapshot): void {
+    latest = latest !== undefined && latest === previous ? next : undefined;
     if (!drawn) return;
     if (drawn.basis !== previous) return void ((drawn = undefined), (lost = "follow-basis"));
     if (next.rows === previous.rows) return void (drawn = { ...drawn, basis: next });
@@ -94,6 +108,9 @@ export const liveCallLine = {
     const at = was ? drawn.shape.turn.lastIndexOf(was) : -1;
     if (!was || !now) return void ((drawn = undefined), (lost = "follow-multi"));
     if (at < 0) {
+      // A row the turn draws a copy of, or a subagent group its lines are made of (`turnOf`): the
+      // turn's rows are older than the snapshot's now.
+      if (drawsFrom(drawn.shape.turn, was)) return void ((drawn = undefined), (lost = "follow-copied"));
       // A row not in the turn's rows (an earlier turn's, a held one): the turn is as it was.
       drawn = { ...drawn, basis: next };
       return;
@@ -109,6 +126,7 @@ export const liveCallLine = {
   reset(): void {
     stamp = 0;
     basis = undefined;
+    latest = undefined;
     drawn = undefined;
     entry = undefined;
     ahead = false;
@@ -129,19 +147,59 @@ function tailLine(rows: readonly AcpmuxRow[]): AcpmuxRow | undefined {
 
 /// Whether each of `turn`'s rows is one of `rows`' own objects, in order, after its last prompt:
 /// the turn was shaped from the pane's snapshot as the client gave it, not from older rows or
-/// rows a pass made of its own.
+/// rows a pass made of its own. A row the transcript draws in place of a snapshot row stands for
+/// it (rowSources.ts: a row with its held calls left out, a subagent's report with its line), and a
+/// line made of the subagent groups (a start or done line) has no row to be: a change to what they
+/// are made of lets the turn go (`follow`, `drawsFrom`). Before, a running turn with a subagent or
+/// a held call never counted as the pane's rows, and each call under its open fold redrew the whole
+/// pane: 465 of 1,093 pane renders a replay window under load (bench replay-under-load RENDERS=1,
+/// `nodrawn(open:open:turnOf)`; goal renderer-main-busy).
 function turnOf(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): boolean {
+  turnOfMiss = "";
   let at = rows.length - 1;
   for (let index = turn.length - 1; index >= 0; index -= 1) {
-    const row = turn[index]!;
+    const drew = turn[index]!;
+    if (isGroupLine(drew)) continue;
+    const row = rowCopyOf(drew) ?? drew;
     while (at >= 0 && rows[at] !== row) {
-      if (rows[at]!.kind === "user" && row.kind !== "user") return false;
+      if (rows[at]!.kind === "user" && row.kind !== "user")
+        return (void (turnOfMiss = missOf(drew, row, rows, "user")), false);
       at -= 1;
     }
-    if (at < 0) return false;
+    if (at < 0) return (void (turnOfMiss = missOf(drew, row, rows, "end")), false);
     at -= 1;
   }
   return true;
+}
+
+/// The snapshot whose rows `turn` is: the pane's last drawn one, else the newest it took since
+/// through the bypasses (`latest`), whose rows the transcript's pass drew when a bypassed row (a
+/// thought, a streamed reply) read its own store. Before, once the turn was let go, every later
+/// pass checked the turn against the redraw's older rows and found that row stale: 489 of 1,187
+/// pane renders a replay window under load (replay-under-load RENDERS=1,
+/// `nodrawn(open:open:turnOf/user:activity:own:stale)`; goal renderer-main-busy).
+function rowsOf(turn: readonly AcpmuxRow[], from: AcpmuxSnapshot): AcpmuxSnapshot | undefined {
+  if (turnOf(turn, from.rows)) return from;
+  const miss = turnOfMiss;
+  if (latest && latest !== from && turnOf(turn, latest.rows)) return latest;
+  turnOfMiss = miss;
+  return undefined;
+}
+
+/// Why `turnOf` last failed, for the perf label (`open:turnOf/...`): the drawn row it missed, its
+/// kind, whether it is a copy, and whether its snapshot row is in the rows at all.
+let turnOfMiss = "";
+function missOf(drew: AcpmuxRow, row: AcpmuxRow, rows: readonly AcpmuxRow[], stop: string): string {
+  if (!acpmuxPerf.enabled) return "";
+  const where = rows.includes(row) ? "order" : rows.some((r) => r.id === row.id) ? "stale" : "absent";
+  return `${stop}:${row.kind}:${row === drew ? "own" : "copy"}:${where}`;
+}
+
+/// Whether `turn` draws `row` other than as it is: a copy of it, or, for a subagent group, a line
+/// made of the groups (`turnOf`).
+function drawsFrom(turn: readonly AcpmuxRow[], row: AcpmuxRow): boolean {
+  const group = isSubagentGroup(row);
+  return turn.some((drew) => rowCopyOf(drew) === row || (group && isGroupLine(drew)));
 }
 
 /// What the transcript drew of the running turn (VirtualTranscript, after liveThought.ts
@@ -152,7 +210,9 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
   const closed = drewUnderClosedFold();
   const open = closed || !rows ? undefined : runningTurnRows(rows);
   if (ahead) {
-    if (line && line === entry?.from && (closed ? !drawn?.open : drawn?.open && sameRows(drawn.open, open))) return;
+    // With no line drawn, only open rows went ahead (`setOpenRows`): the same open rows still stand.
+    const sameLine = line ? line === entry?.from : drawn !== undefined && drawn.line === undefined;
+    if (sameLine && (closed ? !drawn?.open : drawn?.open && sameRows(drawn.open, open))) return;
     drawn = undefined;
     lost = `ahead-flush(${!line ? "noline" : line !== entry?.from ? "line" : "open"})`;
     ahead = false;
@@ -173,80 +233,111 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
     // transcript drew each of its shaped rows. Before, such a draw (another row, the connection)
     // let the turn go, and the next call under the open fold redrew the pane: 61 of 613 pane
     // commits a replay window under load (replay-under-load RENDERS=1, `nodrawn(open:stamp)`).
-    drawn =
-      line && basis && shape && drewShaped(shape.shaped, open) && turnOf(shape.turn, basis.rows)
-        ? { shape, line, basis, open }
-        : undefined;
+    // With no live line under the open work (the turn's concluding shape: its final answer came),
+    // the turn's rows still are the transcript's own. Before, each thought chunk or call then redrew
+    // the whole pane: 232 of 687 pane renders a replay window under load (bench replay-under-load
+    // RENDERS=1, `nodrawn(open:open:noline)`; goal renderer-main-busy).
+    const own = basis && shape && drewShaped(shape.shaped, open) ? rowsOf(shape.turn, basis) : undefined;
+    drawn = own ? { shape: shape!, line, basis: own, open } : undefined;
     if (acpmuxPerf.enabled && drawn && shape!.stamp !== stamp) acpmuxPerf.render("open:kept-stale-stamp");
     if (!drawn)
       lost = `open:${
-        !line
-          ? "noline"
-          : !basis
-            ? "nobasis"
-            : !shape
-              ? "noshape"
-              : !drewShaped(shape.shaped, open)
-                ? `drewShaped/${shapedMiss(shape.shaped, open)}`
-                : "turnOf"
+        !basis
+          ? "nobasis"
+          : !shape
+            ? "noshape"
+            : !drewShaped(shape.shaped, open)
+              ? `drewShaped/${shapedMiss(shape.shaped, open)}`
+              : `turnOf${turnOfMiss ? `/${turnOfMiss}` : ""}`
       }`;
     return;
   }
   // The transcript draws the line `steadyRows` kept (turns.ts): an equal line drawn before stands
   // in for the one this pass shaped, so the shaped line need only hold the same values.
   drawn =
-    line &&
-    closed &&
-    basis &&
-    shape &&
-    shape.stamp === stamp &&
-    sameShape(shape.shaped.at(-1), line, COMPARE_DEPTH) &&
-    turnOf(shape.turn, basis.rows)
-      ? { shape, line, basis }
+    line && closed && basis && shape && shape.stamp === stamp && sameShape(shape.shaped.at(-1), line, COMPARE_DEPTH)
+      ? (() => {
+          const own = rowsOf(shape.turn, basis);
+          return own ? { shape, line, basis: own } : undefined;
+        })()
       : undefined;
   if (!drawn) lost = `closed:${!line ? "noline" : !closed ? "notclosed" : "other"}`;
 }
 
-/// The running turn's rows `rows` holds (back to its prompt), by id.
-function runningTurnRows(rows: readonly AcpmuxRow[]): Map<string, AcpmuxRow> | undefined {
-  const turn = new Map<string, AcpmuxRow>();
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
+/// The running turn's rows `rows` holds (back to its prompt), by id, each id's in drawn order.
+/// An id can draw twice: an ended turn's open fold can hold a reply the turn also drew in sight, the
+/// fold's copy `settled` and `foldedReply`. Kept one row an id (the earlier, the fold's), the turn's
+/// own row matched none and the bypass let the turn go: 193 pane renders a replay window under load
+/// (replay-under-load RENDERS=1, `drewShaped/differs:assistant@settled-,foldedReply-`; goal
+/// renderer-main-busy).
+function runningTurnRows(rows: readonly AcpmuxRow[]): DrawnRows | undefined {
+  let start = rows.length;
+  while (start > 0 && rows[start - 1]!.kind !== "user") start -= 1;
+  if (start === 0) return undefined;
+  const turn = new Map<string, AcpmuxRow[]>();
+  for (let index = start; index < rows.length; index += 1) {
     const row = rows[index]!;
-    if (row.kind === "user") return turn;
-    turn.set(row.id, row);
+    const same = turn.get(row.id);
+    if (same) same.push(row);
+    else turn.set(row.id, [row]);
   }
-  return undefined;
+  return turn;
 }
 
-function sameRows(a: ReadonlyMap<string, AcpmuxRow>, b: ReadonlyMap<string, AcpmuxRow> | undefined): boolean {
+function sameRows(a: DrawnRows, b: DrawnRows | undefined): boolean {
   if (!b || a.size !== b.size) return false;
-  for (const [id, row] of a) if (b.get(id) !== row) return false;
+  for (const [id, rows] of a) {
+    const other = b.get(id);
+    if (!other || other.length !== rows.length) return false;
+    for (let at = 0; at < rows.length; at += 1) if (other[at] !== rows[at]) return false;
+  }
   return true;
 }
 
+/// The row the transcript drew for `shaped[at]`: of the rows drawn with its id, the one in its place
+/// among the shaped rows with that id.
+function drewAt(shaped: readonly AcpmuxRow[], at: number, open: DrawnRows): AcpmuxRow | undefined {
+  const id = shaped[at]!.id;
+  const drew = open.get(id);
+  if (!drew) return undefined;
+  let nth = 0;
+  for (let index = 0; index < at; index += 1) if (shaped[index]!.id === id && shaped[index]!.kind !== "user") nth += 1;
+  return drew[nth];
+}
+
 /// Whether the transcript drew each of the turn's shaped rows (past its prompt), and only those.
-function drewShaped(shaped: readonly AcpmuxRow[], open: ReadonlyMap<string, AcpmuxRow>): boolean {
+function drewShaped(shaped: readonly AcpmuxRow[], open: DrawnRows): boolean {
+  const seen = new Map<string, number>();
   let count = 0;
   for (const row of shaped) {
     if (row.kind === "user") continue;
-    const drew = open.get(row.id);
+    const nth = seen.get(row.id) ?? 0;
+    seen.set(row.id, nth + 1);
+    const drew = open.get(row.id)?.[nth];
     if (!drew || !sameShape(drew, row, COMPARE_DEPTH)) return false;
     count += 1;
   }
-  return count === open.size;
+  let drawnCount = 0;
+  for (const rows of open.values()) drawnCount += rows.length;
+  return count === drawnCount;
 }
 
 /// Debug (replay bench RENDERS=1): where `drewShaped` failed.
-function shapedMiss(shaped: readonly AcpmuxRow[], open: ReadonlyMap<string, AcpmuxRow>): string {
+function shapedMiss(shaped: readonly AcpmuxRow[], open: DrawnRows): string {
+  const seen = new Map<string, number>();
   let count = 0;
   for (const row of shaped) {
     if (row.kind === "user") continue;
-    const drew = open.get(row.id);
+    const nth = seen.get(row.id) ?? 0;
+    seen.set(row.id, nth + 1);
+    const drew = open.get(row.id)?.[nth];
     if (!drew) return `absent:${row.kind}${row.id === LIVE_THINKING ? "(line)" : ""}`;
     if (!sameShape(drew, row, COMPARE_DEPTH)) return `differs:${row.kind}@${diffPath(drew, row, COMPARE_DEPTH)}`;
     count += 1;
   }
-  return `count:${count}/${open.size}`;
+  let drawnCount = 0;
+  for (const rows of open.values()) drawnCount += rows.length;
+  return `count:${count}/${drawnCount}`;
 }
 
 /// Debug: the first key path where `a` and `b` differ under `sameShape`.
@@ -354,7 +445,7 @@ export function callOnly(
   previous: AcpmuxSnapshot,
   next: AcpmuxSnapshot,
   followed = false,
-): { line: AcpmuxRow; rows: readonly (readonly [AcpmuxRow, AcpmuxRow])[] } | undefined {
+): { line: AcpmuxRow | undefined; rows: readonly (readonly [AcpmuxRow, AcpmuxRow])[] } | undefined {
   if (!drawn) return missed(`nodrawn(${closedNow() ? "closed" : "open"}:${lost})`);
   if (drawn.open && !followed) return missed("open/unfollowed");
   if (drawn.basis !== previous) return missed("basis");
@@ -387,7 +478,8 @@ export function callOnly(
   const shaped = liveTurnShapes.reshape(shape, turn);
   const old = drawn.moved ? liveTurnShapes.reshape(shape, shape.turn) : shape.shaped;
   if (shaped.length !== old.length) return missed("shapedlen");
-  const last = shaped.length - 1;
+  // With no line drawn every shaped row is compared, the last too: nothing draws a line.
+  const last = drawn.line ? shaped.length - 1 : shaped.length;
   // Every other row the same in each value, as `steadyRows` keeps a drawn row: a renderer may draw
   // from fields its version does not cover (transcript/RowFrame.tsx `RowContent`), so the same
   // version is not enough. Under the open fold a row may change in place: the row the transcript
@@ -395,13 +487,14 @@ export function callOnly(
   const rows: [AcpmuxRow, AcpmuxRow][] = [];
   for (let row = 0; row < last; row += 1) {
     if (sameShape(old[row], shaped[row], COMPARE_DEPTH)) continue;
-    const drew = drawn.open && old[row]!.id === shaped[row]!.id ? drawn.open.get(old[row]!.id) : undefined;
+    const drew = drawn.open && old[row]!.id === shaped[row]!.id ? drewAt(old, row, drawn.open) : undefined;
     if (!drew) return missed(`row${row}/${last}:${shaped[row]!.kind}`);
     rows.push([drew, shaped[row]!]);
   }
-  const line = shaped[last]!;
-  if (line.id !== LIVE_THINKING || line.kind !== THINKING) return missed("noline");
+  const line = drawn.line ? shaped[last]! : undefined;
+  if (line && (line.id !== LIVE_THINKING || line.kind !== THINKING)) return missed("noline");
   drawn = { ...drawn, shape: { ...shape, turn, shaped }, basis: next, moved: false };
+  if (latest === previous) latest = next;
   return { line, rows };
 }
 
@@ -439,17 +532,19 @@ export function callMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): string
 
 /// The pane kept its snapshot for a hidden call: the line the transcript drew is `line` now.
 export function setLiveLine(line: AcpmuxRow): void {
-  if (!drawn) return;
-  const kept = entry?.from === drawn.line ? entry : undefined;
+  // No line drawn (the open work's concluding shape): nothing draws one.
+  const from = drawn?.line;
+  if (!from) return;
+  const kept = entry?.from === from ? entry : undefined;
   // A call that leaves the line's words, counts and look as they are (a read's end under one that runs
   // on, its status only) draws nothing new: the line keeps its render and reads `line` at its next one.
   // Before, every hidden call drew the line again (`content` 1 a tool_call record).
-  if (drawsSame(kept?.to ?? drawn.line, line)) {
-    entry = { from: drawn.line, to: line, seq: kept?.seq ?? 0 };
+  if (drawsSame(kept?.to ?? from, line)) {
+    entry = { from, to: line, seq: kept?.seq ?? 0 };
     ahead = true;
     return;
   }
-  entry = { from: drawn.line, to: line, seq: (seq += 1) };
+  entry = { from, to: line, seq: (seq += 1) };
   ahead = true;
   whenSettled("call-line", () => {
     for (const listener of listeners) listener();

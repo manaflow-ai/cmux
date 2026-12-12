@@ -1076,7 +1076,7 @@ export function paneSnapshotEffect({
         : undefined;
     if (line) {
       setOpenRows(line.rows);
-      setLiveLine(line.line);
+      if (line.line) setLiveLine(line.line);
       return;
     }
     // Only usage numbers moved (context count, usage, time breakdown): the parts drawing them read
