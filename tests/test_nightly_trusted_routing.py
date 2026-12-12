@@ -45,6 +45,7 @@ except ModuleNotFoundError:
     from test_ci_fork_runner_routing import parse_expression  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+from test_nightly_next_signer_admission import MemoryStore, admission  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_FILE = Path(os.environ.get('NIGHTLY_WORKFLOW_FILE', ROOT / '.github/workflows/nightly.yml'))
@@ -91,6 +92,7 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       'publish-nightly-next-github', 'keep-published-dsyms', 'published-in', 'wake-nightly-next-tick',
                       'dispatch-published-in', 'nightly-next-variant-from-r2',
                       'admit-nightly-next-source', 'release-unadopted-nightly-next-source',
+                      'admit-manual-nightly-next-source', 'release-manual-nightly-next-source',
                       # #62726: a manual note restore on the literal one-job JIT VM
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
@@ -344,11 +346,22 @@ def select(field='runs-on', **changes):
     return evaluate(parse_expression(source), context)
 
 
+def tail_control_route(job, name):
+    # The issue closer became a reusable workflow. Audit both the caller's
+    # placement input and the callee's consumption of that exact input.
+    if name == 'close-nightly-failure-issue':
+        assert job['uses'] == './.github/workflows/nightly-close-failure-issue.yml'
+        callee = workflow_jobs.document((ROOT / '.github/workflows/nightly-close-failure-issue.yml').read_text())
+        assert callee['jobs'][name]['runs-on'] == '${{ inputs.runner_label }}'
+        return job['with']['runner_label']
+    return runs_on_text(job, name)
+
+
 class NightlyTrustedRouting(unittest.TestCase):
     def test_tail_controls_ignore_stale_prebuild_placement(self):
         prefix = 'needs.pick-nightly-build-runner.outputs.'
         for name in TAIL_CONTROL_JOBS:
-            source = runs_on_text(DOC['jobs'][name], name).removeprefix('${{').removesuffix('}}')
+            source = tail_control_route(DOC['jobs'][name], name).removeprefix('${{').removesuffix('}}')
             expr = parse_expression(source)
             for helper in ('', 'glaeda-side-std-xcode-26.6', 'glaeda-trusted-next-nightly',
                            'blacksmith-6vcpu-macos-26'):
@@ -373,7 +386,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         for name in TAIL_CONTROL_JOBS:
             job = DOC['jobs'][name]
             self.assertIn('decide', job['needs'])
-            expr = parse_expression(runs_on_text(job, name).removeprefix('${{').removesuffix('}}'))
+            expr = parse_expression(tail_control_route(job, name).removeprefix('${{').removesuffix('}}'))
             for owner, repository in (('manaflow-ai', 'manaflow-ai/cmux'),
                                       ('manaflow-ai', 'manaflow-ai/other'), ('fork', 'fork/cmux')):
                 for track in ('nightly-next', 'nightly', ''):
@@ -987,6 +1000,185 @@ class NightlyTrustedRouting(unittest.TestCase):
 
 
 
+class ManualSourceAdmission(unittest.TestCase):
+    admission = 'admit-manual-nightly-next-source'
+    context = {
+        'github.repository': 'manaflow-ai/cmux',
+        'github.ref': 'refs/heads/nightly-next',
+        'github.event_name': 'workflow_dispatch',
+        'steps.decide.outputs.track': 'nightly-next',
+        'steps.decide.outputs.should_build': 'true',
+        'steps.decide.outputs.should_publish': 'true',
+    }
+
+    def test_only_fresh_manual_nightly_next_publish_is_covered(self):
+        route = DOC['jobs']['decide']['outputs']['manual_source_admission']
+        expression = parse_expression(route.strip()[3:-2].strip())
+        self.assertTrue(evaluate(expression, self.context))
+        self.assertTrue(evaluate(expression, {**self.context, 'steps.decide.outputs.force': 'true'}))
+        for ref, value in (
+            ('github.repository', 'other/cmux'),
+            ('github.ref', 'refs/heads/main'),
+            ('github.ref', 'refs/heads/rc/test'),
+            ('github.event_name', 'schedule'),
+            ('github.event_name', 'push'),
+            ('inputs.nightly_next_loop_retry', '1'),
+            ('inputs.nightly_next_unsigned_run', '123'),
+            ('steps.decide.outputs.republish_run', '123'),
+            ('steps.decide.outputs.continue_only', 'true'),
+            ('steps.decide.outputs.no_publish', 'true'),
+            ('steps.decide.outputs.fast_build', 'true'),
+            ('steps.decide.outputs.build_only', 'true'),
+        ):
+            with self.subTest(ref=ref, value=value):
+                self.assertFalse(evaluate(expression, {**self.context, ref: value}))
+
+    def test_signer_requires_successful_admission_and_no_covered_feed(self):
+        jobs = DOC['jobs']
+        self.assertEqual(jobs[self.admission]['concurrency'], jobs['admit-nightly-next-source']['concurrency'])
+        self.assertEqual(jobs[self.admission]['steps'], jobs['admit-nightly-next-source']['steps'])
+        sign = jobs['build-sign-notarize-nightly']
+        self.assertIn(self.admission, sign['needs'])
+        condition = parse_expression(sign['if'])
+        context = {
+            'github.event_name': 'workflow_dispatch',
+            'needs.decide.outputs.manual_source_admission': 'true',
+            'needs.decide.outputs.should_build': 'true',
+            **{f'needs.{job}.result': 'success' for job in sign['needs']},
+            f'needs.{self.admission}.outputs.attempt': '1',
+        }
+        self.assertTrue(evaluate(condition, context))
+        self.assertFalse(evaluate(condition, {**context, f'needs.{self.admission}.result': 'failure'}))
+        self.assertFalse(evaluate(condition, {**context, f'needs.{self.admission}.outputs.published': 'true'}))
+        self.assertTrue(evaluate(condition, {**context, 'needs.decide.outputs.manual_source_admission': 'false',
+                                            f'needs.{self.admission}.result': 'skipped'}))
+
+    def test_current_attempt_owns_the_exact_source_through_split_publication(self):
+        jobs = DOC['jobs']
+        sign = jobs['build-sign-notarize-nightly']['steps']
+        sign_fence = next(step for step in sign if step.get('name') == 'Confirm the manual source reservation before signing')
+        codesign = next(step for step in sign if step.get('name') == 'Codesign apps')
+        self.assertLess(sign.index(sign_fence), sign.index(codesign))
+        publish = jobs['publish-nightly']['steps']
+        publish_fence = next(step for step in publish if step.get('name') == 'Confirm the manual source reservation before publishing')
+        self.assertIn("steps.source.outputs.source == 'own'", publish_fence['if'])
+        self.assertEqual(publish_fence['env']['BUILD_SHA'], '${{ steps.source.outputs.build_sha }}')
+        self.assertEqual(publish_fence['env']['EXPECTED_BUILD_SHA'], sign_fence['env']['BUILD_SHA'])
+        for steps, fence, phase in (
+            (sign, sign_fence, 'signing'), (publish, publish_fence, 'publication'),
+        ):
+            guard = next(step for step in steps
+                         if step.get('name') == f'Refuse stray processes before the manual {phase} reservation')
+            self.assertEqual(guard['if'], fence['if'])
+            self.assertIn('refuse_stray_processes.py', guard['run'])
+            self.assertLess(steps.index(guard), steps.index(fence))
+        for fence in (sign_fence, publish_fence):
+            self.assertIn('acquire --public-owner-status --wait-seconds 0', fence['run'])
+            self.assertNotIn('adopt ', fence['run'])
+        self.assertLess(publish_fence['run'].index('test "$BUILD_SHA" = "$EXPECTED_BUILD_SHA"'),
+                        publish_fence['run'].index('acquire --'))
+        release = jobs['release-manual-nightly-next-source']
+        self.assertIn('build-sign-notarize-nightly', release['needs'])
+        self.assertIn('publish-nightly', release['needs'])
+        self.assertTrue(release['if'].startswith('always()'))
+        mirror = next(s for s in release['steps'] if s.get('id') == 'mirror-scripts')
+        checkout = next(s for s in release['steps'] if 'uses' in s and
+                        "steps.mirror-scripts.outputs.ok" in s.get('if', ''))
+        self.assertLess(release['steps'].index(mirror), release['steps'].index(checkout))
+        fallback = parse_expression(checkout['if'])
+        self.assertFalse(evaluate(fallback, {'steps.mirror-scripts.outputs.ok': 'true'}))
+        self.assertTrue(evaluate(fallback, {}))
+        cleanup = release['steps'][-1]
+        self.assertEqual(cleanup['env']['BUILD_SHA'], sign_fence['env']['BUILD_SHA'])
+        self.assertTrue(cleanup['run'].endswith(' release'))
+
+    def test_competing_automatic_run_cannot_take_or_release_the_manual_reservation(self):
+        source = 'a' * 40
+        store = MemoryStore()
+        manual = admission.Reservation(source, source, store=store)
+        automatic = admission.Reservation(source, source, store=store)
+        manual_owner = admission.Owner(100, 2)
+        stale_manual_owner = admission.Owner(100, 1)
+        automatic_owner = admission.Owner(101, 1)
+        active_owner = mock.Mock(return_value=False)
+        manual.acquire(manual_owner, wait=0, terminal=active_owner)
+        with self.assertRaises(admission.Contended):
+            automatic.acquire(automatic_owner, wait=0, terminal=active_owner)
+        active_owner.assert_called_once_with(manual_owner)
+
+        for contender in (stale_manual_owner, automatic_owner):
+            automatic.update(contender, adopt=False)
+            self.assertEqual(manual.read()[1], manual_owner)
+        manual.update(manual_owner, adopt=False)
+        automatic.acquire(automatic_owner, wait=0, terminal=active_owner)
+        manual.update(manual_owner, adopt=False)
+        self.assertEqual(automatic.read()[1], automatic_owner)
+
+    def test_stale_manual_admission_rechecks_the_feed_after_acquisition(self):
+        jobs = DOC['jobs']
+        sign = jobs['build-sign-notarize-nightly']
+        step = next(s for s in sign['steps'] if s.get('id') == 'manual-source-fence')
+        self.assertEqual(step['env']['ADMITTED_ATTEMPT'], '${{ needs.admit-manual-nightly-next-source.outputs.attempt }}')
+        self.assertEqual(sign['outputs']['already_published'], '${{ steps.manual-source-fence.outputs.published }}')
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            helper = work / 'python3'
+            helper.write_text(
+                '#!/bin/bash\n'
+                'if [[ "$1" == *nightly_next_same_sha.py ]]; then\n'
+                '  printf "proof %s\\n" "$2" >> "$COMMANDS"\n'
+                '  exit "$PROOF_STATUS"\n'
+                'fi\n'
+                'echo "$2" >> "$COMMANDS"\n'
+                '[[ "$2" != acquire || "$BLOCKED" != true ]]\n'
+            )
+            helper.chmod(0o755)
+            ci = work / '.nightly-signing-control/scripts/ci'
+            ci.mkdir(parents=True)
+            (ci / 'timeout.sh').write_text('shift\nexec "$@"\n')
+            output, env_file, commands = work / 'output', work / 'env', work / 'commands'
+            sha = 'a' * 40
+            for admitted, force, proof_status, blocked, calls, published in (
+                ('1', 'false', '0', 'false', ['acquire', f'proof {sha}', 'release'], True),
+                ('1', 'false', '1', 'false', ['acquire', f'proof {sha}'], False),
+                ('1', 'false', '124', 'false', ['acquire', f'proof {sha}'], False),
+                ('1', 'true', '0', 'false', ['acquire'], False),
+                ('2', 'false', '0', 'false', ['acquire'], False),
+                ('1', 'false', '0', 'true', ['acquire'], False),
+            ):
+                with self.subTest(admitted=admitted, force=force, proof=proof_status, blocked=blocked):
+                    for path in (output, env_file, commands):
+                        path.write_text('')
+                    result = subprocess.run(['bash', '-c', step['run']], cwd=work, capture_output=True, env={
+                        **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}",
+                        'GITHUB_OUTPUT': str(output), 'GITHUB_ENV': str(env_file), 'COMMANDS': str(commands),
+                        'GITHUB_RUN_ATTEMPT': '2', 'ADMITTED_ATTEMPT': admitted, 'FORCE_BUILD': force,
+                        'PROOF_STATUS': proof_status, 'BLOCKED': blocked, 'BUILD_SHA': sha,
+                    }, check=False)
+                    self.assertEqual(result.returncode == 0, blocked == 'false')
+                    self.assertEqual(commands.read_text().splitlines(), calls)
+                    self.assertEqual(output.read_text(), 'published=true\n' if published else '')
+                    self.assertEqual(env_file.read_text(), 'LEFT_SLOT=1\n' if published else '')
+
+        for name in (
+            'Codesign apps', 'Start the signed-app checks (they run during notarization)',
+            'Notarize app ticket through final DMG', 'Upload nightly variant artifacts',
+        ):
+            with self.subTest(step=name):
+                guarded = next(s for s in sign['steps'] if s.get('name') == name)
+                condition = parse_expression(guarded['if'].strip().removeprefix('${{').removesuffix('}}').strip())
+                self.assertFalse(evaluate(condition, {'env.LEFT_SLOT': '1'}))
+
+        for verify in ('verify-signed-nightly', 'verify-final-dmg-nightly'):
+            with self.subTest(job=verify):
+                condition = parse_expression(jobs[verify]['if'])
+                sign_success = {'needs.build-sign-notarize-nightly.result': 'success'}
+                self.assertTrue(evaluate(condition, sign_success))
+                self.assertFalse(evaluate(condition, {
+                    **sign_success, 'needs.build-sign-notarize-nightly.outputs.already_published': 'true',
+                }))
+
+
 class SourceAdmission(unittest.TestCase):
     job_name = 'admit-nightly-next-source'
     context = {
@@ -997,6 +1189,7 @@ class SourceAdmission(unittest.TestCase):
         'needs.decide.result': 'success',
         'needs.decide.outputs.track': 'nightly-next',
         'needs.decide.outputs.one_job': 'true',
+        'needs.decide.outputs.push_like': 'true',
         'needs.decide.outputs.should_build': 'true',
         'needs.decide.outputs.should_publish': 'true',
         'needs.decide.outputs.push_like': 'true',
@@ -1012,6 +1205,7 @@ class SourceAdmission(unittest.TestCase):
         name = 'supersede-queued-nightly-next'
         self.assertIn('runner-preflight', DOC['jobs'][name]['needs'])
         self.assertTrue(self.enabled(name, {}))
+        self.assertFalse(self.enabled(name, {'needs.decide.outputs.push_like': 'false'}))
         for result in ('failure', 'cancelled', 'skipped'):
             with self.subTest(result=result):
                 self.assertFalse(self.enabled(name, {'needs.runner-preflight.result': result}))
@@ -1019,9 +1213,9 @@ class SourceAdmission(unittest.TestCase):
     def test_automated_source_builds_reserve_and_special_dispatches_keep_their_path(self):
         self.assertTrue(self.enabled(self.job_name, {}))
         self.assertTrue(self.enabled(self.job_name, {'needs.decide.outputs.force': 'true'}))
-        dispatch = {'github.event_name': 'workflow_dispatch'}
-        self.assertTrue(self.enabled(self.job_name, dispatch))
-        retry = {**dispatch, 'inputs.nightly_next_loop_retry': '1'}
+        dispatch = {'github.event_name': 'workflow_dispatch', 'needs.decide.outputs.push_like': 'false'}
+        self.assertFalse(self.enabled(self.job_name, dispatch))
+        retry = {**dispatch, 'inputs.nightly_next_loop_retry': '1', 'needs.decide.outputs.push_like': 'true'}
         self.assertTrue(self.enabled(self.job_name, retry))
         self.assertFalse(self.enabled(self.job_name, {**retry, 'inputs.nightly_next_unsigned_run': '123'}))
         self.assertFalse(self.enabled(self.job_name, {'github.ref': 'refs/heads/main'}))
