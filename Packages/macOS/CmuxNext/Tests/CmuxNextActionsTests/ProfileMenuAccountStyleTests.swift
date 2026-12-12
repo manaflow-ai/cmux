@@ -43,7 +43,10 @@ struct ProfileMenuAccountStyleTests {
         let menu = Self.builder().makeAccount(who: nil)
         #expect(menu.items.first?.identifier?.rawValue == "cmux.action.accounts.show")
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.team" })
-        #expect(menu.items.last?.identifier?.rawValue == "cmux.action.palette.auth.signIn")
+        let signIn = menu.items.last
+        #expect(signIn?.identifier?.rawValue == "cmux.action.palette.auth.signIn")
+        if #available(macOS 14.4, *) { #expect(signIn?.subtitle == nil) }
+        #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.signInBackend" })
     }
 
     /// The app menu's rows stay in the app menu.

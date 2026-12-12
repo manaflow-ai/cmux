@@ -68,6 +68,18 @@ struct ProfileMenuBuilderTests {
         #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.currentProfile" })
     }
 
+    /// Sign In stays a single plain row in the default profile menu.
+    @Test func signInHasNoSubtitle() throws {
+        let registry = ActionRegistry.standard()
+        registry.bind("openSettings") {}
+        registry.bind("palette.auth.signIn") {}
+        let menu = ProfileMenuBuilder(registry: registry).make(profile: ProfileMenuProfile(name: "Default"))
+        ProfileMenuBuilder(registry: registry).addAccountRows(to: menu, who: nil)
+        let signIn = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.palette.auth.signIn" })
+        if #available(macOS 14.4, *) { #expect(signIn.subtitle == nil) }
+        #expect(!menu.items.contains { $0.identifier?.rawValue == "profileMenu.signInBackend" })
+    }
+
     /// Cloud and Usage sit alongside Settings… when available, and drop out when unavailable.
     /// Redundant Extensions and History rows stay out of the default bottom-left menu.
     /// Usage runs `usage.open` (Usage & Billing, every build).
