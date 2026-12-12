@@ -300,13 +300,40 @@ echo provenance > "$2.ref"
         self.assertLess(retry, shadow_join)
         self.assertLess(shadow_join, stray_first)
         self.assertLess(stray_first, first_secret)
-        self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
         self.assertEqual((steps[shadow_join].get("with") or {}).get("mode"), "join")
         for index in (shadow_start, shadow_join):
             self.assertEqual(steps[index].get("continue-on-error"), True)
             condition = one_line(steps[index].get("if"))
             self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
             self.assertIn("!env.LEFT_SLOT", condition)
+
+    def test_signer_shadow_upload_is_a_fallback_only_on_a_confirmed_push(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts/nightly-sim"))
+        from expr import Evaluator, check_condition, render
+
+        steps = {s.get("name"): s for s in self.job["steps"]}
+        submit = steps["Sign a copy on the fleet's sign workers (shadow)"]
+        upload = steps["Upload unsigned app for signer shadow"]
+        retry = steps["Retry unsigned app upload for signer shadow"]
+        join = steps["Finish signer shadow upload before secrets"]
+        push = dict(event_name="push", ref="refs/heads/nightly-next", run_attempt="1",
+                    repository="manaflow-ai/cmux")
+        for changes, admit, mode in [
+            ({}, "", "sync"), ({}, "shadow", "start"), ({"run_attempt": "2"}, "", "start"),
+            ({"event_name": "workflow_dispatch"}, "", "start"), ({"ref": "refs/heads/main"}, "", "start"),
+        ]:
+            ctx = dict(github={**push, **changes}, env={}, steps={},
+                       vars=dict(NIGHTLY_SIGNER_SHADOW="on", NIGHTLY_SIGN=admit))
+            ev = Evaluator(ctx)
+            self.assertEqual(render(submit["with"]["mode"], ev), mode)
+            for outcome, receipt in [("success", ""), ("failure", ""), ("failure", "true"), ("success", "true")]:
+                ctx["steps"][submit["id"]] = dict(outcome=outcome, outputs=dict(mode=mode, submitted=receipt))
+                expect = mode != "sync" or outcome != "success" or receipt != "true"
+                self.assertEqual(check_condition(upload["if"], ev), expect)
+                self.assertEqual(check_condition(join["if"], ev), mode == "start")
+                for result in ("failure", "success", "skipped"):
+                    ctx["steps"][upload["id"]] = dict(outcome=result)
+                    self.assertEqual(check_condition(retry["if"], ev), result == "failure")
 
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
