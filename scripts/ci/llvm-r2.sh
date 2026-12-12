@@ -52,7 +52,7 @@ version="$(pin version)" upstream_sha="$(pin upstream_sha256)" tree_sha="$(pin t
 [[ -n "$version" && -n "$upstream_sha" && -n "$tree_sha" ]] || { echo "llvm-r2: $pin_file lacks version, upstream_sha256 or tree_sha256" >&2; exit 2; }
 major="${version%%.*}"
 ns=Linux-X64
-key="llvm-slim-v1-$version-$(cut -c1-16 <<<"$tree_sha")"
+key="llvm-slim-v1-$version-${tree_sha:0:16}"
 # The slim tree: what macos-cross.sh, macho_parity.py and macos_stubs.py run from LLVM_BIN, and clang's headers.
 slim_paths() {
   local p
@@ -78,7 +78,7 @@ if [[ "$mode" == fetch ]]; then
     t0="$(date +%s)"
     out="$(CI_CACHE_R2_PUBLIC_URL="$url" CI_CACHE_R2_NAMESPACE="$ns" GITHUB_OUTPUT='' \
       bash "$r2_cache" restore "$dir" "$key" 2>&1)" || true
-    [[ -x "$dir/bin/clang" ]] || fail "the cache has no $ns/$key ($(tail -1 <<<"$out")); seed it: llvm-r2.sh seed (cmux-next-fast-tier-seed.yml)"
+    [[ -x "$dir/bin/clang" ]] || fail "the cache has no $ns/$key ($(printf '%s\n' "$out" | tail -1)); seed it: llvm-r2.sh seed (cmux-next-fast-tier-seed.yml)"
     got="$(tree_digest "$dir")"
     [[ "$got" == "$tree_sha" ]] || fail "$ns/$key unpacked to tree $got, not the pinned $tree_sha"
     echo "llvm-r2: restored $key in $(( $(date +%s) - t0 )) s"
