@@ -70,7 +70,7 @@ html[data-cmux-card-shell] body {
   border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   border-radius: var(--ds-radius-control);
   padding: var(--grid-half-step) var(--ds-space-2);
-  cursor: pointer;
+  cursor: default;
 }
 
 [data-cmux-card-select]:hover,
