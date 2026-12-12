@@ -539,3 +539,79 @@ describe("atomic zero-loss hydration & IME-safe handoff", () => {
     expect(win.sessionStorage.getItem("__cmuxInitNT")).toBeNull();
   });
 });
+
+describe("themed, already-known prerendered New Tab boot (no unthemed blank composer flash)", () => {
+  test("criticalNewTabCss never clobbers pane.css .nt-box with high-specificity unthemed light-dark(#fafafa,#1f1f1f)", () => {
+    const css = criticalNewTabCss();
+    // Must not use high-specificity `#nt-boot .nt-box` with hardcoded unthemed `#fafafa`/`#1f1f1f` background.
+    expect(css).not.toContain("#nt-boot .nt-box{");
+    expect(css).toContain(":where(#nt-boot .nt-box)");
+    // Fallback surface derives from WebTheme document-start tokens (`--cmux-surface-solid`, `--cmux-text`).
+    expect(css).toContain("--cmux-surface-solid");
+    expect(css).toContain("data-cmux-see-through");
+
+    const composerStates = fs.readFileSync(
+      path.resolve(import.meta.dir, "../src/agent-session/acpmux/composerStates.css"),
+      "utf8",
+    );
+    expect(composerStates).toContain("#nt-boot");
+  });
+
+  test("initNewTabBoot synchronously populates placeholder, folder/machine chips, + button, model chip, and send button from known context", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/leo",
+        host: "cosmic-gray",
+        start: { cwd: "/Users/leo/Projects/cmux" },
+        lastAgent: "claude",
+        lastPicks: {
+          global: { harness: "claude", model: "claude-opus-4-6" },
+          folders: [],
+        },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v1",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "claude",
+            name: "Claude Code",
+            family: "claude",
+            models: [{ id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus 4.6" }],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+
+    const handle = initNewTabBoot(doc, win);
+    expect(handle).toBeDefined();
+
+    const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement;
+    expect(input.placeholder.length).toBeGreaterThan(0);
+
+    const strip = doc.querySelector("#nt-boot .nt-above .acpmux-composer-strip");
+    expect(strip?.textContent).toContain("cmux");
+    expect(strip?.textContent).toContain("cosmic-gray");
+
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Opus 4.6");
+
+    const plus = doc.querySelector("#nt-boot [data-nt-boot-plus]");
+    expect(plus).not.toBeNull();
+
+    const sendBtn = doc.querySelector("#nt-boot [data-nt-boot-send]") as HTMLButtonElement | null;
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn!.classList.contains("acpmux-send-ready")).toBe(false);
+
+    // Typing activates the send button and clicking it queues a pendingSubmit.
+    input.value = "hello world";
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    expect(sendBtn!.classList.contains("acpmux-send-ready")).toBe(true);
+    sendBtn!.click();
+    expect(handle!.pendingSubmit).toEqual({ cmd: false, alt: false });
+  });
+});

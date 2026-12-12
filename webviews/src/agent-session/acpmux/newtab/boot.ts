@@ -3,12 +3,14 @@
 // executed right after `#nt-boot` in `index.html`, before deferred `pane.js` parses or runs.
 //
 // On chat tabs (no `window.__cmuxNewTabContext`), this exits immediately (<0.1ms) leaving `#nt-boot`
-// hidden with zero overhead. On minimal New Tab pages, it reveals `#nt-boot`, focuses `#nt-boot-input`
-// immediately so `PageInputReadiness` sees focus at t~0ms, posts early boot paint + `newTab.inputReady`,
-// and records typing, selection, IME composition, and queued Enter submits for atomic handoff once
-// `NewTabScreen` hydrates.
+// hidden with zero overhead. On minimal New Tab pages, it populates already-known chrome
+// (placeholder, folder/machine chips, +, model/agent chip, Send), reveals `#nt-boot`, focuses
+// `#nt-boot-input` immediately so `PageInputReadiness` sees focus at t~0ms, posts early boot paint
+// + `newTab.inputReady`, and records typing, selection, IME composition, and queued Enter/Send
+// submits for atomic handoff once `NewTabScreen` hydrates.
 import { focusRoute } from "../../../ui/focusRoute";
 import { KEPT_TRUST_KEY, keptAnswerDrawsCard } from "../folderTrust";
+import { readBootChromeCache, type NewTabBootChromeCache } from "./bootChromeCache";
 
 export type NewTabBootPendingSubmit = {
   cmd: boolean;
@@ -40,6 +42,9 @@ export type NewTabBootHandle = {
   consume(): NewTabBootState;
 };
 
+type BootLastPick = { harness?: string; model?: string };
+type BootFolderPick = BootLastPick & { folder?: string };
+
 type BootNewTabContext = {
   template?: string;
   layout?: string;
@@ -51,8 +56,15 @@ type BootNewTabContext = {
   inputToken?: string;
   location?: string;
   placeholder?: string;
+  cwd?: string;
+  home?: string;
+  host?: string;
+  startedProject?: string;
+  lastAgent?: string;
+  lastPicks?: { global?: BootLastPick; folders?: BootFolderPick[] };
+  startAs?: { harness?: string; model?: string; place?: string };
   /** Where the page's new chat starts (startHint.ts `startFromContext`): the folder its first frame asks trust for. */
-  start?: { cwd?: string };
+  start?: { cwd?: string; chooseFolder?: boolean; noProject?: boolean };
 };
 
 type BootWindow = Window & {
@@ -73,6 +85,10 @@ type BootWindow = Window & {
 const MINIMAL_TEMPLATES = new Set(["minimal", "cards", "default", "composer", "threads", "console", "terminal"]);
 const INPUT_READY_FALLBACK_MS = 300;
 const EARLY_CALL_ID_BASE = 1_500_000_000;
+const DEFAULT_PLACEHOLDER = "Ask anything, search, or enter a URL";
+const LAST_PICK_STORAGE_KEY = "cmux.acpmux.lastPick";
+const HARNESS_CATALOG_STORAGE_KEY = "cmux.acpmux.harnessCatalog.v1";
+const SVG_NS = "http://www.w3.org/2000/svg";
 let nextEarlyCallId = EARLY_CALL_ID_BASE;
 
 function isMinimalBootContext(ctx: BootNewTabContext | undefined): ctx is BootNewTabContext {
@@ -128,6 +144,247 @@ function normalizeDirection(value: string | null | undefined): "forward" | "back
   return "none";
 }
 
+function trimTrailingSlash(p: string): string {
+  return p.replace(/\/+$/, "");
+}
+
+function resolveStartFolder(ctx: BootNewTabContext): string | undefined {
+  if (ctx.start?.noProject === true) return undefined;
+  const candidate = ctx.start?.cwd || ctx.startedProject || ctx.cwd;
+  if (!candidate || typeof candidate !== "string") return undefined;
+  const clean = trimTrailingSlash(candidate);
+  if (!clean) return undefined;
+  if (ctx.home && clean === trimTrailingSlash(ctx.home)) return undefined;
+  if (/^\/(?:(?:Users|home)(?:\/[^/]+)?)?$/.test(clean)) return undefined;
+  if (/\/\.cmux\/agent-home(?:\/|$)/.test(clean)) return undefined;
+  return clean;
+}
+
+function folderBasename(folder: string): string {
+  const idx = folder.lastIndexOf("/");
+  return idx >= 0 ? folder.slice(idx + 1) : folder;
+}
+
+type StoredCatalogEntry = {
+  id?: string;
+  name?: string;
+  models?: Array<{ id?: string; name?: string; shortName?: string }>;
+};
+
+function readStoredCatalog(win: Window): StoredCatalogEntry[] {
+  try {
+    const raw = win.localStorage.getItem(HARNESS_CATALOG_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { catalog?: unknown } | null;
+    return Array.isArray(parsed?.catalog) ? (parsed.catalog as StoredCatalogEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function readStoredLastPick(win: Window): { global?: BootLastPick; folders?: Record<string, BootLastPick> } {
+  try {
+    const raw = win.localStorage.getItem(LAST_PICK_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as { global?: BootLastPick; folders?: Record<string, BootLastPick> } | null;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function resolveKnownAgentLabel(
+  ctx: BootNewTabContext,
+  folder: string | undefined,
+  win: Window,
+  cache: NewTabBootChromeCache,
+): string | undefined {
+  const stored = readStoredLastPick(win);
+  let harness: string | undefined;
+  let model: string | undefined;
+
+  if (ctx.startAs?.harness && ctx.startAs.place !== "cloud") {
+    harness = ctx.startAs.harness;
+    model = ctx.startAs.model;
+  }
+  if (!harness && folder) {
+    const folderPick = stored.folders?.[folder] ?? ctx.lastPicks?.folders?.find((entry) => entry.folder === folder);
+    if (folderPick?.harness) {
+      harness = folderPick.harness;
+      model = folderPick.model;
+    }
+  }
+  if (!harness) {
+    const globalPick = stored.global ?? ctx.lastPicks?.global;
+    if (globalPick?.harness) {
+      harness = globalPick.harness;
+      model = globalPick.model;
+    }
+  }
+  if (!harness && ctx.lastAgent) {
+    harness = ctx.lastAgent;
+  }
+  if (!harness && !model) return undefined;
+
+  const catalog = readStoredCatalog(win);
+  const entry = harness ? catalog.find((item) => item.id === harness) : undefined;
+  if (model && model !== "default") {
+    const modelEntry = entry?.models?.find((item) => item.id === model);
+    if (modelEntry?.shortName) return modelEntry.shortName;
+    if (modelEntry?.name) return modelEntry.name;
+    if (cache.modelLabels?.[model]) return cache.modelLabels[model];
+  }
+  if (entry?.name) return entry.name;
+  if (harness && cache.harnessLabels?.[harness]) return cache.harnessLabels[harness];
+  return harness;
+}
+
+function svgIcon(doc: Document, paths: string[], size = 14): SVGSVGElement {
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of paths) {
+    const path = doc.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.4");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+function populateBootChrome(
+  doc: Document,
+  win: Window,
+  section: HTMLElement,
+  input: HTMLTextAreaElement,
+  ctx: BootNewTabContext,
+): HTMLButtonElement | null {
+  const cache = readBootChromeCache(win);
+  const placeholder =
+    (typeof ctx.placeholder === "string" && ctx.placeholder.length > 0 ? ctx.placeholder : undefined) ??
+    cache.placeholder ??
+    DEFAULT_PLACEHOLDER;
+  input.placeholder = placeholder;
+
+  const folder = resolveStartFolder(ctx);
+  const strip = section.querySelector(".nt-above .acpmux-composer-strip");
+  if (strip && strip.childElementCount === 0) {
+    const context = doc.createElement("div");
+    context.className = "acpmux-composer-context";
+    const leading = doc.createElement("div");
+    leading.className = "acpmux-location-leading";
+
+    const folderPicker = doc.createElement("span");
+    folderPicker.className = "acpmux-location-picker";
+    const folderLabel = folder ? folderBasename(folder) : (cache.noFolder ?? "No folder");
+    const folderChip = doc.createElement("span");
+    folderChip.className = "acpmux-location-button nt-boot-chip";
+    folderChip.appendChild(
+      svgIcon(
+        doc,
+        [
+          "M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.4h5a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.5Z",
+        ],
+        13,
+      ),
+    );
+    const folderText = doc.createElement("span");
+    folderText.className = "acpmux-location-label";
+    folderText.textContent = folderLabel;
+    folderChip.appendChild(folderText);
+    folderPicker.appendChild(folderChip);
+    leading.appendChild(folderPicker);
+
+    const machinePicker = doc.createElement("span");
+    machinePicker.className = "acpmux-location-picker";
+    machinePicker.dataset.kind = "computer";
+    const machineLabel =
+      (typeof ctx.host === "string" && ctx.host.length > 0 ? ctx.host : undefined) ?? cache.localMachine ?? "This Mac";
+    const machineChip = doc.createElement("span");
+    machineChip.className = "acpmux-location-button nt-boot-chip";
+    machineChip.appendChild(
+      svgIcon(
+        doc,
+        ["M3.2 4h9.6a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z", "M1.8 12.8h12.4"],
+        13,
+      ),
+    );
+    const machineText = doc.createElement("span");
+    machineText.className = "acpmux-location-label";
+    machineText.textContent = machineLabel;
+    machineChip.appendChild(machineText);
+    machinePicker.appendChild(machineChip);
+    leading.appendChild(machinePicker);
+
+    context.appendChild(leading);
+    strip.appendChild(context);
+  }
+
+  const inputRow = section.querySelector(".nt-input");
+  const foot = section.querySelector(".nt-foot");
+  if (inputRow && foot) {
+    if (!inputRow.querySelector("[data-nt-boot-plus]")) {
+      const plusWrap = doc.createElement("div");
+      plusWrap.className = "acpmux-picker acpmux-newtab-plus nt-split-plus nt-boot-plus";
+      plusWrap.setAttribute("data-nt-boot-plus", "");
+      plusWrap.setAttribute("aria-hidden", "true");
+      const plusBtn = doc.createElement("button");
+      plusBtn.type = "button";
+      plusBtn.className = "acpmux-picker-button";
+      plusBtn.tabIndex = -1;
+      plusBtn.appendChild(svgIcon(doc, ["M8 3.2v9.6", "M3.2 8h9.6"], 14));
+      plusWrap.appendChild(plusBtn);
+      inputRow.insertBefore(plusWrap, foot);
+    }
+
+    const agentLabel = resolveKnownAgentLabel(ctx, folder, win, cache);
+    if (agentLabel && foot.childElementCount === 0) {
+      const footInner = doc.createElement("div");
+      footInner.className = "acpmux-composer-foot";
+      const modelWrap = doc.createElement("div");
+      modelWrap.className = "acpmux-model";
+      const chip = doc.createElement("span");
+      chip.className = "acpmux-picker-button nt-boot-chip";
+      const name = doc.createElement("span");
+      name.className = "acpmux-model-name";
+      name.textContent = agentLabel;
+      chip.appendChild(name);
+      modelWrap.appendChild(chip);
+      footInner.appendChild(modelWrap);
+      foot.appendChild(footInner);
+    }
+
+    let sendBtn = inputRow.querySelector<HTMLButtonElement>("[data-nt-boot-send]");
+    if (!sendBtn) {
+      const area = doc.createElement("div");
+      area.className = "acpmux-chrome-area nt-boot-pick";
+      const pickers = doc.createElement("div");
+      pickers.className = "nt-pickers";
+      const actions = doc.createElement("span");
+      actions.className = "acpmux-composer-actions";
+      sendBtn = doc.createElement("button");
+      sendBtn.type = "button";
+      sendBtn.className = "acpmux-send nt-send nt-boot-send";
+      sendBtn.setAttribute("data-nt-boot-send", "");
+      sendBtn.setAttribute("aria-label", "Send");
+      sendBtn.disabled = true;
+      sendBtn.appendChild(svgIcon(doc, ["M8 12.5V3.8", "M4.5 7.2 8 3.7l3.5 3.5"], 14));
+      actions.appendChild(sendBtn);
+      pickers.appendChild(actions);
+      area.appendChild(pickers);
+      inputRow.appendChild(area);
+    }
+    return sendBtn;
+  }
+  return null;
+}
+
 /**
  * Activates the prerendered `#nt-boot` overlay when `window.__cmuxNewTabContext` describes a minimal
  * New Tab page. Returns the active handle, or `undefined` when left hidden (chat tabs, parked spares,
@@ -142,12 +399,10 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement | null;
   if (!section || !input) return undefined;
 
-  if (typeof ctx.placeholder === "string" && ctx.placeholder.length > 0) {
-    input.placeholder = ctx.placeholder;
-  }
   if (typeof ctx.location === "string" && ctx.location.length > 0) {
     input.value = ctx.location;
   }
+  const sendBtn = populateBootChrome(doc, win, section, input, ctx);
 
   const chosenLang = bootWin.__cmuxAppLanguage;
   const earlyLang =
@@ -175,6 +430,14 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   const compositionWaiters = new Set<() => void>();
   const cleanups: Array<() => void> = [];
 
+  const syncSendReady = () => {
+    if (!sendBtn) return;
+    const ready = input.value.trim().length > 0;
+    sendBtn.disabled = !ready;
+    sendBtn.classList.toggle("acpmux-send-ready", ready);
+  };
+  syncSendReady();
+
   const syncHeight = () => {
     if (input.scrollHeight <= 0) return;
     input.style.height = "auto";
@@ -190,6 +453,7 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   };
   const onCompositionEndEvent = () => {
     composing = false;
+    syncSendReady();
     if (compositionWaiters.size === 0) return;
     const waiters = Array.from(compositionWaiters);
     compositionWaiters.clear();
@@ -202,16 +466,25 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   const onInput = () => {
     touched = true;
     syncHeight();
+    syncSendReady();
   };
   const onPaste = () => {
     touched = true;
+    queueMicrotask(syncSendReady);
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !composing) {
       event.preventDefault();
       pendingSubmit = { cmd: event.metaKey || event.ctrlKey, alt: event.altKey };
       touched = true;
+      if (sendBtn && input.value.trim().length > 0) sendBtn.dataset.starting = "";
     }
+  };
+  const onSendClick = () => {
+    if (consumed || input.value.trim().length === 0) return;
+    pendingSubmit = { cmd: false, alt: false };
+    touched = true;
+    if (sendBtn) sendBtn.dataset.starting = "";
   };
 
   input.addEventListener("compositionstart", onCompositionStart);
@@ -220,6 +493,7 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   input.addEventListener("input", onInput);
   input.addEventListener("paste", onPaste);
   input.addEventListener("keydown", onKeyDown);
+  sendBtn?.addEventListener("click", onSendClick);
 
   cleanups.push(() => {
     input.removeEventListener("compositionstart", onCompositionStart);
@@ -228,6 +502,7 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
     input.removeEventListener("input", onInput);
     input.removeEventListener("paste", onPaste);
     input.removeEventListener("keydown", onKeyDown);
+    sendBtn?.removeEventListener("click", onSendClick);
   });
 
   // Focus synchronously so `PageInputReadiness` sees `focusin` on TEXTAREA at t~0ms.
@@ -332,15 +607,17 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
       };
     },
     consume(): NewTabBootState {
-      const snapshot = readState();
-      if (consumed) return snapshot;
+      const state = readState();
+      if (consumed) return state;
       consumed = true;
       compositionWaiters.clear();
       for (const cleanup of cleanups.splice(0)) cleanup();
       delete doc.documentElement.dataset.ntBootActive;
       section.remove();
-      if (bootWin.__cmuxNewTabBoot === handle) delete bootWin.__cmuxNewTabBoot;
-      return snapshot;
+      if (bootWin.__cmuxNewTabBoot === handle) {
+        delete bootWin.__cmuxNewTabBoot;
+      }
+      return state;
     },
   };
 
@@ -348,6 +625,6 @@ export function initNewTabBoot(doc: Document = document, win: Window = window): 
   return handle;
 }
 
-if (typeof document !== "undefined" && typeof window !== "undefined") {
+if (typeof window !== "undefined" && typeof document !== "undefined" && document.getElementById("nt-boot")) {
   initNewTabBoot(document, window);
 }
