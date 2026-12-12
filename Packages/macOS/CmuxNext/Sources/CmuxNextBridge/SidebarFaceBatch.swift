@@ -46,6 +46,12 @@ public final class SidebarFaceBatch {
     /// Held by a row batch between its begin and its run (`SidebarMapping.FaceRowBatch`); a batch begun meanwhile
     /// takes buffers of its own.
     var inUse = false
+    /// Whether a feed's pass keeps its sections from the last one (`keeping`): on unless `CMUX_NEXT_SIDEBAR_PASS_BY_CHANGE=0`, or a test's word.
+    public var keepsSections = SidebarRowIdentities.asked
+    /// The kept sections of the feed whose pass uses these buffers (`keeping`); the feed owns them.
+    weak var kept: SidebarKeptSections?
+    /// What the pass's row source hands every row by value (the Chiefs' faces): a kept section stands while it is the same.
+    public var rowInputs: AnyHashable?
 
     /// `home`: the folder local rows shorten to `~` (nil: this Mac's home).
     public init(home: String? = nil) {

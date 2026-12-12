@@ -64,16 +64,37 @@ nonisolated struct SidebarRowIndex: Sendable {
         }
     }
 
+    /// Where `rows` lists `id`, looked for from `near` outward: a set that adds or closes a few rows moves the others a
+    /// few places, so the row is found in about as many steps.
+    static func position(of id: WorkspaceID, near: Int, in rows: [SidebarWorkspace]) -> Int? {
+        var down = min(near, rows.count - 1), up = down + 1
+        while down >= 0 || up < rows.count {
+            if down >= 0 { if rows[down].id == id { return down }; down -= 1 }
+            if up < rows.count { if rows[up].id == id { return up }; up += 1 }
+        }
+        return nil
+    }
+
+    /// `patch` as the row listed at `listed`'s place: that copy's row state, machine and document marks stay, as a
+    /// patch leaves them (`SidebarModel.patchWorkspaces`).
+    static func row(_ patch: SidebarWorkspace, at listed: SidebarWorkspace) -> SidebarWorkspace {
+        var row = patch
+        (row.rowState, row.machineID, row.isArchived, row.isPinnedInGroup) = (listed.rowState, listed.machineID, listed.isArchived, listed.isPinnedInGroup)
+        return row
+    }
+
     /// Writes each of `rows` over its listed rows in `sections` in place, through the paths this index holds for
     /// them (each copy keeps its row state and machine, as `patching` does): a row change visits that row's paths
-    /// only, the same at 3,000 rows as at 10.
-    func patch(_ rows: [SidebarWorkspace], in sections: inout [SidebarSection]) {
+    /// only, the same at 3,000 rows as at 10. `keepingDocumentMarks`: each copy also keeps what the sidebar document
+    /// set on its row (archived, pinned in its group), for rows the feed made without the document.
+    func patch(_ rows: some Sequence<SidebarWorkspace>, in sections: inout [SidebarSection], keepingDocumentMarks: Bool = false) {
         for row in rows {
             for path in paths(of: row.id) {
                 let old = Self.workspace(at: path, in: sections)
                 var copy = row
                 copy.rowState = old.rowState
                 copy.machineID = old.machineID
+                if keepingDocumentMarks { (copy.isArchived, copy.isPinnedInGroup) = (old.isArchived, old.isPinnedInGroup) }
                 Self.set(copy, at: path, in: &sections)
             }
         }
@@ -147,11 +168,15 @@ extension SidebarListView {
         var heightChanged = false
         let shownCard = hoverCard.shownID
         let shownGroupCard = hoverCard.shownGroupID
+        // Over rows of an earlier set than the model's the list's sections and groups stay as it drew them: a fold
+        // splices them, and the set's reload takes the model's (`drawsEarlierSet`).
+        let earlier = drawsEarlierSet
         for ws in patched {
             // The hover cards show no "Now:" step: a working agent's new step (many a second) rebuilds no card.
             let previous = workspaces[ws.id]
             let cardChanged = previous.map { var old = $0; old.agentStep = ws.agentStep; return old != ws } ?? true
             workspaces[ws.id] = ws
+            var written: GroupID? // the group whose copy here took the row
             for path in model.rowIndex?.paths(of: ws.id) ?? [] {
                 let modelRows = model.sections
                 let sectionID = modelRows[path.section].id
@@ -163,17 +188,20 @@ extension SidebarListView {
                 let nodeID = modelRows[path.section].nodes[path.node].id
                 if sections[sectionID].map({ SidebarRowIndex.lists(ws.id, in: nodeID, node: path.node, member: path.member, in: $0.nodes) }) == true {
                     sections[sectionID]?.setRow(listed, node: path.node, member: path.member)
-                } else if !awaitsRemovalSplice(in: sectionID) {
+                } else if !awaitsRemovalSplice(in: sectionID), !earlier, !reloadDelta.isOn {
                     sections[sectionID] = modelRows[path.section] // another arrangement than the shown one: as the model has it
-                }
+                } // With the delta the list keeps the arrangement it drew: the next reload reads the change from it.
                 // A group header draws its members' activity and unread total when
                 // collapsed, where the member has no row: configure it whatever shows.
                 if let member = path.member, case let .group(modelGroup) = modelRows[path.section].nodes[path.node] {
                     let groupID = modelGroup.id
                     if groups[groupID].map({ $0.workspaces.indices.contains(member) && $0.workspaces[member].id == ws.id }) == true {
                         groups[groupID]?.workspaces[member] = listed
-                    } else {
+                        written = groupID
+                    } else if !earlier {
                         groups[groupID] = modelGroup
+                    } else if patchDrawnMember(listed, near: member, in: groupID) {
+                        written = groupID // the set moved the row inside its group: the same member, another place
                     }
                     reconfigure(.group(groupID))
                     // The shown card is this group's or an ancestor's: a parent's card counts its subgroups.
@@ -198,6 +226,8 @@ extension SidebarListView {
                 }
                 continue
             }
+            // The set took the row out of the group the list draws it in: that group's copy and header take the patch.
+            if earlier, let drawn = row.group, drawn != written, patchDrawnMember(ws, near: row.siblingIndex, in: drawn) { reconfigure(.group(drawn)) }
             let o = options ?? self.options(includeGap: true)
             options = o
             var content = o.rowContent(ws, machine: SidebarLayout.machineLabel(section, options: o))
@@ -237,6 +267,19 @@ extension SidebarListView {
     private func reconfigure(_ key: SidebarRowKey) {
         guard let view = rowViews[key], let row = displayed.row(for: key) else { return }
         configure(view, row: row, animated: false)
+    }
+}
+
+extension SidebarListViewComponents {
+    /// Writes `row` over the member of its id in the list's own copy of `group`, which lists it at another place than
+    /// the model does (`SidebarRowIndex.position(of:near:in:)`); the copy keeps its own row state and marks. False
+    /// when that copy lists no such member.
+    func patchDrawnMember(_ row: SidebarWorkspace, near: Int, in group: GroupID) -> Bool {
+        // (Each read of the cache ends before the write: a copy held over it would make the write copy every member.)
+        guard let at = groups[group].flatMap({ SidebarRowIndex.position(of: row.id, near: near, in: $0.workspaces) }),
+              let listed = groups[group]?.workspaces[at] else { return false }
+        groups[group]?.workspaces[at] = SidebarRowIndex.row(row, at: listed)
+        return true
     }
 }
 

@@ -137,35 +137,63 @@ public struct SidebarMapping {
                                 harnessIcons: @escaping () -> HarnessIconLookup = { .none }, faces: SidebarFaceBatch? = nil) -> [SidebarRowSection] {
         // A personal group's icon lives on the home daemon, whichever machine's section shows it.
         func groupImage(_ icon: String) -> SidebarFavicon? { groupIconAsset.map { $0(icon) } ?? iconAsset(icon) }
-        let batch = FaceRowBatch(mapping: self, options: FaceOptions(
+        let options = FaceOptions(
             machine: machine.id, showsUnread: showsUnread, selectedTab: selectedTab, focusedPane: focusedPane,
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
-            homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
+            homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces)
+        let keeps = rowSource == nil ? nil : faces?.kept?.begin(machine.id, mapping: self, options: options, asksListings: listing != nil)
+        let batch = keeps?.batch ?? FaceRowBatch(mapping: self, options: options)
+        batch.request = { workspace in
+            FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
+                           newTabPages: isNewTabPage.map { workspace.newTabPages($0) } ?? newTabPages)
+        }
+        let held = daemonSections.map { keeps?.rows(of: $0) }
         // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
         // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
         // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
         // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
-        let listed = daemonSections.map { section in
-            section.workspaces.filter { workspace in
-                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
-                return listing?(workspace, lists) ?? lists()
+        // In a section whose members changed, a member the last pass listed stands as the feed holds its row
+        // (`SidebarKeptSections.Machine.standing`): no listing is asked of it and it is not named. `stood` holds, for
+        // each listed workspace of those sections in order, its standing row, or nil for one the pass names.
+        var listed: [[WorkspaceModel]] = []
+        var stood: [SidebarWorkspace?] = []
+        for (section, whole) in zip(daemonSections, held) {
+            guard whole == nil else {
+                listed.append([])
+                continue
             }
+            var standing = (keeps?.standing(in: section) ?? []).makeIterator()
+            var members: [WorkspaceModel] = []
+            for workspace in section.workspaces {
+                if let answer = standing.next(), let row = answer {
+                    members.append(workspace)
+                    stood.append(row)
+                    continue
+                }
+                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
+                guard listing?(workspace, lists) ?? lists() else { continue }
+                members.append(workspace)
+                stood.append(nil)
+            }
+            listed.append(members)
         }
         let workspaces = Array(listed.joined())
-        let makes = workspaces.map { workspace in
-            batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
-                               newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
-            }
+        let naming: [WorkspaceModel] = zip(workspaces, stood).compactMap { workspace, row in row == nil ? workspace : nil }
+        let makes = naming.map(batch.make)
+        let fresh = rowSource.map { source in zip(naming, makes).map { source($0, machine.id, $1) } }
+            ?? zip(naming, SidebarRowFeed.Make.rows(makes)).map { $1 ?? Self.unmapped($0, machine: machine.id) }
+        var named = fresh[...]
+        let mapped: [SidebarWorkspace] = zip(workspaces, stood).map { workspace, row in
+            if let row { return row }
+            return named.popFirst() ?? Self.unmapped(workspace, machine: machine.id)
         }
-        let mapped = rowSource.map { source in zip(workspaces, makes).map { source($0, machine.id, $1) } }
-            ?? zip(workspaces, SidebarRowFeed.Make.rows(makes)).map { $1 ?? Self.unmapped($0, machine: machine.id) }
         var rest = mapped[...]
         var nodes: [SidebarNode] = []
-        for (section, members) in zip(daemonSections, listed) {
-            let rows = Array(rest.prefix(members.count))
+        for (index, (section, members)) in zip(daemonSections, listed).enumerated() {
+            let rows = held[index] ?? Array(rest.prefix(members.count))
             rest = rest.dropFirst(members.count)
+            if held[index] == nil { keeps?.keep(section, rows: rows, listed: members) }
             if let group = section.group {
                 var made = SidebarGroup(
                     id: GroupID(group.id.rawValue),
@@ -188,11 +216,6 @@ public struct SidebarMapping {
             }
         }
         return [SidebarRowSection(kind: .machine(machine), nodes: nodes)]
-    }
-
-    /// The tabs of `workspace` that `isPage` calls New Tab pages.
-    static func newTabPages(of workspace: WorkspaceModel, _ isPage: (WorkspaceModel, TabModel) -> Bool) -> Set<String> {
-        Set(workspace.screens.flatMap(\.panes).flatMap(\.tabs).filter { isPage(workspace, $0) }.map(\.id))
     }
 
     /// `showsUnread: false` hides the unread badge (`notifications.attention.showOnSidebar`).
@@ -386,52 +409,6 @@ public struct SidebarMapping {
         listed.model = tab.agentSession.flatMap(turns.detail(for:))?.model.flatMap { $0.isEmpty ? nil : $0 }
         if commandStart(tab) != nil { listed.command = process }
         if let remote = tab.remote, !remote.sessionName.isEmpty { listed.machine = remote.sessionName }
-    }
-
-    /// A page's path for the hover card's tab rows ("/manaflow-ai/cmux/pull/12"), without its query or
-    /// fragment; nil for a root or blank page.
-    static func pagePath(_ url: String?) -> String? {
-        guard let url, let components = URLComponents(string: url), components.host?.isEmpty == false else { return nil }
-        var path = components.path
-        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
-        return path.isEmpty || path == "/" ? nil : path
-    }
-
-    /// The site's own icon address ("https://github.com/favicon.ico") for a page whose record names no
-    /// favicon (a restored tab never loaded); nil for a page that is not http(s), and for a loopback page,
-    /// whose icon may belong to another machine's forwarded port (never guessed onto this Mac's).
-    public static func siteFavicon(_ url: String?) -> String? {
-        guard let url, let components = URLComponents(string: url), let scheme = components.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", let host = components.host?.lowercased(), !host.isEmpty,
-              !isLoopback(host) else { return nil }
-        var site = URLComponents()
-        site.scheme = scheme
-        site.host = host
-        site.port = components.port
-        site.path = "/favicon.ico"
-        return site.string
-    }
-
-    /// A page's favicon address: the one its record names, else the site's own (`siteFavicon`), so a restored
-    /// page that never loaded shows its site and not a bare globe (Leo 2026-11-01: "there's no symbols").
-    public static func favicon(_ recorded: String?, page url: String?) -> String? {
-        recorded.flatMap { $0.isEmpty ? nil : $0 } ?? siteFavicon(url)
-    }
-
-    private static func isLoopback(_ host: String) -> Bool {
-        host == "localhost" || host.hasSuffix(".localhost") || host.hasPrefix("127.") || host == "[::1]" || host == "::1" || host == "0.0.0.0"
-    }
-
-    /// Whether `tab` is a site page (a browser tab on a host, not a New Tab page): the tabs that show a favicon.
-    static func isSite(_ tab: TabModel?, newTabPages: Set<String>) -> Bool {
-        guard let tab, tab.kind == .browser, !newTabPages.contains(tab.id) else { return false }
-        return pageHost(tab.url) != nil
-    }
-
-    /// A page's host for the hover card's tab rows ("github.com"); nil for a blank or local page.
-    static func pageHost(_ url: String?) -> String? {
-        guard let url, let host = URL(string: url)?.host(), !host.isEmpty else { return nil }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     private static func trimmingSlash(_ path: String) -> String {

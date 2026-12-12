@@ -158,14 +158,14 @@ public final class SidebarDocSections {
     /// member of its group there. `unplacedOrder` orders those rows (the App's
     /// personal order, newest first under `top`); it runs only when there are some. `room`: the window's space; a
     /// group with no workspace at all lists only in its own space (`Group.lists(inRoom:)`), nil lists it everywhere;
-    /// `spaces`: the spaces that exist (one of a gone space is the default space's).
+    /// `spaces`: the spaces that exist (one of a gone space is the default space's). `identities`: each workspace's resource id asked of the table, not read from its model; nil reads the models.
     public func sections(_ projection: SidebarDocProjection, session: String, workspaces: [WorkspaceModel], room: String? = nil,
-                         spaces: Set<String>? = nil,
+                         spaces: Set<String>? = nil, identities: SidebarRowIdentities? = nil,
                          unplacedOrder: ([WorkspaceModel]) -> [WorkspaceModel] = { $0 }) -> [CmuxNextDaemon.SidebarSection] {
         // Held slots and new-row anchors are per session and space: each space lists its own subset of the
         // session's workspaces, so rendering one space must not drop another's (review F2 on #37908).
         let roomKey = room.map { "\(session)\u{1F}\($0)" } ?? session
-        let byResource = Dictionary(workspaces.compactMap { w in w.resourceID.map { ($0.rawValue, w) } }, uniquingKeysWith: { first, _ in first })
+        let byResource = Dictionary(workspaces.compactMap { w in SidebarRowIdentities.resource(of: w, identities).map { ($0, w) } }, uniquingKeysWith: { first, _ in first })
         var sections: [CmuxNextDaemon.SidebarSection] = []
         var loose: [WorkspaceModel] = []
         var listed = Set<String>()
@@ -224,7 +224,7 @@ public final class SidebarDocSections {
             sections.append(CmuxNextDaemon.SidebarSection(group: model(group), workspaces: members))
         }
         let placed = projection.placedBySession[session] ?? []
-        var unplaced = workspaces.filter { w in !listed.contains(w.id) && !(w.resourceID.map { placed.contains($0.rawValue) } ?? false) }
+        var unplaced = workspaces.filter { w in !listed.contains(w.id) && !(SidebarRowIdentities.resource(of: w, identities).map { placed.contains($0) } ?? false) }
         // One that listed before keeps its slot (its group, under the same row) until the document places it again.
         let waiting = holdSlots(unplaced, session: roomKey, in: &sections, machineSections: &machineSections)
         let held = Set(unplaced.map(\.id)).subtracting(waiting.map(\.id))
