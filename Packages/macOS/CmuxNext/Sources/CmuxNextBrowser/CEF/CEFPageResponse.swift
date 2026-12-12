@@ -35,13 +35,13 @@ public nonisolated struct CEFPageResponse: Sendable, Equatable {
 }
 
 public extension CEFPageResponse {
-    /// The page host's answer (``PageChromiumResponse``) as the shim takes it.
     /// `read`'s answer as Chromium takes it, still read off the main actor.
-    static func detached(_ read: @escaping @Sendable () async -> PageChromiumResponse) -> @Sendable () async -> CEFPageResponse {
+    nonisolated static func detached(_ read: @escaping @Sendable () async -> PageChromiumResponse) -> @Sendable () async -> CEFPageResponse {
         { CEFPageResponse(await read()) }
     }
 
-    init(_ answer: PageChromiumResponse) {
+    /// The page host's answer (``PageChromiumResponse``) as the shim takes it.
+    nonisolated init(_ answer: PageChromiumResponse) {
         self.init(status: answer.status, mimeType: answer.mimeType, body: answer.body, rangeHeaders: answer.rangeHeaders, csp: answer.csp)
     }
 }
