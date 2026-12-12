@@ -556,17 +556,34 @@ export async function applySessionAccountPick(
   }
 }
 
+// Preserve protocol codes, never raw daemon messages, account identifiers or credential details.
+function familyAccountFailureCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  const { code, reason } = error as { code?: unknown; reason?: unknown };
+  if (typeof code === "string" && /^transport\.[a-z_]{1,64}$/.test(code)) return code;
+  if (
+    reason === "route.invalid" ||
+    reason === "route.not_found" ||
+    reason === "route.unavailable" ||
+    reason === "chatgpt.app_server_required"
+  )
+    return reason;
+  return typeof code === "number" && Number.isInteger(code) ? `RPC ${code}` : undefined;
+}
+
 async function applyFamilyAccountPick(
   accounts: ChatAccounts,
   targetFamily: string,
   routeId: string | null,
-): Promise<boolean> {
-  if (!accounts.setDefault) return false;
+): Promise<{ ok: true } | { ok: false; code?: string }> {
+  if (!accounts.setDefault) return { ok: false };
   try {
     await accounts.setDefault(targetFamily, routeId);
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (error) {
+    const code = familyAccountFailureCode(error);
+    console.warn("account menu: setting the family route failed", code ?? "unknown");
+    return { ok: false, code };
   }
 }
 
@@ -578,6 +595,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   const [list, setList] = useState<ChatAccountList>();
   const [failed, setFailed] = useState(false);
   const [switchFailed, setSwitchFailed] = useState(false);
+  const [switchFailureCode, setSwitchFailureCode] = useState<string>();
   const [reloadTick, setReloadTick] = useState(0);
   // An account was picked here for this chat: the sign-in the chat last reported (`signIn`) is the
   // one before the switch until its agent restarts on the new one.
@@ -620,6 +638,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     pickFor.current = scopeKey;
     setList(undefined);
     setSwitchFailed(false);
+    setSwitchFailureCode(undefined);
     setPicked(false);
   }, [scopeKey]);
   const pick = async (routeId: string | null): Promise<boolean> => {
@@ -664,10 +683,11 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           }
         : old,
     );
-    const ok = await applyFamilyAccountPick(accounts, targetFamily, routeId);
+    const result = await applyFamilyAccountPick(accounts, targetFamily, routeId);
     if (pickFor.current === forScope) {
-      if (ok) {
+      if (result.ok) {
         setSwitchFailed(false);
+        setSwitchFailureCode(undefined);
         // Again after the switch: a list read that was running when the person picked can land in
         // between with the old account active.
         setList((old) =>
@@ -680,10 +700,11 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
         );
       } else {
         setSwitchFailed(true);
+        setSwitchFailureCode(result.code);
         setReloadTick((tick) => tick + 1);
       }
     }
-    return ok;
+    return result.ok;
   };
-  return { list, failed, switchFailed, picked, pick, reload };
+  return { list, failed, switchFailed, switchFailureCode, picked, pick, reload };
 }

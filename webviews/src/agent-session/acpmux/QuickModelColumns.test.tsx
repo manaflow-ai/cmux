@@ -193,6 +193,8 @@ function Harness({
     },
     setDefault: async (family, routeId) => {
       calls.defaults.push(`${family}:${routeId}`);
+      if (session.familySwitchErrorCode)
+        throw Object.assign(new Error("private diagnostic text"), { code: session.familySwitchErrorCode });
       if (session.failSwitch) throw new Error("route.unavailable");
     },
     ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
@@ -321,6 +323,7 @@ type Session = {
   noSessionId?: boolean;
   noEffort?: boolean;
   failSwitch?: boolean;
+  familySwitchErrorCode?: string;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
@@ -2650,6 +2653,36 @@ test("New Tab lists and switches family accounts via listFamily and setDefault w
     "Personal Codex",
   ]);
   expect(rows[2]!.hasAttribute("data-current")).toBe(true);
+});
+
+test("New Tab keeps the previous Claude account and names a refused setup-token switch", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    noSessionId: true,
+    familySwitchErrorCode: "transport.method_refused",
+    listFamily: (family) => ({
+      family,
+      active: "work-claude",
+      scope: "family",
+      accounts: [
+        { id: "work-claude", name: "Work Claude", kind: "direct-subscription", signedIn: true },
+        { id: "setup-token", name: "Setup token", kind: "claude-token", signedIn: true },
+      ],
+    }),
+  });
+  await openCard();
+  const token = [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+    node.textContent?.includes("Setup token"),
+  )!;
+  await click(token);
+  await settle();
+  expect(calls.routes).toEqual([]);
+  expect(calls.defaults).toEqual(["claude:setup-token"]);
+  expect(accountsPanel()!.textContent).toContain("Couldn’t switch account");
+  expect(accountsPanel()!.textContent).toContain("transport.method_refused");
+  expect(accountsPanel()!.textContent).not.toContain("private diagnostic text");
+  const active = accountsPanel()!.querySelector(".acpmux-cols-acct-row[data-current]");
+  expect(active?.querySelector(".acpmux-cols-name")?.textContent).toBe("Work Claude");
 });
 
 test("active added route or activeFamilyRoutes prevents signed-out built-in note from marking codex-app-server unsigned", async () => {
