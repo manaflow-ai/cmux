@@ -199,14 +199,18 @@ echo provenance > "$2.ref"
         write("scripts/cmux-next/build-screen-sharing-helper.sh", "#!/bin/sh\nexit 0\n")
         wrapper = scripts / "nightly-steps/app-build-mobile-host.sh"
         builds = root / "builds"
+        runner_home = tmp / "home"
+        helper_cache = runner_home / "Library/Caches/cmux-nightly-next/host-caches"
 
         def run_wrapper(name, keys):
             runner = tmp / name
             runner.mkdir()
             state = runner / "nightly-helper-builds"
             env = dict(os.environ, RUNNER_TEMP=str(runner), GITHUB_ENV=str(runner / "env"),
-                       GITHUB_WORKSPACE=str(root), NIGHTLY_COMPILE_ARCHS="arm64", RUNNER_NAME="test", **keys)
+                       GITHUB_WORKSPACE=str(root), NIGHTLY_COMPILE_ARCHS="arm64", RUNNER_NAME="test-glaeda-1",
+                       HOME=str(runner_home), **keys)
             env.pop("CMUX_NEXT_MOBILE_HOST_CACHE", None)
+            env.pop("CMUX_NEXT_SCREEN_HELPER_CACHE", None)
             subprocess.run(["bash", str(wrapper)], cwd=root, env=env, check=True, capture_output=True)
             for helper in ("mobile-host", "screen-sharing-helper"):
                 log = subprocess.check_output([sys.executable, "scripts/ci/background_build.py", "join",
@@ -215,7 +219,10 @@ echo provenance > "$2.ref"
                 if helper == "mobile-host":
                     host_log = log
             output = runner / "cmux-next-mobile-host/cmux-mobile-host"
-            self.assertIn(f"CMUX_NEXT_MOBILE_HOST_PENDING_BIN={output}", (runner / "env").read_text())
+            recorded_env = (runner / "env").read_text().splitlines()
+            self.assertIn(f"CMUX_NEXT_MOBILE_HOST_PENDING_BIN={output}", recorded_env)
+            self.assertIn(f"CMUX_NEXT_MOBILE_HOST_CACHE={helper_cache / 'cmux-mobile-host'}", recorded_env)
+            self.assertIn(f"CMUX_NEXT_SCREEN_HELPER_CACHE={helper_cache / 'screen-sharing-helper'}", recorded_env)
             self.assertEqual(output.read_text(), "host\n")
             self.assertEqual(output.with_name(output.name + ".ref").read_text(), "provenance\n")
             return host_log
