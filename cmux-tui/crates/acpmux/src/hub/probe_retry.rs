@@ -57,6 +57,9 @@ pub(crate) enum AfterFailure {
 #[derive(Debug, Default)]
 pub(crate) struct ProbeRetries {
     failures: HashMap<String, usize>,
+    /// Each harness's latest scheduled retry: an answer or a newer retry supersedes a waiting one,
+    /// so a timer from an ended streak never spends a try of the next.
+    tokens: HashMap<String, u64>,
     /// Harnesses whose chat start was refused (sign-in, auth): stands until an answer.
     confirmed: std::collections::HashSet<String>,
 }
@@ -79,7 +82,24 @@ impl ProbeRetries {
     /// `harness` answered (a probe listed, a chat started): its streak ends. Whether it was checking.
     pub(crate) fn answered(&mut self, harness: &str) -> bool {
         self.confirmed.remove(harness);
+        self.supersede(harness);
         self.failures.remove(harness).is_some_and(|n| n <= PROBE_RETRY_DELAYS.len())
+    }
+
+    /// A retry of `harness` is scheduled: it runs only while this token is still the latest.
+    pub(crate) fn schedule(&mut self, harness: &str) -> u64 {
+        self.supersede(harness)
+    }
+
+    /// Whether the retry holding `token` is still `harness`'s latest (no answer, no newer retry).
+    pub(crate) fn current(&self, harness: &str, token: u64) -> bool {
+        self.tokens.get(harness) == Some(&token)
+    }
+
+    fn supersede(&mut self, harness: &str) -> u64 {
+        let token = self.tokens.entry(harness.to_owned()).or_insert(0);
+        *token = token.wrapping_add(1);
+        *token
     }
 
     /// A chat start of `harness` was refused (sign-in, auth): no probe failure clears it.
@@ -167,13 +187,25 @@ impl Hub {
                 if !confirmed && (stale || tries == 0) {
                     self.announce_harnesses().await;
                 }
+                let token = self
+                    .probe_retries
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .schedule(harness);
                 let hub = self.clone();
                 let name = harness.to_owned();
                 // Owned by the hub's scope: its close ends a retry still waiting (check-spawn-owner).
-                let retry = retry_probe(hub, name, kind);
                 self.scope.spawn_named("model-probe-retry", async move {
                     tokio::time::sleep(wait).await;
-                    retry.await;
+                    // An answer or a newer retry since: this one is stale and spends no try.
+                    let current = hub
+                        .probe_retries
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .current(&name, token);
+                    if current {
+                        retry_probe(hub, name, kind).await;
+                    }
                 });
             }
         }
@@ -217,6 +249,25 @@ mod tests {
         assert_eq!(retries.failed("codex"), AfterFailure::Retry(0));
         assert!(retries.answered("codex"));
         assert!(!retries.checking("codex"));
+    }
+
+    /// A retry timer from a streak that an answer ended never runs in the next streak, and a
+    /// newer retry supersedes an older one still waiting.
+    #[test]
+    fn a_retry_from_an_ended_streak_is_stale() {
+        let mut retries = ProbeRetries::default();
+        retries.failed("codex");
+        let old = retries.schedule("codex");
+        assert!(retries.current("codex", old));
+        retries.answered("codex");
+        assert!(!retries.current("codex", old), "the answer ended its streak");
+        retries.failed("codex");
+        let new = retries.schedule("codex");
+        assert!(!retries.current("codex", old), "the old timer spends no try of the new streak");
+        assert!(retries.current("codex", new));
+        let newer = retries.schedule("codex");
+        assert!(!retries.current("codex", new) && retries.current("codex", newer));
+        assert!(!retries.current("gemini", newer), "each harness has its own");
     }
 
     #[test]
