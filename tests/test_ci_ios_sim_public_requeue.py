@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
@@ -25,8 +26,10 @@ CLIENT = ROOT / "scripts" / "ci" / "ios_sim_public.py"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    states: list[str] = []
-    polls = 0
+    # The route's state by wall time since the submit, not by poll count: on a loaded runner each poll costs more than
+    # its 0.1 s, and a count-based schedule stretched a 1.2 s run past the 2 s budget (cmux#81847's land gate, 2026-12-12).
+    schedule: list[tuple[str, float]] = []
+    started = 0.0
 
     def log_message(self, *args) -> None:
         pass
@@ -44,17 +47,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         op = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))["op"]
         if op == "submit":
+            Handler.started = time.monotonic()
             self._json({"step": "s" * 24, "state": "running"})
             return
-        i = min(Handler.polls, len(Handler.states) - 1)
-        Handler.polls += 1
-        state = Handler.states[i]
+        at, state = time.monotonic() - Handler.started, Handler.schedule[-1][0]
+        for name, seconds in Handler.schedule:
+            if at < seconds:
+                state = name
+                break
+            at -= seconds
         self._json({"state": state, **({"exit_code": 0} if state == "done" else {})})
 
 
 class RequeueTest(unittest.TestCase):
     def setUp(self) -> None:
-        Handler.polls = 0
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         base = f"http://127.0.0.1:{self.srv.server_address[1]}"
@@ -76,25 +82,25 @@ class RequeueTest(unittest.TestCase):
         # 1.2 s running, 0.6 s queued, 1.2 s running, then done: 2.4 s running in all, over one 2 s budget, while each
         # run stays under it. The 0.8 s left per run is room for the polls' own calls (two requests each, a token and
         # the poll) on a loaded runner: with 0.3 s it went red there (cmux-infra#2577's guard run).
-        Handler.states = ["running"] * 12 + ["queued"] * 6 + ["running"] * 12 + ["done"]
+        Handler.schedule = [("running", 1.2), ("queued", 0.6), ("running", 1.2), ("done", 0)]
         r = self.run_client("--timeout", "2", "--queue-timeout", "1", "--total", "30")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("done, exit 0", r.stdout)
 
     def test_one_run_past_its_budget_has_no_verdict(self) -> None:
-        Handler.states = ["running"] * 40 + ["done"]
+        Handler.schedule = [("running", 4.0), ("done", 0)]
         r = self.run_client("--timeout", "1", "--queue-timeout", "1", "--total", "30")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("running for 1.0 s", r.stderr)
 
     def test_requeues_stop_at_the_total(self) -> None:
-        Handler.states = (["running"] * 5 + ["queued"] * 5) * 20 + ["done"]
+        Handler.schedule = [("running", 0.5), ("queued", 0.5)] * 20 + [("done", 0)]
         r = self.run_client("--timeout", "1", "--queue-timeout", "1", "--total", "2")
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("in all", r.stderr)
 
     def test_a_long_queue_is_a_queue_timeout(self) -> None:
-        Handler.states = ["queued"] * 40 + ["done"]
+        Handler.schedule = [("queued", 4.0), ("done", 0)]
         r = self.run_client("--timeout", "5", "--queue-timeout", "1", "--total", "30")
         self.assertEqual(r.returncode, 4, r.stdout + r.stderr)
 
