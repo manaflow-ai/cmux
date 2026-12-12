@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import CmuxMobileListKit
 
 /// One trailing swipe action on a ``PagedList`` row (UIKit's own swipe: slide, full-swipe, haptic).
 public struct PagedListAction {
@@ -947,7 +948,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // 48981473317, STRESS-up-fast-huge: `@n`, the reader moved 5398 pt, follows=true, rows=300).
         // The update keeps the reader instead; a jump to the newest rows (`jumpToNewest`) lands
         // with the newest edge held, so it still follows.
-        if newerEdge != .end, followsNewest {
+        if followsNewest, !ListFollow.follows(newestHeld: newerEdge == .end) {
             followsNewest = false
             heldHeight = 0
         }
@@ -1829,15 +1830,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // Putting the reader back: not part of the scroll.
             note("c", delta)
         } else if ownMoves > 0 {
-            ledger.explain(delta)
+            ledger.explainOwn(delta)
             explainedMoves += 1
             note("o", delta)
         } else if updating || collectionView.laying > 0 || collectionView.layingLayer > 0 {
             // Inside an update or a layout pass: the layout's or UIKit's own move (a row above
             // that sized itself, a batch update), never the finger or a fling, which move the
             // offset between passes.
-            if !updating, collectionView.laying == 0 { layerMoved += delta }
-            note(updating ? "U" : collectionView.laying > 0 ? "L" : "S", delta)
+            if !updating, collectionView.laying > 0,
+               ledger.pulledBack(delta, atNewestEnd: abs(collectionView.contentOffset.y - newestOffset) <= 0.5) {
+                // UIKit took the list's own move (its spring) back to the end the content reaches
+                // once the pass sized its rows: the rows went with it (`ListAnchorLedger.pulledBack`).
+                note("o<", delta)
+            } else {
+                if !updating, collectionView.laying == 0 { layerMoved += delta }
+                note(updating ? "U" : collectionView.laying > 0 ? "L" : "S", delta)
+            }
         } else if ledger.pays(delta) {
             // The layout's own correction for a row above that changed height (UIKit may apply
             // several rows' corrections one at a time or together).
