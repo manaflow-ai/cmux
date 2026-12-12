@@ -20,16 +20,23 @@ export function ChatGPTBrowserForm({
   models,
   busy,
   failure,
+  target,
+  servesCloud,
   run,
   onClose,
 }: {
   models: ModelsState;
   busy: boolean;
   failure: string | null;
+  target?: string;
+  servesCloud?: boolean;
   run: Run;
   onClose(): void;
 }) {
   const { attempt, error } = models.chatgpt;
+  const account = models.personal.connections.find(
+    (connection) => connection.kind === "chatgpt-plan" && connection.id === target,
+  );
   const [started, setStarted] = useState(!!attempt);
   const [existing] = useState(
     () => new Set(models.personal.connections.filter(({ kind }) => kind === "chatgpt-plan").map(({ id }) => id)),
@@ -61,6 +68,9 @@ export function ChatGPTBrowserForm({
   }
   return (
     <div className="models-form" data-chatgpt={error ? "error" : "browser"}>
+      {account?.email && (
+        <output className="row-help">{t("settingsWindow.models.chatgpt.deviceSignedIn", account.email)}</output>
+      )}
       {(error || failure) && <ConnectionError>{error ? chatgptErrorText(error) : failure}</ConnectionError>}
       <Button
         type="button"
@@ -69,7 +79,11 @@ export function ChatGPTBrowserForm({
         disabled={busy}
         onClick={() => {
           setStarted(true);
-          void run({ action: "connectChatGPT" });
+          void run({
+            action: "connectChatGPT",
+            ...(target ? { id: target } : {}),
+            ...(servesCloud ? { servesCloud: true } : {}),
+          });
         }}
       >
         {t(error || failure ? "settingsWindow.models.tryAgain" : "settingsWindow.cloud.chatgpt.signIn")}
@@ -118,8 +132,7 @@ export function ChatGPTDeviceForm({
         ? connection.provider === "openrouter"
         : signIn === "grok"
           ? connection.provider === "grok" && connection.kind === "native-login"
-          : connection.kind === `${signIn}-plan`) &&
-      connection.id === (connected ? state.id : target),
+          : connection.kind === `${signIn}-plan`) && connection.id === (connected ? state.id : target),
   );
   useEffect(() => {
     if (!connected) return;

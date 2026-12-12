@@ -4044,6 +4044,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/agent_names/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/agents/*",
+  "cmux-tui/crates/cmux-tui/src/cli/agents/chat/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
