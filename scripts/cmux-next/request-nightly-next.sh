@@ -661,6 +661,44 @@ golden_allows_promotion() { # <sha>
   return 1
 }
 
+# The bash 3.2 parse ("HALP NIGHTLY", Leo, 2026-12-06): the 19:21Z tick promoted aeeaaea978, whose
+# scripts/ci/nightly-steps/resolve-leave-build-slot.sh (cmux#75676) had an apostrophe inside "${var:-...}", and
+# nightly-next run 47690952596 failed on the Mac's /bin/bash 3.2: "line 232: syntax error: unexpected end of file".
+# The feed sat about 9 h behind. Every candidate's own scripts are parsed the way the nightly's signing step parses
+# them (scripts/ci/check-bash32-parse.sh with nightly.yml, on its checkout), with a bash 3.2.57
+# (scripts/ci/bash32-path.sh: built once a run, a few seconds a commit after), and a commit one does not parse in is
+# passed over for the newest older one. No bash 3.2 here (no download, no compiler) or a tree without the checker
+# is unchecked, with a warning: the feed does not stop on it. NIGHTLY_NEXT_BASH32_PARSE=0 turns it off.
+bash32_parse_reason="" bash32_parse_bin=""
+scripts_parse_bash32() { # <sha> <root>: 0 parses (or unchecked), 1 a script does not parse under bash 3.2
+  bash32_parse_reason=""
+  [[ "${NIGHTLY_NEXT_BASH32_PARSE:-1}" != 0 ]] || return 0
+  local root="$2" out wf="" bad
+  [[ -n "$root" && -f "$root/scripts/ci/check-bash32-parse.sh" ]] || return 0
+  if [[ -z "$bash32_parse_bin" ]]; then
+    bash32_parse_bin="$(bash "$repo_root/scripts/ci/bash32-path.sh" 2>/dev/null)" || bash32_parse_bin=""
+    [[ -n "$bash32_parse_bin" ]] || bash32_parse_bin=none
+  fi
+  if [[ "$bash32_parse_bin" == none ]]; then
+    echo "warning: no bash 3.2 on this runner (scripts/ci/bash32-path.sh); the scripts of ${1:0:12} are not parsed" >&2
+    return 0
+  fi
+  [[ ! -f "$root/.github/workflows/nightly.yml" ]] || wf=".github/workflows/nightly.yml"
+  if out="$(cd "$root" && CMUX_PARSE_BASH="$bash32_parse_bin" CMUX_PARSE_ROOT="$root" \
+      bash scripts/ci/check-bash32-parse.sh ${wf:+"$wf"} 2>&1)"; then
+    echo "bash 3.2 parse ${1:0:12}: $(printf '%s\n' "$out" | tail -n 1)"
+    return 0
+  fi
+  printf '%s\n' "$out" | grep -E '::error|syntax error' | sed -n '1,8p' >&2 || true
+  bad="$(printf '%s\n' "$out" | sed -n 's/^::error file=\([^:,]*\)::does not parse.*/\1/p' | sed -n '1,3p' | paste -sd, - || true)"
+  if [[ -n "$bad" ]]; then
+    bash32_parse_reason="$bad"
+  else
+    bash32_parse_reason="scripts/ci/check-bash32-parse.sh: $(printf '%s\n' "$out" | grep -m1 '::error' || printf '%s\n' "$out" | tail -n 1)"
+  fi
+  return 1
+}
+
 # request <sha>: 0 = requested or already on nightly-next, 1 = not promotable
 # (no gate, stale strings), 2 = the dispatch itself failed (an API error) or
 # the promoting run has no node to check the strings with (the caller exits 1).
@@ -712,6 +750,13 @@ request() { # <sha>
   if (( strings_rc != 0 )); then
     cleanup_strings
     echo "not promoting ${1:0:12}: its generated page strings are stale (node webviews/scripts/pages/gen-strings.mjs --check); an older or later commit with fresh strings is promoted"
+    return 1
+  fi
+  # Its scripts parse under macOS bash 3.2, on the checkout the strings check left (candidate_root).
+  if ! scripts_parse_bash32 "$1" "$candidate_root"; then
+    cleanup_strings
+    echo "not promoting ${1:0:12}: a script the nightly runs on a Mac does not parse under bash 3.2 ($bash32_parse_reason); an older commit whose scripts parse is promoted"
+    precheck_refused=1
     return 1
   fi
   local web_rc=0

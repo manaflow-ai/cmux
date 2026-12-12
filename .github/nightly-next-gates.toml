@@ -36,6 +36,12 @@ passes = "the generated page strings are fresh (gen-strings --check)"
 refusals = ["its generated page strings are stale"]
 
 [[gate]]
+id = "bash32-parse"
+passes = "the commit's scripts parse under macOS /bin/bash 3.2 (scripts/ci/check-bash32-parse.sh with nightly.yml, as the nightly's signing step runs it, with a bash 3.2.57 from scripts/ci/bash32-path.sh); no bash 3.2 on the runner does not refuse"
+refusals = ["a script the nightly runs on a Mac does not parse under bash 3.2"]
+off = "NIGHTLY_NEXT_BASH32_PARSE=0"
+
+[[gate]]
 id = "web-bundles"
 passes = "the web bundles of the commit's web inputs built green and are published under their source key"
 refusals = ["$web_bundles_reason; an older commit whose web bundles built is promoted"]
