@@ -345,11 +345,26 @@ async fn the_daemons_stop_leaves_queued_and_running_prompts_to_the_next_daemon()
     until("the second prompt never queued", || s.queued() == 1).await;
 
     hub.begin_shutdown();
+    // The client reads as a live one does, so the drain's flush is not what is timed.
+    let reading = tokio::spawn(async move {
+        let mut answers = Vec::new();
+        for id in [9, 10] {
+            answers.push((id, c.answer(id, WAIT).await));
+        }
+        answers
+    });
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let started = std::time::Instant::now();
     let drained = super::shutdown_drain::drain_in_flight(&hub, deadline).await;
     assert_eq!(drained.answered, 2, "{drained:?}");
-    for id in [9, 10] {
-        let answer = c.answer(id, WAIT).await.unwrap_or_else(|| panic!("{id}: no answer"));
+    // The turns run on, so the stop does not wait on them (it waited the whole finish bound).
+    let took = started.elapsed();
+    assert!(
+        took < super::shutdown_drain::FINISH_WITHIN / 2,
+        "the drain waited {took:?} on prompts"
+    );
+    for (id, answer) in reading.await.unwrap() {
+        let answer = answer.unwrap_or_else(|| panic!("{id}: no answer"));
         assert_eq!(
             answer["error"]["data"]["errorKind"],
             json!(crate::recovery::kind::DAEMON_RESTARTING),

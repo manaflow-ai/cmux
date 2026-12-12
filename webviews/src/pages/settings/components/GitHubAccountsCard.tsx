@@ -4,13 +4,13 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import { DeviceSignInCard, ProviderMark } from "../../shared/signIn/DeviceSignInCard";
-import { ACCOUNT_ACTIONS, parseAccountRow, type AccountRowWire } from "../../shared/signIn/accountSignIn";
-import type { ActiveSignIn } from "../../shared/signIn/AccountSwitcher";
+import { ACCOUNT_ACTIONS, parseAccountRow } from "../../shared/signIn/accountSignIn";
 import { useSignInStrings } from "../../shared/signIn/strings";
 import { useRowState, useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
-import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "./CloudGitHubRows";
+import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "./cloudGitHubSync";
 import { terminalSignIn, type SettingsSignIn } from "./useSettingsSignIn";
+import { shouldShowGitHubSignIn } from "./githubSignInShown";
 import type { GitHubConnectionState } from "../ops";
 import { t } from "../strings";
 
@@ -20,7 +20,7 @@ type GitHubConnectionRow = GitHubConnectionState["connections"][number];
  * Collapses duplicate GitHub App rows referencing the same installation (`accountKey`, or identical
  * active rows on older hosts without `accountKey`), preferring an active/owned/newer entry.
  */
-export function dedupeGitHubConnections(connections: readonly GitHubConnectionRow[]): GitHubConnectionRow[] {
+function dedupeGitHubConnections(connections: readonly GitHubConnectionRow[]): GitHubConnectionRow[] {
   const result: GitHubConnectionRow[] = [];
   const indexByKey = new Map<string, number>();
   for (const row of connections) {
@@ -52,10 +52,6 @@ export function dedupeGitHubConnections(connections: readonly GitHubConnectionRo
     result[existingIndex] = row;
   }
   return result;
-}
-
-export function shouldShowGitHubSignIn(running: ActiveSignIn | null, rows: readonly AccountRowWire[]): boolean {
-  return running?.family === "github" && (running.account === null || !rows.some((row) => row.id === running.account));
 }
 
 function GitHubIcon() {
