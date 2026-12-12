@@ -102,7 +102,20 @@ class WorkflowWiringTest(unittest.TestCase):
 
 
     def test_source_mirror_hit_requires_the_resolved_build_not_the_workflow_commit(self) -> None:
-        step = the_step()
+        probe = "Use the host's git mirror when it holds the build commit"
+        steps = [step for job in JOBS.values() for step in job.get("steps") or [] if step.get("name") == probe]
+        self.assertTrue(steps, probe)
+        for job_name, job in JOBS.items():
+            names = [s.get("name") for s in job.get("steps") or []]
+            if "Download the build source" in names:
+                self.assertIn(probe, names, job_name)
+                self.assertLess(names.index(probe), names.index("Download the build source"), job_name)
+                needs = job.get("needs") or []
+                self.assertIn("resolve-nightly-cmux-tui-client", [needs] if isinstance(needs, str) else needs, job_name)
+            elif probe in names:
+                self.fail(f"{job_name} probes the mirror with no download to skip")
+        self.assertNotIn("CMUX_SRC_LOCAL", the_step()["run"])
+        step = steps[0]
         self.assertEqual(step["env"]["BUILD_SOURCE_SHA"], "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -145,7 +158,7 @@ class WorkflowWiringTest(unittest.TestCase):
                     output.write_text("")
                     result = subprocess.run(
                         ["bash", "-e", "-c", step["run"]], cwd=root, capture_output=True, text=True, timeout=30,
-                        env={**env, "FETCH_TOKEN": "", "GITHUB_ENV": str(output),
+                        env={**env, "GITHUB_ENV": str(output),
                              "GLAEDA_GIT_MIRROR_DIR": str(mirror), "BUILD_SOURCE_SHA": build,
                              "GITHUB_SHA": workflow, "CMUX_SRC_LOCAL": "1"},
                     )
