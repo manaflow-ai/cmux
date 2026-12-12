@@ -33,7 +33,7 @@ struct HistoryRestorer {
         let pane = window?.focusedPane ?? window?.content?.panes.values.first
         if let pane, let tab = pane.selectedTab, tab.kind == .browser,
            let page = services.cache.existingBrowser(tab.id)?.tab {
-            if let disposition { return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
+            if profile == nil, let disposition { return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
             page.load(url)
             return
         }
@@ -41,7 +41,7 @@ struct HistoryRestorer {
             services.registry.refuse(RefusalStrings.noWindowOpen)
             return
         }
-        if let disposition, let page = pane.pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first {
+        if profile == nil, let disposition, let page = pane.pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first {
             return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition))
         }
         pane.newBrowserTab(url: url, background: disposition == .backgroundTab, profile: profile)
