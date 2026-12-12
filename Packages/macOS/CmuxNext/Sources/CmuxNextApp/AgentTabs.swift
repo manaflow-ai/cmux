@@ -807,6 +807,15 @@ final class AgentTabStore {
             ?? AgentPaneSeedSource(AgentPaneSeed(surface: .quick))
         let model = AgentPaneModel(host: host, attentionTabs: attentionTabs, sessionId: session, seed: seed)
         if session == nil { unsentDrafts.wireComposer(model) { draftSlot } }
+        return standaloneView(model)
+    }
+
+    /// A chat outside any pane, on the same daemon and page as the tabs. The caller closes it.
+    func standaloneView(seed: AgentPaneSeed, session: String? = nil) -> AgentPaneView? {
+        standaloneView(AgentPaneModel(host: host, attentionTabs: attentionTabs, sessionId: session, seed: AgentPaneSeedSource(seed)))
+    }
+
+    private func standaloneView(_ model: AgentPaneModel) -> AgentPaneView? {
         guard let view = makeView(model) else { return nil }
         standaloneViews.add(view)
         return view
