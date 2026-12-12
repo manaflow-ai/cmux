@@ -297,6 +297,7 @@ const TOOLS_MCP_WORKERS: usize = 1;
 // timeout: a hang breaker on a local log write at exit, not a wait for a slow path; lines not written in time are dropped
 const LOG_FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 /// The final flush's least wait: the lines are in memory, so this is one write, not a disk sync.
+// timeout: a log writer stuck on a full or hung disk; the process exits regardless.
 const LOG_FLUSH_FLOOR: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The worker count `args` (without the program name) runs with: None is
