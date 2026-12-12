@@ -170,6 +170,7 @@ public final class SidebarDocStore {
     @ObservationIgnored private var failedLoads = 0 // consecutive failed loads while unanswered changes wait
     @ObservationIgnored private var adopting: Set<SidebarDocWorkspaceRef> = [] // refs already sent to `sidebar.adopt`
     @ObservationIgnored let folds = SidebarDocFolds() // the folds sent: one no ask answered is kept and sent again at a load
+    @ObservationIgnored let keptChanges = SidebarDocKept() // the person's moves, pins, unpins no ask answered: asked again at a load
     @ObservationIgnored private var pendingRecords = SidebarDocPendingRecords() // optimistic record writes (#26382)
     public var shownRecords: SidebarDocRecords { pendingRecords.isEmpty ? records : pendingRecords.applied(to: records) }
     @ObservationIgnored let placements = SidebarDocPlacements() // `placesItem(with:)`: keyed, asked only when a change may move it
@@ -245,6 +246,7 @@ public final class SidebarDocStore {
             for batch in early { self.placingReceived(batch: batch) }
             // A fold clicked while the daemon was away goes out again: this document does not hold it (`SidebarDocFolds`).
             self.folds.loaded(shown: { self.groupFolds[Self.item(group: GroupID($0), in: records)] }) { self.setGroupCollapsed($0.group, $0.collapsed, refused: $0.refused) }
+            self.keptChanges.loaded() // the moves, pins and unpins made while the daemon was away, in the order made (`SidebarDocKept`)
         }
     }
 
@@ -351,9 +353,7 @@ public final class SidebarDocStore {
     public func move(_ items: [String], to target: SidebarDocTarget, title: String) {
         guard !items.isEmpty else { return } // nothing placed yet to move (an adopt is on the way)
         if let ops = spaceKeepingMove(items, to: target) { return send(ops: ops, title: title) }
-        send(.move(items, to: target, key: Self.newKey()), title: title) { remote, key, _ in
-            try await remote.move(items, to: target, key: key)
-        }
+        send(.move(items, to: target, key: Self.newKey()), title: title) { remote, key, _ in try await remote.move(items, to: target, key: key) }
     }
 
     /// The `sidebar.apply` ops of a move that also stores the acting window's space on a link, tab or app it takes
@@ -378,17 +378,13 @@ public final class SidebarDocStore {
             let stamps = Self.roomOps(moving: entering, into: Self.pinnedSection, room: room, records: records)
             if !stamps.isEmpty { return send(ops: [["op": "pin", "items": items]] + stamps, title: title) }
         }
-        send(.pin(items, key: Self.newKey()), title: title) { remote, key, _ in
-            try await remote.pin(items, key: key)
-        }
+        send(.pin(items, key: Self.newKey()), title: title) { remote, key, _ in try await remote.pin(items, key: key) }
     }
 
     /// Unpin: workspaces move to the top of their own machine section; groups return to their previous place.
     public func unpin(_ items: [String], title: String) {
         guard !items.isEmpty else { return } // nothing placed yet to move (an adopt is on the way)
-        send(.unpin(items, key: Self.newKey()), title: title) { remote, key, _ in
-            try await remote.unpin(items, key: key)
-        }
+        send(.unpin(items, key: Self.newKey()), title: title) { remote, key, _ in try await remote.unpin(items, key: key) }
     }
 
     /// Archive (`archived` true): each item moves to the end of its own list (its group, or its
@@ -424,16 +420,12 @@ public final class SidebarDocStore {
     /// group edits, adopt-then-move. `undoable` false (a collapse) puts no undo step.
     public func send(ops: [[String: Any]], title: String, undoable: Bool = true) {
         guard !ops.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ops) else { return }
-        send(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in
-            try await remote.apply(ops: stamped ?? data, key: key)
-        }
+        send(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in try await remote.apply(ops: stamped ?? data, key: key) }
     }
 
     /// Applies ops the daemon returned as an inverse (undo, then redo).
     private func apply(_ ops: Data, title: String) {
-        send(.apply(ops, key: Self.newKey()), title: title) { remote, key, stamped in
-            try await remote.apply(ops: stamped ?? ops, key: key)
-        }
+        send(.apply(ops, key: Self.newKey()), title: title) { remote, key, stamped in try await remote.apply(ops: stamped ?? ops, key: key) }
     }
 
     /// Like `send(ops:title:undoable:)`, but a change refused at once (the
@@ -488,8 +480,14 @@ public final class SidebarDocStore {
            current.applyGroupUpdates(pendingRecords.groupUpdates(for: key, in: shownRecords)) { shown = current }
         if redraws { bump() }; placements.intent(key, ops: stamped ?? intent.ops, records: records, ask: drawnRefs)
         // An undo's or redo's inverse fills the step the undo put; a user's change puts its own step now (cx-kpicb).
-        let origin = undoOrigin ?? (undoable ? onUndoPending(title) : nil)
-        inFlight += 1
+        let keeps = undoable && undoOrigin == nil && changeOrigin == .person && keptChanges.keeps(intent) // their own move, pin or unpin
+        ask(intent, stamped, remote, title, undoable, redraws, changeOrigin, undoOrigin ?? (undoable ? onUndoPending(title) : nil), keeps: keeps, body)
+    }
+
+    /// Sends a submitted change under its key and settles its pending intent. `again`: a kept change, asked after a load.
+    private func ask(_ intent: SidebarMirrorIntent, _ stamped: Data?, _ remote: any SidebarDocRemote, _ title: String, _ undoable: Bool, _ redraws: Bool,
+                     _ changeOrigin: SidebarDocChangeOrigin, _ origin: AnyObject?, keeps: Bool, again: Bool = false, _ body: @escaping SidebarDocAsk) {
+        let key = intent.idempotencyKey; inFlight += 1
         // task-owner: one sidebar mutation; settles its pending intent
         Task { [weak self] in
             defer { self?.answered() }
@@ -503,8 +501,8 @@ public final class SidebarDocStore {
                     guard let self else { return }
                     // Answered only after an unanswered ask: the daemon replays a committed change without a new
                     // echo, and the first echo may have gone to a closed connection. The next load settles the key.
-                    if asked > 1 { self.settleByLoad(key) }
-                    self.folds.answered(key); self.pendingRecords.noteReplied(key)
+                    if asked > 1 || again { self.settleByLoad(key) }
+                    self.folds.answered(key); self.keptChanges.ended(key); self.pendingRecords.noteReplied(key)
                     if reply.hasInverse, let revision = reply.revision { self.answeredKeys[key] = revision }
                     if reply.hasInverse, let revision = reply.revision, self.pendingChief.contains(where: { $0.key == key }) {
                         self.answeredChief[key] = revision
@@ -537,17 +535,19 @@ public final class SidebarDocStore {
                     guard let self else { return }
                     if let origin { self.onUndoRefused(origin) }
                     if error is SidebarDocUnsettled {
-                        // Never answered: the daemon may have the change. The rows keep the optimistic look until the
-                        // next load shows the document (the change stays, or the rows spring back once).
-                        // A fold keeps its look past that load, which sends it again; it says nothing here (`SidebarDocFolds`).
-                        let kept = self.folds.unanswered(key)
-                        self.settleByLoad(key)
-                        if !kept { self.tell("no_answer", origin: changeOrigin, key: key, detail: title, ops: intent.ops) }
+                        // Never answered: the daemon may have the change. The rows keep the optimistic look until the next load
+                        // shows the document (the change stays, or the rows spring back once). A fold and the person's own move, pin
+                        // or unpin keep it past that load, which sends them again, and say nothing here (`SidebarDocFolds`, `SidebarDocKept`).
+                        let fold = self.folds.unanswered(key), stays = !fold && self.keptChanges.unanswered(key, keeps: keeps) { [weak self] in
+                            self?.ask(intent, stamped, remote, title, undoable, redraws, changeOrigin, nil, keeps: true, again: true, body)
+                        }
+                        if stays { self.refresh() } else { self.settleByLoad(key) }
+                        if !fold, !stays { self.tell("no_answer", origin: changeOrigin, key: key, detail: title, ops: intent.ops) }
                         return
                     }
                     // The daemon refused it (or it failed twice): no batch will echo the key. The rows spring back
                     // once, in the same redraw as the notice.
-                    self.folds.refused(key)
+                    self.folds.refused(key); self.keptChanges.ended(key)
                     self.drop(key)
                     self.refuse(SidebarDocStrings.code(error), origin: changeOrigin, key: key, detail: "\(title): \(error)", ops: intent.ops)
                     return
