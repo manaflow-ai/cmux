@@ -307,14 +307,14 @@ final class SidebarListView: NSView {
         // A close's successor is picked among the rows drawn here (close-focus.md, "One close-selection rule").
         model.drawnWorkspaceOrder = { [weak self] in self?.visibleWorkspaceOrder ?? [] }
         model.drawnSelectionOrder = { [weak self] in self?.selectionOrder ?? [] }
-        // A refused change: a settling drop lets go and the rows spring back.
-        // A no-op drop settles the same way (nothing will change the model).
+        // A refused change, a no-op drop, or a drop whose echo changed nothing this list shows: a settling drop lets go.
         for name in [SidebarDocStore.refusedNotification, SidebarDocStore.settledNotification] {
             settleObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
-                let key = note.userInfo?["key"] as? String
+                let key = note.userInfo?["key"] as? String, refused = note.name == SidebarDocStore.refusedNotification
                 MainActor.assumeIsolated { // main-proof: observer on queue: .main
                     // Only this list's drop: its key, or a refusal inside its own drop call (no key recorded yet).
                     guard let self, let settling = self.settling, settling.key == nil || settling.key == key else { return }
+                    if !refused, self.model.sectionsRevision != settling.revision || self.blocks != settling.blocks { return } // shown: its reload ends it
                     self.settling = nil
                     // The rows spring back from the drop's look and the card flies back to its source slot.
                     self.reload(animated: true, adopt: true)
