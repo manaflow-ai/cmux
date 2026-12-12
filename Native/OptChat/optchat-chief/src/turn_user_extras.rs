@@ -9,9 +9,11 @@
 //! search on every prompt) or work at each stop, so a turn keeps only:
 //!
 //! - `chief.turnHooks`: words; a user hook (`<Claude home>/settings.json`)
-//!   whose command holds one of them is copied into the turn folder's
-//!   project settings under its event and matcher, and hooks turn on. None
-//!   named: hooks stay off, as before.
+//!   whose target (a command hook's `command`, an HTTP hook's `url`) holds
+//!   one of them is copied into the turn folder's project settings under
+//!   its event and matcher, and hooks turn on. None named: hooks stay off,
+//!   as before. A guard served by a hook daemon is an HTTP hook with no
+//!   `command`, so matching the command alone never kept it.
 //! - `chief.turnSkills`: skill folder names under `<Claude home>/skills`;
 //!   each is linked into the turn folder's `.claude/skills`, the project
 //!   skills a turn loads with the `Skill` tool. Claude Code's bundled skills
@@ -47,7 +49,13 @@ pub(crate) fn document() -> Option<Value> {
     crate::agent_memory::settings::document(Path::new(&home))
 }
 
-/// The hooks of `user_settings` whose command holds one of `words`, in
+/// What a hook runs, where a word is looked for: a command hook's
+/// `command`, an HTTP hook's `url`.
+fn hook_target(hook: &Value) -> Option<&str> {
+    hook.get("command").or_else(|| hook.get("url")).and_then(Value::as_str)
+}
+
+/// The hooks of `user_settings` whose target holds one of `words`, in
 /// Claude Code's `hooks` shape (event, then matcher groups); None when none.
 pub fn select_hooks(user_settings: &Value, words: &[String]) -> Option<Value> {
     if words.is_empty() {
@@ -67,8 +75,7 @@ pub fn select_hooks(user_settings: &Value, words: &[String]) -> Option<Value> {
             let kept: Vec<Value> = hooks
                 .iter()
                 .filter(|h| {
-                    h.get("command")
-                        .and_then(Value::as_str)
+                    hook_target(h)
                         .is_some_and(|c| words.iter().any(|w| c.contains(w.as_str())))
                 })
                 .cloned()
@@ -172,5 +179,47 @@ mod tests {
         );
         assert_eq!(select_hooks(&user, &[]), None);
         assert_eq!(select_hooks(&user, &["absent".to_owned()]), None);
+    }
+
+    /// A guard a hook daemon serves is an HTTP hook: a `url`, no `command`.
+    #[test]
+    fn an_http_hook_is_kept_by_a_word_of_its_url() {
+        let guard = json!({"type": "http", "url": "http://127.0.0.1:9/hook/guard/bash"});
+        let user = json!({"hooks": {
+            "PreToolUse": [
+                {"matcher": "Bash", "hooks": [guard.clone()]},
+                {"hooks": [{"type": "http", "url": "http://127.0.0.1:9/hook/noisy"}]}
+            ],
+            "UserPromptSubmit": [{"hooks": [
+                {"type": "http", "url": "http://127.0.0.1:9/hook/noisy"}
+            ]}]
+        }});
+        assert_eq!(
+            select_hooks(&user, &["/hook/guard/".to_owned()]),
+            Some(json!({"PreToolUse": [{"matcher": "Bash", "hooks": [guard]}]}))
+        );
+    }
+
+    /// The turn's project settings: the named HTTP guard in, hooks on.
+    #[test]
+    fn a_named_http_guard_turns_hooks_on_in_the_turn_settings() {
+        let home = std::env::temp_dir().join(format!("tue-http-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let guard = json!({"type": "http", "url": "http://127.0.0.1:9/hook/guard/bash"});
+        std::fs::write(
+            home.join("settings.json"),
+            json!({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [guard.clone()]}]}})
+                .to_string(),
+        )
+        .unwrap();
+        let mut settings = json!({"disableAllHooks": true});
+        let doc = json!({"chief": {"turnHooks": ["/hook/guard/"]}});
+        apply_to_settings(&mut settings, &home, Some(&doc));
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(settings["disableAllHooks"], json!(false));
+        assert_eq!(
+            settings["hooks"],
+            json!({"PreToolUse": [{"matcher": "Bash", "hooks": [guard]}]})
+        );
     }
 }
