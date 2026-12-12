@@ -5633,6 +5633,48 @@ class LinuxClassMoveTests(OneRunRule):
         self.assertIn(f"the Linux runner class is now {new}", state["history"][-1].get("rebased_note") or "")
 
 
+FAST, SLOW = 5.3, 38.0  # the host-speed canary's ms on the two kinds of shared Linux runner (cmux#44255)
+
+
+class PreCanarySpeedTests(unittest.TestCase):
+    """cmux#47368: a regression opened before the canary (every row open in cmux#24569 then) has a baseline of no
+    known speed, so both kinds of host judge it. Each speed keeps its own recovery streak: a slow value does not end
+    the fast kind's, so a regression the slow kind alone shows closes, and a real one stays open on both."""
+
+    def setUp(self):
+        self.state = cron.empty_state(T0)
+        self.n = 0
+
+    def measured(self, value, speed=None, name="t.e2e"):
+        self.n += 1
+        t = at(self.n)
+        self.state["current"] = cron.new_measurement((format(self.n, "x") * 40)[:40], "tip", [], t)
+        self.state["current"]["parts"] = {"motion": {"state": "done"}}
+        rows = {name: {**row(value), **({"speed": speed} if speed else {})}}
+        return cron.finish_measurement(self.state, rows, None, "h", f"u{self.n}", t, budgets_mod)
+
+    def test_an_open_regression_from_before_the_canary_recovers_per_speed(self):
+        for v in (20.0, 20.5, 21.0):
+            self.measured(v)
+        self.measured(27.0)
+        self.assertEqual(self.measured(27.3), "regressed", "a slow host before the canary: nothing told them apart")
+        self.assertEqual(self.measured(20.4, FAST), "still")
+        self.assertEqual(self.measured(27.1, SLOW), "still", "the slow kind is still worse against the old reference")
+        self.assertEqual([v.get("speed") for v in self.state["regressions"][0]["recovering"]], [FAST],
+                         "a slow value does not end the fast kind's recovery streak")
+        self.assertEqual(self.measured(20.6, FAST), "recovered", "the fast kind is within it twice in a row")
+        self.assertEqual([e.get("speed") for e in self.state["row_history"]["t.e2e"]][-2:], [FAST, FAST])
+
+    def test_a_real_regression_from_before_the_canary_stays_open_on_both_kinds(self):
+        for v in (20.0, 20.5, 21.0):
+            self.measured(v)
+        self.measured(27.0)
+        self.measured(27.3)
+        for v, speed in ((27.1, FAST), (35.0, SLOW), (27.4, FAST), (34.0, SLOW)):
+            self.assertEqual(self.measured(v, speed), "still")
+        self.assertEqual([r["name"] for r in self.state["regressions"]], ["t.e2e"])
+
+
 class ReplayControllerResultsTests(unittest.TestCase):
     """A reader's copy of the state (synthetic-probes.yml perf-tabs, after fetch-state) stores the controller's done
     results (GET /perf-cron/results.json) with the cron's own report, at the time each step ended: on 2026-11-19 each
