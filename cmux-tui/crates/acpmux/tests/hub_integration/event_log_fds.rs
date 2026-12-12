@@ -81,7 +81,15 @@ fn writing_many_sessions_holds_a_bounded_number_of_logs_open() {
         store.append(&format!("session-{n:03}"), &record(1)).unwrap();
     }
     // The chats' logs only: the event journal's own files under the home stay open by design.
-    let open = open_files_under(&dir.join("sessions")).len();
+    // An evicted log closes when its last holder lets go: the journal checkpoint clones an open
+    // log for its sync (`log_sync.rs`), so on a loaded host one may still be closing; look until
+    // it has (bounded), as `a_stopped_session_does_not_keep_its_event_log_open` does.
+    let started = std::time::Instant::now();
+    let mut open = open_files_under(&dir.join("sessions")).len();
+    while open > bound && started.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+        open = open_files_under(&dir.join("sessions")).len();
+    }
     assert!(
         open <= bound,
         "{open} event logs open after writing {written} sessions (bound {bound})"
