@@ -26,6 +26,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { envelope } from "../src/agent-session/acpmux/incomingFixture";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -308,6 +309,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
   /// One frame: where the row holding `marker` is drawn (its `top` position included).
   type Frame = {
     t: number;
+    offset: number;
     marker?: number;
     messageBottom?: number;
     composerTop?: number;
@@ -341,6 +343,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         const rowBox = row?.getBoundingClientRect();
         w.__frames.push({
           t: Math.round(frame),
+          offset: scroller.scrollTop,
           // Virtualized rows keep their estimated geometry while they are outside the viewport. Do
           // not treat that offscreen bookkeeping as a painted movement; only compare the marker while
           // it is actually visible in the transcript. A visible downward move remains a real failure.
@@ -514,6 +517,78 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       const running = end < 0 ? frames : frames.slice(0, end);
       expect({ drops: drops(running), atEnd: (await fromEnd(page)) <= 4 }).toEqual({ drops: [], atEnd: true });
       await page.close();
+    },
+  );
+
+  test.each(engines.map(([name]) => name))(
+    "%s: expanding a received message while following keeps the reply at the live edge",
+    async (name) => {
+      const page = await open(name);
+      const turn = events.length;
+      const id = `received-${turn}`;
+      const marker = `Received message stream ${turn}`;
+      const message = "The reviewer found one more retry loop in the upload queue.";
+      const sender = "acp:0190a000-0000-7000-8000-0000000000e3";
+      const senderName = "Reviewer";
+      const finalFinding = "The last retry should hand the error back to the caller.";
+      const row = page.locator('.cv-received[data-direction="received"]').filter({ hasText: senderName });
+      const expand = async () => {
+        // These controls move as the reply streams. Click the mounted controls without a stability wait.
+        await row.locator(".cv-agentmsg__line").evaluate((line: HTMLElement) => line.click());
+        await row.getByText(finalFinding, { exact: true }).waitFor({ state: "visible" });
+      };
+      try {
+        await sample(page, marker);
+        let expanded: Promise<void> | undefined;
+        await stream(`p-${turn}`, `Received turn ${turn}`, marker, 120, (index) => {
+          if (index !== 40) return;
+          emit("mux", "user_message", {
+            client: "acpmux",
+            promptId: id,
+            steer: true,
+            text: envelope({
+              id,
+              thread: id,
+              sender,
+              name: senderName,
+              body: [
+                message,
+                ...Array.from(
+                  { length: 10 },
+                  (_, line) =>
+                    `Finding ${line + 1}: the queue resends the same chunk on every failure and can overwhelm the server.`,
+                ),
+                finalFinding,
+              ].join("\n\n"),
+            }),
+            _meta: {
+              provenance: {
+                kind: "agent_message",
+                from: sender,
+                fromName: senderName,
+                to: `acp:${SESSION}`,
+                msgId: id,
+                threadId: id,
+              },
+            },
+          });
+          expanded = expand();
+          void expanded.catch(() => {});
+        });
+        await expanded;
+        await rest(page);
+        const frames = (await stop(page)).filter((frame) => frame.messageBottom !== undefined);
+        const backsteps = frames.flatMap((frame, index) => {
+          const before = frames[index - 1];
+          return before && before.offset - frame.offset > 1 ? [before.offset - frame.offset] : [];
+        });
+        expect(frames.length).toBeGreaterThan(5);
+        expect(backsteps).toEqual([]);
+        expect(await fromEnd(page)).toBeLessThanOrEqual(4);
+      } finally {
+        endTurn();
+        await page.close();
+      }
     },
   );
 
