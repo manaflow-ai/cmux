@@ -22,7 +22,6 @@ advisory: no rule requires its checks.
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
 import json
@@ -160,8 +159,8 @@ def keys(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> dict[str
 def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]:
     """Run one helper check and return its name, exit status, and elapsed seconds.
 
-    The three helpers live in separate Cargo workspaces and target directories. Running them together
-    shortens the job's critical path while the line prefix keeps concurrent Cargo output attributable.
+    The helpers use separate workspaces and target directories, but Cargo still shares package-cache and
+    repository metadata across them. Running one at a time avoids concurrent metadata access.
     """
     name = str(helper["name"])
     command = ["cargo", "check", "--locked", "--release", *helper["args"]]  # type: ignore[index]
@@ -194,23 +193,21 @@ def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]
 def run_helpers(root: Path = ROOT) -> int:
     failed = []
     started = time.monotonic()
-    # Each helper has its own Cargo workspace/target directory. Keep all checks running even when one
-    # fails so a single CI run reports every broken Nightly helper and its measured duration.
-    with ThreadPoolExecutor(max_workers=len(HELPER_RECIPES), thread_name_prefix="nightly-helper") as pool:
-        futures = [pool.submit(_run_helper, helper, root) for helper in HELPER_RECIPES]
-        for future in as_completed(futures):
-            name, status, _elapsed = future.result()
-            if status != 0:
-                helper = next(item for item in HELPER_RECIPES if item["name"] == name)
-                failed.append(name)
-                print(f"::error title=nightly helper build::{name} does not build the way the Nightly "
-                      f"builds it ({helper['script']}): cargo exited {status}", flush=True)
+    # Keep all checks running even when one fails so a single CI run reports every broken Nightly
+    # helper and its measured duration. Cargo's package cache and repository metadata are shared
+    # across the workspaces, so concurrent checks can fail before compilation starts.
+    for helper in HELPER_RECIPES:
+        name, status, _elapsed = _run_helper(helper, root)
+        if status != 0:
+            failed.append(name)
+            print(f"::error title=nightly helper build::{name} does not build the way the Nightly "
+                  f"builds it ({helper['script']}): cargo exited {status}", flush=True)
     elapsed = time.monotonic() - started
     if failed:
         print(f"Nightly helper checks failed after {elapsed:.1f}s: {', '.join(sorted(failed))}", flush=True)
         return 1
     print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features "
-          f"in {elapsed:.1f}s (parallel critical path).", flush=True)
+          f"in {elapsed:.1f}s (serial helper checks).", flush=True)
     return 0
 
 
