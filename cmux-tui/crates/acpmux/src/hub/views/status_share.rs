@@ -63,12 +63,12 @@ impl StatusShare {
         reply
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) fn builds(&self) -> u64 {
         self.builds.load(Ordering::Relaxed)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "status_share_tests.rs"]
 mod tests;
