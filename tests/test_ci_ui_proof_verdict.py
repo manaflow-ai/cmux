@@ -382,6 +382,16 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertEqual(u.affects([self.P]), "app")
         self.assertEqual(self.affects("import Foundation\n", base="import SwiftUI\nstruct V: View {}"), "app")
 
+    def test_a_comment_only_change_is_not_visual(self) -> None:
+        # cmux#80531: trailing `// timeout:` reasons on SwiftUI files held the PR for a look that failed.
+        base = "import SwiftUI\nlet x = f(timeout: .seconds(1))\n/* a */\n"
+        self.assertEqual(self.affects("import SwiftUI\nlet x = f(timeout: .seconds(1)) // timeout: why\n/* b */\n", base), "")
+        # Code, a string literal (a `//` inside one is not a comment) or a new comment line's blank stays visual.
+        self.assertEqual(self.affects("import SwiftUI\nlet x = f(timeout: .seconds(2))\n/* a */\n", base), "app")
+        self.assertEqual(self.affects('import SwiftUI\nlet s = "// x"\n', 'import SwiftUI\nlet s = "// y"\n'), "app")
+        self.assertEqual(self.affects("import SwiftUI\n// new\nlet x = f(timeout: .seconds(1))\n/* a */\n", base), "app")
+        self.assertEqual(self.affects(base), "app")
+
     def test_only_swift_under_a_visual_root_is_read(self) -> None:
         def boom(path):
             raise AssertionError(path)
