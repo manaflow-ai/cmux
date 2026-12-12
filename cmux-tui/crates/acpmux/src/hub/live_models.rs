@@ -186,7 +186,7 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        let failed = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let failed = self.probe_errors();
         let max_age = super::probe_retry::reprobe_age(&failed);
         self.live_ages
             .lock()

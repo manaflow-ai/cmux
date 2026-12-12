@@ -385,14 +385,9 @@ impl Hub {
 
     /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
     /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
+    #[cfg(all(test, acpmux_tests_hub))]
     pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
-        let changed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(harness.to_owned(), error.clone())
-            .as_deref()
-            != Some(error.as_str());
+        let changed = self.probe_state().record(harness, &error);
         if changed {
             self.announce_harnesses().await;
         }
@@ -404,10 +399,10 @@ impl Hub {
     /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
     /// It answered, so a retry streak (`probe_retry.rs`) ends too, and a checking harness is ready.
     pub(super) async fn clear_probe_error(&self, harness: &str) {
-        // One locked step (`probe_answered`): a refusal is never left confirmed with no reason.
-        let (checking, probe_removed) = self.probe_answered(harness);
+        // One locked step (`ProbeState::answered`): streak, retry, reason and confirmation end.
+        let changed = self.probe_answered(harness);
         let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
-        if probe_removed || launcher_removed || checking {
+        if changed || launcher_removed {
             self.announce_harnesses().await;
         }
     }
@@ -647,7 +642,7 @@ impl Hub {
                 .collect()
         };
         let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
-        let failed = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let failed = self.probe_errors();
         let max_age = super::probe_retry::reprobe_age(&failed);
         self.acp_ages
             .lock()

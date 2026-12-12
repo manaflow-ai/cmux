@@ -325,7 +325,7 @@ impl Hub {
             let Remembered { harness, preset, cwd, model, .. } = r;
             // A harness whose model probe failed here (not signed in on this machine) would
             // only start, take a core and fail "Authentication required".
-            if self.probe_errors.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&harness) {
+            if self.probe_view(&harness).0.is_some() {
                 tracing::debug!(%harness, "no personal spare: its model probe failed here");
                 continue;
             }

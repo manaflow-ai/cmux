@@ -385,10 +385,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         ..Settings::default()
     });
     // The model probe found codex signed out.
-    hub.probe_errors
-        .lock()
-        .unwrap()
-        .insert("codex".into(), "Not signed in: run `codex login`".into());
+    hub.seed_probe_error("codex", "Not signed in: run `codex login`");
 
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
@@ -630,11 +627,8 @@ async fn health_reads_node_formulas_wrappers_and_signin_evidence() {
     profile(&user, "other", &format!("command = \"{}\"\n", tool.display()));
 
     let hub = hub_for(&root, &user, &home);
-    {
-        let mut errors = hub.probe_errors.lock().unwrap();
-        errors.insert("fresh".into(), "Please log in again".into());
-        errors.insert("other".into(), "failed to read catalog in /x: EACCES".into());
-    }
+    hub.seed_probe_error("fresh", "Please log in again");
+    hub.seed_probe_error("other", "failed to read catalog in /x: EACCES");
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");
 
@@ -1125,15 +1119,9 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     }
 
     let hub = hub_for(&root, &user, &home);
-    hub.probe_errors
-        .lock()
-        .unwrap()
-        .insert("codex-back".into(), "Not signed in: run `codex login`".into());
+    hub.seed_probe_error("codex-back", "Not signed in: run `codex login`");
     for id in ["codex-sr", "codex-keyless"] {
-        hub.probe_errors
-            .lock()
-            .unwrap()
-            .insert(id.into(), "Not signed in: run `codex login`".into());
+        hub.seed_probe_error(id, "Not signed in: run `codex login`");
     }
     let mut app = Client::open(&hub, Origin::LocalApp);
     let reply = app.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("health");

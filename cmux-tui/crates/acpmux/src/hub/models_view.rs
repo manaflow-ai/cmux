@@ -334,7 +334,7 @@ impl Hub {
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let probe_errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let probe_errors = self.probe_errors();
         let catalog = self.catalog.current();
         let health = self.health.rows();
         let mut out = Vec::new();

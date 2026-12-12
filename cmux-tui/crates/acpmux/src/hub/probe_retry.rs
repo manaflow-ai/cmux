@@ -44,30 +44,39 @@ pub(crate) enum ProbeKind {
     Live,
 }
 
-/// What a failed probe leads to.
+/// What a failed probe did, decided and written in the same step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AfterFailure {
-    /// Try again after the wait `PROBE_RETRY_DELAYS[n]`; the harness reads as checking meanwhile.
-    Retry(usize),
-    /// Every try failed: the failure stands as `probeError`.
-    Stands,
+    /// Try again after `PROBE_RETRY_DELAYS[n]`, while `token` is still the harness's latest; the
+    /// harness reads as checking meanwhile. `announce`: open pickers re-read (the first try, or an
+    /// older reason was removed).
+    Retry { n: usize, token: u64, announce: bool },
+    /// Every try failed: the reason stands as `probeError` (`changed`: it is new). A confirmed
+    /// chat-start refusal keeps its own reason.
+    Stands { changed: bool },
 }
 
-/// Each harness's current run of failed background probes.
+/// Every harness's probe state behind the hub's one `probe_state` lock: the run of failed probes,
+/// the scheduled retry, the published reason and whether a chat start's refusal confirmed it. Each
+/// transition is one method that reads and writes under that lock, so no other transition lands
+/// between a decision and its write (three review findings of #81136 were such splits).
 #[derive(Debug, Default)]
-pub(crate) struct ProbeRetries {
+pub(crate) struct ProbeState {
     failures: HashMap<String, usize>,
     /// Each harness's latest scheduled retry: an answer or a newer retry supersedes a waiting one,
     /// so a timer from an ended streak never spends a try of the next.
     tokens: HashMap<String, u64>,
-    /// Harnesses whose chat start was refused (sign-in, auth): stands until an answer.
+    /// Each harness's published reason (`probeError`): a probe failure that outlasted its tries,
+    /// or a chat start's refusal.
+    errors: HashMap<String, String>,
+    /// Harnesses whose reason is a chat start's refusal (sign-in, auth): stands until an answer.
     confirmed: std::collections::HashSet<String>,
-    /// Test only: runs inside a probe failure's check-and-write step, retry lock held.
+    /// Test only: runs inside `failed`, between its decision and its write, lock held.
     #[cfg(all(test, acpmux_tests_hub))]
     pub(crate) hook: Option<TestHook>,
 }
 
-/// A closure a test runs between a probe failure's read of `confirmed` and its write.
+/// A closure a test runs inside a probe failure's decide-and-write step.
 #[cfg(all(test, acpmux_tests_hub))]
 pub(crate) struct TestHook(pub(crate) Box<dyn FnOnce() + Send>);
 
@@ -78,31 +87,54 @@ impl std::fmt::Debug for TestHook {
     }
 }
 
-impl ProbeRetries {
-    /// A background probe of `harness` failed.
-    pub(crate) fn failed(&mut self, harness: &str) -> AfterFailure {
+impl ProbeState {
+    /// A background probe of `harness` failed with `reason`: a retry is scheduled while tries
+    /// remain (an unconfirmed older reason removed), else the reason stands unless a refusal is
+    /// confirmed.
+    pub(crate) fn failed(&mut self, harness: &str, reason: &str) -> AfterFailure {
         let count = self.failures.entry(harness.to_owned()).or_insert(0);
         *count = count.saturating_add(1);
-        match *count - 1 {
-            n if n < PROBE_RETRY_DELAYS.len() => AfterFailure::Retry(n),
-            _ => {
-                // Past the tries: the next failure (a picker open's reprobe) stands at once too.
-                *count = PROBE_RETRY_DELAYS.len() + 1;
-                AfterFailure::Stands
-            }
+        let n = *count - 1;
+        let retry = n < PROBE_RETRY_DELAYS.len();
+        if !retry {
+            // Past the tries: the next failure (a picker open's reprobe) stands at once too.
+            *count = PROBE_RETRY_DELAYS.len() + 1;
+        }
+        self.between_decide_and_write();
+        let confirmed = self.confirmed.contains(harness);
+        if retry {
+            let stale = !confirmed && self.errors.remove(harness).is_some();
+            let token = self.supersede(harness);
+            AfterFailure::Retry { n, token, announce: !confirmed && (stale || n == 0) }
+        } else {
+            let changed = !confirmed
+                && self.errors.insert(harness.to_owned(), reason.to_owned()).as_deref()
+                    != Some(reason);
+            AfterFailure::Stands { changed }
         }
     }
 
-    /// `harness` answered (a probe listed, a chat started): its streak ends. Whether it was checking.
+    /// `harness` answered (a probe listed, a chat started): its streak, any scheduled retry, its
+    /// reason and its confirmation end. Whether the views change (it was checking or had a reason).
     pub(crate) fn answered(&mut self, harness: &str) -> bool {
+        let checking = self.checking(harness);
+        self.failures.remove(harness);
         self.confirmed.remove(harness);
         self.supersede(harness);
-        self.failures.remove(harness).is_some_and(|n| n <= PROBE_RETRY_DELAYS.len())
+        let removed = self.errors.remove(harness).is_some();
+        checking || removed
     }
 
-    /// A retry of `harness` is scheduled: it runs only while this token is still the latest.
-    pub(crate) fn schedule(&mut self, harness: &str) -> u64 {
-        self.supersede(harness)
+    /// A chat start of `harness` was refused (sign-in, auth): its reason stands, confirmed, until an
+    /// answer. Whether the reason changed.
+    pub(crate) fn refused(&mut self, harness: &str, error: &str) -> bool {
+        self.confirmed.insert(harness.to_owned());
+        self.record(harness, error)
+    }
+
+    /// `harness`'s reason is `error` (unconfirmed). Whether it changed.
+    pub(crate) fn record(&mut self, harness: &str, error: &str) -> bool {
+        self.errors.insert(harness.to_owned(), error.to_owned()).as_deref() != Some(error)
     }
 
     /// Whether the retry holding `token` is still `harness`'s latest (no answer, no newer retry).
@@ -110,8 +142,23 @@ impl ProbeRetries {
         self.tokens.get(harness) == Some(&token)
     }
 
-    /// The point between a probe failure's check and its write (a test's interleaving hook).
-    fn between_check_and_write(&mut self) {
+    /// `harness`'s reason, whether a chat-start refusal confirmed it, and whether a retry is
+    /// pending (unknown, not unavailable): one consistent read.
+    pub(crate) fn view(&self, harness: &str) -> (Option<String>, bool, bool) {
+        let reason = self.errors.get(harness).cloned();
+        (reason, self.confirmed.contains(harness), self.checking(harness))
+    }
+
+    /// Every published reason.
+    pub(crate) fn errors(&self) -> HashMap<String, String> {
+        self.errors.clone()
+    }
+
+    fn checking(&self, harness: &str) -> bool {
+        self.failures.get(harness).is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
+    }
+
+    fn between_decide_and_write(&mut self) {
         #[cfg(all(test, acpmux_tests_hub))]
         if let Some(TestHook(hook)) = self.hook.take() {
             hook();
@@ -123,25 +170,10 @@ impl ProbeRetries {
         *token = token.wrapping_add(1);
         *token
     }
-
-    /// A chat start of `harness` was refused (sign-in, auth): no probe failure clears it.
-    pub(crate) fn confirm(&mut self, harness: &str) {
-        self.confirmed.insert(harness.to_owned());
-    }
-
-    /// Whether `harness`'s recorded reason is a confirmed chat-start refusal.
-    pub(crate) fn confirmed(&self, harness: &str) -> bool {
-        self.confirmed.contains(harness)
-    }
-
-    /// A retry of `harness` is pending: unknown, not unavailable.
-    pub(crate) fn checking(&self, harness: &str) -> bool {
-        self.failures.get(harness).is_some_and(|n| *n >= 1 && *n <= PROBE_RETRY_DELAYS.len())
-    }
 }
 
 /// How old each harness's last probe may be before a read of the lists probes it again: a failed
-/// one (`failed`, the hub's `probe_errors`) after [`FAILED_REPROBE_AGE`], any other after
+/// one (a published reason, `Hub::probe_errors`) after [`FAILED_REPROBE_AGE`], any other after
 /// `LIVE_MAX_AGE`.
 pub(crate) fn reprobe_age(failed: &HashMap<String, String>) -> impl Fn(&str) -> Duration + '_ {
     move |name| {
@@ -166,6 +198,11 @@ fn retry_probe(
 }
 
 impl Hub {
+    /// The probe state's one lock; every transition is one `ProbeState` call under it.
+    pub(crate) fn probe_state(&self) -> std::sync::MutexGuard<'_, ProbeState> {
+        self.probe_state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// A background probe of `harness` failed with `reason`: retried after a wait while tries
     /// remain (the harness reads as checking, its last good list still served), else recorded.
     pub(super) async fn probe_failed(
@@ -184,74 +221,29 @@ impl Hub {
         kind: ProbeKind,
         delays: [Duration; 2],
     ) {
-        let next =
-            self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).failed(harness);
-        match next {
-            // A confirmed chat-start refusal keeps its own reason: a probe that ran out of tries
-            // never replaces "Authentication required" with a timeout. Every read and write of
-            // `confirmed` and `probe_errors` together holds the retry lock (lock order:
-            // `probe_retries`, then `probe_errors`), so no refusal lands between check and write.
-            AfterFailure::Stands => {
-                let changed = {
-                    let mut retries =
-                        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
-                    let confirmed = retries.confirmed(harness);
-                    retries.between_check_and_write();
-                    !confirmed
-                        && self
-                            .probe_errors
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .insert(harness.to_owned(), reason.clone())
-                            .as_deref()
-                            != Some(reason.as_str())
-                };
+        // Decided and written in one step (the guard drops at the end of this statement).
+        let after = self.probe_state().failed(harness, &reason);
+        match after {
+            AfterFailure::Stands { changed } => {
                 if changed {
                     self.announce_harnesses().await;
                 }
             }
-            AfterFailure::Retry(tries) => {
-                let wait = delays[tries];
+            AfterFailure::Retry { n, token, announce } => {
+                let wait = delays[n];
                 tracing::info!(agent = %harness, error = %reason, ?wait, "model probe failed; trying again");
-                // A confirmed chat-start refusal (sign-in, auth) is no transient failure: it stays
-                // unavailable while the retry runs, and only an answer clears it. Otherwise the
-                // harness reads as checking now: open pickers re-read and stop showing any older
-                // reason (a stale probeError) for it.
-                // Checked and removed in one step under the retry lock: a refusal confirmed between
-                // the two would otherwise be erased and published as checking.
-                let (confirmed, stale) = {
-                    let mut retries =
-                        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
-                    let confirmed = retries.confirmed(harness);
-                    retries.between_check_and_write();
-                    let stale = !confirmed
-                        && self
-                            .probe_errors
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .remove(harness)
-                            .is_some();
-                    (confirmed, stale)
-                };
-                if !confirmed && (stale || tries == 0) {
+                // Unconfirmed, the harness reads as checking now: open pickers re-read and stop
+                // showing any older reason for it. A confirmed refusal stays unavailable.
+                if announce {
                     self.announce_harnesses().await;
                 }
-                let token = self
-                    .probe_retries
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .schedule(harness);
                 let hub = self.clone();
                 let name = harness.to_owned();
                 // Owned by the hub's scope: its close ends a retry still waiting (check-spawn-owner).
                 self.scope.spawn_named("model-probe-retry", async move {
                     tokio::time::sleep(wait).await;
                     // An answer or a newer retry since: this one is stale and spends no try.
-                    let current = hub
-                        .probe_retries
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .current(&name, token);
+                    let current = hub.probe_state().current(&name, token);
                     if current {
                         retry_probe(hub, name, kind).await;
                     }
@@ -263,59 +255,43 @@ impl Hub {
     /// A chat start of `harness` was refused (sign-in, auth): recorded at once and confirmed, so no
     /// later probe failure or timeout turns it into checking; only an answer clears it.
     pub(super) async fn record_start_refusal(&self, harness: &str, error: String) {
-        // Confirmed and written under the retry lock, so a probe failure deciding at the same
-        // moment sees both or neither (lock order: `probe_retries`, then `probe_errors`).
-        if self.confirm_refusal(harness, error) {
+        let changed = self.probe_state().refused(harness, &error);
+        if changed {
             self.announce_harnesses().await;
         }
     }
 
-    /// The refusal's one locked step: confirmed and its reason written together. Whether the
-    /// reason changed.
-    pub(crate) fn confirm_refusal(&self, harness: &str, error: String) -> bool {
-        let mut retries = self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
-        retries.confirm(harness);
-        self.probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(harness.to_owned(), error.clone())
-            .as_deref()
-            != Some(error.as_str())
+    /// `harness` answered (a probe listed, a chat started). Whether the views change.
+    pub(crate) fn probe_answered(&self, harness: &str) -> bool {
+        self.probe_state().answered(harness)
     }
 
-    /// `harness` answered (a probe listed, a chat started): its streak, confirmation and reason end
-    /// in one locked step. Whether it was checking, and whether a reason was removed.
-    pub(crate) fn probe_answered(&self, harness: &str) -> (bool, bool) {
-        let mut retries = self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
-        let checking = retries.answered(harness);
-        let removed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(harness)
-            .is_some();
-        (checking, removed)
-    }
-
-    /// `harness`'s probe state as one consistent read: its reason, whether a chat-start refusal
-    /// confirmed it, and whether a retry is in flight.
+    /// `harness`'s reason, whether it is a confirmed refusal, and whether it is checking.
     pub(crate) fn probe_view(&self, harness: &str) -> (Option<String>, bool, bool) {
-        let retries = self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
-        let reason =
-            self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).get(harness).cloned();
-        (reason, retries.confirmed(harness), retries.checking(harness))
+        self.probe_state().view(harness)
+    }
+
+    /// Every harness's published reason (`probeError`).
+    pub(crate) fn probe_errors(&self) -> HashMap<String, String> {
+        self.probe_state().errors()
+    }
+
+    /// Records `error` as `harness`'s probe reason without an announcement (tests seed state).
+    #[doc(hidden)]
+    pub fn seed_probe_error(&self, harness: &str, error: &str) {
+        self.probe_state().record(harness, error);
     }
 
     #[cfg(all(test, acpmux_tests_hub))]
     /// Whether `harness`'s `probeError` is a confirmed chat-start refusal (`probeErrorConfirmed`).
     pub(crate) fn probe_error_confirmed(&self, harness: &str) -> bool {
-        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).confirmed(harness)
+        self.probe_view(harness).1
     }
 
     #[cfg(all(test, acpmux_tests_hub))]
     /// Whether `harness` is between a failed probe and its retry (`probeChecking`).
     pub(crate) fn probe_checking(&self, harness: &str) -> bool {
-        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).checking(harness)
+        self.probe_view(harness).2
     }
 }
 
@@ -323,49 +299,76 @@ impl Hub {
 mod tests {
     use super::*;
 
+    fn retry(state: &mut ProbeState) -> usize {
+        match state.failed("codex", "timed out") {
+            AfterFailure::Retry { n, .. } => n,
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn a_failure_is_retried_twice_then_stands_and_an_answer_ends_the_streak() {
-        let mut retries = ProbeRetries::default();
-        assert!(!retries.checking("codex"));
-        assert_eq!(retries.failed("codex"), AfterFailure::Retry(0));
-        assert!(retries.checking("codex"), "unknown while a retry is pending, never unavailable");
-        assert_eq!(retries.failed("codex"), AfterFailure::Retry(1));
-        assert!(retries.checking("codex"));
-        assert_eq!(retries.failed("codex"), AfterFailure::Stands);
-        assert!(!retries.checking("codex"), "a standing failure is no longer checking");
+        let mut state = ProbeState::default();
+        assert!(!state.view("codex").2);
+        assert_eq!(retry(&mut state), 0);
+        assert!(state.view("codex").2, "unknown while a retry is pending, never unavailable");
+        assert_eq!(retry(&mut state), 1);
+        assert!(state.view("codex").2);
+        assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: true });
+        assert_eq!(state.view("codex"), (Some("timed out".into()), false, false));
         // A picker open's reprobe that fails again stands at once: no new retry loop.
-        assert_eq!(retries.failed("codex"), AfterFailure::Stands);
-        assert!(!retries.answered("codex"), "it was not checking when it answered");
-        assert_eq!(retries.failed("codex"), AfterFailure::Retry(0));
-        assert!(retries.answered("codex"));
-        assert!(!retries.checking("codex"));
+        assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: false });
+        assert!(state.answered("codex"), "its reason went");
+        assert_eq!(state.view("codex"), (None, false, false));
+        assert_eq!(retry(&mut state), 0);
+        assert!(state.answered("codex"), "it was checking");
+        assert!(!state.answered("codex"), "nothing left to change");
+    }
+
+    /// A confirmed refusal stands through retries and their exhaustion; only an answer clears it.
+    #[test]
+    fn a_refusal_outlasts_failures_until_an_answer() {
+        let mut state = ProbeState::default();
+        assert!(state.refused("codex", "Authentication required"));
+        for _ in 0..PROBE_RETRY_DELAYS.len() {
+            assert!(matches!(
+                state.failed("codex", "timed out"),
+                AfterFailure::Retry { announce: false, .. }
+            ));
+        }
+        assert_eq!(state.failed("codex", "timed out"), AfterFailure::Stands { changed: false });
+        assert_eq!(state.view("codex"), (Some("Authentication required".into()), true, false));
+        assert!(state.answered("codex"));
+        assert_eq!(state.view("codex"), (None, false, false));
     }
 
     /// A retry timer from a streak that an answer ended never runs in the next streak, and a
     /// newer retry supersedes an older one still waiting.
     #[test]
     fn a_retry_from_an_ended_streak_is_stale() {
-        let mut retries = ProbeRetries::default();
-        retries.failed("codex");
-        let old = retries.schedule("codex");
-        assert!(retries.current("codex", old));
-        retries.answered("codex");
-        assert!(!retries.current("codex", old), "the answer ended its streak");
-        retries.failed("codex");
-        let new = retries.schedule("codex");
-        assert!(!retries.current("codex", old), "the old timer spends no try of the new streak");
-        assert!(retries.current("codex", new));
-        let newer = retries.schedule("codex");
-        assert!(!retries.current("codex", new) && retries.current("codex", newer));
-        assert!(!retries.current("gemini", newer), "each harness has its own");
+        let mut state = ProbeState::default();
+        let token = |state: &mut ProbeState| match state.failed("codex", "timed out") {
+            AfterFailure::Retry { token, .. } => token,
+            other => panic!("{other:?}"),
+        };
+        let old = token(&mut state);
+        assert!(state.current("codex", old));
+        state.answered("codex");
+        assert!(!state.current("codex", old), "the answer ended its streak");
+        let new = token(&mut state);
+        assert!(!state.current("codex", old), "the old timer spends no try of the new streak");
+        assert!(state.current("codex", new));
+        let newer = token(&mut state);
+        assert!(!state.current("codex", new) && state.current("codex", newer));
+        assert!(!state.current("gemini", newer), "each harness has its own");
     }
 
     #[test]
     fn harnesses_keep_their_own_streaks() {
-        let mut retries = ProbeRetries::default();
-        retries.failed("opencode");
-        assert!(retries.checking("opencode"));
-        assert!(!retries.checking("gemini"));
-        assert_eq!(retries.failed("gemini"), AfterFailure::Retry(0));
+        let mut state = ProbeState::default();
+        state.failed("opencode", "timed out");
+        assert!(state.view("opencode").2);
+        assert!(!state.view("gemini").2);
+        assert!(matches!(state.failed("gemini", "timed out"), AfterFailure::Retry { n: 0, .. }));
     }
 }

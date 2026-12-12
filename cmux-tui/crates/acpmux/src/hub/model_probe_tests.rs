@@ -1131,7 +1131,7 @@ async fn a_failed_probe_reads_checking_not_unavailable_while_its_retry_waits() {
     let row = acme_row(&hub).await;
     assert_eq!(row["probeChecking"], json!(true));
     assert!(row.get("probeError").is_none(), "{row}");
-    assert!(hub.probe_errors.lock().unwrap().is_empty());
+    assert!(hub.probe_errors().is_empty());
 }
 
 /// A failure that outlasts every try stands as `probeError`, and is no longer checking.
@@ -1226,7 +1226,7 @@ async fn a_failed_harness_is_reprobed_on_read_after_a_minute() {
     let t0 = std::time::Instant::now();
     hub.acp_ages.lock().unwrap().started("antigravity", t0);
     hub.acp_ages.lock().unwrap().started("opencode", t0);
-    hub.probe_errors.lock().unwrap().insert("opencode".into(), "timed out".into());
+    hub.seed_probe_error("opencode", "timed out");
     let minute = t0 + super::super::probe_retry::FAILED_REPROBE_AGE;
     assert_eq!(
         hub.stale_acp_probes(minute).await,
@@ -1285,11 +1285,11 @@ async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launc
     assert_eq!(options, original);
 }
 
-/// A chat start's refusal that lands while a probe failure decides (between its read of
-/// `confirmed` and its write) survives: the two are one step under the retry lock. The hook runs
-/// inside that step and starts the refusal on another thread; were the step split, the refusal
-/// would finish inside the gap and the probe would erase it.
-fn a_refusal_racing_a_probe_failure_survives(failures_before: usize) {
+/// Runs one probe failure of acme after `failures_before` others, with `other` (a chat start's
+/// transition) landing inside the failure's decide-and-write step from another thread. Were the
+/// step split across lock acquisitions, `other` would finish inside the gap; with one lock it
+/// waits, and lands after. Returns acme's harness row.
+fn a_probe_failure_racing(failures_before: usize, other: fn(&Hub)) -> Value {
     use super::super::probe_retry::{ProbeKind, TestHook};
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(async {
@@ -1298,34 +1298,71 @@ fn a_refusal_racing_a_probe_failure_survives(failures_before: usize) {
         for _ in 0..failures_before {
             hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
         }
-        let writer_hub = hub.clone();
-        let writer = Arc::new(std::sync::Mutex::new(None));
-        let slot = writer.clone();
-        hub.probe_retries.lock().unwrap().hook = Some(TestHook(Box::new(move || {
+        let other_hub = hub.clone();
+        let thread = Arc::new(std::sync::Mutex::new(None));
+        let slot = thread.clone();
+        hub.probe_state().hook = Some(TestHook(Box::new(move || {
             let (done, finished) = std::sync::mpsc::channel();
-            let thread = std::thread::spawn(move || {
-                writer_hub.confirm_refusal("acme", "Authentication required".into());
+            let started = std::thread::spawn(move || {
+                other(&other_hub);
                 let _ = done.send(());
             });
-            // Split step: the refusal finishes here. One step: it waits for the lock.
+            // Split step: `other` finishes here. One step: it waits for the lock.
             let _ = finished.recv_timeout(std::time::Duration::from_millis(300));
-            *slot.lock().unwrap() = Some(thread);
+            *slot.lock().unwrap() = Some(started);
         })));
         hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
-        writer.lock().unwrap().take().expect("the hook ran").join().unwrap();
-        let row = acme_row(&hub).await;
-        assert_eq!(row["probeError"], json!("Authentication required"), "{row}");
-        assert_eq!(row["probeErrorConfirmed"], json!(true), "{row}");
-        assert!(row.get("probeChecking").is_none(), "{row}");
-    });
+        thread.lock().unwrap().take().expect("the hook ran").join().unwrap();
+        acme_row(&hub).await
+    })
 }
 
+fn refused(hub: &Hub) {
+    hub.probe_state().refused("acme", "Authentication required");
+}
+
+fn started(hub: &Hub) {
+    hub.probe_answered("acme");
+}
+
+fn assert_refusal_stands(row: &Value) {
+    assert_eq!(row["probeError"], json!("Authentication required"), "{row}");
+    assert_eq!(row["probeErrorConfirmed"], json!(true), "{row}");
+    assert!(row.get("probeChecking").is_none(), "{row}");
+}
+
+fn assert_answered(row: &Value) {
+    assert!(row.get("probeError").is_none(), "no stale Unavailable: {row}");
+    assert!(
+        row.get("probeChecking").is_none() && row.get("probeErrorConfirmed").is_none(),
+        "{row}"
+    );
+}
+
+/// An auth refusal between a retried failure's check and its clear survives (no Checking).
 #[test]
 fn a_refusal_racing_a_retried_probe_failure_survives() {
-    a_refusal_racing_a_probe_failure_survives(0);
+    assert_refusal_stands(&a_probe_failure_racing(0, refused));
 }
 
+/// An auth refusal between an exhausted failure's check and its publish survives.
 #[test]
 fn a_refusal_racing_a_probe_failure_past_its_tries_survives() {
-    a_refusal_racing_a_probe_failure_survives(super::super::probe_retry::PROBE_RETRY_DELAYS.len());
+    let tries = super::super::probe_retry::PROBE_RETRY_DELAYS.len();
+    assert_refusal_stands(&a_probe_failure_racing(tries, refused));
+}
+
+/// A chat start that succeeds between exhausting the tries and publishing the reason leaves no
+/// stale Unavailable.
+#[test]
+fn a_chat_start_racing_an_exhausted_probe_failure_leaves_no_stale_unavailable() {
+    let tries = super::super::probe_retry::PROBE_RETRY_DELAYS.len();
+    assert_answered(&a_probe_failure_racing(tries, started));
+}
+
+/// A chat start that succeeds while a failure schedules its retry leaves it neither checking nor
+/// unavailable.
+#[test]
+fn a_chat_start_racing_a_retried_probe_failure_leaves_it_answered() {
+    assert_answered(&a_probe_failure_racing(0, started));
 }
