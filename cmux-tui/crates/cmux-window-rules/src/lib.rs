@@ -57,6 +57,7 @@ pub mod sidebar_list_drag;
 pub mod status_alerts;
 pub mod subagent_panes;
 pub mod tab_drag_session;
+pub mod tab_drop_targets;
 pub mod tab_strip_drag;
 pub mod tabs;
 pub mod targets;
