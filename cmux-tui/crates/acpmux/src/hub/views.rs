@@ -499,8 +499,18 @@ impl Hub {
 
     /// `enforcement` with the daemon's default policy (unknown only while
     /// the configuration is being written).
-    pub(super) fn session_enforcement(&self, m: &SessionMeta) -> Value {
-        enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy))
+    pub(crate) fn session_enforcement(&self, m: &SessionMeta) -> Value {
+        let mut report = enforcement(m, self.config.try_read().ok().map(|c| c.permission_policy));
+        // Build, Plan and custom OpenCode agents are independent of the chat's approvals.
+        // Older daemons do not speak these two synthetic permission modes.
+        if m.family.as_deref().unwrap_or(&m.harness) == "opencode"
+            && !m.remote_origin
+            && !m.restricted
+            && matches!(report.get("policy").and_then(Value::as_str), Some("ask" | "approve-all"))
+        {
+            report.set("openCodeAccess", Value::Bool(true));
+        }
+        report
     }
 
     /// The session whose agent started this one, as the chat lists fold it (`spawnedBy`): its
