@@ -62,6 +62,57 @@ fn an_older_join_entry_runs_at_the_cap_a_join_writes_now_and_an_owner_choice_sta
     assert_eq!(kept, vec![chosen]);
 }
 
+fn cloud_sender(user: Option<&str>, daemon: Option<&str>) -> Sender {
+    Sender { cloud_machine: true, ..sender(user, daemon) }
+}
+
+#[test]
+fn a_cloud_machine_sender_gets_no_lifecycle_op_and_no_read_from_any_entry() {
+    let own = sender(Some("person"), Some("vm"));
+    let cloud = cloud_sender(Some("person"), Some("vm"));
+    let by_daemon = MeshControlFrom {
+        daemon_id: "vm".into(),
+        ops: ["start", "resume", "stop", "read"].map(str::to_owned).to_vec(),
+        max_policy: Some(crate::config::PermissionPolicy::ApproveAll),
+        ..Default::default()
+    };
+    let entries = vec![MeshControlFrom::same_user(), by_daemon];
+    for op in ["start", "resume", "stop", "read"] {
+        for entry in &entries {
+            assert!(entry.allows(&own, Some("person"), op), "{op}: the person's own machine");
+            assert!(!entry.allows(&cloud, Some("person"), op), "{op}: a Cloud machine");
+        }
+        assert!(control_cap(&entries, &own, Some("person"), op).is_some(), "{op}");
+        assert_eq!(control_cap(&entries, &cloud, Some("person"), op), None, "{op}");
+    }
+    // An op no entry knows is refused for it too.
+    assert!(!entries[0].allows(&cloud, Some("person"), "rename"));
+}
+
+#[test]
+fn a_cloud_machine_sender_keeps_the_chat_move_its_person_granted() {
+    let cloud = cloud_sender(Some("person"), Some("vm"));
+    let moves =
+        MeshControlFrom { same_user: true, ops: vec![MOVE_OP.to_owned()], ..Default::default() };
+    for op in [MOVE_OP, MOVE_OUT_OP, MOVE_FORGET_OP] {
+        assert!(moves.allows(&cloud, Some("person"), op), "{op}");
+        assert!(!moves.allows(&cloud, Some("other"), op), "{op}: another person");
+        assert!(!MeshControlFrom::same_user().allows(&cloud, Some("person"), op), "{op}: no grant");
+    }
+}
+
+#[test]
+fn the_cloud_machine_mark_is_the_hubs_stamp_on_the_wire() {
+    let stamped: Sender = serde_json::from_value(serde_json::json!({
+        "user": "person", "daemonId": "vm", "cloudMachine": true
+    }))
+    .unwrap();
+    assert!(!MeshControlFrom::same_user().allows(&stamped, Some("person"), "start"));
+    let plain: Sender =
+        serde_json::from_value(serde_json::json!({"user": "person", "daemonId": "mac"})).unwrap();
+    assert!(MeshControlFrom::same_user().allows(&plain, Some("person"), "start"));
+}
+
 #[test]
 fn the_configured_hub_passes_the_egress_gate_and_nothing_else_does() {
     cmux_egress::set_mode(cmux_egress::Mode::Enforce);
