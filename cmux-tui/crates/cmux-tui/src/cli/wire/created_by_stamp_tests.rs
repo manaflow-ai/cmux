@@ -68,3 +68,26 @@ fn no_facts_still_names_the_session() {
     assert!(stamp_with(&mut request, "s-9", SessionFacts::default));
     assert_eq!(request["params"]["created_by"], json!({"kind": "agent", "session": "s-9"}));
 }
+
+#[test]
+fn a_browser_tab_outside_an_agent_session_is_a_scripts() {
+    let mut browser = create("tab.create_browser", json!({"url": "https://example.com"}));
+    assert!(stamp_script(&mut browser));
+    assert_eq!(browser["params"]["created_by"], json!({"kind": "script"}));
+    // Stamped once: a second pass changes nothing.
+    assert!(!stamp_script(&mut browser));
+    // A creator the caller named stays, the person's included.
+    for given in [json!({"kind": "person"}), json!({"kind": "agent", "session": "s-1"})] {
+        let mut request = create("tab.create_browser", json!({"created_by": given.clone()}));
+        assert!(!stamp_script(&mut request));
+        assert_eq!(request["params"]["created_by"], given);
+    }
+    // Every other create keeps today's request.
+    for operation in CREATES.into_iter().filter(|op| *op != "tab.create_browser") {
+        let mut request = create(operation, json!({"name": "x"}));
+        assert!(!stamp_script(&mut request), "{operation}");
+        assert!(request["params"].get("created_by").is_none(), "{operation}");
+    }
+    let mut no_params = json!({"operation": "tab.create_browser"});
+    assert!(!stamp_script(&mut no_params));
+}

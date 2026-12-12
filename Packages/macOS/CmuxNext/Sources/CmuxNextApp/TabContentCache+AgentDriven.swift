@@ -44,8 +44,9 @@ extension TabContentCache {
     func markAgentDriven(pane: String, machine: String) { agentMarks.mark(pane: pane, machine: machine) }
     func settleAgentDriven(pane: String, machine: String, surface: SurfaceID?) { agentMarks.settle(pane: pane, machine: machine, surface: surface) }
 
-    func claimAgentDriven(surface: SurfaceID, key: String, pane: String? = nil, machine: String = "") {
-        agentMarks.claim(surface: surface, key: key, pane: pane, machine: machine, hasPage: browsers[key] != nil)
+    /// `createdBy`: the tab's record of who made it; an agent's or a script's tab is the agent's (cmux#76601).
+    func claimAgentDriven(surface: SurfaceID, key: String, pane: String? = nil, machine: String = "", createdBy: WorkspaceCreator? = nil) {
+        agentMarks.claim(surface: surface, key: key, pane: pane, machine: machine, hasPage: browsers[key] != nil, createdBy: createdBy)
     }
 }
 
