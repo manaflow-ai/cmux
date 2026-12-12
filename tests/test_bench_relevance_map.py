@@ -288,6 +288,35 @@ class RelevanceMapFileTest(unittest.TestCase):
         names = {u["name"] for u in units}
         self.assertLessEqual({"zz-not-on-disk:sub", "zz-not-on-disk:(top level)", "(repo root)"}, names)
 
+    def test_write_in_a_sparse_checkout_keeps_every_unit(self):
+        # `for-paths --write` in a sparse `wt` checkout dropped every crate, Swift module and package root whose
+        # folder was not checked out (about 4,000 lines of the map): the kinds came from the disk. They come from the
+        # git index now (rel.layout_root), so a sparse checkout writes the same units as a full one.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True)
+            git("init", "-q")
+            for rel_path, body in (("w/Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n'),
+                                   ("w/crates/a/Cargo.toml", '[package]\nname = "a"\n'),
+                                   ("w/crates/a/src/lib.rs", ""),
+                                   ("w/crates/b/Cargo.toml", '[package]\nname = "b"\n[dependencies]\na = { path = "../a" }\n'),
+                                   ("w/crates/b/src/lib.rs", ""),
+                                   ("Pkg/Package.swift", "// swift-tools-version:5.9\n"),
+                                   ("Pkg/Sources/M/M.swift", ""), ("Pkg/Tests/MTests/T.swift", ""),
+                                   ("web/package.json", '{"scripts": {"test": "x"}}'),
+                                   ("docs/a.md", ""), ("README.md", "")):
+                (repo / rel_path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel_path).write_text(body)
+            git("add", "-A")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x")
+            full = rel.render_units(rel.generate_units(repo))
+            git("sparse-checkout", "set", "--no-cone", "/*", "!/w/", "!/Pkg/", "!/web/")
+            self.assertFalse((repo / "w/crates/a/Cargo.toml").exists())
+            sparse = rel.render_units(rel.generate_units(repo))
+            self.assertEqual(sparse, full)
+            for name in ("rust:a", "rust:b", "swift:M", "swiftpkg:Pkg", "node:web"):
+                self.assertIn(f'name = "{name}"', sparse)
+
     def test_a_crate_routes_its_direct_dependents_tests(self):
         # The 20-merge backtest's two misses (ask-5ad71ec59c): a path took only its own folder's unit.
         # #63799 changed cmux-history's Visit (cmux-tui-core opens VisitStores); #54760 added a cmux-action-catalog

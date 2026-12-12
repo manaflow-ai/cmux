@@ -740,10 +740,18 @@ fn launchd_restart_plan(
     mut print: impl FnMut(&str) -> Option<String>,
 ) -> ServiceRestart {
     let gui = format!("gui/{uid}/{label}");
+    // The Background domain: a Mac with no GUI login loads com.acpmux.daemon here. Unprobed, the handover fell
+    // through to `kickstart -k gui/UID/LABEL`, which launchd answers 113 (no such service), so every update logged
+    // "the new build did not take over" and the daemon was restarted again and again.
+    let user = format!("user/{uid}/{label}");
     let system = format!("system/{label}");
     let mut gui_without_pid = false;
-    for job in [&gui, &system] {
+    let mut user_loaded = false;
+    for job in [&gui, &user, &system] {
         let output = print(job);
+        if job == &user {
+            user_loaded = output.is_some();
+        }
         let owner = output
             .as_deref()
             .and_then(|text| launchd_field(text, "pid"))
@@ -776,7 +784,7 @@ fn launchd_restart_plan(
             "launchctl".into(),
             "kickstart".into(),
             "-k".into(),
-            gui,
+            if user_loaded { user } else { gui },
         ]);
     }
     ServiceRestart::SupervisedButUnresolved { label: label.into(), pid }

@@ -224,6 +224,8 @@ public final class LiveCoordinator {
     /// `clock`'s now, for the instants kept beside its sleeps (link idle times, link down since).
     @ObservationIgnored let instants: ClockInstants
     @ObservationIgnored private var presence: PresenceListener?
+    /// A link started a dial (``PresenceListener/dialing()``).
+    func linkDialStarted() { presence?.dialing() }
     @ObservationIgnored private(set) var isBackgrounded = false
     /// When the scene last went to the background, on ``instants`` (the production clock is
     /// `ContinuousClock`, which counts the time iOS kept the process suspended).

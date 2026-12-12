@@ -270,8 +270,8 @@ fn bg_task_given_to_run_wait(name: &str, params: &Value) -> Option<String> {
         return None;
     }
     ["id", "task", "taskId", "task_id", "run"].iter().find_map(|k| {
-        let v = params.get(*k)?.as_str()?.trim();
-        v.starts_with("bg-").then(|| v.to_owned())
+        let v = crate::bg_hook::task_id_from_ref(params.get(*k)?.as_str()?);
+        v.starts_with("bg-").then_some(v)
     })
 }
 

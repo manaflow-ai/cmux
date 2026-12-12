@@ -59,7 +59,8 @@ import {
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { headerState, useHeaderState } from "./headerState";
 import { PullRequestChip } from "./PullRequestChip";
-import { NativeRowMenuPopup, nativeRowPopupAnchor, useNativeRowPopup, useNativeRowPopupClose } from "./NativeRowPopups";
+import { NativeRowMenuPopup } from "./NativeRowPopups";
+import { nativeRowPopupAnchor, useNativeRowPopup, useNativeRowPopupClose } from "./useNativeRowPopup";
 import type { NativeRowPopupRequest } from "./nativeRowPopup";
 import { TopRightLayouts } from "./TopRightLayouts";
 import { usePullRequestOps } from "./pullRequestOps";
