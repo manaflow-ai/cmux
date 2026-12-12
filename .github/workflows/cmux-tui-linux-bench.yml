@@ -15,6 +15,12 @@ on:
         description: "Linux x64 runner label for the leg, e.g. nscloud-ubuntu-24.04-amd64-32x64"
         required: true
         type: string
+  # A dispatch-only file on feat-cmux-next answers 404 until a run registers it
+  # (tests/test_ci_workflows_registered.py). The push that edits this file
+  # registers it; its build job skips on that push, so no runner starts.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cmux-tui-linux-bench.yml]
 
 permissions:
   contents: read
@@ -29,6 +35,7 @@ env:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch'
     # The callee declares attestation permissions for its npm attest job, which this bench never runs
     # (package_npm false); GitHub still checks the caller allows them at startup.
     permissions:
