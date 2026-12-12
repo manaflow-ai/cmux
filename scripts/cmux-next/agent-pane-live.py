@@ -2,8 +2,9 @@
 """Live check of a tagged fleet build's agent pane (the native transport), on the GUI host only.
 
 Stages: `run` (LocalApp origin and no token on the page, five pooled harness switches, a
-permission with and without a gesture, the quit), `probe`, `perm`, `switch` and `gesture` (one
-part each). It downloads the build of `--job`, starts it with its own ACPMUX_HOME, and on exit
+permission with and without a gesture, the quit), `readiness` (app and isolated daemon startup),
+`probe`, `perm`, `switch` and `gesture` (one part each). It downloads the build of `--job`,
+starts it with its own ACPMUX_HOME, and on exit
 (also a failure, Ctrl-C or SIGTERM) ends the tag's daemons (tag_teardown.py); the app keeps
 cmux-tui, acpmux and their hosts running after a quit, and they hold PTYs. Only processes of
 this job's own copy of the app are stopped, by exact PID.
@@ -26,6 +27,7 @@ import glob, json, os, plistlib, re, signal, socket, subprocess, sys, time
 import tempfile
 
 import argparse
+from agent_pane_live_state import daemon_route_matches, daemon_status, matches_harness, ready_latency_ms, switched_chat
 from live_build import fetch_build
 
 _parser = argparse.ArgumentParser()
@@ -33,12 +35,13 @@ _parser.add_argument("stage", nargs="?", default="run")
 _parser.add_argument("--job", required=True)
 _parser.add_argument("--tag", required=True)
 _parser.add_argument("--quick", type=int, default=3, help="run stage: switches right after the one before, no pool wait")
+_parser.add_argument("--report", help="write the JSON report here instead of under the harness output directory")
 _opts = _parser.parse_args()
 STAGE = _opts.stage
 JOB = _opts.job
-OUT = os.environ.get("NX_ARTIFACTS") or (
+OUT = os.path.abspath(os.environ.get("NX_ARTIFACTS") or (
     os.path.join(os.path.expanduser("~"), "agent-pane-live") if os.environ.get("CMUX_CI_STEP_KEY") else "/tmp/hqnt-live"
-)
+))
 os.makedirs(OUT, exist_ok=True)
 LOG = open(os.path.join(OUT, "live.log"), "a")
 def say(*parts):
@@ -87,9 +90,9 @@ def rpc(method, params=None, timeout=60):
     except (OSError, ValueError) as error:
         return {"error": str(error)}
 
-def pane(action, **params):
+def pane(action, *, timeout=40, **params):
     params = {k: v for k, v in params.items() if v is not None}
-    result = rpc("debug.agent_pane", dict(params, action=action), timeout=40)
+    result = rpc("debug.agent_pane", dict(params, action=action), timeout=timeout)
     if isinstance(result, dict) and isinstance(result.get("result"), str):
         try:
             result = dict(result, result=json.loads(result["result"]))
@@ -100,20 +103,20 @@ def pane(action, **params):
 def acp(method, params=None, timeout=10):
     """One JSON-RPC request on the daemon's unix socket (newline-delimited)."""
     try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(ACP_SOCKET)
-        conn.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while b"\n" not in buf:
-            chunk = conn.recv(1 << 22)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(ACP_SOCKET)
+            conn.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}) + "\n").encode())
+            buf = b""
+            while b"\n" not in buf:
+                chunk = conn.recv(1 << 22)
+                if not chunk:
+                    break
+                buf += chunk
         return json.loads(buf.split(b"\n")[0])
     except (OSError, ValueError) as error:
         return {"error": str(error)}
+
 
 def wait(predicate, seconds, step=0.2):
     deadline = time.time() + seconds
@@ -179,7 +182,7 @@ PTYS_BEFORE = pty_count()
 say("PTYs open before:", PTYS_BEFORE)
 app = subprocess.Popen([BINARY], env=env, stdout=app_log, stderr=app_log, stdin=subprocess.DEVNULL)
 say("started app pid", app.pid)
-report = {"app_pid": app.pid}
+report = {"app_pid": app.pid, "build_job": JOB, "commit": info.get("CMUXCommit")}
 started = []
 try:
     if not wait(lambda: os.path.exists(SOCKET) and "error" not in (rpc("debug.focus") or {"error": 1}), 120):
@@ -228,6 +231,7 @@ try:
                         PANE = p["id"]
                         WORK_TAB = t["id"]
                         say("focus WORK tab", t["id"], json.dumps(rpc("action.run", {"action": "tab.focus", "target": f"tab:{t['id']}", "focus": True}))[:200])
+    open_started = time.monotonic()
     opened = rpc("action.run", {"action": "palette.newAgentChat", "target": f"pane:{PANE}", "focus": True})
     say("open agent chat", json.dumps(opened)[:400])
     if isinstance(opened, dict) and "error" in opened and "WORK_TAB" in globals():
@@ -255,8 +259,12 @@ try:
         if not (isinstance(opened, dict) and "error" in opened):
             PANE = None
     def state():
-        s = pane("chat_state", pane=PANE)
+        s = pane("chat_state", pane=PANE, timeout=2)
         return s if isinstance(s, dict) and "error" not in s and s.get("connection") else None
+    def connected_state():
+        chat = state()
+        return chat if chat and chat["connection"] == "connected" else None
+
     st = wait(state, 60, 0.5)
     if not st and isinstance(opened, dict) and not opened.get("created"):
         # The action ran on a pane but opened nothing there: open the chat in the focused pane.
@@ -264,11 +272,34 @@ try:
         say("open agent chat again in the focused pane", json.dumps(opened)[:300])
         PANE = None
         st = wait(state, 60, 0.5)
-    say("chat_state", json.dumps(st)[:1500])
-    if not st:
-        say("snapshot after open", json.dumps(rpc("snapshot.get"))[:3000])
-        raise SystemExit("no agent view")
-    status = acp("_acpmux/status").get("result", {})
+    route = rpc("agent.acpmux", timeout=5)
+    home_matches, socket_matches = daemon_route_matches(route, HOME_ACP, ACP_SOCKET)
+    status = None
+    if home_matches and socket_matches:
+        status = wait_until(lambda: daemon_status(acp("_acpmux/status", timeout=1)),
+                            "the isolated acpmux status", timeout=20, interval=0.25, raise_on_timeout=False)
+    open_to_status_ms = ready_latency_ms(status, open_started, time.monotonic())
+    connected = wait(connected_state, 20, 0.25) if status else None
+    chat_connection = ((connected or state() or st) or {}).get("connection")
+    report["daemon_startup"] = {
+        "home_matches": home_matches,
+        "socket_matches": socket_matches,
+        "socket_exists": os.path.exists(ACP_SOCKET),
+        "chat_connection": chat_connection,
+        "pid": status.get("pid") if status else None,
+        "open_to_status_ms": open_to_status_ms,
+        "daemon_log_exists": os.path.isfile(os.path.join(HOME_ACP, "daemon.log")),
+    }
+    say("DAEMON STARTUP", json.dumps(report["daemon_startup"]))
+    if not home_matches or not socket_matches:
+        raise SystemExit("the app did not resolve the harness's isolated acpmux home and socket")
+    if not status:
+        raise SystemExit("the isolated acpmux socket did not answer status")
+    if not connected:
+        raise SystemExit("the chat did not connect to the isolated daemon")
+    say("chat_state", json.dumps(connected)[:1500])
+    if STAGE == "readiness":
+        raise SystemExit(0)
     say("daemon", {k: status.get(k) for k in ("pid", "build", "permissionPolicy")}, "pool", json.dumps(status.get("pool")))
 
     # Step 1: the pane's connection is LocalApp, and the page holds no token.
@@ -406,30 +437,35 @@ try:
     if STAGE == "switch":
         cur_h = "codex"
         pane("new_chat", pane=PANE, harness="codex")
+        report["switches"] = []
         for i in range(5):
             target = "claude" if cur_h == "codex" else "codex"
-            key = "claude-sr" if target == "claude" else "codex"
             def warm():
                 es = pool_entries()
-                return es if any(e.get("harness") == key and e.get("state") == "ready" for e in es) else None
+                return es if any(matches_harness(e.get("harness"), target) and e.get("state") == "ready" for e in es) else None
             before = wait(warm, 40, 0.5)
             hinted = not before
             if hinted:
                 acp("_acpmux/prewarm", {"harness": target, "cwd": WORK, "wait": True}, timeout=120)
                 before = wait(warm, 40, 0.5)
+            was_warm = bool(before)
             before = before or pool_entries()
+            old = (state() or {}).get("sessionId")
             t0 = time.time()
-            reply = pane("new_chat", pane=PANE, harness=target)
+            pane("new_chat", pane=PANE, harness=target)
+            ready = wait(lambda: switched_chat(state(), old, target), 120, 0.05)
             t1 = time.time()
-            sid = reply.get("sessionId") if isinstance(reply, dict) else None
+            sid = (ready or {}).get("sessionId")
             after = pool_entries()
             hp = host_started(sid) if sid else None
             hs = start_epoch(hp) if hp else None
-            row = {"n": i + 1, "target": target, "session": sid, "pick_to_ready_ms": round((t1 - t0) * 1000),
+            row = {"n": i + 1, "target": target, "session": sid,
+                   "pick_to_ready_ms": ready_latency_ms(ready, t0, t1, warmed=was_warm),
                    "pool_before": [(e.get("harness"), e.get("state"), e.get("roles")) for e in before],
                    "pool_after": [(e.get("harness"), e.get("state"), e.get("roles")) for e in after],
                    "host_pid": hp, "host_started_before_pick_s": round(t0 - hs, 1) if hs else None, "unix_hint": hinted}
             say("SWITCH", json.dumps(row))
+            report["switches"].append(row)
             cur_h = target
         raise SystemExit(0)
     if STAGE == "subagents":
@@ -708,16 +744,17 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
         say("probe status", json.dumps({k: v for k, v in acp("_acpmux/status").get("result", {}).items() if k in ("sessions", "liveAgents", "pool", "defaultHarness", "peers")}))
         raise SystemExit(0)
     # Step 2: harness switches.
-    harnesses = ["claude", "codex"]
+    old = (state() or {}).get("sessionId")
     t_first = time.time()
     first = pane("new_chat", pane=PANE, harness="claude")
     click()
     say("first send", json.dumps(pane("send_prompt", pane=PANE, text="Reply with the single word ok."))[:300])
     say("first chat", json.dumps(first)[:300])
-    current = wait(lambda: (lambda s: s if s and s.get("sessionId") and s.get("harness") else None)(state()), 120, 0.05)
+    current = wait(lambda: switched_chat(state(), old, "claude"), 120, 0.05)
     say("first chat state", json.dumps(current)[:400])
     # The cold arm: the launch's first chat, picked with no pool wait (bench_arms.py).
-    cold_row = {"arm": "cold", "target": "claude", "pick_to_ready_ms": round((time.time() - t_first) * 1000) if current else None}
+    cold_row = {"arm": "cold", "target": "claude",
+                "pick_to_ready_ms": ready_latency_ms(current, t_first, time.time())}
     say("SWITCH", json.dumps(cold_row))
     wait(lambda: (lambda st_: st_ if st_ and not st_.get("isWorking") else None)(state()), 90, 1)
     switches = []
@@ -726,15 +763,15 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
         target = "codex" if "claude" in cur_h else "claude"
         def warm():
             es = pool_entries()
-            return es if any(e.get("harness") == target and e.get("state") == "ready" for e in es) else None
+            return es if any(matches_harness(e.get("harness"), target) and e.get("state") == "ready" for e in es) else None
         before = wait(warm, 45, 1)
         hinted = False
         if not before:
-            cwds = [e.get("cwd") for e in pool_entries() if e.get("cwd")]
             hint = acp("_acpmux/prewarm", {"harness": target, "cwd": WORK, "wait": True}, timeout=120)
             hinted = True
             say("switch", i + 1, "no warm", target, "in 45 s; unix prewarm hint:", json.dumps(hint)[:300])
             before = wait(warm, 90, 1)
+        was_warm = bool(before)
         before = before or pool_entries()
         old = (state() or {}).get("sessionId")
         t0 = time.time()
@@ -743,14 +780,15 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
         sent_i = pane("send_prompt", pane=PANE, text="Reply with the single word ok.")
         t_reply = time.time()
         say("switch", i + 1, "pick reply", json.dumps(reply)[:200], "send", json.dumps(sent_i)[:300])
-        ready = wait(lambda: (lambda s: s if s and s.get("sessionId") and s.get("sessionId") != old and s.get("harness") else None)(state()), 120, 0.05)
+        ready = wait(lambda: switched_chat(state(), old, target), 120, 0.05)
         t1 = time.time()
         after = pool_entries()
-        sid = (ready or {}).get("sessionId") or (reply.get("result") or {}).get("sessionId") if isinstance(reply, dict) else None
+        sid = (ready or {}).get("sessionId")
         hp = host_started(sid) if sid else None
         hs = start_epoch(hp) if hp else None
         row = {"n": i + 1, "target": target, "harness": (ready or {}).get("harness"), "session": sid,
-               "pick_to_reply_ms": round((t_reply - t0) * 1000), "pick_to_ready_ms": round((t1 - t0) * 1000),
+               "pick_to_reply_ms": round((t_reply - t0) * 1000),
+               "pick_to_ready_ms": ready_latency_ms(ready, t0, t1, warmed=was_warm),
                "pool_before": [(e.get("harness"), e.get("state"), e.get("roles")) for e in before],
                "pool_after": [(e.get("harness"), e.get("state"), e.get("roles")) for e in after],
                "host_pid": hp, "host_lstart": lstart(hp) if hp else None,
@@ -764,14 +802,15 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
         global cur_h
         target = "codex" if "claude" in cur_h else "claude"
         old = (state() or {}).get("sessionId")
+        before = pool_entries()
         t0 = time.time()
         reply = pane("new_chat", pane=PANE, harness=target)
         click()
         pane("send_prompt", pane=PANE, text="Reply with the single word ok.")
-        ready = wait(lambda: (lambda s: s if s and s.get("sessionId") and s.get("sessionId") != old and s.get("harness") else None)(state()), 120, 0.05)
+        ready = wait(lambda: switched_chat(state(), old, target), 120, 0.05)
         row = {"arm": "quick", "n": n, "target": target, "harness": (ready or {}).get("harness"),
-               "pick_to_ready_ms": round((time.time() - t0) * 1000) if ready else None,
-               "pool_before_pick": [(e.get("harness"), e.get("state")) for e in pool_entries()], "reply": json.dumps(reply)[:200]}
+               "pick_to_ready_ms": ready_latency_ms(ready, t0, time.time()),
+               "pool_before_pick": [(e.get("harness"), e.get("state")) for e in before], "reply": json.dumps(reply)[:200]}
         say("SWITCH", json.dumps(row))
         cur_h = (ready or {}).get("harness") or target
         return row
@@ -822,15 +861,17 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
     report["alive_after_quit"] = [(pid, cmd) for pid, cmd in helpers if alive(pid)]
     say("recorded processes alive 5 s after quit:", report["alive_after_quit"])
 finally:
-    if app.poll() is None:
-        app.send_signal(signal.SIGTERM)  # the PID launched here
-        try:
-            app.wait(30)
-        except subprocess.TimeoutExpired:
-            app.kill()
-            app.wait()
-    TEARDOWN.end()
-    report["ptys"] = {"before": PTYS_BEFORE, "after": pty_count()}
-    say("PTYs open before:", PTYS_BEFORE, "after:", report["ptys"]["after"])
-    with open(os.path.join(OUT, "report.json"), "w") as f:
-        json.dump(report, f, indent=1)
+    try:
+        if app.poll() is None:
+            app.send_signal(signal.SIGTERM)  # the PID launched here
+            try:
+                app.wait(30)
+            except subprocess.TimeoutExpired:
+                app.kill()
+                app.wait()
+        TEARDOWN.end()
+        report["ptys"] = {"before": PTYS_BEFORE, "after": pty_count()}
+        say("PTYs open before:", PTYS_BEFORE, "after:", report["ptys"]["after"])
+    finally:
+        with open(_opts.report or os.path.join(OUT, "report.json"), "w") as f:
+            json.dump(report, f, indent=1)
