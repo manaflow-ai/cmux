@@ -3,8 +3,8 @@
 nightly-next-one, 2026-12-10: #79079 turned the inline body of 'Adopt the Nightly build source reservation' into
 `bash scripts/ci/nightly-steps/inline-25-...sh`. That step runs before the warm checkout fills the workspace, so on the
 signing Mac the path did not exist (exit 127) and the lane went red seven runs in a row. Scripts a step needs before
-the warm checkout come from .publish-tooling ($PUBLISH_TOOLING). Every nightly-steps script a workflow names must also
-be one the cmux-infra overlay ships (.github/ci-infra.manifest).
+the warm checkout come from .publish-tooling ($PUBLISH_TOOLING). RFD 0284 step 3 dropped .github/ci-infra.manifest, so
+which nightly-steps scripts the cmux-infra overlay ships is cmux-infras to check, not this repos.
 """
 from __future__ import annotations
 
@@ -16,10 +16,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-MANIFEST = ROOT / ".github/ci-infra.manifest"
 WARM = "nightly-steps/warm-checkout.sh"
 BARE = re.compile(r"(?<![\w./$}-])(?:\./)?scripts/ci/[\w./-]+")
-NAMED = re.compile(r"scripts/ci/nightly-steps/[\w.-]+\.sh")
 
 
 def guarded(run: str, path: str) -> bool:
@@ -52,13 +50,6 @@ class StepsBeforeTheWarmCheckout(unittest.TestCase):
                         if not guarded(run, path.removeprefix("./")):
                             bad.append(f"{wf.name} {name}: {step.get('name')}: {path}")
         self.assertEqual(bad, [], "run it from \"$PUBLISH_TOOLING/ci/...\" (.publish-tooling), the workspace is empty")
-
-    def test_every_named_nightly_step_script_is_in_the_overlay_manifest(self) -> None:
-        shipped = set(re.findall(r"scripts/ci/\S+", MANIFEST.read_text()))
-        named = set()
-        for wf in WORKFLOWS.glob("*.yml"):
-            named |= set(NAMED.findall(wf.read_text()))
-        self.assertEqual(sorted(named - shipped), [])
 
 
 if __name__ == "__main__":
