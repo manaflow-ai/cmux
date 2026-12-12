@@ -541,11 +541,22 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
                    "the run waiting on it cancelled. Its finish ticks again and promotes the newest tip")
 
 
+# The split workflow's build jobs. A run builds with the split jobs only when one of them runs: a run whose
+# nightly-next-one and nightly-next-build were both skipped (it left the slot, or its app was unchanged) builds
+# nothing, yet its tail (the App Store shelf, about 16 min) kept it open, and read as split jobs it held every
+# promotion: run 48981037488 of 7b67724ce skipped every build job at 13:45Z on 2026-12-12, its shelf ran to 14:01Z,
+# and the ticks at 13:58Z and 14:01Z answered "builds with the split jobs" while 1fdbf569e waited to be promoted.
+SPLIT_BUILD_JOBS = ("build-nightly-app", "build-sign-notarize-nightly")
+
+
 def split_jobs(jobs: list[dict]) -> bool:
-    """Whether a run builds with the split jobs (its nightly-next-one skipped): those share the workflow-level push
-    group, so a run beside it would only wait; the overlap rule keeps the old hold for it."""
+    """Whether a run builds with the split jobs (its nightly-next-one skipped and a split build job not skipped):
+    those share the workflow-level push group, so a run beside it would only wait; the overlap rule keeps the old
+    hold for it. A run whose build jobs were all skipped builds nothing and is no split-jobs run."""
     one = next((job for job in jobs if job.get("name") == ONE_JOB), None)
-    return one is not None and one.get("status") == "completed" and one.get("conclusion") == "skipped"
+    if one is None or one.get("status") != "completed" or one.get("conclusion") != "skipped":
+        return False
+    return any(job.get("name") in SPLIT_BUILD_JOBS and job.get("conclusion") != "skipped" for job in jobs)
 
 
 def repeat_builds(open_runs: list[dict], published) -> set:
