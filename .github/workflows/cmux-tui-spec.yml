@@ -939,19 +939,19 @@ jobs:
     # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
     # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || 'cmux-need-build-l' }}
-    # 40 min on a pull request; 70 off one (the nightly path above: its own one-job VM, no pool slot held).
+    # 40 min on ordinary pull requests; 70 on RC pull requests and off the PR path.
     # That VM starts with an empty target dir and its workspace path keys an R2 entry nothing had saved, so the
     # build ran cold (18m 03s in job 141178581159), the tests ran into the 40-minute budget (stopped at 1781 s,
     # acpmux's lib binary unfinished), and the R2 save after them was skipped as past 30 min: the next run was
     # cold again, red on every run. 70 fits a cold build, every test and the save, which warms the next run.
-    # ACPMUX_TESTS_CAP_MIN is the same number for the test step's budget and the save's cut-off.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 40 || 70 }}
+    # On the RC, job 150713113581 hit 40 min before the head finished, leaving no time to replay the base.
+    timeout-minutes: &acpmux-test-job-minutes ${{ github.event_name == 'pull_request' && !startsWith(github.base_ref, 'rc/') && 40 || 70 }}
     # A feat-cmux-next run saves the base's test log to R2 (cmux-ci-cache-next). Only next-cache-writer holds the
     # write credentials, and its deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-      ACPMUX_TESTS_CAP_MIN: ${{ github.event_name == 'pull_request' && 40 || 70 }}
+      ACPMUX_TESTS_CAP_MIN: *acpmux-test-job-minutes
     permissions:
       contents: read
     steps:
@@ -1222,7 +1222,7 @@ jobs:
             echo "acpmux tests: $(( (${#skip[@]} - 1) / 2 )) slow test(s) deferred to the post-merge batch" >> "$GITHUB_STEP_SUMMARY"
           fi
           started=$SECONDS
-          # The time budget: the job's cap (timeout-minutes, ACPMUX_TESTS_CAP_MIN: 40 min on a pull request) cancels a run with no verdict, and 43 pull
+          # The time budget: the job's cap (timeout-minutes, ACPMUX_TESTS_CAP_MIN) cancels a run with no verdict, and 43 pull
           # request runs in 12-18Z on 2026-11-22 (1,512 min) ended so, in a slow host's library tests or in the merge
           # parent's replay. Every run here stops at the budget instead: what it cut short is printed and judged
           # red by name. The steps after this one get the rest (the push saves the cargo cache).
@@ -1276,7 +1276,7 @@ jobs:
             # Named by the run's own "has been running for over 60 seconds" lines that never finished.
             running=$(sed -nE 's/.*test (.+) has been running for over 60 seconds.*/\1/p' "$head_log" | sort -u |
               while read -r name; do grep -qF "test $name ... " "$head_log" || echo "$name"; done | head -20 | paste -sd ' ')
-            echo "::error title=$JOB (out of time)::the run reached the job's time budget after $((SECONDS - started)) s and was stopped before the 40-minute cap; still running: ${running:-none named}"
+            echo "::error title=$JOB (out of time)::the run reached the job's time budget after $((SECONDS - started)) s and was stopped before the ${ACPMUX_TESTS_CAP_MIN:-40}-minute cap; still running: ${running:-none named}"
             echo "acpmux tests: stopped at the time budget after $((SECONDS - started)) s (still running: ${running:-none named})" >> "$GITHUB_STEP_SUMMARY"
             # Cut short, the run is red whatever a retry or the merge parent says: judged now, by name, with no
             # retry or replay.
