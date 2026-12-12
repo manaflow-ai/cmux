@@ -1023,6 +1023,12 @@ pub mod sidebar_row_layout;
 pub mod sidebar_row_rules;
 pub mod sidebar_sections;
 pub mod sidebar_session_tree;
+pub mod sidebar_snapshot;
+#[cfg(test)]
+mod sidebar_snapshot_tests;
+pub mod sidebar_tab_hover_line;
+#[cfg(test)]
+mod sidebar_tab_hover_line_tests;
 pub mod tab_drag_ghost;
 pub mod tab_drag_rules;
 pub mod window_membership;
