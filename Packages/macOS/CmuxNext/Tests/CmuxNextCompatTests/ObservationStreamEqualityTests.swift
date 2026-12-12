@@ -24,6 +24,8 @@ import Testing
         var count = Count(value: 0)
         var opaque = Opaque(value: 0)
         var mark = Mark(value: 0)
+        var payload: [[String: [String]]] = [["items": ["same"]]]
+        var revision = 0
     }
 
     /// REOPEN-F7 (9 of 10 sampled stalls of the turn after a reopen's first window commit, cmux18 job cea96828): the
@@ -81,5 +83,26 @@ import Testing
         #expect(await values.next()?.value == 0)
         Task { @MainActor in box.opaque = Opaque(value: 0) }
         #expect(await values.next()?.value == 0, "a value that is not Equatable is emitted on every change")
+    }
+
+    @Test func anObservationTriggerSkipsDeepStreamEqualityButKeepsConsumerFiltering() async {
+        let box = Box()
+        let stream = ObservationStream {
+            _ = box.revision
+            return ObservationTrigger(box.payload)
+        }
+        #expect(stream.knownEquality == nil)
+        var values = stream.makeAsyncIterator()
+        let initial = box.payload
+        #expect(await values.next()?.value == initial)
+
+        // The observed revision changes while the payload stays equal. The trigger delivers it so a
+        // consumer can decide whether the repeated payload matters without recursive stream equality.
+        box.revision = 1
+        #expect(await values.next()?.value == initial)
+
+        let changed: [[String: [String]]] = [["items": ["changed"]]]
+        box.payload = changed
+        #expect(await values.next()?.value == changed)
     }
 }
