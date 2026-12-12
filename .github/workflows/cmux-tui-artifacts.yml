@@ -3623,15 +3623,15 @@ jobs:
             --artifact-directory assets/chatmux-relay
 
       # Why: docs/ci/cmux-tui-artifacts-workflow-notes/attestation-retries.md
-      - name: Mint the release App's attestation token
+      - name: Mint the cmux-bot attestation token
         id: attest-token
-        if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
+        if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CMUX_BOT_CLIENT_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: &release-attestation-token-action actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with: &release-attestation-token-inputs
-          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
-          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+        uses: &attestation-token-action actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with: &attestation-token-inputs
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-attestations: write
@@ -4803,15 +4803,15 @@ jobs:
           echo "Published: https://files.cmux.com/$manifest_key (from tree $KEY)"
       # The attestations API copy is a convenience (`gh attestation verify`
       # without --bundle): one try after the manifest, no budget wait, never red.
-      - name: Mint the release App's attestation token
+      - name: Mint the cmux-bot attestation token
         id: attest-token
         if: >-
           steps.sign_adopted.outcome == 'success' && github.repository == 'manaflow-ai/cmux' &&
-          contains(fromJSON('["refs/heads/feat-cmux-next","refs/heads/nightly-next","refs/heads/release-next"]'), github.ref)
+          vars.CMUX_BOT_CLIENT_ID != '' && contains(fromJSON('["refs/heads/feat-cmux-next","refs/heads/nightly-next","refs/heads/release-next"]'), github.ref)
         continue-on-error: true
         timeout-minutes: 1
-        uses: *release-attestation-token-action
-        with: *release-attestation-token-inputs
+        uses: *attestation-token-action
+        with: *attestation-token-inputs
 
       - name: Store the attestation (one try, no budget wait)
         if: steps.sign_adopted.outcome == 'success'

@@ -60,7 +60,7 @@ class AdoptSignsOffline(unittest.TestCase):
         self.assertLess(run.index("cmux-tui-attestations/"), run.index('manifest_key="cmux-tui/'), "the bundle goes before the manifest")
 
     def test_the_api_store_is_one_try_after_the_manifest(self) -> None:
-        mint = self.step("Mint the release App's attestation token")
+        mint = self.step("Mint the cmux-bot attestation token")
         store = self.step("Store the attestation (one try, no budget wait)")
         upload_at = self.names.index("Upload the commit prefix to R2")
         mint_at = self.names.index(mint["name"])
