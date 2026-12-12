@@ -386,12 +386,13 @@ print(json.dumps(r, sort_keys=True))' "$name" "$rep" "$copied_by" "$cpu_before" 
   return 1
 }
 
-# pkg_postinstall APP TAG: the installer package's postinstall run on APP as `installer -pkg` runs it (its folder, the
+# pkg_postinstall APP TAG [HOME]: the installer package's postinstall run on APP as `installer -pkg` runs it (its folder, the
 # boot volume), with the pkg.env build-pkg.sh writes beside it, as the console user. Shims stand in for root's steps:
 # launchctl asuser UID CMD and sudo -u USER -H CMD run CMD as this user, chown does nothing (the copy is already this
 # user's, as the postinstall's chown leaves it).
 pkg_postinstall() {
   local app="$1" tag="$2" d="$OUT/pkgscripts-$2" plist="$1/Contents/Info.plist" pb="${LF_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
+  local launch_home="${3:-$OUT/home-$tag/h}"
   mkdir -p "$d/shim"
   cp "$LF_DIR/../cmux-next/pkg/postinstall" "$d/postinstall" && chmod 0755 "$d/postinstall" || return 1
   printf 'APP_NAME=%q\nEXECUTABLE=%q\nBUNDLE_ID=%q\nBUILD=%q\n' "$(basename "$app")" \
@@ -404,7 +405,7 @@ pkg_postinstall() {
   chmod 0755 "$d/shim/"*
   # The probe's HOME for this launch, so the postinstall's launch marker lands where the measured open reads it.
   # Through console as every step here (the env rides inside it: the console session starts clean).
-  console /usr/bin/env HOME="$OUT/home-$tag/h" CFFIXED_USER_HOME="$OUT/home-$tag/h" CMUX_PKG_CONSOLE_USER="$(id -un)" \
+  console /usr/bin/env HOME="$launch_home" CFFIXED_USER_HOME="$launch_home" CMUX_PKG_CONSOLE_USER="$(id -un)" \
     CMUX_PKG_LAUNCHCTL="$d/shim/launchctl" CMUX_PKG_SUDO="$d/shim/sudo" CMUX_PKG_CHOWN="$d/shim/chown" \
     /bin/bash "$d/postinstall" "$OUT/pkg-$tag.pkg" "$(dirname "$app")" /
 }
