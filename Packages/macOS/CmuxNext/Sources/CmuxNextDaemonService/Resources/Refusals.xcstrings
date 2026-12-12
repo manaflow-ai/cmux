@@ -22290,127 +22290,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That pane closed. Press again to close a tab in this pane."
+            "value": "That press was for what just closed. Press again to close a tab here."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのペインは閉じました。このペインのタブを閉じるには、もう一度押してください。"
+            "value": "その入力は、たった今閉じたものに対するものでした。ここのタブを閉じるには、もう一度押してください。"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "تم إغلاق ذلك الجزء. اضغط مرة أخرى لإغلاق علامة تبويب في هذا الجزء."
+            "value": "كانت تلك الضغطة لما أُغلق للتو. اضغط مرة أخرى لإغلاق علامة تبويب هنا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Taj panel je zatvoren. Pritisnite ponovo da zatvorite karticu u ovom panelu."
+            "value": "Taj pritisak se odnosio na ono što je upravo zatvoreno. Pritisnite ponovo da zatvorite karticu ovdje."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Den rude blev lukket. Tryk igen for at lukke en fane i denne rude."
+            "value": "Det tryk gjaldt det, der lige blev lukket. Tryk igen for at lukke en fane her."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dieser Bereich wurde geschlossen. Drücke erneut, um einen Tab in diesem Bereich zu schließen."
+            "value": "Dieser Tastendruck galt dem, was gerade geschlossen wurde. Drücke erneut, um hier einen Tab zu schließen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ese panel se cerró. Pulsa de nuevo para cerrar una pestaña de este panel."
+            "value": "Esa pulsación era para lo que se acaba de cerrar. Pulsa de nuevo para cerrar una pestaña aquí."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ce volet s’est fermé. Appuyez de nouveau pour fermer un onglet de ce volet."
+            "value": "Cet appui visait ce qui vient de se fermer. Appuyez de nouveau pour fermer un onglet ici."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Quel riquadro è stato chiuso. Premi di nuovo per chiudere una scheda in questo riquadro."
+            "value": "Quella pressione era per ciò che è stato appena chiuso. Premi di nuovo per chiudere una scheda qui."
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ផ្ទាំងនោះបានបិទហើយ។ ចុចម្ដងទៀត ដើម្បីបិទផ្ទាំងមួយនៅក្នុងផ្ទាំងនេះ។"
+            "value": "ការចុចនោះគឺសម្រាប់អ្វីដែលទើបតែបានបិទ។ ចុចម្ដងទៀត ដើម្បីបិទផ្ទាំងមួយនៅទីនេះ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "해당 패널이 닫혔습니다. 이 패널의 탭을 닫으려면 다시 누르세요."
+            "value": "방금 닫힌 항목에 대한 입력이었습니다. 여기의 탭을 닫으려면 다시 누르세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Den ruten ble lukket. Trykk igjen for å lukke en fane i denne ruten."
+            "value": "Det trykket gjaldt det som nettopp ble lukket. Trykk igjen for å lukke en fane her."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ten panel został zamknięty. Naciśnij ponownie, aby zamknąć kartę w tym panelu."
+            "value": "To naciśnięcie dotyczyło tego, co właśnie zostało zamknięte. Naciśnij ponownie, aby zamknąć kartę tutaj."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Esse painel foi fechado. Pressione novamente para fechar uma aba neste painel."
+            "value": "Esse pressionamento era para o que acabou de ser fechado. Pressione novamente para fechar uma aba aqui."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Эта панель закрыта. Нажмите ещё раз, чтобы закрыть вкладку в этой панели."
+            "value": "Это нажатие относилось к тому, что только что закрылось. Нажмите ещё раз, чтобы закрыть вкладку здесь."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "บานหน้าต่างนั้นปิดแล้ว กดอีกครั้งเพื่อปิดแท็บในบานหน้าต่างนี้"
+            "value": "การกดครั้งนั้นเป็นของสิ่งที่เพิ่งปิดไป กดอีกครั้งเพื่อปิดแท็บที่นี่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O bölme kapandı. Bu bölmedeki bir sekmeyi kapatmak için yeniden basın."
+            "value": "O basış az önce kapanan içindi. Buradaki bir sekmeyi kapatmak için yeniden basın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Цю панель закрито. Натисніть ще раз, щоб закрити вкладку в цій панелі."
+            "value": "Це натискання стосувалося того, що щойно закрилося. Натисніть ще раз, щоб закрити вкладку тут."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ngăn đó đã đóng. Nhấn lại để đóng một tab trong ngăn này."
+            "value": "Lần nhấn đó dành cho mục vừa đóng. Nhấn lại để đóng một tab ở đây."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "该窗格已关闭。再按一次可关闭此窗格中的标签页。"
+            "value": "那次按键针对的是刚刚关闭的内容。再按一次可关闭此处的标签页。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "該窗格已關閉。再按一次即可關閉此窗格中的分頁。"
+            "value": "那次按鍵針對的是剛剛關閉的內容。再按一次即可關閉此處的分頁。"
           }
         }
       }
