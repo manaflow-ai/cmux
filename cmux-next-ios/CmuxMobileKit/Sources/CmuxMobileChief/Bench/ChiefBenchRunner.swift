@@ -221,6 +221,10 @@ public final class ChiefBenchRunner {
         }
         if let controller {
             state["atNewest"] = controller.benchIsAtNewest
+            // The header's bottom edge on screen, and the room the transcript keeps under it for a
+            // host's pinned row (Chief's bar): none while no bar shows.
+            state["headerBottom"] = Double(controller.view.convert(CGPoint(x: 0, y: controller.headerMaxY), to: nil).y)
+            state["headerRoom"] = Double(controller.headerAccessoryRoom)
             // The scroll indicator: each way's bar on its track, the bar the app draws and the
             // one UIKit draws on screen, and the stretch of the conversation the phone knows.
             var knob: [String: [Double]] = [:]
