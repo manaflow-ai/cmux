@@ -14,7 +14,7 @@ live_soak_secs=120
 live_samples=20
 live_soak_ticked=1
 offline_turns=120
-out="${FAST_CHECKS_OUT:-${TMPDIR:-/tmp}/warm-build-duress.$$}"
+out="${FAST_CHECKS_OUT:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -47,6 +47,9 @@ case "$mode" in live|offline|all) ;; *) echo "warm-build-duress: mode must be li
 case "$live_soak_secs:$live_samples:$offline_turns" in *[!0-9:]*|*::*|:*) echo "warm-build-duress: numeric options must be nonnegative integers" >&2; exit 2 ;; esac
 
 root="$(git rev-parse --show-toplevel)"
+# With no --out, a folder mktemp makes: a name with $$ in the shared temp folder is guessable
+# (tests/test_ci_noclobber_sweep.py).
+[ -n "$out" ] || out=$(mktemp -d "${TMPDIR:-/tmp}/warm-build-duress.XXXXXX")
 mkdir -p "$out"
 overall=0
 
