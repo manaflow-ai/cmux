@@ -11,7 +11,10 @@
 //   changes    other chats really change (a newer `updatedAt`), RATE a second, as running agents do: the
 //              pane draws none of them, so they must cost about as little (Lawrence, 2026-11-18: a short
 //              chat's scroll dropped frames in an app with many running chats and much history).
+//   states     other chats start and stop turns (status running <-> idle), RATE a second: the kept list changes,
+//              so the name and card indexes take each (Leo's NIGHTLY, 2026-12-02: a whole name-index rebuild each).
 // A pane at rest costs about nothing; a repeat that changes nothing must cost about as little.
+// COPIES=n lists n of the other chats twice (a moved chat, listed by both machines), as Leo's list does.
 // RESTS=n sits through n rest windows first, so work that grows with the time the pane is open shows.
 // MEMORY=1 then says what the settled page holds: its JS heap after a collection, and a heap snapshot's
 // self size by kind (code, strings, objects by constructor), so the share of an agent chat's renderer that
@@ -33,12 +36,13 @@ const OTHERS = Number(process.argv[3] ?? 200);
 const PHASE_MS = Number(process.argv[4] ?? 5000);
 const RATE = Number(process.argv[5] ?? 20);
 const RESTS = Number(process.env.RESTS ?? 1);
+const COPIES = Number(process.env.COPIES ?? 0);
 const MEMORY = process.env.MEMORY === "1";
 // PROFILE=1 builds the pane unminified and prints each phase's heaviest functions by self time and by inclusive time
 // (CDP Profiler), so a phase's cost names its code. The sampler runs on the renderer thread and inflates ms/s
 // (rest 2.8 -> ~50), so read a cut's before/after from a run without PROFILE.
 const PROFILE = process.env.PROFILE === "1";
-for (const value of [TURNS, OTHERS, PHASE_MS, RATE, RESTS])
+for (const value of [TURNS, OTHERS, PHASE_MS, RATE, RESTS, COPIES])
   if (!Number.isInteger(value) || value < 0) {
     console.error("usage: bun bench/agent-pane-idle.bench.ts [turns=300] [others=200] [phaseMs=5000] [rate=20]");
     process.exit(2);
@@ -52,7 +56,16 @@ const others = Array.from({ length: OTHERS }, (_, index) => ({
   sessionId: `0190a000-0000-7000-8000-${(0x100000 + index).toString(16).padStart(12, "0")}`,
   title: `Other chat ${index + 1}`,
 }));
-const sessions = [chat.session, ...others];
+// COPIES=n lists the first n other chats twice, as peers list a moved chat: running where it went, closed where it
+// left (Leo's NIGHTLY, 2026-12-02: 1,084 of 11,046 listed chats twice, each list update a whole-index rebuild).
+const copies = others.slice(0, COPIES).map((session) => ({
+  ...session,
+  name: `left/${session.title}`,
+  peer: "left",
+  status: "closed",
+  tags: ["archived"],
+}));
+const sessions = [chat.session, ...others, ...copies];
 
 const answer = (method: string, params: Record<string, unknown> = {}): unknown => {
   const lastSeq = chat.events.at(-1)?.seq ?? 0;
@@ -179,6 +192,18 @@ try {
         notify("_acpmux/session_changed", {
           kind: "updated",
           session: { ...session, updatedAt: (Number(session?.updatedAt) || 0) + 1000 * (tick + 1) },
+        });
+      }),
+    },
+    {
+      // Other chats start and stop a turn (status running <-> idle), RATE a second: the list the pane keeps changes,
+      // so its name and card indexes take it, as most of a busy machine's updates do.
+      name: "states",
+      start: repeat((tick) => {
+        const session = others[tick % Math.max(1, OTHERS)];
+        notify("_acpmux/session_changed", {
+          kind: "updated",
+          session: { ...session, status: tick % 2 ? "idle" : "running", updatedAt: 1000 * (tick + 1) },
         });
       }),
     },
