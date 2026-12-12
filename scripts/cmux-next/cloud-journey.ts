@@ -10230,10 +10230,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       if (lifecycle && credentialSessionId) {
         const id = credentialSessionId;
         await J.step("credential re-sent on the link's return", async () => {
-          const r = await exec(`${GUEST}${launchCredentialResendProgram(id, "CLAUDE_CODE_OAUTH_TOKEN", login)}`, 120_000);
-          const restart = /@@resent (\S+)/.exec(r.stdout)?.[1];
-          if (r.code !== 0 || !restart) throw new Error(scrub(r.stdout.slice(-400) || r.stderr.slice(-400), [login]));
-          return { value: null, detail: `agent/credentials.update: restart ${restart}` };
+          // "credentials.pending" (retryable: the agent is not quiet yet) is a failed push the app tries again
+          // (CloudAgentCredentialRefresher .failed -> retry), so the walk tries again too, to a deadline.
+          const deadline = Date.now() + 90_000;
+          for (let tries = 1; ; tries++) {
+            const r = await exec(`${GUEST}${launchCredentialResendProgram(id, "CLAUDE_CODE_OAUTH_TOKEN", login)}`, 120_000);
+            const restart = /@@resent (\S+)/.exec(r.stdout)?.[1];
+            if (r.code === 0 && restart) return { value: null, detail: `agent/credentials.update: restart ${restart}${tries > 1 ? ` (try ${tries}, the earlier ones pending)` : ""}` };
+            if (!r.stdout.includes("credentials.pending") || Date.now() > deadline) {
+              throw new Error(`${tries} tr${tries > 1 ? "ies" : "y"}: ${scrub(r.stdout.slice(-400) || r.stderr.slice(-400), [login])}`);
+            }
+            await new Promise((done) => setTimeout(done, 5_000));
+          }
         });
       }
       if (lifecycle) await J.step("turn after resume", async () => laterTurn("Back after a pause: answer in one short sentence."));
