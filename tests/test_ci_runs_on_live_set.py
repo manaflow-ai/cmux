@@ -42,8 +42,9 @@ RETIRED_LABELS: frozenset[str] = frozenset({
 # A job that needs root on a VM thrown away after it, which no owned label gives (owned elastic runners run each job
 # as a user with no sudo, by design): its one-job VM label, held to its `# ephemeral-required` mark and its sudo
 # calls, so the entry fails once either goes. Nothing else goes here without both.
-ROOT_VM = {("blacksmith-16vcpu-ubuntu-2404", "machine-vault-e2e.yml machine_join runs-on"):
-           "cmux#77286: about 60 sudo calls (useradd, systemctl, nsenter into PID 1) holding account secrets"}
+# Jobs that may keep a dead label while they need a root VM. Empty since #81086 moved machine_join onto a
+# live Namespace VM; a new entry must still pass test_the_root_vm_entry_is_held_to_its_reason.
+ROOT_VM: dict[tuple[str, str], str] = {}
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 LIVE = Path(__file__).resolve().parents[1] / ".github" / "live-runner-labels.txt"
 
