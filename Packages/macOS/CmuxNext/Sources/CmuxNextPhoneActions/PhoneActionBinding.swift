@@ -10,6 +10,7 @@ public struct PhoneActionBinding {
     /// Binds `id` to work that answers nothing.
     public static func work(_ id: ActionID, into registry: ActionRegistry, phones: @escaping @MainActor () -> PhoneService,
                             _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> Void) {
+        // action-wait-allow: a phone action is the phone's answer (a tap, a screenshot over USB or Bluetooth); no local stand-in exists
         registry.bind(id, invoke: { invocation in
             let phones = phones()
             // task-owner: the action run; a capturing caller (CLI, MCP) awaits it through the registry.
@@ -29,6 +30,7 @@ public struct PhoneActionBinding {
     /// Binds `id` to work that answers fields (`action.run` `result`).
     public static func answer(_ id: ActionID, into registry: ActionRegistry, phones: @escaping @MainActor () -> PhoneService,
                               _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> [String: ActionResultValue]) {
+        // action-wait-allow: a phone action is the phone's answer (a tap, a screenshot over USB or Bluetooth); no local stand-in exists
         registry.bind(id, invoke: { invocation in
             let phones = phones()
             // task-owner: the action run; a capturing caller awaits it through the registry.
