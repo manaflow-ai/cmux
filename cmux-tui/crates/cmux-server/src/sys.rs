@@ -92,6 +92,9 @@ mod imp {
         if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
             return Err(io::Error::last_os_error());
         }
+        // f_frsize, f_bavail and f_blocks are u64 on Linux but narrower on
+        // some targets, so the casts stay.
+        #[allow(clippy::unnecessary_cast)]
         let frsize = st.f_frsize as u64;
         #[allow(clippy::unnecessary_cast)]
         let (avail, blocks) = (st.f_bavail as u64, st.f_blocks as u64);

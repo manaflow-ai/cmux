@@ -60,9 +60,10 @@
         "mac-gateway",
         "mac-gui",
         "mac-std",
-        "mac-nightly"
+        "mac-nightly",
+        "cmux-gui-ready"
       ],
-      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version> and the job's size units (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g: hq sched grant.go SizeOf).",
+      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version> and the job's size units (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g: hq sched grant.go SizeOf). A GUI-session grant adds cmux-gui-ready beside cmux-mac (tests/test_ci_session_label_routing.py GUI_GRANT).",
       "runs_on": [
         "owned Macs: the CI controller's asker on each Mac"
       ]
@@ -101,11 +102,22 @@
         "cmux-owned-build-x64",
         "cmux-owned-build-x64-64vcpu",
         "cmux-has-netem",
-        "cmux-has-docker"
+        "cmux-has-docker",
+        "cmux-linux-nightly"
       ],
-      "what": "The owned elastic runner reconciler on the owned Linux hosts: one JIT runner per queued job for its POOL_LABELS and REQUIRED_LABELS (the cmux-linux-*vcpu tiers, the size words, cmux-owned-build-x64), the NEED_LABELS place names (cmux-lane-host-linux), and the traits cmux-has-netem and cmux-has-docker.",
+      "what": "The owned elastic runner reconciler on the owned Linux hosts: one JIT runner per queued job for its POOL_LABELS and REQUIRED_LABELS (the cmux-linux-*vcpu tiers, the size words, cmux-owned-build-x64), the NEED_LABELS place names (cmux-lane-host-linux), and the traits cmux-has-netem and cmux-has-docker. The nightly tip build's cmux-linux-nightly, which every owned Linux pool host serves first (NIGHTLY_LINUX_LABEL; .github/single-host-fallbacks.json).",
       "runs_on": [
         "owned Linux hosts: owned-elastic-runners.service under systemd"
+      ]
+    },
+    "ci-controller-linux-slots": {
+      "kind": "runner-set",
+      "serves": [
+        "cmux-ctl-linux-x64"
+      ],
+      "what": "The CI controller's own Linux runner slots (cmux-ci tools/owned-runners, \"runners on controllers\"): persistent runner registrations on the controller hosts that take the per-PR guard jobs (#78308, vars.CI_CTL_LINUX).",
+      "runs_on": [
+        "owned Linux controller hosts: the cmux-runner-slot-ctl-linux units under systemd"
       ]
     }
   },

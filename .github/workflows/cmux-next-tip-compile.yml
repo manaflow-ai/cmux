@@ -92,7 +92,8 @@ jobs:
     name: tip compile (cmux-tui workspace)
     needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && (github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Never the overflow switch's small label: the whole workspace's acpmux lib test compile was SIGKILLed on it (no verdict, red tip compile).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
     # The tip's compile over the seed (about 10 min; 26 min when the seed misses) and at most 6 bisect probes
     # (64 suspects), each incremental in the same target.
     timeout-minutes: 90

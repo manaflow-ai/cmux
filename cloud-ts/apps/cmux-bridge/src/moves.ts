@@ -137,12 +137,18 @@ export type MoveDeps = {
   log?: (line: string) => void;
 };
 
-export type MoveFailure = { code: string; message: string; files?: string[] };
+/** `details`: what the server's refusal said beyond its words (a Cloud start's `cloud_setup_required` names the
+ * machine's route facts), kept so `move --json` and the app show them. */
+export type MoveFailure = { code: string; message: string; files?: string[]; details?: Record<string, unknown> };
 
 /** A refusal in words, with the files a conflict names. */
 export function failureOf(e: unknown): MoveFailure {
   if (e instanceof MoveError) return { code: e.code, message: e.message, ...(e.files.length ? { files: e.files } : {}) };
-  if (e instanceof CloudError) return { code: e.status === 409 ? "busy" : `http_${e.status}`, message: e.message };
+  if (e instanceof CloudError) {
+    // The server's details go along (a Cloud setup refusal's route facts): words alone hid why (matrix run 48778368226).
+    const code = e.status === 409 ? "busy" : `http_${e.status}`;
+    return { code, message: e.message, ...(e.refusal?.details ? { details: e.refusal.details } : {}) };
+  }
   return { code: "failed", message: e instanceof Error ? e.message : String(e) };
 }
 

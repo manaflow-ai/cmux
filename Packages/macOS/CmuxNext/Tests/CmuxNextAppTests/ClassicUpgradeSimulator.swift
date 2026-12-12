@@ -155,7 +155,6 @@ final class ClassicUpgradeSimulator {
         services.onboarding.classicMigrationConfirmation = { _ in .accepted }
         if let ssh { services.onboarding.classicSSH = ssh }
         else { services.onboarding.classicSSH = { destination in DaemonService(machineID: "ssh:\(destination)") } }
-        services.onboarding.classicChatPlan = { _, _ in nil }
     }
 
     /// The first launch after the update: restore, then the launch's own migration run.
