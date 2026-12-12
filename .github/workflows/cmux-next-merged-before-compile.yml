@@ -27,10 +27,7 @@ env:
 
 jobs:
   ci-infra-overlay:
-    # Only when a job that lays it will run: a run whose every reader skips (a label or edit event) takes no runner
-    # for the fetch (2026-12-12: 2239 of 2386 cmux-lane-host-linux queued jobs were overlay fetches).
-    if: >-
-      ${{ ((vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-merged-before-compile
