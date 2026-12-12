@@ -126,7 +126,11 @@ fn isolated(mut cmd: Command) -> Command {
         .env_remove("GIT_TRACE_CURL")
         .env_remove("GIT_TRACE_PACKET")
         .env_remove("GIT_CURL_VERBOSE")
-        .stdin(Stdio::null());
+        .stdin(Stdio::null())
+        // Always its own group, even when the daemon was started from a shell (a terminal's
+        // children stay in its foreground group, `leads_group` is false, and `stop_with_group`
+        // then killed `git` alone and left its `pack-objects` running).
+        .process_group(0);
     cmd
 }
 
@@ -2048,6 +2052,27 @@ mod tests {
         assert_eq!(got.err().as_deref(), Some("under the floor"));
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert!(!late.exists(), "a child of the stopped process wrote after the stop");
+    }
+
+    /// An `isolated` git leads its group with no `process_group` asked by the caller, so a stop
+    /// ends its grandchildren even when the daemon runs from a terminal.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_isolated_git_always_leads_its_group_so_a_stop_ends_its_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let late = dir.path().join("pack_late");
+        let mut cmd = isolated(Command::new("/bin/sh"));
+        cmd.arg("-c").arg(format!("(sleep 3; : > '{}') & sleep 30", late.display()));
+        let got = run_watched(
+            cmd,
+            None,
+            Duration::from_secs(60),
+            Some(Box::new(|| Some("stop".to_owned()))),
+        )
+        .await;
+        assert_eq!(got.err().as_deref(), Some("stop"));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!late.exists(), "a grandchild outlived the stop");
     }
 
     #[test]
