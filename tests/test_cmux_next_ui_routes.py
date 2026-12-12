@@ -72,6 +72,19 @@ class RoutesTest(unittest.TestCase):
         with self.assertRaises(ui_routes.RouteError):
             ui_routes.expand(self.table, "nowhere")
 
+    def test_terminal_and_splits_use_the_cli_workspace_readback(self):
+        for target, shown in [
+            ("terminal", "terminal"),
+            ("split", "split/right"),
+            ("split/right", "split/right"),
+            ("split/grid", "split/grid"),
+        ]:
+            with self.subTest(target=target):
+                self.assertEqual(
+                    ui_routes.expand(self.table, target),
+                    (shown, [{"cmux": ["ui", "goto", shown, "--no-verify"], "wait": 0.0}], []),
+                )
+
 
 class LookTest(unittest.TestCase):
     @classmethod

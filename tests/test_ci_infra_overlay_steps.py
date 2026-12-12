@@ -131,6 +131,12 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 if not public and not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
+            # A checkout of ci-infra/stable is the overlay's own source (RFD 0284 step 3): it lays ci-stable's
+            # scripts/ci at its path, as a lay step does (the CI pool mint checks it out into .ci-pool-mint).
+            w = step.get("with") if isinstance(step.get("with"), dict) else {}
+            if str(w.get("ref", "")).removeprefix("refs/heads/") == "ci-infra/stable":
+                laid = True
+                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/"))
             # The live-base compile preflight stages the overlay outside the checkout while it detaches the root.
             # It uses the same artifact shape as the ordinary lay step, but its name documents why it cannot write
             # scripts/ci yet. Treat the download as a lay for ordering purposes instead of mistaking its path for a
@@ -143,13 +149,6 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 destinations.add(str(with_args.get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
-                continue
-            # A checkout of ci-infra/stable is the overlay's own source (RFD 0284 step 3): it lays ci-stable's
-            # scripts/ci at its path, as a lay step does (the CI pool mint checks it out into .ci-pool-mint).
-            w = step.get("with") if isinstance(step.get("with"), dict) else {}
-            if str(w.get("ref", "")).removeprefix("refs/heads/") == "ci-infra/stable":
-                laid = True
-                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/"))
                 continue
             if cmux_tree(step):
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
@@ -176,7 +175,10 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and not reads_from_auxiliary_checkout and any(r in step_text for r in reads):
+            overlay_only = (str(step.get("uses", "")).startswith("actions/download-artifact@") and
+                            (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*")
+            if (tree and not laid and not overlay_only and not reads_from_auxiliary_checkout
+                    and any(r in step_text for r in reads)):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -199,8 +201,14 @@ class OverlaySteps(unittest.TestCase):
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
             if p.name not in EXEMPT | {REUSABLE}:
                 bad += findings(p.name, p.read_text(), reads)
-        self.assertEqual(bad, [], f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
-                         "checkout:\n  " + "\n  ".join(bad))
+        # One subTest per finding, so each offender prints its own "FAIL: ... (finding=...)" line. One list assert
+        # printed a single FAIL line whatever it named, and new_red_only.sh compares those lines: with the base
+        # already red here (cmux-tui-tree-loop.yml), #80221 (8618d0afaec3) added the compile preflight job and the
+        # check read "red on the base too" and passed; #80357 (ff9421929799) then added 10 more jobs.
+        for finding in bad:
+            with self.subTest(finding=finding):
+                self.fail(f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
+                          f"checkout: {finding}")
 
     def test_the_guard_sees_a_missing_lay_step_and_a_stray_token(self) -> None:
         wf = """on: push
