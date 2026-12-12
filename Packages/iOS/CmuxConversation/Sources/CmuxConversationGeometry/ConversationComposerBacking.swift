@@ -14,8 +14,7 @@ import CoreGraphics
 /// "the composer bar here doesn't seem glassy anymore"). So the drawn
 /// surface is for the plain background only, and the field is the system's
 /// glass whenever messages are behind it.
-public struct ConversationComposerBacking {
-    public init() {}
+public enum ConversationComposerBacking {
     /// How far the content may reach under the field's top edge and still
     /// count as above it: under a pixel, and a bubble's tail hangs that far.
     public static let slack: CGFloat = 0.5

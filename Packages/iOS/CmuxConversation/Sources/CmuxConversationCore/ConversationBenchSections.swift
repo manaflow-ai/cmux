@@ -4,8 +4,7 @@ import Foundation
 /// Where the conversation's main-thread time goes, for the conversation bench
 /// (`cmux-next-ios/verify/chief-bench.md`). Nothing is timed until a recorder sets ``record``.
 @MainActor
-public struct ConversationBenchSections {
-    public init() {}
+public enum ConversationBenchSections {
     /// Told each timed section's name and how long it took (seconds). Nil: nothing is timed.
     public static var record: ((_ name: String, _ seconds: Double) -> Void)?
 
