@@ -4,7 +4,6 @@
 // Stop-gap seam: acpmux owns turn structure (acp-ui.md, OWNERSHIP-PRINCIPLES.md). Once it serves turn-structured rows (`acp.view.subscribe`, `_acpmux/view`), `turnView` maps them field-for-field and nothing else changes.
 import {
   isLineRow,
-  pathKey,
   SINCE_DIVIDER,
   TURN_RETRY,
   type AcpmuxActivity,
@@ -13,6 +12,7 @@ import {
   onlyQuietThoughts,
   sentByPerson,
 } from "../model";
+import { pathKey } from "../toolPaths";
 import type { Folds } from "./viewFolds";
 import { continuesTurn, opensTurn } from "../turnStart";
 import { RowMemo } from "../../shared/rowMemo";
@@ -1144,8 +1144,7 @@ const wentOn = (row: AcpmuxRow) =>
 /// A call or a thought with text: the model answering (a late result held for an unseen call is not).
 const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
 function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
-  for (let at = from; at < to; at += 1)
-    if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
+  for (let at = from; at < to; at += 1) if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
   return false;
 }
 
