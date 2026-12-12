@@ -297,12 +297,12 @@ final class ChiefMediaOpenUITests: XCTestCase {
     /// makes (a sweep changes the tile by up to 8 gray levels, and passes) that then holds still.
     @MainActor
     private func waitForPicture(in rect: CGRect, name: String) -> Bool {
-        let before = XCUIScreen.main.screenshot()
+        let before = restingLook(in: rect)
         var trace: [String] = []
         defer { note("\(name)-arrival", "difference from the loading tile, every half second: \(trace.joined(separator: " "))") }
-        // The picture is there when the tile differs from the loading tile by the same amount three looks
-        // running: a second of stillness, longer than one pass of the band (0.7 s), and a dark poster on
-        // the dark tile differs by little (10.5 measured), so the amount is not what tells them apart.
+        // The picture is there when the tile differs from the resting loading tile by the same amount three
+        // looks running: a second of stillness, longer than one pass of the band (0.7 s). A dark poster on
+        // the dark tile differs by little (10.5 measured), so the amount alone does not tell them apart.
         var steady = 0
         var last = 0.0
         for _ in 0..<120 {
@@ -314,6 +314,21 @@ final class ChiefMediaOpenUITests: XCTestCase {
             last = change
         }
         return false
+    }
+
+    /// A look at the loading tile with no band over it: two looks a quarter second apart that agree (the
+    /// band rests 0.7 s of every 1.4 s). Measured against a look with the band on it, every later look
+    /// differed by a steady 8, which read as the picture having arrived.
+    @MainActor
+    private func restingLook(in rect: CGRect) -> XCUIScreenshot {
+        var last = XCUIScreen.main.screenshot()
+        for _ in 0..<12 {
+            pause(0.25)
+            let next = XCUIScreen.main.screenshot()
+            if difference(last, next, in: rect) < 0.3 { return next }
+            last = next
+        }
+        return last
     }
 
     /// A line of numbers kept with the run's attachments.
