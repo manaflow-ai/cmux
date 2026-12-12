@@ -47,7 +47,7 @@ extension TabCell {
                     spinnerInSlot = true
                     _ = layoutTrailingSpinner(end: statusSlot.midX + spinnerSide / 2, midY: midY)
                 }
-            } else if spinnerLayer != nil {
+            } else if spinnerLayer != nil, !spinnerInLeadingSlot {
                 spinnerInSlot = true
                 _ = layoutTrailingSpinner(end: statusSlot.midX + spinnerSide / 2, midY: midY)
             }
@@ -63,7 +63,7 @@ extension TabCell {
             case .state: if statusSlot == nil, combined == nil { end = layoutTrailingStateMark(end: end, midY: midY, onPath: onPath) }
             case .count: end = layoutCountPill(titleX: titleX, titleEnd: countPillEnd(end, statusSlot: statusSlot, midY: midY), midY: midY)
             case .audio: end = layoutAudioBadge(titleX: titleX, titleEnd: end, midY: midY)
-            case .loading: if !spinnerInSlot { end = layoutTrailingSpinner(end: end, midY: midY) }
+            case .loading: if !spinnerInSlot, !spinnerInLeadingSlot { end = layoutTrailingSpinner(end: end, midY: midY) }
             case .theme: end = layoutThemeBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .machine: end = layoutMachineBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .profile: end = layoutProfileBadge(titleX: titleX, titleEnd: end, midY: midY)
@@ -87,13 +87,17 @@ extension TabCell {
         return min(end, statusSlotRect(pillWidth: backgroundLayer.frame.width, midY: midY).minX - metrics.titleCloseSpacing)
     }
 
-    /// The marks the hovered x stands in for: the status glyph or dot, and the loading indicator unless it is leaving.
+    /// The trailing marks the hovered x stands in for: the status glyph or dot, and a trailing loading indicator
+    /// unless it is leaving. A browser tab's leading favicon spinner stays on the left and is not hidden by the
+    /// trailing x on a titled tab.
     private var statusMarkLayers: [CALayer] {
-        [statusGlyphLayer?.layer, badgeLayer, isSpinnerExiting ? nil : spinnerLayer?.layer].compactMap(\.self)
+        [statusGlyphLayer?.layer, badgeLayer, (isSpinnerExiting || spinnerInLeadingSlot) ? nil : spinnerLayer?.layer].compactMap(\.self)
     }
 
     /// The marks an untitled tab draws on its icon, which give way with the icon when the x takes its slot.
-    var iconMarkLayers: [CALayer] { statusMarkLayers + [themeBadgeLayer].compactMap(\.self) }
+    var iconMarkLayers: [CALayer] {
+        statusMarkLayers + [spinnerInLeadingSlot && !isSpinnerExiting ? spinnerLayer?.layer : nil, themeBadgeLayer].compactMap(\.self)
+    }
 
     /// Shows or hides a status mark the hovered x stands in for. `was`: its opacity before the layout,
     /// which set it shown (or, with `landsShown`, left it as it was); a change fades on the hover curve
