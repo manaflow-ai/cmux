@@ -87,6 +87,26 @@ impl Hub {
         }
     }
 
+    /// Whether `host` names this machine (any case).
+    pub(crate) fn names_this_machine(&self, host: &str) -> bool {
+        is_own_machine_name(host)
+    }
+
+    /// The session here whose Claude Code conversation id starts with `prefix` (at least 6
+    /// characters; the 8 a sender label shows): None when none or several do.
+    pub(crate) fn session_by_claude_prefix(&self, prefix: &str) -> Option<Arc<Session>> {
+        if prefix.len() < 6 {
+            return None;
+        }
+        let sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut found = sessions.values().filter(|s| {
+            let meta = s.meta.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            meta.claude_session_ids().any(|id| id.starts_with(prefix))
+        });
+        let first = found.next()?.clone();
+        found.next().is_none().then_some(first)
+    }
+
     /// The session whose id or whole name is `key`: None when none is; an error when several
     /// share the name.
     fn resolve_exact(&self, key: &str) -> Option<Result<Arc<Session>, RpcError>> {
