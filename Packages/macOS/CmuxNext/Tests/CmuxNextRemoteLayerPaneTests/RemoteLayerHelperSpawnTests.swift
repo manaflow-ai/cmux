@@ -3,7 +3,8 @@ import CmuxNextCompat
 import Darwin
 import Testing
 
-/// What cmux asks `posix_spawn` for when it starts a helper (``RemoteLayerHelperLauncher/spawn(executable:arguments:socket:environment:)``).
+/// What cmux asks `posix_spawn` for when it starts a helper (``RemoteLayerHelperLauncher/spawn(executable:arguments:socket:environment:)``),
+/// and the environment it gives it (``RemoteLayerHelperLauncher/helperEnvironment(from:)``).
 @Suite
 nonisolated struct RemoteLayerHelperSpawnTests {
     /// Whether `attributes` disclaim responsibility for the child (libsystem's `responsibility_spawnattrs_getdisclaim`,
@@ -27,5 +28,23 @@ nonisolated struct RemoteLayerHelperSpawnTests {
         #expect(disclaimed)
         #expect(flags & POSIX_SPAWN_CLOEXEC_DEFAULT != 0)
         #expect(flags & POSIX_SPAWN_SETPGROUP != 0)
+    }
+
+    @Test func aHelpersEnvironmentIsTheAllowlistAndItsSocket() {
+        let allowed = [
+            "PATH": "/usr/bin:/bin", "HOME": "/Users/person", "USER": "person", "LOGNAME": "person", "SHELL": "/bin/zsh",
+            "TMPDIR": "/var/folders/xy/T/", "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "LC_CTYPE": "UTF-8",
+            "__CF_USER_TEXT_ENCODING": "0x1F5:0x0:0x0",
+        ]
+        // cmux's own variables (where its secrets, config and sockets are) and what the shell that started it exported.
+        let withheld = [
+            "CMUX_SECRETS_FILE": "/Users/person/.config/cmux/secrets.json", "CMUX_CONFIG": "/Users/person/.config/cmux/cmux.json",
+            "CMUX_SOCKET_PATH": "/Users/person/Library/Application Support/cmux/cmux.sock", "CMUX_TAG": "dev",
+            "CMUX_REMOTE_LAYER_LISTEN": "/tmp/helper.sock", "CMUX_REMOTE_LAYER_FD": "7",
+            "GITHUB_TOKEN": "test-token", "OPENAI_API_KEY": "test-key", "AWS_SECRET_ACCESS_KEY": "test-secret",
+            "SSH_AUTH_SOCK": "/tmp/agent.sock", "DYLD_INSERT_LIBRARIES": "/tmp/inject.dylib", "LCX": "not a locale category",
+        ]
+        let helper = RemoteLayerHelperLauncher.helperEnvironment(from: allowed.merging(withheld) { mine, _ in mine })
+        #expect(helper == allowed.merging(["CMUX_REMOTE_LAYER_FD": "3"]) { mine, _ in mine })
     }
 }

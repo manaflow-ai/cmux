@@ -31,8 +31,9 @@ adding a required one, needs a new version.
 A helper reaches cmux one of two ways. The SDK's `run()` picks the right one from the environment.
 
 **cmux starts the helper.** cmux makes a socket pair and starts the helper with one end as file descriptor 3, and
-sets `CMUX_REMOTE_LAYER_FD=3`. The helper's stdin is `/dev/null`; stdout and stderr are cmux's. When the socket
-closes, the helper should exit (the SDK does, with status 0).
+sets `CMUX_REMOTE_LAYER_FD=3`. The helper's stdin is `/dev/null`; stdout and stderr are cmux's. Its environment holds
+only a few of cmux's variables (see [Isolation and safety](#isolation-and-safety)). When the socket closes, the helper
+should exit (the SDK does, with status 0).
 
 **The helper is already running.** The helper listens on a Unix socket, given as `CMUX_REMOTE_LAYER_LISTEN` or
 `--listen PATH`, and cmux connects to it. The SDK's listener:
@@ -287,8 +288,11 @@ helper is listening at the socket), a version mismatch, a protocol error, a help
   checks Screen Recording, Accessibility, the camera, the microphone and protected files as the helper's, and asks
   for them in the helper's name. It never gets cmux's grants (cmux holds Screen Recording and Accessibility for
   Computer Use). A helper that needs one asks for it itself, as any app does.
-- Only descriptors 0 to 3 reach a started helper. cmux's own descriptors are close-on-exec. `CMUX_REMOTE_LAYER_LISTEN`
-  is removed from its environment.
+- Only descriptors 0 to 3 reach a started helper. cmux's own descriptors are close-on-exec.
+- A started helper gets only these variables of cmux's environment (`RemoteLayerHelperLauncher.inheritedEnvironment`):
+  `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `LANG`, every `LC_*` and `__CF_USER_TEXT_ENCODING`, and
+  `CMUX_REMOTE_LAYER_FD=3`. cmux's own `CMUX_*` variables (where its secrets file, its config and its sockets are) and
+  any tokens in cmux's environment never reach it. A helper that needs more settings takes them as arguments.
 - Writes never block either side. Unread messages queue up to 4 MiB (`RemoteLayerChannel.maxPending`); past that the
   peer has stopped reading, and the connection closes. cmux then ends the helper.
 - A protocol error (a bad line or one past 8 MiB) closes the connection, and cmux ends the helper.

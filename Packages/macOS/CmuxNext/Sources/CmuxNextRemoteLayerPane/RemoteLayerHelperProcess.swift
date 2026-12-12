@@ -125,12 +125,10 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Failure.socket(errno) }
         _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
         Self.noSigPipe(pair[0])
-        var environment = ProcessInfo.processInfo.environment
-        environment["CMUX_REMOTE_LAYER_FD"] = "3"
-        environment.removeValue(forKey: "CMUX_REMOTE_LAYER_LISTEN")
         // The helper has its own copy of its end.
         defer { Darwin.close(pair[1]) }
         do {
+            let environment = Self.helperEnvironment(from: ProcessInfo.processInfo.environment)
             let pid = try Self.spawn(executable: executable, arguments: arguments, socket: pair[1], environment: environment).spawn()
             return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
         } catch {
@@ -138,6 +136,25 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
             if case DisclaimedSpawn.Failure.spawn(let status) = error { throw Failure.spawn(status) }
             throw Failure.disclaimUnavailable
         }
+    }
+
+    /// The variables of cmux's environment a started helper gets; it gets no other (PROTOCOL.md, "Isolation and
+    /// safety"). A name ending in `*` stands for every name it begins (`LC_*`: each locale category).
+    ///
+    /// cmux's environment holds its own `CMUX_*` variables (where its secrets file, its config and its sockets are)
+    /// and whatever tokens the shell that started it exported; a helper is another program, and needs none of them.
+    /// What it needs to run as the person's program is here: where programs are, who and where the person is
+    /// (home, shell, temporary folder), and their language and text encoding.
+    static let inheritedEnvironment = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_*", "__CF_USER_TEXT_ENCODING"]
+
+    /// A started helper's environment: the ``inheritedEnvironment`` part of `environment` (cmux's), and
+    /// `CMUX_REMOTE_LAYER_FD=3`, the socket's descriptor.
+    static func helperEnvironment(from environment: [String: String]) -> [String: String] {
+        var inherited = environment.filter { name, _ in
+            inheritedEnvironment.contains { $0.hasSuffix("*") ? name.hasPrefix($0.dropLast()) : name == $0 }
+        }
+        inherited["CMUX_REMOTE_LAYER_FD"] = "3"
+        return inherited
     }
 
     /// How a helper starts: `socket` as its fd 3, stdin `/dev/null`, stdout and stderr cmux's, no other descriptor
