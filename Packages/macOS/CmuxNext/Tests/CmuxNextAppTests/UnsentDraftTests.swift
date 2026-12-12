@@ -41,6 +41,31 @@ struct UnsentDraftTests {
         withExtendedLifetime(drafts) {}
     }
 
+    @Test func aQuickComposerDraftRestoresInTheQuickSurface() async throws {
+        let directory = try Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: AgentUnsentDrafts.fileName)
+        let files = AgentPaneStateFiles()
+        let slot = "quick-composer"
+        let draft = "compare the two retry policies"
+        let drafts = AgentUnsentDrafts(file: file, files: files)
+        let first = AgentPaneModel(host: MockAgentPaneHost())
+        drafts.wireComposer(first) { slot }
+        _ = await first.respond(to: Self.request("chat.unsentDraft", ["text": draft]))
+
+        let relaunched = AgentUnsentDrafts(file: file, files: files)
+        let seed = try #require(relaunched.seed(for: slot, session: nil, surface: .quick))
+        let restored = await seed.take()
+        #expect(restored?.draft == draft)
+        #expect(restored?.surface == .quick)
+        #expect(relaunched.seed(for: slot, session: "s-1", surface: .quick) == nil)
+
+        let next = AgentPaneModel(host: MockAgentPaneHost(), seed: seed)
+        relaunched.wireComposer(next) { slot }
+        _ = await next.respond(to: Self.request("chat.persistSession", ["sessionId": "s-1"]))
+        #expect(AgentUnsentDrafts(file: file, files: files).draft(for: slot) == nil)
+    }
+
     @Test func aMultiMegabyteDraftComesBackAfterARelaunch() throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }

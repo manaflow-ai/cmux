@@ -84,9 +84,9 @@ public final class AgentUnsentDrafts {
     /// page's: its empty text clears it. Until then the tab still waits for it, so a stand-in page
     /// (a host that failed before its handshake) cannot clear it with its empty prompt. Before
     /// (cmux#28204 review at 3da4b376), making the seed counted as delivered.
-    public func seed(for key: String, session: String?, local: Bool = true) -> AgentPaneSeedSource? {
+    public func seed(for key: String, session: String?, local: Bool = true, surface: AgentPaneSurface? = nil) -> AgentPaneSeedSource? {
         guard local, session == nil, let text = drafts[key] else { return nil }
-        let source = AgentPaneSeedSource(AgentPaneSeed(draft: text))
+        let source = AgentPaneSeedSource(AgentPaneSeed(draft: text, surface: surface))
         source.onDraftTaken = { [weak self] in _ = self?.undelivered.removeValue(forKey: key) }
         return source
     }
@@ -98,7 +98,7 @@ public final class AgentUnsentDrafts {
     public func wire(_ model: AgentPaneModel, machine: @escaping () -> String? = { nil }, key: @escaping () -> String) {
         model.tabKey = { key() }
         let slotted = { [weak self] in self?.slot(key(), machine: machine()) ?? key() }
-        model.onUnsentDraft = { [weak self] text in self?.typed(text, for: slotted()) }
+        wireComposer(model, slot: slotted)
         model.onNewChatLeftover = { [weak self] text in
             guard let self, let window = window(ofSlot: slotted()) else { return }
             leave(text, inWindow: window)
@@ -107,10 +107,15 @@ public final class AgentUnsentDrafts {
             guard let self, let window = window(ofSlot: slotted()) else { return }
             tookLeftover(text, inWindow: window)
         }
+    }
+
+    /// Keeps a pre-session composer draft, including for a composer outside a tab.
+    public func wireComposer(_ model: AgentPaneModel, slot: @escaping () -> String) {
+        model.onUnsentDraft = { [weak self] text in self?.typed(text, for: slot()) }
         let started = model.onSessionChange
         model.onSessionChange = { [weak self] session in
-            self?.set("", for: slotted())
-            self?.queue("", for: slotted())
+            self?.set("", for: slot())
+            self?.queue("", for: slot())
             started?(session)
         }
     }
