@@ -394,9 +394,8 @@ class SuiteSkipTest(unittest.TestCase):
 
     def test_a_missing_cmux_tui_is_no_result_beside_a_failure_or_a_gui_skip(self):
         """Neither a failing test nor CMUX_TEST_REQUIRE_GUI=1 may hide the no-result line the classifier reads."""
-        spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-        reds = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(reds)
+        sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_reds.py")))
+        import test_reds as reds  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
         for name, env in (("FailedDaemonTests", {}), ("FirstLaunchTests", {"CMUX_TEST_REQUIRE_GUI": "1"}),
                           ("PartlyDaemonTests", {"CMUX_TEST_REQUIRE_GUI": "1"})):
             with self.subTest(suite=name, env=env):
@@ -419,9 +418,8 @@ class SuiteSkipTest(unittest.TestCase):
 
     def test_the_no_result_line_is_never_a_base_red(self):
         done = self.suite("FirstLaunchTests")
-        spec = importlib.util.spec_from_file_location("test_reds", ROOT / "scripts/ci/test_reds.py")
-        reds = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(reds)
+        sys.path.insert(0, os.path.dirname(str(ROOT / "scripts/ci/test_reds.py")))
+        import test_reds as reds  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
         # GitHub shows `::error title=T::msg` as `##[error]msg`; the classifier reads both forms.
         for log in (done.stdout, done.stdout.replace("::error title=Swift suite no result::", "##[error]")):
             verdict = reds.classify(log, log, "swift package suites")

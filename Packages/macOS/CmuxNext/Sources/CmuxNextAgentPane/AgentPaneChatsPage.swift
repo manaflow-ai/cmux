@@ -94,11 +94,18 @@ extension AcpmuxEnvironment {
 extension AgentPaneModel {
     func respondToChatsPage(_ query: AgentPaneChatsQuery) async -> [String: Any] {
         // A page of another machine lists that machine's chats, or none: never this Mac's (cx-k21v).
-        // That machine's chat list is not read from here yet, so it lists none.
-        if remoteChat { return AgentPaneReply.success(AgentPaneChatsPage(chats: [], nextCursor: nil, ready: true, enabled: true).reply) }
+        // Until it has a machine-scoped pager, preserve the empty remote response. The wire can
+        // identify a remote page before the handshake sets remoteChat, or while a local read awaits.
+        if chatIsElsewhere { return Self.emptyRemoteChatsPage() }
         guard let onChatsPage else { return Self.unsupported("chats.page") }
-        guard let page = await onChatsPage(query) else { return AgentPaneReply.failure(code: "chats.unavailable", message: "chats.unavailable") }
+        let answer = await onChatsPage(query)
+        if chatIsElsewhere { return Self.emptyRemoteChatsPage() }
+        guard let page = answer else { return AgentPaneReply.failure(code: "chats.unavailable", message: "chats.unavailable") }
         AgentPaneNewTabFrame.shared.chatsAnswered(page, query: query, to: self) // the New Tab frame's content
         return AgentPaneReply.success(page.reply)
+    }
+
+    private static func emptyRemoteChatsPage() -> [String: Any] {
+        AgentPaneReply.success(AgentPaneChatsPage(chats: [], nextCursor: nil, ready: true, enabled: true).reply)
     }
 }
