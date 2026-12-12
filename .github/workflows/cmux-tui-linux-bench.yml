@@ -21,6 +21,11 @@ on:
   push:
     branches: [feat-cmux-next]
     paths: [.github/workflows/cmux-tui-linux-bench.yml]
+  # A pull request that edits this file runs it too (every job here skips off a dispatch), so the file
+  # is not a workflow only the post-merge push reaches (tests/test_ci_post_merge_checks.py).
+  pull_request:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/cmux-tui-linux-bench.yml]
 
 permissions:
   contents: read
