@@ -13,6 +13,7 @@ mod machine_catalog;
 use super::tree_reply_text::TreeReply;
 use super::*;
 use crate::diagnostics::ClientKind;
+use crate::server::MuxClientRegistryExt as _;
 
 /// One frame of a connection, counted (`server-stats` section `commands`): under its command
 /// name where a handler below counts it, else as `other`.

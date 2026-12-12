@@ -2,6 +2,7 @@
 //! remote routes, and its publication expires with that exact connection.
 
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::{Actor, ResourceMachineRequest, ResourceSelectors};
 use serde_json::{Value, json};
 

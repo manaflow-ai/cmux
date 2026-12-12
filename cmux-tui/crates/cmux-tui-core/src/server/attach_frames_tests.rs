@@ -14,6 +14,7 @@ use super::{
     disconnect_client, handle_command, handle_connection_frame, write_line_outbound_item,
 };
 use crate::panic_free::RecoverPoison;
+use crate::server::MuxClientRegistryExt as _;
 use crate::{Mux, Surface, SurfaceOptions};
 use cmux_link::token::VmKind;
 

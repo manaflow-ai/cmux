@@ -5,6 +5,7 @@
 use super::LOCAL_CONVERSATIONS_CAPABILITY;
 
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn writer() -> MessageWriter {
     MessageWriter::new(QueuedSink { outbound: Arc::new(BoundedOutbound::default()), control: None })

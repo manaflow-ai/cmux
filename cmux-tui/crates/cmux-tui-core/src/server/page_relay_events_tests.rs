@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use super::tests::Client;
 use crate::panic_free::RecoverPoison as _;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::*;
 
 fn mux(label: &str) -> Arc<Mux> {

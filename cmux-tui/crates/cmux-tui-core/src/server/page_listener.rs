@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 pub const WS_LISTEN_CAPABILITY: &str = "ws-listen-v1";
 /// `ws-listen {allow_origins}`: a list of page origins (cx-hnmbt.10).

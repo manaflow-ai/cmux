@@ -13,6 +13,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use crate::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The setting that turns the check on.
 pub(crate) const SETTING: &str = "updates.checkExtensions";

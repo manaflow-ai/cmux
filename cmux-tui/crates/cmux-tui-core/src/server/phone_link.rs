@@ -33,6 +33,7 @@ use super::{MessageWriter, Mux};
 use crate::SurfaceId;
 use crate::panic_free::RecoverPoison;
 use crate::resource::TerminalPublicId;
+use crate::server::MuxClientRegistryExt as _;
 
 /// How long after a phone's last key into a terminal a link its program opens still goes to
 /// that phone. A sign-in flow (`gh auth login`: a few questions, then Enter) opens its page

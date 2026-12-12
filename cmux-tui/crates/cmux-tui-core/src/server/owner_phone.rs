@@ -16,6 +16,7 @@
 use serde_json::Map;
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::phone_carrier::MuxPhoneCarrierExt;
 
 /// The stamp's reply, or `None` for any other line.

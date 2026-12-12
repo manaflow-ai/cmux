@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::diagnostics::request_log::FILE_NAME;
+use crate::server::MuxClientRegistryExt as _;
 
 struct Logged {
     mux: Arc<Mux>,

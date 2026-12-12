@@ -34,6 +34,7 @@ use super::{
     AgentTransfers, BundleFiles, CALL_TIMEOUT, Failure, MAX_MOVES, Move, Refusal, SurfaceId,
     guard_for, host_gate, is_plain_id, lock, tab_session, vm_word,
 };
+use super::AgentTransfersReceiveExt as _;
 use crate::agent_transfer_state::{HistoryLater, Owed, Prefix, Stage};
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
@@ -44,17 +45,26 @@ const HISTORY_TIMEOUT: Duration = Duration::from_secs(120);
 /// At most this many turns kept by a prepare.
 const MAX_KEEP_TURNS: u64 = 1 << 20;
 
-impl HistoryLater {
+/// `server`'s methods on [`HistoryLater`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `HistoryLater`, so they are a trait `server` implements).
+pub(super) trait HistoryLaterExt {
     /// The prepare `prepare_id` made here, if it is `session`'s.
-    pub(super) fn prefix(&self, prepare_id: &str, session: &str) -> Option<Prefix> {
+    fn prefix(&self, prepare_id: &str, session: &str) -> Option<Prefix>;
+    /// The move `transfer_id` owes its history: it began from a tail-only prefix.
+    fn owe(&self, transfer_id: &str, prefix: &Prefix);
+    /// Whether `stage_id` is a stage made here (a write may name it).
+    fn holds_stage(&self, stage_id: &str) -> bool;
+}
+
+impl HistoryLaterExt for HistoryLater {
+    fn prefix(&self, prepare_id: &str, session: &str) -> Option<Prefix> {
         let mut prefixes = lock(&self.prefixes);
         let prefix = prefixes.get_mut(prepare_id).filter(|p| p.session == session)?;
         prefix.touched = Instant::now();
         Some(prefix.clone())
     }
 
-    /// The move `transfer_id` owes its history: it began from a tail-only prefix.
-    pub(super) fn owe(&self, transfer_id: &str, prefix: &Prefix) {
+    fn owe(&self, transfer_id: &str, prefix: &Prefix) {
         let mut owed = lock(&self.owed);
         evict(&mut owed, |o| o.touched);
         let entry = Owed {
@@ -65,8 +75,7 @@ impl HistoryLater {
         owed.insert(transfer_id.to_owned(), entry);
     }
 
-    /// Whether `stage_id` is a stage made here (a write may name it).
-    pub(super) fn holds_stage(&self, stage_id: &str) -> bool {
+    fn holds_stage(&self, stage_id: &str) -> bool {
         let mut stages = lock(&self.stages);
         let Some(stage) = stages.get_mut(stage_id) else { return false };
         stage.touched = Instant::now();

@@ -1,5 +1,6 @@
 use super::*;
 use crate::resource::TerminalPublicId;
+use crate::server::MuxClientRegistryExt as _;
 use crate::terminal_host_protocol::{
     FLAG_COLORS_FOLLOW, Frame, MAX_FRAME_PAYLOAD, MessageKind, read_frame, write_frame,
 };

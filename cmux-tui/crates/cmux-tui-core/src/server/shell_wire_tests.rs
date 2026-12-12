@@ -5,6 +5,7 @@
 use super::super::bounded_outbound::OutboundItem;
 use super::super::tests::captured_writer;
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// A folder of its own, removed after the test.

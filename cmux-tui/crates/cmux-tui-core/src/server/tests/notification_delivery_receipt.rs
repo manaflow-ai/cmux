@@ -3,6 +3,7 @@
 //! `list-notifications` row carries it as `delivery`.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
 

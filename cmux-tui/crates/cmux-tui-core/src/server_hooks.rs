@@ -104,6 +104,16 @@ pub(crate) struct ServerHooks {
     /// Hands a terminal host's clipboard read, or its cancel, to the daemon's broker, which
     /// decides who may answer (`server::clipboard_read::ClipboardReads::handle`). Once per read.
     pub(crate) clipboard_read: fn(&Mux, HostSignal),
+    /// Whether this daemon handed its listener to a new owner, a warm takeover
+    /// (`server::listener_handed::listener_handed`). Once, at shutdown.
+    pub(crate) listener_handed: fn(&Mux) -> bool,
+    /// A pending listener hand-off was released without a commit
+    /// (`server::listener_handed::listener_handover_cancelled`). Once per cancelled hand-off.
+    pub(crate) listener_handover_cancelled: fn(&Mux),
+    /// Opens an app's `terminal.attach` stream
+    /// (`server::resource_attach::app_terminal_attach::open_app_terminal_attach`). Once per attach.
+    pub(crate) open_app_terminal_attach:
+        fn(&Arc<Mux>, &str, Value, crate::apps::AppStreamSink) -> Result<Value, Value>,
 
     // Tests outside `server` (step 5b): the daemon facts they compare against.
     /// The capabilities every daemon advertises (`server::static_capabilities`).

@@ -6,6 +6,7 @@
 //! no record.
 
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn writer_with_outbound() -> (MessageWriter, Arc<BoundedOutbound>) {

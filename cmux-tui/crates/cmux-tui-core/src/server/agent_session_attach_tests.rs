@@ -11,6 +11,7 @@
 use super::agent_session_attach::{AGENT_SESSION_ATTACH_CAPABILITY, MuxAgentSessionAttachExt};
 use super::remote_relay::{MuxRemoteRelayExt, MuxRemoteRelayTestExt, revocation::MuxRevocationExt};
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};

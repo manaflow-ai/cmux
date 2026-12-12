@@ -69,6 +69,8 @@ pub(in crate::server) mod guest;
 mod open;
 #[path = "agent_session_share_fail.rs"]
 mod refusal;
+use crate::server::MuxClientRegistryExt as _;
+use crate::server::agent_transfer::AgentTransfersMoveExt as _;
 use guest::guest_prompt_id;
 pub(super) use guest::{chat_surface, check_guest, guest_author};
 use refusal::fail;

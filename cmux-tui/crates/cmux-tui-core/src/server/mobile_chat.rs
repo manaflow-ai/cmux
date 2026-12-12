@@ -15,6 +15,7 @@ use super::agent_session_attach::agent_session_link::{
     AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal, reason_data,
 };
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `identify` advertises it: this daemon serves `mobile-chat-sessions`,

@@ -23,6 +23,7 @@ use crate::feed_client::{
 };
 use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceError;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::feed_places::MuxFeedPlacesExt;
 
 /// A routed op's answer: now, or from a thread of its own.

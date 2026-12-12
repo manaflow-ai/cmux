@@ -5,6 +5,7 @@
 //! at once on every pass and spun at 100% CPU until the next journal event.
 
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn request(
     operation: &str,

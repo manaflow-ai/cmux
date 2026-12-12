@@ -7,11 +7,14 @@ use std::sync::Arc;
 use super::ClientRegistry;
 use crate::clients_port::ClientsPort;
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 #[cfg(unix)]
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::cmd_sizing::MuxCmdSizingExt;
 use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
+#[cfg(unix)]
+use crate::server::{MuxAcpPromptExt, MuxChatMarksExt, MuxSessionWorkspaceExt};
 use crate::server_hooks::ServerHooks;
 
 pub(crate) fn hooks() -> ServerHooks {
@@ -45,6 +48,10 @@ pub(crate) fn hooks() -> ServerHooks {
         feed_github_push_live,
         shutdown_feed_client: Mux::shutdown_feed_client,
         clipboard_read,
+        listener_handed: super::listener_handed::listener_handed,
+        listener_handover_cancelled: super::listener_handed::listener_handover_cancelled,
+        open_app_terminal_attach:
+            super::resource_attach::app_terminal_attach::open_app_terminal_attach,
         #[cfg(test)]
         static_capabilities: super::static_capabilities,
         #[cfg(all(test, unix))]

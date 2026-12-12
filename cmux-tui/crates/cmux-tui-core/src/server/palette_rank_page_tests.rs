@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::origin_gate::set_scoped_page;
 use crate::server::*;
 

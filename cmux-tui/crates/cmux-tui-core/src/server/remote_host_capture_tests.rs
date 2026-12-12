@@ -1,6 +1,7 @@
 //! Capture endpoints never admit a page, agent, phone relay or unproved main connection.
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::origin_gate::{set_role_for_test, set_verified_app_for_test};
 use crate::server::{BoundedOutbound, MessageWriter, QueuedSink};
 use std::sync::Arc;

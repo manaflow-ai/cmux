@@ -170,6 +170,7 @@ use app_tab::{app_host_valid, start_app_tab};
 
 #[path = "agent_session_start_connect.rs"]
 mod acpmux_connect;
+use crate::server::MuxClientRegistryExt as _;
 pub(in crate::server) use acpmux_connect::{
     access_changed, connect, connect_with_cause, restart_with,
 };

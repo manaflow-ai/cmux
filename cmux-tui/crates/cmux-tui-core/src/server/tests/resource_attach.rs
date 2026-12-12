@@ -1,6 +1,7 @@
 //! Resource clients and resource attach streams for terminals, sidebars and browsers.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn resource_clients_use_opaque_ids_and_preserve_exact_nullable_metadata() {

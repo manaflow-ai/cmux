@@ -10,6 +10,7 @@ use super::super::*;
 use super::install_host_replica;
 use crate::cloud_conversations::testing::{FakeBackend, ScriptedWire, wait_until};
 use crate::cloud_conversations::{ConnectError, HostReplica, HostReplicaOptions};
+use crate::server::MuxClientRegistryExt as _;
 
 const ME: &str = "user_00000000000000000001";
 const HOST: &str = "host_0123456789abcdefghij";

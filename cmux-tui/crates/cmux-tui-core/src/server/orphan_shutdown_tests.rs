@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::orphan_shutdown::MuxOrphanShutdownExt;
 use crate::server::*;
 

@@ -8,6 +8,7 @@ use crate::server::origin_gate::{
 use crate::server::{BoundedOutbound, ClientTransport, MessageWriter, QueuedSink};
 
 use super::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 fn connection(mux: &Arc<Mux>, transport: ClientTransport, peer: &str) -> u64 {
     let outbound = Arc::new(BoundedOutbound::default());

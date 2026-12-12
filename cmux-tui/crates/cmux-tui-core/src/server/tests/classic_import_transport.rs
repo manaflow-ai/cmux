@@ -4,6 +4,7 @@
 //! each terminal keeping its newest scrollback, and the connection stays open.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::origin_gate::{set_role_for_test, set_verified_app_for_test};
 use crate::state::classic_import_router::TEST_HOME;
 

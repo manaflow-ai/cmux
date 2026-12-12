@@ -1,3 +1,4 @@
+use crate::server::MuxClientRegistryExt as _;
 // `agent-session-host-call-v1` (cmux#66086): an agent's call reaches only the owner's app that
 // shows its chat and echoed the capability, and only that app's connection answers it.
 // Included in agent_session_attach_tests.rs.

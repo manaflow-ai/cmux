@@ -32,6 +32,7 @@ use crate::mux::tests::at_rest_writers::{AfterSpan, printing_terminals_at_rest_w
 #[path = "../../../../../bindings/examples/rust-agent-screen-detection/src/wake_kinds.rs"]
 mod detector_wake_kinds;
 
+use crate::server::MuxClientRegistryExt as _;
 use detector_wake_kinds::journal_wake_kinds;
 
 const PLUGIN: &str = "detector_at_rest_test";

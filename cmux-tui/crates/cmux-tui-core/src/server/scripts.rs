@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use super::{MessageWriter, Response, send_response};
 use crate::mux::Mux;
 use crate::scripts::{Answer, FORBIDDEN, LogBudget, ScriptsSlot, UNAVAILABLE, timeout_from};
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[derive(Deserialize)]

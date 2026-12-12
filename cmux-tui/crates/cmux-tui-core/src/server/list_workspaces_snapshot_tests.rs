@@ -5,6 +5,7 @@
 use super::super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::server::{Command, handle_command};
 use std::collections::BTreeMap;

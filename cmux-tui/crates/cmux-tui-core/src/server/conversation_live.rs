@@ -13,6 +13,7 @@ use super::conversations::decode;
 use crate::conversation_live::LiveFrame;
 
 pub(super) use crate::conversation_live::CHIEF_LIVE_CAPABILITY;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `conversation-live-publish`: one frame of the bound agent's own running run.

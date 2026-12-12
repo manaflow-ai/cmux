@@ -42,6 +42,7 @@ use crate::resource::ResponseEnvelope as ResourceResponseEnvelope;
 use crate::resource::StreamPublicId;
 use crate::resource::TerminalPublicId;
 use crate::resource::WireDecimal;
+use crate::server::MuxClientRegistryExt as _;
 use crate::sidebar_resource::SidebarRenderAttachment;
 use crate::sidebar_resource::SidebarRenderClientState;
 use crate::sidebar_resource::attach_sidebar_render;

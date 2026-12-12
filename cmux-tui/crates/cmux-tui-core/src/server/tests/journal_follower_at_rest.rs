@@ -11,6 +11,7 @@
 #![cfg(unix)]
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 const TERMINAL: &str = "00000000000040008000000000000b01";
 const INCARNATION: &str = "10000000000040008000000000000b01";

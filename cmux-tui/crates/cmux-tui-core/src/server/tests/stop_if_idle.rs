@@ -6,6 +6,7 @@
 //! says what uses the daemon and releases the reservation.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::workspace_registry::TerminalLifecycle;
 
 fn stop_if_idle(mux: &Arc<Mux>, requester: u64, writer: &MessageWriter, id: u64) {

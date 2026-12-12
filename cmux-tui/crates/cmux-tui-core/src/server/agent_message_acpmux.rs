@@ -14,6 +14,7 @@ use super::super::Refusal;
 use super::{AcpmuxLink, AcpmuxSocket, Inbound, LinkError, lane_refusal};
 use crate::agent_message_prompt::{provenance, render};
 use crate::mux::agent_message_pump::{Handover, PhoneWait};
+use crate::server::MuxClientRegistryExt as _;
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn, clip};
 
 /// How long a hand-over waits for acpmux to name the session.
@@ -39,12 +40,57 @@ enum Heard {
     Answered(Result<Value, LinkError>),
 }
 
-impl crate::mux::Mux {
+/// `server`'s methods on [`Mux`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `Mux`, so they are a trait `server` implements).
+pub(crate) trait MuxAcpPromptExt {
     /// Hands `message` to the acpmux session `recipient` (`acp:<id>`) as a
     /// prompt whose id is the message id, with its provenance, steered into a
     /// running turn when its agent steers; delivered once
     /// acpmux accepts it (`_acpmux/prompt_accepted`) or answers its turn.
-    pub(crate) fn acp_prompt_message(&self, message: &Value, recipient: &str) -> Handover {
+    fn acp_prompt_message(&self, message: &Value, recipient: &str) -> Handover;
+    /// Hands `text` to the acpmux session `session` as one prompt whose id
+    /// is `prompt_id`, with `meta` as its `_meta.acpmux`; delivered once
+    /// acpmux accepts it (`_acpmux/prompt_accepted`) or answers its turn.
+    fn acp_prompt(&self, session: &str, prompt_id: &str, text: String, meta: Value) -> Handover;
+    /// Hands a diff-comments review only to a session owned by this daemon.
+    /// The diff page routes the operation to the session host; agent.message
+    /// sends use [`acp_prompt`] and keep their peer-forwarding behavior. A
+    /// review a paired phone's daemon lane sends (`phone`) goes as that phone.
+    fn acp_prompt_diff_comments(
+        &self,
+        phone: Option<&str>,
+        session: &str,
+        prompt_id: &str,
+        text: String,
+        meta: Value,
+    ) -> Handover;
+    /// The hand-over, on a link that names `phone` when a paired phone's daemon lane sent it
+    /// (acpmux serves that link by the phone's own Full access: on, as this socket; off, under
+    /// the Web rules; removed, refused), else on the daemon's own.
+    fn acp_prompt_with_scope(
+        &self,
+        phone: Option<&str>,
+        session: &str,
+        prompt_id: &str,
+        text: String,
+        meta: Value,
+        require_local: bool,
+    ) -> Handover;
+    /// `_acpmux/prompt_withdraw {sessionId, msgId}` on `session`: acpmux's
+    /// outcome, or why there is none. On the daemon's own link whoever asks (acpmux takes it from
+    /// its unix socket only): it takes back a prompt not yet run and runs nothing, so a phone's
+    /// Full access (T45) gives or keeps nothing here.
+    fn acp_withdraw_message(
+        &self,
+        session: &str,
+        message_id: &str,
+    ) -> Result<Withdrawn, WithdrawError>;
+    /// acpmux's answer to `_acpmux/prompt_withdraw`.
+    fn withdraw_answer(answer: Result<Value, LinkError>) -> Result<Withdrawn, WithdrawError>;
+}
+
+impl MuxAcpPromptExt for crate::mux::Mux {
+    fn acp_prompt_message(&self, message: &Value, recipient: &str) -> Handover {
         let (Some(session), Some(id)) =
             (recipient.strip_prefix("acp:"), message.field("id").as_str())
         else {
@@ -65,24 +111,11 @@ impl crate::mux::Mux {
         self.acp_prompt_with_scope(phone, session, id, text, meta, false)
     }
 
-    /// Hands `text` to the acpmux session `session` as one prompt whose id
-    /// is `prompt_id`, with `meta` as its `_meta.acpmux`; delivered once
-    /// acpmux accepts it (`_acpmux/prompt_accepted`) or answers its turn.
-    pub(crate) fn acp_prompt(
-        &self,
-        session: &str,
-        prompt_id: &str,
-        text: String,
-        meta: Value,
-    ) -> Handover {
+    fn acp_prompt(&self, session: &str, prompt_id: &str, text: String, meta: Value) -> Handover {
         self.acp_prompt_with_scope(None, session, prompt_id, text, meta, false)
     }
 
-    /// Hands a diff-comments review only to a session owned by this daemon.
-    /// The diff page routes the operation to the session host; agent.message
-    /// sends use [`acp_prompt`] and keep their peer-forwarding behavior. A
-    /// review a paired phone's daemon lane sends (`phone`) goes as that phone.
-    pub(crate) fn acp_prompt_diff_comments(
+    fn acp_prompt_diff_comments(
         &self,
         phone: Option<&str>,
         session: &str,
@@ -93,9 +126,6 @@ impl crate::mux::Mux {
         self.acp_prompt_with_scope(phone, session, prompt_id, text, meta, true)
     }
 
-    /// The hand-over, on a link that names `phone` when a paired phone's daemon lane sent it
-    /// (acpmux serves that link by the phone's own Full access: on, as this socket; off, under
-    /// the Web rules; removed, refused), else on the daemon's own.
     fn acp_prompt_with_scope(
         &self,
         phone: Option<&str>,
@@ -211,11 +241,7 @@ impl crate::mux::Mux {
         handover
     }
 
-    /// `_acpmux/prompt_withdraw {sessionId, msgId}` on `session`: acpmux's
-    /// outcome, or why there is none. On the daemon's own link whoever asks (acpmux takes it from
-    /// its unix socket only): it takes back a prompt not yet run and runs nothing, so a phone's
-    /// Full access (T45) gives or keeps nothing here.
-    pub(crate) fn acp_withdraw_message(
+    fn acp_withdraw_message(
         &self,
         session: &str,
         message_id: &str,
@@ -262,7 +288,6 @@ impl crate::mux::Mux {
         withdrawn
     }
 
-    /// acpmux's answer to `_acpmux/prompt_withdraw`.
     fn withdraw_answer(answer: Result<Value, LinkError>) -> Result<Withdrawn, WithdrawError> {
         match answer {
             Ok(reply) => match reply.get("outcome").and_then(Value::as_str) {

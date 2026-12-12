@@ -13,6 +13,7 @@
 //! none`.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const CAPABILITY: &str = "terminal-frontend-shell-integration-v1";

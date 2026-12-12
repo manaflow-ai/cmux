@@ -26,6 +26,7 @@ use super::list_workspaces_cost::allocations_of;
 use super::*;
 use crate::event_bus::MuxEventReceiver;
 use crate::mux::{MuxEvent, TreeDeltaKind};
+use crate::server::MuxClientRegistryExt as _;
 use crate::state::conversation_tabs_store::{
     AGENT_SESSION_TABS_CAPABILITY, CLOSED_CONVERSATION_TABS_CAPABILITY,
     CONVERSATION_TABS_CAPABILITY, PAGE_TABS_CAPABILITY,

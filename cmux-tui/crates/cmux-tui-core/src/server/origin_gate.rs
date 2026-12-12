@@ -15,6 +15,7 @@ use crate::request_origin::{
     valid_sha256_hex,
 };
 use crate::resource::RequestEnvelope;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// Applies the origin rules to one parsed `cmux.protocol/2` line, then

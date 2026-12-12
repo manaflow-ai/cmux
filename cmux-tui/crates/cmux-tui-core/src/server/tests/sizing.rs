@@ -1,6 +1,7 @@
 //! Client sizing participation, geometry ownership and size reports.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn dimensionless_terminal_client_reports_disabled_sizing_participation() {

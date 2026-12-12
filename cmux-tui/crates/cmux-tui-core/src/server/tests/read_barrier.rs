@@ -5,6 +5,7 @@
 //! workspace stayed with no screens in the app's store).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn a_tree_reply_names_the_lines_written_before_its_read() {

@@ -22,6 +22,7 @@
 
 use super::*;
 use crate::panic_free::RecoverPoison;
+use crate::server::MuxClientRegistryExt as _;
 
 impl Command {
     /// Commands that block until something outside the daemon happens, and

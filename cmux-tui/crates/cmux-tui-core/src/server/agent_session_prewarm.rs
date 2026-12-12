@@ -26,6 +26,7 @@
 //! start takes it (`pool.idleMinutes`).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 pub const AGENT_SESSION_PREWARM_CAPABILITY: &str = "agent-session-prewarm-v1";
 

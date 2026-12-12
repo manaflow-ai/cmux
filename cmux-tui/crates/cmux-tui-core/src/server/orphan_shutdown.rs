@@ -16,6 +16,7 @@
 //! client can join while it decides.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The registry's handoff reservation holder for an orphan exit. Client ids
 /// start at 1, so no connection can own or release it.

@@ -17,6 +17,7 @@ use super::size_state_for_client;
 use crate::Mux;
 use crate::MuxEvent;
 use crate::SurfaceId;
+use crate::server::MuxClientRegistryExt as _;
 use crate::stream_interrupt::StreamInterrupt;
 use crate::surface::AttachLifecycle;
 use serde_json::Value;

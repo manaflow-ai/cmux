@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::panic_free::RecoverPoison;
+use crate::server::MuxClientRegistryExt as _;
 
 /// Whether any process still holds a descriptor of the other end of `peer`.
 /// macOS answers the other end's pid until its last descriptor closes, and

@@ -39,6 +39,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::request_origin::{HelloRole, RequestOrigin, page_router_table, valid_install_id};
+use crate::server::MuxClientRegistryExt as _;
 
 const CLIENT_HELLO: &str = "client-hello";
 

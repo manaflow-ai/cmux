@@ -3,6 +3,7 @@
 //! late resend of a pin after an unpin pins nothing. No `op_id` runs every time, as before.
 
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 const SEED: u64 = 7;
 

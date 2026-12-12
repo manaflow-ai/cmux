@@ -3,6 +3,7 @@
 //! subscribed connections that asked for it, so an open Invite People sheet reads its rows again
 //! instead of polling. A read, and a change that changes nothing, say nothing.
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach_tests::{
     Client, FakeAcpmux, SESSION, WAIT, agent_tab, mux_with,
 };

@@ -44,6 +44,7 @@ use wait_timeout::ChildExt;
 
 use super::{MessageWriter, Response, send_response};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 pub const BROWSER_RUNTIME_CAPABILITY: &str = "browser-runtime-v1";
 /// Overrides the install directory (development and tests).

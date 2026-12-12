@@ -1,5 +1,6 @@
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::{BoundedOutbound, ClientTransport, QueuedSink};
 
 /// A local connection with `kind`, bound to an agent when `agent`.

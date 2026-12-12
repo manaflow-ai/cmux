@@ -74,6 +74,7 @@ const MAX_SECRET_BYTES: usize = 64 * 1024;
 // The store lives below `server` (crate::access_request_store), so `Mux` names no server
 // type for it; the verbs that read and answer it stay here.
 use crate::access_request_store::{AccessRequests, Answer, Request};
+use crate::server::MuxClientRegistryExt as _;
 
 #[derive(Clone, Copy)]
 enum Refusal {

@@ -19,6 +19,7 @@ use crate::resource::ResourceOperation;
 use crate::resource::StreamPublicId;
 use crate::resource::TerminalPublicId;
 use crate::resource::WireDecimal;
+use crate::server::MuxClientRegistryExt as _;
 use crate::state::placement_shift::CAPABILITY as PLACEMENT_SHIFT_CAPABILITY;
 use crate::state::placement_shift::PlacementShift;
 use crate::stream_interrupt::StreamInterrupt;

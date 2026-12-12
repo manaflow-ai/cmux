@@ -1706,6 +1706,7 @@ pub(crate) use stream::bound_page;
 use stream::connect_and_attach;
 #[path = "agent_session_call.rs"]
 mod call;
+use crate::server::MuxClientRegistryExt as _;
 use call::call;
 
 /// Runs a call that waits on acpmux off the connection thread. Calls of one

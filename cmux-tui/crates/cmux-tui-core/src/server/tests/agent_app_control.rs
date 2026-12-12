@@ -5,6 +5,7 @@
 use super::*;
 use crate::mux::settings::SettingsPaths;
 use crate::resource::ResourceOperation;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_app_control::{Ask, LEGACY_ALLOWED, REASON, is_agent, refuse_line};
 
 struct Rig {

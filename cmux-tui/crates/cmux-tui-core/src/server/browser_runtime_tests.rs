@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use super::super::{handle_connection, transport};
 use super::{BROWSER_RUNTIME_CAPABILITY, executable_in};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 const WAIT: Duration = Duration::from_secs(10);
 

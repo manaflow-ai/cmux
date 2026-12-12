@@ -20,10 +20,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::server::MuxClientRegistryExt as _;
 use serde_json::{Value, json};
 
 #[path = "agent_message_acpmux.rs"]
 mod agent_message_acpmux;
+pub(crate) use agent_message_acpmux::MuxAcpPromptExt;
 #[path = "chat_marks.rs"]
 pub(crate) mod chat_marks;
 
@@ -847,17 +849,20 @@ fn read_bounded_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> std::io::
 const WORKSPACE_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 const WORKSPACE_LOOKUP_BUDGET: Duration = Duration::from_secs(5);
 
-impl crate::mux::Mux {
+/// `server`'s methods on [`Mux`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `Mux`, so they are a trait `server` implements).
+pub(crate) trait MuxSessionWorkspaceExt {
     /// The workspace key each acpmux session runs in, for agent message
     /// policy: `_acpmux/info`'s `sessionEnv.CMUX_WORKSPACE_ID`, which acpmux
     /// gives a local unix-socket client only. Keys are lowercase hex without
     /// dashes. A session acpmux does not know, one without the variable, and
     /// every session while acpmux is not running map to `None`; acpmux is
     /// never started for this.
-    pub(crate) fn acp_session_workspace_keys(
-        &self,
-        sessions: &[String],
-    ) -> HashMap<String, Option<String>> {
+    fn acp_session_workspace_keys(&self, sessions: &[String]) -> HashMap<String, Option<String>>;
+}
+
+impl MuxSessionWorkspaceExt for crate::mux::Mux {
+    fn acp_session_workspace_keys(&self, sessions: &[String]) -> HashMap<String, Option<String>> {
         let mut keys: HashMap<String, Option<String>> =
             sessions.iter().map(|session| (session.clone(), None)).collect();
         let Some(socket) = self.control_clients().agent_sessions.socket() else { return keys };

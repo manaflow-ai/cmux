@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use super::{ClientTransport, Mux};
 use crate::request_origin::{HelloRole, RequestOrigin};
+use crate::server::MuxClientRegistryExt as _;
 
 /// The refusal code, the same as the `cmux.protocol/2` origin gate's.
 const ORIGIN_FORBIDDEN: &str = "origin.forbidden";

@@ -9,8 +9,8 @@ use super::supervisor::{ApiError, Host, HostKey, HostState, Inner, Out, Supervis
 
 pub(crate) const AGENT_INVENTORY_INVALIDATION_CAPABILITY: &str = "agent-cli-app-invalidation-v1";
 pub(super) const INVENTORY_STREAM: &str = "agent_cli.changed";
-/// The person typed in a terminal (`server/activity/input_signal.rs`): a stream with a body, under its own scope.
-pub(crate) const TERMINAL_INPUT_STREAM: &str = crate::server::activity::input_signal::STREAM;
+/// The person typed in a terminal (`activity_stream/input_signal.rs`): a stream with a body, under its own scope.
+pub(crate) const TERMINAL_INPUT_STREAM: &str = crate::activity_stream::input_signal::STREAM;
 /// `apps-provider-changed {family}`: a provider tells readable subscribers its family changed.
 pub(crate) const PROVIDER_CHANGED_CAPABILITY: &str = "app-provider-changed-v1";
 

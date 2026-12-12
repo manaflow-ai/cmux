@@ -1,6 +1,7 @@
 //! Socket paths, the start lock, JSON line limits, and render attach messages, deltas and the shared graphics cache.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn json_line_limit_excludes_the_newline_delimiter() {

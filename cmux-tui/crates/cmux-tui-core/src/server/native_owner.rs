@@ -1,6 +1,7 @@
 //! A signed Native owner may use the agent carrier without becoming a local
 //! connection. Every other command retains the remote entry's original policy.
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;

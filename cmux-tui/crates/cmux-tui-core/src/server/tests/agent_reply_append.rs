@@ -7,6 +7,7 @@
 //! append that fails, must not put back an older reply or a new `at_ms`.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The `session.journal.append` request of a Claude `Stop` hook of harness
 /// session `session` on `terminal`, with `live_reply: reply` beside the

@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nremote-image-fixture";

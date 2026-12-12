@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::super::tests::captured_writer;
 use super::super::{BoundedOutbound, ClientTransport, Command, disconnect_client, handle_command};
+use crate::server::MuxClientRegistryExt as _;
 use crate::{Mux, SurfaceOptions};
 
 fn command(value: Value) -> Command {

@@ -34,6 +34,7 @@ use std::time::Instant;
 use super::admission::LineAdmission;
 use super::*;
 
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::revocation::MuxRevocationExt;
 pub use cmux_link::stamp::LinkPeer as RemotePeer;

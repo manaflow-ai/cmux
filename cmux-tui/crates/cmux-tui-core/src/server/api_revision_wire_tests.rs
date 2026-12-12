@@ -6,6 +6,7 @@ use cmux_api_compat::{Change, Compat, MessageChange, Schema};
 
 use super::super::*;
 use super::NegotiatedRevision;
+use crate::server::MuxClientRegistryExt as _;
 
 fn writer_with_outbound() -> (MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());

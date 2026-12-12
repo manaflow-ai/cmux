@@ -55,6 +55,7 @@ use serde_json::{Value, json};
 
 pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::agent_session_link::{
     AcpmuxLink, LinkError, NotMac, mac_rules, phone_on_in_the_store,

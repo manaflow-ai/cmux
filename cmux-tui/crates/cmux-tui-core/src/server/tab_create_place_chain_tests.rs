@@ -7,6 +7,7 @@
 use super::super::tests::captured_writer;
 use super::super::*;
 use super::tab_create_place_tests::{Kind, active_tab, run_as, strip, surface_of, tabs, with};
+use crate::server::MuxClientRegistryExt as _;
 use std::cell::RefCell;
 use std::sync::mpsc;
 

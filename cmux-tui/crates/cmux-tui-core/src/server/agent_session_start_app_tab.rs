@@ -18,6 +18,7 @@ use super::{
     ready_catalog,
 };
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
 
 /// `install:` and a short id of the app's: what `app_host` may name (also on

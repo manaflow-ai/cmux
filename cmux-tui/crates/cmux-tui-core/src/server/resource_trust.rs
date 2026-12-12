@@ -3,6 +3,7 @@
 use serde_json::json;
 
 use super::{Mux, ResourceError, ResourceOperation};
+use crate::server::MuxClientRegistryExt as _;
 
 /// `Ok` for a local Unix connection; every other transport is refused with
 /// `operation.failed` naming the authority it lacks.

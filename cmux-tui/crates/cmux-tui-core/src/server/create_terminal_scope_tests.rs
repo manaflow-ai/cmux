@@ -5,6 +5,7 @@
 //! per create at 290 workspaces in the classic import).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn a_keyed_create_terminal_restates_no_other_workspace() {

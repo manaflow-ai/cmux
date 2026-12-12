@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::{EventsStart, owner_error};
 use crate::conversation_store::ConversationEvent;
 use crate::resource_router::ParsedResourceRequest;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::message_writer::long_connection::stream_start_error;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::{

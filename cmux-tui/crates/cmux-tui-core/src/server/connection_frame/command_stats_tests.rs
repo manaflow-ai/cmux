@@ -4,6 +4,7 @@
 use serde_json::{Value, json};
 
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// One connection of a test: its lines go through `handle_connection_frame`.
 struct Connection {

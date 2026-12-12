@@ -21,6 +21,7 @@
 //! The member's display name is its own app's claim (`set-client-info` `person_name`), shown
 //! next to the signed id: the id is the record of who asked, the name only labels it.
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::{ClientTransport, remote_relay};
 use cmux_link::token::VmKind;

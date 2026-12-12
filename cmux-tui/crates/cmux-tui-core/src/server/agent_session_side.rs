@@ -6,6 +6,7 @@
 //! the Mac; the app opens it beside the chat. A fork acpmux made but could not tag is taken back,
 //! so no untagged copy shows in the lists.
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// `agent-session-side`: the boundary of the fork and the side chat's first prompt.
 #[derive(Deserialize)]
