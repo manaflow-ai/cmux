@@ -3,7 +3,8 @@
 // tests' result and a pull request it opened or merged. Read from the calls the fold already holds
 // (`workedRuns`): no model call, one pass over the turn's calls.
 import type { Translate } from "../i18n";
-import { pathKey, toolCanonical, type AcpmuxActivity } from "../model";
+import { toolCanonical, type AcpmuxActivity } from "../model";
+import { pathKey } from "../toolPaths";
 import { toolKind } from "../toolNames";
 import { countsFailed } from "./toolGroups";
 import { toolRunCategory, toolRunSummary } from "./toolRunSummary";
