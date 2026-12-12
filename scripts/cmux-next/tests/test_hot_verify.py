@@ -1310,14 +1310,14 @@ class PublishOntoTreeTest(unittest.TestCase):
 
     def setUp(self):
         self.calls: list[list[str]] = []
-        self.fail: str | None = None
+        self.refuse: str | None = None
         self.now = 0.0
         self.polls = 0
 
     def fake_run(self, argv, **kw):
         argv = [str(a) for a in argv]
         self.calls.append(argv)
-        if self.fail and self.fail in argv:
+        if self.refuse and self.refuse in argv:
             return subprocess.CompletedProcess(argv, 1, stdout="", stderr="error: refused\n")
         out = {"log": "2026-12-12T10:00:00+00:00\n", "commit-tree": "ab" * 20 + "\n"}.get(argv[1], "")
         return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
@@ -1341,14 +1341,14 @@ class PublishOntoTreeTest(unittest.TestCase):
         push = self.calls[2]
         self.assertNotIn("--force", " ".join(push))
         self.assertEqual(push[-1], "ab" * 20 + ":refs/heads/" + branch)
-        self.assertEqual(self.calls[3][2:], [hv.ONTO_PUBLISH_WORKFLOW, "-R", hv.ONTO_PUBLISH_REPO, "--ref", branch])
+        self.assertEqual(self.calls[3][3:], [hv.ONTO_PUBLISH_WORKFLOW, "-R", hv.ONTO_PUBLISH_REPO, "--ref", branch])
 
     def test_an_already_published_tree_after_the_push_is_not_dispatched(self):
         self.publish(ready_after=0)
         self.assertNotIn("workflow", [argv[1] for argv in self.calls])
 
     def test_a_refused_push_names_the_step(self):
-        self.fail = "push"
+        self.refuse = "push"
         with self.assertRaisesRegex(hv.LookError, "pushing it to scratch/hot-verify-"):
             self.publish(ready_after=0)
 
