@@ -22,4 +22,19 @@ extension TabContentCache {
             self.onTerminalConfirmed?(tab, daemon)
         }
     }
+
+    /// Stand-in tab `key`'s terminal view becomes daemon tab `tab`'s (a new terminal tab, Ctrl-`: the daemon's
+    /// tab has its own id, unlike a split's): the same view, session and gated IO, attached by the one confirm,
+    /// so the reply makes no second surface. False when the stand-in has no waiting view or `tab` has one.
+    func moveTerminal(_ key: String, to tab: TabModel, daemon: DaemonService) -> Bool {
+        guard terminals[tab.id] == nil, !ProvisionalTab.isProvisional(surface: tab.surface),
+              let entry = terminals[key], entry.gate != nil else { return false }
+        terminals[key] = nil // `release` frees what the stand-in's key held, not its view
+        release(key, displacing: false)
+        attachAhead.drop(tab.id)
+        terminals[tab.id] = entry
+        contentDidMount(tab.id)
+        awaitConfirm(entry, of: tab, daemon: daemon) // its daemon surface is known: the confirm attaches it in its own turn
+        return true
+    }
 }

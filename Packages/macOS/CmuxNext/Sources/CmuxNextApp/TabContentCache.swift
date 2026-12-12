@@ -148,6 +148,8 @@ final class TabContentCache {
     func terminal(for tab: TabModel, daemon: DaemonService, targetSize: CellSize? = nil,
                   initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) -> TerminalEntry {
         let validity = daemon.terminalViewValidity(of: tab)
+        // A new terminal tab's stand-in view is its daemon tab's: one surface (`moveTerminal`).
+        if terminals[tab.id] == nil, let standIn = daemon.store.creations.standIn(replacedBy: tab.surface) { _ = moveTerminal(standIn, to: tab, daemon: daemon) }
         // A provisional split's view stays: its own tab's confirm attaches it (`awaitConfirm`).
         if let entry = terminals[tab.id], entry.validity == validity || entry.gate != nil {
             if entry.gate != nil, entry.confirming !== tab { awaitConfirm(entry, of: tab, daemon: daemon) } // a new record of the tab
@@ -183,7 +185,7 @@ final class TabContentCache {
     }
 
     /// startup-tti: a visible pane waiting for its surface starts its attach now (`visible == false` sends `size: nil` so hidden prewarm never resizes the PTY).
-    @discardableResult func attachAhead(_ tab: TabModel, daemon: DaemonService, visible: Bool = true, targetSize: CellSize? = nil) -> Bool { guard terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface) else { return false }; return attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: visible, gate: nil, targetSize: visible ? targetSize : nil) } }
+    @discardableResult func attachAhead(_ tab: TabModel, daemon: DaemonService, visible: Bool = true, targetSize: CellSize? = nil) -> Bool { guard terminals[tab.id] == nil, tab.kind == .pty, !tab.dead, !ProvisionalTab.isProvisional(surface: tab.surface), daemon.store.creations.standIn(replacedBy: tab.surface).flatMap({ terminals[$0] }) == nil else { return false }; return attachAhead.start(tab.id, validity: daemon.terminalViewValidity(of: tab)) { newIO(for: tab, daemon: daemon, visible: visible, gate: nil, targetSize: visible ? targetSize : nil) } }
     private func newIO(for tab: TabModel, daemon: DaemonService, visible: Bool, gate: TerminalTargetGate?, targetSize: CellSize? = nil) -> DaemonTerminalIO {
         DaemonTerminalIO(target: DaemonTerminalIO.Target(attachment: TerminalAttachment.Target(surface: tab.surface, terminalResourceID: tab.terminalResourceID, generation: daemon.store.generation), initialSize: targetSize ?? tab.size ?? CellSize(cols: 80, rows: 24), targetSize: visible ? targetSize : nil, cursorDefault: .user),
                          resizes: resizes, visible: visible, gate: gate, creatingInput: gate.flatMap { gate in daemon.creatingInput(tab.terminalID) { gate.isResolved } }, remoteShell: !daemon.isLocal, uploadsPasteboardFiles: daemon.machineID != "local",
@@ -439,6 +441,8 @@ final class TabContentCache {
     }
     /// The tab closed: free everything it held (a conversation tab's view: `onRelease`).
     func release(_ key: String, displacing: Bool = true) { // displacing false: the pane keeps its view (a stand-in's moved to its daemon tab)
+        // A stand-in's terminal view that left the tree for its daemon tab goes to that tab, shown or not, with the keys typed into it.
+        if displacing, terminals[key]?.gate != nil, let next = goneTabs.store(of: key)?.creations.replacement(ofStandIn: key), moveTerminal(key, to: next, daemon: browserTabs.daemon(for: next)) { return }
         if displacing, terminals[key] != nil, browsers[key] == nil, ((presenter(of: key) ?? withdrawnBy[key]?.value) as? PaneController)?.holdsRelease(of: key, { [weak self] in self?.release(key) }) == true { return } // F1: every release of a closing pane's terminal waits for its landing (its presenter first, else the pane that owned and withdrew it: Cmd-W withdraws first); a page goes now
         withdrawnBy[key] = nil
         onRelease?(key)
@@ -467,20 +471,4 @@ final class TabContentCache {
         shownPages.remove(key)
         presentationChanges.notify(changed: [key])
     }
-}
-
-/// A pane that shows cached content.
-@MainActor
-protocol SurfacePresenter: AnyObject {
-    /// `key`'s view now belongs to another presenter, or its surface was
-    /// destroyed. Drop the view if it is still installed here; do not
-    /// withdraw or pause it.
-    func surfaceWasDisplaced(_ key: String)
-    /// `key`, which another presenter took from this one, has no presenter now (it went, or showed another tab):
-    /// show it again if it is still the selected tab and nothing shows here.
-    func surfaceIsFree(_ key: String)
-}
-
-struct WeakPresenter {
-    weak var value: (any SurfacePresenter)?
 }

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextBridge
 
 /// R131: when a cmux window stops being key, its shown pages are captured
 /// for hover cards in other windows, but only when the keyboard left the
