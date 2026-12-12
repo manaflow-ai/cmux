@@ -6646,8 +6646,12 @@ def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table()
     assert module.referrer_role("ci/steps.toml") == "workflow"
     # One step of that table per file (scripts/ci/ci_steps.py ENTRIES); only that exact shape.
     assert module.referrer_role("ci/steps.d/acpmux-skew-matrix.toml") == "workflow"
-    assert module.referrer_role("ci/steps.d/nested/x.toml") is None
-    assert module.referrer_role("ci/steps.d/x.json") is None
+    # Any other shape is not a step. A detector that reads every other ci/ table as data
+    # (ci/required-checks.toml) reads these as data too; an older one cannot place them.
+    other_ci_table = module.referrer_role("ci/required-checks.toml")
+    assert other_ci_table in ("data", None)
+    assert module.referrer_role("ci/steps.d/nested/x.toml") == other_ci_table
+    assert module.referrer_role("ci/steps.d/x.json") == other_ci_table
     text = "// runs scripts/x.sh\n/* scripts/y.sh */\nconst u = 'https://e.com/z';\n"
     stripped = module._without_slash_comments(text)
     assert "x.sh" not in stripped and "y.sh" not in stripped
