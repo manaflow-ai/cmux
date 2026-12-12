@@ -5421,7 +5421,7 @@
       "type" : "boolean"
     },
     "home.feedInChief" : {
-      "default" : true,
+      "default" : false,
       "description" : "Feed notices show among the Chief's messages. The Chief does not read them.",
       "title" : "Show the Feed in Chief",
       "type" : "boolean"
