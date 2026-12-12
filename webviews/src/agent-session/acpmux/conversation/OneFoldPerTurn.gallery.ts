@@ -3,8 +3,10 @@
 // "Finished 2 background tasks and ran 8 commands" as a second top-level row under it: "this could have
 // been, like, tucked inside the worked for", then "when you open the worked for, that, like, finished
 // two, whatever, that's already automatically expanded, so it's as if you just expanded the whole
-// worked for entirely"). The arms of turnFoldSteered.experiment.ts: the run lines nested and open
-// (shipped), nested and closed, named on the Worked for line, and beside the fold as before.
+// worked for entirely"). The arms of turnFoldSteered.experiment.ts keep that one-fold layout as the
+// opt-in `nested-open` comparison arm, alongside the shipped in-order arm and the other picker arms.
+// The shipped default follows Leo's later 2026-11-11 observation that it "sort of, like, steals commands
+// that came in ... and it just shunts them to the top" by keeping one Worked for per stretch.
 // Test: test/one-fold-per-turn.test.tsx.
 import { agentPaneEntry, type AgentPaneVariant } from "../../../gallery/format";
 import { activity, assistant, chat, summary, tool, user } from "../../../gallery/fixtures/acpmux";
@@ -29,7 +31,11 @@ function steeredTurn(): AcpmuxRow[] {
     activity(
       [
         run("Started the web build", "cmux-ci build web --ref HEAD", true),
-        run("Started the fold tests", "cmux-ci test -- bun test test/turn-fold-keeps-replies.test.ts", true),
+        run(
+          "Started the fold tests",
+          "cmux-ci test -- bun test test/turn-fold-keeps-replies.test.ts",
+          true,
+        ),
         run("Read the fold code", "rg -n 'aroundReplies' webviews/src"),
         run("Listed the fold tests", "rg -l 'WORKED' webviews/test"),
         run("Checked the branch", "git status --short"),
@@ -48,7 +54,7 @@ function steeredTurn(): AcpmuxRow[] {
     ),
     assistant(
       "The nightly is green and both builds passed. The fold fix is up for review:\n\n" +
-        "- A steered turn closes to its one Worked for.\n- Opening it shows every run already open.",
+        "- The shipped in-order layout keeps one Worked for per stretch.\n- The nested-open comparison keeps one fold and opens its run lines.",
       24.8,
     ),
     summary(24.75, { status: "completed", durationMs: 315_000, toolCount: 8 }),
@@ -87,10 +93,22 @@ export default agentPaneEntry({
     "agent-session/acpmux/conversation/ToolRun.tsx",
   ],
   // Each arm closed, then opened.
-  experiment: { definition: turnFoldSteered, script: [{ name: "Open the turn's Worked for", run: openWorked }] },
+  experiment: {
+    definition: turnFoldSteered,
+    script: [{ name: "Open the turn's Worked for", run: openWorked }],
+  },
   variants: {
-    closed: variant("Leo's steered turn, closed: one Worked for, then the reply, his steer and the answer."),
-    open: variant("Opened: the run lines inside Worked for, already open in the shipped arm.", "claude", openWorked),
-    codex: variant("The same turn in a Codex chat: the same one fold.", "codex"),
+    closed: variant(
+      "Leo's steered turn, closed: in order, one Worked for per stretch with replies and steers in place.",
+    ),
+    open: variant(
+      "Opened: the selected Worked for reveals its own stretch; nested-open opens every run line.",
+      "claude",
+      openWorked,
+    ),
+    codex: variant(
+      "The same turn in a Codex chat: each in-order stretch keeps its place in the transcript.",
+      "codex",
+    ),
   },
 });
