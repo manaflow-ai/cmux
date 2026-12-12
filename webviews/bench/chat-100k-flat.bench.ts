@@ -555,7 +555,11 @@ try {
       // The renderers' PSS (MB) and what the launch was doing, last read: a crashed renderer (Playwright's "Target
       // crashed", an out-of-memory kill) is reported with it, not as a bare wait failure.
       let lastPss = 0;
+      let peakPss = 0;
       let doing = "loading";
+      // How many grown turns a chat had taken, last read: a crashed grow stores it (reportCrash) beside its PSS.
+      let grownTurns = 0;
+      let reportedCrash = false;
       const crashed: string[] = [];
       const rendererPss = () =>
         renderers(root).reduce((sum, pid) => {
@@ -570,6 +574,19 @@ try {
           ? `renderer crashed (pages ${crashed.join(", ")}) while ${doing}; renderers' PSS last read ${lastPss.toFixed(0)} MB; ` +
             `${rebuilds} hidden rebuilds; ${dropped} records dropped on backpressure`
           : "";
+      // Preserve the highest observed PSS even if some renderers exit before the first crash event arrives.
+      const reportCrash = () => {
+        if (reportedCrash) return;
+        reportedCrash = true;
+        const pss = Math.max(peakPss, rendererPss());
+        const row = (key: string, value: number, unit: string) =>
+          perfRow({ name: `${ROW}.${name}.${key}`, p50: value, p95: value, unit });
+        row("crash_turn", grownTurns, "count");
+        row("crash_pss_mb", pss, "MB");
+        row("crash_dropped_records", dropped, "count");
+        // A crashed launch has only its before-run control. Settled ratios use both controls.
+        if (match && match.mb > 0) row("crash_pss_ratio_vs_empty_before", pss / match.mb, "x");
+      };
       for (let index = 0; index < count; index++) {
         const page = await context.newPage();
         const said: string[] = [];
@@ -599,6 +616,7 @@ try {
         });
         page.on("crash", () => {
           crashed.push(String(index));
+          reportCrash();
           console.log(
             `  ${name}: page ${index} crashed while ${doing} (renderers' PSS last read ${lastPss.toFixed(0)} MB)`,
           );
@@ -772,15 +790,15 @@ try {
           await growProfiler.send("Profiler.enable");
           await growProfiler.send("Profiler.start");
         }
-        // Each 30 s of the grow: how far it got and what the renderers hold, so a grow that dies shows its curve.
-        let grownTurns = 0;
+        // Sample growth so a crashed launch still shows how far it reached and memory along the way.
         const growTrace = setInterval(() => {
           lastPss = rendererPss();
+          peakPss = Math.max(peakPss, lastPss);
           console.log(
             `  ${name}: grow ${doing}, turn ${grownTurns}/${grow} at ${((performance.now() - began) / 1000).toFixed(0)} s: ` +
               `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds (${reloads} reloads), ${dropped} dropped`,
           );
-        }, 30_000);
+        }, 10_000);
         doing = "growing";
         for (let turn = 1, batch = 0; turn <= grow; turn++) {
           grownTurns = turn;
@@ -869,6 +887,7 @@ try {
               })
               .catch((error) => {
                 // One line: the suite keeps only a failure's last few lines.
+                if (crashed.length) reportCrash();
                 throw crashed.length ? new Error(`${name}: ${crashReason()} (${String(error).split("\n")[0]})`) : error;
               });
           console.log(
