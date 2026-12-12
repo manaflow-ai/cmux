@@ -7,7 +7,9 @@ scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh. #79754 swapped the fet
 scripts/ci, and decide's "NEXT decision helper" checkout is a non-cone sparse checkout into the
 workspace root that listed only the files decide used before the inline bodies moved into scripts.
 """
+import os
 import re
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -16,19 +18,26 @@ CALL = re.compile(r"(?<![\w./$-])((?:\./)?scripts/ci/[\w./-]+\.(?:sh|py|cjs|mjs|
 
 
 def covered(path, patterns, cone):
+    """Whether git's own sparse-checkout keeps PATH under PATTERNS (cone or non-cone, `!` negations and
+    `/*` included), read from a one-file scratch repository so the scan matches what the runner gets."""
     rel = path.removeprefix("./")
-    for pat in patterns:
-        if pat.startswith("!"):
-            continue
-        if cone:
-            d = pat.strip("/")
-            if rel.startswith(d + "/") or "/" not in rel:
-                return True
-        else:
-            p = "/" + rel
-            if (pat.endswith("/") and p.startswith(pat)) or p == pat:
-                return True
-    return False
+    with tempfile.TemporaryDirectory(prefix="nightly-sparse-") as tmp:
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        env.pop("BASH_ENV", None)
+
+        def git(*args, **kw):
+            return subprocess.run(["git", *args], cwd=tmp, env=env, capture_output=True, text=True, check=True,
+                                  **kw).stdout
+
+        git("init", "-q")
+        f = Path(tmp) / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x\n")
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+        git("sparse-checkout", "set", "--cone" if cone else "--no-cone", "--stdin",
+            input="\n".join(patterns) + "\n")
+        return not any(line.startswith("S ") for line in git("ls-files", "-t").splitlines())
 
 
 def gaps(workflow_text):
@@ -263,6 +272,15 @@ jobs:
         fetched = broken.replace("      - name: Read the Node pins",
                                  "      - run: curl https://codeload.github.com/x\n      - name: Read the Node pins")
         self.assertEqual(gaps(fetched), [])
+
+    def test_non_cone_patterns_read_as_git_reads_them(self):
+        # shadow-release-publisher: the whole tree but one directory.
+        whole = ["/*", "!/cmux-next-ios/verify/"]
+        self.assertTrue(covered("scripts/ci/shadow_release_publisher.py", whole, False))
+        self.assertFalse(covered("cmux-next-ios/verify/x.sh", whole, False))
+        self.assertFalse(covered("scripts/ci/b.py", ["/scripts/ci/a.py"], False))
+        self.assertTrue(covered("scripts/ci/b.py", ["/scripts/ci/"], False))
+        self.assertFalse(covered("scripts/ci/b.py", ["/scripts/ci/", "!/scripts/ci/b.py"], False))
 
 
 if __name__ == "__main__":
