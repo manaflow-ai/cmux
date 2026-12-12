@@ -278,6 +278,7 @@ mod models_view;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;
+mod fork_lineage;
 mod moved_forward;
 mod moved_prompt_fence;
 pub(crate) mod native_history;
