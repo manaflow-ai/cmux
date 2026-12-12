@@ -188,7 +188,8 @@ EVENT_VARS = (
     "GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "SERVER", "FEED_URL", "GITHUB_SHA", "GITHUB_RUN_ID",
 )
 MACHINE_VARS = ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "DEVELOPER_DIR")
-PIPELINE_PATHS = ("ci/steps.toml", "ci/run", "scripts/ci/ci_steps.py", ".github/workflows/pr-pipeline.yml")
+PIPELINE_PATHS = ("ci/steps.toml", "ci/run", "scripts/ci/ci_steps.py", ".github/workflows/pr-pipeline.yml",
+                  ".github/workflows/cmux-next.yml")
 ADVISORY_JOB = "advisory"
 # The OS (platform.system()) a job's steps run on, for `step`; a job not listed runs on Linux. `verdict` has no
 # machine, so `step` refuses its steps.
