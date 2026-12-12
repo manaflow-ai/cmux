@@ -3932,6 +3932,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cookie-sync", "
 dependents = ["cmux-app-ffi"]
 
 [[unit]]
+name = "rust:cmux-browser-profile"
+paths = ["cmux-tui/crates/cmux-browser-profile/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-browser-profile", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
+dependents = ["cmux-app-ffi"]
+
+[[unit]]
 name = "rust:cmux-critpath"
 paths = ["cmux-tui/crates/cmux-critpath/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-critpath"]

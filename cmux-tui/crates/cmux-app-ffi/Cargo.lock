@@ -316,6 +316,7 @@ dependencies = [
  "cmux-action-catalog",
  "cmux-agent-pane-policy",
  "cmux-background-ready",
+ "cmux-browser-profile",
  "cmux-chat-markdown",
  "cmux-config",
  "cmux-cookie-sync",
@@ -384,6 +385,16 @@ version = "0.1.0"
 name = "cmux-bookmarks-core"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-browser-profile"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rusqlite",
  "serde",
  "serde_json",
 ]
