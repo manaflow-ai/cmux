@@ -855,7 +855,8 @@ for expected in \
   'if: needs.decide.outputs.fast_build != '\''true'\''' \
   'if: needs.decide.outputs.fast_build == '\''true'\''' \
   'name: cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}'; do
-  if ! grep -Fq "$expected" "$WORKFLOW_FILE"; then
+  # #80506 names repeated values with YAML anchors (`name: &fast-artifact cmux-nightly-fast-...`): read the value.
+  if ! sed -E 's/^( *[^ #][^:]*:) &[A-Za-z0-9_-]+ /\1 /' "$WORKFLOW_FILE" | grep -Fq "$expected"; then
     echo "FAIL: fast build workflow is missing: $expected"
     exit 1
   fi
