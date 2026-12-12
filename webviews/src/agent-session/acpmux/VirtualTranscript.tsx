@@ -5703,8 +5703,7 @@ function TranscriptView({
       // left the line unpinned, and it jumped 30 px down and crept back (send-motion contract,
       // chromium latest message).
       !(sends !== seenSends.current || performance.now() < sendClockUntil.current);
-    const carry = pinLiveLine(thread.current, pinLive, !followingRef.current);
-    // The glide reads where rows lie from this placement (each frame's `top` derives from it), not every mounted row's box. Flowing rows (live resize) lie where the page puts them: read.
+    // The glide and the pin read where rows lie from this placement (each frame's `top` derives from it), not every mounted row's box. Flowing rows (live resize) lie where the page puts them: read.
     const placedGeometry = layout.geometry;
     const placedRows: PlacedRows | undefined = thread.current?.classList.contains(FLOW_CLASS)
       ? undefined
@@ -5715,6 +5714,7 @@ function TranscriptView({
           heightAt: (index) => placedGeometry.heightAt(index),
           mounted: mountedRanges,
         };
+    const carry = pinLiveLine(thread.current, pinLive, !followingRef.current, placedRows);
     tailGlide.current?.place(
       thread.current,
       tailGlides && chasing,
