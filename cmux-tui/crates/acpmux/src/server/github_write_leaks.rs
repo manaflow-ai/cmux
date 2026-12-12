@@ -63,8 +63,7 @@ pub(super) fn read_list(path: &std::path::Path) -> Vec<String> {
 /// checkout's `origin` (see `github_write_pr_target::repo_of`). None when unknown.
 pub(super) fn named_repo(args: &[String]) -> Option<String> {
     let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
+    while let Some(a) = args.get(i).map(String::as_str) {
         if a == "--" {
             break;
         }
@@ -78,7 +77,7 @@ pub(super) fn named_repo(args: &[String]) -> Option<String> {
         i += 1;
     }
     if args.first().map(String::as_str) == Some("api") {
-        for a in &args[1..] {
+        for a in args.get(1..).unwrap_or_default() {
             let p = a.strip_prefix("https://api.github.com").unwrap_or(a);
             let p = p.trim_start_matches('/');
             if let Some(rest) = p.strip_prefix("repos/") {
@@ -190,7 +189,7 @@ pub fn leaks(text: &str, words: &[String], sessions: &[String]) -> Vec<String> {
 
 /// The value of FLAG at `args[i]`: `--flag=v` or `-fv` in the word, else the next word.
 fn value_at<'a>(args: &'a [String], i: usize, long: &str, short: &str) -> Option<(&'a str, usize)> {
-    let word = args[i].as_str();
+    let word = args.get(i)?.as_str();
     if word == long || word == short {
         return args.get(i + 1).map(|v| (v.as_str(), 2));
     }
@@ -227,7 +226,7 @@ pub(super) fn texts(args: &[String]) -> Vec<Text> {
         i = 1;
     }
     while i < args.len() {
-        if args[i] == "--" {
+        if args.get(i).map(String::as_str) == Some("--") {
             break;
         }
         if posts {
