@@ -5,7 +5,6 @@
 //! `identify` is built in the cmux-tui binary crate (identify_reply.rs).
 
 use crate::panic_free::JsonFields;
-use anyhow::Context;
 
 use super::PROTOCOL_VERSION;
 use super::daemon_build::{stamped_build_commit, stamped_build_time, stamped_ghostty_commit};
@@ -401,13 +400,25 @@ fn validate_client_focus_id(client_id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The host's TCP listeners as `ss -H -ltnp` rows (`{"stdout": rows}`).
+///
+/// Linux runs `ss`/`netstat`. macOS reads this user's listeners natively
+/// (libproc) and other users' from `netstat -an -p tcp`: BSD `netstat` has
+/// no `-l` and prints connections in `host.port` form, so the old
+/// `netstat -ltn` there listed no listener at all. Other BSDs filter
+/// `netstat -an -p tcp` to its LISTEN rows.
 pub(super) fn machine_listening_tcp_json() -> anyhow::Result<Value> {
     #[cfg(not(unix))]
     {
         anyhow::bail!("machine listening TCP inventory is not supported on this platform");
     }
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     {
+        Ok(json!({ "stdout": macos_listening_tcp_rows()? }))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use anyhow::Context as _;
         const MAX_LISTING_BYTES: usize = 512 * 1024;
         // The Cloud daemon runs as cmux while containerd runs as root. Use the
         // guest's existing noninteractive sudo permission for this fixed read-only
@@ -419,9 +430,11 @@ pub(super) fn machine_listening_tcp_json() -> anyhow::Result<Value> {
             ("ss", &["-H", "-ltnp"]),
             ("netstat", &["-ltnp"]),
         ];
-        // netstat's -p means protocol on BSD/macOS.
+        // BSD netstat: -p means protocol and there is no -l (LISTEN rows
+        // are kept below).
         #[cfg(not(target_os = "linux"))]
-        let candidates: &[(&str, &[&str])] = &[("ss", &["-H", "-ltnp"]), ("netstat", &["-ltn"])];
+        let candidates: &[(&str, &[&str])] =
+            &[("ss", &["-H", "-ltnp"]), ("netstat", &["-an", "-p", "tcp"])];
         let mut failures = Vec::new();
         for &(program, arguments) in candidates {
             let output = match std::process::Command::new(program).args(arguments).output() {
@@ -441,6 +454,16 @@ pub(super) fn machine_listening_tcp_json() -> anyhow::Result<Value> {
             }
             let stdout = String::from_utf8(output.stdout)
                 .context("machine listening TCP inventory was not UTF-8")?;
+            #[cfg(not(target_os = "linux"))]
+            let stdout = if program == "netstat" {
+                stdout
+                    .lines()
+                    .filter(|line| line.split_whitespace().any(|field| field == "LISTEN"))
+                    .map(|line| format!("{line}\n"))
+                    .collect()
+            } else {
+                stdout
+            };
             return Ok(json!({ "stdout": stdout }));
         }
         let detail = if failures.is_empty() {
@@ -450,4 +473,55 @@ pub(super) fn machine_listening_tcp_json() -> anyhow::Result<Value> {
         };
         anyhow::bail!("machine listening TCP inventory failed: {detail}");
     }
+}
+
+/// macOS listeners as `ss -H -ltnp` rows. This user's listeners and their
+/// processes come from libproc (no subprocess; what `lsof -iTCP
+/// -sTCP:LISTEN` shows this user). Other users' listeners (sshd, screen
+/// sharing) are invisible to libproc and, without netstat's entitlement, to
+/// the kernel's pcb tables, so `netstat -an -p tcp` adds the LISTEN ports
+/// libproc did not find, without a process. Neither source readable is an
+/// error.
+#[cfg(target_os = "macos")]
+fn macos_listening_tcp_rows() -> anyhow::Result<String> {
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let own = cmux_tcp_listeners::own_listeners(uid);
+    let mut table = cmux_tcp_listeners::system_listeners().unwrap_or_default();
+    let netstat = std::process::Command::new("/usr/sbin/netstat")
+        .args(["-an", "-p", "tcp"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    if own.is_none() && netstat.is_none() {
+        anyhow::bail!(
+            "machine listening TCP inventory failed: neither libproc nor netstat -an -p tcp was readable"
+        );
+    }
+    let own = own.unwrap_or_default();
+    if let Some(netstat) = netstat {
+        // netstat shortens long IPv6 addresses: a port libproc found keeps
+        // libproc's exact row.
+        let known: std::collections::HashSet<u16> =
+            own.iter().map(|o| o.listener.port).chain(table.iter().map(|l| l.port)).collect();
+        table.extend(
+            cmux_tcp_listeners::bsd_netstat_listeners(&netstat)
+                .into_iter()
+                .filter(|listener| !known.contains(&listener.port)),
+        );
+    }
+    let mut names = std::collections::HashMap::new();
+    let holders: Vec<(cmux_tcp_listeners::Listener, cmux_tcp_listeners::Holder)> = own
+        .into_iter()
+        .map(|own| {
+            let command = names
+                .entry(own.pid)
+                .or_insert_with(|| cmux_tcp_listeners::process_name(own.pid))
+                .clone()
+                .unwrap_or_else(|| "?".to_string());
+            (own.listener, cmux_tcp_listeners::Holder { command, pid: own.pid, fd: own.fd })
+        })
+        .collect();
+    Ok(cmux_tcp_listeners::ss_rows(&table, &holders))
 }

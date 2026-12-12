@@ -1,0 +1,8 @@
+Active Internet connections
+Proto Recv-Q Send-Q  Local Address                                 Foreign Address                               (state)
+tcp4       0      0  192.0.2.33.61589                           192.0.2.119.4016                           ESTABLISHED
+tcp4       0      0  192.0.2.33.61588                           192.0.2.119.4016                           ESTABLISHED
+tcp4       0      0  127.0.0.1.63005                               127.0.0.1.61587                               FIN_WAIT_2
+tcp4   95560      0  127.0.0.1.61587                               127.0.0.1.63005                               CLOSE_WAIT
+tcp4       0      0  10.0.0.250.61581                           198.51.100.137.443                           ESTABLISHED
+tcp4       0      0  192.0.2.33.61578                           192.0.2.106.18765                          ESTABLISHED
