@@ -285,6 +285,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// Releases sent at once (``releaseNow()``) and not answered yet: a stop
     /// still sends its own, answered release before it closes the channel.
     private var releasesInFlight = 0
+    /// The last release sent at once (``releaseNow()``): a claim after it waits
+    /// for its answer, so the Mac never takes the release after the claim.
+    private var lastRelease: Task<Void, Never>?
     /// When this view last told the Mac its size (a sized attach or a
     /// `resize-surface`). A grid the phone did not ask for that arrives
     /// within ``claimAnswerWindow`` of it is that claim's own round trip (an
@@ -1397,9 +1400,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         lastClaimAt = .now
         reclaimsSent += 1
         let generation = claimGeneration
+        let release = lastRelease
         Task { [weak self] in
+            await release?.value
+            // The page or connection may have changed while the release was in flight.
+            guard let self, self.client === client, self.attached, self.replacing == nil,
+                  self.claimsSize, self.claimGeneration == generation else { return }
             guard let reply = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows]) else { return }
-            self?.claimAnswered(reply, generation: generation, client: client)
+            self.claimAnswered(reply, generation: generation, client: client)
         }
     }
 
@@ -1443,8 +1451,10 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// waits for the answer to the one before it, which comes back behind
     /// the terminal's output, and the app may be suspended by then. The
     /// daemon runs one connection's requests in order, so the release still
-    /// lands after any size sent before it. A link that fails under it
-    /// leaves the size to the Mac's lease.
+    /// lands after any size sent before it; a claim sent after it waits for
+    /// its answer (``lastRelease``), since a write the link holds would let
+    /// the claim reach the Mac first. A link that fails under it leaves the
+    /// size to the Mac's lease.
     private func releaseNow() {
         guard attached, replacing == nil, let client else {
             enqueue(.release)
@@ -1452,7 +1462,7 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         }
         let surface = surface
         releasesInFlight += 1
-        Task { [weak self] in
+        lastRelease = Task { [weak self] in
             defer { self?.releasesInFlight -= 1 }
             do {
                 let reply = try await client.request("release-surface-size", params: ["surface": surface])
@@ -1542,6 +1552,9 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
                 let reply: Data
                 switch next {
                 case .size(let columns, let rows):
+                    // A release sent at once before this claim is answered
+                    // first: the Mac must not take it after the claim.
+                    if let release = lastRelease { await release.value }
                     // Hidden since it was queued (shown and hidden again in
                     // one turn): never sent, or it would claim a size no
                     // release follows. Hidden and shown again: the show

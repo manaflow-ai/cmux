@@ -87,6 +87,24 @@ import Testing
         #expect(box.events.last == .output(Self.narrow))
     }
 
+    @Test func aQueuedReclaimDoesNotSendAfterThePageHides() async throws {
+        let daemon = FakeTerminalDaemon()
+        let (session, _) = try await attachedAtPhoneGrid(daemon, wait: .seconds(30))
+        defer { session.stop() }
+        session.claimAnswerWindow = .zero
+        let claims = commands(daemon, "resize-surface").count
+        let releases = commands(daemon, "release-surface-size").count
+        let reclaims = session.reclaimsSent
+
+        // Schedule a direct reclaim and hide before its task resumes.
+        session.handle(grid("resized", 120, 40, Self.wide))
+        #expect(session.reclaimsSent == reclaims + 1)
+        session.setClaimsSize(false)
+        try await waitUntil { commands(daemon, "release-surface-size").count == releases + 1 }
+        try await Task.sleep(for: .milliseconds(100)) // test: allow the scheduled reclaim to resume
+        #expect(commands(daemon, "resize-surface").count == claims)
+    }
+
     @Test func aGridTheMacKeepsShowsAfterTheWaitAndItsLaterChangesShowAtOnce() async throws {
         let daemon = FakeTerminalDaemon()
         let (session, box) = try await attachedAtPhoneGrid(daemon, wait: .milliseconds(20))
