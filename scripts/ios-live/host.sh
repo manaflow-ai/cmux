@@ -468,7 +468,7 @@ pick_xcode() {
 }
 
 # sim_boot_and_wait SET UDID [BOOT_TIMEOUT_S] [WAIT_TIMEOUT_S]: serialize iOS simulator boots across
-# all callers on this host (ios-live and cmux-build-fleet CI steps share /tmp/cmux-ios-sim-boot.d).
+# all callers on this host (ios-live and cmux-build-fleet CI steps share CMUX_IOS_SIM_BOOT_LOCK_DIR, default "/tmp/cmux-ios-sim-boot.d").
 # A fresh iOS simulator boot spawns ~245 processes (~200 runnable simultaneously); 4-5 concurrent
 # boots on a 14-core Mac Mini drove load past 900 and stretched 15 s boots past 12 min
 # (14-core macOS simulator hosts, 2026-12-05). Releases once bootstatus -b returns.

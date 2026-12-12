@@ -33,13 +33,6 @@ env:
   SOURCE_WORKFLOW_PATHS: .github/workflows/nightly.yml
 
 jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-    with:
-      name: auto-resume-nightly-notarization
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
-
   preflight:
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -170,7 +163,7 @@ jobs:
   # The macOS staple jobs are admitted only after every saved submission is
   # accepted, so Apple queue latency never reserves signing workers.
   poll:
-    needs: [ci-infra-overlay, preflight]
+    needs: [preflight]
     if: needs.preflight.outputs.ready == 'true'
     outputs:
       all_accepted: ${{ steps.poll.outputs.all_accepted }}
