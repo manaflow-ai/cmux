@@ -44,7 +44,7 @@ public final class HomeTeamInviteSheet: HomeSheetController, NSTextFieldDelegate
     override var initialResponder: NSView? { email }
 
     override func addContent(to stack: NSStackView) {
-        let width = 420 - 2 * Metrics.space6
+        let width = Self.contentWidth
         let body = ThemedLabel(wrappingLabelWithString: HomeConversationStrings.teamInviteBody(team))
         body.font = Typography.body
         body.preferredMaxLayoutWidth = width

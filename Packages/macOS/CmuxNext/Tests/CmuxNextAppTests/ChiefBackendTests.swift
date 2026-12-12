@@ -105,7 +105,8 @@ import Testing
     @MainActor @Test func onItsOwnCloudMachineGoesToTheMachineStartWithOneKeyPerSheet() async throws {
         let sheet = HomeNewChiefSheet()
         _ = sheet.view
-        #expect(sheet.ownMachine.isHidden)  // no machine path wired: the sheet is as it was
+        #expect(sheet.places == [.cloud] && sheet.form.row(at: HomeNewChiefSheet.Row.place.rawValue).isHidden,
+                "no machine path wired: no place to pick")
         let (asked, ask) = AsyncStream<(String, String)>.makeStream()
         sheet.onCreateOnMachine = { name, key in
             ask.yield((name, key))
@@ -115,8 +116,10 @@ import Testing
             Issue.record("the hosted create ran with the machine box on")
             return .offline
         }
-        #expect(!sheet.ownMachine.isHidden)
-        sheet.ownMachine.state = .on
+        #expect(sheet.places == [.cloud, .ownMachine])
+        #expect(!sheet.form.row(at: HomeNewChiefSheet.Row.place.rawValue).isHidden)
+        #expect(sheet.chosenPlace == .cloud, "the cloud is the default")
+        sheet.select(.ownMachine)
         sheet.name.stringValue = "Ops"
         sheet.submit()
         var iterator = asked.makeAsyncIterator()
@@ -127,16 +130,17 @@ import Testing
         let index = try #require(sheet.backend.itemArray.firstIndex { $0.representedObject as? String == "unii" })
         sheet.backend.selectItem(at: index)
         sheet.backend.sendAction(sheet.backend.action, to: sheet.backend.target)
-        #expect(sheet.ownMachine.isHidden)
+        #expect(sheet.places.isEmpty && sheet.form.row(at: HomeNewChiefSheet.Row.place.rawValue).isHidden)
+        #expect(sheet.chosenPlace == .cloud)
     }
 
-    /// "Make it on this Mac" is the person's opt-in for a Claude Chief: off by default, so Create
-    /// goes to `onCreate` (the cloud `chief.create`); ticked, Create goes to `onCreateOnThisMac`.
+    /// Runs On: This Mac is the person's opt-in for a Claude Chief: cmux Cloud by default, so Create
+    /// goes to `onCreate` (the cloud `chief.create`); with This Mac picked, Create goes to `onCreateOnThisMac`.
     /// An engine whose Chiefs are this Mac's already has no such choice.
     @MainActor @Test func theNewChiefSheetMakesAClaudeChiefOnThisMacOnlyWhenPicked() async throws {
         let sheet = HomeNewChiefSheet()
         _ = sheet.view
-        #expect(sheet.thisMac.isHidden, "no host for this Mac: no box")
+        #expect(!sheet.places.contains(.thisMac), "no host for this Mac: no such place")
         let (asked, ask) = AsyncStream<(String, ChiefBackend, Bool)>.makeStream()
         sheet.onCreate = { name, backend in
             ask.yield((name, backend, false))
@@ -147,8 +151,8 @@ import Testing
             return .offline
         }
         #expect(sheet.chosenBackend == .claude)
-        #expect(!sheet.thisMac.isHidden)
-        #expect(sheet.thisMac.state == .off)
+        #expect(sheet.places == [.cloud, .thisMac])
+        #expect(sheet.chosenPlace == .cloud)
         sheet.name.stringValue = "Cloudy"
         sheet.submit()
         var iterator = asked.makeAsyncIterator()
@@ -160,7 +164,7 @@ import Testing
         picked.onCreate = sheet.onCreate
         picked.onCreateOnThisMac = sheet.onCreateOnThisMac
         picked.name.stringValue = "Local"
-        picked.thisMac.state = .on
+        picked.select(.thisMac)
         picked.submit()
         let local = try #require(await iterator.next())
         #expect(local.0 == "Local" && local.1 == .claude && local.2, "picked: made on this Mac")
@@ -168,7 +172,7 @@ import Testing
         let index = try #require(picked.backend.itemArray.firstIndex { $0.representedObject as? String == "unii" })
         picked.backend.selectItem(at: index)
         _ = picked.backend.sendAction(picked.backend.action, to: picked.backend.target)
-        #expect(picked.thisMac.isHidden, "UniiChat's Chiefs are this Mac's already")
+        #expect(picked.places.isEmpty && picked.chosenPlace == .cloud, "UniiChat's Chiefs are this Mac's already")
     }
 
     @Test func aUniiChatChiefIsMadeOnTheLocalOwnerWithHarnessUnii() async throws {
@@ -220,7 +224,7 @@ import Testing
         #expect(await calls.sends.map(\.operation) == ["chief.create", "chief.create"])
     }
 
-    /// Picking "Make it on this Mac" makes a Claude Chief on this Mac's Chief owner
+    /// Picking Runs On "This Mac" makes a Claude Chief on this Mac's Chief owner
     /// (`chief.profile.create`, no harness for the default engine) and opens its DM; no cloud create.
     @MainActor @Test func aClaudeChiefPickedForThisMacIsMadeOnThisMacsChiefOwner() async throws {
         let restore = Self.multipleChiefsOn()

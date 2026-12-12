@@ -58,7 +58,7 @@ extension HomeService {
     /// new-chief`. The default is where the engine's Chiefs live: Claude's on the signed-in account's
     /// cloud Chiefs (`chief.create`), UniiChat's, Codex's and Muse's on this Mac's Chief owner
     /// (``ChiefBackend/createsOnThisMac``). `onThisMac` is the person's own choice in New Chief
-    /// ("Make it on this Mac"): the Chief is made on this Mac's Chief owner whatever the engine.
+    /// (Runs On "This Mac"): the Chief is made on this Mac's Chief owner whatever the engine.
     func createChief(named name: String, backend: ChiefBackend = .claude, onThisMac: Bool = false) async -> HomeComposeOutcome {
         await createChiefForAction(named: name, backend: backend, onThisMac: onThisMac).outcome
     }
