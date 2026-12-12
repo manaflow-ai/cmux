@@ -230,13 +230,14 @@ try:
     ready = poll(lambda: (state := dock()).get("mode") == "messages" and
                  state.get("messages_visible") and state.get("channels_enabled"), 60)
     require("the docked Home Messages view is visible and Channels is enabled", ready, dock() if not ready else {})
-    owner_ready = poll(lambda: "conversations" in api(call="inbox"), 180)
-    require("the local owner answers inbox", owner_ready, api(call="inbox") if not owner_ready else {})
+    me = poll(lambda: api(call="inbox").get("me"), 180)
+    require("the local owner answers inbox", me, api(call="inbox") if not me else {})
     stamp = str(int(time.time()))
     chats = {}
     seeded = {}
     for letter in ("A", "B"):
-        created = api(call="submit", op={"kind": "create_group", "title": "scroll-%s-%s" % (letter, stamp), "participants": []})
+        # An empty list adds Chief and makes the channel subject to the multiple-Chiefs filter.
+        created = api(call="submit", op={"kind": "create_group", "title": "scroll-%s-%s" % (letter, stamp), "participants": [me]})
         require("create channel %s" % letter, created.get("ok") is True and created.get("conversation"), created)
         chats[letter] = created["conversation"]
         for i in range(1, COUNT + 1):
