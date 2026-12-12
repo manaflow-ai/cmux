@@ -278,6 +278,14 @@ fn reinstalling_keeps_one_muse_hook_and_the_users_own() {
         r#"{"schema_version":1,"model":"muse-spark-1.3","hooks":{"Stop":[{"matcher":"*","hooks":[{"type":"command","command":"my-notifier"}]}]}}"#,
     )
     .unwrap();
+    // A Classic install may have left a cmux-owned hook pointing at its old
+    // fixed socket. Reinstalling must replace it instead of preserving a
+    // duplicate that silently drops Muse events after a restart.
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["hooks"]["Stop"].as_array_mut().unwrap().push(json!({
+        "hooks": [{"type": "command", "command": "'/Users/cmux/.cmux/hooks/muse/cmux-codex-hook-old.sh' cmux-muse-hook-v1 stop"}]
+    }));
+    std::fs::write(&path, serde_json::to_vec(&settings).unwrap()).unwrap();
     install_hooks(home.path());
     let settings = install_hooks(home.path());
     assert_eq!(settings["model"], "muse-spark-1.3", "{settings}");
