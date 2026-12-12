@@ -1,3 +1,4 @@
+import Darwin
 import Dispatch
 
 /// A ``RemoteLayerChannel`` whose messages and close reach main-actor code: both sides of a pane (cmux's pane, a
@@ -31,6 +32,9 @@ public final class RemoteLayerMainChannel {
     public func close() { channel.close() }
 
     public var isClosed: Bool { channel.isClosed }
+
+    /// The pid of the process on the other end, as the kernel reports it (``RemoteLayerChannel/peerPID``).
+    public var peerPID: pid_t? { channel.peerPID }
 }
 
 /// A read source on a descriptor (a listening socket) whose events reach main-actor code. The source is made here

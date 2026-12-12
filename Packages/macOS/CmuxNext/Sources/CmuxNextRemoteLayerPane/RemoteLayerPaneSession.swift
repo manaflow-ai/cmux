@@ -271,7 +271,8 @@ public final class RemoteLayerPaneSession {
                 return
             }
             if !ready.name.isEmpty { name = ready.name }
-            resizing.ready(fenceInbox: ready.fenceInbox)
+            // The pid the kernel reports for the socket's other end, which sent this `ready`; not `ready.pid`.
+            resizing.ready(fenceInbox: ready.fenceInbox, peer: channel?.peerPID)
             onTitle?(tabTitle)
             view.showPhase(phase, name: name)
         case .context(let context):

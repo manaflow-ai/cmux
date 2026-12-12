@@ -47,7 +47,7 @@ struct RemoteLayerPaneFencesTests {
     /// The helper's end, in this process: the real inbox behind the real outbox.
     static func helperEnd() throws -> (RemoteLayerFenceInbox, RemoteLayerFenceOutbox) {
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
-        return (inbox, try #require(RemoteLayerFenceOutbox(service: inbox.name)))
+        return (inbox, try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid())))
     }
 
     @Test func everyNewSizeGetsAFenceAtOnceWithoutWaitingForTheHelper() throws {
@@ -222,7 +222,7 @@ struct RemoteLayerPaneFencesTests {
     @Test func aGoneHelperGetsNoFenceAndHoldsNothing() throws {
         var inbox = RemoteLayerFenceInbox(sender: getpid())
         let name = try #require(inbox?.name)
-        let outbox = try #require(RemoteLayerFenceOutbox(service: name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: name, peer: getpid()))
         inbox = nil
         let fences = RemoteLayerPaneFences(sink: outbox, answers: RemoteLayerFenceAnswers(), clock: ManualClock())
         let context = StandInContext()
@@ -314,6 +314,61 @@ struct RemoteLayerPaneFencesTests {
         #expect(answers.released == 1)
         inbox.take(through: 2).forEach { RemoteLayerFenceInbox.release($0.port) }
         fences.end()
+    }
+
+    /// A receive right checked in under `name` with the bootstrap server, as any process can (libsystem's
+    /// `bootstrap_check_in`, which Swift does not import); nil when it refuses.
+    static func checkIn(_ name: String) -> mach_port_t? {
+        typealias CheckIn = @convention(c) (mach_port_t, UnsafePointer<CChar>, UnsafeMutablePointer<mach_port_t>) -> kern_return_t
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "bootstrap_check_in") else { return nil }
+        var bootstrap: mach_port_t = 0
+        guard task_get_special_port(mach_task_self_, TASK_BOOTSTRAP_PORT, &bootstrap) == KERN_SUCCESS else { return nil }
+        defer { mach_port_deallocate(mach_task_self_, bootstrap) }
+        var receive: mach_port_t = 0
+        let result = name.withCString { unsafeBitCast(symbol, to: CheckIn.self)(bootstrap, $0, &receive) }
+        return result == KERN_SUCCESS && receive != 0 ? receive : nil
+    }
+
+    /// A helper names a fence inbox that is not its own: a real name under the fence prefix, but for another pid than
+    /// the one on the other end of its socket (here the test process, which the stand-in helper's end belongs to). cmux
+    /// sends that name nothing, and the pane still resizes, without fences.
+    @Test func aHelperThatNamesAnotherProcesssFenceInboxGetsNoFences() async throws {
+        let launcher = RemoteLayerPaneSessionTests.StandInLauncher()
+        let session = RemoteLayerPaneSession(source: RemoteLayerPaneSessionTests.source, launcher: launcher)
+        let window = RemoteLayerPaneSessionTests.host(session)
+        try await RemoteLayerPaneSessionTests.until { launcher.helpers.count == 1 }
+        let helper = try #require(launcher.helpers.first)
+        try await RemoteLayerPaneSessionTests.until { helper.messages.contains { $0.type == "hello" } }
+        // Checked in for another process (the parent's pid stands for it), as an SDK helper of another pane would be.
+        let name = "com.cmuxterm.remote-layer.fence.\(getppid()).\(UInt64.random(in: 1...UInt64.max))"
+        let receive = try #require(Self.checkIn(name))
+        defer { mach_port_mod_refs(mach_task_self_, receive, MACH_PORT_RIGHT_RECEIVE, -1) }
+        helper.send(.ready(.init(pid: getppid(), name: "Stand In", fenceInbox: name)))
+        helper.send(.context(.init(id: 77)))
+        try await RemoteLayerPaneSessionTests.until { session.phase == .running }
+        #expect(session.report["fences"] as? Bool == false)
+        let context = StandInContext()
+        var bigger = try #require(session.view.hello()).geometry
+        bigger.width += 40
+        session.sendGeometry(bigger, sizeChanged: true, deadline: DispatchTime.now().uptimeNanoseconds + 30_000_000_000, fenceSource: context)
+        try await RemoteLayerPaneSessionTests.until {
+            helper.messages.contains { if case .geometry(let geometry) = $0 { geometry.width == bigger.width } else { false } }
+        }
+        let sent = helper.messages.compactMap { if case .geometry(let geometry) = $0 { geometry } else { nil } }
+        #expect(sent.last?.fence == nil)
+        #expect(context.made.isEmpty)
+        // Nothing reached the other process's port.
+        var status = mach_port_status_t()
+        var count = mach_msg_type_number_t(MemoryLayout<mach_port_status_t>.size / MemoryLayout<integer_t>.size)
+        let read = withUnsafeMutablePointer(to: &status) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                mach_port_get_attributes(mach_task_self_, receive, MACH_PORT_RECEIVE_STATUS, $0, &count)
+            }
+        }
+        #expect(read == KERN_SUCCESS)
+        #expect(status.mps_msgcount == 0)
+        session.close()
+        window.close()
     }
 
     @Test func aCanvasKeepsThePicturesTopLeftAtThePanesWhateverSizeTheHelperDrew() async throws {

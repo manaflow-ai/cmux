@@ -1,5 +1,6 @@
 import Darwin
 import Dispatch
+import Foundation
 import os
 import Testing
 @testable import CmuxRemoteLayerWire
@@ -26,7 +27,7 @@ struct RemoteLayerFenceTests {
     func sendAndTake() throws {
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
         #expect(inbox.name.hasPrefix("com.cmuxterm.remote-layer.fence.\(getpid())."))
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         let ports = (0..<3).map { _ in Self.fencePort() }
         for (index, port) in ports.enumerated() {
             #expect(outbox.send(port, number: UInt64(index + 1), deadline: 0))
@@ -49,7 +50,7 @@ struct RemoteLayerFenceTests {
     @Test("fences from another process are dropped")
     func otherSender() throws {
         let inbox = try #require(RemoteLayerFenceInbox(sender: getppid()))
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         let port = Self.fencePort()
         #expect(outbox.send(port, number: 1, deadline: 0))
         #expect(inbox.take(through: 1).isEmpty)
@@ -59,7 +60,7 @@ struct RemoteLayerFenceTests {
     @Test("a message that is not a fence does not hold back the fences queued behind it")
     func junkFirst() throws {
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         // Any process can send to the name: a message too large for a fence comes first.
         let lookUp = try #require(RemoteLayerBootstrap.lookUp)
         var right: mach_port_t = 0
@@ -112,7 +113,7 @@ struct RemoteLayerFenceTests {
     func deadlinePasses() async throws {
         let releases = Releases()
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         let port = Self.fencePort()
         let deadline = Self.deadline(in: 30)
         #expect(outbox.send(port, number: 1, deadline: deadline))
@@ -128,7 +129,7 @@ struct RemoteLayerFenceTests {
     func outOfReach() async throws {
         let releases = Releases()
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         // Draws take 100 ms (three in a row: the estimate rises halfway each time, to 87.5 ms), and another one just
         // started.
         for _ in 0..<3 {
@@ -153,7 +154,7 @@ struct RemoteLayerFenceTests {
     func oneSlowDraw() async throws {
         let releases = Releases()
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         inbox.drawStarted()
         try await Task.sleep(for: .milliseconds(100))
         inbox.drawEnded()
@@ -170,7 +171,7 @@ struct RemoteLayerFenceTests {
     func tooLateToCommit() throws {
         let releases = Releases()
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         let late = Self.fencePort()
         #expect(outbox.send(late, number: 1, deadline: Self.deadline(in: 0) + 500_000))  // 0.5 ms left
         let early = Self.fencePort()
@@ -187,7 +188,7 @@ struct RemoteLayerFenceTests {
     func behind() async throws {
         let releases = Releases()
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()))
         #expect(outbox.send(Self.fencePort(), number: 1, deadline: Self.deadline(in: 20)))
         #expect(try await releases.wait(for: 1) != nil)
         // The main thread is still behind: fence 2 does not wait for it.
@@ -210,11 +211,8 @@ struct RemoteLayerFenceTests {
     @Test("a full queue refuses at once, and the refused fence is released, not leaked")
     func fullQueue() throws {
         // A receive port nobody reads, with room for one message, under a fence service name.
-        let checkIn = try #require(RemoteLayerBootstrap.checkIn)
-        let name = "com.cmuxterm.remote-layer.fence.\(getpid()).full.\(UInt64.random(in: 1...UInt64.max))"
-        var receive: mach_port_t = 0
-        let result = RemoteLayerBootstrap.withPort { bootstrap in name.withCString { checkIn(bootstrap, $0, &receive) } }
-        #expect(result == KERN_SUCCESS)
+        let name = "com.cmuxterm.remote-layer.fence.\(getpid()).full\(UInt64.random(in: 1...UInt64.max))"
+        let receive = try #require(Self.checkIn(name))
         defer { mach_port_mod_refs(mach_task_self_, receive, MACH_PORT_RIGHT_RECEIVE, -1) }
         var limits = mach_port_limits_t(mpl_qlimit: 1)
         _ = withUnsafeMutablePointer(to: &limits) {
@@ -222,7 +220,7 @@ struct RemoteLayerFenceTests {
                 mach_port_set_attributes(mach_task_self_, receive, MACH_PORT_LIMITS_INFO, $0, 1)
             }
         }
-        let outbox = try #require(RemoteLayerFenceOutbox(service: name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: name, peer: getpid()))
         let first = Self.fencePort()
         #expect(outbox.send(first, number: 1, deadline: 0))
         let refused = Self.fencePort()
@@ -231,16 +229,64 @@ struct RemoteLayerFenceTests {
         for fence in [first, refused] { mach_port_mod_refs(mach_task_self_, fence, MACH_PORT_RIGHT_RECEIVE, -1) }
     }
 
+    /// A receive right checked in under `name`, as any process can; nil when the bootstrap server refuses.
+    static func checkIn(_ name: String) -> mach_port_t? {
+        guard let checkIn = RemoteLayerBootstrap.checkIn else { return nil }
+        var receive: mach_port_t = 0
+        let result = RemoteLayerBootstrap.withPort { bootstrap in name.withCString { checkIn(bootstrap, $0, &receive) } }
+        return result == KERN_SUCCESS && receive != 0 ? receive : nil
+    }
+
     @Test("an outbox is only for a fence service name, and a gone inbox refuses at once and releases the fence")
     func refusals() throws {
-        #expect(RemoteLayerFenceOutbox(service: "com.apple.windowserver.active") == nil)
-        #expect(RemoteLayerFenceOutbox(service: "com.cmuxterm.remote-layer.fence.nobody") == nil)
+        #expect(RemoteLayerFenceOutbox(service: "com.apple.windowserver.active", peer: getpid()) == nil)
+        #expect(RemoteLayerFenceOutbox(service: "com.cmuxterm.remote-layer.fence.nobody", peer: getpid()) == nil)
         var inbox = RemoteLayerFenceInbox(sender: getpid())
         let name = try #require(inbox?.name)
-        let outbox = try #require(RemoteLayerFenceOutbox(service: name))
+        let outbox = try #require(RemoteLayerFenceOutbox(service: name, peer: getpid()))
         inbox = nil
         let port = Self.fencePort()
         #expect(outbox.send(port, number: 1, deadline: 0) == false)
         #expect(Self.sendRights(port) == 0)
+    }
+
+    @Test("an inbox name is taken only with the pid of the process on the other end of the socket")
+    func boundToThePeer() throws {
+        // The SDK's own inbox: named for its process, which is the peer here.
+        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
+        #expect(RemoteLayerFenceOutbox.isService(inbox.name, of: getpid()))
+        #expect(RemoteLayerFenceOutbox(service: inbox.name, peer: getpid()) != nil)
+        // The same real inbox, named by a helper whose socket peer is another process: refused.
+        #expect(RemoteLayerFenceOutbox(service: inbox.name, peer: getppid()) == nil)
+        // A name another process (the parent's pid stands for it) checked in: a helper that names it gets no outbox,
+        // though the name is there; only that process's own socket would.
+        let other = "com.cmuxterm.remote-layer.fence.\(getppid()).\(UInt64.random(in: 1...UInt64.max))"
+        let otherRight = try #require(Self.checkIn(other))
+        defer { mach_port_mod_refs(mach_task_self_, otherRight, MACH_PORT_RIGHT_RECEIVE, -1) }
+        #expect(RemoteLayerFenceOutbox(service: other, peer: getpid()) == nil)
+        #expect(RemoteLayerFenceOutbox(service: other, peer: getppid()) != nil)
+        // Names checked in under the prefix that are not `<prefix><peer pid>.<token>`: refused, though each is there.
+        let token = UInt64.random(in: 1...UInt64.max)
+        let malformed = [
+            "com.cmuxterm.remote-layer.fence.\(getpid())x\(token)",
+            "com.cmuxterm.remote-layer.fence.\(getpid()).",
+            "com.cmuxterm.remote-layer.fence.0\(getpid()).\(token)",
+            "com.cmuxterm.remote-layer.fence.\(getpid()).\(token).extra",
+            "com.cmuxterm.remote-layer.fence.\(getpid()).\(token) ",
+            "com.cmuxterm.remote-layer.fence.\(getpid()).\(String(repeating: "7", count: 65))",
+            "com.cmuxterm.remote-layer.fence..\(getpid()).\(token)",
+        ]
+        for name in malformed {
+            let right = try #require(Self.checkIn(name), "\(name)")
+            defer { mach_port_mod_refs(mach_task_self_, right, MACH_PORT_RIGHT_RECEIVE, -1) }
+            #expect(RemoteLayerFenceOutbox(service: name, peer: getpid()) == nil, "\(name)")
+        }
+        // A token of letters, digits, `_` and `-` (a UUID, say) is a helper's own choice.
+        let uuid = "com.cmuxterm.remote-layer.fence.\(getpid()).\(UUID().uuidString)_x"
+        let uuidRight = try #require(Self.checkIn(uuid))
+        defer { mach_port_mod_refs(mach_task_self_, uuidRight, MACH_PORT_RIGHT_RECEIVE, -1) }
+        #expect(RemoteLayerFenceOutbox(service: uuid, peer: getpid()) != nil)
+        // No peer pid (the kernel could not say): nothing is named for it.
+        #expect(RemoteLayerFenceOutbox.isService("com.cmuxterm.remote-layer.fence.0.1", of: 0) == false)
     }
 }

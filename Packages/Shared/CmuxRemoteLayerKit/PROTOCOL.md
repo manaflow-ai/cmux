@@ -89,7 +89,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `ready` | `version`, `pid`, `name`, `fenceInbox` (optional) | The helper is up. Send it first. `name` names the tab until a `title` arrives. `fenceInbox` is the bootstrap name where you take resize fences; without it, cmux resizes the pane without waiting for you. |
+| `ready` | `version`, `pid`, `name`, `fenceInbox` (optional) | The helper is up. Send it first. `name` names the tab until a `title` arrives. `fenceInbox` is the bootstrap name where you take resize fences, `com.cmuxterm.remote-layer.fence.<pid>.<token>` (see [Resizing in step](#resizing-in-step)); without it, or with any other name, cmux resizes the pane without waiting for you. |
 | `resized` | `width`, `height`, `fence`, `canvasWidth`, `canvasHeight`, `committed` (all but the size optional) | You drew a `geometry`: your view is `width` x `height` points in a commit already sent at `committed` (`DispatchTime` uptime nanoseconds). `fence` is the fence that commit carried (or that you released because nothing changed); leave it out when you took none. `canvasWidth` x `canvasHeight` is your root layer's size when it is larger than the view (see [The context](#the-context)). Send it for every `geometry`, before a new `context`. |
 | `fenceReleased` | `fence` | You let fence `fence` go without drawing it: you could not draw it in time (see [Resizing in step](#resizing-in-step)). One message per fence; it may come before older fences you still hold are answered. |
 | `context` | `id` | The Core Animation context cmux should show (see [The context](#the-context)). `0` shows nothing. Send it again whenever the id changes. |
@@ -154,9 +154,13 @@ new size should reach the screen in the same frame. If cmux's frame comes first,
 cut off or with a gap, and your content jumps as you catch up. cmux and the helper keep them together with a Core
 Animation fence:
 
-1. The helper checks a Mach receive port in with the bootstrap server under a name of its own
-   (`com.cmuxterm.remote-layer.fence.<pid>.<random>`) and sends the name as `ready.fenceInbox`. It takes fences
-   only from the process on the other end of its socket (the sender's audit token).
+1. The helper checks a Mach receive port in with the bootstrap server under a name of its own,
+   `com.cmuxterm.remote-layer.fence.<pid>.<token>`, and sends the name as `ready.fenceInbox`. `<pid>` is the pid, in
+   decimal, of the process that writes to cmux's socket (the one that sends `ready`); `<token>` is 1 to 64 ASCII
+   letters, digits, `_` or `-` (the SDK's is a random 64-bit number). cmux reads the pid on its end of the socket
+   (`LOCAL_PEERPID`), not from `ready.pid`, and takes only a name with that pid: a helper cannot have cmux send fences
+   to another process's name. With any other name the pane works, without fences. The helper takes fences only from
+   the process on the other end of its socket (the sender's audit token).
 2. For each new size, cmux makes a fence for its window's next commit (`-[CAContext createFencePort]`), sends the
    port to that name with a number, and then sends the `geometry` with that number in `fence`. The window server
    holds cmux's commit until a commit that carries the fence arrives.
@@ -188,8 +192,8 @@ fence never makes cmux's frame late:
   deadline): a fence without an answer 50 ms after the deadline that covers it starts (at most 100 ms after it was
   sent) is released (`-[CAContext invalidateFences]`), which shows every frame cmux holds (other panes' in that window
   too). cmux then sends no fence until the helper has answered it and the pane's size has held still for 300 ms.
-- A helper without `fenceInbox`, or one that cannot check a name in (a sandboxed app), gets no fences. cmux then
-  keeps its picture's top-left corner in place while it catches up.
+- A helper without `fenceInbox`, with a name that is not its own (step 1), or one that cannot check a name in (a
+  sandboxed app), gets no fences. cmux then keeps its picture's top-left corner in place while it catches up.
 
 While cmux resizes the pane, the SDK puts the helper's window in AppKit's live resize: every view gets
 `viewWillStartLiveResize`, reads `inLiveResize` true, and gets `viewDidEndLiveResize` once the size has held still for
@@ -299,6 +303,8 @@ helper is listening at the socket), a version mismatch, a protocol error, a help
 - When a pane closes, cmux sends `quit` and closes the socket. A started helper that is still running 2 seconds later
   is killed with SIGKILL. Force Quit sends SIGKILL at once.
 - cmux doesn't own an attached helper's process. Ending one only closes the socket.
+- cmux sends Mach messages (resize fences) only to a fence inbox named for the pid on the other end of the pane's
+  socket, as the kernel reports it (see [Resizing in step](#resizing-in-step)).
 - Attach works only between processes of the same user, checked on both ends. The helper sees everything typed into
   its pane, so the socket is its whole surface: keep it `0600`.
 

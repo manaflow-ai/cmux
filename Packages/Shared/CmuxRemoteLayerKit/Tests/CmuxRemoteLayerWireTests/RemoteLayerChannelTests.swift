@@ -231,4 +231,31 @@ struct RemoteLayerChannelTests {
         #expect(try await helper.next("quit") == .message(.quit))
         #expect(try await helper.nextClose() == .endOfStream)
     }
+
+    @Test("the peer's pid is the process that sent what was read, as the kernel reports it")
+    func peerPID() async throws {
+        let (a, b) = try makeSocketPair()
+        // A child with the other end as its stdout sends one line, then stays (a closed end has no peer).
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, b, STDOUT_FILENO)
+        let words: [String] = ["/bin/sh", "-c", #"printf '{"t":"ack","seq":1}\n'; exec /bin/sleep 30"#]
+        let argv: [UnsafeMutablePointer<CChar>?] = words.map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        var child: pid_t = 0
+        #expect(posix_spawn(&child, "/bin/sh", &actions, nil, argv, nil) == 0)
+        Darwin.close(b)
+        defer {
+            Darwin.kill(child, SIGKILL)
+            var status: Int32 = 0
+            while waitpid(child, &status, 0) < 0, errno == EINTR {}
+        }
+        let host = Endpoint(fd: a, label: "host")
+        #expect(try await host.next("the child's ack") == .message(.ack(.init(seq: 1))))
+        #expect(host.channel.peerPID == child)
+        #expect(host.channel.peerPID != getpid())
+        host.channel.close()
+        #expect(host.channel.peerPID == nil)
+    }
 }

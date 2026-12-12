@@ -72,7 +72,8 @@ public final class RemoteLayerFenceInbox: Sendable {
     /// the helper then names no fence service and cmux resizes without waiting for it.
     public init?(sender: pid_t, onReleased: @escaping @Sendable (UInt64) -> Void = { _ in }) {
         guard sender > 0, let checkIn = RemoteLayerBootstrap.checkIn else { return nil }
-        let name = "com.cmuxterm.remote-layer.fence.\(getpid()).\(UInt64.random(in: 1...UInt64.max))"
+        // This process's pid: cmux takes only a name with the pid it reads off the socket (``RemoteLayerFenceOutbox``).
+        let name = "\(RemoteLayerFenceOutbox.servicePrefix)\(getpid()).\(UInt64.random(in: 1...UInt64.max))"
         var port: mach_port_t = 0
         let result = RemoteLayerBootstrap.withPort { bootstrap in name.withCString { checkIn(bootstrap, $0, &port) } }
         guard result == KERN_SUCCESS, port != 0 else { return nil }
@@ -303,12 +304,38 @@ public final class RemoteLayerFenceInbox: Sendable {
 }
 
 /// cmux's end: a send right to a helper's fence inbox. Used on the main thread.
+///
+/// The helper names its inbox (`ready.fenceInbox`), and cmux sends Mach messages to that name, so the name must be the
+/// helper's own: `com.cmuxterm.remote-layer.fence.<pid>.<token>`, with `<pid>` the pid of the process on the other end
+/// of the pane's socket as cmux reads it there (`LOCAL_PEERPID`), never what the helper says. A name under another pid
+/// could be another process's (an SDK helper of another pane, or anything that checked a name in under the prefix), and
+/// cmux would hand it fences that hold cmux's window. Any other name gets no outbox: the pane works, and resizes without
+/// waiting for the helper.
 public final class RemoteLayerFenceOutbox {
+    /// Every fence inbox's name starts with this.
+    public static let servicePrefix = "com.cmuxterm.remote-layer.fence."
+
     let port: mach_port_t
 
-    /// Looks `service` up. Nil when nothing is checked in under it.
-    public init?(service: String) {
-        guard service.hasPrefix("com.cmuxterm.remote-layer.fence."), let lookUp = RemoteLayerBootstrap.lookUp else { return nil }
+    /// Whether `service` is a fence inbox name of process `peer`: ``servicePrefix``, `peer` in decimal, a dot, and a
+    /// token of 1 to 64 ASCII letters, digits, `_` or `-`.
+    public static func isService(_ service: String, of peer: pid_t) -> Bool {
+        guard peer > 0, service.hasPrefix(servicePrefix) else { return false }
+        let rest = service.utf8.dropFirst(servicePrefix.utf8.count)
+        let pid = "\(peer).".utf8
+        guard rest.starts(with: pid) else { return false }
+        let token = rest.dropFirst(pid.count)
+        return (1...64).contains(token.count) && token.allSatisfy { byte in
+            (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+                || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || byte == UInt8(ascii: "_") || byte == UInt8(ascii: "-")
+        }
+    }
+
+    /// Looks `service` up, when it is a fence inbox name of `peer` (``isService(_:of:)``), the pid of the process on
+    /// the other end of the pane's socket as the kernel reports it. Nil for any other name, and when nothing is checked
+    /// in under it.
+    public init?(service: String, peer: pid_t) {
+        guard Self.isService(service, of: peer), let lookUp = RemoteLayerBootstrap.lookUp else { return nil }
         var port: mach_port_t = 0
         let result = RemoteLayerBootstrap.withPort { bootstrap in service.withCString { lookUp(bootstrap, $0, &port) } }
         guard result == KERN_SUCCESS, port != 0 else { return nil }

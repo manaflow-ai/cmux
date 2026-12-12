@@ -125,6 +125,18 @@ public final class RemoteLayerChannel: @unchecked Sendable {
 
     public var isClosed: Bool { state.withLock { $0.closed } }
 
+    /// The pid of the process on the other end, as the kernel reports it (`LOCAL_PEERPID`: the last process that used
+    /// that end, so the one that sent what was read); nil once closed, or when the kernel cannot say. What a peer says
+    /// its pid is (`ready.pid`) is its own word; this is not.
+    public var peerPID: pid_t? {
+        state.withLock { state in
+            guard !state.closed else { return nil }
+            var pid: pid_t = 0
+            var length = socklen_t(MemoryLayout<pid_t>.size)
+            return getsockopt(state.fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0 && pid > 0 ? pid : nil
+        }
+    }
+
     private func flush() {
         let failed: CloseReason? = state.withLock { state in
             guard !state.closed else { return nil }

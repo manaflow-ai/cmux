@@ -267,10 +267,12 @@ final class RemoteLayerPaneResizing {
         return answers.peek
     }
 
-    /// The helper is up and named its fence service, or none.
-    func ready(fenceInbox: String?) {
+    /// The helper is up and named its fence inbox, or none. `peer` is the pid on the other end of its socket, as the
+    /// kernel reports it: only an inbox named for that pid gets fences (``RemoteLayerFenceOutbox``), so a helper cannot
+    /// have cmux send them to another process.
+    func ready(fenceInbox: String?, peer: pid_t?) {
         fences?.end()
-        fences = fenceInbox.flatMap(RemoteLayerFenceOutbox.init(service:)).map {
+        fences = fenceInbox.flatMap { name in peer.flatMap { RemoteLayerFenceOutbox(service: name, peer: $0) } }.map {
             RemoteLayerPaneFences(sink: $0, answers: answers, clock: clock)
         }
     }
