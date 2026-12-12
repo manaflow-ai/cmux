@@ -2324,7 +2324,7 @@ def removed_host():
                       w3_row={k: row_of(w3).get(k) for k in ("space", "selected", "workspaces")}, **evidence)
     # Round 19: W3's instance keeps no Space of This Mac (S3, now empty, is deleted), so after the Forget W3 must go to the
     # Default Space, and the workspaces of This Mac moved into C must show there (the Forget unpins them from C).
-    evidence["s3_deleted"] = str(act("space.delete", {"space": s3}, focus=False))[:160]
+    evidence["s3_deleted"] = str(act("space.delete", {"confirm": True}, target={"kind": "room", "id": s3}, focus=False))[:160]
     if not wait(lambda: (lambda ids: ids is not None and s3 not in ids)(room_ids()), "S3 deleted", 20):
         return record("reconnect", "R16", "UNVERIFIED", why="S3 (W3's first Space, emptied) could not be deleted", **evidence)
     moved_keys = list(s3_workspaces)  # debug.windows rows name store keys, as the sidebar's `workspace(<key>)` rows do
