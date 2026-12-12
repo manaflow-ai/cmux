@@ -192,8 +192,28 @@ pub(super) fn read_ssh_endpoint(
     let code =
         body.get("error").and_then(|e| e.get("code")).and_then(Value::as_str).unwrap_or("http");
     let retryable = matches!(status, 408 | 409 | 429 | 500 | 502..=599);
-    Err(SourceError { retryable, detail: format!("cmux-platform answered {status} {code}") })
+    // The platform's why (a mesh_pending's "backoff until T", "pass running
+    // past N ms", "not a member: ..."), kept after `; ` so the refusal code
+    // still parses: without it a stalled ACL writer reads as ordinary lag.
+    let why: String = body
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_REFUSAL_WHY_CHARS)
+        .collect();
+    let detail = if why.is_empty() {
+        format!("cmux-platform answered {status} {code}")
+    } else {
+        format!("cmux-platform answered {status} {code}; {why}")
+    };
+    Err(SourceError { retryable, detail })
 }
+
+/// The most of a platform refusal's message an ssh-endpoint error keeps.
+const MAX_REFUSAL_WHY_CHARS: usize = 200;
 
 /// The desktop datagram link's settings from the carrier answer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
