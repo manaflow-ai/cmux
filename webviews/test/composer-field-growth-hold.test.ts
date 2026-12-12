@@ -83,10 +83,10 @@ test("a long paste's held start height never outlives its frame: cleared, the fi
     // Layout: an inline height wins over the text's natural one; a running move draws its own height.
     let natural = 48;
     let animated: number | undefined;
-    let running: (EventTarget & { playState: string }) | undefined;
+    let running: (EventTarget & { playState: string; effect: object | null }) | undefined;
     field.getBoundingClientRect = () => {
       const inline = Number.parseFloat(style.height);
-      const drawn = running?.playState === "running" && animated !== undefined ? animated : undefined;
+      const drawn = running?.playState === "running" && running.effect ? animated : undefined;
       return new window.DOMRect(0, 0, 600, drawn ?? (Number.isFinite(inline) ? inline : natural));
     };
     Object.defineProperties(field, {
@@ -97,6 +97,7 @@ test("a long paste's held start height never outlives its frame: cleared, the fi
       const events = new window.EventTarget();
       const animation = Object.assign(events, {
         startTime: 0,
+        effect: {},
         playState: "running",
         cancel: () => {
           animation.playState = "idle";
@@ -133,6 +134,12 @@ test("a long paste's held start height never outlives its frame: cleared, the fi
       // Mid-motion, the text takes another height (it rewraps as the field grows): the move retargets
       // after layout and holds its drawn start height inline for that frame.
       animated = 141.2109375;
+      // A key on the same line keeps the very same animation and the original growth event.
+      const first = running;
+      view.dispatch(view.state.tr.insertText("x"));
+      expect(running).toBe(first);
+      expect(targets).toHaveLength(1);
+      expect(field.getBoundingClientRect().height).toBe(animated);
       natural = 301.4453125;
       textHeight = 277.4453125;
       notify(view.dom);

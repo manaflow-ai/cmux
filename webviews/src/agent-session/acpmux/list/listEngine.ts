@@ -752,6 +752,14 @@ export class ListEngine {
     return this.pinned;
   }
 
+  /// The blank room held under the rows now (a running turn's rows gave it back, or a part of the stack
+  /// left with a send): a change of the stack eats it before any row moves (listDockMotion.ts `floor`).
+  get blankUnder() {
+    const current = this.current;
+    if (!current) return 0;
+    return Math.max(0, (current.tail?.hold ?? 0) - current.stack.over);
+  }
+
   /// The view rests at the latest row: it follows the end of rows that end the chat, no glide is still
   /// on its way there, and no held row keeps it elsewhere (a prompt sent now lands in view).
   get atLatest() {

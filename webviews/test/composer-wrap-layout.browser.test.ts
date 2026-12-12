@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
+import { galleryFrame, openGalleryStage, warmGalleryFrame } from "./support/galleryFrame";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { installPaintedFrames } from "./support/paintedFrames";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
@@ -148,8 +148,10 @@ await requireBrowserLane("composer-wrap-layout.browser.test.ts", async () => {
           });
           try {
             const { port } = vite.httpServer!.address() as { port: number };
-            await page.goto(`http://127.0.0.1:${port}${galleryFrame(layout.entry, { variant: layout.variant })}`);
-            await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
+            await openGalleryStage(
+              page,
+              `http://127.0.0.1:${port}${galleryFrame(layout.entry, { variant: layout.variant })}`,
+            );
             await page.evaluate(() => document.fonts.ready);
             await installPaintedFrames(page);
             const cdp = await page.context().newCDPSession(page);
