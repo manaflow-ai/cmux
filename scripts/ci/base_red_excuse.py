@@ -3283,8 +3283,8 @@ def warning_led(line: str) -> bool:
 # `##[error]<its command>`, so a different finding in the same check (another file) once matched the base's red by
 # that command alone (cmux#45212, ported from cmux#45597). An error line only in a section of a check its job's failed
 # rollup names red (FailedView.checks): the failing check's own lines, its file's digits kept and its line number
-# masked (normalise_error).
-CHECK_FINDING = re.compile(r"(?<![\w/.+-])(?:[\w.+-]++/)+[\w+-][\w.+-]*\.[A-Za-z][A-Za-z0-9]*+:(?:\d+:)?(?:\s|$)")
+# masked (normalise_error). Keep this compatible with Python 3.9, which still runs the land classifier.
+CHECK_FINDING = re.compile(r"(?<![\w/.+-])(?:[\w.+-]+/)+[\w+-][\w.+-]*\.[A-Za-z][A-Za-z0-9]*:(?:\d+:)?(?:\s|$)")
 
 
 def step_errors(view: FailedView) -> set[tuple[str, str]]:

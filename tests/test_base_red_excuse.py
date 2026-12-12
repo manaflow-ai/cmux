@@ -128,6 +128,21 @@ class CrashClassRuleSignature(unittest.TestCase):
         self.assertNotEqual(tests, other)
 
 
+class CheckFindingPattern(unittest.TestCase):
+    LINE = "static check: cmux-tui/crates/acpmux/src/cli/send_relay.rs:9: new short timeout"
+
+    def test_matches_a_nested_file_finding(self):
+        found = excuse.CHECK_FINDING.search(self.LINE)
+        self.assertIsNotNone(found)
+        self.assertEqual(found.group(), "cmux-tui/crates/acpmux/src/cli/send_relay.rs:9: ")
+
+    def test_compiles_in_the_interpreter_used_by_the_classifier(self):
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", "import re, sys; re.compile(sys.argv[1])", excuse.CHECK_FINDING.pattern],
+            capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+
 class FakeGitHub:
     """The head run 10 (workflow 7) and feat-cmux-next's latest completed run 20 of the same workflow."""
 
