@@ -2400,6 +2400,7 @@ jobs:
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_overflow_holds_no_secret.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
+          python3 tests/test_ci_overlay_not_committed.py
           python3 tests/test_ci_overmac_shell.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
           python3 tests/test_ci_post_merge_tooling_gap.py

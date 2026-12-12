@@ -86,7 +86,8 @@ jobs:
           set -euo pipefail
           # Fails on a stale committed strings table or inspector page; never rewrites one.
           ./scripts/cmux-next/build-web-bundles.sh --force
-          dirty="$(git status --porcelain --untracked-files=no)"
+          # The laid ci-stable scripts/ci (RFD 0284) is not the build's doing (tests/test_ci_overlay_not_committed.py).
+          dirty="$(git status --porcelain --untracked-files=no -- . ':(exclude)scripts/ci')"
           [ -z "$dirty" ] || { echo "::error::the web bundle build modified tracked files"; echo "$dirty"; exit 1; }
           out="$RUNNER_TEMP/web-bundles"
           ./scripts/cmux-next/build-web-bundles.sh --out-root "$out"
