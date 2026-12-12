@@ -14,7 +14,7 @@ it. A required workflow that only needs to act on some changes has to start
 anyway and pass early, the way backend-migrations.yml's gate does.
 
 The required contexts come from scripts/ci/required_status_checks.py, the
-in-tree mirror of the ruleset, and are matched to jobs by name through the same
+in-tree mirror of each branch's ruleset (this tree's branch's list), and are matched to jobs by name through the same
 context_of() the timeout guard uses. A context that matches no job fails here
 rather than quietly guarding nothing.
 
@@ -41,7 +41,10 @@ WORKFLOWS = ROOT / ".github/workflows"
 if str(ROOT / "scripts/ci") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts/ci"))
 import required_status_checks as _required_status_checks  # noqa: E402
-REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS
+# Required checks are per branch: the list of the branch this tree targets (required_status_checks.checkout_branch).
+REQUIRED_CHECKS = _required_status_checks.required_checks_for(ROOT)
+# The fixtures below exercise the guard with main's list: backend-migrations.yml's gate reports one of its contexts.
+MAIN_REQUIRED_CHECKS = _required_status_checks.REQUIRED_CHECKS_BY_BRANCH["main"]
 
 # The events a required check has to report on before a pull request can merge.
 GATING_EVENTS = ("pull_request", "pull_request_target", "merge_group")
@@ -111,7 +114,8 @@ def main(argv: list[str]) -> int:
         for failure in failures:
             print(f"  - {failure}", file=sys.stderr)
         return 1
-    print(f"{len(REQUIRED_CHECKS)} required checks report on every pull request (no paths filters)")
+    print(f"{len(REQUIRED_CHECKS)} required checks on {_required_status_checks.checkout_branch(ROOT)} report on every "
+          "pull request (no paths filters)")
     return 0
 
 
@@ -120,13 +124,17 @@ class PathFilterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "backend-migrations.yml"
             path.write_text(yaml.safe_dump(document), encoding="utf-8")
-            return violations(workflow_set([path]))
+            return violations(workflow_set([path]), MAIN_REQUIRED_CHECKS)
 
     def backend_migrations(self) -> dict:
         return load(WORKFLOWS / "backend-migrations.yml")
 
     def test_current_tree_passes(self) -> None:
         self.assertEqual(violations(workflow_set([])), [])
+
+    def test_main_keeps_backend_migrations_applied(self) -> None:
+        # The fixtures read main's list; it still requires the gate they mutate.
+        self.assertIn("backend migrations applied", MAIN_REQUIRED_CHECKS)
 
     def test_paths_on_pull_request_target_is_rejected(self) -> None:
         document = self.backend_migrations()
