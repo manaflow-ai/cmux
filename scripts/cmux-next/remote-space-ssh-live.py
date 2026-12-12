@@ -75,6 +75,9 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             of its own instance); a switch into the Space is refused, before and after a
             relaunch. The host comes back through `remote.connect`. With an acpmux peer of the GUI Mac that reaches the
             host (only enroll adds one back) R16 does not forget: UNVERIFIED.
+            Open fault (accepted in round 19, no check yet): a host bound while its first connect has not saved its
+            record, then an app relaunch with the host offline, reads as removed (`hostForgotten`), although no Forget
+            ran; workspaces of This Mac moved into its Space stay pinned there and are hidden until the host connects.
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R16, for repeat runs of the reconnect checks. R14 and
             R15 run after R3 (the host connected again) and before R13, which ends with the host disconnected; R16 last.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
