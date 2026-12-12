@@ -320,6 +320,16 @@ impl WgNet {
         reply_rx.await.map_err(|_| WgError::Shutdown)
     }
 
+    /// Rank this tunnel's TCP connections with `port` at either end (lower goes first, a
+    /// port not named is [`crate::UNRANKED`]). While a connection of a better rank has a
+    /// backlog to send, one of a worse rank sends no fresh data, but for one packet each
+    /// 250 ms so it is never starved forever. For a caller with several streams to one peer
+    /// that must not share a slow path evenly. With no port named (the default) nothing is
+    /// ranked. Does not wait: `Shutdown` when the tunnel is gone or its command queue is full.
+    pub fn set_port_rank(&self, port: u16, rank: u8) -> Result<(), WgError> {
+        self.commands.try_send(Command::PortRank { port, rank }).map_err(|_| WgError::Shutdown)
+    }
+
     async fn send_rebind(&self, rebind: Rebind) -> Result<(), WgError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         self.commands
@@ -409,6 +419,7 @@ enum Command {
     AirFloor { floor: Option<Duration>, reply: oneshot::Sender<()> },
     BindDatagram { port: u16, reply: oneshot::Sender<Result<mpsc::Receiver<Datagram>, WgError>> },
     UnbindDatagram { port: u16 },
+    PortRank { port: u16, rank: u8 },
     SendDatagram { from_port: u16, to: SocketAddr, payload: Vec<u8>, priority: Priority },
     SendLiveness { from_port: u16, to: SocketAddr, payload: Vec<u8>, answer: bool },
     Rebind { rebind: Rebind, reply: oneshot::Sender<()> },
@@ -1085,6 +1096,7 @@ impl Driver {
                     self.datagram_ports.remove(&port);
                 }
             }
+            Command::PortRank { port, rank } => self.pacer.set_port_rank(port, rank),
             Command::SendDatagram { from_port, to, payload, priority } => {
                 self.send_datagram(from_port, to, &payload, priority);
             }
