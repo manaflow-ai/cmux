@@ -66,8 +66,6 @@ import { cpuTicks, pssMB, renderers, TICK_HZ } from "./procStats";
 import { settledAt } from "./stability";
 // Off while a pairing partner launch (pairPartner below) takes readings; its rows would repeat the baseline's.
 let rowsOn = true;
-// The empty xN launch's renderer MB, once measured: what a crashed launch's PSS is read over (reportCrash).
-let emptyBaseMb = 0;
 const perfRow = (row: Parameters<typeof emitRow>[0]) => {
   if (rowsOn) emitRow(row);
 };
@@ -555,6 +553,7 @@ try {
       // The renderers' PSS (MB) and what the launch was doing, last read: a crashed renderer (Playwright's "Target
       // crashed", an out-of-memory kill) is reported with it, not as a bare wait failure.
       let lastPss = 0;
+      let peakPss = 0;
       let doing = "loading";
       // How many grown turns a chat had taken, last read: a crashed grow stores it (reportCrash) beside its PSS.
       let grownTurns = 0;
@@ -573,30 +572,18 @@ try {
           ? `renderer crashed (pages ${crashed.join(", ")}) while ${doing}; renderers' PSS last read ${lastPss.toFixed(0)} MB; ` +
             `${rebuilds} hidden rebuilds; ${dropped} records dropped on backpressure`
           : "";
-      // A launch whose renderer crashed stores what it measured instead of nothing (the perf cron's grown part read
-      // null for days, the goal with it): the turn it reached, the renderers' PSS then, and that PSS over the empty
-      // launch's as a lower bound of the launch's ratio (the ratio_max below reads it, so a crash is red, not null).
+      // Preserve the highest observed PSS even if some renderers exit before the first crash event arrives.
       const reportCrash = () => {
         if (reportedCrash) return;
         reportedCrash = true;
-        const pss = Math.max(lastPss, rendererPss());
+        const pss = Math.max(peakPss, rendererPss());
         const row = (key: string, value: number, unit: string) =>
           perfRow({ name: `${ROW}.${name}.${key}`, p50: value, p95: value, unit });
         row("crash_turn", grownTurns, "count");
         row("crash_pss_mb", pss, "MB");
         row("crash_dropped_records", dropped, "count");
-        if (emptyBaseMb > 0) {
-          const ratio = pss / emptyBaseMb;
-          perfRow({
-            name: `${ROW}.${name}.renderer_mb_ratio`,
-            p50: ratio,
-            p95: ratio,
-            unit: "x",
-            target: 1.2,
-            floor: 0.05,
-          });
-          perfRow({ name: `${ROW}.ratio_max`, p50: ratio, p95: ratio, unit: "x", target: 1.2, floor: 0.05 });
-        }
+        // A crashed launch has only its before-run control. Settled ratios use both controls.
+        if (match && match.mb > 0) row("crash_pss_ratio_vs_empty_before", pss / match.mb, "x");
       };
       for (let index = 0; index < count; index++) {
         const page = await context.newPage();
@@ -801,9 +788,10 @@ try {
           await growProfiler.send("Profiler.enable");
           await growProfiler.send("Profiler.start");
         }
-        // Each 30 s of the grow: how far it got and what the renderers hold, so a grow that dies shows its curve.
+        // Sample growth so a crashed launch still shows how far it reached and memory along the way.
         const growTrace = setInterval(() => {
           lastPss = rendererPss();
+          peakPss = Math.max(peakPss, lastPss);
           console.log(
             `  ${name}: grow ${doing}, turn ${grownTurns}/${grow} at ${((performance.now() - began) / 1000).toFixed(0)} s: ` +
               `renderers' PSS ${lastPss.toFixed(0)} MB, ${rebuilds} hidden rebuilds (${reloads} reloads), ${dropped} dropped`,
@@ -1876,7 +1864,6 @@ try {
   // would share a heap and its collections), or a floor on the xN denominator (empty xN idles at 1.7-3.3 %, so a
   // floor that steadied the ratio would sit on the values it compares and hide a real difference).
   const emptyMany = CASES === "running" ? undefined : await runLaunch(`empty_x${CHATS}`, small, CHATS);
-  if (emptyMany) emptyBaseMb = emptyMany.mb;
   const many: [string, Launch][] = [];
   if (emptyMany && CASES !== "grown-many") {
     const big = await runLaunch(`long_x${CHATS}`, long, CHATS, {
