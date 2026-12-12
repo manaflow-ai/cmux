@@ -102,16 +102,38 @@ async function readBoundedJson(
   if (lengthHeader && Number(lengthHeader) > MAX_REQUEST_BYTES) {
     return { ok: false, status: 413 };
   }
-  let raw: string;
+  const body = request.body;
+  if (!body) return { ok: false, status: 400 };
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
   try {
-    raw = await request.text();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_REQUEST_BYTES) {
+        await reader.cancel().catch(() => {});
+        return { ok: false, status: 413 };
+      }
+      chunks.push(value);
+    }
   } catch {
+    await reader.cancel().catch(() => {});
     return { ok: false, status: 400 };
+  } finally {
+    reader.releaseLock();
   }
-  if (raw.length > MAX_REQUEST_BYTES) return { ok: false, status: 413 };
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return { ok: false, status: 400 };
   }
