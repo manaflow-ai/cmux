@@ -195,3 +195,48 @@ test("a host that comes back drops the lost link's error before it re-reads", as
   expect(store.getSnapshot()).toMatchObject({ connection: "connecting", error: undefined });
   unsubscribe();
 });
+
+test("a reconnect replaces a change subscription that was still opening", async () => {
+  const [{ MockHistoryProvider }, { HistoryStore }, { HistoryOps }] = await Promise.all([
+    import("../src/pages/history/mockProvider"),
+    import("../src/pages/history/store"),
+    import("../src/pages/history/types"),
+  ]);
+  let firstSubscribed!: () => void;
+  const firstSubscription = new Promise<void>((resolve) => {
+    firstSubscribed = resolve;
+  });
+  let releaseFirst!: () => void;
+  const firstReply = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let attempts = 0;
+  class DelayedHistoryProvider extends MockHistoryProvider {
+    override async subscribe<E>(stream: string, onEvent: (data: E, seq: number) => void): Promise<() => void> {
+      const stop = await super.subscribe(stream, onEvent);
+      if (stream === HistoryOps.changed && ++attempts === 1) {
+        firstSubscribed();
+        await firstReply;
+      }
+      return stop;
+    }
+  }
+
+  const provider = new DelayedHistoryProvider();
+  const store = new HistoryStore(provider);
+  const starting = store.start();
+  try {
+    await firstSubscription;
+    provider.page.setConnected(false);
+    provider.page.setConnected(true);
+    expect(attempts).toBe(1);
+    releaseFirst();
+    await starting;
+    expect(attempts).toBe(2);
+    expect(provider.subscriberCount).toBe(1);
+  } finally {
+    releaseFirst();
+    store.stop();
+  }
+  expect(provider.subscriberCount).toBe(0);
+});

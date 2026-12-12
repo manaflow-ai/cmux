@@ -4,7 +4,7 @@
 // React reads it through `useSyncExternalStore` (no effects); tests drive it directly.
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
-import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
+import { LINK_CLOSED, PageChangeStream, subscribePageStreams } from "../shared/pageStreams";
 import {
   filterKinds,
   groupEntries,
@@ -23,7 +23,6 @@ import {
   type CookieBackup,
   type CookieBackupsDeleted,
   type HistoryActor,
-  type HistoryChanged,
   type HistoryEntry,
   type HistoryListParams,
   type HistoryListResult,
@@ -64,15 +63,9 @@ export class HistoryStore {
   private snapshot: HistorySnapshot;
   private readonly listeners = new Set<() => void>();
   private generation = 0;
-  private unsubscribe?: () => void;
+  private readonly changes: PageChangeStream;
   private unpage?: () => void;
   private starting = false;
-  private subscribingChanges = false;
-  /** A reconnect came while a subscribe was pending: follow again once it settles. */
-  private refollowQueued = false;
-  /** Counts the owner link's returns; a subscribe from before the last one is for the lost link. */
-  private linkEpoch = 0;
-  private changesUnsupported = false;
   private lifetime = 0;
   /** The one timer that reads a list that is not complete again; never a second one. */
   private pendingTimer?: ReturnType<typeof setTimeout>;
@@ -85,6 +78,7 @@ export class HistoryStore {
     private readonly client: PageClient | null,
     private readonly options: HistoryStoreOptions = {},
   ) {
+    this.changes = new PageChangeStream(client, HistoryOps.changed);
     this.snapshot = {
       text: "",
       filter: "all",
@@ -160,7 +154,7 @@ export class HistoryStore {
   /** Follows the owner link, then history changes, then loads the first window. Idempotent. The
    * link comes first so a change stream that fails now is asked for again on the next reconnect. */
   async start(): Promise<void> {
-    if (!this.client || this.unsubscribe || this.unpage || this.starting) return;
+    if (!this.client || this.changes.subscribed || this.unpage || this.starting) return;
     const lifetime = ++this.lifetime;
     const alive = () => lifetime === this.lifetime;
     this.starting = true;
@@ -193,11 +187,7 @@ export class HistoryStore {
     ++this.lifetime;
     ++this.generation;
     this.starting = false;
-    this.subscribingChanges = false;
-    this.refollowQueued = false;
-    this.changesUnsupported = false;
-    this.unsubscribe?.();
-    this.unsubscribe = undefined;
+    this.changes.stop();
     this.unpage?.();
     this.unpage = undefined;
     this.clearPending();
@@ -242,53 +232,13 @@ export class HistoryStore {
     this.pendingAttempt = 0;
   }
 
-  /** Subscribes to `history-changed` unless it already is; true when it follows them (subscribed,
-   * or an owner without the stream). A failure shows the disconnected state until a read answers;
-   * the next reconnect asks again. */
-  private async followChanges(alive: () => boolean): Promise<boolean> {
-    if (!this.client) return false;
-    if (this.unsubscribe || this.changesUnsupported) return true;
-    if (this.subscribingChanges) {
-      this.refollowQueued = true;
-      return false;
-    }
-    this.subscribingChanges = true;
-    const epoch = this.linkEpoch;
-    try {
-      const unsubscribe = await this.client.subscribe<HistoryChanged>(HistoryOps.changed, () => {
-        if (alive()) void this.reload();
-      });
-      if (!alive()) {
-        unsubscribe();
-        return false;
-      }
-      // The link went down and came back while this was pending: the queued follow asks again.
-      if (epoch !== this.linkEpoch) {
-        unsubscribe();
-        return false;
-      }
-      this.unsubscribe = unsubscribe;
-      return true;
-    } catch (error) {
-      if (!alive() || epoch !== this.linkEpoch) return false;
-      // Older owners without a change stream can still answer reads.
-      if (isPageError(error) && error.code === "cmux.protocol.unknown_op") {
-        this.changesUnsupported = true;
-        return true;
-      }
-      this.set({ connection: "disconnected", loading: false, error: message(error) });
-      return false;
-    } finally {
-      if (alive()) {
-        this.subscribingChanges = false;
-        // A reconnect that came while this was pending asked for a fresh stream; if this one
-        // failed (or belonged to the lost link), nothing else would ask again.
-        if (this.refollowQueued) {
-          this.refollowQueued = false;
-          queueMicrotask(() => this.refollow(alive));
-        }
-      }
-    }
+  private followChanges(alive: () => boolean): Promise<boolean> {
+    return this.changes.follow(
+      alive,
+      () => void this.reload(),
+      (error) => this.set({ connection: "disconnected", loading: false, error: message(error) }),
+      () => this.refollow(alive),
+    );
   }
 
   /** Follows the changes, then re-reads. */
@@ -310,16 +260,9 @@ export class HistoryStore {
       return;
     }
     const wasDown = this.snapshot.connection === "disconnected";
-    if (!wasDown && (this.unsubscribe || this.changesUnsupported || this.subscribingChanges || this.starting)) return;
+    if (!wasDown && (this.changes.following || this.starting)) return;
     if (wasDown) {
-      this.linkEpoch += 1;
-      // The owner may have been replaced (an upgraded daemon): ask for the change stream again
-      // even when the old one did not have it.
-      this.changesUnsupported = false;
-      // The old stream ended with the link; ask for a fresh one. The lost link's error would show
-      // again as a banner while the re-read is on its way.
-      this.unsubscribe?.();
-      this.unsubscribe = undefined;
+      this.changes.reconnect();
       this.set({ connection: "connecting", error: undefined });
     }
     this.refollow(alive);
