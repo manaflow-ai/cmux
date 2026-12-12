@@ -348,9 +348,12 @@ _ACTION_PATH_REF = re.compile(
 _LOCAL_USES = re.compile(r"""uses:\s*["']?\./(\.github/actions/[A-Za-z0-9_.-]+)""")
 
 
-def action_files(action_dir: str, root: Path, seen: set[str] | None = None) -> set[str]:
+def action_files(action_dir: str, root: Path, seen: set[str] | None = None, nested: bool = True) -> set[str]:
     """Repo files under .github/actions/ a local action needs: its action.yml, every sibling file
-    it names by $GITHUB_ACTION_PATH/.., and the same for each local action it uses, transitively."""
+    it names by $GITHUB_ACTION_PATH/.., and the same for each local action it uses, transitively.
+
+    nested=False leaves out the local actions it uses: those resolve from the workspace root, not from
+    the folder this action was checked out into."""
     seen = set() if seen is None else seen
     if action_dir in seen:
         return set()
@@ -367,7 +370,7 @@ def action_files(action_dir: str, root: Path, seen: set[str] | None = None) -> s
         rel = _norm(posixpath.join(action_dir, ref))
         if rel and rel.startswith(ACTIONS_DIR + "/") and (root / rel).is_file():
             out.add(rel)
-    for used in _LOCAL_USES.findall(text):
+    for used in _LOCAL_USES.findall(text) if nested else ():
         out |= action_files(used.rstrip("/"), root, seen)
     return out
 
@@ -391,15 +394,22 @@ def find_action_misses(root: Path) -> list[str]:
         doc = _load_workflow(path)
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         for job_id, job in (jobs or {}).items():
-            entries, wanted = None, {}
+            # One sparse list per checkout folder, "" for the workspace root. A checkout into its own `path:` has
+            # its local actions under that folder (`uses: ./lay/.github/actions/...`, cmux#81578), and their
+            # siblings must be in that checkout's list just as the root's must be in the root's.
+            state: dict[str, tuple] = {}
             for step in (job or {}).get("steps") or []:
                 if not isinstance(step, dict):
                     continue
                 uses = str(step.get("uses") or "")
                 if uses.startswith("actions/checkout@"):
                     options = step.get("with") or {}
-                    if str(options.get("path") or ".").strip().strip("/") not in ("", ".", "${{ github.workspace }}"):
-                        continue  # another folder: local actions still resolve from the workspace root
+                    folder = str(options.get("path") or ".").strip().strip("/")
+                    folder = "" if folder in (".", "${{ github.workspace }}") else folder
+                    repo = str(options.get("repository") or "").strip()
+                    if folder and repo not in ("", "${{ github.repository }}"):
+                        continue  # another repository's tree in its own folder: not this tree's actions
+                    entries, wanted = state.get(folder, (None, {}))
                     cone = options.get("sparse-checkout-cone-mode")
                     raw = options.get("sparse-checkout")
                     non_cone = cone is False or str(cone).strip().lower() == "false"
@@ -411,14 +421,17 @@ def find_action_misses(root: Path) -> list[str]:
                     if new_entries is None and entries is not None and step.get("if"):
                         continue
                     flush(entries, wanted)
-                    entries, wanted = new_entries, {}
+                    state[folder] = (new_entries, {})
                     continue
-                if entries is None or not uses.startswith("./" + ACTIONS_DIR + "/"):
-                    continue
-                action = _norm(uses[2:].rstrip("/"))
-                if action:
-                    wanted.setdefault(uses, set()).update(action_files(action, root))
-            flush(entries, wanted)
+                for folder, (entries, wanted) in state.items():
+                    head = "./" + (folder + "/" if folder else "")
+                    if entries is None or not uses.startswith(head + ACTIONS_DIR + "/"):
+                        continue
+                    action = _norm(uses[len(head):].rstrip("/"))
+                    if action:
+                        wanted.setdefault(uses, set()).update(action_files(action, root, nested=not folder))
+            for entries, wanted in state.values():
+                flush(entries, wanted)
     return sorted(set(misses))
 
 
@@ -638,7 +651,8 @@ class SparseCheckoutActionTests(unittest.TestCase):
         misses = find_action_misses(ROOT)
         self.assertEqual(misses, [], "\n" + "\n".join(misses))
 
-    def _misses(self, sparse: str) -> list[str]:
+    def _misses(self, sparse: str, folder: str = "", repository: str = "") -> list[str]:
+        prefix = folder + "/" if folder else ""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             files = {
@@ -654,8 +668,10 @@ class SparseCheckoutActionTests(unittest.TestCase):
                 ".github/workflows/w.yml": (
                     "on: push\njobs:\n  cas:\n    runs-on: ubuntu-latest\n    steps:\n"
                     "      - uses: actions/checkout@v4\n        with:\n"
-                    f"          sparse-checkout: {sparse}\n          sparse-checkout-cone-mode: false\n"
-                    "      - uses: ./.github/actions/setup\n"
+                    + (f"          path: {folder}\n" if folder else "")
+                    + (f"          repository: {repository}\n" if repository else "")
+                    + f"          sparse-checkout: {sparse}\n          sparse-checkout-cone-mode: false\n"
+                    + f"      - uses: ./{prefix}.github/actions/setup\n"
                 ),
             }
             for rel, body in files.items():
@@ -671,6 +687,20 @@ class SparseCheckoutActionTests(unittest.TestCase):
                 "w.yml cas: ./.github/actions/setup needs .github/actions/inner/action.yml, not in its sparse checkout",
             ],
         )
+
+    def test_a_checkout_in_its_own_folder_is_checked_against_its_own_list(self) -> None:
+        """cmux#81578 moved four jobs' sparse checkouts under `path:` (lay, fleet) and they run their local actions
+        as ./lay/.github/actions/...: those were skipped, so a sibling missing from the list went unseen. A nested
+        `uses: ./.github/actions/inner` resolves from the workspace root, not the folder, so it is not this list's."""
+        self.assertEqual(
+            self._misses("|\n            /.github/actions/setup/\n            /cmux-tui/", folder="lay"),
+            ["w.yml cas: ./lay/.github/actions/setup needs .github/actions/home/home.sh, not in its sparse checkout"],
+        )
+        self.assertEqual(
+            self._misses("|\n            /.github/actions/setup/\n            /.github/actions/home/", folder="lay"), []
+        )
+        # Another repository checked out into a folder is that repository's tree, not this one's.
+        self.assertEqual(self._misses("|\n            /cmux-tui/", folder="other", repository="o/r"), [])
 
     def test_listing_the_siblings_passes(self) -> None:
         self.assertEqual(
