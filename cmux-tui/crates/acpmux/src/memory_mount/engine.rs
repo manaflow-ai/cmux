@@ -175,8 +175,17 @@ const PULL_WINDOW: usize = 256;
 /// File gets in flight at once while a window is fetched.
 const PULL_FETCHES: usize = 8;
 
+/// Stub for the red run: the field exists, nothing calls it yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub scope: Scope,
+    pub done: usize,
+    pub total: usize,
+}
+
 pub struct Engine {
     client: Client,
+    pub progress: Option<Box<dyn FnMut(Progress) + Send + Sync>>,
     /// Bytes [`Engine::prefetch`] got for the window being applied (`None`: deleted since).
     prefetched: HashMap<String, Option<Vec<u8>>>,
     /// The store answered batch with 404 or 405 (one from before the route): one get per file.
@@ -281,6 +290,7 @@ impl Engine {
         let saved = Some(state.clone());
         Ok(Engine {
             client,
+            progress: None,
             prefetched: HashMap::new(),
             no_batch: false,
             scope,
