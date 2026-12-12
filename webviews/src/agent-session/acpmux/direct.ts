@@ -13248,7 +13248,7 @@ export class AcpmuxDirectClient {
     paneSession?: string,
   ): Promise<string | undefined> {
     const trustCancellation = this.trustCancellation;
-    const generation = this.selectionGeneration;
+    const paneStartGeneration = this.selectionGeneration;
     /// Pre-handoff id; send ticket binds to it.
     const ownPromptId = promptId;
     // `data:` images go as images, never base64 text (inlineImages.ts, Leo 2026-10-20).
@@ -13266,7 +13266,7 @@ export class AcpmuxDirectClient {
       if (!this.handoff.state.ready) throw new Error(translate("error.notOpen"));
     }
     if (emptyContinuation && !emptyContinuation()) throw staleContinuation();
-    if (paneSession && (this.selectionGeneration !== generation || this.startedSession !== paneSession))
+    if (paneSession && (this.selectionGeneration !== paneStartGeneration || this.startedSession !== paneSession))
       throw startCancelled();
     const record = this.handoff.state.record;
     if (
