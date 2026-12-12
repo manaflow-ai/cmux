@@ -35,6 +35,12 @@ export type ChatVirtualizerApi = {
   remeasureElement: (node: Element) => void;
   /** Clears cached measurements and synchronously re-measures `nodes` without triggering `flushSync` or scroll adjustments. */
   remeasureMounted: (nodes: Iterable<Element>) => void;
+  /** Whether the list scrolls now (by hand or by a scroll command): TanStack can skip a row's measure then. */
+  scrolling: () => boolean;
+  /** A mounted row's cached and drawn sizes when they differ by more than half a pixel. */
+  staleSize: (node: Element) => StaleRowSize | undefined;
+  /** Gives a row the size the page drew, as a ResizeObserver report does. */
+  resizeItem: (index: number, size: number) => void;
   getVirtualItems: () => VirtualItem[];
   getMeasurements: () => VirtualItem[];
   getTotalSize: () => number;
@@ -50,6 +56,8 @@ export type ChatVirtualizerApi = {
   cancelScroll: () => void;
   measure: () => void;
 };
+
+export type StaleRowSize = { index: number; cached: number; drawn: number };
 
 export type ChatVirtualizerHandle = {
   virtualItems: VirtualItem[];
@@ -226,6 +234,19 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       if (instance.itemSizeCache.get(instance.options.getItemKey(index)) !== size) instance.resizeItem(index, size);
     },
     remeasureMounted: (nodes) => remeasureMountedInInstance(latestRef.current, nodes),
+    scrolling: () => latestRef.current.isScrolling,
+    staleSize: (node) => {
+      const instance = latestRef.current;
+      if (!node.isConnected) return undefined;
+      const index = instance.indexFromElement(node);
+      if (index < 0 || index >= instance.options.count) return undefined;
+      const cached =
+        instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? freshMeasurements(instance)[index]?.size;
+      if (cached === undefined) return undefined;
+      const drawn = instance.options.measureElement(node, undefined, instance);
+      return Math.abs(drawn - cached) > 0.5 ? { index, cached, drawn } : undefined;
+    },
+    resizeItem: (index, size) => latestRef.current.resizeItem(index, size),
     getVirtualItems: () => latestRef.current.getVirtualItems(),
     getMeasurements: () => freshMeasurements(latestRef.current),
     getTotalSize: () => latestRef.current.getTotalSize(),
