@@ -7,10 +7,8 @@ import { webkit, type Browser, type Locator } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
-const suite = "settings-background-captions-browser.test.ts";
-
-await requireBrowserLane(suite, async () => {
-  if (!(await probeEngineOrSkip(suite, "webkit", webkit))) return;
+await requireBrowserLane("settings-background-captions-browser.test.ts", async () => {
+  if (!(await probeEngineOrSkip("settings-background-captions-browser.test.ts", "webkit", webkit))) return;
 
   setDefaultTimeout(120_000);
   const { createServer } = await import("vite");
