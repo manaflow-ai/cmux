@@ -17,20 +17,18 @@ public nonisolated struct BrowserHistoryEntryClick {
         return (BrowserLinkRulesFFI.link("history_entry_open", request) as? String).flatMap(BrowserNewTabDisposition.init(ruleName:))
     }
 
-    /// How a History page row opens: `newTab` (the page asked for one) or the click's new tab.
-    /// `nil` keeps the entry in the current tab. The complete disposition is returned so custom
-    /// `browser.links.*` choices such as link placement and new window survive the History page path.
-    @MainActor public static func opening(newTab: Bool, button: Int, command: Bool, shift: Bool) -> BrowserNewTabDisposition? {
-        opening(newTab: newTab, button: button, command: command, shift: shift, mapping: personMapping)
+    /// A History page row's middle click or Cmd-click: the new tab's disposition from `browser.links.*`, so custom
+    /// choices such as link placement and new window survive the History page path. Every other open (a plain
+    /// double-click, Enter, the menu's Open in New Tab) is nil: it keeps the History restorer's own routing and the
+    /// entry's recorded profile, exactly as before middle clicks were read.
+    @MainActor public static func opening(button: Int, command: Bool, shift: Bool) -> BrowserNewTabDisposition? {
+        opening(button: button, command: command, shift: shift, mapping: personMapping)
     }
 
-    @MainActor static func opening(newTab: Bool, button: Int, command: Bool, shift: Bool,
-                                   mapping: BrowserLinkClickMapping) -> BrowserNewTabDisposition? {
-        let flags: NSEvent.ModifierFlags = [command ? .command : [], shift ? .shift : []]
-        if button == 2 || command, let disposition = Self.newTab(flags: flags, button: button, mapping: mapping) {
-            return disposition
-        }
-        return newTab ? .foregroundTab : nil
+    @MainActor public static func opening(button: Int, command: Bool, shift: Bool,
+                                          mapping: BrowserLinkClickMapping) -> BrowserNewTabDisposition? {
+        guard button == 2 || command else { return nil }
+        return Self.newTab(flags: [command ? .command : [], shift ? .shift : []], button: button, mapping: mapping)
     }
 
     /// The person's `browser.links.*` (the App sets the Chromium runtime's copy, as WebKit's).
@@ -53,6 +51,27 @@ extension BrowserNewTabDisposition {
         case "popup": self = .popup
         case "newWindow": self = .newWindow
         default: return nil
+        }
+    }
+}
+
+/// Where a History entry's page opens. With no `click` (a plain open, Enter, the menu's Open in New Tab, a palette
+/// page) it is the routing from before middle clicks were read: the selected browser tab loads it unless a new tab
+/// was asked for, else a new tab with the entry's recorded profile. Only a History row's middle click or Cmd-click
+/// (`click`, `BrowserHistoryEntryClick.opening`) changes it: a new tab with the recorded profile, or a browser
+/// page's own request for a placement or a window (a new tab when no browser page is open).
+public nonisolated enum BrowserHistoryPageRoute: Hashable, Sendable {
+    case loadInSelectedTab
+    case newTab(background: Bool, profile: String?)
+    case request(BrowserNewTabDisposition)
+
+    public static func of(newTab: Bool, selectedBrowser: Bool, anyBrowser: Bool, profile: String?,
+                          click: BrowserNewTabDisposition?) -> Self {
+        switch click {
+        case nil: !newTab && selectedBrowser ? .loadInSelectedTab : .newTab(background: false, profile: profile)
+        case .foregroundTab?: .newTab(background: false, profile: profile)
+        case .backgroundTab?: .newTab(background: true, profile: profile)
+        case let other?: anyBrowser ? .request(other) : .newTab(background: false, profile: profile)
         }
     }
 }
