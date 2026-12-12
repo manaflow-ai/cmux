@@ -146,8 +146,11 @@ INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/"
 INERT_SUFFIXES = (".md",)
 INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
+# The CEF shim (CEFShim/) is built and embedded only by a full build (embed-cef.sh): an incremental reload relinks the
+# app and keeps the shim it already embedded, so a slot at a shim change ran the old shim, the change unseen (2026-12-12:
+# a lease at a PR whose fix was in the shim embedded the shim of the main build before it).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
-               "Info.plist")
+               "Info.plist", "Packages/macOS/CmuxNext/CEFShim/*")
 EXIT_CLEAN = 3
 EXIT_NONE_FREE = 4
 EXIT_LEASED = 5
@@ -639,6 +642,22 @@ def origin_has(repo: Path, branch: str | None, sha: str, env: dict) -> bool:
     return got.returncode == 0 and got.stdout.split()[:1] == [sha]
 
 
+def is_partial_clone(repo: Path) -> bool:
+    """True when REPO is a blobless or treeless clone: `git push` from it packs through is_promisor_object."""
+    for key in ("extensions.partialclone", "remote.origin.promisor"):
+        got = run(["git", "-C", str(repo), "config", "--get", key], check=False)
+        if got.returncode == 0 and got.stdout.strip() not in ("", "false"):
+            return True
+    return False
+
+
+def pushed_tip(repo: Path, branch: str, sha: str) -> bool:
+    """True when origin/BRANCH is exactly SHA, so the slot can fetch it from origin without our objects."""
+    got = run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}"],
+              check=False)
+    return got.returncode == 0 and got.stdout.strip() == sha
+
+
 def cmd_push(args) -> int:
     t0 = time.monotonic()
     phases: dict[str, float] = {}
@@ -655,6 +674,10 @@ def cmd_push(args) -> int:
             sha = local.stdout.strip() if local.returncode == 0 else None
         if not sha:
             fetch_ref = branch_name
+        elif repo and is_partial_clone(repo) and pushed_tip(repo, branch_name, sha):
+            # A thin pack from a blobless clone walks every promisor object (17 min, 732 CPU-s, 2 GB seen): the
+            # slot fetches the pushed commit itself instead.
+            fetch_ref, want_sha, sha = branch_name, want_sha or sha, None
     elif not repo:
         raise SystemExit("loop push: not in a git checkout; name a branch")
     else:
