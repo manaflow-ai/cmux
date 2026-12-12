@@ -8,7 +8,7 @@ import { admitRequest, PROVIDER_PIN_HEADER, serveChat } from "./route.ts"
  * answer (JSON or SSE) is translated back. Agents that speak only this API (the Chief's native
  * engine, coding agents with a configurable base URL) can then use the router's models.
  *
- * Text and tools only: image and document blocks are refused (no cost bound), thinking blocks and
+ * Text, thinking and client tools only: image and document blocks are refused (no cost bound), and
  * server-side tools are dropped.
  */
 
@@ -52,6 +52,13 @@ const fail = (status: number, type: string, message: string) => Response.json({ 
 const text = (v: unknown): string => {
   if (typeof v === "string") return v
   if (Array.isArray(v)) return v.map((b) => (b && typeof b === "object" && (b as Json).type === "text" ? String((b as Json).text ?? "") : "")).join("")
+  return ""
+}
+
+const reasoning = (v: Json): string => {
+  for (const key of ["reasoning_content", "reasoning", "thinking"]) {
+    if (typeof v[key] === "string" && v[key]) return v[key] as string
+  }
   return ""
 }
 
@@ -131,6 +138,8 @@ const fromChatJson = (j: Json, model: unknown): Json => {
   const choice = ((j.choices as Array<Json> | undefined)?.[0] ?? {}) as Json
   const msg = (choice.message ?? {}) as Json
   const content: Array<Json> = []
+  const thought = reasoning(msg)
+  if (thought) content.push({ type: "thinking", thinking: thought })
   if (typeof msg.content === "string" && msg.content) content.push({ type: "text", text: msg.content })
   for (const c of (msg.tool_calls as Array<Json> | undefined) ?? []) {
     const fn = (c.function ?? {}) as Json
@@ -146,7 +155,7 @@ const fromChatJson = (j: Json, model: unknown): Json => {
 }
 
 /**
- * chat/completions SSE -> Messages SSE (text and tool_use blocks; reasoning is dropped). Providers
+ * chat/completions SSE -> Messages SSE (thinking, text and tool_use blocks). Providers
  * send each tool call's deltas in order; an interleaved provider would split a call into two blocks.
  */
 const sseTranslator = (model: unknown) => {
@@ -154,7 +163,7 @@ const sseTranslator = (model: unknown) => {
   const dec = new TextDecoder()
   let pending = ""
   let started = false
-  let open: { index: number; kind: "text" | "tool"; tool?: number } | undefined
+  let open: { index: number; kind: "thinking" | "text" | "tool"; tool?: number } | undefined
   let next = 0
   let stop = "end_turn"
   let usage = { input_tokens: 0, output_tokens: 0 }
@@ -190,6 +199,15 @@ const sseTranslator = (model: unknown) => {
     if (j.usage) usage = usageOf(j.usage)
     for (const ch of (j.choices as Array<Json> | undefined) ?? []) {
       const d = (ch.delta ?? {}) as Json
+      const thought = reasoning(d)
+      if (thought) {
+        if (open?.kind !== "thinking") {
+          close(c)
+          open = { index: next++, kind: "thinking" }
+          send(c, "content_block_start", { index: open.index, content_block: { type: "thinking", thinking: "" } })
+        }
+        send(c, "content_block_delta", { index: open.index, delta: { type: "thinking_delta", thinking: thought } })
+      }
       if (typeof d.content === "string" && d.content) {
         if (open?.kind !== "text") {
           close(c)
