@@ -145,6 +145,13 @@ SIGNATURES = (
     sig("gui-token-unavailable", MACHINE,
         r"^Could not take this Mac's gui token for the app-host tests \(take-gui exited ",
         "the runner could not acquire the GUI token for app-host tests"),
+    # scripts/ci/run-in-console-session.sh on a runner with no console login,
+    # once the GUI test command it ran there failed (an ##[error], so a failure
+    # annotation). Its ##[warning] for the same runner, printed whether or not
+    # the tests then pass, keeps its prefix and never matches (#15395).
+    sig("no-console-user", MACHINE,
+        r"^No logged-in console user on this runner, and the GUI test command run in the current bootstrap exited ",
+        "the runner has no logged-in console user for GUI tests"),
     # Homebrew's own refusal and brew-ensure.sh's marker both mean the runner
     # could not provision a package. A real test failure later still wins.
     sig("homebrew-prefix-unwritable", MACHINE,
