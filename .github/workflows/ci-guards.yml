@@ -2459,6 +2459,45 @@ jobs:
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
 
+      # More guards that read .github/workflows/ but no step ran (Validate every workflow guard is wired was red on
+      # feat-cmux-next 5bd3116a with 40 of them); these 31 pass at that tip.
+      - name: Validate the workflow guards no step ran (2026-12-12)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: |
+          status=0
+          python3 tests/test_app_token_admin_mints.py || status=1
+          python3 tests/test_ci_changed_tests_lay_copied_tests.py || status=1
+          python3 tests/test_ci_compile_ts_runner_fits.py || status=1
+          python3 tests/test_ci_decide_skip_unchanged_app.py || status=1
+          python3 tests/test_ci_infra_overlay_one_artifact.py || status=1
+          python3 tests/test_ci_infra_overlay_skips_idle_runs.py || status=1
+          python3 tests/test_ci_netem_route_owned.py || status=1
+          python3 tests/test_ci_nightly_local_overlay.py || status=1
+          python3 tests/test_ci_no_retired_gcp_labels.py || status=1
+          python3 tests/test_ci_overlay_scripts_run_with_bash.py || status=1
+          python3 tests/test_ci_push_runs_coalesce.py || status=1
+          python3 tests/test_ci_r2_artifact_download_outage.py || status=1
+          python3 tests/test_ci_tui_clippy_pool_r2_save.py || status=1
+          python3 tests/test_cmux_tui_adopt_offline_sign.py || status=1
+          python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py || status=1
+          python3 tests/test_github_refs_wasm_cache.py || status=1
+          python3 tests/test_head_tier_git_reads.py || status=1
+          python3 tests/test_macos_cross_parity_route.py || status=1
+          python3 tests/test_merge_workflow_overlay_if.py || status=1
+          python3 tests/test_nightly_direct_lan_seed_order.py || status=1
+          python3 tests/test_nightly_failure_report_app_token.py || status=1
+          python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py || status=1
+          python3 tests/test_nightly_one_ci_infra_ref.py || status=1
+          python3 tests/test_nightly_prebuild_regate.py || status=1
+          python3 tests/test_nightly_prebuild_speedups.py || status=1
+          python3 tests/test_nightly_prebuild_sticky_builder.py || status=1
+          python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py || status=1
+          python3 tests/test_nightly_source_pack.py || status=1
+          python3 tests/test_nightly_steps_before_warm_checkout.py || status=1
+          python3 tests/test_rc_no_same_sha_owner.py || status=1
+          python3 tests/test_release_rc_helpers.py || status=1
+          exit "$status"
+
       # Registered lane = "linux-guard" ("a workflow step runs this file") but no step ran them, so
       # scripts/ci/validate_test_execution_registry.py was red on feat-cmux-next; each passes at its tip.
       - name: Validate the linux-guard tests no step ran
