@@ -18,6 +18,8 @@ methods), as a person sees it:
               folder), the page's Runs On control set to Hybrid, a prompt typed and sent: seconds to the first reply
   3b toggle   that chat's Place chip (Where this chat runs) set to Local, AutoCloud off, then Auto, on: each face
               read back (Auto · This Mac / Local) and the seconds it took
+  3c agent-move that chat's agent runs `cmux chat move --on cloud --json` from its own shell: no consent refusal
+              (agent-move.png; moved back --on local if it moved)
   4 move      that chat moved with Only in Cloud: the Moved to Cloud line and its Undo, as they appear
   5 cloud     a second New Tab page set to Only in Cloud: seconds to the first reply, and the control's start states
               (Starting Here, Cloud Ready, Moving to Cloud, In Cloud) with the second each first showed
@@ -786,6 +788,77 @@ def step_toggle(pid: int, out: Path) -> dict:
     return step
 
 
+# Leo, 2026-12 (agent moves its own chat): "but i didnt see an approval dialogue". A move the chat's own agent asks
+# for runs (#73947, #75424); a consent refusal names the person or an approval no dialog shows.
+CONSENT_REFUSAL = re.compile(r"only you can approve|not_own_chat|needs[-_ ]?(?:the[-_ ])?person|approv(?:e|al)"
+                             r"|\"status\"\s*:\s*\"asked\"|\bstatus\W{0,4}asked\b", re.I)
+# The chat's own tool-permission buttons (Bash), never a move approval: clicking one runs the agent's command.
+TOOL_ALLOW = {"Allow", "Allow once", "Allow Once", "Always Allow", "Always allow", "Yes"}
+AGENT_MOVE = {"cloud": ("Run this shell command exactly once: cmux chat move --on cloud --reason readback --json "
+                        "Then quote its full output verbatim, and end your reply with the word readback spelled "
+                        "backwards in capital letters.", "KCABDAER"),
+              "local": ("Run this shell command exactly once: cmux chat move --on local --reason readback --json "
+                        "Then quote its full output verbatim, and end your reply with the word local spelled "
+                        "backwards in capital letters.", "LACOL")}
+
+
+def agent_turn(pid: int, prompt: str, answer: str, seconds: float = 300) -> dict:
+    """PROMPT typed into the running chat; the chat's own Bash permission allowed if asked; waits for ANSWER. The
+    text the turn added (buttons it clicked and the prompt left out) is what the step judges."""
+    seen = nodes(pid)
+    before = {t for e in seen for t in texts(e)}
+    turn: dict = {"send": send_prompt(pid, seen, prompt), "allowed": []}
+    t0 = turn["send"].pop("sent_at")
+    new: list = []
+    while time.monotonic() - t0 < seconds:
+        seen = nodes(pid)
+        button = next((e for e in seen if clickable(e) and "button" in str(e.get("role", "")).lower()
+                       and text_of(e) in TOOL_ALLOW and text_of(e) not in turn["allowed"]), None)
+        if button:
+            turn["allowed"].append(text_of(button))
+            press(pid, button)
+            time.sleep(1)
+            continue
+        new = [t for e in seen for t in texts(e) if t not in before and t not in TOOL_ALLOW and prompt[:40] not in t]
+        if any(answer in t for t in new):
+            break
+        time.sleep(1)
+    turn["reply_s"] = round(time.monotonic() - t0, 1) if any(answer in t for t in new) else None
+    turn["text"] = "\n".join(dict.fromkeys(new))[:4000]
+    turn["seen"] = seen
+    return turn
+
+
+def step_agent_move(pid: int, out: Path) -> dict:
+    """The running chat's agent moves its own chat: `cmux chat move --on cloud` from its shell. PASS on any result
+    without a consent refusal (a Cloud-side failure, such as no machine, is recorded and still passes); a chat that
+    did move is moved back (--on local) so no Cloud machine is left."""
+    step: dict = {"step": "agent-move"}
+    try:
+        turn = agent_turn(pid, *AGENT_MOVE["cloud"])
+    except ProductFailure as failure:
+        step.update({"ok": False, "status": None, "failure": str(failure)})
+        return step
+    seen = turn.pop("seen")
+    text = turn["text"]
+    step.update(turn)
+    step.update(dump(pid, out / "agent-move", "agent-move", seen))
+    refusal = CONSENT_REFUSAL.search(text)
+    fields = dict(re.findall(r'"(status|code|error|reason|message|state)"\s*:\s*"([^"]{0,200})"', text))
+    step["status"] = fields.get("status") or fields.get("code") or fields.get("error") or fields.get("state")
+    step["fields"] = fields
+    step["refusal"] = refusal.group(0) if refusal else None
+    step["ok"] = refusal is None and bool(text.strip())
+    moved = re.search(r'"moved"\s*:\s*true|"status"\s*:\s*"(?:moved|moving|ok|started)"|Moved to Cloud', text)
+    step["moved"] = bool(moved)
+    if moved:
+        back = agent_turn(pid, *AGENT_MOVE["local"], seconds=600)
+        back_seen = back.pop("seen")
+        step["move_back"] = back
+        step["move_back_shots"] = dump(pid, out / "agent-move", "agent-move-back", back_seen)
+    return step
+
+
 def verdict(name: str, ok: bool, detail: str) -> None:
     print(f"CMR {'PASS' if ok else 'FAIL'} {name}: {detail}", flush=True)
 
@@ -1133,6 +1206,15 @@ def run(args) -> int:
                     f"face {got.get('face_before')} -> {got.get('face_after')} in {got.get('face_s')} s"
                     + (f"; {toggle['failure']}" if toggle.get("failure") and not got.get("face_s") else ""))
         toggle_ok = all((toggle.get(side) or {}).get("face_s") is not None for side in ("off", "on"))
+
+        agent_move = step_agent_move(pid, out)
+        receipt["steps"].append(agent_move)
+        verdict("agent-move", bool(agent_move.get("ok")),
+                f"status {agent_move.get('status')}; refusal {agent_move.get('refusal')}; moved {agent_move.get('moved')}"
+                f"; reply {agent_move.get('reply_s')} s; allowed {agent_move.get('allowed')}"
+                f"; {agent_move.get('failure') or json.dumps(agent_move.get('fields'))[:300]}"
+                + (f"; back {(agent_move.get('move_back') or {}).get('reply_s')} s" if agent_move.get("moved") else ""))
+        toggle_ok = toggle_ok and bool(agent_move.get("ok"))
 
         move = step_move(pid, out)
         receipt["steps"].append(move)
