@@ -5291,6 +5291,9 @@ jobs:
       - *github-token-for-git
       - *checkout-publication-tooling-a
 
+      - name: Claim the signing slot
+        run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
+
       - name: Select the build to publish
         id: source
         env:
