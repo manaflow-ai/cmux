@@ -82,11 +82,14 @@ def one_label(name: str, runs_on: str) -> bool:
 NIGHTLY_TREE_JOBS = ("publish-tree",)
 # Credentialed jobs whose runs-on line is marked `# frozen-label:` (tests/test_ci_linux_overflow_switch_read.py):
 # pinned to one Blacksmith label on purpose, so the overflow switch does not move them.
-FROZEN_LABEL_JOBS = {"publish"}
+# publish-try-mac-live (#80739) publishes a branch's mac-live try build to R2 on the same deploy label.
+FROZEN_LABEL_JOBS = {"publish", "publish-try-mac-live"}
 # RFD 0021 route by need: the essential nightly controls take the same nightly pin, so no essential nightly job
 # shares a label with PR lanes (no PR job may ask for it: tests/test_ci_nightly_labels_reserved.py).
 NIGHTLY_CONTROL_JOBS = ("reject-untrusted-pin-ref", "push-gate", "tree-preflight", "tree-owner-wait",
                         "darwin-fallback-plan", "verify-publish", "adopt-commit-manifest", "verify-cdn-publication",
+                        # #80405: the Intel leg's fallback plan takes the same pin as the arm64 one.
+                        "darwin-fallback-plan-intel",
                         # #72187: a compile red ends the Linux legs' wait, and a lost leg's retry plan, on the same pin.
                         "stop-linux-legs-on-compile-red", "linux-retry-plan")
 # Trunk runs go ahead of pull request jobs (Leo, 2026-12-05: "fix it then"; nightly-next sat 17 commits behind while
