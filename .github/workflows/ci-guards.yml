@@ -3425,7 +3425,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_never_blacksmith.py
 
-      - name: Validate light nightly gates stay off cmux-need-xl
+      - name: Validate light nightly gates stay off the reserved XL label
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_light_jobs_not_xl.py
 

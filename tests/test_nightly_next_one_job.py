@@ -275,29 +275,22 @@ echo provenance > "$2.ref"
         names = [str(step.get("name") or "") for step in steps]
         package = names.index("Package unsigned app for signer shadow")
         digest = names.index("Record unsigned app digest for signer shadow")
-        upload = names.index("Upload unsigned app for signer shadow")
-        retry = names.index("Retry unsigned app upload for signer shadow")
+        self.assertNotIn("Upload unsigned app for signer shadow", names)  # nothing read it; it held signing 4-5 min
         first_secret = next(
             i for i, step in enumerate(steps)
             if self.SIGNING_SECRET.search(json.dumps(step))
         )
         self.assertLess(package, digest)
-        self.assertLess(digest, upload)
-        self.assertLess(upload, retry)
-        self.assertLess(retry, first_secret)
-        for index in (package, digest, upload, retry):
+        self.assertLess(digest, first_secret)
+        for index in (package, digest):
             condition = one_line(steps[index].get("if"))
             self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
             self.assertIn("!env.LEFT_SLOT", condition)
-        self.assertEqual(steps[upload].get("continue-on-error"), True)
-        self.assertEqual((steps[upload].get("with") or {}).get("retention-days"), 1)
-        self.assertEqual((steps[retry].get("with") or {}).get("overwrite"), True)
         shadow_start = names.index("Sign a copy on the fleet's sign workers (shadow)")
         shadow_join = names.index("Finish signer shadow upload before secrets")
         stray_first = names.index("Refuse stray processes before secrets")
         self.assertLess(digest, shadow_start)
-        self.assertLess(shadow_start, upload)
-        self.assertLess(retry, shadow_join)
+        self.assertLess(shadow_start, shadow_join)
         self.assertLess(shadow_join, stray_first)
         self.assertLess(stray_first, first_secret)
         self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
