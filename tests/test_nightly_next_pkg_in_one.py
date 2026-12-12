@@ -32,6 +32,23 @@ def load_record_module():
 
 
 class PkgInOne(unittest.TestCase):
+    def test_bundle_size_budget_runs_in_the_foreground_between_feed_and_pkg_fence(self) -> None:
+        one = job_block("nightly-next-one")
+        hand = one.index("Hand the Mac to a newer nightly-next push after the feed")
+        budget = one.index("      - name: Bundle size budget\n")
+        fence = one.index("      - name: Refuse stray processes before the notary key\n")
+        self.assertLess(hand, budget)
+        self.assertLess(budget, fence)
+        self.assertNotIn("Start the bundle size budget", one)
+        script = "verify-final-dmg-bundle-size-budget.sh"
+        self.assertEqual(one.count(script), 1)
+        report = one[budget:fence]
+        self.assertIn(f'run: bash "$PUBLISH_TOOLING/ci/nightly-steps/{script}"\n', report)
+        self.assertIn("steps.upload_next_appcasts.outputs.feed_written == 'true'", report)
+        self.assertIn("!env.NEWER_PUSH_WAITING", report)
+        self.assertIn("continue-on-error: true", report)
+        self.assertIn("timeout-minutes: 5", report)
+
     def test_one_job_builds_pkg_after_feed_before_keychain_cleanup(self) -> None:
         one = job_block("nightly-next-one")
         step = one.index("id: one-pkg\n")
