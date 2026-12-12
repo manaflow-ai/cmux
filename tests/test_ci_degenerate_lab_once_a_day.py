@@ -120,5 +120,19 @@ class StartedMarker(unittest.TestCase):
         self.assertIn("steps.started.outputs.cache-hit", step()["env"]["STARTED_TODAY"])
 
 
+
+class FixtureRouting(unittest.TestCase):
+    def test_fixture_cells_use_shared_linux_without_moving_the_benchmarks(self) -> None:
+        job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["run"]
+        self.assertEqual(
+            job["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+            "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
+            "matrix.part == 'fixtures' && matrix.scale <= 1 && (vars.CI_OVERFLOW_LINUX || 'cmux-linux') || "
+            "'cmux-need-quiet-m' }}",
+        )
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        self.assertEqual(job["strategy"]["matrix"], "${{ fromJSON(needs.plan.outputs.matrix) }}")
+
 if __name__ == "__main__":
     unittest.main()

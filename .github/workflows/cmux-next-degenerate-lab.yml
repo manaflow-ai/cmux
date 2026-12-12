@@ -243,7 +243,10 @@ jobs:
     # from the host's MemAvailable, starved two slots' runners. Every part is also a bench: each cell takes a one-job
     # n2d-standard-8 VM (32 GB), as cmux-next-perf-budgets.yml's Linux parts do, so a p95 measures one machine type
     # and no other slot's CI.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-quiet-m' }} # owned-pool-unfit: the acpmux lib test rustc outgrows a pool slot; a bench needs its VM to itself
+    # Fixture-only cells through 1x generate deterministic bytes and run Python tests; no timing rows.
+    # Measured 0.1x/1x: 1 GiB RAM, 1–1.15 cores, 3.19 GiB or less disk (job-size-classes.json).
+    # Keep 3x (unmeasured here) and every measured benchmark on the exclusive quiet VM.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || matrix.part == 'fixtures' && matrix.scale <= 1 && (vars.CI_OVERFLOW_LINUX || 'cmux-linux') || 'cmux-need-quiet-m' }} # owned-pool-unfit: non-fixture cells require a quiet VM; 3x fixture disk use is unmeasured
     timeout-minutes: 150
     permissions:
       contents: read
