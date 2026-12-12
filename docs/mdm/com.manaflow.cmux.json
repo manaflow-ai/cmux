@@ -914,6 +914,20 @@
       "title" : "Archive Inactive Chats",
       "type" : "string"
     },
+    "agents.chats.cloudOffload" : {
+      "default" : false,
+      "description" : "Old chats move to cmux Cloud and download again when you open them.",
+      "title" : "Keep Chat History in the Cloud",
+      "type" : "boolean"
+    },
+    "agents.chats.cloudOffloadAfterDays" : {
+      "default" : 14,
+      "description" : "Days unused before a chat moves to the cloud. Open chats never move.",
+      "maximum" : 3650,
+      "minimum" : 1,
+      "title" : "Keep Chats on This Mac For",
+      "type" : "number"
+    },
     "agents.chats.coldArchive" : {
       "default" : false,
       "description" : "Unused chats are compressed into one small file each and open as before.",
