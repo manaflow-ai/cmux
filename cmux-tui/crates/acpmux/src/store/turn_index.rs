@@ -421,6 +421,58 @@ impl LocalStore {
         }
     }
 
+    /// Seals the turn index of segment `segment`, which just filled and rotated, from `turns`: the
+    /// openers its appends noted (`segment_writer.rs`) over its bytes `from..written`. Nothing of
+    /// the segment is read. One opened part-written (`from > 0`, a daemon restart mid-segment) is
+    /// sealed only when a kept index already covers its first `from` bytes; otherwise it is left
+    /// to the first read that asks (`segment_turn_entries`), as a segment written before indexes
+    /// existed is. Indexing it here read the whole 8 MiB segment inside the stream: 617 bytes
+    /// read per delta of the 256 MB god chat where its parent read 151 (`stress/god_chat.rs`).
+    /// One changed since it filled is scanned as before.
+    pub(super) fn seal_filled_segment_turns(
+        &self,
+        id: &str,
+        segment: u32,
+        from: u64,
+        written: u64,
+        turns: Vec<TurnEntry>,
+    ) {
+        let path = self.dir(id).join("events").join(format!("{segment:06}.ndjson"));
+        let Ok(stamp) = super::cold_segments::open_segment(&path)
+            .and_then(|file| Ok(Stamp::of_segment(&file)?))
+        else {
+            return;
+        };
+        if stamp.len != written {
+            return self.index_filled_segment_turns(id, segment);
+        }
+        // Without a birth time nothing is kept (`segment_turn_entries`): no index to seal.
+        if stamp.id.2 == 0 {
+            return;
+        }
+        let entries = if from == 0 {
+            turns
+        } else {
+            match self.existing_segment_turns(id, segment, &stamp) {
+                Some((covered, mut kept)) if covered >= from => {
+                    kept.extend(turns.into_iter().filter(|t| t.offset >= covered));
+                    kept
+                }
+                _ => return,
+            }
+        };
+        let persisted = match self.write_turn_index_disk(id, segment, &stamp, written, &entries) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::debug!(session = %id, segment, "write turn index failed: {e}");
+                false
+            }
+        };
+        let stamp = Stamp { id: stamp.id, len: written };
+        let sealed = CachedSegment { stamp, covered: written, persisted, entries };
+        self.turn_index.put(id, segment, sealed);
+    }
+
     /// Returns a seek hint for segment `segment` without scanning the segment itself: uses the
     /// in-memory cache or an already-written `.tidx` on disk.
     fn existing_segment_turns(
@@ -549,6 +601,57 @@ impl LocalStore {
         }
         out.reverse();
         Ok(out)
+    }
+
+    /// [`Store::warm_turn_offsets_before`]: [`Self::turn_offsets_before_in`] when every segment
+    /// it walks has a cached or saved index within [`PERSIST_AFTER`] bytes of its end (that last
+    /// stretch is scanned as before); `None` as soon as one does not, before any segment is
+    /// scanned whole. After a restart the newest segment has no `.tidx` (only a segment that
+    /// filled wrote one), and indexing it whole read up to its 8 MiB on a chat's first open for a
+    /// prompt one turn back (degenerate lab god chat "open bytes read", 161 KB -> 2.2 MB small,
+    /// 194 KB -> 5.2 MB god, 2026-12-04 -> 2026-12-10).
+    pub(super) fn warm_turn_offsets_before_in(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        if max_turns == 0 {
+            return Ok(Some(Vec::new()));
+        }
+        let segments = self.segments(id)?;
+        let end = self.segment_starts.end(id, &segments, before)?;
+        let mut out = Vec::with_capacity(max_turns.min(256));
+        for (segment, path) in segments.get(..end).unwrap_or(&segments).iter().rev() {
+            let segment = *segment;
+            if self
+                .segment_starts
+                .first_seq(id, segment, path)?
+                .is_some_and(|first| first >= before)
+            {
+                continue;
+            }
+            let file = super::cold_segments::open_segment(path)?;
+            let stamp = Stamp::of_segment(&file)?;
+            drop(file);
+            let warm = self
+                .existing_segment_turns(id, segment, &stamp)
+                .is_some_and(|(covered, _)| stamp.len.saturating_sub(covered) < PERSIST_AFTER);
+            if !warm {
+                return Ok(None);
+            }
+            let entries = self.segment_turn_entries(id, segment, path, false)?;
+            let cut = entries.partition_point(|e| e.seq < before);
+            for entry in entries.get(..cut).unwrap_or_default().iter().rev() {
+                out.push(TurnOffset { seq: entry.seq, segment, offset: entry.offset });
+                if out.len() >= max_turns {
+                    out.reverse();
+                    return Ok(Some(out));
+                }
+            }
+        }
+        out.reverse();
+        Ok(Some(out))
     }
 
     /// [`Store::scan_from_offset`]: seeks directly to `offset` in `segment` and reads records

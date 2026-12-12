@@ -11,7 +11,7 @@ enum DebugOnboarding {
         let onboarding = services.onboarding
         let action = params["action"]?.stringValue ?? "state"
         if action.hasPrefix("meet_chief") { return .object(["meet_chief": .object(onboarding.chief.debugRun(action, step: params["step"]?.stringValue).mapValues { .string($0) })]) }
-        if action == "immersive" { return ImmersiveOnboardingDebug.runJSON(params, current: { onboarding.immersiveController }, show: { onboarding.showImmersiveOnboarding(startingAt: $0, beat: $1, showDevBar: $2) }, close: { onboarding.closeImmersiveOnboarding(completed: $0) }) }
+        if action == "immersive" { return ImmersiveOnboardingDebug.runJSON(params, current: { onboarding.immersiveController }, show: { onboarding.showImmersiveOnboarding(startingAt: $0, beat: $1) }, close: { onboarding.closeImmersiveOnboarding(completed: $0) }) }
         if action == "open" {
             onboarding.show(step: params["step"]?.stringValue.flatMap(OnboardingModel.Step.init(rawValue:)) ?? .importData)
         }

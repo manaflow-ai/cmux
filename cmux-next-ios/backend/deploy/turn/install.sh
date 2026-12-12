@@ -48,7 +48,7 @@ if read -r eph_lo eph_hi < /proc/sys/net/ipv4/ip_local_port_range 2>/dev/null &&
   exit 1
 fi
 VERSION="${ETURNAL_VERSION:-1.12.3}"
-ARCH="${ETURNAL_ARCH:-$(case "$(uname -m)" in aarch64|arm64) echo arm64 ;; *) echo x64 ;; esac)}"
+ARCH="${ETURNAL_ARCH:-$(case "$(uname -m)" in (aarch64|arm64) echo arm64 ;; (*) echo x64 ;; esac)}"
 PREFIX=/opt/eturnal
 ETC=/etc/eturnal
 TLS_CERT="${TLS_CERT:-$ETC/tls/fullchain.pem}"

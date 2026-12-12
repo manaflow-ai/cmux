@@ -71,6 +71,15 @@ class R2CargoKeyCargoHome(unittest.TestCase):
             self.assertNotEqual(default, run_key(line, ws, "/opt/cargo", "/home/runner"))
             self.assertNotEqual(default, run_key(line, "/home/runner/work/cmux/other", None, "/home/runner"))
 
+    def test_tree_leg_dependency_entry_is_not_keyed_on_the_checkout(self) -> None:
+        # Elastic runners check out at /data/work/elastic/wN/..., so a checkout-keyed dependency entry hit only
+        # on the slot that saved it: the darwin tree leg built 1958 crates cold (run 48373238450).
+        text = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text(encoding="utf-8")
+        match = re.search(r'prefix="(cmux-tui-cargo-v\d+-\$LEG-[^"]*)"', text)
+        self.assertIsNotNone(match)
+        self.assertIn("$cargo_home", match.group(1))
+        self.assertNotIn("$workspace", match.group(1))
+
 
 if __name__ == "__main__":
     unittest.main()

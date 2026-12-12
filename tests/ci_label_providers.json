@@ -12,45 +12,113 @@
   "providers": {
     "blacksmith": {
       "kind": "vendor",
-      "serves": ["blacksmith-*"],
+      "serves": [
+        "blacksmith-*"
+      ],
       "what": "Blacksmith's hosted Linux, macOS and Windows runners, under the org's vCPU cap."
     },
     "github-hosted": {
       "kind": "vendor",
-      "serves": ["ubuntu-*", "macos-*", "windows-*"],
+      "serves": [
+        "ubuntu-*",
+        "macos-*",
+        "windows-*"
+      ],
       "what": "GitHub-hosted images: forks' runs, provenance, the overflow switch's hosted Linux."
     },
     "vm-host-runner": {
       "kind": "runner-set",
-      "serves": ["cmux-lawrence-2", "cmux-macos-vm-*"],
+      "serves": [
+        "cmux-lawrence-2",
+        "cmux-macos-vm-*"
+      ],
       "what": "The macOS VM pool's persistent runner registrations (.github/macos-vm-pool.json; nightly.yml macos-matrix-vm and macos-matrix-vm-fallback); the host details are kept in the maintainers' notes.",
-      "runs_on": ["owned Macs: the runners' launchd agents on the VM pool hosts (cmuxterm-hq build-fleet/mini-fleet.json)"]
+      "runs_on": [
+        "owned Macs: the runners' launchd agents on the VM pool hosts (cmuxterm-hq build-fleet/mini-fleet.json)"
+      ]
     },
     "glaeda-minis": {
       "kind": "runner-set",
-      "serves": ["glaeda-*"],
+      "serves": [
+        "glaeda-*"
+      ],
       "what": "Persistent runner registrations of the glaeda daemon on the owned Macs (cmuxterm-hq build-fleet/mini-fleet.json): pool labels (glaeda-*-xcode-*), the nightly-only and signing labels, capability labels such as glaeda-ios-sim.",
-      "runs_on": ["owned Macs: glaeda's launchd service on each mini"]
-    },
-    "gcp-lane-build-runners": {
-      "kind": "runner-set",
-      "serves": ["cmux-need-l", "cmux-need-xl"],
-      "what": "Persistent ghrun runners on the owned GCP lane VMs (cmuxterm-hq build-fleet/swift-linux-builder/lane-build-runners).",
-      "runs_on": ["owned GCP lane VMs: systemd runner units under ghrun"]
+      "runs_on": [
+        "owned Macs: glaeda's launchd service on each mini"
+      ]
     },
     "ci-controller-mac-grants": {
       "kind": "reconciler",
-      "serves": ["cmux-mac", "cmux-*-*-mac", "cmux-size-*c", "cmux-mem-*g", "cmux-sim-*", "cmux-disk-*g"],
-      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version> and the job's size units (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g: hq sched grant.go SizeOf).",
-      "runs_on": ["owned Macs: the CI controller's asker on each Mac"]
+      "serves": [
+        "cmux-mac",
+        "cmux-*-*-mac",
+        "cmux-size-*c",
+        "cmux-mem-*g",
+        "cmux-sim-*",
+        "cmux-disk-*g",
+        "xcode-*",
+        "mac-gateway",
+        "mac-gui",
+        "mac-std",
+        "mac-nightly",
+        "cmux-gui-ready"
+      ],
+      "what": "The CI controller's Mac asker (CI v2 step 9, scripts/ci/mac_grants.py): a Mac with free capacity asks the controller and registers a one-job JIT runner carrying the granted job's labels, plain cmux-mac or the per-run cmux-<run_id>-<attempt>-mac, beside xcode-<version> and the job's size units (cmux-size-<N>c, cmux-mem-<N>g, cmux-sim-<N>, cmux-disk-<N>g: hq sched grant.go SizeOf). A GUI-session grant adds cmux-gui-ready beside cmux-mac (tests/test_ci_session_label_routing.py GUI_GRANT).",
+      "runs_on": [
+        "owned Macs: the CI controller's asker on each Mac"
+      ]
     },
     "gha-runners": {
       "kind": "reconciler",
-      "serves": ["cmux-fleet-linux-x64", "cmux-need-*", "cmux-linux"],
+      "serves": [
+        "cmux-fleet-linux-x64",
+        "cmux-need-*",
+        "cmux-linux"
+      ],
       "what": "cmuxterm-hq tools/fleet-reconcilers/gha_runners.py and runner_pool.py: boots one-job JIT runners on GCP VMs for jobs queued on cmux-fleet-linux-x64 and the reserved cmux-need-* labels (nightly, repair, pr-control, deploy, autoland), and keeps the persistent cmux-runner-pool-* runners on cmux-linux.",
       "workflow": "manaflow-ai/cmuxterm-hq .github/workflows/fleet-reconciler-gha-runners.yml",
-      "runs_on": ["${{ fromJSON(vars.RUNNER_POOLS || '{}').small || 'blacksmith-2vcpu-ubuntu-2404' }}"],
+      "runs_on": [
+        "${{ fromJSON(vars.RUNNER_POOLS || '{}').small || 'blacksmith-2vcpu-ubuntu-2404' }}"
+      ],
       "blacksmith_exempt": "2026-11-19: being moved onto the build controller, off HQ's small Blacksmith pool (fleet-capacity-routing-2). The day's 168-job outage was this route. Write the new route here when it lands and delete this line. Until then NOW's LABEL PROVIDER DOWN (cmuxterm-hq now_runner_starve.py) pages within minutes when it happens again."
+    },
+    "namespace": {
+      "kind": "vendor",
+      "serves": [
+        "nscloud-*"
+      ],
+      "what": "Namespace hosted runners (.github/runner-vocabulary.json carriers.namespace): a fresh VM per job, one account-wide vCPU cap."
+    },
+    "owned-elastic-runners": {
+      "kind": "reconciler",
+      "serves": [
+        "cmux-lane-host-linux",
+        "cmux-linux-*vcpu",
+        "cmux-s",
+        "cmux-m",
+        "cmux-l",
+        "cmux-xl",
+        "cmux-2xl",
+        "cmux-owned-build-x64",
+        "cmux-owned-build-x64-64vcpu",
+        "cmux-has-netem",
+        "cmux-has-docker",
+        "cmux-linux-nightly"
+      ],
+      "what": "The owned elastic runner reconciler on the owned Linux hosts: one JIT runner per queued job for its POOL_LABELS and REQUIRED_LABELS (the cmux-linux-*vcpu tiers, the size words, cmux-owned-build-x64), the NEED_LABELS place names (cmux-lane-host-linux), and the traits cmux-has-netem and cmux-has-docker. The nightly tip build's cmux-linux-nightly, which every owned Linux pool host serves first (NIGHTLY_LINUX_LABEL; .github/single-host-fallbacks.json).",
+      "runs_on": [
+        "owned Linux hosts: owned-elastic-runners.service under systemd"
+      ]
+    },
+    "ci-controller-linux-slots": {
+      "kind": "runner-set",
+      "serves": [
+        "cmux-ctl-linux-x64"
+      ],
+      "what": "The CI controller's own Linux runner slots (cmux-ci tools/owned-runners, \"runners on controllers\"): persistent runner registrations on the controller hosts that take the per-PR guard jobs (#78308, vars.CI_CTL_LINUX).",
+      "runs_on": [
+        "owned Linux controller hosts: the cmux-runner-slot-ctl-linux units under systemd"
+      ]
     }
   },
   "not_runner_labels": {}

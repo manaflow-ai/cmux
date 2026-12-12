@@ -1,0 +1,18 @@
+{
+  "id": "settings-scroll-steady",
+  "title": "Settings scrolls steadily under a busy Mac: while 84 workspaces change several times a second, the Settings root (and the page it pushes) does not evaluate its body again over a scroll pass",
+  "source": [
+    "regression:settings-scroll-steady"
+  ],
+  "ui": [
+    "SettingsScrollUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellTabs.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/TabBadges.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/**",
+    "cmux-next-ios/UITests/SettingsScrollUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/TabBadgesTests.swift"
+  ]
+}

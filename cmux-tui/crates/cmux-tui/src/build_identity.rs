@@ -51,6 +51,11 @@ pub struct Stamps {
     pub ghostty_commit: Option<&'static str>,
     /// `CMUX_BUILD_SHA` (the browser host's standalone stamp).
     pub build_sha: Option<&'static str>,
+    /// `CMUX_TUI_DISTRIBUTION_VERSION` (`0.0.0-r2.sha-<commit>` on a commit
+    /// artifact).
+    pub distribution: Option<&'static str>,
+    /// `CMUX_TUI_NPM_BOOTSTRAP_VERSION`.
+    pub npm_bootstrap: Option<&'static str>,
 }
 
 static STAMPS: OnceLock<Stamps> = OnceLock::new();
@@ -91,6 +96,8 @@ fn compiled_in_stamps() -> Stamps {
         mux_commit: option_env!("CMUX_MUX_BUILD_COMMIT"),
         ghostty_commit: option_env!("CMUX_TUI_GHOSTTY_COMMIT"),
         build_sha: option_env!("CMUX_BUILD_SHA"),
+        distribution: option_env!("CMUX_TUI_DISTRIBUTION_VERSION"),
+        npm_bootstrap: option_env!("CMUX_TUI_NPM_BOOTSTRAP_VERSION"),
     }
 }
 

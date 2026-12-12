@@ -92,6 +92,7 @@ mod notifications_program_finish;
 #[cfg(unix)]
 mod output_read_window;
 mod pane_close;
+mod park_agent_command;
 mod project_observe_at_rest;
 mod project_watch_burst;
 mod read_paths;

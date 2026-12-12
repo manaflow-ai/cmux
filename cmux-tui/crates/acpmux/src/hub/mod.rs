@@ -74,6 +74,17 @@ mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
 mod history_bytes;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "indexed_kinds_tests.rs"]
+mod indexed_kinds_tests;
+mod resume_gate;
+mod shared_row;
+
+#[cfg(all(test, acpmux_tests_hub))]
+pub(crate) use shared_row::MAX_HELD_ROWS;
+#[cfg(test)]
+pub(crate) use shared_row::held_rows;
+pub use shared_row::{EventRow, SharedRow};
 // A turn ends when its agent ends it; the steers it runs on with are the next turn's.
 mod carried_turn;
 mod catalog_reload;
@@ -107,6 +118,7 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+mod live_chat;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -224,6 +236,7 @@ pub mod ledger;
 mod ledger_hub_tests;
 mod lifecycle;
 pub mod lineage;
+pub(crate) mod list_flight;
 pub(crate) mod list_guard;
 mod list_order;
 pub(crate) mod list_tee;
@@ -264,9 +277,11 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
+mod muse_effort;
 mod outside_hooks;
 mod turn_terminal;
 use message_key::message_key;
+mod fork_lineage;
 mod moved_forward;
 mod moved_prompt_fence;
 pub(crate) mod native_history;
@@ -302,6 +317,7 @@ pub(crate) mod peer_cache_disk;
 #[cfg(test)]
 mod peer_cache_disk_tests;
 mod peer_closed_bound;
+mod peer_cold;
 #[cfg(all(test, target_os = "linux"))]
 mod peer_flap_soak;
 mod peer_grace;
@@ -324,6 +340,7 @@ pub(crate) mod permission_modes;
 mod permissions;
 pub mod person;
 pub(crate) mod reply_slot;
+mod reply_to;
 /// Four session states, never unknown (`hub/session_state.rs`).
 pub(crate) mod session_state;
 #[cfg(any(test, feature = "test-support"))]
@@ -356,6 +373,7 @@ mod prompt_accept_tests;
 // The account's rate limit holds every turn of a chat until its reset.
 pub(crate) mod prompt_admission;
 mod prompt_attribution;
+mod prompt_dedupe_index;
 pub(crate) mod prompt_images;
 mod prompt_ledger;
 mod prompt_line;
@@ -420,6 +438,7 @@ pub(crate) mod settled_view;
 mod shared;
 mod turns_file;
 pub use shared::Shared;
+mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -582,6 +601,7 @@ mod workflow_activity;
 pub(crate) mod workflow_ci;
 pub(crate) mod workflow_index;
 mod workflow_runs;
+mod workspace_roster;
 pub(crate) mod worktree_care;
 mod wrap_up_offer;
 mod xai;
@@ -757,13 +777,7 @@ impl WaitReason {
     }
 }
 
-/// True when a permission request is an agent's question (`questions.rs`): what tells the
-/// person about it says the agent asks, never that it needs a permission.
-pub(crate) fn is_question(request: &Value) -> bool {
-    questions::needs_person(request)
-}
-
-pub(crate) use questions::question_prompt;
+pub(crate) use questions::{is_question, question_prompt};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -812,126 +826,6 @@ pub struct HubEvent {
     /// asked for batches (`peerRowBatches`, `server::deliver`) hears the burst as one
     /// `_acpmux/peer_rows_changed` after its last row instead of each row's `session_changed`.
     pub peer_batch: bool,
-}
-
-/// A [`HubEvent`]'s cells its receivers share: its row without its tools, with them, and with
-/// them but no time breakdown (a client that draws none: its `initialize`'s `omitTimeBreakdown`,
-/// or an attach's, `SubOpts::omit_time_breakdown`), a peer's row parsed (`peers`, indexed by
-/// [`EventRow::peer_cell`]), and the clock of its fan-out to the connections
-/// (`gauges::FanoutClock`).
-#[derive(Debug, Default)]
-pub struct EventRow {
-    pub cells: [SharedRow; 3],
-    /// A peer's row as `session_changed` carries it, parsed once per record: without and with
-    /// tools, each with and without its time breakdown.
-    pub peers: [SharedRow; 4],
-    pub fanout: crate::gauges::FanoutClock,
-}
-
-impl EventRow {
-    /// The cell of a peer's row for a connection that wants its `tools` and, when `lean`, no
-    /// time breakdown.
-    pub fn peer_cell(&self, tools: bool, lean: bool) -> &SharedRow {
-        let [full, full_lean, tooled, tooled_lean] = &self.peers;
-        match (tools, lean) {
-            (false, false) => full,
-            (false, true) => full_lean,
-            (true, false) => tooled,
-            (true, true) => tooled_lean,
-        }
-    }
-
-    /// The last receiver took the event: every row held for the others goes now.
-    pub fn release(&self) {
-        for cell in self.cells.iter().chain(&self.peers) {
-            cell.release();
-        }
-    }
-}
-
-/// How many rows, over every event, are held for receivers that have not sent them yet. A held
-/// row is a built tree (a full one carries up to 512 time spans), so the bound is a count: past
-/// it a row is shared only while a receiver sends it, as before.
-pub(crate) const MAX_HELD_ROWS: usize = 256;
-
-static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
-
-/// Rows held now, over every event (a gauge for the tests).
-#[cfg(test)]
-pub(crate) fn held_rows() -> usize {
-    HELD_ROWS.load(Ordering::Acquire)
-}
-
-/// One record's row, shared by the connections sending it. It is held until the event's last
-/// receiver takes it (`EventRow::release`, called by `server::fanout`), so one build serves all N
-/// connections, not one per connection that found it let go. The event ring keeps its last
-/// 8,192 events (`Events::new`), so a row each event kept stayed until 8,192 later records pushed
-/// it out: a full row carries up to 512 time spans, the tools and the MCP servers as `Value`s,
-/// and huge-blue's daemon grew about 1.1 GB an hour to 17 GB (cmuxterm-hq#14649); a lane VM's
-/// held 1.6 million spans in 6.4 GB after 6 hours. So the hold is bounded three ways: only for an
-/// event still owed to two or more connections, at most [`MAX_HELD_ROWS`] rows over every event,
-/// and dropped when the last receiver takes it or the event itself is dropped. A receiver that
-/// never takes it (a lag, a closed connection) keeps a slot only until the ring lets the event go.
-#[derive(Debug, Default)]
-pub struct SharedRow(std::sync::Mutex<Slot>);
-
-#[derive(Debug, Default)]
-struct Slot {
-    /// The row while a receiver still holds it, held or not.
-    seen: std::sync::Weak<Value>,
-    /// The row kept for the receivers to come (counted in [`HELD_ROWS`]).
-    held: Option<Arc<Value>>,
-}
-
-impl Slot {
-    fn release(&mut self) {
-        if self.held.take().is_some() {
-            HELD_ROWS.fetch_sub(1, Ordering::AcqRel);
-        }
-    }
-}
-
-impl Drop for SharedRow {
-    fn drop(&mut self) {
-        self.0.get_mut().unwrap_or_else(|e| e.into_inner()).release();
-    }
-}
-
-impl SharedRow {
-    /// The row a watcher is still sending, else `build`'s, which the next one shares. Kept no
-    /// longer than a receiver sends it.
-    pub(crate) fn get_or_build(&self, build: impl FnOnce() -> Option<Value>) -> Option<Arc<Value>> {
-        self.get_or_build_for(0, build)
-    }
-
-    /// As [`SharedRow::get_or_build`], and the row is kept for the `owed` connections yet to take
-    /// the event (`FanoutClock::owed`) when two or more do and the global bound allows.
-    pub(crate) fn get_or_build_for(
-        &self,
-        owed: usize,
-        build: impl FnOnce() -> Option<Value>,
-    ) -> Option<Arc<Value>> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(row) = slot.seen.upgrade() {
-            return Some(row);
-        }
-        let row = Arc::new(build()?);
-        slot.seen = Arc::downgrade(&row);
-        // `seen` upgraded to nothing, so nothing is held: a new hold takes a slot or none.
-        if owed > 1 {
-            if HELD_ROWS.fetch_add(1, Ordering::AcqRel) < MAX_HELD_ROWS {
-                slot.held = Some(row.clone());
-            } else {
-                HELD_ROWS.fetch_sub(1, Ordering::AcqRel);
-            }
-        }
-        Some(row)
-    }
-
-    /// Lets go of the row kept for later receivers.
-    pub(crate) fn release(&self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -1017,9 +911,9 @@ pub struct TurnInfo {
     /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
     /// The paired device that sent this Web turn while every Web prompt and steer in it came from
-    /// it (`Hub::owner_phone_full_access` reads it again), or the app-pane phone that started this
-    /// Local turn (`Hub::turn_device`); None for another Local turn, one another client touched and
-    /// one recovered after a restart. Narrowed beside `control`, under the turn lock (P1-F1).
+    /// it (`Hub::owner_phone_full_access` reads it again), or the phone served as the app that
+    /// sent this Local turn (`Hub::turn_device`), after a restart too; None for the Mac app's own
+    /// and one another client touched. Narrowed beside `control`, under the turn lock (P1-F1).
     pub device: Option<String>,
 }
 
@@ -1187,10 +1081,16 @@ pub struct Hub {
     pub(crate) evicted: evict::Tier,
     /// The deleted chats inside their grace, out of the map (`soft_delete.rs`).
     pub(crate) deleted: soft_delete::Deleted,
+    /// Each name that named an answering session, kept after it is gone (`reply_to.rs`).
+    pub(super) reply_to: StdMutex<crate::reply_to::Table>,
     spoken_handle_renames: StdMutex<()>,
     /// Session ids whose metadata is still live. Closed records remain in `sessions` and on
     /// disk for history, search, export and restore, but list/peer hot paths never walk them.
     pub(super) live_session_ids: StdMutex<std::collections::HashSet<String>>,
+    /// Session ids whose agent is running or waiting for a permission (ready, running or waiting).
+    /// This is the bounded count peer health reports; closed and idle records stay in `sessions`
+    /// for history and are never walked for it.
+    pub(super) agent_session_ids: StdMutex<std::collections::HashSet<String>>,
     /// Serialized summaries for closed sessions (`closed_rows.rs`). Metadata commits replace the
     /// row before the next list, so no list rebuilds closed-session projections, and a list
     /// page copies their bytes unparsed.
@@ -1302,6 +1202,9 @@ pub struct Hub {
     /// a save writes only what changed. Entries are removed with the peer.
     pub(super) peer_cache_writers:
         StdMutex<HashMap<String, Arc<StdMutex<peer_cache_disk::OnDisk>>>>,
+    /// Peers whose rows are on disk only (`peer_cold.rs`): `None` while cold, `Some(at)` once a
+    /// list that named the peer read them back at `at`. A cold peer's cache is never saved over.
+    pub(super) cold_peers: StdMutex<HashMap<String, Option<std::time::Instant>>>,
     /// Bounds concurrent cache serialization/fsync work; notice application never waits on it.
     pub(super) cache_write_gate: Arc<StdMutex<()>>,
     #[cfg(test)]
@@ -1459,6 +1362,8 @@ pub struct Hub {
     pub(super) pending_forks: fork_cancel::PendingForks,
     /// A log retention pass runs (`hub/retention.rs`): one at a time per hub.
     pub(super) retention_running: Arc<AtomicBool>,
+    /// The store pressure check's last walk of the sessions folder (`hub/store_pressure.rs`).
+    pub(super) store_pressure_memo: StdMutex<store_pressure::Memo>,
     pub(super) handoffs: handoff::Handoffs,
     /// New agents run under agent hosts (`enable_agent_hosts`).
     pub(super) agent_hosts: AtomicBool,
@@ -1791,21 +1696,3 @@ pub(super) struct SummaryStamp {
 }
 
 pub(crate) use crate::protocol::merge_mux_meta;
-
-/// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked
-/// leaves the daemon on the session list and whatever the load finished before the panic
-/// (the logs on disk are untouched; the next start reads them again), and says so in the
-/// daemon log: an answer from that state beats `attach` and prompts that never answer.
-struct LogsReady<'a>(&'a tokio::sync::watch::Sender<bool>);
-
-impl Drop for LogsReady<'_> {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            tracing::error!(
-                "reading the chat logs panicked; chats answer from the session list without \
-                 the rest of the load (queues, cut-off turns, log tails)"
-            );
-        }
-        self.0.send_replace(true);
-    }
-}

@@ -6,7 +6,7 @@
 // the one add call and to the Keychain from there; the page keeps no copy.
 import { isDefaultChoice } from "../../agent-session/acpmux/defaultChoice";
 import { BUNDLED_MODEL_CATALOG, type EffortValue } from "../../agent-session/acpmux/modelCatalogData";
-import { isModelRouterKind } from "../../agent-session/acpmux/routerKinds";
+import { isPickerHarness } from "../../agent-session/acpmux/routerKinds";
 import { parseHarnessIconSpec, rememberHarnessIcons } from "../../agent-session/shared/harnessIcons";
 import type { PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
@@ -196,10 +196,14 @@ export function parseBackends(answer: unknown): HomeChiefBackend[] {
   return ids
     .filter((id) => {
       const entry = map[id] ?? {};
-      const kind = typeof entry.kind === "string" ? entry.kind : undefined;
+      // The model picker's rule (`isPickerHarness`), then what a Chief cannot run on: an internal
+      // or transport-variant id, a Chief harness under another id (the brain's `harness_gate`
+      // refuses it), and an unpickable profile. No Settings > Models filter: every harness the
+      // person has shows, as in the model picker (#79893).
+      if (!isPickerHarness(entry)) return false;
       if (HIDDEN_CHIEF_BACKENDS.has(id.toLowerCase())) return false;
-      if (kind === "terminal" || isModelRouterKind(kind)) return false;
-      if (entry.pickable === false || entry.pickerHidden === true) return false;
+      if (entry.family === "chief") return false;
+      if (entry.pickable === false) return false;
       return true;
     })
     .map((id) => {

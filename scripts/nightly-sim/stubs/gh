@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""A `gh` for nightly-sim: answers the reads a simulated step makes from the world file, refuses the rest.
+
+NIGHTLY_SIM_WORLD names the world JSON the simulator wrote for this step:
+  {"api": {"repos/O/R/git/ref/heads/nightly-next": {...}, "repos/O/R/actions/runs/1": {...}, ...},
+   "run_list": [{"headSha": ..., "url": ..., "databaseId": ...}]}
+`gh api PATH` answers api[PATH] (or api[PATH without its query]); `gh run list` answers run_list; `--jq` is applied
+with jq -r, as gh prints it. `gh workflow run` is recorded and succeeds. Anything else exits 1, as a refused or failed
+API read does in CI, so the step under test takes its own "unknown" path. Every call goes to NIGHTLY_SIM_CALLS.
+"""
+import json
+import os
+import subprocess
+import sys
+
+args = sys.argv[1:]
+world = json.load(open(os.environ["NIGHTLY_SIM_WORLD"])) if os.environ.get("NIGHTLY_SIM_WORLD") else {}
+log = os.environ.get("NIGHTLY_SIM_CALLS")
+
+
+def record(line):
+    if log:
+        with open(log, "a") as handle:
+            handle.write(line + "\n")
+
+
+def option(name):
+    for i, a in enumerate(args):
+        if a == name and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def emit(value, what):
+    jq = option("--jq") or option("-q")
+    if jq is None:
+        print(json.dumps(value))
+        return 0
+    proc = subprocess.run(["jq", "-r", jq], input=json.dumps(value), capture_output=True, text=True)
+    record(f"{what} --jq {jq[:60]!r} -> exit {proc.returncode} {proc.stdout.strip()[:80]!r}")
+    sys.stdout.write(proc.stdout)
+    return proc.returncode
+
+
+if args[:1] == ["api"]:
+    skip = {option("--jq"), option("-q"), option("--method"), option("-X")}
+    path = next((a for a in args[1:] if not a.startswith("-") and a not in skip), "")
+    api = world.get("api") or {}
+    value = api.get(path, api.get(path.split("?", 1)[0]))
+    if value is None:
+        record(f"gh api {path} -> unstubbed (exit 1)")
+        sys.exit(1)
+    record(f"gh api {path} -> answered")
+    sys.exit(emit(value, f"gh api {path}"))
+if args[:2] == ["run", "list"]:
+    record("gh run list -> world run_list")
+    sys.exit(emit(world.get("run_list") or [], "gh run list"))
+if args[:2] == ["workflow", "run"]:
+    record("gh " + " ".join(args) + " -> dispatched (stub)")
+    sys.exit(0)
+record("gh " + " ".join(args) + " -> unstubbed (exit 1)")
+sys.exit(1)

@@ -73,4 +73,10 @@ grep -q "$INSPECTOR" "$TMP/bundles-inspector.log" || fail "bundles-inspector: th
 (cd "$src/webviews" && node scripts/pages/gen-strings.mjs --check) || fail "the build did not write fresh strings tables"
 git -C "$src" check-ignore -q "$STRINGS" || fail "$STRINGS is not ignored"
 
+# An --out-root build (the PR-time compile preflight) skips the in-tree check; it must
+# still fail on a stale committed page (the esbuild bump in #78374 merged one stale).
+stale_commit
+run_case bundles-out-root-inspector ./scripts/cmux-next/build-web-bundles.sh --out-root "$TMP/out-root"
+grep -q "$INSPECTOR" "$TMP/bundles-out-root-inspector.log" || fail "bundles-out-root-inspector: the message does not name $INSPECTOR"
+
 echo "web-bundles-readonly-sources: ok"

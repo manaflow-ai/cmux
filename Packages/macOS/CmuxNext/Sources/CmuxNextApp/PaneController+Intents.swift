@@ -139,8 +139,8 @@ extension PaneController {
         // answer above still wins when it comes.
         let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
         // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t).
-        if fromSelectedTab, text == nil, page == nil,
-           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd) {
+        if fromSelectedTab, page == nil,
+           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, typing: text) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }
@@ -165,7 +165,7 @@ extension PaneController {
             defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
             do {
                 var start = startCwd
-                if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
+                if let agent, let agentCwd = await agent.workingContext()?.cwd, await WorkingURL.isDirectoryOffMain(agentCwd) { start = agentCwd }
                 let target = try await daemon.store.daemonTarget(handle)
                 // `program` (a Cloud v2 chat's machine terminal): the tab's own program, so `text` is never typed into a shell.
                 var ran: SurfaceCreated?
@@ -203,7 +203,7 @@ extension PaneController {
         // task-owner: the selected agent's cwd, read while the stand-in shows (#16620)
         let agentCwd = agent.map { agent in
             Task { @MainActor () -> String? in
-                guard let cwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(cwd) else { return nil }
+                guard let cwd = await agent.workingContext()?.cwd, await WorkingURL.isDirectoryOffMain(cwd) else { return nil }
                 return cwd
             }
         }

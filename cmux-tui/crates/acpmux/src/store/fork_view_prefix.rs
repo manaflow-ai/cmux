@@ -38,6 +38,21 @@ impl ForkView {
         super::turn_index::default_turn_offsets_before(self, id, before, max_turns)
     }
 
+    /// A fork's own log has no turn index of its own: only a chat with no fork reference reads
+    /// its inner store's warm index.
+    pub(super) fn warm_turn_offsets_before_fork(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        let _held = self.shared();
+        if self.reference(id)?.is_none() {
+            return self.inner.warm_turn_offsets_before(id, before, max_turns);
+        }
+        Ok(None)
+    }
+
     pub(super) fn turn_offset_at_or_before_fork(
         &self,
         id: &str,

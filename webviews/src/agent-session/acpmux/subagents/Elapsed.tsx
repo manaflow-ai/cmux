@@ -6,10 +6,20 @@
 // line joins, ends or changes its words) and the second changes one text node, in place: no element is
 // added or removed, and the time's tabular figures (`acpmux-summary-meta`) keep its width from moving
 // what sits beside it.
-import { useState, type ReactNode } from "react";
+import { use, useState, type ReactNode } from "react";
 import { Clock } from "../../../ui/Typography";
 import { formatDuration } from "../conversation/turns";
+import { ElapsedUnits } from "./elapsedUnits";
 import { useNow } from "./subagentGroupModel";
+
+/// A duration's units, each its own span (elapsedUnits.ts).
+function DurationUnits({ text }: { text: string }): ReactNode {
+  return text.split(" ").map((part, place) => (
+    <span key={part.replace(/[\d.]+/g, "")} data-elapsed-place={place}>
+      {place === 0 ? part : ` ${part}`}
+    </span>
+  ));
+}
 
 /// How long something has run, as formatDuration writes it: from `since` to `until`, or to now while
 /// `until` is unset, then ticking each second on the page clock (subagentGroupModel.ts `useNow`, which
@@ -29,10 +39,12 @@ export function Elapsed({
   ended?: boolean;
   clock?: string;
 }): ReactNode {
+  const units = use(ElapsedUnits);
   const now = useNow(until === undefined && !ended);
   const [stoppedAt, setStoppedAt] = useState<number | undefined>(ended ? now : undefined);
   if (ended && stoppedAt === undefined) setStoppedAt(now);
   else if (!ended && stoppedAt !== undefined) setStoppedAt(undefined);
   const text = formatDuration(Math.max(0, (until ?? (ended ? (stoppedAt ?? now) : now)) - since));
-  return clock === undefined ? text : <Clock className={clock} text={text} />;
+  if (clock !== undefined) return <Clock className={clock} text={text} />;
+  return units ? <DurationUnits text={text} /> : text;
 }

@@ -204,9 +204,13 @@ export function useListDock(
     };
     measure(false);
     let toGrow = () => 0;
+    let settle = () => {};
     // Two queries and no layout while the queue is as read.
     shown.queue = () => {
-      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) measure(false, toGrow());
+      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) {
+        settle();
+        measure(false, toGrow());
+      }
     };
     const unmounted = () => {
       shown.queue = undefined;
@@ -214,10 +218,14 @@ export function useListDock(
     if (typeof ResizeObserver === "undefined") return unmounted;
     const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list);
     toGrow = motion.toGrow;
+    settle = motion.settle;
     const stackObserver = new ResizeObserver(motion.resized);
     stackObserver.observe(targetDock);
     // The view's own resize moves the stack's reach with no motion of the stack's.
-    const viewObserver = new ResizeObserver(() => measure(true, motion.toGrow()));
+    const viewObserver = new ResizeObserver(() => {
+      motion.settle();
+      measure(true, motion.toGrow());
+    });
     viewObserver.observe(view);
     return () => {
       stackObserver.disconnect();

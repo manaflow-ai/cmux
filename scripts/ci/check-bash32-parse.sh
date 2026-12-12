@@ -19,10 +19,12 @@
 # Why not by default: the nightly signs with this file from its own commit but checks the build's tree, which can be
 # older (nightly.yml "Parse signing and notarize scripts"), and an older tree has no skip lines.
 #
+# Each $( ... ) body is parsed too, as bash 3.2 parses it when it runs (scripts/ci/bash32_comsub_check.py): `-n` alone
+# passes a case pattern with no leading paren inside $( ), which macOS /bin/bash then refuses (cmux#78446).
 # --no-parse leaves the parse out (a Linux runner with no bash 3.2; CMUX_PARSE_BASH picks the bash that parses).
 # Exits 1 and names each file (and line) that fails.
 #
-# A script that never runs under macOS /bin/bash (a Linux-only job, a cmux-vmd host) or needs bash 4 on purpose says
+# A script that never runs under macOS /bin/bash (a Linux-only job or host) or needs bash 4 on purpose says
 # so on a line of its own, and is skipped:
 #   # bash32-parse: skip (WHY)
 # A line only Linux reaches (behind /proc, flock or a Linux runner's variable) ends with `# bash32-parse: ok (WHY)`.
@@ -48,6 +50,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 PARSE_BASH="${CMUX_PARSE_BASH:-/bin/bash}"
+SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="${CMUX_PARSE_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$ROOT_DIR"
 
@@ -111,7 +114,8 @@ if [ -s "$work/present" ]; then
       web/services/vms/images/*)
         echo "$script:(the Linux VM images; a line added here rebakes the devbox image)" >>"$work/skips"; continue ;;
     esac
-    first="$(head -n 1 "$script" 2>/dev/null || true)"
+    first=""
+    IFS= read -r first 2>/dev/null <"$script" || true
     case "$first" in
       '#!'*zsh*|'#!'*ksh*|'#!'*fish*) echo "$script:(not bash: ${first%%[[:space:]]})" >>"$work/skips" ;;
     esac
@@ -132,10 +136,6 @@ if [ "$every" = 1 ] && [ -s "$work/missing" ]; then
 fi
 while IFS= read -r script; do
   checked=$((checked + 1))
-  if [ "$parse" = 1 ] && ! "$PARSE_BASH" -n "$script"; then
-    echo "::error file=$script::does not parse under $PARSE_BASH" >&2
-    failed=1
-  fi
   # bash 4 builtins parse under 3.2 but fail when run (exit 127): the kit's simulator step died on mapfile from
   # #60888 on. A script named for the Mac runs on its /bin/bash. (--every reads every script for more, below.)
   if [ "$every" = 0 ]; then
@@ -149,6 +149,16 @@ while IFS= read -r script; do
     esac
   fi
 done <"$work/check"
+
+# Run `bash -n` and the $( ... ) body parse in parallel across workers (with --check-syntax): parsing ~1,500 scripts
+# serially took 66-77 s on macOS builders. `bash -n` never parses a $( ... ) body: bash 3.2 parses it again only when
+# it runs, and that parse ends a bare case pattern (`arm64|aarch64)`) or misreads a heredoc with an apostrophe
+# (cmux#78446). bash32_comsub_check.py has the bash under test parse both `-n` and every body, with nothing run.
+if [ "$parse" = 1 ] && [ -s "$work/check" ]; then
+  if ! python3 -I "$SELF_DIR/bash32_comsub_check.py" --bash "$PARSE_BASH" --check-syntax --files-from "$work/check"; then
+    failed=1
+  fi
+fi
 
 if [ "$every" = 1 ]; then
   # What bash 3.2 lacks, each named with the bash that added it. A comment, a line marked `# bash32-parse: ok (WHY)`
@@ -214,6 +224,10 @@ function check(file, n, raw, q, body,   s, e) {
   if (e ~ /[$](EPOCHSECONDS|EPOCHREALTIME|BASHPID|SRANDOM|BASH_ARGV0)([^A-Za-z0-9_]|$)/ || e ~ /[$][{](EPOCHSECONDS|EPOCHREALTIME|BASHPID|SRANDOM|BASH_ARGV0)[}]/) hit(file, n, "a variable bash 3.2 does not set ($EPOCHSECONDS, $BASHPID, ...)", raw)
   if (body) return
   # Commands and syntax.
+  # bash 3.2 reads a $( ) to its first unquoted `)`, so a case pattern without its optional `(` ends the substitution
+  # there; `bash -n` passes, and the line fails only when it runs (gh_budget_wait.sh's job_deadline, nightly run
+  # 48347851786: "command substitution: line 162: syntax error", then "l: unbound variable").
+  if (caseinsub(q)) hit(file, n, "a case pattern without its ( inside $( ) (bash 3.2 ends the substitution at its ); write (pattern))", raw)
   # A command word: at the start, after ; & | ( { ! $( or a keyword, after `builtin` or `command`, after VAR=value
   # prefixes (IFS= mapfile), or first in a `bash -c '...'` string.
   if (s ~ /(^|[;&|({!]|[$][(]|(^|[^A-Za-z0-9_-])(then|do|else|if|elif|while|until|time|builtin|command)[ \t]|-c[ \t]+['"])[ \t]*([A-Za-z_][A-Za-z0-9_]*=[^ \t;]*[ \t]+)*(mapfile|readarray|coproc)([ \t]|$)/) hit(file, n, "mapfile / readarray / coproc (bash 4.0)", raw)
@@ -232,6 +246,21 @@ function check(file, n, raw, q, body,   s, e) {
   if (s ~ /[{]-?[0-9]+[.][.]-?[0-9]+[.][.]-?[0-9]+[}]/) hit(file, n, "{a..b..step} brace step (bash 4.0)", raw)
   if (s ~ /[{]-?0[0-9]+[.][.]-?[0-9]+[}]/) hit(file, n, "{01..10} zero-padded brace range (bash 4.0)", raw)
   if (s ~ /(;;&|[^;&];&)([ \t]|$)/) hit(file, n, ";& / ;;& case fall-through (bash 4.0)", raw)
+}
+# caseinsub(Q): Q (a masked line) has a `case ... in` inside an open $( ) with a pattern that does not start with `(`.
+# One line only: a $( ) spread over lines is not read.
+function caseinsub(q,   rest, off, pre, d, tail) {
+  rest = q; off = 0
+  while (match(rest, /(^|[;&|({ \t])case[ \t]+[^;]*[ \t]in([ \t]|$)/)) {
+    pre = substr(q, 1, off + RSTART)
+    tail = substr(rest, RSTART + RLENGTH)
+    off += RSTART + RLENGTH - 1; rest = tail
+    d = gsub(/[$][(]/, "&", pre) - gsub(/[)]/, "&", pre)
+    if (d <= 0) continue
+    sub(/(^|[; \t])esac([; \t)]|$).*$/, "", tail)
+    if (tail ~ /^[ \t]*[^( \t]/ || tail ~ /;;[ \t]*[^( \t;]/) return 1
+  }
+  return 0
 }
 function flush(   i) { for (i = 1; i <= nbody; i++) check(bodyfile, bodyline[i], bodytext[i], bodymask(bodytext[i]), 0); nbody = 0 }
 # A heredoc body's own quotes, with no state carried from the script around it.

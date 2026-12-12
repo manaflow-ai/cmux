@@ -8,7 +8,6 @@
 //! A fake peer `studio` serves one chat, `remote-lane` named `lane`, and records every
 //! `_acpmux/computer_use_call` it gets.
 
-use crate::daemon_env;
 // This process runs no agent; the hub only links to the fake peer.
 
 use acpmux::config::{Config, StoreMode};

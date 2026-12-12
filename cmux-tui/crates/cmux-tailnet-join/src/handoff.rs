@@ -38,10 +38,12 @@ pub const STAGED_STATE_FILE: &str = "/run/cmux-tailnet/node.state";
 /// the caller holds in memory and writes, whatever a broken machine prints.
 pub const MAX_STATE_BYTES: usize = 256 * 1024;
 
-/// Stops `tailscaled` (a systemd unit, else the process), as used by both scripts.
+/// Stops `tailscaled` (a systemd unit, else the process), as used by both scripts. Looks every
+/// 50 ms (10 s at most): on the old holder this wait is inside the user's gap, and a 200 ms look
+/// added ~100 ms to every move on average.
 const STOP: &str = "if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then root systemctl disable --now tailscaled >/dev/null 2>&1 || root systemctl stop tailscaled >/dev/null 2>&1 || true; fi; \
 root pkill -x tailscaled >/dev/null 2>&1 || true; \
-i=0; while pgrep -x tailscaled >/dev/null 2>&1; do i=$((i+1)); [ $i -gt 50 ] && { echo 'cmux-tailnet: tailscaled did not stop' >&2; exit 3; }; sleep 0.2; done";
+i=0; while pgrep -x tailscaled >/dev/null 2>&1; do i=$((i+1)); [ $i -gt 200 ] && { echo 'cmux-tailnet: tailscaled did not stop' >&2; exit 3; }; sleep 0.05; done";
 
 /// Starts `tailscaled` on [`STATE_FILE`]: the systemd unit where there is one, else a detached
 /// process with the package's default flags.
@@ -49,20 +51,27 @@ const START: &str = "if command -v systemctl >/dev/null 2>&1 && [ -d /run/system
 else root mkdir -p /var/run/tailscale; root setsid tailscaled --state=/var/lib/tailscale/tailscaled.state --socket=/var/run/tailscale/tailscaled.sock </dev/null >>/var/log/cmux-tailnet-tailscaled.log 2>&1 & fi";
 
 /// Once the node is `Running` on the new holder: start a WireGuard handshake from here to every
-/// online peer (one TSMP ping each, `tailscale ping --tsmp`, detached, at most 64 peers, 3 s at
-/// worst; milliseconds when the peer answers).
+/// online peer (at most 64, detached): disco pings (`tailscale ping`, 0.2 s each, at most 20 rounds)
+/// until the peer answers two in a row by any path, then one TSMP ping (`tailscale ping --tsmp`, 3 s
+/// at worst; sent anyway after the 20th round).
 ///
-/// Why: the new holder's first map request carries its new disco key before it has found its
-/// own endpoints, so control pushes peers the new disco key next to the old holder's endpoints.
-/// A peer (the user's laptop) drops its session on the disco change, sends one handshake down
-/// that dead path, and WireGuard retries only after REKEY_TIMEOUT (5 s), even though the right
-/// endpoint arrives about 0.8 s later: the laptop saw ~7 s instead of ~2.5 s on 9 of 20 moves
-/// (`testing/handoff-e2e.sh`, verbose tailscaled logs). A handshake started from this side
-/// reaches the peer from this machine's real endpoint and gives it a session at once. TSMP runs
-/// through WireGuard but around the packet filter, so it works where the policy refuses this
-/// node dialing the user's devices. A disco ping alone starts no handshake (it did not help);
-/// disco pings before the TSMP ping delayed the handshake past its use (measured worse).
-const PEER_KICK: &str = "( i=0; until tailscale status --json --peers=false 2>/dev/null | tr -d '\\n' | grep -q '\"Addrs\": *\\[ *\"'; do i=$((i+1)); [ $i -gt 20 ] && break; sleep 0.1; done; tailscale status --self=false 2>/dev/null | awk '($1 ~ /^100\\./ || $1 ~ /^fd7a:/) && $0 !~ / offline/ {print $1}' | head -n 64 | while read -r ip; do tailscale ping --tsmp -c 1 --timeout 3s \"$ip\" & done; wait ) </dev/null >/dev/null 2>&1 &";
+/// Why: control pushes peers the new disco key while the old holder's endpoint is still the path
+/// they trust. A peer (the user's laptop) that has not applied the new key yet drops this side's
+/// disco ping and answers this side's first handshake down the old holder's dead path; WireGuard
+/// then starts no new handshake on either side for REKEY_TIMEOUT (5 s), and this side's own
+/// disco pings back off for 5 s too. The laptop saw ~6.5 s instead of ~1.5 s on 13 of 33 moves with
+/// Tailscale v1.104.7 (`testing/handoff-e2e.sh`, tcpdump on the laptop: the single disco ping went
+/// unanswered, the handshake response went to the old VM). A disco reply means the peer holds the
+/// new key; it does not mean the peer moved off the old path: that takes the peer's own disco ping
+/// to this side answered, which it sends on hearing ours, about a round trip later (one reply only:
+/// 1 of 40 moves still answered the handshake down the dead path, 1 ms early). A second reply in a
+/// row comes after that round trip, so the handshake sent after it lands. The CLI's disco
+/// pings are not rate limited like magicsock's own. TSMP runs through WireGuard but around the
+/// packet filter, so it works where the policy refuses this node dialing the user's devices.
+/// `--until-direct=false`: a peer reachable only through DERP answers too.
+/// `pk IP CMD...` runs CMD on the disco pong's line, not when the disco ping exits: the CLI sleeps 1 s
+/// after every pong, even with `-c 1`.
+const PEER_KICK: &str = "pk() { p=$1; shift; tailscale ping --until-direct=false -c 1 --timeout 0.2s \"$p\" 2>/dev/null | { grep -q '^pong' && \"$@\"; }; }; ( i=0; until tailscale status --json --peers=false 2>/dev/null | tr -d '\\n' | grep -q '\"Addrs\": *\\[ *\"'; do i=$((i+1)); [ $i -gt 20 ] && break; sleep 0.1; done; tailscale status --self=false 2>/dev/null | awk '($1 ~ /^100\\./ || $1 ~ /^fd7a:/) && $0 !~ / offline/ {print $1}' | head -n 64 | while read -r ip; do ( j=0; until pk \"$ip\" pk \"$ip\" tailscale ping --tsmp -c 1 --timeout 3s \"$ip\"; do j=$((j+1)); [ $j -ge 20 ] && { tailscale ping --tsmp -c 1 --timeout 3s \"$ip\"; break; }; done ) & done; wait ) </dev/null >/dev/null 2>&1 &";
 
 /// One exec on the old holder: stop `tailscaled`, print its state as one base64 word, print the
 /// machine's clock at the stop. The state file stays on the machine until [`forget_command`], so

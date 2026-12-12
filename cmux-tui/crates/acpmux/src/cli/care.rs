@@ -25,7 +25,7 @@ use cmux_worktree_care::inventory::now_ms;
 use serde_json::json;
 
 use crate::care_machine::{self, Ask, Tick};
-use crate::cli::output::print_json;
+use crate::output::print_json;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum CareCmd {

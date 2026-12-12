@@ -74,14 +74,14 @@ pub(crate) enum Shell {
 /// The [`Shell`] `env` describes.
 pub(crate) fn shell_of(env: impl Fn(&str) -> Option<String>) -> Shell {
     let set = |key: &str| env(key).is_some_and(|v| !v.trim().is_empty());
-    if crate::cli::sender::in_session(&env) {
+    if crate::sender::in_session(&env) {
         return Shell::Acpmux;
     }
     if !set("CLAUDECODE") {
         return Shell::Other;
     }
     // `ACPMUX_FROM` names a sender for a send; it does not change which chat this shell is.
-    let chat = |key: &str| if key == crate::cli::sender::FROM_ENV { None } else { env(key) };
+    let chat = |key: &str| if key == crate::sender::FROM_ENV { None } else { env(key) };
     match crate::cli::reply_address::auto_register_in(chat, false) {
         Some(want) => Shell::Claude { proposed: want.name },
         None => Shell::ClaudeNoInbox,
@@ -121,7 +121,7 @@ pub(crate) fn explain_text(program: &str, host: &str, shell: &Shell, mac: bool) 
 pub(crate) async fn dispatch(args: RegisterArgs, json_out: bool) -> Result<()> {
     let print = |v: &Value| {
         if json_out {
-            crate::cli::output::print_json(v);
+            crate::output::print_json(v);
         }
     };
     match args {
@@ -146,7 +146,7 @@ pub(crate) async fn dispatch(args: RegisterArgs, json_out: bool) -> Result<()> {
 pub(crate) fn explain(json_out: bool) -> Result<()> {
     let shell = shell_of(|key| std::env::var(key).ok());
     let mac = cfg!(target_os = "macos");
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     let host = crate::host_pressure::host_name();
     if json_out {
         let (kind, proposed) = match &shell {
@@ -156,7 +156,7 @@ pub(crate) fn explain(json_out: bool) -> Result<()> {
             Shell::Other => ("other", None),
         };
         let command = proposed.as_ref().filter(|_| mac).map(|n| format!("{program} register {n}"));
-        crate::cli::output::print_json(&json!({
+        crate::output::print_json(&json!({
             "registered": false, "shell": kind, "proposed": proposed, "command": command,
             "host": host, "supported": mac,
         }));
@@ -222,11 +222,11 @@ pub(crate) async fn run(name: String, code: Option<String>, json_out: bool) -> R
     });
     let v = client.request(crate::rpc::method::MUX_REGISTER, params).await?;
     if json_out {
-        crate::cli::output::print_json(&v);
+        crate::output::print_json(&v);
     } else {
         let hook = hook_installed(&settings_path());
         let host = crate::host_pressure::host_name();
-        println!("{}", answer_text(crate::cli::entry::program(), &host, &name, &v, hook));
+        println!("{}", answer_text(crate::program_name::program(), &host, &name, &v, hook));
     }
     Ok(())
 }
@@ -272,7 +272,7 @@ pub(crate) fn list_text(program: &str, v: &Value, hook: bool, settings: &Path) -
 /// `acpmux register --list`.
 pub(crate) async fn list(json_out: bool) -> Result<()> {
     let client = crate::daemon::connect(true).await?;
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     let answer = client.request(crate::rpc::method::MUX_REGISTER, json!({"list": true})).await;
     let mut v = match answer {
         Ok(v) => v,
@@ -288,7 +288,7 @@ pub(crate) async fn list(json_out: bool) -> Result<()> {
         if let Some(o) = v.as_object_mut() {
             o.insert("renewHook".into(), json!({"installed": hook, "settings": settings}));
         }
-        crate::cli::output::print_json(&v);
+        crate::output::print_json(&v);
     } else {
         println!("{}", list_text(program, &v, hook, &settings));
     }
@@ -385,7 +385,7 @@ pub(crate) fn hook_command(program: &str, path: Option<&std::ffi::OsStr>) -> Str
 /// only when a person at a terminal answers yes. An agent's shell (no terminal) gets the lines
 /// and writes nothing: Claude Code's settings are the person's to change.
 pub(crate) fn install_hook(json_out: bool) -> Result<()> {
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     let path = settings_path();
     let command = hook_command(program, std::env::var_os("PATH").as_deref());
     let doc = match std::fs::read(&path) {
@@ -406,7 +406,7 @@ pub(crate) fn install_hook(json_out: bool) -> Result<()> {
     })?;
     let group = json!({"hooks": [{"type": "command", "command": command}]});
     if json_out {
-        crate::cli::output::print_json(&json!({
+        crate::output::print_json(&json!({
             "settings": path, "command": command, "installed": added.is_empty(),
             "missing": added, "group": group, "written": false,
         }));

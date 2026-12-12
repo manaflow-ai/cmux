@@ -160,6 +160,7 @@ final class ConversationScrollProbe {
         switch change {
         case .reset: return "reset"
         case .prepended: return "prepended"
+        case .appended: return "appended"
         case let .live(inserted, mine): return "live\(inserted.count)\(mine ? "m" : "")"
         case .typing: return "typing"
         case .older: return "older"

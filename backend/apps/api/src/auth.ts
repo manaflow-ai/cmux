@@ -15,6 +15,7 @@ import {
 } from "jose";
 import { personalTeamIdFor, userIdFor } from "./domains/user.ts"
 import type { BuildSpace, Env } from "./env.ts"
+import { LinkKeysUnreachable, linkedVerifierFor, type VerifyWith } from "./front-link.ts"
 
 const STACK_API = "https://api.stack-auth.com"
 export const ACCESS_TOKEN_TTL_SECONDS = 600
@@ -194,14 +195,23 @@ export const mintAccessToken = async (env: Env, c: InstallClaims) => {
   return { token, expires_at: exp * 1000 }
 }
 
-const installPrincipal = async (env: Env, token: string): Promise<Principal | undefined> => {
+/**
+ * The keys install tokens are verified with: the Worker's own public key, or on the front Worker, which holds no
+ * private key (front.ts), the API Worker's public keys read over FRONT_LINK (front-link.ts).
+ */
+const installKeys = (env: Env): VerifyWith =>
+  !env.JWT_PRIVATE_JWK && env.FRONT_LINK ? linkedVerifierFor(env.ENVIRONMENT, env.FRONT_LINK) : (verify) => verify(createLocalJWKSet(publicJwks(env) as { keys: Array<JWK> }))
+
+const installPrincipal = async (env: Env, token: string): Promise<Principal | "unreachable" | undefined> => {
   try {
-    const { payload } = await jwtVerify(token, createLocalJWKSet(publicJwks(env) as { keys: Array<JWK> }), {
-      algorithms: ["ES256"],
-      issuer: issuer(env),
-      audience: "api",
-      clockTolerance: 30
-    })
+    const { payload } = await installKeys(env)((keys) =>
+      jwtVerify(token, keys, {
+        algorithms: ["ES256"],
+        issuer: issuer(env),
+        audience: "api",
+        clockTolerance: 30
+      })
+    )
     const { sub, team, inst, grant, exp, sso_team, edom, agt, vm, edge, tvm, scope: rawScope, bsp } = payload as { sub?: unknown; team?: unknown; inst?: unknown; grant?: unknown; exp?: unknown; sso_team?: unknown; edom?: unknown; agt?: unknown; vm?: unknown; edge?: unknown; tvm?: unknown; scope?: unknown; bsp?: unknown }
     if (typeof sub !== "string" || typeof team !== "string" || typeof inst !== "string" || typeof grant !== "string") return undefined
     // A token works only in the build space that minted it (build-space.ts): no claim is the base space.
@@ -223,8 +233,9 @@ const installPrincipal = async (env: Env, token: string): Promise<Principal | un
       ...(vm === true && edge === true ? { edge: true } : {}),
       ...(isDevSpace(env.BUILD_SPACE) ? { build_space: env.BUILD_SPACE } : {})
     }
-  } catch {
-    return undefined
+  } catch (e) {
+    // The front could not read the API's keys: the token was never judged (front.ts forwards before this can happen).
+    return e instanceof LinkKeysUnreachable ? "unreachable" : undefined
   }
 }
 

@@ -1155,7 +1155,14 @@ await requireBrowserLane("agent-pane-settled-load.test.ts", async () => {
               remounts: { text: 0, tool: 0 },
               settled_drawn_marker: "true",
             });
-          } else expect(report.settled_asked).toBe(0);
+          } else {
+            // The first attach may optimistically ask for a settled view before initialize
+            // answers. An older daemon ignores that key and returns a normal page; verify
+            // that page draws and its restored queue arrives without claiming a settled view.
+            expect(report.settled_drawn_marker).toBe("");
+            expect(queuedSeq.at(-1)).toBe(RESTORED_QUEUE.length);
+            expect(report.states).toBe("blank>rows");
+          }
         } finally {
           settledServed = false;
           forkServed = false;

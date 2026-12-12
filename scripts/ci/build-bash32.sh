@@ -40,10 +40,17 @@ tar -xzf "$archive" -C "$work"
 cd "$work/bash-$version"
 # 2008 C: K&R definitions, implicit declarations and tentative definitions that
 # a current GCC rejects by default. Only the parser matters here, so no
-# readline, history or bash malloc.
-CFLAGS="-O2 -std=gnu89 -fcommon -w" ./configure --quiet --prefix="$dest" \
+# readline, history or bash malloc. The build-host helpers (builtins/mkbuiltins,
+# support/mksignames) compile with CFLAGS_FOR_BUILD, not CFLAGS: without the same
+# flags there, a cold build on GCC 15 fails in mkbuiltins.c ("too many arguments
+# to function 'xmalloc'"), and only a warm cache hid it.
+flags="-O2 -std=gnu89 -fcommon -w"
+CFLAGS="$flags" CFLAGS_FOR_BUILD="$flags" ./configure --quiet --prefix="$dest" \
   --without-bash-malloc --disable-readline --disable-history >/dev/null
-make -s -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" bash >/dev/null
+# One job: bash 3.2's Makefile is not parallel-safe. Under -j96 its rules
+# raced (version.h: mv cannot stat newversion.h; builtext.h: mkbuiltins
+# Text file busy), failing cmux#78690's parse job.
+make -s CFLAGS_FOR_BUILD="$flags" bash >/dev/null
 mkdir -p "$dest/bin"
 cp bash "$dest/bin/bash"
 "$dest/bin/bash" -c 'echo "built bash $BASH_VERSION"'

@@ -42,6 +42,7 @@ mod terminal;
 mod terminal_input;
 pub(crate) mod terminal_respawn;
 mod update_notice;
+mod welcome;
 
 pub(crate) use agent_wrapper::AgentWrapperMessages;
 pub(crate) use agents_doctor::AgentsDoctorMessages;
@@ -84,6 +85,7 @@ pub(crate) use startup::StartupMessages;
 pub(crate) use terminal::TerminalMessages;
 pub(crate) use terminal_input::TerminalInputMessages;
 pub(crate) use update_notice::UpdateNoticeMessages;
+pub(crate) use welcome::WelcomeMessages;
 
 const FOREIGN_VIEWPORT_HINT_CAPACITY: usize = 64;
 
@@ -185,6 +187,7 @@ pub(crate) struct Catalog {
     pub live_code: LiveCodeMessages,
     pub sandbox_run: SandboxRunMessages,
     pub update_notice: UpdateNoticeMessages,
+    pub welcome: WelcomeMessages,
 }
 
 impl Catalog {
@@ -208,6 +211,7 @@ static ENGLISH: Catalog = Catalog {
     live_code: live_code::ENGLISH,
     sandbox_run: sandbox_run::ENGLISH,
     update_notice: update_notice::ENGLISH,
+    welcome: welcome::ENGLISH,
     app_control: app_control::ENGLISH,
     agent_wrapper: agent_wrapper::ENGLISH,
     agents_doctor: agents_doctor::ENGLISH,
@@ -250,6 +254,7 @@ static JAPANESE: Catalog = Catalog {
     live_code: live_code::JAPANESE,
     sandbox_run: sandbox_run::JAPANESE,
     update_notice: update_notice::JAPANESE,
+    welcome: welcome::JAPANESE,
     app_control: app_control::JAPANESE,
     agent_wrapper: agent_wrapper::JAPANESE,
     agents_doctor: agents_doctor::JAPANESE,

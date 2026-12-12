@@ -131,6 +131,52 @@ fn a_copied_record_is_stored_whole() {
     assert_eq!(logged, chat.into_iter().map(|(_, _, m)| m).collect::<Vec<_>>());
 }
 
+/// Leo, 2026-12-09: "flat or no growth in cpu/memory/even disk". A long command's increments
+/// stay in its log up to the budget only (`Deferral::trim_delta`): its log grows with its
+/// updates, not its output, and replays as its live stream did. A copy is stored as copied.
+#[test]
+fn a_long_commands_increments_stay_in_its_log_up_to_the_budget() {
+    const BUDGET: usize = 64 << 10;
+    let delta_bytes = |records: &[EventRecord]| -> usize {
+        records
+            .iter()
+            .filter_map(|r| r.msg.pointer("/params/update/_meta/terminal_output_delta/data"))
+            .filter_map(Value::as_str)
+            .map(str::len)
+            .sum()
+    };
+    let hub = hub();
+    let s = session(&hub, "d");
+    let mut live = hub.events.subscribe();
+    // Two turns of 4,000 updates, 88 bytes each: 344 KiB of increments per command.
+    let chat = codex_chat(2, 4000);
+    let mut heard = Vec::new();
+    for (dir, kind, msg) in &chat {
+        hub.append(&s, dir, kind, msg.clone());
+        while let Ok(event) = live.try_recv() {
+            heard.push((*event.record).clone());
+        }
+    }
+    hub.store_deferred(&s);
+    let logged = hub.store.events("d", 0, usize::MAX).unwrap();
+    // Clients heard every increment; the log keeps the budget's worth per command.
+    assert!(delta_bytes(&heard) >= 2 * 4000 * 88, "{} heard", delta_bytes(&heard));
+    assert!(delta_bytes(&logged) <= 2 * BUDGET, "{} logged", delta_bytes(&logged));
+    let noted = logged
+        .iter()
+        .filter(|r| r.msg.pointer("/params/update/_meta/acpmux/droppedOutputDelta").is_some())
+        .count();
+    assert!(noted > 2 * 3000, "{noted} updates noted");
+    assert_eq!(transcript(&logged), transcript(&heard));
+    // A fork's copy keeps every increment.
+    let f = session(&hub, "e");
+    for (dir, kind, msg) in &chat {
+        let _ = hub.append_at(&f, dir, kind, msg.clone(), None, Some(5));
+    }
+    let copied = hub.store.events("e", 0, usize::MAX).unwrap();
+    assert_eq!(delta_bytes(&copied), delta_bytes(&heard));
+}
+
 /// An export (a move to another host) mid-command carries the command's newest output.
 #[test]
 fn an_export_mid_command_carries_the_newest_output() {

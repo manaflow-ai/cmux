@@ -671,6 +671,7 @@ dependencies = [
  "cmux-wg",
  "core-foundation",
  "core-foundation-sys",
+ "flate2",
  "futures-util",
  "getrandom 0.3.4",
  "rcgen 0.13.2",

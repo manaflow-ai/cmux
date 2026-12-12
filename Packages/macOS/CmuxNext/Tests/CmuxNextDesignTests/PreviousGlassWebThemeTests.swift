@@ -1,12 +1,13 @@
 @testable import CmuxNextDesign
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `appearance.previousGlass` on: the web theme sends `glassLevels: "previous"`, so every page sets
 /// `data-glass-levels="previous"` and webviews ui/glass/glass.css draws the glass numbers from before
 /// the one glass system; off sends `current` (the bootstrap removes the attribute). Either way the
 /// lens choice still rides `glass`, and the change repaints every open page (``WebTheme/pushInputs``).
-@MainActor @Suite(.serialized) struct PreviousGlassWebThemeTests {
+@MainActor @Suite(.designSettingsHeld, .serialized) struct PreviousGlassWebThemeTests {
     private func payload(_ theme: WebTheme) throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: Data(theme.payloadJSON.utf8)) as? [String: Any])
     }

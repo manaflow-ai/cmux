@@ -222,11 +222,16 @@ name = "cmux-cloud-config"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "cmux-deadline",
  "serde",
  "serde_json",
  "sha2",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "cmux-deadline"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-lifeline"

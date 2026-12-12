@@ -349,7 +349,8 @@ def main():
     # LINUX_CALL_FOR_CHANNEL: the early channel point needs build-linux, not the macOS legs.
     # LOST_LINUX_LEG_RETRIED_IN_RUN (#72187): build-linux-retry builds again only the legs build-linux lost
     # (linux-retry-plan's target_set, planned only after build-linux failed), so each shipped target still
-    # comes out of one build; the retry passes every other input build-linux does (the same lto and release profile).
+    # comes out of one build; the retry passes every other input build-linux does (the same lto and release profile),
+    # except linux_fat_runner: the retry never asks for a one-shot fat runner (tests/test_ci_tui_fat_legs_never_one_shot.py).
     calls = [n for n, j in all_jobs.items() if j.get("uses", "").endswith("cmux-tui-build-package.yml")]
     linux_calls = [n for n in calls if "linux" in str(all_jobs[n].get("with", {}).get("target_set", ""))
                    and "machine_channel" not in str(all_jobs[n].get("with", {}).get("target_set", ""))]
@@ -361,8 +362,8 @@ def main():
            "build-linux-retry builds only the legs linux-retry-plan found build-linux lost")
     linux_with, retry_with = all_jobs["build-linux"]["with"], all_jobs["build-linux-retry"]["with"]
     differs = sorted(key for key in set(linux_with) | set(retry_with)
-                     if key not in ("target_set", "linux_retry_now") and linux_with.get(key) != retry_with.get(key))
-    _check(not differs, f"build-linux-retry builds what build-linux builds, but for target_set (differs: {differs})")
+                     if key not in ("target_set", "linux_retry_now", "linux_fat_runner") and linux_with.get(key) != retry_with.get(key))
+    _check(not differs, f"build-linux-retry builds what build-linux builds, but for target_set and its runner (differs: {differs})")
     _check(all_jobs["build-linux"]["with"]["lto"] == all_jobs["build"]["with"]["lto"],
            "build-linux builds the shipped (fat) profile")
     # MACHINE_CHANNEL_THIN: the channel's thin legs and points are cmux-machine-channel.yml's, outside the
@@ -387,12 +388,16 @@ def main():
     # writers each keep one running and one pending job per ref, never cancelling a started one.
     _check("github.run_id" in channel["concurrency"]["group"],
            f"a push run holds no run-wide group ({channel['concurrency']['group']})")
-    for job, stage in (("plan", "plan"), ("build-x86_64", "build-x86_64"), ("build-aarch64", "build-aarch64"),
-                       ("point-x86_64", "point"), ("point-linux", "point")):
+    for job, stage in (("plan", "plan"), ("build-x86_64", "build-x86_64"), ("build-aarch64", "build-aarch64")):
         group = channel["jobs"][job].get("concurrency") or {}
         _check(str(group.get("group", "")).startswith(f"cmux-machine-channel-{stage}-")
                and "github.ref" in str(group.get("group", "")) and group.get("cancel-in-progress") is False,
                f"{job} waits in its own per-ref group {stage}, never cancelling ({group})")
+    # NO_RUN_CANCEL: the channel writers hold no job-level group (a replaced pending point cancelled its whole run);
+    # the point script's compare-and-swap keeps them apart (tests/test_cmux_machine_channel_no_run_cancel.py).
+    for job in ("point-x86_64", "point-linux"):
+        _check("concurrency" not in channel["jobs"][job],
+               f"{job} holds no per-ref group that could cancel its run ({channel['jobs'][job].get('concurrency')})")
     for build_linux, expected in (("success", True), ("failure", False), ("cancelled", False)):
         values = dict(base, **{"needs.build-linux.result": build_linux, "needs.build.result": "success"})
         _check(evaluate(publish["if"], values) == expected,
@@ -444,7 +449,8 @@ def main():
                                                    ("refs/heads/main", "push", "unix", False),
                                                    ("refs/heads/codex/lane", "push", "unix", False)):
             values = {"github.ref": ref, "github.event_name": event, "github.repository": "manaflow-ai/cmux",
-                      "env.CMUX_TUI_PUBLISH_PASS": publish_pass, "__needs__": []}
+                      "env.CMUX_TUI_PUBLISH_PASS": publish_pass, "steps.verify-tree-key.outcome": "success",
+                      "__needs__": []}
             _check(evaluate(mark["if"], values) == expected,
                    f"{event} {ref} ({publish_pass} pass): {'writes' if expected else 'no'} marker in publish-tree")
     _check("mark-tree-commits" in all_jobs, "mark-tree-commits still marks the window and backfills")
@@ -457,7 +463,8 @@ def main():
                                             ("refs/heads/feat-cmux-next", "windows", False),
                                             ("refs/heads/main", "unix", False)):
             values = {"github.ref": ref, "github.event_name": "push", "github.repository": "manaflow-ai/cmux",
-                      "env.CMUX_TUI_PUBLISH_PASS": publish_pass, "__needs__": []}
+                      "env.CMUX_TUI_PUBLISH_PASS": publish_pass, "steps.verify-tree-key.outcome": "success",
+                      "__needs__": []}
             _check(evaluate(asks[0]["if"], values) == expected,
                    f"{ref} ({publish_pass} pass): {'asks' if expected else 'does not ask'} the tick")
 

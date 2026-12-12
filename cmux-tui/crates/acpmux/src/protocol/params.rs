@@ -360,7 +360,7 @@ keyed! {
     /// `_acpmux/warm`.
     WarmParams: ["sessionIds", "limit"];
     /// `_acpmux/watch_take_over`.
-    WatchTakeOverParams: ["sessionId", "ifLive"];
+    WatchTakeOverParams: ["sessionId", "ifLive", "waitWhileLive", "endsTerminal", "endsOwner", "stopsWork"];
     /// `_acpmux/release_to_watch`.
     ReleaseToWatchParams: ["sessionId"];
 }

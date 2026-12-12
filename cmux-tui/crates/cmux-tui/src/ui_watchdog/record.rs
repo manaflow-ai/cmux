@@ -85,7 +85,7 @@ pub(super) fn json_line(report: &HangReport, frames: &[String], at_ms: u64) -> S
         "waits": report.waits,
         "cancelled": report.cancelled,
         "thread": "ui",
-        "version": crate::version_report::DISTRIBUTION_VERSION,
+        "version": crate::version_report::distribution_version(),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
     })
@@ -98,7 +98,7 @@ fn hang_text(report: &HangReport, frames: &[String], at_ms: u64) -> String {
         std::process::id(),
         report.session,
         report.duration.as_secs_f64(),
-        crate::version_report::DISTRIBUTION_VERSION,
+        crate::version_report::distribution_version(),
     );
     for (title, lines) in
         [("waits in flight", &report.waits), ("waits cancelled", &report.cancelled)]

@@ -6,7 +6,19 @@ import Foundation
 /// Generates a crisp dark-on-white scannable QR code PNG data URI for onboarding links (iOS TestFlight).
 @MainActor
 final class ImmersiveOnboardingQRCode {
-    static let mobileTestFlightURL = "https://cmux.com/ios"
+    nonisolated static let mobileTestFlightURL = "https://testflight.apple.com/join/FFa4a52f"
+
+    nonisolated static func validatedURL(_ raw: String?) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              url.scheme?.lowercased() == "https",
+              let host = url.host,
+              !host.isEmpty else {
+            return mobileTestFlightURL
+        }
+        return trimmed
+    }
 
     private lazy var context = CIContext(options: [.useSoftwareRenderer: true])
     private var cache: [String: String] = [:]

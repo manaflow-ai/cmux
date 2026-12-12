@@ -63,14 +63,14 @@ export type V2Standby = { machineId: string | null; state: string; waited_ms: nu
  * Asks for the standby and asks again (each ask also keeps it, STANDBY_MS) until it answers ready or the bound runs
  * out. Outside the create -> first text window, as the app's prewarm is: it is sent when a draft opens.
  */
-export async function v2Prewarm(call: V2Call, o: { agent: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
+export async function v2Prewarm(call: V2Call, o: { agent: string; size?: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
   const now = o.now ?? Date.now;
   const pause = o.pause ?? sleep;
   const t0 = now();
   let asks = 0;
   for (;;) {
     asks++;
-    const a = await call("POST", route("/v1/prewarm"), { size: V2_SIZE, agent: o.agent }, 30_000);
+    const a = await call("POST", route("/v1/prewarm"), { size: o.size ?? V2_SIZE, agent: o.agent }, 30_000);
     const no = refusedBy(a, "POST /v1/prewarm");
     if (no) throw no;
     const state = String(a.body?.state ?? "");

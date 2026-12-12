@@ -71,10 +71,29 @@ struct InteractiveCommandCountsAsRunningTests {
         #expect(vim.parkInteractive, "parking would relaunch the vim and lose its buffer")
 
         // An idle agent TUI typed at the shell is `in_use` too, but its own state decides: it may hibernate and resume.
-        tab.agent = AgentStatus(surface: 1, state: .idle, source: "hook", session: "s1", agent: "claude")
+        // It reports from inside its command, so after the command started (2_000).
+        tab.agent = AgentStatus(surface: 1, state: .idle, source: "hook", session: "s1", agent: "claude", updatedAtMs: 2_500)
         let agent = try Self.reads(store, workspace, tab)
         #expect(agent.since == nil && !agent.activity && !agent.archive && !agent.parkInteractive,
                 "an idle agent counted as a running command: \(agent)")
+
+        // The agent exits without its end hook (its idle row stays), then vim starts after the agent's last report:
+        // the row is not the program, so the vim counts everywhere and freeing keeps it (the daemon's
+        // command_is_agent).
+        tab.applyState(nil, progress: nil, inUseSinceMs: 4_000)
+        let staleRow = try Self.reads(store, workspace, tab)
+        #expect(staleRow.since == 4_000 && staleRow.activity && staleRow.archive && staleRow.parkInteractive,
+                "a vim after an agent whose end hook was lost did not count as a running command: \(staleRow)")
+        let stalePark = DaemonParkableTerminals(store: store, connection: { nil })
+        let staleFreeing = try #require(LocalTerminalFreeing(stalePark).terminals(in: [workspace.id]).first)
+        #expect(staleFreeing.agent == nil, "freeing took the stale agent row for the vim: \(String(describing: staleFreeing.agent))")
+        // A quiet command after the stale row (`sleep 600`) is not the agent either.
+        tab.applyState(nil, progress: nil, commandSinceMs: 4_000)
+        #expect(!tab.runsLiveAgent && tab.runningCommandSinceMs == 4_000, "a quiet command after a stale agent row read as the agent")
+        // A report at the command's own start time is the agent's (the daemon's `>=`).
+        tab.applyState(nil, progress: nil, inUseSinceMs: 2_500)
+        #expect(tab.runsLiveAgent, "an agent that reported at its command's start was not the command")
+        tab.applyState(nil, progress: nil, inUseSinceMs: 2_000)
 
         // claude, /exit, then vim: the ended agent is not the program any more, so the vim counts everywhere, and
         // freeing keeps it (resuming the agent there would replace the vim and lose its buffer).

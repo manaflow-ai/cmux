@@ -511,7 +511,19 @@ def fix_forward(args: argparse.Namespace, out: dict, pr: str, who: str, subject:
     fields = {"title": title, "body": body, "labels": [FIX_FORWARD_LABEL]}
     if author:
         fields["assignees"] = [author]
-    created = api(f"repos/{args.repo}/issues", method="POST", fields=fields) or {}
+    try:
+        created = api(f"repos/{args.repo}/issues", method="POST", fields=fields) or {}
+    except RuntimeError as error:
+        # An agent author (a coding agent's PR) cannot be assigned with the App's installation token: GitHub answers
+        # 403 "Assigning agents is not supported with GitHub App installation tokens", and the land job went red on
+        # feat-cmux-next (2026-12-09, runs 48271640273, 48289009068). The issue still opens, naming the author.
+        if "assignees" not in fields or "ssign" not in str(error):
+            raise
+        print(f"fixit-handoff: assigning {author} refused ({str(error)[-160:]}); opening the issue unassigned",
+              file=sys.stderr)
+        fields.pop("assignees")
+        fields["body"] = f"{body}\n\nAuthor: `{author}` (not assignable with the App's token)."
+        created = api(f"repos/{args.repo}/issues", method="POST", fields=fields) or {}
     out.update(action="fix-forward", url=created.get("html_url", ""), author=author)
     return out
 

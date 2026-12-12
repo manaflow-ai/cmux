@@ -287,7 +287,7 @@ fn an_auto_pick_the_hub_does_not_list_is_retryable_and_names_another_machine() {
     assert!(crate::placement::reach::refused_start(&refusal).is_some());
     // The CLI's automatic start moves on to the next candidate for it.
     let as_cli = anyhow::Error::from(crate::client::DaemonError(refusal));
-    assert!(crate::cli::place::try_next(true, Some(picked), 1, &as_cli));
-    assert!(!crate::cli::place::try_next(false, Some(picked), 1, &as_cli), "named stays");
-    assert!(crate::cli::place::next_line(picked, &as_cli).contains("lists no machine"));
+    assert!(crate::place::try_next(true, Some(picked), 1, &as_cli));
+    assert!(!crate::place::try_next(false, Some(picked), 1, &as_cli), "named stays");
+    assert!(crate::place::next_line(picked, &as_cli).contains("lists no machine"));
 }

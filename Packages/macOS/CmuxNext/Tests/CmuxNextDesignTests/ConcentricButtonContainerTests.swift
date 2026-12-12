@@ -14,10 +14,12 @@ import Testing
     /// A toast with an action, Don't Show Again and close.
     private static let action = CmuxToast(id: "concentric.action", message: "Closed “zsh”", action: CmuxToast.Action(title: "Reopen"))
 
-    /// The padding a toast in `style` means between its edge and its buttons: its vertical padding.
-    private static func toastPadding(_ style: CmuxToastStyle) -> CGFloat {
-        let vertical = CmuxToastTuning().padding
-        return Metrics.scale(style.look.compact ? (vertical * 2 / 3).rounded() : vertical)
+    /// The concentric shape a toast in `style` lays its buttons and message in: its padding follows the density's
+    /// spacing grid (#49579; Default's 8 pt is 7 pt at the default density) and the interface scale. Flat draws
+    /// its surface at the button corner (`flatDrawsOpaqueWithTheButtonCornerAndNoShadow`), so the buttons and
+    /// the message measure against this shape's corner, not the drawn surface's.
+    private static func geometry(_ style: CmuxToastStyle) -> ConcentricContainer {
+        CmuxToastView.geometry(look: style.look, tuning: CmuxToastTuning())
     }
 
     private static func laidOut(_ toast: CmuxToast, _ style: CmuxToastStyle) -> CmuxToastView {
@@ -37,13 +39,16 @@ import Testing
         for toast in [Self.hint, Self.action] {
             let view = Self.laidOut(toast, style)
             let surface = try #require(view.surface)
-            let padding = Self.toastPadding(style)
+            let shape = Self.geometry(style), padding = shape.padding, corner = shape.outerRadius
+            if !style.look.flat {
+                #expect(abs(surface.cornerRadius - corner) <= 0.5, "\(style): the toast draws r\(surface.cornerRadius), its shape is r\(corner)")
+            }
             for button in Self.buttons(of: view) {
                 let frame = button.convert(button.bounds, to: view)
                 let radius = try #require(button.layer).cornerRadius
                 let broken = ConcentricContainer.violations(child: frame, childRadius: radius, in: view.bounds,
-                                                            outerRadius: surface.cornerRadius, padding: padding)
-                #expect(broken.isEmpty, "\(style) \(toast.id): \(button.accessibilityLabel() ?? "?") at \(frame) in \(view.bounds) r\(surface.cornerRadius): \(broken)")
+                                                            outerRadius: corner, padding: padding)
+                #expect(broken.isEmpty, "\(style) \(toast.id): \(button.accessibilityLabel() ?? "?") at \(frame) in \(view.bounds) r\(corner): \(broken)")
             }
         }
     }
@@ -52,13 +57,13 @@ import Testing
     @Test(arguments: CmuxToastStyle.allCases)
     func everyToastButtonHoversInOneConcentricShape(style: CmuxToastStyle) throws {
         let view = Self.laidOut(Self.action, style)
-        let surface = try #require(view.surface)
-        let padding = Self.toastPadding(style)
+        _ = try #require(view.surface)
+        let shape = Self.geometry(style), padding = shape.padding, corner = shape.outerRadius
         for button in Self.buttons(of: view) {
-            let expected = max(0, min(surface.cornerRadius - padding, min(button.bounds.width, button.bounds.height) / 2))
+            let expected = max(0, min(corner - padding, min(button.bounds.width, button.bounds.height) / 2))
             let radius = try #require(button.layer).cornerRadius
             #expect(abs(radius - expected) <= 0.5,
-                    "\(style): \(button.accessibilityLabel() ?? "?") hovers at r\(radius), the toast is r\(surface.cornerRadius) with \(padding) pt padding")
+                    "\(style): \(button.accessibilityLabel() ?? "?") hovers at r\(radius), the toast is r\(corner) with \(padding) pt padding")
         }
     }
 
@@ -67,12 +72,12 @@ import Testing
     @Test(arguments: CmuxToastStyle.allCases.filter { !$0.look.showsIcon })
     func theMessageStartsClearOfTheCorner(style: CmuxToastStyle) throws {
         let view = Self.laidOut(Self.hint, style)
-        let surface = try #require(view.surface)
+        let corner = Self.geometry(style).outerRadius
         let message = try #require(view.messageLabel)
         // The text starts at the label's alignment rect (a label's frame reaches 2 pt past its glyphs).
         let leading = message.convert(message.alignmentRect(forFrame: message.bounds), to: view).minX - (style.look.accentBar ? CmuxToastView.accentBarWidth : 0)
-        #expect(abs(leading - surface.cornerRadius) <= 1,
-                "\(style): the message starts \(leading) pt in, the toast's corner is \(surface.cornerRadius) pt")
+        #expect(abs(leading - corner) <= 1,
+                "\(style): the message starts \(leading) pt in, the toast's corner is \(corner) pt")
     }
 
     /// An icon that leads the toast sits as far from the leading edge as from the top and bottom.

@@ -12,7 +12,7 @@ import { settleReact } from "../../../test/support/domTeardown";
 import { cloudLimitAppHandlers } from "./cloudLimitHandlers";
 import { setCloudPlanForTest } from "./cloudMachines";
 import { CloudStartView } from "./CloudStartView";
-import { resetCloudLimitSheetsForTest } from "./CloudLimitActions";
+import { resetCloudLimitSheetsForTest } from "./cloudLimitSeen";
 import { cloudStartEnded, type CloudStartProgress } from "./cloudStartProgress";
 import { CloudInferenceStore, cloudInference, type InferenceBridge } from "./cloudV2Inference";
 import { InferenceConsentHost } from "./InferenceConsentHost";

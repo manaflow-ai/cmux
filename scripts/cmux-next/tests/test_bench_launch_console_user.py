@@ -63,5 +63,43 @@ class ConsoleUserTests(unittest.TestCase):
             self.assertIsNone(bl.console_user())
 
 
+class OwnUserSessionTests(unittest.TestCase):
+    """2026-12-10, step e8e539de on cmux38: relaunch-shift ran in the hidden account cmuxci-gui-0N's own session (RFD
+    0106: per-user screens, never whole Macs) and refused no-gui-session after 109 min, because only the console user
+    passed. A fleet step in its own per-user session passes; the variable alone, or a session of someone else, does not.
+    """
+
+    def gate(self, plist, step=None, me="cmuxci-gui-02"):
+        env = {k: v for k, v in bl.os.environ.items() if k != bl.STEP_SESSION_ENV}
+        if step:
+            env[bl.STEP_SESSION_ENV] = step
+        with mock.patch.object(bl.subprocess, "run", return_value=mock.Mock(stdout=plist, returncode=0)), \
+                mock.patch.dict(bl.os.environ, env, clear=True), \
+                mock.patch.object(bl.pwd, "getpwuid", return_value=mock.Mock(pw_name=me)):
+            return bl.gui_session()
+
+    def test_a_step_in_its_own_per_user_session_has_a_gui_session(self):
+        got = self.gate(ioreg(session("cmux", True), session("cmuxci-gui-02", False)), step="cmuxci-gui-02")
+        self.assertTrue(got["ok"], got["detail"])
+        self.assertEqual((got["session"], got["console_user"]), ("own-user", "cmux"))
+
+    def test_the_console_user_is_still_the_console_session(self):
+        got = self.gate(ioreg(session("cmux", True)), me="cmux")
+        self.assertEqual((got["ok"], got["session"]), (True, "console"))
+
+    def test_without_the_worker_variable_a_session_off_the_console_does_not_pass(self):
+        got = self.gate(ioreg(session("cmux", True), session("cmuxci-gui-02", False)))
+        self.assertFalse(got["ok"])
+        self.assertIn("belongs to cmux", got["detail"])
+
+    def test_the_variable_without_an_own_session_does_not_pass(self):
+        for plist in (ioreg(session("cmux", True)), ioreg(session("cmux", True), session("cmuxci-gui-01", False)),
+                      ioreg(session("cmux", True), session("cmuxci-gui-02", False, login_done=False)), b"junk"):
+            got = self.gate(plist, step="cmuxci-gui-02")
+            self.assertFalse(got["ok"], plist)
+            self.assertIsNone(got["session"])
+            self.assertIn("no login-done session of its own", got["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()

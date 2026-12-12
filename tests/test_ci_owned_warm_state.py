@@ -269,12 +269,6 @@ class LiveWarm(unittest.TestCase):
         self.assertEqual(result["runners"], {})
 
 
-class Janitor(unittest.TestCase):
-    def test_the_janitor_adds_warm_only_when_switched_on(self):
-        text = (ROOT / "scripts/ci/queue_janitor.py").read_text()
-        self.assertIn('os.environ.get("OWNED_WARM", "").strip() == "1"', text)
-        self.assertIn('snapshot["warm"] = owned_warm_state.sweep(', text)
-
 
 if __name__ == "__main__":
     unittest.main()

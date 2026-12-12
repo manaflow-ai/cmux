@@ -61,11 +61,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Embedded: the strip under TabsKit's top bar, the top scroll edge's container, which shapes the
     /// system's edge to the bar (`TopBarEdgeShelf`).
     private let topShelf = TopBarEdgeShelf()
-    /// Embedded on iOS 26: the system draws no top scroll edge effect for a
-    /// bare container (iOS 27 does), so a gradient fades the scrollback
-    /// under the status bar instead.
-    private let statusScrim = GradientView()
-    private var statusScrimHeight: NSLayoutConstraint!
 
     private let scrollView = TerminalScrollView()
     private let tuiClip = UIView()
@@ -443,9 +438,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomBacking.backgroundColor = base
         tuiBelowCover.backgroundColor = base
         bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
-        if statusScrim.superview != nil {
-            statusScrim.gradient.colors = [base.cgColor, base.cgColor, base.withAlphaComponent(0).cgColor]
-        }
     }
 
     override func viewDidLoad() {
@@ -655,19 +647,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             topShelf.scrollView = scrollView
             topShelf.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(topShelf)
-            if #unavailable(iOS 27) {
-                statusScrim.isUserInteractionEnabled = false
-                statusScrim.translatesAutoresizingMaskIntoConstraints = false
-                let base = terminalBackground
-                // A top bar under the status bar: solid terminal background
-                // to the status bar's bottom, then a short fade. (A 92 %
-                // gradient left scrollback legible under the clock; on iOS 26
-                // the page read as having no top bar.)
-                statusScrim.gradient.colors = [base.cgColor, base.cgColor, base.withAlphaComponent(0).cgColor]
-                statusScrim.gradient.locations = [0, 0.75, 1]
-                statusScrim.layer.zPosition = 1
-                view.addSubview(statusScrim)
-            }
         }
         // The stack rides the keyboard only while the keyboard is docked at
         // the bottom (`MobileKeyboardDock`). With a hardware keyboard the
@@ -763,15 +742,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 topShelf.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                 topShelf.bottomAnchor.constraint(equalTo: tuiClip.topAnchor),
             ])
-            if statusScrim.superview != nil {
-                statusScrimHeight = statusScrim.heightAnchor.constraint(equalToConstant: 0)
-                NSLayoutConstraint.activate([
-                    statusScrim.topAnchor.constraint(equalTo: view.topAnchor),
-                    statusScrim.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                    statusScrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                    statusScrimHeight,
-                ])
-            }
         }
 
         let tap = UITapGestureRecognizer(target: self, action: #selector(shellTapped(_:)))
@@ -1043,11 +1013,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         for constraint in bandLeft where constraint.constant != insets.left { constraint.constant = insets.left }
         for constraint in bandRight where constraint.constant != -insets.right { constraint.constant = -insets.right }
         tuiTop.constant = insets.top
-        // Solid under the status bar, then an 18 pt fade that ends at the top
-        // inset: row 0 at rest is at full brightness, and only rows scrolled
-        // up under the status bar fade (R1-5).
-        statusScrimHeight?.constant = insets.top
-        if insets.top > 18 { statusScrim.gradient.locations = [0, NSNumber(value: Double((insets.top - 18) / insets.top)), 1] }
         // The composer rests 8 pt above the toolbar capsule, like a tab
         // accessory; the 8 pt below the (hidden) key bar are inside the stack.
         stackRestingLimit.constant = -(insets.bottom - 8)
@@ -3108,7 +3073,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // no edge effect over it (Aziz, 2026-12-03).
             scrollView.topEdgeEffect.isHidden = true
             placesFromReport = false
-            statusScrim.isHidden = true
             tuiClip.isHidden = false
             tuiHost.addSubview(surface)
             surface.frame = CGRect(x: 0, y: 0, width: hostLayout.surfaceWidth, height: CGFloat(surfaceRows) * cell.height)
@@ -3128,7 +3092,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             scrollView.isScrollEnabled = true
             scrollView.topEdgeEffect.isHidden = false
             tuiClip.isHidden = true
-            statusScrim.isHidden = false
             scrollView.addSubview(surface)
             viewportTop = -1
             scroll.reset()

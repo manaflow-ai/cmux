@@ -157,6 +157,25 @@ class StubTest(unittest.TestCase):
         self.assertEqual(json.loads(plain)["output"][0]["content"][0]["text"], deltas)
         self.assertEqual(self.rows()[-1]["protocol"], "openai")
 
+    def test_responses_log_only_explicit_exec_exit_codes(self) -> None:
+        tools = [{"type": "function", "name": "exec_command"}]
+        _, body = self.responses([], False, tools)
+        call = json.loads(body)["output"][0]
+        call_id = call["call_id"]
+        self.assertEqual(self.rows()[-1]["issued_call_id"], call_id)
+        for status, expected in (
+            ("Process exited with code 0", [[call_id, 0]]),
+            ("Process exited with code 1", [[call_id, 1]]),
+            ("Process running with session ID 12", None),
+        ):
+            with self.subTest(status=status):
+                output = f"Chunk ID: 123\nWall time: 1.0 seconds\n{status}\nOutput:\nProcess exited with code 0\n"
+                items = [call, {"type": "function_call_output", "call_id": call_id, "output": output}]
+                self.responses(items, False, tools)
+                row = self.rows()[-1]
+                self.assertEqual(row.get("exec_exits"), expected)
+                self.assertNotIn("Process exited", json.dumps(row))
+
     def test_tool_inputs_keep_quotes_newlines_and_regex_escapes(self) -> None:
         script = {"version": 1, "steps": [{"shell": "x"}, {"tool": {"name": "Fetch", "input": {"a": "{{result.0}}", "b": ["{{result.0~ (\\d+)}}"], "n": 3}}}]}
         server, _ = model_stub.serve(script, "n")

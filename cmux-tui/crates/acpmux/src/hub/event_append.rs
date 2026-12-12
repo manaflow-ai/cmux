@@ -360,6 +360,10 @@ impl Hub {
         if !stored {
             return (record, false);
         }
+        // Prompt and inbox resend joins are served from the session's in-memory index. Observe
+        // only after the journal accepted the record, so a failed append can never suppress a
+        // later retry.
+        self.observe_prompt_dedupe(session, &record);
         // The line is in the store: v2's book tee marks the chat, whatever `notify` says (a mark
         // and an atomic store, no I/O, never a wait; nothing with no tee installed).
         if let Some(tee) = self.book_tee.get() {

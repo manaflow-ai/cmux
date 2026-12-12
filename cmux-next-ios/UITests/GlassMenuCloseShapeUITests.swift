@@ -30,7 +30,7 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
     @MainActor func testChiefMoreClosesIntoItsCircleDark() { chiefMore(appearance: "dark") }
 
     // The app's other glass controls that open a menu were read frame by frame on the base build
-    // (2026-12-04, iPhone 16e): the team drawer's (+), the tab grid's More and New Task's attach (+),
+    // (2026-12-04, iPhone 16e): the team drawer's (+), the tab grid's More and New Task's attach (+, since removed),
     // SwiftUI Menus on glass, morph back into their circles; the current tab's chip keeps its capsule.
     // Only Chief's header, a UIKit button in a glass circle, closed into a square.
 

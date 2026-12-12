@@ -31,20 +31,102 @@ const headers = (env: Env, caller: Caller): Record<string, string> => {
       }
 }
 
-/** The team ids the caller belongs to now, in the caller's own project. Throws when Stack cannot answer (never treated as "not a member" silently). */
-export const userTeams = async (env: Env, caller: Caller): Promise<ReadonlyArray<string>> => {
-  if (env.ENVIRONMENT === "test") {
+/**
+ * Why Stack could not say which teams a user is in (the log line and the membership rule read `kind`; never
+ * Stack's body). `refused` is Stack answering 4xx (other than 429): it did answer, so nothing is retried and no
+ * earlier answer is served in its place.
+ */
+export type StackFailureKind = "timeout" | "network" | "http_5xx" | "http_429" | "refused" | "bad_body"
+export class StackUnavailable extends Error {
+  constructor(
+    readonly kind: StackFailureKind,
+    readonly status: number | null,
+    readonly attempts: number,
+    readonly ms: number
+  ) {
+    super(`stack GET teams failed: ${kind}${status === null ? "" : ` ${status}`} after ${attempts} attempt${attempts === 1 ? "" : "s"} in ${ms} ms`)
+  }
+  /** Stack was down or slow, as opposed to answering "no" to this token. */
+  get transient(): boolean {
+    return this.kind !== "refused"
+  }
+}
+
+/**
+ * How `userTeams` asks Stack: up to `attempts` tries, each given `attemptTimeoutMs`, all within `budgetMs`, waiting
+ * `backoffMs[i]` (plus up to half of it again, so callers do not retry in step) before try i+2. Before 2026-12-10
+ * it was one try with a 10 s timeout: one slow or failed Stack answer was a 502 for the phone.
+ */
+export type TeamsFetchPlan = { attempts: number; attemptTimeoutMs: number; budgetMs: number; backoffMs: ReadonlyArray<number> }
+export const TEAMS_FETCH_PLAN: TeamsFetchPlan = { attempts: 3, attemptTimeoutMs: 3_500, budgetMs: 9_000, backoffMs: [150, 450] }
+
+export type TeamsFetchDeps = { fetcher?: typeof fetch; plan?: TeamsFetchPlan; sleep?: (ms: number) => Promise<void>; now?: () => number; jitter?: () => number }
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+/** One try: the team ids, or why not (`retry`: another try may do better). */
+const teamsOnce = async (url: string, init: RequestInit, timeoutMs: number, fetcher: typeof fetch): Promise<{ ok: true; teams: Array<string> } | { ok: false; kind: StackFailureKind; status: number | null; retry: boolean }> => {
+  let res: Response
+  try {
+    res = await fetcher(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+  } catch (e) {
+    const name = (e as { name?: string } | null)?.name
+    return { ok: false, kind: name === "TimeoutError" || name === "AbortError" ? "timeout" : "network", status: null, retry: true }
+  }
+  if (!res.ok) {
+    // Never echo Stack's body: it can carry user data.
+    await res.body?.cancel().catch(() => {})
+    if (res.status === 429) return { ok: false, kind: "http_429", status: 429, retry: true }
+    if (res.status >= 500) return { ok: false, kind: "http_5xx", status: res.status, retry: true }
+    return { ok: false, kind: "refused", status: res.status, retry: false }
+  }
+  try {
+    const body = (await res.json()) as { items?: Array<{ id?: unknown }> }
+    if (!Array.isArray(body.items)) return { ok: false, kind: "bad_body", status: res.status, retry: true }
+    return { ok: true, teams: body.items.flatMap((t) => (typeof t.id === "string" ? [t.id] : [])) }
+  } catch {
+    return { ok: false, kind: "bad_body", status: res.status, retry: true }
+  }
+}
+
+/**
+ * The team ids the caller belongs to now, in the caller's own project. Throws `StackUnavailable` when Stack cannot
+ * answer after its retries (never treated as "not a member" silently).
+ *
+ * Test only (ENVIRONMENT=test): the fixture `STACK_TEST_TEAMS`, or with `STACK_TEST_API` set the same request as
+ * production sent to that base URL instead of Stack's (scripts/fault-proof: a stand-in that is slow or fails on cue).
+ */
+export const userTeams = async (env: Env, caller: Caller, deps: TeamsFetchDeps = {}): Promise<ReadonlyArray<string>> => {
+  const test = env.ENVIRONMENT === "test"
+  if (test && !env.STACK_TEST_API) {
     const teams = JSON.parse(env.STACK_TEST_TEAMS ?? "{}") as Record<string, Array<string>>
     const key = caller.projectId === primaryProject(env).id ? caller.userId : `${caller.projectId}:${caller.userId}`
     return teams[key] ?? []
   }
+  const { fetcher = fetch, plan = TEAMS_FETCH_PLAN, sleep = pause, now = Date.now, jitter = Math.random } = deps
   const who = usesServerKey(env, caller) ? encodeURIComponent(caller.userId) : "me"
-  const res = await fetch(`${API}/teams?user_id=${who}`, { headers: headers(env, caller), signal: AbortSignal.timeout(10_000) })
-  // Never echo Stack's body: it can carry user data.
-  if (!res.ok) throw new Error(`stack GET teams returned ${res.status}`)
-  const body = (await res.json()) as { items?: Array<{ id?: unknown }> }
-  if (!Array.isArray(body.items)) throw new Error("stack GET teams: no items")
-  return body.items.flatMap((t) => (typeof t.id === "string" ? [t.id] : []))
+  const url = `${test ? env.STACK_TEST_API : API}/teams?user_id=${who}`
+  const init = { headers: headers(env, caller) }
+  const started = now()
+  let last: { kind: StackFailureKind; status: number | null } = { kind: "network", status: null }
+  let tries = 0
+  for (let i = 0; i < plan.attempts; i++) {
+    const left = plan.budgetMs - (now() - started)
+    if (left <= 0) break
+    tries++
+    const r = await teamsOnce(url, init, Math.min(plan.attemptTimeoutMs, left), fetcher)
+    if (r.ok) {
+      if (i > 0) console.log(JSON.stringify({ msg: "stack teams answered on a retry", attempts: tries, ms: now() - started, after: last.kind }))
+      return r.teams
+    }
+    last = { kind: r.kind, status: r.status }
+    if (!r.retry || i + 1 >= plan.attempts) break
+    const wait = plan.backoffMs[Math.min(i, plan.backoffMs.length - 1)] ?? 0
+    const waited = Math.round(wait * (1 + jitter() / 2))
+    if (plan.budgetMs - (now() - started) <= waited) break
+    await sleep(waited)
+  }
+  throw new StackUnavailable(last.kind, last.status, tries, now() - started)
 }
 
 export type InviteResult = { ok: true; url: string } | { ok: false; status: number; code: string }

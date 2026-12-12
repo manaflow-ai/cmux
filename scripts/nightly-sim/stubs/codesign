@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Signer and notary stand-in for nightly-sim (xcrun notarytool, codesign, security): logged, answers success.
+[ -z "${NIGHTLY_SIM_CALLS:-}" ] || printf '%s %s -> ok (stub)\n' "$(basename "$0")" "$*" >> "$NIGHTLY_SIM_CALLS"
+exit 0

@@ -8,6 +8,7 @@ import { setCloudTeamsForTest } from "../cloudMachines";
 import { settleReact } from "../../../../test/support/domTeardown";
 import {
   MAX_REMEMBERED_PROJECTS,
+  projectForCloudOptions,
   saveProjectCloudOptions,
   savedProjectCloudOptions,
   useChatCloudOptions,
@@ -52,8 +53,41 @@ function Probe({ chat, project }: { chat: string; project?: string }) {
   return null;
 }
 
+function SourceProbe({
+  chat,
+  generation,
+  projectDraft,
+  newTabProject,
+}: {
+  chat: string;
+  generation: number;
+  projectDraft?: string;
+  newTabProject?: { page: number; project?: string };
+}) {
+  latest = useChatCloudOptions(chat, projectForCloudOptions(projectDraft, newTabProject, generation));
+  return null;
+}
+
 async function show(chat: string, project?: string) {
   await act(async () => root!.render(<Probe chat={chat} {...(project ? { project } : {})} />));
+}
+
+async function showSources(
+  chat: string,
+  generation: number,
+  projectDraft: string | undefined,
+  newTabProject: { page: number; project?: string } | undefined,
+) {
+  await act(async () =>
+    root!.render(
+      <SourceProbe
+        chat={chat}
+        generation={generation}
+        {...(projectDraft === undefined ? {} : { projectDraft })}
+        {...(newTabProject === undefined ? {} : { newTabProject })}
+      />,
+    ),
+  );
 }
 
 async function pick(patch: Parameters<CloudOptionsPick["onChange"]>[0]) {
@@ -74,6 +108,18 @@ test("a project's size and options come back when that project is picked again, 
   expect(latest!.forSend().size).toBe("lg");
   await show("chat-3", "/Users/me/web");
   expect(latest!.pick.value).toEqual({ size: "sm" });
+});
+
+test("the current composer project wins over a stale New Tab project", async () => {
+  await showSources("chat-1", 1, "/Users/me/api", { page: 1, project: "/Users/me/web" });
+  await pick({ size: "lg", snapshot: "snap_1" });
+
+  await showSources("chat-1", 1, "/Users/me/web", { page: 1, project: "/Users/me/api" });
+  expect(latest!.pick.value).toEqual({});
+  await pick({ size: "sm" });
+
+  await showSources("chat-1", 1, "/Users/me/api", { page: 1, project: "/Users/me/web" });
+  expect(latest!.pick.value).toEqual({ size: "lg", snapshot: "snap_1" });
 });
 
 test("options picked before the folder are kept, and remembered for it", async () => {

@@ -8,7 +8,7 @@
 // A reopened closed tab is an ordinary COLD chat: closing it released its page and its wake state
 // (AgentTabs+Lifecycle.swift release), so it comes back as a fresh handshake naming the session,
 // then connect and attach. So what it shows is one attach page, and acpmux ends a page before its
-// records' JSON passes `maxBytes` (hub/paging.rs events_page, 128 KiB for an open), always keeping
+// records' JSON passes `maxBytes` (hub/paging.rs events_page, 256 KiB for an open), always keeping
 // at least one record. A coordinator chat holds records that are huge in bytes and tiny on screen
 // — a prompt queued with a big paste (up to 4 MB), a tool run with long output — so its page can
 // be a single record that draws no transcript row at all. Everything else has to arrive through
@@ -40,13 +40,13 @@ await requireBrowserLane("reopened-chat-history.test.ts", async () => {
 
   const CHAT = "0190a000-0000-7000-8000-0000000000e1";
   const START = Date.UTC(2026, 9, 21, 9, 0, 0);
-  /// The caps acpmux applies to an open and to each older page (direct.ts OPEN_PAGE_BYTES,
+  /// The caps the pane requests for an open and for each older page (attachParams.ts OPEN_PAGE_BYTES,
   /// OLDER_PAGE_BYTES while the reader scrolls up, OLDER_REST_PAGE_BYTES at rest), and to the prompt
   /// index the rail reads (PROMPT_INDEX_BYTES).
-  const OPEN_BYTES = 128 * 1024;
-  const OLDER_BYTES = 1024 * 1024;
+  const OPEN_BYTES = 256 * 1024;
+  const OLDER_BYTES = 2 * 1024 * 1024;
   const REST_BYTES = 256 * 1024;
-  const INDEX_BYTES = 256 * 1024;
+  const INDEX_BYTES = 2 * 1024 * 1024;
   /// The most room the last message may leave above the composer once the chat has settled. The
   /// transcript's own bottom rhythm is a row gap plus the dock's padding; a blank band is many
   /// times that.
@@ -113,19 +113,18 @@ await requireBrowserLane("reopened-chat-history.test.ts", async () => {
   const CHATS = {
     // The newest record alone passes the open's cap, so the attach page is that one record — and
     // it draws no transcript row (it is a queued prompt, which belongs to the composer's stack).
-    queuedPaste: history([...Array.from({ length: 14 }, (_, at) => turn(at + 1)).flat(), bigPaste("q-1", 160)]),
-    // Several big pastes in a row: every older page is one of them, so the loader has to ask more
-    // than once before any row appears.
+    queuedPaste: history([...Array.from({ length: 14 }, (_, at) => turn(at + 1)).flat(), bigPaste("q-1", 320)]),
+    // Several big pastes in a row: each at-rest page holds just one, so the loader has to ask more
+    // than once before any row appears at rest.
     manyPastes: history([
       ...Array.from({ length: 14 }, (_, at) => turn(at + 1)).flat(),
       bigPaste("q-1", 300),
       bigPaste("q-2", 300),
       bigPaste("q-3", 300),
     ]),
-    // Many rowless pages in a row, with older turns behind them: one ask reads on past every one of
-    // them (direct.ts OLDER_PAGES_PER_ASK) until a turn starts. A wall longer than one ask reads,
-    // which moves `historyFrom` on a capped read so the transcript asks again (#22794), is
-    // agent-pane-restore-long-turn.test.ts.
+    // Many rowless at-rest pages with older turns behind them. A wall longer than one ask reads,
+    // which moves `historyFrom` on a capped read so the transcript asks again (#22794), is covered
+    // by agent-pane-restore-long-turn.test.ts.
     pasteWall: history([
       ...Array.from({ length: 14 }, (_, at) => turn(at + 1)).flat(),
       ...Array.from({ length: 10 }, (_, at) => bigPaste(`q-${at + 1}`, 300)),
@@ -254,13 +253,14 @@ await requireBrowserLane("reopened-chat-history.test.ts", async () => {
   /// only when the client says to (`max_bytes`, paging.rs). A pane that stopped asking would be
   /// served every record at once, and this fixture would stop standing for a real chat, so what it
   /// asked for is checked below instead of assumed.
-  const asked = new Set<number>();
-  const bytes = (params: Record<string, any>): number | undefined => {
-    if (params.maxBytes === undefined) return undefined;
-    const max = Number(params.maxBytes);
-    asked.add(max);
-    return max;
+  let firstAttachKinds: string[] | undefined;
+  const asked = {
+    attach: new Set<number | undefined>(),
+    history: new Set<number | undefined>(),
+    promptIndex: new Set<number | undefined>(),
   };
+  const bytes = (params: Record<string, any>): number | undefined =>
+    params.maxBytes === undefined ? undefined : Number(params.maxBytes);
   /// The chat's oldest record is in this page, so the page it is served to holds history back to
   /// the first turn. Only the history reads count: the pane's by-kind probes can carry the oldest
   /// record too (`fetchTurnOpener` asks for `user_message`) without the transcript holding it.
@@ -278,7 +278,10 @@ await requireBrowserLane("reopened-chat-history.test.ts", async () => {
       case "_acpmux/attach": {
         // The cap is the client's to set, as it is in acpmux (`max_bytes`): what the pane asks for
         // is what it gets, so a pane that stopped asking would be seen here.
-        const page = serve(newestPage(all, Number.POSITIVE_INFINITY, Number(params.limit ?? 400), bytes(params)), true);
+        const maxBytes = bytes(params);
+        asked.attach.add(maxBytes);
+        const page = serve(newestPage(all, Number.POSITIVE_INFINITY, Number(params.limit ?? 400), maxBytes), true);
+        firstAttachKinds ??= page.events.map((event) => event.kind);
         return { session: summary(), lastSeq: all.length, events: page.events, hasMore: page.hasMore };
       }
       case "_acpmux/events": {
@@ -294,7 +297,10 @@ await requireBrowserLane("reopened-chat-history.test.ts", async () => {
         // TRANSCRIPT_MUX_KINDS, and each `in` record carries a `session/update` method, which is
         // what `is_transcript` asks of one (paging.rs). So the filter has nothing to drop.
         const wanted = isHistory ? all : all.filter((record) => (kinds ? kinds.includes(record.kind) : true));
-        const page = serve(newestPage(wanted, before, Number(params.limit ?? 400), bytes(params)), isHistory);
+        const maxBytes = bytes(params);
+        if (params.promptIndex === true) asked.promptIndex.add(maxBytes);
+        else if (isHistory) asked.history.add(maxBytes);
+        const page = serve(newestPage(wanted, before, Number(params.limit ?? 400), maxBytes), isHistory);
         return { events: page.events, hasMore: page.hasMore, lastSeq: all.length };
       }
       default:
@@ -510,7 +516,10 @@ await requireBrowserLane("reopened-chat-history.test.ts", async () => {
     olderReads = 0;
     servedOldest = false;
     answeredAt = 0;
-    asked.clear();
+    firstAttachKinds = undefined;
+    asked.attach.clear();
+    asked.history.clear();
+    asked.promptIndex.clear();
     const page = await browser!.newPage({ viewport: { width: 1000, height: 820 } });
     await installPaintedFrames(page);
     if (THROTTLE > 1) {
@@ -550,13 +559,14 @@ await requireBrowserLane("reopened-chat-history.test.ts", async () => {
       console.log(`reopened-chat-history ${name}: settled ${JSON.stringify(state)}, read through ${through}`);
       console.log(`reopened-chat-history ${name}: top ${JSON.stringify(reached)}, older reads ${olderReads}`);
 
-      // What bounded the pages above was the pane's own asking, as it is with acpmux.
-      // An ask at rest reads OLDER_REST_PAGE_BYTES (the same 256 KiB as the index), one while scrolling up
-      // OLDER_BYTES; the open and the index are always asked.
-      expect([...asked].every((bytes) => [OPEN_BYTES, INDEX_BYTES, REST_BYTES, OLDER_BYTES].includes(bytes))).toBe(
-        true,
-      );
-      expect(asked.has(OPEN_BYTES) && asked.has(INDEX_BYTES)).toBe(true);
+      // History can be paged at rest or while scrolling. The rail may request a prompt index.
+      expect([...asked.attach]).toEqual([OPEN_BYTES]);
+      expect([...asked.history].filter((cap) => cap !== REST_BYTES && cap !== OLDER_BYTES)).toEqual([]);
+      expect([...asked.promptIndex].filter((cap) => cap !== INDEX_BYTES)).toEqual([]);
+      if (name === "queuedPaste") {
+        expect(firstAttachKinds).toEqual(["queued"]);
+        expect(olderReads).toBeGreaterThan(0);
+      }
       // The transcript holds rows of its own, not an empty frame. This counts the rows mounted in
       // the virtualized list, so it cannot tell a whole chat from its last messages — Leo's "only
       // the last messages" is what `reachedFirstTurn` below answers.

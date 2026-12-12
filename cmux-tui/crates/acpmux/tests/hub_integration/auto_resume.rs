@@ -112,6 +112,30 @@ async fn a_turn_a_connection_error_cut_off_goes_on_by_itself() {
 }
 
 #[tokio::test]
+async fn a_codex_terminal_502_is_resumed_from_its_structured_status() {
+    let env = BTreeMap::from([(String::from("FAKE_CODEX_STEER"), String::from("1"))]);
+    let (hub, mut c) =
+        setup_family(PermissionPolicy::ApproveAll, env, BTreeMap::new(), false, Some("codex"))
+            .await;
+    hub.config.write().await.auto_resume_delays_ms = Some(vec![20]);
+    let id = new_session(&mut c, "codex-502").await;
+    let r = c
+        .request(
+            method::SESSION_PROMPT,
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "codex-502-once: recover"}], "_meta": {"acpmux": {"promptId": "p-codex-502"}}}),
+        )
+        .await;
+    assert!(r.unwrap_err().contains("upstream request failed"));
+
+    let k = until(&hub, &id, |k| k.iter().filter(|k| *k == "turn_result").count() == 2).await;
+    assert!(k.iter().any(|k| k == "auto_resume_scheduled"), "{k:?}");
+    let messages = user_messages(&hub, &id);
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(messages[1]["promptId"], "p-codex-502~resume-1");
+    assert_eq!(hub.session_summary(&hub.resolve(&id).unwrap())["lastTurn"]["status"], "completed");
+}
+
+#[tokio::test]
 async fn automatic_continuations_stop_after_the_configured_attempts() {
     let (hub, mut c) = setup_queue(PermissionPolicy::ApproveAll).await;
     hub.config.write().await.auto_resume_delays_ms = Some(vec![20, 20]);

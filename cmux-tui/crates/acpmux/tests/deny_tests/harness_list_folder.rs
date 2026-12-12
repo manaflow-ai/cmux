@@ -7,7 +7,6 @@
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::config::folder_profiles::{self, FolderGate};

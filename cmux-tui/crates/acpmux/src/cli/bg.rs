@@ -17,9 +17,9 @@ use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cli::errors::AppError;
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::errors::AppError;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -56,7 +56,7 @@ pub enum BgCmd {
     },
     /// Print a background task's output (the last 64 KiB by default).
     Output {
-        /// The task's id (`bg-…`), from `bg start` or `bg list`.
+        /// The task's id (`bg-…`, or its reference `bg:…`), from `bg start` or `bg list`.
         id: String,
         /// Start at this byte (the `nextByte` of an earlier read, with --json).
         #[arg(long)]
@@ -68,7 +68,7 @@ pub enum BgCmd {
     /// Stop a background task you started: SIGTERM, then SIGKILL after 5 s.
     /// Another caller's task is refused and left running.
     Stop {
-        /// The task's id (`bg-…`), from `bg start` or `bg list`.
+        /// The task's id (`bg-…`, or its reference `bg:…`), from `bg start` or `bg list`.
         id: String,
     },
 }
@@ -115,8 +115,8 @@ fn shell_quote(word: &str) -> String {
 /// only when it matched the session's own thread; one that could not be matched (no proven
 /// session, or the info call did not answer in 2 s) says so, so it acts on no one's tasks rather
 /// than the lead's (a1435's review, 2026-12-03).
-pub(crate) fn caller_flags(sending: &crate::cli::sender::SendingAs) -> (bool, bool) {
-    use crate::cli::sender::CodexThread;
+pub(crate) fn caller_flags(sending: &crate::sender::SendingAs) -> (bool, bool) {
+    use crate::sender::CodexThread;
     if sending.subagent.is_some() {
         return (false, false);
     }
@@ -146,7 +146,7 @@ fn narrow_old_reply(params: &Value, reply: &mut Value) {
 
 pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
     let session = current_session()?;
-    let sending = crate::cli::sender::sending_as_on(client, None).await;
+    let sending = crate::sender::sending_as_on(client, None).await;
     let caller_subagent = sending.subagent.as_ref().map(|s| s.to_value());
     let (caller_lead, caller_unknown) = caller_flags(&sending);
     let (method, params) = match cmd {
@@ -177,23 +177,27 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 }),
             )
         }
-        BgCmd::List { all, running, ids } => (
-            method::MUX_BG_LIST,
-            json!({
-                "sessionId": session,
-                "all": all,
-                "running": running.then_some(true),
-                "ids": (!ids.is_empty()).then_some(ids),
-                "callerSubagent": caller_subagent,
-                "callerLead": caller_lead,
-                "callerUnknown": caller_unknown,
-            }),
-        ),
+        BgCmd::List { all, running, ids } => {
+            let ids: Vec<String> =
+                ids.iter().map(|i| crate::bg_hook::task_id_from_ref(i)).collect();
+            (
+                method::MUX_BG_LIST,
+                json!({
+                    "sessionId": session,
+                    "all": all,
+                    "running": running.then_some(true),
+                    "ids": (!ids.is_empty()).then_some(ids),
+                    "callerSubagent": caller_subagent,
+                    "callerLead": caller_lead,
+                    "callerUnknown": caller_unknown,
+                }),
+            )
+        }
         BgCmd::Output { id, from_byte, max_bytes } => (
             method::MUX_BG_OUTPUT,
             json!({
                 "sessionId": session,
-                "id": id,
+                "id": crate::bg_hook::task_id_from_ref(&id),
                 "fromByte": from_byte,
                 "maxBytes": max_bytes,
                 "callerSubagent": caller_subagent,
@@ -205,7 +209,7 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
             method::MUX_BG_STOP,
             json!({
                 "sessionId": session,
-                "id": id,
+                "id": crate::bg_hook::task_id_from_ref(&id),
                 "callerSubagent": caller_subagent,
                 "callerLead": caller_lead,
                 "callerUnknown": caller_unknown,

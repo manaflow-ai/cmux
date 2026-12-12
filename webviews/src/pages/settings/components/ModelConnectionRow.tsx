@@ -1,28 +1,57 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode, useState } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import { Button } from "../../../ui/Button";
+import { Input } from "../../../ui/Input";
 import { useConnectionQuiet } from "../../../ui/lasting";
+import { Switch } from "../editors/ToggleEditor";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useSettingsState, useStore } from "../context";
-import { Switch } from "../editors/ToggleEditor";
 import { Tooltip } from "../../../ui/Tooltip";
+import { ChiefHost } from "../../home-channels/chiefEditing";
+import {
+  defaultAccountLabel,
+  rememberAccountEmails,
+  resolveAccountLabel,
+  setAccountLabel,
+  useAccountLabels,
+} from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
-import { parseAccountRow } from "../../shared/signIn/accountSignIn";
+import { parseAccountRow, ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
+import { userMessage } from "../../shared/userMessage";
 import { useSettingsSignIn } from "./useSettingsSignIn";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
 import { revealRow } from "../keyboard";
-import type { ModelConnection } from "../ops";
+import { SETTINGS_SENTENCES, type ModelConnection, type ProviderAccount } from "../ops";
 import { endpointPresetId, providerById, type CatalogProvider, ENDPOINT_MARK } from "../providerCatalog";
 import { locale, t } from "../strings";
 import { ModelAccess, useModelAccess } from "./ModelConnectionFields";
+import type { AcpmuxUsageLimits } from "../../../agent-session/acpmux/model";
+import { AccountUsageCells } from "./AccountUsageLine";
+import { usageOut } from "../../shared/accountUsage";
 import { ModelProviderMark } from "./ModelProviderMark";
-import { isCloudSubscription, markOf, tokenTimeRemaining, type Run, type SetupSelection } from "./modelConnections";
+import {
+  isCloudSubscription,
+  markOf,
+  tokenTimeRemaining,
+  type Run,
+  type SetupSelection,
+  modelEndpointBackend,
+} from "./modelConnections";
+import { connectionMethodLabel, type StackItem } from "./modelStacks";
 
-export type RowAction = {
-  kind: "rename" | "disconnect" | "replaceClaudeToken";
-  connection: ModelConnection;
-};
+export type RowAction =
+  | {
+      kind: "rename" | "replaceClaudeToken";
+      connection: ModelConnection;
+    }
+  | {
+      kind: "disconnect";
+      connection?: ModelConnection;
+      harnessAccount?: ProviderAccount;
+      members?: StackItem[];
+      hasOtherStackAccounts?: boolean;
+    };
 
 export function ModelConnectionRow({
   connection,
@@ -42,6 +71,17 @@ export function ModelConnectionRow({
   onSetup,
   onAction,
   onCloudChange,
+  stackChild,
+  harnessAccount,
+  members,
+  mergedPlan,
+  mergedEnabled,
+  mergedSignedIn,
+  hasOtherStackAccounts,
+  onToggleMerged,
+  onRenameMerged,
+  onDisconnectMerged,
+  usage,
 }: {
   connection: ModelConnection;
   index: number;
@@ -60,6 +100,18 @@ export function ModelConnectionRow({
   onSetup(selection: SetupSelection, trigger: HTMLElement): void;
   onAction(action: RowAction, trigger: HTMLElement): void;
   onCloudChange?(): void;
+  stackChild?: boolean;
+  harnessAccount?: ProviderAccount;
+  members?: StackItem[];
+  mergedPlan?: string | null;
+  mergedEnabled?: boolean;
+  mergedSignedIn?: boolean;
+  hasOtherStackAccounts?: boolean;
+  onToggleMerged?(on: boolean): void | Promise<void>;
+  onRenameMerged?(name: string): Promise<string | null>;
+  onDisconnectMerged?(): void;
+  /** The row's plan usage at rest (a stack child's account), drawn under its email. */
+  usage?: AcpmuxUsageLimits | null;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const nameId = useId();
@@ -69,8 +121,17 @@ export function ModelConnectionRow({
   }, [focusRequest]);
   const store = useStore();
   const listed = useSettingsState().accounts?.signInAccounts;
-  const signIn = useSettingsSignIn(() => void store.refreshModels());
+  const signIn = useSettingsSignIn(() => {
+    void store.refreshModels();
+    if (!cloud) void store.runHarnesses({ action: "refresh" });
+  });
   const access = useModelAccess();
+  const accountLabels = useAccountLabels();
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameSaving, setRenameSaving] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+  const rowBusy = busy || renameSaving || signingOut;
   const action = (next: RowAction) => {
     if (menu.current) onAction(next, menu.current);
   };
@@ -79,7 +140,10 @@ export function ModelConnectionRow({
   const apiKey = connection.kind === "api-key";
   const endpoint = connection.kind === "endpoint";
   const cloudSubscription = isCloudSubscription(connection);
-  const otherBuild = connection.signInReason === "keychain_other_build";
+  const effectiveEnabled = mergedEnabled ?? connection.enabled;
+  const effectiveSignedIn = mergedSignedIn ?? connection.signedIn;
+  const isMergedMulti = (members?.length ?? 0) > 1;
+  const otherBuild = (!isMergedMulti || !effectiveSignedIn) && connection.signInReason === "keychain_other_build";
   const kimiOtherBuild = otherBuild && connection.kind === "kimi-plan";
   const checking = access.state === "checking";
   const failure = access.result && "failure" in access.result;
@@ -92,14 +156,14 @@ export function ModelConnectionRow({
         ? t("settingsWindow.models.cloud.expired")
         : t("settingsWindow.models.cloud.renew", date)
       : undefined;
-  const warning = !connection.enabled
+  const warning = !effectiveEnabled
     ? undefined
     : (renewal ??
       (kimiOtherBuild
         ? t("settingsWindow.models.kimi.keychainOtherBuild")
         : failure
           ? t("settingsWindow.models.status.refused")
-          : !connection.signedIn && !endpoint
+          : !effectiveSignedIn && !endpoint
             ? t(otherBuild ? "settingsWindow.models.keychainOtherBuild" : "settingsWindow.models.status.signInNeeded")
             : undefined));
   const provider = apiKey ? providerById(connection.provider) : undefined;
@@ -108,6 +172,14 @@ export function ModelConnectionRow({
     (endpoint && !!connection.endpoint);
   // Legacy Cloud token rows offer migration to the machine login.
   const legacyClaude = cloud && connection.kind === "claude-token";
+  const nativeReauthProvider =
+    nativeLogin && !cloud
+      ? connection.id === "antigravity-login" || connection.families.includes("antigravity")
+        ? "antigravity"
+        : connection.id === "gemini-login" || connection.families.includes("gemini")
+          ? "gemini"
+          : undefined
+      : undefined;
   const reauthProvider =
     connection.id === "claude-cloud-login" || legacyClaude
       ? "claude"
@@ -123,26 +195,37 @@ export function ModelConnectionRow({
               ? connection.families[0] === "claude"
                 ? "claude-login"
                 : "codex-login"
-              : undefined;
-  const reauthTarget = !builtin || connection.id === "claude-cloud-login" ? connection.id : undefined;
+              : nativeReauthProvider;
+  const reauthTarget = (!builtin && !nativeLogin) || connection.id === "claude-cloud-login" ? connection.id : undefined;
   const reconnect = useRef<HTMLButtonElement>(null);
-  const rename =
+  const canDaemonRename =
     tools &&
     !nativeLogin &&
     connection.kind !== "claude-login" &&
     (endpoint ? !!connection.endpoint : connection.kind === "codex-login" || !!connection.credentialInstance);
-  const disconnect = cloud
-    ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
-    : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
-  const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !connection.enabled;
+  const rename = stackChild ? true : canDaemonRename;
+  const allowEmptyRename =
+    !canDaemonRename ||
+    (members?.some((m) =>
+      m.kind === "connection"
+        ? m.connection.kind === "claude-login" || m.connection.kind === "native-login"
+        : m.account.id === "claude-login",
+    ) ??
+      false);
+  const disconnect = isMergedMulti
+    ? true
+    : cloud
+      ? cloudSubscription || (apiKey && connection.servesCloud && !!connection.credentialInstance)
+      : !nativeLogin && !builtin && (!endpoint || !!connection.endpoint);
+  const enableCloudSubscription = cloud && cloudSubscription && !legacyClaude && !effectiveEnabled;
   const status =
-    !connection.enabled && connection.kind === "claude-token"
+    !effectiveEnabled && connection.kind === "claude-token"
       ? t("settingsWindow.models.status.turnedOff")
       : connection.kind === "claude-token"
         ? undefined
         : cloud && !connection.servesCloud && connection.kind !== "claude-login" && !legacyClaude
           ? t(onCloudChange ? "settingsWindow.cloud.status.offForNewChats" : "settingsWindow.cloud.status.notUsed")
-          : !connection.enabled
+          : !effectiveEnabled
             ? t("settingsWindow.models.status.turnedOff")
             : (warning ??
               (cloudRunnerStatus === "updating"
@@ -152,44 +235,275 @@ export function ModelConnectionRow({
                   : cloudRunnerStatus === "notReady"
                     ? t("settingsWindow.cloud.status.notReady")
                     : undefined));
-  const plan = planName(connection.families[0] ?? "", connection.plan);
+  const plan = planName(connection.families[0] ?? "", mergedPlan ?? harnessAccount?.plan ?? connection.plan);
+  const effectiveEmail = connection.email ?? harnessAccount?.email ?? null;
+  const emailSuffix = connection.kind === "chatgpt-plan" && effectiveEmail ? ` (${effectiveEmail})` : "";
+  const baseLabel =
+    emailSuffix && connection.label.endsWith(emailSuffix)
+      ? connection.label.slice(0, -emailSuffix.length)
+      : connection.label;
+  const defaultLabel = defaultAccountLabel(connection.id, baseLabel, effectiveEmail);
+  const label = resolveAccountLabel(connection.id, defaultLabel, accountLabels);
+  const showEmail = Boolean(effectiveEmail && effectiveEmail.toLowerCase() !== label.toLowerCase());
   const details = [
-    connection.email,
+    showEmail ? effectiveEmail : null,
     plan,
     connection.kind !== "claude-token" &&
-      connection.signedIn &&
-      connection.enabled &&
+      effectiveSignedIn &&
+      effectiveEnabled &&
       date &&
       !renewal &&
       t("settingsWindow.models.cloud.readyUntil", date),
   ]
     .filter(Boolean)
     .join(" · ");
-  const emailSuffix = connection.kind === "chatgpt-plan" && connection.email ? ` (${connection.email})` : "";
-  const label =
-    emailSuffix && connection.label.endsWith(emailSuffix)
-      ? connection.label.slice(0, -emailSuffix.length)
-      : connection.label;
   const canCheck = tools && connection.canCheckAccess;
+  const methodTag = stackChild ? connectionMethodLabel(connection, plan) : undefined;
+  const stackMetaParts = stackChild ? [showEmail ? effectiveEmail : null].filter((part): part is string => !!part) : [];
+  const hasPrimaryActions = Boolean(
+    (legacyClaude && connection.credentialInstance) ||
+    onCloudChange ||
+    edit ||
+    (reauthProvider && !legacyClaude) ||
+    rename ||
+    canCheck,
+  );
+  const showReorder = !stackChild && !cloud && !nativeLogin;
+  const showClaudeSignOut = !isMergedMulti && connection.kind === "claude-login" && effectiveSignedIn;
+  const showGoogleSignOut =
+    cloud &&
+    (connection.id === "antigravity-cloud-login" || connection.id === "gemini-cloud-login") &&
+    connection.signedIn;
+  const showCodexDisconnect = !isMergedMulti && !cloud && connection.kind === "codex-login" && effectiveSignedIn;
+  const showSignOut = showClaudeSignOut || showGoogleSignOut || showCodexDisconnect;
+  const showRemoveBuiltin = !isMergedMulti && !cloud && builtin && !effectiveSignedIn;
+  const hasMenu =
+    !nativeLogin ||
+    !!details ||
+    hasPrimaryActions ||
+    showSignOut ||
+    disconnect ||
+    showRemoveBuiltin ||
+    enableCloudSubscription;
 
+  const signOutCodex = async () => {
+    if (!showCodexDisconnect || rowBusy) return;
+    setSigningOut(true);
+    try {
+      rememberAccountEmails({
+        [connection.id]: null,
+        ...(harnessAccount ? { [harnessAccount.id]: null } : {}),
+      });
+      if (signIn.inPlace) {
+        const reply = await store.runAccountSignIn({
+          action: ACCOUNT_ACTIONS.signOut,
+          account: connection.id,
+          provider: "codex",
+        });
+        await Promise.all([
+          store.refreshModels(),
+          store.runHarnesses({ action: "refresh" }).catch(() => ({ ok: false as const })),
+        ]);
+        if (reply.ok && !reply.value.reason) return;
+      }
+      await store.runHarnesses({ action: "accountSignOut", account: connection.id });
+      await store.refreshModels();
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const commitRename = async () => {
+    if (renaming === null || rowBusy) return;
+    const trimmed = renaming.trim();
+    setRenameError(null);
+    if (onRenameMerged) {
+      if (!trimmed && !allowEmptyRename) {
+        setRenaming(null);
+        return;
+      }
+      if (trimmed && trimmed === label) {
+        setRenaming(null);
+        return;
+      }
+      setRenameSaving(true);
+      try {
+        const err = await onRenameMerged(trimmed);
+        if (err) setRenameError(err);
+        else setRenaming(null);
+      } finally {
+        setRenameSaving(false);
+      }
+      return;
+    }
+    if (!canDaemonRename) {
+      if (!trimmed || trimmed === defaultLabel || trimmed === baseLabel) {
+        setAccountLabel(connection.id, null);
+      } else {
+        setAccountLabel(connection.id, trimmed);
+      }
+      setRenaming(null);
+      return;
+    }
+    if (!trimmed || trimmed === label) {
+      setRenaming(null);
+      return;
+    }
+    if (endpoint && connection.endpoint) {
+      if (new TextEncoder().encode(trimmed).length > 100) {
+        setRenameError("Label must be 100 bytes or fewer.");
+        return;
+      }
+      setRenameSaving(true);
+      try {
+        await new ChiefHost(store.chiefCalls).addBackend(
+          modelEndpointBackend(
+            { ...connection.endpoint, name: trimmed, models: connection.endpoint.models.join(","), apiKey: "" },
+            { id: connection.provider, own: true, typedKey: connection.signedIn },
+            { revision: connection.endpoint.revision },
+          ),
+        );
+        setAccountLabel(connection.id, null);
+        await store.refreshModels();
+        if (!cloud) void store.runHarnesses({ action: "refresh" });
+        setRenaming(null);
+      } catch (reason) {
+        setRenameError(userMessage(reason, SETTINGS_SENTENCES));
+      } finally {
+        setRenameSaving(false);
+      }
+      return;
+    }
+    setRenameSaving(true);
+    try {
+      const ok = await run({
+        action: "rename",
+        id: connection.id,
+        instance: connection.credentialInstance ?? null,
+        name: trimmed,
+      });
+      if (ok) {
+        setAccountLabel(connection.id, null);
+        if (!cloud) void store.runHarnesses({ action: "refresh" });
+        setRenaming(null);
+      }
+    } finally {
+      setRenameSaving(false);
+    }
+  };
+
+  const inlineRenameForm =
+    stackChild && renaming !== null ? (
+      <form
+        className="models-inline-rename"
+        data-connection-rename={connection.id}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void commitRename();
+        }}
+      >
+        <Input
+          className="field"
+          aria-label="Account label"
+          autoComplete="off"
+          maxLength={128}
+          placeholder="e.g. Personal, Work"
+          value={renaming}
+          disabled={rowBusy}
+          onChange={(event) => setRenaming(event.target.value)}
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              setRenameError(null);
+              setRenaming(null);
+            }
+          }}
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- opens directly on Edit label click.
+          autoFocus
+        />
+        <Button type="submit" size="sm" variant="solid" disabled={rowBusy || (!allowEmptyRename && !renaming.trim())}>
+          {t("settingsWindow.density.save")}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={rowBusy}
+          onClick={() => {
+            setRenameError(null);
+            setRenaming(null);
+          }}
+        >
+          {t("settingsWindow.cancel")}
+        </Button>
+      </form>
+    ) : undefined;
+
+  // An account's usage numbers show once it is signed in and the row has nothing else to say.
+  const usageShown = Boolean(stackChild && !(renameError ?? status) && effectiveSignedIn);
   return (
     <div
-      className="row models-connection"
+      className={stackChild ? "row models-connection models-stack-child" : "row models-connection"}
       data-connection={connection.id}
       ref={row}
       tabIndex={focusRequest ? -1 : undefined}
     >
       <ModelRow
-        mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
+        mark={stackChild ? undefined : endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
+        labelEditor={inlineRenameForm}
         nameId={nameId}
-        // No kind line under the name ("Subscription"): the mark and name say what it is (RFD 0129).
-        account={builtin || nativeLogin ? (connection.email ?? undefined) : undefined}
-        status={status}
-        warning={warning}
-        loading={connecting || checking}
+        // The plan on its own line under the name, no kind ("Subscription"): the mark and name say
+        // what it is (RFD 0129). Out of usage takes its place.
+        plan={
+          stackChild
+            ? usageShown && usageOut(usage, now)
+              ? t("settingsWindow.models.usage.exhaustedNoTime")
+              : methodTag
+            : undefined
+        }
+        planOut={stackChild && usageShown && usageOut(usage, now)}
+        detail={stackChild ? stackMetaParts[0] : undefined}
+        account={
+          stackChild
+            ? stackMetaParts[1]
+            : (builtin || nativeLogin) && showEmail
+              ? (effectiveEmail ?? undefined)
+              : undefined
+        }
+        noSep={stackChild}
+        status={renameError ?? status}
+        warning={renameError ?? warning}
+        aside={usageShown ? <AccountUsageCells usage={usage} nowMs={now} /> : undefined}
+        loading={connecting || checking || signingOut}
         checking={checking}
       >
+        {stackChild && !effectiveSignedIn && reauthProvider && (
+          <Button
+            type="button"
+            variant="solid"
+            size="sm"
+            ref={reconnect}
+            disabled={rowBusy}
+            onClick={() => {
+              if (!cloud && connection.kind === "claude-login") {
+                const fallback = () => {
+                  if (reconnect.current)
+                    onSetup({ id: "claude-login", useSettingsClaudeLogin: true }, reconnect.current);
+                };
+                if (!signIn.inPlace) return fallback();
+                const own = (listed ?? [])
+                  .flatMap((raw) => parseAccountRow(raw) ?? [])
+                  .find((account) => account.family === "claude" && account.builtin);
+                return signIn.begin("claude", own?.id ?? "claude-login", fallback);
+              }
+              if (reconnect.current) onSetup({ id: reauthProvider, target: reauthTarget }, reconnect.current);
+            }}
+          >
+            {t("settingsWindow.harnesses.signIn")}
+          </Button>
+        )}
         {cloud && apiKey && !connection.enabled && (
           <Button
             variant="solid"
@@ -214,11 +528,11 @@ export function ModelConnectionRow({
             {t("settingsWindow.models.reconnect")}
           </Button>
         )}
-        {(!nativeLogin || details) && (
+        {hasMenu && (
           <Menu
             open={menuOpen}
             onOpenChange={(open) => {
-              if (!open || !busy) onMenuOpenChange(open);
+              if (!open || !rowBusy) onMenuOpenChange(open);
             }}
           >
             <MenuButton
@@ -229,7 +543,7 @@ export function ModelConnectionRow({
               buttonRef={menu}
               label={t("settingsWindow.models.more", label)}
               data-menu={`connection-${connection.id}`}
-              aria-disabled={busy || undefined}
+              aria-disabled={rowBusy || undefined}
             >
               <Icon name="ellipsis" />
             </MenuButton>
@@ -285,7 +599,7 @@ export function ModelConnectionRow({
                       const own = (listed ?? [])
                         .flatMap((raw) => parseAccountRow(raw) ?? [])
                         .find((account) => account.family === "claude" && account.builtin);
-                      return signIn.begin("claude", own && !own.signedIn ? own.id : null, fallback);
+                      return signIn.begin("claude", own?.id ?? "claude-login", fallback);
                     }
                     if (menu.current) onSetup({ id: reauthProvider, target: reauthTarget }, menu.current);
                   }}
@@ -295,9 +609,19 @@ export function ModelConnectionRow({
                 </MenuItem>
               )}
               {rename && (
-                <MenuItem data-value="rename" onSelect={() => action({ kind: "rename", connection })}>
+                <MenuItem
+                  data-value="rename"
+                  onSelect={() => {
+                    if (stackChild) {
+                      setRenameError(null);
+                      setRenaming(label);
+                    } else {
+                      action({ kind: "rename", connection });
+                    }
+                  }}
+                >
                   <Icon name="textformat" />
-                  {t("settingsWindow.menus.rename")}
+                  {stackChild ? "Edit label" : t("settingsWindow.menus.rename")}
                 </MenuItem>
               )}
               {canCheck && (
@@ -311,8 +635,8 @@ export function ModelConnectionRow({
                 </MenuItem>
               )}
               {access.result && <ModelAccess access={access} />}
-              {!cloud && !nativeLogin && (edit || reauthProvider || rename || canCheck) && <MenuSeparator />}
-              {!cloud && !nativeLogin && (
+              {showReorder && hasPrimaryActions && <MenuSeparator />}
+              {showReorder && (
                 <>
                   <MenuItem data-value="moveUp" disabled={index === 0} onSelect={() => onMove(index - 1)}>
                     <Icon name="chevron" className="models-move-up" />
@@ -336,51 +660,122 @@ export function ModelConnectionRow({
                   </MenuItem>
                 </>
               )}
-              {connection.kind === "claude-login" && connection.signedIn && (
-                <MenuItem data-value="signOutClaude" onSelect={() => void run({ action: "signOutClaude", cloud })}>
-                  <Icon name="link.slash" />
+              {(showSignOut || disconnect || showRemoveBuiltin) &&
+                (hasPrimaryActions || showReorder || enableCloudSubscription) && <MenuSeparator />}
+              {showClaudeSignOut && (
+                <MenuItem
+                  className="ui-menu-item-destructive"
+                  data-value="signOutClaude"
+                  onSelect={() => {
+                    rememberAccountEmails({
+                      [connection.id]: null,
+                      ...(harnessAccount ? { [harnessAccount.id]: null } : {}),
+                    });
+                    void run({ action: "signOutClaude", cloud }).then(() => {
+                      if (!cloud) void store.runHarnesses({ action: "refresh" });
+                    });
+                  }}
+                >
+                  <Icon name={stackChild ? "link.slash" : "rectangle.portrait.and.arrow.right"} />
+                  {t(stackChild ? "settingsWindow.models.disconnect" : "settingsWindow.models.claude.signOut")}
+                </MenuItem>
+              )}
+              {showGoogleSignOut && (
+                <MenuItem
+                  className="ui-menu-item-destructive"
+                  data-value="signOutGoogleLogin"
+                  onSelect={() =>
+                    void run({
+                      action: "signOutGoogleLogin",
+                      agent: connection.id === "antigravity-cloud-login" ? "antigravity" : "gemini",
+                    })
+                  }
+                >
+                  <Icon name="rectangle.portrait.and.arrow.right" />
                   {t("settingsWindow.models.claude.signOut")}
                 </MenuItem>
               )}
-              {cloud &&
-                (connection.id === "antigravity-cloud-login" || connection.id === "gemini-cloud-login") &&
-                connection.signedIn && (
-                  <MenuItem
-                    data-value="signOutGoogleLogin"
-                    onSelect={() =>
-                      void run({
-                        action: "signOutGoogleLogin",
-                        agent: connection.id === "antigravity-cloud-login" ? "antigravity" : "gemini",
-                      })
-                    }
-                  >
-                    <Icon name="link.slash" />
-                    {t("settingsWindow.models.claude.signOut")}
-                  </MenuItem>
-                )}
+              {showCodexDisconnect && (
+                <MenuItem
+                  className="ui-menu-item-destructive"
+                  data-value="signOut"
+                  onSelect={() => void signOutCodex()}
+                >
+                  <Icon name="link.slash" />
+                  {t("settingsWindow.models.disconnect")}
+                </MenuItem>
+              )}
+              {showRemoveBuiltin && (
+                <MenuItem
+                  className="ui-menu-item-destructive"
+                  data-value="remove"
+                  onSelect={() => {
+                    setAccountLabel(connection.id, null);
+                    if (harnessAccount) setAccountLabel(harnessAccount.id, null);
+                    rememberAccountEmails({
+                      [connection.id]: null,
+                      ...(harnessAccount ? { [harnessAccount.id]: null } : {}),
+                    });
+                    void run({ action: "enable", id: connection.id, on: false }).then(() => {
+                      void store.runHarnesses({ action: "refresh" });
+                    });
+                  }}
+                >
+                  <Icon name="link.slash" />
+                  {t("settingsWindow.remove")}
+                </MenuItem>
+              )}
               {disconnect && (
-                <>
-                  <MenuSeparator />
-                  <MenuItem
-                    className="ui-menu-item-destructive"
-                    data-value="remove"
-                    onSelect={() => action({ kind: "disconnect", connection })}
-                  >
-                    <Icon name="link.slash" />
-                    {t("settingsWindow.models.disconnect")}
-                  </MenuItem>
-                </>
+                <MenuItem
+                  className="ui-menu-item-destructive"
+                  data-value="remove"
+                  onSelect={() => {
+                    if (onDisconnectMerged) {
+                      onDisconnectMerged();
+                      return;
+                    }
+                    action({ kind: "disconnect", connection, members, hasOtherStackAccounts });
+                  }}
+                >
+                  <Icon name="link.slash" />
+                  {t("settingsWindow.models.disconnect")}
+                </MenuItem>
               )}
             </MenuPopup>
           </Menu>
         )}
-        {((!cloud && !nativeLogin && !endpoint) || legacyClaude) && (
+        {/* No on/off switch: every account shows in the model picker, and Disconnect drops one. An
+            account turned off before (or a disconnected CLI login signed in again from a terminal)
+            offers Turn On, so it never stays hidden. */}
+        {/* Cloud Models keeps its switch: a saved setup token there can rest off without removal. */}
+        {cloud && legacyClaude && (
           <Switch
-            checked={connection.enabled}
-            disabled={busy}
+            checked={effectiveEnabled}
+            disabled={rowBusy}
             labelId={nameId}
             onToggle={(on) => void run({ action: "enable", id: connection.id, on })}
           />
+        )}
+        {!cloud && !nativeLogin && !endpoint && !effectiveEnabled && effectiveSignedIn && (
+          <Button
+            type="button"
+            variant="solid"
+            size="sm"
+            disabled={rowBusy}
+            aria-describedby={nameId}
+            data-turn-on=""
+            onClick={() => {
+              if (onToggleMerged) {
+                void onToggleMerged(true);
+                return;
+              }
+              void run({ action: "enable", id: connection.id, on: true }).then(() => {
+                if (!cloud) void store.runHarnesses({ action: "refresh" });
+              });
+            }}
+          >
+            {t("settingsWindow.connections.enable")}
+          </Button>
         )}
       </ModelRow>
       {signIn.running && (
@@ -403,21 +798,33 @@ export function ModelConnectionRow({
 export function ModelRow({
   mark,
   label,
+  labelEditor,
   nameId,
   detail,
   account,
+  noSep,
   status,
+  plan,
+  planOut,
+  aside,
   warning,
   loading,
   checking,
   children,
 }: {
-  mark: CatalogProvider["mark"];
+  mark?: CatalogProvider["mark"];
   label: string;
+  labelEditor?: ReactNode;
   nameId?: string;
   detail?: string;
   account?: string;
+  noSep?: boolean;
   status?: string;
+  /** An account's plan, or "Out of usage" in red (`planOut`), on its own line under the name. */
+  plan?: string;
+  planOut?: boolean;
+  /** At the row's end, before its controls: an account's usage numbers. */
+  aside?: ReactNode;
   warning?: string;
   loading?: boolean;
   checking?: boolean;
@@ -434,15 +841,24 @@ export function ModelRow({
     : warning;
   return (
     <div className="row-main">
-      <ModelProviderMark mark={mark} />
+      {mark && <ModelProviderMark mark={mark} />}
       <div className="row-label">
-        <div className="row-title models-connection-name" id={nameId}>
-          {label}
-        </div>
+        {labelEditor ?? (
+          <div className="models-title-line">
+            <div className="row-title models-connection-name" id={nameId}>
+              {label}
+            </div>
+          </div>
+        )}
+        {plan && (
+          <div className="row-help models-row-plan" data-out={planOut ? "" : undefined}>
+            {plan}
+          </div>
+        )}
         {(detail || account) && (
           <div className="row-help models-row-meta">
             {detail && <span className="models-row-detail">{detail}</span>}
-            {detail && account && (
+            {detail && account && !noSep && (
               <span className="models-row-sep" aria-hidden="true">
                 ·
               </span>
@@ -467,6 +883,7 @@ export function ModelRow({
             {loading ? <Spinner size={16} loading /> : warning ? <Icon name="warning" /> : null}
           </span>
         </Tooltip>
+        {aside}
         {children}
       </div>
     </div>

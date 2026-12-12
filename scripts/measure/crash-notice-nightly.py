@@ -39,6 +39,10 @@ NOTICE = "restarted after a problem"
 # first launch of a freshly copied app on a loaded host); the Gatekeeper assessment
 # now runs before it (fetch), and each launch records how long it took (launch_seconds) so the bound follows data.
 LAUNCH_SECONDS = 180
+# A freshly copied NIGHTLY can exit before its private socket appears when the Mac's GUI session is busy. Give that
+# infrastructure-only failure one fresh state root before reporting that the rig could not tell.
+FIRST_LAUNCH_RETRIES = 1
+FIRST_LAUNCH_RETRY_DELAY = 3
 # How long the relaunch may take to write its own report of the crash (written off the main thread).
 REPORT_SECONDS = 60
 
@@ -55,6 +59,13 @@ def short_dir(prefix: str) -> Path:
     and its TMPDIR. A fleet job's TMPDIR (/Users/Shared/cmux-build-fleet/job-scratch/HOST-RUNNER/job-RUN-N/tmp)
     is ~80 bytes, so a socket under it passes the 104-byte sun_path limit; /tmp keeps paths near 30 bytes."""
     return Path(tempfile.mkdtemp(prefix=prefix, dir="/tmp"))
+
+
+def fresh_work() -> Path:
+    work = short_dir("cn-")
+    (work / "state").mkdir()
+    (work / "cmux-next.json").write_text("{}\n")
+    return work
 
 
 def run(argv, timeout=120, **kwargs):
@@ -302,9 +313,8 @@ def read_notice(listing: str) -> dict:
 def main() -> int:
     out = ROOT / ".build/crash-notice-nightly"
     out.mkdir(parents=True, exist_ok=True)
-    work = short_dir("cn-")  # socket, state root and the app's TMPDIR all stay short (short_dir, Launch)
-    (work / "state").mkdir()
-    (work / "cmux-next.json").write_text("{}\n")
+    work = fresh_work()  # socket, state root and the app's TMPDIR all stay short (short_dir, Launch)
+    work_dirs = [work]
     result: dict = {"synthetic": True, "at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     first = second = None
     clean = True
@@ -313,7 +323,18 @@ def main() -> int:
         result.update(build=selected["build"], version=selected.get("version"), commit=selected.get("commit"))
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        first = Launch(app, work, env, "first launch")
+        for attempt in range(FIRST_LAUNCH_RETRIES + 1):
+            try:
+                first = Launch(app, work, env, "first launch")
+                break
+            except RuntimeError as error:
+                retryable = str(error).startswith("first launch: NIGHTLY exited before its private socket was ready")
+                if not retryable or attempt == FIRST_LAUNCH_RETRIES:
+                    raise
+                result["first_launch_retry"] = {"attempt": attempt + 1, "error": str(error)}
+                time.sleep(FIRST_LAUNCH_RETRY_DELAY)
+                work = fresh_work()
+                work_dirs.append(work)
         result["launch_seconds"] = {"first": first.seconds}
         time.sleep(8)  # past the quick-exit window, so the crash reads as a crash and not a launch failure
         crashed_at = time.time()
@@ -355,7 +376,8 @@ def main() -> int:
             if launch and launch.launcher.poll() is None:
                 clean &= launch.end(signal.SIGTERM)
         if clean:
-            shutil.rmtree(work, ignore_errors=True)  # this run alone made the temp tree
+            for path in work_dirs:
+                shutil.rmtree(path, ignore_errors=True)  # this run alone made the temp trees
         result["cleanup_ok"] = clean
     (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print("CRASH_NOTICE " + json.dumps(result, sort_keys=True), flush=True)

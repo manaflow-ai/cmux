@@ -135,5 +135,33 @@ class FixtureHostNamesTest(unittest.TestCase):
                         os.environ[key] = value
 
 
+    def test_an_actions_job_never_spends_the_shared_budget_on_a_list_its_token_cannot_read(self):
+        # The job token reads only this repository, so the fetch always failed and, with nothing to cache,
+        # ran again on every call: 234 GETs in one cmux-next guards job (run 48869178671, 12-11) while the
+        # repository's shared REST budget sat at 0.
+        calls = []
+        real_run = check.subprocess.run
+        check.subprocess.run = lambda *a, **k: calls.append(a) or subprocess.CompletedProcess(a, 1, "", "")
+        with tempfile.TemporaryDirectory() as home:
+            keys = ("XDG_CACHE_HOME", check.CHECKER_ENV, "GITHUB_ACTIONS")
+            old = {k: os.environ.get(k) for k in keys}
+            os.environ["XDG_CACHE_HOME"] = home
+            os.environ.pop(check.CHECKER_ENV, None)
+            os.environ["GITHUB_ACTIONS"] = "true"
+            try:
+                for _ in range(3):
+                    self.assertIsNone(check.private_checker())
+                self.assertEqual(calls, [])
+                os.environ.pop("GITHUB_ACTIONS")
+                self.assertIsNone(check.private_checker())
+                self.assertEqual(len(calls), 1)  # a maintainer's machine still reads it
+            finally:
+                check.subprocess.run = real_run
+                for key, value in old.items():
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+
 if __name__ == "__main__":
     unittest.main()

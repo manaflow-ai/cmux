@@ -6,6 +6,7 @@
 # floor and the ring tag. The signature is then checked again against the
 # pinned NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY, not the key that made it.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 : "${TOOLS:?}" "${CHANNEL_APP_NAME:?}" "${NIGHTLY_DMG_IMMUTABLE:?}" "${NIGHTLY_BUILD:?}" "${FLOOR:?}" "${SPARKLE_CHANNEL:?}"
 appcast="signer-out/appcast-${NIGHTLY_VARIANT}.xml"
 dmg="signer-out/$NIGHTLY_DMG_IMMUTABLE"

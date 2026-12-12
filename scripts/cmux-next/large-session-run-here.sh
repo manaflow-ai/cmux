@@ -1241,7 +1241,7 @@ stop_bench() {
       say "ending a process the stopped suite left: pid $pid ($(ps -o comm= -p "$pid" 2>/dev/null | cut -c1-80))"
       kill -TERM "$pid" 2>/dev/null || true
     fi
-  done <<< "$strays"
+  done < <(printf "%s\n" "$strays")
 }
 
 # measure_side SIDE I APP SHA: one side of one run, timed. A side timed beside somebody else's work is void for

@@ -3,11 +3,12 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// The curved card leaves a small, unbroken strip of sidebar surface after a row. The resize line
 /// stays in the titlebar band, while the flat style keeps its original edge-to-edge geometry.
-@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarPaneGapTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct SidebarPaneGapTests {
     private func root(style: ChromeStyle) -> (NSWindow, WindowRootView) {
         _ = NSApplication.shared
         let design = DesignSettings.shared

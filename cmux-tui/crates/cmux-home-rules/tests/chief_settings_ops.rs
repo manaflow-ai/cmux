@@ -270,6 +270,40 @@ fn the_standing_model_is_the_row_of_the_release_the_brain_runs() {
     assert_eq!(titles["standingEffort"], json!("medium"));
 }
 
+/// Right after a switch to Codex (no model chosen, acpmux's probe of it not back yet) the brain
+/// offers the catalog's list, whose Healthcare variants are the newest of their families, so they
+/// lead the menu. Default was its first row, "GPT-6.1 Sol Healthcare"; it is the row of the model
+/// Codex runs, which the brain names in a `default` row (the catalog's `defaultModel`).
+#[test]
+fn default_on_a_fresh_codex_is_the_model_codex_runs_not_the_first_row() {
+    let model = |id: &str, name: &str, family: &str, date: &str| {
+        json!({ "id": id, "name": name, "family": family, "releaseDate": date })
+    };
+    let mut models = vec![
+        model("gpt-6.1-sol-healthcare", "GPT-6.1 Sol Healthcare", "Sol", "2026-11-24"),
+        model("gpt-6.2-sol-healthcare", "GPT-6.2 Sol Healthcare", "Sol", "2026-11-24"),
+        model("gpt-6.2-sol", "GPT-6.2 Sol", "Sol", "2026-11-17"),
+        model("gpt-6.1-sol", "GPT-6.1 Sol", "Sol", "2026-09-29"),
+        model("gpt-6.2-astra", "GPT-6.2 Astra", "Astra", "2026-11-17"),
+        model("gpt-6-luna", "GPT-6 Luna", "Luna", "2026-09-22"),
+        model("gpt-5.5", "GPT-5.5", "GPT", "2026-04-23"),
+    ];
+    let titles = |models: &[Value]| {
+        let snapshot = json!({ "harness": "codex", "models": models, "speeds": ["default", "fast"] });
+        op("engineTitles", json!({ "snapshot": snapshot }))
+    };
+    let before = titles(&models);
+    assert_eq!(before["models"][0]["value"], json!("gpt-6.1-sol-healthcare"), "{before}");
+    assert_eq!(before["standingModel"], json!("gpt-6.1-sol-healthcare"), "the bug: the first row");
+    models.push(json!({ "id": "default", "name": "default", "resolvedModel": "gpt-6.2-sol" }));
+    let after = titles(&models);
+    assert_eq!(after["standingModel"], json!("gpt-6.2-sol"));
+    assert_eq!(after["defaultModel"], json!("Default (GPT-6.2 Sol)"));
+    let values: Vec<&str> =
+        after["models"].as_array().unwrap().iter().filter_map(|pick| pick["value"].as_str()).collect();
+    assert!(!values.contains(&"default"), "the default row is no menu row: {values:?}");
+}
+
 // MARK: engine
 
 #[test]

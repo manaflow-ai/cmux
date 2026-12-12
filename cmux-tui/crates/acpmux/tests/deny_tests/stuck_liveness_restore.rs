@@ -1,5 +1,4 @@
 //! The persisted harness-failure projection survives a daemon restart.
-use crate::daemon_env;
 
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;

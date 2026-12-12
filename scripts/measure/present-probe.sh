@@ -22,7 +22,7 @@ clang -fobjc-arc -framework AppKit -framework CoreVideo -framework CoreGraphics 
 sw_vers | tr '\n' ' '; sysctl -n hw.model; echo
 run_paths() {  # DISPLAY_ID LABEL
   for path in appkit layer metal metal-nosync; do
-    line=$(perl -e 'alarm shift; exec @ARGV' 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
+    line=$(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 "$work/present-probe" "$path" "$samples" "$1" 2>"$work/$2-$path.err" | tail -1)
     echo "PRESENT_PROBE {\"display_label\":\"$2\",${line#\{}"
     [[ -n "$line" ]] || tail -3 "$work/$2-$path.err"
     if [[ "$line" == *'"sck_error":'*'declined TCC'* ]]; then

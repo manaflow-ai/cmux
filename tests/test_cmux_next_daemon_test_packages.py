@@ -213,7 +213,8 @@ class ThisRepository(unittest.TestCase):
                     found.add(name)
         self.assertEqual(found, tests)
         # acpmux's ~300 test binaries are what filled the disk: only its targets with cmux_next_ remain.
-        self.assertIn("harness_health", tests)
+        # tests/harness_health/*.rs ride in stand_in_tests by `#[path]` (#77270).
+        self.assertIn("stand_in_tests", tests)
         self.assertNotIn("hub_carrier", tests)
         self.assertNotIn("hub_integration", tests)
         # cmux-tui's integration tests are its one `it` binary (autotests = false, #56677).

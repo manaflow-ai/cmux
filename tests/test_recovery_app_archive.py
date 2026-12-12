@@ -60,7 +60,7 @@ class RecoveryAppArchiveTests(unittest.TestCase):
             app = make_app(root / "build/Build/Products/Release")
             archive = root / "cmux-nightly-notarization-recovery-app.tar.gz"
             archive.write_text("stale", encoding="utf-8")
-            subprocess.run(["bash", str(ARCHIVE), str(app), str(archive)], check=True, capture_output=True, text=True)
+            subprocess.run(["bash", str(ARCHIVE), str(app), str(archive)], check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             with tarfile.open(archive, "r:gz") as tar:
                 names = sorted(tar.getnames())
             self.assertEqual(names, ["cmux NIGHTLY.app", "cmux NIGHTLY.app/Contents", "cmux NIGHTLY.app/Contents/MacOS",
@@ -71,7 +71,7 @@ class RecoveryAppArchiveTests(unittest.TestCase):
                              .read_text(encoding="utf-8"), "signed-app-fixture\n")
             not_app = root / "plain"
             not_app.mkdir()
-            refused = subprocess.run(["bash", str(ARCHIVE), str(not_app), str(archive)], capture_output=True, text=True)
+            refused = subprocess.run(["bash", str(ARCHIVE), str(not_app), str(archive)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertNotEqual(refused.returncode, 0)
 
     def test_staged_outer_archive_extracts_strictly(self) -> None:
@@ -100,7 +100,7 @@ class RecoveryAppArchiveTests(unittest.TestCase):
                  "--source-run-id", "123", "--head-sha", HEAD_SHA, "--run-attempt", "1", "--channel", "nightly",
                  "--variant", "arm64", "--release-tag", "nightly", "--dmg-prefix", "cmux-nightly-macos",
                  "--short-sha", HEAD_SHA[:7]],
-                check=True, capture_output=True, text=True)
+                check=True, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             archive = staged / "cmux-nightly-notarization-recovery-app.tar.gz"
             with tarfile.open(archive, "r:gz") as tar:
                 names = tar.getnames()
@@ -109,7 +109,7 @@ class RecoveryAppArchiveTests(unittest.TestCase):
             resolved = subprocess.run(
                 [sys.executable, str(RESOLVE), str(staged / "cmux-nightly-notarization-recovery.json"), "123",
                  HEAD_SHA, "nightly", "arm64", "--run-attempt", "1", "--strict", "--extract-app"],
-                capture_output=True, text=True, env={**os.environ})
+                capture_output=True, text=True, env={**os.environ}, stdin=subprocess.DEVNULL)
             self.assertEqual(resolved.returncode, 0, resolved.stderr)
             extracted = staged / "cmux-nightly-notarization-recovery-app/cmux NIGHTLY.app/Contents/MacOS/cmux"
             self.assertEqual(extracted.read_text(encoding="utf-8"), "signed-app-fixture\n")

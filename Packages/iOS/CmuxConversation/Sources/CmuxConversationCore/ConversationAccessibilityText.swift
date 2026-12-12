@@ -103,6 +103,15 @@ public enum ConversationAccessibilityText {
     }
 
     /// Spoken when a message from someone else lands in the open conversation.
+    /// Whether a message that arrived below the window is spoken. A window away from the newest
+    /// messages (a reader far up a long history) gets no row for a message that arrives, and a
+    /// row's arrival is what VoiceOver speaks: there the newest message itself is, once, when
+    /// it is newer than the last one heard of and not mine.
+    public static func speaksArrivalBelowWindow(isAtNewest: Bool, newestSeq: Int?, heardSeq: Int?, isMine: Bool) -> Bool {
+        guard !isAtNewest, !isMine, let newestSeq, let heardSeq else { return false }
+        return newestSeq > heardSeq
+    }
+
     public static func receivedAnnouncement(senderName: String?, text: String) -> String {
         let body = [senderName, text.isEmpty ? nil : text].compactMap { $0 }.joined(separator: ", ")
         return String(format: String(localized: "conversation.ax.received", defaultValue: "Message received: %@", bundle: .module), body)

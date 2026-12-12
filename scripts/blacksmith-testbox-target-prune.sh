@@ -43,17 +43,40 @@ keep="${4:-}"
   echo "keep must be the name of one top-level entry" >&2
   exit 2
 }
-keep_filter=()
-[[ -z "$keep" ]] || keep_filter=(! -name "$keep")
 if [[ ! -d "$target" ]]; then
   echo "prune: $target is absent; nothing to prune"
   exit 0
 fi
 
-size_of() { du -sxB1 "$1" | cut -f1; }
+size_of() {
+  if du --version >/dev/null 2>&1; then
+    du -sxB1 "$1" | cut -f1
+  else
+    du -sk "$1" | awk '{print $1 * 1024}'
+  fi
+}
 incremental_dirs() {
-  find "$target" -mindepth 3 -maxdepth 4 -type d -path '*/incremental/*' \
-    ! -path '*/incremental/*/*' "$@" -print0
+  local mode="${1:-all}"
+  python3 - "$target" "$mode" "$stale_days" <<'PY'
+import os
+import sys
+import time
+
+target, mode, stale_days = sys.argv[1], sys.argv[2], int(sys.argv[3])
+now = time.time()
+for root, dirs, _ in os.walk(target):
+    for name in dirs:
+        path = os.path.join(root, name)
+        rel = os.path.relpath(path, target)
+        parts = rel.split(os.sep)
+        if len(parts) not in (3, 4) or parts[-2] != "incremental":
+            continue
+        if mode == "stale":
+            age_days = int((now - os.stat(path).st_mtime) // 86400)
+            if age_days <= stale_days:
+                continue
+        sys.stdout.buffer.write(os.fsencode(path) + b"\0")
+PY
 }
 
 before="$(size_of "$target")"
@@ -61,7 +84,7 @@ stale=0
 while IFS= read -r -d '' dir; do
   rm -rf -- "$dir"
   stale=$((stale + 1))
-done < <(incremental_dirs -mtime "+$stale_days")
+done < <(incremental_dirs stale)
 size="$(size_of "$target")"
 printf 'prune: %s bytes before, removed %s stale incremental dirs, %s bytes now (bound %s)\n' \
   "$before" "$stale" "$size" "$max_bytes"
@@ -69,13 +92,26 @@ printf 'prune: %s bytes before, removed %s stale incremental dirs, %s bytes now 
 if (( size > max_bytes )); then
   while IFS= read -r -d '' dir; do
     rm -rf -- "$dir"
-  done < <(incremental_dirs)
+done < <(incremental_dirs all)
   size="$(size_of "$target")"
   printf 'prune: over the bound; removed all incremental dirs, %s bytes now\n' "$size"
 fi
 
 while (( size > max_bytes )); do
-  oldest="$(find "$target" -mindepth 1 -maxdepth 1 ${keep_filter[@]+"${keep_filter[@]}"} -printf '%T@ %p\n' | sort -n | head -n 1 | cut -d ' ' -f 2-)"
+  oldest="$(python3 - "$target" "$keep" <<'PY'
+import os
+import sys
+
+target, keep = sys.argv[1:]
+entries = []
+for entry in os.scandir(target):
+    if entry.name == keep:
+        continue
+    entries.append((entry.stat().st_mtime, entry.path))
+if entries:
+    print(min(entries)[1])
+PY
+)"
   if [[ -z "$oldest" ]]; then
     [[ -z "$keep" || ! -e "$target/$keep" ]] \
       || printf 'prune: still over the bound with only %s left (%s bytes, bound %s); nothing more is removed\n' "$keep" "$size" "$max_bytes"

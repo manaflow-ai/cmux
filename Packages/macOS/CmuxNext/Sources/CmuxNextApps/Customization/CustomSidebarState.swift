@@ -11,7 +11,7 @@ public nonisolated enum CustomSidebarState: Sendable, Hashable {
     /// Installed but hidden or turned off: its views draw nothing.
     case hidden
     /// Not installed: no customize folder yet, or one whose manifest the supervisor refused.
-    /// The toggle writes the starter (``CustomizeFolder/writeStarter()``), which never replaces a manifest.
+    /// The toggle does nothing then: it never creates one.
     case missing
 
     /// The state from the supervisor's record of `local/customize` (no disk read: menus build it).

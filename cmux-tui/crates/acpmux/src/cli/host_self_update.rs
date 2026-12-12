@@ -42,7 +42,7 @@ use super::{
     RESTART_WINDOW_ENV, RESTART_WINDOW_FILE, RESTART_WINDOW_SECS, UpdateOptions, build_commit,
     embedded_build, is_own_unit, local_target, update_peer,
 };
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow, bail};
 use futures::future::BoxFuture;
 use serde::Deserialize;

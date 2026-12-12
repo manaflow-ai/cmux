@@ -98,7 +98,7 @@ public nonisolated struct BuildStatePaths: Sendable, Equatable {
     public var keysAuditFile: URL { configDirectory.appendingPathComponent("keys.json", isDirectory: false) }
     /// The automations store (cmux-automations).
     public var automationsDirectory: URL { configDirectory.appendingPathComponent("automations", isDirectory: true) }
-    /// The person's own views app (`CustomizeFolder`, cmux-customize). Shared builds keep their rule
+    /// The person's own views app (cmux-customize). Shared builds keep their rule
     /// (`CMUX_CUSTOMIZE_DIR`, `XDG_CONFIG_HOME`, `~/.config/cmux-next/customize`); this is that rule's default.
     public var customizeDirectory: URL { configDirectory.appendingPathComponent("customize", isDirectory: true) }
     /// The person's own agent skills (acpmux `user_skills_dir`).
@@ -184,6 +184,31 @@ public nonisolated struct BuildStatePaths: Sendable, Equatable {
     /// It starts empty, so a DEV build never imports the person's classic (production) workspaces; a test puts a
     /// classic session there to exercise the import. Nil for every other build (the person's classic data).
     public var classicImportDirectory: URL? { ownRoot?.appendingPathComponent("classic-import", isDirectory: true) }
+
+    /// Classic cmux's global `dock.json` (`~/.config/cmux/dock.json`), or under `classicImportDirectory` /
+    /// `CMUX_NEXT_CLASSIC_IMPORT_DIR` when isolated so DEV builds never read production classic config (cmux#74660).
+    public func classicDockConfigFile(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        guard let root = classicImportRoot(environment: environment) else {
+            return classicConfigDirectory.appendingPathComponent("dock.json", isDirectory: false)
+        }
+        return root.appendingPathComponent(".config", isDirectory: true)
+            .appendingPathComponent(classicConfigDirectory.lastPathComponent, isDirectory: true)
+            .appendingPathComponent("dock.json", isDirectory: false)
+    }
+
+    /// Classic cmux's sessions folder (`Application Support/cmux`), or under `classicImportDirectory` /
+    /// `CMUX_NEXT_CLASSIC_IMPORT_DIR` when isolated (cmux#74660).
+    public func classicSessionsDirectory(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
+        let root = classicImportRoot(environment: environment) ?? applicationSupport
+        return root.appendingPathComponent(classicConfigDirectory.lastPathComponent, isDirectory: true)
+    }
+
+    private func classicImportRoot(environment: [String: String]) -> URL? {
+        if let raw = environment[Self.classicImportDirectoryKey], !raw.isEmpty {
+            return URL(fileURLWithPath: (raw as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        return classicImportDirectory
+    }
 
     /// Whether this build imports classic cmux's preferences from the other channels' defaults
     /// (`ClassicPreferenceImport`): a DEV build never derives its settings from another build's.

@@ -14,6 +14,7 @@ import { formatMegabytes, memoryChoices } from "./model";
 import { AccountOps, PLANS_URL, type CloudPlan } from "./ops";
 import type { CloudState, CloudStore } from "./store";
 import { format, L, type StringKey } from "./strings";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /** What a size suits, by memory: a suggestion, not a limit. */
 export function tierHint(mb: number): StringKey {
@@ -45,8 +46,9 @@ export function Storefront({ store, state, strings }: { store: CloudStore; state
   // "See plans": the checkout of the plan the backend offers (`CloudPlan.upgrade_plan`, the classic cmux.com checkout
   // behind CLOUD_BILLING_CLASSIC_CHECKOUT); the public plans page when it names none or payments are not open.
   const upgrade = plan?.upgrade_plan ?? undefined;
+  // No See plans while pricing is off by release flag.
   const seePlans = (className: string, label?: string) =>
-    upgrade && !state.paymentOff ? (
+    !releaseFlagOn("pricingRelease") ? null : upgrade && !state.paymentOff ? (
       <Button bare className={className} aria-label={label} onClick={() => void store.checkoutPlan(upgrade)}>
         {t(L.seePlans)}
       </Button>

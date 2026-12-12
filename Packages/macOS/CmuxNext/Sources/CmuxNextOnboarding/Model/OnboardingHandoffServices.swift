@@ -1,6 +1,7 @@
 public import AppKit
 public import CmuxNextBrowserImport
 public import Foundation
+import CmuxNextSettings
 
 /// The app's onboarding services with every hand-off routed through `OnboardingHandoffRouter`:
 /// System Settings, the folder and file panels, the password authorization, and the sources'
@@ -103,7 +104,30 @@ final class OnboardingHandoffAgentSignInSource: AgentSignInSource {
     func installAgent(_ id: String) async -> String? { await inner.installAgent(id) }
     func agentIcon(_ agent: OnboardingAgent, side: CGFloat) -> NSImage? { inner.agentIcon(agent, side: side) }
     var chiefUsesRoute: Bool { inner.chiefUsesRoute }
-    var onboardingSignIn: OnboardingSignIn? { inner.onboardingSignIn }
+    /// The in-place sign-in (Settings > Accounts' forwarder): a start opens the provider's sign-in page
+    /// in the cmux window (or, from an older daemon, its terminal tab), so the stage steps aside first;
+    /// a start that opened nothing (a refusal, an error), a finished sign-in, or a cancel brings it back.
+    var onboardingSignIn: OnboardingSignIn? {
+        guard let signIn = inner.onboardingSignIn else { return nil }
+        return OnboardingSignIn(state: signIn.state, refresh: signIn.refresh) { [router] action, params in
+            if action == "signInStart" {
+                router.begin(.agentSignIn)
+                do {
+                    let reply = try await signIn.run(action, params)
+                    if reply?["signIn"] == nil, reply?["terminal"] == nil { router.presenter?.handoffCompleted(.agentSignIn) }
+                    return reply
+                } catch {
+                    router.presenter?.handoffCompleted(.agentSignIn)
+                    throw error
+                }
+            }
+            let reply = try await signIn.run(action, params)
+            if action == "signInCancel" || (action == "signInFinish" && reply?["finished"] != nil) {
+                router.presenter?.handoffCompleted(.agentSignIn)
+            }
+            return reply
+        }
+    }
 }
 
 extension OnboardingHandoffRouter {

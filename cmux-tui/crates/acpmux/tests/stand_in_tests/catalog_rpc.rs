@@ -1,7 +1,6 @@
 //! `catalog.refresh` and `catalog.changed` over a client connection, and the
 //! curated models in `_acpmux/models` and `_acpmux/harnesses`.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::catalog::{FetchOutcome, Fetcher};

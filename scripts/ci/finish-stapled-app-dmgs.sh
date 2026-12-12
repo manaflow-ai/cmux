@@ -10,6 +10,7 @@
 #
 # Usage: finish-stapled-app-dmgs.sh <handoff-file>...
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 [ "$#" -ge 1 ] || { echo "usage: finish-stapled-app-dmgs.sh <handoff-file>..." >&2; exit 2; }
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 XCRUN_TOOL="${CMUX_XCRUN_TOOL:-xcrun}"
@@ -133,6 +134,7 @@ for handoff in "${handoffs[@]}"; do
   rmdir "$MOUNT_DIR" 2>/dev/null || true
   MOUNT_DIR=""
   /bin/mv -f "$dmg" "$release"
-  cp "$release" "$immutable"
+  # Independent copy-on-write files on APFS, ordinary copies on other volumes.
+  cp -c "$release" "$immutable" 2>/dev/null || cp "$release" "$immutable"
   echo "Finished the DMG around the stapled app: $release"
 done

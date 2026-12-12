@@ -4,6 +4,7 @@
 // types them and picks each row's words. It derives no row and folds nothing.
 import { intl } from "../../../ui/intl";
 import type { Translate } from "../i18n";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 export type AutoSizeKind = "grow" | "shrink" | "hold";
 export type AutoSizeCause = "memory" | "cpu" | "disk" | "oom" | "heavy_task" | "idle" | "unknown";
@@ -152,8 +153,9 @@ function holdOf(value: unknown): AutoSizeHold | undefined {
   return undefined;
 }
 
+/// No upgrade offer while pricing is off by release flag.
 function offerOf(value: unknown): AutoSizeOffer | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isRecord(value) || !releaseFlagOn("pricingRelease")) return undefined;
   const { plan, label, vcpu, mem_gib } = value;
   if (value.do !== "upgrade" || !isText(plan) || plan === "" || !isText(label)) return undefined;
   if (!isNumber(vcpu) || !isNumber(mem_gib)) return undefined;

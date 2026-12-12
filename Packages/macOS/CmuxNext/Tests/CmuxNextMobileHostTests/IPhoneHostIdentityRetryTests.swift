@@ -44,8 +44,11 @@ import Testing
     static let account = IPhoneHostService.Account(userID: "user", teamID: "team", teamName: nil, email: nil)
 
     /// Waits for `condition`, yielding to the host's tasks between reads (bounded by the suite's limit).
-    static func until(_ condition: @MainActor () -> Bool) async {
-        while !condition() { await Task.yield() }
+    static func until(_ condition: @MainActor () -> Bool) async throws {
+        while !condition() {
+            try Task.checkCancellation()
+            await Task.yield()
+        }
     }
 
     /// Refused reads wait on the backoff (1 s doubling to 30 s, 20% jitter), show that the Keychain is locked, and never
@@ -63,10 +66,10 @@ import Testing
             #expect(reads.fileStore.count == attempt + 1)
             let wait = try #require(clock.sleeperDeadlines.first).offset - clock.now.offset
             #expect(wait >= .seconds(base * 0.8) && wait <= .seconds(base * 1.2))
-            await Self.until { host.phase == .waiting(IPhoneHostStrings.keychainLocked) }
+            try await Self.until { host.phase == .waiting(IPhoneHostStrings.keychainLocked) }
             clock.advance(by: wait)
         }
-        await Self.until { reads.fileStore.count == 7 }
+        try await Self.until { reads.fileStore.count == 7 }
         #expect(reads.fileStore.prefix(6).allSatisfy { !$0 })
         #expect(reads.fileStore[6] == IPhoneHostService.mayUseFileStoreOnRefusal)
     }
@@ -83,7 +86,7 @@ import Testing
         host.accountChanged(Self.account)
         try await clock.waitForSleeper()
         toggle.on = false
-        await Self.until { host.phase == .off && clock.sleeperCount == 0 }
+        try await Self.until { host.phase == .off && clock.sleeperCount == 0 }
         clock.advance(by: .seconds(60))
         for _ in 0..<50 { await Task.yield() }
         #expect(reads.fileStore.count == 1)
@@ -101,10 +104,10 @@ import Testing
         try await clock.waitForSleeper()
         reads.answer()
         clock.advance(by: .seconds(2))
-        await Self.until { reads.fileStore.count == 2 && clock.sleeperCount == 0 }
+        try await Self.until { reads.fileStore.count == 2 && clock.sleeperCount == 0 }
         #expect(reads.fileStore == [false, false])
         // The read past the identity reaches hostd's start (this suite's fake stops there): the
         // locked-keychain wait is gone once the supervisor's state stream delivers it.
-        await Self.until { host.phase != .waiting(IPhoneHostStrings.keychainLocked) }
+        try await Self.until { host.phase != .waiting(IPhoneHostStrings.keychainLocked) }
     }
 }

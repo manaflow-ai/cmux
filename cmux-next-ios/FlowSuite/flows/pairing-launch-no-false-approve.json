@@ -1,0 +1,29 @@
+{
+  "id": "pairing-launch-no-false-approve",
+  "title": "A paired phone that reconnects while its Mac's app decides by itself (its list still loading after a relaunch, a tagged dev Mac letting its own phone in) never says \"Approve this iPhone\": hostd says held (`asked: false`) until the app puts the request before its person; a new or removed phone the Mac asks about still says it, and so does a Mac from before `asked`",
+  "source": [
+    "regression:pairing-launch-no-false-approve",
+    "aziz:2026-12-09"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/PairingHeldTests",
+    "CmuxMobileShellTests/PairingBannerMappingTests"
+  ],
+  "ui": ["PairingLaunchBannerUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkPairing.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkPairingRehearsal.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+PairingLaunch.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/ConnectionBanner.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/pairing.rs",
+    "cmux-next-ios/UITests/PairingLaunchBannerUITests.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/control.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-host/src/link_socket.rs",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostLaunch.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobile/MobileHost/MobileHostSupervisor.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostService+Pairing.swift"
+  ]
+}

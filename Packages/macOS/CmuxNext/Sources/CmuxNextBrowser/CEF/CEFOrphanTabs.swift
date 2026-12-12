@@ -146,7 +146,7 @@ final class CEFOrphanTabs {
     /// Keeps `event` of `browser` for its tab when that browser waits for adoption; false
     /// for any other browser (the spare page, a browser no one will adopt).
     func keepEarly(_ event: CEFShimEvent, browser: Int32) -> Bool {
-        guard event.isDisplayEvent, var events = earlyEvents[browser] else { return false }
+        guard event.isDisplayEvent || event.isNavigationReroute, var events = earlyEvents[browser] else { return false }
         if events.count == Self.maximumEarlyEvents { events.removeFirst() }
         events.append(event)
         earlyEvents[browser] = events

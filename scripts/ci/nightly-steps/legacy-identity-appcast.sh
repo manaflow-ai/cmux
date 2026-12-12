@@ -6,6 +6,7 @@
 # The step's notes, moved from nightly.yml:
 # Rewritten from the verdicts below (nightly_next_ring.py legacy).
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
 export SPARKLE_PRIVATE_KEY
 # Read from the signed app by the signing job.

@@ -5,8 +5,8 @@
 use anyhow::Result;
 use serde_json::{Value, json};
 
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 
 /// Unix ms as this machine's local date and time, `Nov 24 18:03`.
@@ -48,8 +48,8 @@ fn require(client: &Client) -> Result<()> {
     if client.daemon_lists(crate::hub::soft_delete::FEATURE) {
         return Ok(());
     }
-    Err(crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Runtime,
+    Err(crate::errors::AppError::new(
+        crate::errors::Code::Runtime,
         "soft_delete_unsupported",
         "the running daemon predates restorable deletes: it keeps no deleted chat; restart it on \
          the installed acpmux",

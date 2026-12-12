@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """launch_tti_check.fresh_copy and updated_copy: a cold round's copy goes to a new folder, never back into the path the app just ran
 from. On 2026-11-20 (cmuxterm-hq run 44723138688) the re-copy in place hit "Operation not permitted" on every file
-of the bundle on cmux-austin-mini-0, every cold round failed, and the three launch-to-interaction rows read STALE.
+of the bundle on a remote mini, every cold round failed, and the three launch-to-interaction rows read STALE.
 
 No Mac: `ditto` is replaced by a copy. So this proves where the copy goes and what is removed, NOT how macOS treats a
 launched bundle's path.
@@ -239,7 +239,7 @@ class RoundFits(unittest.TestCase):
 
 
 class LoadWaitBudget(unittest.TestCase):
-    """A busy Mac spent the plan's deadline on load waits: job 141303190061 (2026-11-29, cmux33) waited 1031 of 1359 s
+    """A busy Mac spent the plan's deadline on load waits: job 141303190061 (2026-11-29, a fleet mini) waited 1031 of 1359 s
     and stopped at 15 of 48 rounds. The plan's waits now share --load-wait-total."""
 
     def test_a_round_waits_its_own_bound_while_the_budget_lasts(self):

@@ -136,3 +136,47 @@ fn turn_opener_seeks_directly_with_one_parsed_line() {
     assert_eq!(got["msg"]["text"], json!("final turn opener"));
     assert_eq!(parsed, 1, "turn_opener parsed {parsed} lines instead of 1 direct seek");
 }
+
+/// The first open after a restart, as the degenerate lab's god chat makes it (`stress/god_chat.rs`
+/// "open bytes read"): the chat's newest segment has no turn index yet (only a segment that
+/// filled and rotated wrote one). The opener is one turn back, so the open reads back about one
+/// turn; it never indexes the whole newest segment first. Building that index read up to the
+/// segment's 8 MiB on every first open: the lab's open read went from 161 KB (small) and 194 KB
+/// (god) on 2026-12-04 to 2.2 MB and 5.2 MB on 2026-12-10 (run 48504371242, ratio 2.34 > 1.2).
+#[test]
+fn turn_opener_of_an_unindexed_newest_segment_reads_back_one_turn() {
+    let root =
+        std::env::temp_dir().join(format!("acpmux-turn-opener-cold-{}", uuid::Uuid::now_v7()));
+    let hub = disk_hub(&root, "c", 8 << 20);
+    let body = "x".repeat(400);
+    let mut seq = 0u64;
+    let mut opener_seq = 0;
+    let mut tail = None;
+    for t in 0..40u64 {
+        seq += 1;
+        opener_seq = seq;
+        hub.store
+            .append("c", &rec(seq, "user_message", json!({"text": format!("turn {t}")})))
+            .unwrap();
+        for _ in 0..60 {
+            seq += 1;
+            let r = agent_chunk(seq, &body);
+            hub.store.append("c", &r).unwrap();
+            tail = Some(r);
+        }
+    }
+    let page = crate::hub::EventPage { events: vec![tail.unwrap()], has_more: true };
+    let got = turn_opener(&hub, "c", &page);
+    let index = root.join("c").join("turn-index");
+    let indexed: Vec<_> = std::fs::read_dir(&index)
+        .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&root);
+    let got = got.expect("the opener of the newest turn");
+    assert_eq!(got["seq"], json!(opener_seq));
+    assert_eq!(got["msg"]["text"], json!("turn 39"));
+    assert!(
+        indexed.is_empty(),
+        "the open scanned the whole newest segment to index it ({indexed:?}) for a prompt one turn back"
+    );
+}

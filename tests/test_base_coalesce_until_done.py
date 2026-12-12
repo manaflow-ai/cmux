@@ -167,23 +167,6 @@ class Wiring(unittest.TestCase):
         self.assertIn("!inputs.mark_ended", coalesce["if"], "the caller's end job never decides a push")
         self.assertIn("inputs.mark_ended", mark["if"])
 
-    def test_cmux_tui_artifacts_builds_one_at_a_time_and_frees_the_queue_when_the_tree_is_out(self) -> None:
-        all_jobs = jobs(ARTIFACTS)
-        self.assertIn("NEXT_TUI_ARTIFACTS_UNTIL_DONE", str(all_jobs["coalesce"]["with"]["until_done"]))
-        self.assertIn("!= '0'", str(all_jobs["coalesce"]["with"]["until_done"]), "on unless the variable turns it off")
-        ended = all_jobs["coalesce-ended"]
-        self.assertTrue(str(ended["if"]).replace("${{", "").strip().startswith("always()"),
-                        "a red, cancelled or skipped build frees the queue too")
-        self.assertIn("needs.coalesce.outputs.flight != ''", ended["if"])
-        self.assertEqual(ended["with"]["mark_ended"], True)
-        self.assertEqual(ended["with"]["flight"], "${{ needs.coalesce.outputs.flight }}")
-        self.assertEqual(ended["with"]["key"], all_jobs["coalesce"]["with"]["key"])
-        for need in ("coalesce", "build", "build-linux", "publish-tree"):
-            self.assertIn(need, ended["needs"], f"the queue is held until {need} is over")
-        for late in ("cmux-next-daemon-tests", "point-mac-live-channel", "point-feat-channel", "build-windows"):
-            self.assertNotIn(late, ended["needs"], f"{late} takes no builder: the next build does not wait for it")
-        self.assertIn("needs.coalesce.outputs.run != 'false'", all_jobs["tree-preflight"]["if"],
-                      "a push that did not claim the queue still builds nothing")
 
 
 if __name__ == "__main__":

@@ -15,11 +15,13 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import time
 
-from build_metrics import command_output
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from build_metrics import command_output  # noqa: E402
 
 
 SCHEMA = "cmux-next-swiftpm-build/v1"
@@ -36,6 +38,7 @@ REFERENCING_OBJECT = re.compile(r" in (?:[^\s()]+\()?([^\s()]+\.o)\)?$")
 SYMBOL_MODULE = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\.")
 EXTENSION_MODULE = re.compile(r"\(extension in ([A-Za-z_]\w*)\):")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+STALE_EXPLICIT_MODULE = re.compile(r"has been modified since the (?:module|precompiled) file")
 # A compiler or linker that crashed: its failure is never a stale object's, and a retry could hide it.
 CRASH = re.compile(r"Stack dump:|PLEASE submit a bug report|failed due to signal|Fatal error:|"
                    r"terminated by signal|Segmentation fault|Illegal instruction|Abort trap|Bus error|Assertion failed:")
@@ -44,6 +47,7 @@ CRASH = re.compile(r"Stack dump:|PLEASE submit a bug report|failed due to signal
 # (output-file-map.json, sources, module maps, DerivedSources) stay, so a cached build plan still runs;
 # with no objects llbuild runs the module's compile again, and with no priors the driver compiles it whole.
 CLEARED_SUFFIXES = (".o", ".swiftdeps", ".priors", ".d", ".dia", ".swiftconstvalues", ".swiftdeps~")
+PRESERVED_BUILD_ENTRIES = {"artifacts", "checkouts", "repositories", "workspace-state.json", "Package.resolved", "app-ffi-linux"}
 
 
 def digest(value: object) -> str:
@@ -301,13 +305,41 @@ def clear_stale_link(package: Path, lines: list[str]) -> list[str]:
     return cleared
 
 
-def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], bool, object]:
+def purge_build_outputs(package: Path) -> list[str]:
+    """Clear generated SwiftPM state while keeping dependencies and resolution.
+
+    This mirrors swiftpm_purge_build_outputs in package-test-lane.sh. A restored .build can be a
+    symlink into the runner's owned scratch directory, so operate through the link and never remove
+    the link itself. The stale explicit-module failure means generated outputs are inconsistent with
+    a regenerated header, and one cold rebuild is the supported recovery.
+    """
+    build = package / ".build"
+    if not build.is_dir():
+        return []
+    cleared = []
+    for entry in sorted(build.iterdir(), key=lambda path: path.name):
+        if entry.name in PRESERVED_BUILD_ENTRIES:
+            continue
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+            cleared.append(entry.name)
+        except OSError as error:
+            print(f"::warning::could not clear {entry}: {error}", file=sys.stderr)
+    return cleared
+
+
+def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], bool, bool, object]:
     """Run COMMAND, streaming its output to stdout and LOG and counting progress into EVENTS.
     Returns its return code, the lines of any undefined-symbol link error, whether the output
-    shows a crash (CRASH), and the log (None once a write to it failed)."""
+    shows a crash (CRASH), whether it reports a stale explicit module, and the log (None once a
+    write to it failed)."""
     undefined: list[str] = []
     in_undefined = False
     crashed = False
+    stale_explicit_module = False
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert process.stdout is not None
     with process.stdout:
@@ -323,6 +355,8 @@ def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], 
             text = ANSI.sub("", line.decode("utf-8", errors="replace")).strip()
             if CRASH.search(text):
                 crashed = True
+            if STALE_EXPLICIT_MODULE.search(text):
+                stale_explicit_module = True
             match = PROGRESS.match(text)
             if match:
                 events[{"Compiling": "compiling", "Emitting module": "emitting_module", "Linking": "linking"}[match[1]]] += 1
@@ -335,7 +369,7 @@ def run_command(command: list[str], log, events: dict) -> tuple[int, list[str], 
                     in_undefined = False
                 elif len(undefined) < 2000:
                     undefined.append(text)
-    return process.wait(), undefined, crashed, log
+    return process.wait(), undefined, crashed, stale_explicit_module, log
 
 
 def retryable(return_code: int, undefined: list[str], crashed: bool) -> bool:
@@ -355,7 +389,7 @@ def with_cpu_budget(command: list[str], budget: int | None) -> list[str]:
     """`swift build` or `swift test` with --jobs of the budget, unless the command already sets its jobs.
 
     Uncapped, SwiftPM starts one compile task per core of the host whatever it shares the host with: on
-    2026-11-23 two generated-files builds held cmuxs-mac-mini-6 (14 cores) at a load of 261 beside jobs
+    2026-11-23 two generated-files builds held one 14-core mini at a load of 261 beside jobs
     capped at 3 to 6. swift-test-debug-info.sh passes the same --jobs for the suite steps.
     """
     if budget is None or command[:1] != ["swift"] or command[1:2] not in (["build"], ["test"]):
@@ -404,12 +438,23 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
     record["measurement_setup_seconds"] = round(time.monotonic() - setup_start, 6)
     start = time.monotonic()
     retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
+    stale_module_retry = {"detected": False, "cleared": [], "first_exit_code": None, "crashed": False}
     attempts = 0
     try:
         while True:
             attempts += 1
-            return_code, undefined, crashed, log = run_command(capped, log, events)
+            return_code, undefined, crashed, stale_explicit_module, log = run_command(capped, log, events)
             retry["crashed"] = retry["crashed"] or crashed
+            stale_module_retry["crashed"] = stale_module_retry["crashed"] or crashed
+            if attempts == 1 and return_code != 0 and stale_explicit_module and not crashed:
+                stale_module_retry["detected"] = True
+                stale_module_retry["first_exit_code"] = return_code
+                stale_module_retry["cleared"] = observe(lambda: purge_build_outputs(package), [])
+                print("::warning title=Stale precompiled module::the warm SwiftPM build read a stale explicit "
+                      f"module; cleared {', '.join(stale_module_retry['cleared']) or 'no generated outputs'} "
+                      "and building again once", file=sys.stderr)
+                sys.stdout.flush()
+                continue
             if attempts > 1 or not retryable(return_code, undefined, crashed):
                 break
             retry["detected"] = True
@@ -437,6 +482,7 @@ def run_build(role: str, directory: Path, command: list[str]) -> int:
         "status": "completed", "exit_code": exit_code, "process_return_code": return_code,
         "build_step_seconds": round(elapsed, 6), "compile_work": events,
         "attempts": attempts, "stale_link_retry": retry,
+        "stale_explicit_module_retry": stale_module_retry,
         "scratch_after": observe(lambda: scratch_state(package), {}),
         "dependencies_after": observe(lambda: dependency_state(package), {}),
     })

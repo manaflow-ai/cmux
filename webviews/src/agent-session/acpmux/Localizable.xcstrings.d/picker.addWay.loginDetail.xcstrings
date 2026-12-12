@@ -7,128 +7,128 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "يحتفظ {cli} بتسجيل دخول واحد. يُفتح تسجيل الدخول في طرفية، وتستخدمه المحادثات الجديدة."
+            "state" : "needs_review",
+            "value" : "يفتح تسجيل دخول {cli} في علامة تبويب طرفية"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} čuva jednu prijavu. Prijava se otvara u terminalu, a novi razgovori je koriste."
+            "state" : "needs_review",
+            "value" : "Otvara prijavu za {cli} u kartici terminala"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} har ét login. Login åbner i en terminal, og nye chats bruger det."
+            "state" : "needs_review",
+            "value" : "Åbner {cli}-login i en terminalfane"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} hat eine Anmeldung. Sie öffnet sich in einem Terminal, und neue Chats nutzen sie."
+            "state" : "needs_review",
+            "value" : "Öffnet die {cli}-Anmeldung in einem Terminal-Tab"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{cli} keeps one login. Its sign-in opens in a terminal, and new chats use it."
+            "value" : "Opens {cli} sign-in in a terminal tab"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} guarda un solo inicio de sesión. Se abre en una terminal y los chats nuevos lo usan."
+            "state" : "needs_review",
+            "value" : "Abre el inicio de sesión de {cli} en una pestaña de terminal"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} garde une seule connexion. Elle s’ouvre dans un terminal, et les nouveaux chats l’utilisent."
+            "state" : "needs_review",
+            "value" : "Ouvre la connexion {cli} dans un onglet de terminal"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} tiene un solo accesso. Si apre in un terminale e le nuove chat lo usano."
+            "state" : "needs_review",
+            "value" : "Apre l’accesso di {cli} in una scheda del terminale"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} のログインは 1 つです。サインインはターミナルで開き、新しいチャットで使われます。"
+            "state" : "needs_review",
+            "value" : "ターミナルタブで {cli} のログインを開きます"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} រក្សាការចូលតែមួយ។ ការចូលបើកក្នុងទែមីណាល់ ហើយការជជែកថ្មីប្រើវា។"
+            "state" : "needs_review",
+            "value" : "បើកការចូល {cli} ក្នុងផ្ទាំងស្ថានីយ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli}은(는) 로그인을 하나만 유지합니다. 로그인은 터미널에서 열리며 새 채팅이 이를 사용합니다."
+            "state" : "needs_review",
+            "value" : "터미널 탭에서 {cli} 로그인 열기"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} har én pålogging. Den åpnes i en terminal, og nye chatter bruker den."
+            "state" : "needs_review",
+            "value" : "Åpner {cli}-pålogging i en terminalfane"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} ma jedno logowanie. Otwiera się w terminalu, a nowe czaty z niego korzystają."
+            "state" : "needs_review",
+            "value" : "Otwiera logowanie {cli} w karcie terminala"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} mantém um único login. Ele abre em um terminal, e os novos chats o usam."
+            "state" : "needs_review",
+            "value" : "Abre o login de {cli} em uma aba do terminal"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "У {cli} один вход. Он откроется в терминале, и новые чаты будут его использовать."
+            "state" : "needs_review",
+            "value" : "Открывает вход {cli} во вкладке терминала"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} เก็บการลงชื่อเข้าไว้หนึ่งรายการ การลงชื่อเข้าจะเปิดในเทอร์มินัล และแชทใหม่จะใช้รายการนั้น"
+            "state" : "needs_review",
+            "value" : "เปิดการลงชื่อเข้าใช้ {cli} ในแท็บเทอร์มินัล"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} tek bir oturum tutar. Oturum açma bir terminalde açılır ve yeni sohbetler onu kullanır."
+            "state" : "needs_review",
+            "value" : "{cli} oturum açma ekranını terminal sekmesinde açar"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} має один вхід. Він відкриється в терміналі, і нові чати його використовуватимуть."
+            "state" : "needs_review",
+            "value" : "Відкриває вхід {cli} у вкладці термінала"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} giữ một lần đăng nhập. Đăng nhập mở trong terminal và các cuộc trò chuyện mới sẽ dùng nó."
+            "state" : "needs_review",
+            "value" : "Mở đăng nhập {cli} trong tab terminal"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} 只保留一个登录。登录会在终端中打开，新对话将使用它。"
+            "state" : "needs_review",
+            "value" : "在终端标签页中打开 {cli} 登录"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "translated",
-            "value" : "{cli} 只保留一個登入。登入會在終端機中開啟，新對話將使用它。"
+            "state" : "needs_review",
+            "value" : "在終端機分頁中開啟 {cli} 登入"
           }
         }
       }

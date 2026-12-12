@@ -29,5 +29,6 @@
     "fork_ref": "6d4590383021cb92a10d3d710f784d9517bbb667"
   },
   "require_dcheck_off": true,
-  "require_security_flags": true
+  "require_security_flags": true,
+  "locale_paks_outside_framework": true
 }

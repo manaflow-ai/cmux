@@ -737,10 +737,23 @@ fn find_app(
         return (Some(app.to_path_buf()), stream.filter(|_| same));
     }
     let app = from_socket.or_else(|| {
-        let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-        crate::app_identity::containing_app_bundle(&exe)
+        let exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
+        exe_app(exe.as_deref(), std::env::var_os("CMUX_BUNDLED_CLI_PATH").as_deref())
     });
     (app, stream)
+}
+
+/// The app around the running CLI, else the app around `CMUX_BUNDLED_CLI_PATH`: the CLI the rest
+/// of cmux resolves to (Resources/bin/cmux-claude-wrapper resolve_hook_cmux_bin, the shell
+/// integrations). A CLI run from a copy outside its app keeps its app this way: while macOS's
+/// policy daemon stalls on the bundle path, every exec of the bundled CLI waits in the kernel and
+/// a copy of the same signed CLI elsewhere still launches. The variable only names which app; it
+/// grants nothing the caller could not do by running that app's CLI.
+fn exe_app(exe: Option<&Path>, bundled_cli: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    exe.and_then(crate::app_identity::containing_app_bundle).or_else(|| {
+        let cli = Path::new(bundled_cli.filter(|cli| !cli.is_empty())?);
+        crate::app_identity::containing_app_bundle(cli)
+    })
 }
 
 /// CMUXCommit of the app's Info.plist (a nightly stamps it short).
@@ -916,6 +929,15 @@ fn run_try(
     let base = live::files_base();
     let t = Instant::now();
     let live = read_live(&commit, &base);
+    // A landed commit CI built no live file of its own for (its window's build was a later commit):
+    // the oldest later build that contains it, so `cmux app try SHA` of any landed commit goes live.
+    let (live, nearest_live) = match live {
+        Live::Missing => match resolve::nearest_live(&commit, &base) {
+            Some((sha, found)) => (found, Some(sha)),
+            None => (Live::Missing, None),
+        },
+        other => (other, None),
+    };
     phases.add("plan", t);
     let mut plan = choose(&commit, app_commit.as_deref(), &live, None, &base);
     if live_only && !matches!(plan, Plan::Live { .. }) {
@@ -1024,12 +1046,19 @@ fn run_try(
         let source = copy::Source::Pull(number);
         return copy::run(global, &source, named, copy::Action::Run, dry_run);
     }
-    let planned = plan_json(&plan, &commit, &app, app_commit.as_deref());
+    let mut planned = plan_json(&plan, &commit, &app, app_commit.as_deref());
+    if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+        set(&mut planned, "nearest_live", json!(sha));
+    }
     let mut receipt = json!({
         "schema": 1, "action": "try", "target": target, "commit": commit,
         "path": plan.path(), "app": app.to_string_lossy(), "app_commit": app_commit,
         "at": now(),
     });
+    if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+        // The bin files are this later commit's: the receipt names it beside the one asked for.
+        set(&mut receipt, "nearest_live", json!(sha));
+    }
     if let Plan::Live { scope, .. } = &plan {
         // The receipt never says the app is at `commit` when only its daemon is.
         set(&mut receipt, "scope", json!(scope.name()));
@@ -1047,6 +1076,15 @@ fn run_try(
             }
         }
         if global.output == OutputMode::Human {
+            if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+                println!(
+                    "{}",
+                    messages
+                        .plan_live_nearest
+                        .replace("{commit}", short(&commit))
+                        .replace("{built}", short(sha))
+                );
+            }
             println!("{}", plan_human(&plan, &commit, &app, app_commit.as_deref()));
             if dry_run {
                 println!("{}", messages.dry_run);

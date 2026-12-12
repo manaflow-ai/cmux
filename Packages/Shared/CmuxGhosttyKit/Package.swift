@@ -232,6 +232,16 @@ import PackageDescription
 // ghostty_terminal_screen_digest, so the mirror's drift probe (T7) compares
 // its screen with the daemon's idle digest.
 //
+// Since eec9bac44..75b1fa096 (release/cmux-vt-1.0.1-cell-bg, fork PR #103):
+// a change of the row count keeps the end of a frame a program drew below
+// its cursor at the bottom (GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM,
+// 1029, default off; on for a MANUAL surface). Fewer rows never trim the
+// first blank row below the text under the cursor, and more rows pull the
+// running command's rows out of scrollback, never rows above the last shell
+// prompt row. An inline renderer that repaints only the visible rows then
+// finds every other row in scrollback once. A new C API option; no existing
+// function changes.
+//
 // A pin change is one reviewed commit that changes the URL and the checksum
 // together (the zip's sha256, also in the release's SHA256SUMS). Never pin
 // a7c40619a or 3e9dfca98 (apple-v6 without the lib prefix on the macOS
@@ -255,8 +265,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "GhosttyNextKit",
-            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-eec9bac449738e2b0fe0f7bef2e6985bf5be11d2-apple-v6/GhosttyNextKit.xcframework.zip",
-            checksum: "c254eb28ebf5dcb7a9211bbd5730a60e5896dea91ffd61cb078848476d578e7c"
+            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-75b1fa096ece582a98cc4e8b2dbc32beb3d8281b-apple-v6/GhosttyNextKit.xcframework.zip",
+            checksum: "90904c5553dd4e487d2c71a3d1885416a8b493d437bb12a3747b81d3dae38e38"
         ),
     ]
 )

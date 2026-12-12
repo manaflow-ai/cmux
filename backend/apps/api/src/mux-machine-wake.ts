@@ -16,7 +16,10 @@ import { platformCloud, type PlatformCloud } from "./platform-cloud.ts"
  * run for RUNNING_GRACE_MS. A start that keeps failing never drops the message: the wake row stays, and the next
  * message (or the host's own start) delivers it.
  */
-export const POLL_MS = 5_000
+// The came-up probe and the client row read at 500 ms cadence. Keeping the MuxDO
+// wake read on that same cadence removes the measured multi-second gap after a
+// fast provider resume without adding a tighter polling loop than the UI can use.
+export const POLL_MS = 500
 const MAX_BACKOFF_MS = 60_000
 export const GIVE_UP_MS = 6 * 3600_000
 /** After the machine runs, how long the line waits for the host's ack before it ends anyway. */

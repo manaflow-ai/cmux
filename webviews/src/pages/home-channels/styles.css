@@ -283,16 +283,6 @@ body,
   color: var(--page-text-3);
   letter-spacing: var(--text-caption--letter-spacing);
 }
-.hc-thread-replying {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ds-space-2);
-  padding: var(--ds-space-1) var(--hc-gutter) 0;
-  font-size: var(--text-caption);
-  color: var(--page-text-2);
-  letter-spacing: var(--text-caption--letter-spacing);
-}
 .hc-msg-gutter {
   display: flex;
   justify-content: center;

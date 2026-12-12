@@ -1,0 +1,45 @@
+{
+  "about": "One _acpmux/harnesses answer (a Mac with the person's own profiles, 2026-12-10) and the Chief Harness menu it makes. Read by chiefBackendList.test.ts (webviews parseBackends, the model picker's readMachineHarnesses) and HomeChiefBackendListTests.swift (the Home popover's port), so the three cannot drift apart (#79893).",
+  "answer": {
+    "defaultHarness": "claude",
+    "harnesses": {
+      "antigravity": { "family": "antigravity", "kind": "acp", "source": "discovered" },
+      "chief": { "family": "chief", "kind": "acp", "source": "discovered" },
+      "claude": { "family": "claude", "kind": "claude-stdio", "source": "discovered" },
+      "claude-sr": { "family": "claude", "kind": "claude-stdio", "source": "discovered" },
+      "claude-sr2": { "family": "claude", "kind": "claude-stdio", "source": "user-file", "displayName": "Claude Code (sr2 internal)" },
+      "cloud-v2": { "family": "cloud-v2", "kind": "acp", "source": "discovered" },
+      "codex": { "family": "codex", "kind": "acp", "source": "discovered" },
+      "codex-acp": { "family": "codex", "kind": "acp", "source": "discovered" },
+      "codex-app-server": { "family": "codex", "kind": "acp", "source": "discovered" },
+      "gemini": { "family": "gemini", "kind": "acp", "source": "discovered" },
+      "github-copilot": { "family": "github-copilot", "kind": "acp", "source": "discovered" },
+      "kiro": { "family": "kiro", "kind": "acp", "source": "discovered" },
+      "muse": { "family": "muse", "kind": "terminal", "source": "discovered" },
+      "muse-code": { "family": "muse", "kind": "acp", "source": "discovered" },
+      "my-chief": { "family": "chief", "kind": "acp", "source": "user-file" },
+      "opencode": { "family": "opencode", "kind": "acp", "source": "discovered" },
+      "openrouter": { "family": "openrouter", "kind": "acp", "source": "discovered" },
+      "particle": { "family": "particle", "kind": "acp", "source": "user-file", "displayName": "Particle-1" },
+      "router": { "family": "router", "kind": "cmux-router", "source": "discovered" },
+      "quiet": { "family": "quiet", "kind": "acp", "source": "discovered", "pickerHidden": true },
+      "unii": { "family": "unii", "kind": "acp", "source": "discovered" }
+    }
+  },
+  "chiefBackends": [
+    "claude",
+    "antigravity",
+    "claude-sr",
+    "claude-sr2",
+    "codex",
+    "gemini",
+    "github-copilot",
+    "kiro",
+    "muse-code",
+    "opencode",
+    "openrouter",
+    "particle",
+    "unii"
+  ],
+  "pickerOnly": ["chief", "cloud-v2", "codex-acp", "codex-app-server", "my-chief"]
+}

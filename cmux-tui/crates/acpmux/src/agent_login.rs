@@ -97,6 +97,7 @@ mod device_flow;
 pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
+pub(crate) mod google_account;
 mod hot;
 use antigravity::antigravity_token_paths;
 pub mod machine_sign_out;
@@ -401,6 +402,26 @@ impl Cli {
     /// Reads just the presence of the CLI's own sign-in.
     pub(crate) fn has_stored_sign_in(&self, agent: Agent) -> bool {
         stored_sign_in(agent, &self.store(agent), &self.home(), false)
+    }
+
+    /// The Google account the CLI's own sign-in is for, from what it wrote: Antigravity's token
+    /// (`id_token_email`), Gemini CLI's `google_accounts.json` (`active`). None for other agents.
+    pub(crate) fn stored_sign_in_email(&self, agent: Agent) -> Option<String> {
+        let store = self.store(agent);
+        let read = |path: PathBuf, key: &str| -> Option<String> {
+            // The token file holds secrets: its text is wiped once the email is read.
+            let text = Zeroizing::new(std::fs::read_to_string(path).ok()?);
+            let value: Value = serde_json::from_str(&text).ok()?;
+            let email = value.get(key)?.as_str()?.trim();
+            email.contains('@').then(|| email.to_owned())
+        };
+        match agent {
+            Agent::Antigravity => antigravity_token_paths(self, &store)
+                .into_iter()
+                .find_map(|path| read(path, "id_token_email")),
+            Agent::Gemini => read(store.join("google_accounts.json"), "active"),
+            _ => None,
+        }
     }
 
     /// The command, its env shaped as the module docs say, in `cwd`; no
@@ -1041,6 +1062,29 @@ pub(crate) async fn check_claude_login_available(cli: &Cli) -> Result<(), LoginE
     refuse_pending_claude(&cli.store(Agent::Claude))
 }
 
+/// Cancel a pending Claude sign-in for `store` only when no code has been submitted yet,
+/// returning the superseded login ID if one was ended.
+pub(crate) async fn cancel_unsubmitted_claude(store: &Path) -> Option<String> {
+    let _guard = CLAUDE_ACCOUNT.lock().await;
+    let slot: Slot = (Agent::Claude, store.to_path_buf());
+    let candidate = {
+        let table = lock_table();
+        table.get(&slot).map(|e| (e.id.clone(), e.running.clone(), e.code_sent.clone()))
+    };
+    let (id, running, code_sent) = candidate?;
+    match running.try_lock() {
+        Ok(_held) if !code_sent.load(Ordering::SeqCst) => {
+            end(&id);
+            Some(id)
+        }
+        Err(_) if !code_sent.load(Ordering::SeqCst) => {
+            end(&id);
+            Some(id)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) async fn claude_status(machine: &Machine, cli: &Cli) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let output = claude_auth_command(cli, &["auth", "status", "--json"]).await?;
@@ -1140,11 +1184,8 @@ pub(crate) fn google_oauth_status(
 ) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let store = cli.store(agent);
-    let has_file =
-        |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
-        Agent::Antigravity => antigravity_token_paths(cli, &store).into_iter().any(has_file),
-        Agent::Gemini => has_file(store.join("oauth_creds.json")),
+        Agent::Antigravity | Agent::Gemini => google_account::signed_in(cli, agent, &store),
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };
     let api_key = cli.var("GEMINI_API_KEY").is_some()
@@ -1152,9 +1193,13 @@ pub(crate) fn google_oauth_status(
             let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
             dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
         });
+    // Which Google account it runs as, and the others this machine remembers (never a token).
+    let account = google_account::read(cli, agent, &store);
     Ok(serde_json::json!({
         "signedIn": signed_in,
         "apiKey": api_key,
+        "email": if signed_in { account.email } else { None },
+        "otherAccounts": account.others,
     }))
 }
 

@@ -149,12 +149,12 @@ async fn pin_target(client: &crate::client::Client, request: &mut Value) -> Resu
         return Ok(());
     }
     let Some(key) = name_key(&request["to"]) else { return Ok(()) };
-    match crate::cli::resolve::control_route(client, &key).await {
+    match crate::resolve::control_route(client, &key).await {
         Ok((routed, _)) => request["to"] = pinned_to(&routed),
         Err(e) => {
             let unknown = e
-                .downcast_ref::<crate::cli::errors::AppError>()
-                .is_some_and(|a| matches!(a.code, crate::cli::errors::Code::NoSession));
+                .downcast_ref::<crate::errors::AppError>()
+                .is_some_and(|a| matches!(a.code, crate::errors::Code::NoSession));
             if !unknown {
                 return Err(e);
             }
@@ -182,7 +182,7 @@ pub async fn run(command: SessionCmd, json_out: bool) -> Result<()> {
         }
     };
     if json_out {
-        crate::cli::output::print_json(&reply);
+        crate::output::print_json(&reply);
     } else {
         println!(
             "{} {}",

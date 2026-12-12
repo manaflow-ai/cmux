@@ -24,6 +24,7 @@
 //! in or written before copies existed) had no copy of any segment, so its first log load read
 //! the whole history raw: a seeded 1 GB chat read 1.18 GB in 3.7 s at its first start.
 
+use super::turn_index::{TurnEntry, turn_opener_seq};
 use super::{LocalStore, Writers, cut_back, log_sync, open_private_append};
 use crate::no_panic::LockExt;
 use anyhow::Result;
@@ -54,6 +55,27 @@ pub(super) struct OpenSegment {
     /// Held across each write; true once closed, and a write that finds it so goes back to the
     /// writers' map for the segment open now.
     closed: Mutex<bool>,
+    /// The turn-opening prompts written to it and where (`store/turn_index.rs`), noted as they
+    /// are appended so a filled segment's index needs no second read of it. They cover its bytes
+    /// from `turns_from` (its length when it was opened, 0 for a new one) on.
+    turns: Mutex<Vec<TurnEntry>>,
+    /// Where `turns` start: a segment opened part-written (a daemon restart mid-segment) knows
+    /// only what was appended since.
+    turns_from: u64,
+}
+
+impl OpenSegment {
+    /// Notes `line`, written at byte `at`, if it opens a turn. Called under `closed`'s lock, so
+    /// the notes are in file order. A line that is not a prompt costs two field peeks.
+    fn note_turn(&self, line: &[u8], at: u64) {
+        let Some(seq) = turn_opener_seq(line) else {
+            return;
+        };
+        let mut turns = self.turns.lock_or_recover();
+        if turns.last().is_none_or(|p| seq > p.seq && at > p.offset) {
+            turns.push(TurnEntry { seq, offset: at });
+        }
+    }
 }
 
 impl SegmentWriter {
@@ -63,6 +85,8 @@ impl SegmentWriter {
             file,
             written: AtomicU64::new(written),
             closed: Mutex::new(false),
+            turns: Mutex::new(Vec::new()),
+            turns_from: written,
         };
         Self { seg: Arc::new(seg), used }
     }
@@ -182,9 +206,15 @@ impl LocalStore {
         let _open = self.writable()?;
         let (mut filled, mut grown) = (None, false);
         let wrote = self.append_to_open(id, line, &mut filled, &mut grown);
-        if let Some(index) = filled {
+        if let Some(old) = filled {
+            let index = old.index;
             self.copy_filled_segment(id, index);
-            self.index_filled_segment_turns(id, index);
+            // Its turn index comes from the openers its appends noted: reading the 8 MiB back
+            // cost every append about a byte read per byte written.
+            let turns = std::mem::take(&mut *old.turns.lock_or_recover());
+            let written = old.written.load(Ordering::Acquire);
+            self.seal_filled_segment_turns(id, index, old.turns_from, written, turns);
+            drop(old);
             // Segment `index` is sealed: a worker may move it cold (`store/cold_segments.rs`).
             self.note_sealed(id);
         }
@@ -202,7 +232,7 @@ impl LocalStore {
         &self,
         id: &str,
         line: &[u8],
-        filled: &mut Option<u32>,
+        filled: &mut Option<Arc<OpenSegment>>,
         grown: &mut bool,
     ) -> Result<()> {
         loop {
@@ -240,6 +270,7 @@ impl LocalStore {
                 return Err(e);
             }
             let before = seg.written.fetch_add(line.len() as u64, Ordering::AcqRel);
+            seg.note_turn(line, before);
             // Counted over the whole log, not this segment: the segments before this one each
             // hold about `segment_bytes`, so a store whose segments are smaller than a mark, or
             // no multiple of one, still passes every mark.
@@ -254,7 +285,7 @@ impl LocalStore {
     /// `open_logs` are ever open. Its sync, and a full segment's, runs after the lock
     /// ([`Closing`]): only this append waits on it.
     /// Also the index of the full segment a rotation closed, if one did.
-    fn segment_for(&self, id: &str) -> Result<(Arc<OpenSegment>, Option<u32>)> {
+    fn segment_for(&self, id: &str) -> Result<(Arc<OpenSegment>, Option<Arc<OpenSegment>>)> {
         // Declared before the lock, so it drops (and syncs) after it.
         let mut closing = Closing::new(self);
         let mut writers = self.writers.lock_or_recover();
@@ -281,7 +312,7 @@ impl LocalStore {
         let mut rotated = None;
         if full && let Some(old) = writers.open.remove(id) {
             // The full segment closes before the next one opens (rare: once per segment).
-            rotated = Some(old.seg.index);
+            rotated = Some(Arc::clone(&old.seg));
             let index = old.seg.index + 1;
             closing.add(id, old);
             let path = self.dir(id).join("events").join(format!("{index:06}.ndjson"));

@@ -247,7 +247,19 @@ impl ChiefPolicy {
         };
         // Only replies to requests this phone sent, each once.
         let window = self.with_in_flight(|in_flight| in_flight.remove(&id))?;
-        let Some(window) = window else { return Some(line.to_vec()) };
+        // The owner's acpmux socket is a path in the person's home, said for hostd's own probe
+        // (`lane_mark.rs`), which never comes through here: a phone's own `set-client-info` on a
+        // lane hostd left unmarked never learns it.
+        let socket = object
+            .get_mut("data")
+            .and_then(Value::as_object_mut)
+            .and_then(|data| data.remove("acpmux_socket"));
+        let Some(window) = window else {
+            return match socket {
+                Some(_) => serde_json::to_vec(&Value::Object(object)).ok(),
+                None => Some(line.to_vec()),
+            };
+        };
         let Some(Value::Object(data)) = object.get_mut("data") else { return Some(line.to_vec()) };
         let all = match data.remove("rows") {
             Some(Value::Array(all)) => all,
@@ -484,6 +496,22 @@ mod tests {
         ] {
             round_trip(&policy, &request);
         }
+    }
+
+    /// The owner says its acpmux socket (a path in the person's home) to a bare `set-client-info`
+    /// from a local connection, for hostd's own probe before the phone's first line
+    /// (`lane_mark.rs`). On a lane hostd left unmarked the phone's own `set-client-info` reaches
+    /// the owner as such a connection: its reply comes back without that path, and the rest of it
+    /// as it came.
+    #[test]
+    fn a_phones_own_set_client_info_never_learns_the_owners_acpmux_socket() {
+        let policy = ChiefPolicy::new();
+        let request = json!({"cmd": "set-client-info", "id": "s1"});
+        assert_eq!(policy.evaluate(&line(&request)), Verdict::Forward);
+        let reply = json!({"id": "s1", "ok": true,
+            "data": {"acpmux_socket": "/Users/me/.acpmux/acpmux.sock", "client": 7}});
+        let filtered: Value = serde_json::from_slice(&policy.filter_reply(&line(&reply)).unwrap()).unwrap();
+        assert_eq!(filtered, json!({"id": "s1", "ok": true, "data": {"client": 7}}));
     }
 
     /// T45 (Aziz: "remove every single thing that blocks the phone from doing

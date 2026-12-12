@@ -65,7 +65,7 @@ class SideLaneCapabilityLabelsTests(unittest.TestCase):
         for value, why in (
             ('["glaeda-ram-48"]', "exactly one side pool"),
             ('["glaeda-side-xcode-26.6", "glaeda-side-std-xcode-26.6"]', "exactly one side pool"),
-            ('["glaeda-side-xcode-26.6", "glaeda-runner-cmux16-glaeda"]', "not a capability label"),
+            ('["glaeda-side-xcode-26.6", "glaeda-runner-cmux76-glaeda"]', "not a capability label"),
             ('["glaeda-side-xcode-26.6", "glaeda-ram-32"]', "not a capability label"),
             ('["glaeda-side-xcode-26.6", "glaeda-ram-16", "glaeda-ram-16"]', "twice"),
             ('"glaeda-side-xcode-26.6"', "JSON array"),

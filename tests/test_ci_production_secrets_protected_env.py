@@ -51,6 +51,9 @@ ARTIFACT_JOB_EXTRA_SECRETS = {
     ("cmux-tui-artifacts.yml", "mark-tree-commits"): {"CMUX_WEB_OTA_SIGNING_KEY", "CMUX_WEB_OTA_PQ_SIGNING_KEY"},
     ("cmux-tui-artifacts.yml", "point-feat-channel"): {"CMUX_WEB_OTA_SIGNING_KEY", "CMUX_WEB_OTA_PQ_SIGNING_KEY"},
     ("cmux-tui-artifacts.yml", "publish-tree-tested"): {"CMUX_WEB_OTA_SIGNING_KEY", "CMUX_WEB_OTA_PQ_SIGNING_KEY"},
+    # The attestation's write takes the release App's own API budget, minted in one step gated to feat-cmux-next.
+    ("cmux-tui-artifacts.yml", "publish"): {"CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY"},
+    ("cmux-tui-artifacts.yml", "publish-windows"): {"CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY"},
 }
 
 NIGHTLY_TRACK_ENVIRONMENT = "${{ needs.decide.outputs.environment }}"

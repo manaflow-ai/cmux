@@ -1,5 +1,20 @@
 use super::*;
 
+/// A client lists these tools under its own prefix (Claude Code: `mcp__<server>__batch`), so a
+/// bare name in the instructions was copied into the first call and refused as no such tool:
+/// 24 and 30 of 60 trials in two suite runs (2026-11-26/27) spent a model turn on it. The
+/// instructions may name tools only while they say the names are short.
+#[test]
+fn instructions_that_name_tools_say_the_names_are_short() {
+    let named = TOOLS.iter().filter(|t| INSTRUCTIONS.contains(t.name)).count();
+    assert!(named > 0, "the instructions name no tool; drop this test's premise");
+    assert!(
+        INSTRUCTIONS
+            .contains("Tool names here are short: call the listed tool ending in that name."),
+        "{INSTRUCTIONS}"
+    );
+}
+
 #[test]
 fn every_tool_has_an_object_schema_with_machine() {
     for t in TOOLS {

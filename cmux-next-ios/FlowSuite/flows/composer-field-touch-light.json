@@ -1,0 +1,28 @@
+{
+  "id": "composer-field-touch-light",
+  "title": "Chief's and New Message's message box lights under a finger as the terminal composer's field does (iOS 26 and 27, light and dark): interactive glass where the field keeps the system's glass, and on iOS 26 over dark the terminal's drawn touch light and 1.6 pt grow",
+  "source": [
+    "regression:composer-field-touch-light"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests",
+    "CmuxMobileTerminalTests/ComposerFieldLookTests"
+  ],
+  "ui": [
+    "ComposerTouchLightUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldLook.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldPress.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerTouchLight.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldSurfaceView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationTheme.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerFieldSurface.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/ComposerTextView.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/ComposerFieldLookTests.swift",
+    "cmux-next-ios/UITests/ComposerTouchLightUITests.swift"
+  ]
+}

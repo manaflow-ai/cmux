@@ -11,6 +11,6 @@ fn format_fills_positional_and_sequential_arguments() {
 #[test]
 fn every_op_routes() {
     for op in OPS {
-        assert_ne!(call(op, &Value::Null), Err(OpError::Unknown), "{op}");
+        assert_ne!(call(op.name, &Value::Null), Err(OpError::Unknown), "{}", op.name);
     }
 }

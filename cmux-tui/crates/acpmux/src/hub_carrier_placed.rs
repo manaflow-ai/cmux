@@ -31,6 +31,13 @@ use super::CarrierAnswer;
 pub(crate) const PROBE_WAIT: Duration = Duration::from_secs(1);
 /// How long one measurement stands before the relay is measured again.
 pub(crate) const MEASURED_FOR: Duration = Duration::from_secs(600);
+/// Probes in a row a relay that answered before must miss before it counts as unreachable. One
+/// missed connect (a DNS lookup or a SYN lost on a loaded Mac) used to drop the nearest relay for
+/// all of [`MEASURED_FOR`]: every circuit opened in that window went the platform's longer way and
+/// stayed there as long as it was kept.
+pub(crate) const MISSES_TO_DROP: u32 = 2;
+/// After a single miss, how soon the relay is probed again.
+pub(crate) const MISS_RETRY: Duration = Duration::from_secs(20);
 
 /// One placed relay's ticket for the answer's slot and permission.
 #[derive(Clone, Deserialize)]
@@ -99,6 +106,8 @@ pub(crate) fn scope() -> &'static cmux_scope::Scope {
 #[derive(Default)]
 pub(crate) struct Nearest {
     measured: Mutex<HashMap<String, (Instant, Option<Duration>)>>,
+    /// Probes each relay missed in a row since it last answered.
+    missed: Mutex<HashMap<String, u32>>,
     measuring: AtomicBool,
 }
 
@@ -146,12 +155,57 @@ impl Nearest {
         )
     }
 
-    /// Keeps `rtt` as `relay`'s round trip now (a probe's, or a test's).
+    /// Keeps `rtt` as `relay`'s round trip now (a probe's, or a test's). A miss on a relay that
+    /// answered before keeps its last round trip and probes it again after [`MISS_RETRY`]; only
+    /// [`MISSES_TO_DROP`] misses in a row make it unreachable.
     pub(crate) fn record(&self, relay: &str, rtt: Option<Duration>) {
-        self.measured
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(relay.to_owned(), (Instant::now(), rtt));
+        let now = Instant::now();
+        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        let mut measured = self.measured.lock().unwrap_or_else(|e| e.into_inner());
+        if rtt.is_some() {
+            missed.remove(relay);
+            measured.insert(relay.to_owned(), (now, rtt));
+            return;
+        }
+        let misses = missed.entry(relay.to_owned()).or_insert(0);
+        *misses += 1;
+        let last = measured.get(relay).and_then(|(_, rtt)| *rtt);
+        match last {
+            Some(last) if *misses < MISSES_TO_DROP => {
+                // Stale again after MISS_RETRY, so the next dial measures it behind itself.
+                let at = now.checked_sub(MEASURED_FOR.saturating_sub(MISS_RETRY)).unwrap_or(now);
+                measured.insert(relay.to_owned(), (at, Some(last)));
+            }
+            // A first probe missed (a daemon that just started): unreachable for now, measured
+            // again after MISS_RETRY, not after all of MEASURED_FOR.
+            None if *misses < MISSES_TO_DROP => {
+                let at = now.checked_sub(MEASURED_FOR.saturating_sub(MISS_RETRY)).unwrap_or(now);
+                measured.insert(relay.to_owned(), (at, None));
+            }
+            _ => {
+                measured.insert(relay.to_owned(), (now, None));
+            }
+        }
+    }
+
+    /// Whether no relay in `placed` was ever measured (a daemon that just started): a dial then
+    /// waits for one probe ([`PROBE_WAIT`]) rather than open a circuit the long way that its
+    /// kept slot would hold, since a restart reopens every kept circuit at once.
+    pub(crate) fn cold(&self, placed: &[PlacedTicket]) -> bool {
+        let measured = self.measured.lock().unwrap_or_else(|e| e.into_inner());
+        !placed.is_empty() && placed.iter().all(|p| !measured.contains_key(&p.relay))
+    }
+
+    /// The nearest placed relay for a dial: measured now ([`Self::now`]), or, while nothing was
+    /// ever measured, after one probe of at most [`PROBE_WAIT`].
+    pub(crate) async fn for_dial(
+        self: &std::sync::Arc<Self>,
+        placed: &[PlacedTicket],
+    ) -> Option<String> {
+        if self.cold(placed) {
+            return self.nearest(placed).await;
+        }
+        self.now(placed)
     }
 
     async fn measure(&self, relays: Vec<String>) {
@@ -184,6 +238,14 @@ impl Nearest {
         }
         self.best(placed)
     }
+}
+
+/// The relays a placed hold registers on once its relay gave no ticket: the reachable relays the
+/// platform places now, nearest first. None: nothing placed is reachable, and the platform's
+/// relay carries this machine alone.
+pub(crate) fn replan(nearest: &Nearest, placed: &[PlacedTicket]) -> Option<Vec<String>> {
+    let ranked = nearest.ranked(placed);
+    (!ranked.is_empty()).then_some(ranked)
 }
 
 /// The relays a dial tries, in order: the nearest placed relay, then the platform's.

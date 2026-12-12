@@ -315,7 +315,7 @@ impl Hub {
         // The subagent that started the run, as its Bash would be marked (`bg_hook.rs`): the
         // acpmux MCP server the runner starts names it on the script's sends and tasks.
         if let Some(mark) = workflow_subagent_mark(run) {
-            command.env(crate::cli::sender::SUBAGENT_ENV, mark);
+            command.env(crate::sender::SUBAGENT_ENV, mark);
         }
         command.env(crate::agent_tools::UPSTREAMS_ENV, tools.upstreams);
         if let Some(allowed) = tools.allowed_tools {
@@ -389,7 +389,7 @@ fn workflow_profile_tools(
 fn workflow_subagent_mark(run: &RunRecord) -> Option<String> {
     let sub = run.caller_subagent.as_ref()?;
     let word = |key: &str| {
-        sub.get(key).and_then(Value::as_str).filter(|w| crate::cli::sender::subagent_word(w))
+        sub.get(key).and_then(Value::as_str).filter(|w| crate::sender::subagent_word(w))
     };
     Some(format!("{}:{}", word("type")?, word("id")?))
 }

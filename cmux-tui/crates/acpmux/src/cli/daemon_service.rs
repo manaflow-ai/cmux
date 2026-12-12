@@ -30,7 +30,7 @@
 //! the same command goes in this user's `HKCU\...\Run` key ([`RUN_KEY`]), which also starts it at
 //! logon. `install` does not start the daemon; the join line starts it right after.
 
-use crate::cli::hosts;
+use crate::hosts;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -484,11 +484,11 @@ fn update_timer(m: &dyn Machine) -> Option<String> {
     if existing.is_none() || unit_plan(existing.as_deref()) == UnitFile::Foreign {
         return None;
     }
-    let script = crate::cli::host_enroll::guarded_install_script();
+    let script = crate::host_enroll::guarded_install_script();
     let Some((_, out, _)) = m.run("sh", &["-c", &script], TIMER_WAIT) else {
         return Some("installing acpmux-update.timer did not finish in time".to_owned());
     };
-    let found = crate::cli::host_enroll::parse_update_probe(&out);
+    let found = crate::host_enroll::parse_update_probe(&out);
     if found.foreign {
         return Some(
             "an acpmux-update unit or drop-in acpmux did not write is here, so it is left alone and acpmux-update.timer is not installed"
@@ -516,10 +516,10 @@ fn update_timer(m: &dyn Machine) -> Option<String> {
     if let Some(why) = hosts::take_auto_update_off(&out).1 {
         return Some(why);
     }
-    let probe = crate::cli::host_enroll::update_probe_script();
+    let probe = crate::host_enroll::update_probe_script();
     let after = m
         .run("sh", &["-c", &probe], TIMER_WAIT)
-        .map(|(_, out, _)| crate::cli::host_enroll::parse_update_probe(&out));
+        .map(|(_, out, _)| crate::host_enroll::parse_update_probe(&out));
     match after {
         Some(after) if after.off => None,
         Some(after) if after.checked && after.timer => None,
@@ -913,7 +913,7 @@ pub(crate) fn run(action: ServiceAction, json_out: bool) -> Result<()> {
         ServiceAction::Status => status(&Here),
     };
     if json_out {
-        crate::cli::output::print_json(&report.json());
+        crate::output::print_json(&report.json());
     } else {
         println!("{}", report.line());
     }

@@ -13,18 +13,24 @@ set -euo pipefail
 # key) and the Swift package checkouts in .spm-cache.
 # The exception is the dedicated nightly-next builder and every runner of
 # the nightly-only minis: nightly_build_state.py keeps its DerivedData and builds
-# each tip on it, starting clean when the last build did not finish,
-# the toolchain, a build setting, a lockfile or a submodule changed, a
-# module- or link-shaping file (Package.swift, *.pbxproj, ...), an import
-# or an #if changed, or every 10th build. Output `mode`: clean or incremental.
+# each tip on it. It never starts empty because of what changed (Xcode
+# rebuilds in place, nightly_build_state.py): only its first build or a
+# nearly full data volume do. Output
+# `mode`: clean or incremental.
 scripts/ci/clear-dirs.sh build-universal
 mkdir -p build-universal
-if [ "${DECIDE_TRACK}" = nightly-next ]; then
+if [ "${DECIDE_TRACK}" = nightly-next ] || [ "${DECIDE_TRACK}" = rc ]; then
   # A trusted worker keeps only its package checkouts and its
   # content-keyed compilation cache on disk, and deletes the build
   # state that earlier revisions kept. Elsewhere NEXT restores no
   # compilation cache, so its build is fully cold.
-  python3 scripts/ci/nightly_build_state.py prepare nightly-next
+  # cmux-infra's copy (PUBLISH_TOOLING, ci-stable) is the one one-job.sh releases the lease with, and it waits
+  # for a live holder, then builds cold, instead of failing: run 48370324090's nightly-next-prebuild on cmux7s
+  # failed at once (2026-12-09 18:23Z) with "one-job is held by run 48367376141" from this repo's older copy,
+  # which cmux-infra #3389 and #3394 had already fixed. Falls back to this repo's copy when no tooling is staged.
+  state_script=scripts/ci/nightly_build_state.py
+  [[ -n "${PUBLISH_TOOLING:-}" && -f "$PUBLISH_TOOLING/ci/nightly_build_state.py" ]] && state_script="$PUBLISH_TOOLING/ci/nightly_build_state.py"
+  python3 "$state_script" prepare "$DECIDE_TRACK"
   exit 0
 fi
 case "${RUNNER_NAME:-}" in

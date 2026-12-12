@@ -6,20 +6,20 @@
 // swap in place and a signed-in row keeps the room its button had.
 // When the host sends the providers' readiness (logins done right), the same list signs them in in
 // place: Claude Code and Codex take their provider's state, status and one action (the device card,
-// with the code, opens inside the row), and GitHub is one more row. Without it the list is as before.
+// with the code, opens inside the row). Without it the list is as before. The list is coding-agent
+// harnesses only: no GitHub row, no Cloud bridge (Leo: "let's take out the cloud v2 thing from
+// onboarding and likewise the github. it's the agent harnesses section").
 import type { ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { StableLabel } from "../../ui/StableLabel";
 import { StatusGlyph } from "../../ui/StatusGlyph";
 import { Spinner } from "../../agent-session/acpmux/conversation/icons";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
-import { cx } from "../../ui/cx";
 import type { AgentRow, AgentsState } from "./ops";
 import { OPS } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import { agentDetail, agentsStatus } from "./text";
-import { FAMILY_BRAND } from "../shared/signIn/accountSignIn";
-import { DeviceSignInCard, ProviderMark } from "../shared/signIn/DeviceSignInCard";
+import { DeviceSignInCard } from "../shared/signIn/DeviceSignInCard";
 import {
   READINESS_ACTION_KEY,
   agentFamily,
@@ -51,7 +51,7 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
   const { strings, store } = useOnboarding();
   const trailing = trailingFor(row);
   const install = row.install;
-  const failed = install?.state === "failed";
+  const failed = install?.state === "failed" || Boolean(row.problem);
   const vendorURL = install != null && install.state !== "installed" ? (install.vendorURL ?? null) : null;
   const signInLabel = strings.t("onboarding.agents.signIn");
   const labels = [signInLabel, strings.t("onboarding.agents.install"), strings.t("onboarding.agents.installAgain")];
@@ -83,7 +83,7 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
       detail={agentDetail(strings, row)}
       failed={failed}
       // tooltip-allow: a failed install's reason shows nowhere else.
-      failedTitle={failed ? (install?.message ?? undefined) : undefined}
+      failedTitle={install?.state === "failed" ? (install.message ?? undefined) : undefined}
       done={trailing === "none" && row.auth === "signedIn"}
       vendorURL={vendorURL && (failed || trailing === "install") ? vendorURL : null}
       button={
@@ -104,7 +104,7 @@ function AgentListRow({ row, look }: { row: AgentRow; look: AgentsLook }) {
   );
 }
 
-/** A row the provider's readiness draws: Claude Code or Codex in place, or GitHub as one more row. */
+/** A row the provider's readiness draws: Claude Code or Codex in place. */
 function ReadinessListRow({
   ready,
   look,
@@ -161,7 +161,7 @@ function ReadinessListRow({
   );
 }
 
-/** One list row: mark, name and detail (or the compact pill), then the trailing slot. */
+/** One list row: mark and name (the compact look adds its status pill), then the trailing slot. */
 function RowShell({
   look,
   attrs,
@@ -200,17 +200,10 @@ function RowShell({
   return (
     <li className="onb-agent" {...attrs}>
       <span className="onb-agent-mark">{mark}</span>
+      {/* The name only: no subtitle and no raw error under it (Leo, of a row with red acpmux text under
+          its name: "this is weird"); the trailing control says what to do. */}
       <span className="onb-agent-names">
         <span className="onb-agent-name">{name}</span>
-        {look === "compact" ? null : (
-          <span
-            className={cx("onb-agent-detail", failed && "is-error")}
-            // tooltip-allow: a failed install's reason shows nowhere else.
-            title={failedTitle}
-          >
-            {detail}
-          </span>
-        )}
       </span>
       {look === "compact" && (
         <span
@@ -261,7 +254,7 @@ export function AgentsStep({
   agents: AgentsState | null;
   look: AgentsLook;
   /** The providers' readiness (logins done right, onboarding/signInReadiness.ts): signs Claude
-   * Code, Codex and GitHub in in place in this list when the host sends `signInReadiness`. */
+   * Code and Codex in in place in this list when the host sends `signInReadiness`. */
   readiness?: ProviderReadinessProps;
 }) {
   const { strings } = useOnboarding();
@@ -269,47 +262,48 @@ export function AgentsStep({
   const rows = agents?.rows ?? [];
   const readyFor = (family: string | null) =>
     family == null ? undefined : readiness?.rows.find((ready) => ready.family === family);
-  // A provider no agent row stands for (GitHub, or an agent this Mac does not list) is one more row.
-  const extra = (readiness?.rows ?? []).filter((ready) => !rows.some((row) => agentFamily(row.id) === ready.family));
+  // Installed agents on top; below them, under "More agents", the ones cmux can install that are not on this Mac
+  // (Leo: "should the thing show other ones like gemini ? to install/connect"). An install moves its row up.
+  const missing = (row: AgentRow) => row.install != null && row.install.state !== "installed";
+  const found = rows.filter((row) => !missing(row));
+  const more = rows.filter(missing);
+  const renderRow = (row: AgentRow) => {
+    // A row acpmux could not check keeps its own Sign In, not the provider's state.
+    const ready = readiness && !row.problem ? readyFor(agentFamily(row.id)) : undefined;
+    return ready && readiness ? (
+      <ReadinessListRow
+        key={row.id}
+        ready={ready}
+        look={look}
+        readiness={readiness}
+        name={row.name}
+        agentId={row.id}
+        mark={
+          row.icon == null ? (
+            <AgentMark agent={row.id} size={24} />
+          ) : (
+            <HostIcon image={row.icon} className="onb-agent-icon" />
+          )
+        }
+      />
+    ) : (
+      <AgentListRow key={row.id} row={row} look={look} />
+    );
+  };
   return (
     <div className="onb-agents">
       <div className="onb-scroll">
-        <ul className="onb-agent-list" data-look={look} hidden={rows.length + extra.length === 0}>
-          {rows.map((row) => {
-            const ready = readiness ? readyFor(agentFamily(row.id)) : undefined;
-            return ready && readiness ? (
-              <ReadinessListRow
-                key={row.id}
-                ready={ready}
-                look={look}
-                readiness={readiness}
-                name={row.name}
-                agentId={row.id}
-                mark={
-                  row.icon == null ? (
-                    <AgentMark agent={row.id} size={24} />
-                  ) : (
-                    <HostIcon image={row.icon} className="onb-agent-icon" />
-                  )
-                }
-              />
-            ) : (
-              <AgentListRow key={row.id} row={row} look={look} />
-            );
-          })}
-          {readiness &&
-            extra.map((ready) => (
-              <ReadinessListRow
-                key={ready.family}
-                ready={ready}
-                look={look}
-                readiness={readiness}
-                name={FAMILY_BRAND[ready.family]}
-                agentId={ready.family}
-                mark={<ProviderMark family={ready.family} size={24} />}
-              />
-            ))}
+        <ul className="onb-agent-list" data-look={look} hidden={found.length === 0}>
+          {found.map(renderRow)}
         </ul>
+        {more.length > 0 && (
+          <>
+            <p className="onb-agents-more">{strings.t("onboarding.agents.more")}</p>
+            <ul className="onb-agent-list" data-look={look} data-group="more">
+              {more.map(renderRow)}
+            </ul>
+          </>
+        )}
       </div>
       <output className="onb-status" aria-live="polite">
         {status ?? ""}

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState, memo } from "react";
-import { useExperimentSwitch } from "../../../experiments/switches";
 import { gatedPlaceModes } from "../autoCloudLab";
 import { useAutoCloudLab } from "../chatDisplay";
 import { cloudV2Mover, useCloudV2Place } from "../cloudV2Place";
-import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
+import { useCloudToggleOn } from "../hybrid/useCloudToggleOn";
 import { MoveProgress, type MoveProgressLook } from "./MoveProgress";
 import { PlaceControl, type PlaceControlLook } from "./PlaceControl";
 import type { PlaceState } from "./placeModel";
@@ -25,7 +24,7 @@ const SHIPPED_MOVE: MoveProgressLook = "card";
 /// (`place.modes`: AutoCloud on lets each chat turn AutoCloud on or off, without the experiment).
 /// AutoCloud's choice counts only with its feature flag (`labs.autoCloud`, autoCloudLab.ts) on.
 function useOffered(place: PlaceState | undefined): boolean {
-  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
+  const on = useCloudToggleOn();
   const lab = useAutoCloudLab();
   return on || gatedPlaceModes(place?.modes ?? [], lab).length > 0;
 }
@@ -121,7 +120,7 @@ export function ComputerStatusLine({
 /// pricing card's call; the app opens checkout) and says a refusal in `say`. Nothing while Settings > Experiments'
 /// Cloud Toggle is off or there is no row.
 function AutoSizeDockView({ say }: { say?: (text: string) => void }) {
-  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
+  const on = useCloudToggleOn();
   const { place } = useHeaderState();
   const rows = place?.autosize;
   if (!on || !rows || rows.length === 0) return null;

@@ -495,7 +495,7 @@ fn wait_blocking(ctx: &Ctx, args: &PrWaitArgs, json_out: bool) -> Result<()> {
             match judge(answer, until, args.sha.as_deref(), shared.at.saturating_sub(started)) {
                 Some(Outcome::Done { code: 0, summary, structured }) => {
                     if json_out {
-                        crate::cli::output::print_json(&structured);
+                        crate::output::print_json(&structured);
                     } else {
                         println!("{summary}");
                     }

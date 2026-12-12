@@ -208,7 +208,7 @@ fn hub_with_chat(
     journal: &SimStorage,
 ) -> (Arc<crate::hub::Hub>, Arc<crate::hub::Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = serde_json::json!({"harnesses": {"fake": {"argv": ["python3", fake]}},
                                  "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();

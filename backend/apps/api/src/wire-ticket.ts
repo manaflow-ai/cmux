@@ -142,6 +142,21 @@ export const handleWireTicket = async (request: Request, env: Env): Promise<Resp
   return Response.json({ ticket, expires_at, scope }, { headers: { "cache-control": "no-store" } })
 }
 
+/**
+ * A fresh ticket for the principal and scope of one the front Worker spent (front.ts): it forwards an `unchecked`
+ * socket to the API, which must spend a ticket of its own. Undefined for a spent-nothing or expired principal.
+ */
+export const reissueTicket = async (env: Env, spent: SpentTicket): Promise<string | undefined> => {
+  if (!spent.principal) return undefined
+  const now = Date.now()
+  const expires_at = Math.min(now + WIRE_TICKET_TTL_MS, spent.principal.expires_at ?? Number.POSITIVE_INFINITY)
+  if (expires_at <= now) return undefined
+  const ticket = b64u(crypto.getRandomValues(new Uint8Array(32)))
+  const { stub, key } = await shardOf(env, ticket)
+  await stub.put(key, { principal: spent.principal, expires_at, scope: spent.scope ?? "user" })
+  return ticket
+}
+
 export type WireCredential = { readonly ok: true; readonly principal: Principal | undefined; readonly protocols: ReadonlyArray<string> } | { readonly ok: false; readonly response: Response }
 
 /** A ticket spent at the router entry: the principal and scope it carried, or a null principal for an unknown, spent or expired ticket. */

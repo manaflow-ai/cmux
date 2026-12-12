@@ -29,6 +29,7 @@ impl Mux {
         expected_revision: Option<u64>,
         selectors: &crate::ResourceSelectors,
         message: NewAgentMessage,
+        phone_lane: Option<&str>,
     ) -> anyhow::Result<StateCommit> {
         let agent = policy::sender_address(&mutation.actor);
         let fingerprint = serde_json::json!({
@@ -80,6 +81,7 @@ impl Mux {
                     terminal_exists: &terminal_exists,
                     workspace_of: &workspace_of,
                     rule,
+                    phone_lane,
                 };
                 let value = messages::send(
                     transaction,

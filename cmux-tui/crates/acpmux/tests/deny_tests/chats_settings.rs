@@ -2,7 +2,6 @@
 //! cmux.json `agents.chats.enabled`, `.discovery`, `.roots` and the roots
 //! managed config adds. Every store is a synthetic fixture in a temp home.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::chats::{ChatService, ChatSources};

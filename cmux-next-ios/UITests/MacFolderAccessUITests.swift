@@ -207,8 +207,9 @@ final class MacFolderAccessUITests: XCTestCase {
     @MainActor
     private func openMenu(_ app: XCUIApplication) {
         let new = element(app, "workspaces.new")
-        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace button\n\(app.debugDescription)")
-        new.press(forDuration: 1.0)
+        XCTAssertTrue(new.waitForExistence(timeout: 30), "New Workspace compose button\n\(app.debugDescription)")
+        // The compose button's tap opens its panel of ways to start (Slack's compose button).
+        new.tap()
     }
 
     @MainActor

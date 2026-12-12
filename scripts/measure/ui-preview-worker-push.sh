@@ -34,7 +34,7 @@ mkdir -p "$out"
 state="${CMUX_UI_PREVIEW_STATE:-${TMPDIR:-/tmp}/cmux-ui-preview-push-state}"
 status=0
 python3 - "$repo/scripts/cmux-next/ui-preview-worker.py" "$state" "$out" "$@" <<'PY' || status=$?
-import importlib.util, json, shutil, sys, time
+import importlib.util, json, os, shutil, sys, time
 from pathlib import Path
 
 worker_py, state, out, *probes = sys.argv[1:]
@@ -43,12 +43,28 @@ w = importlib.util.module_from_spec(spec)
 sys.modules["ui_preview_worker"] = w
 spec.loader.exec_module(w)
 
+# The warm-up builds only what the probes look at (2026-12-10): a web probe needs no Swift, and the Swift warm-up is
+# the UI shell plus every heavy scene host, cold on a new host. A web gallery step (cmux#77100) spent its whole
+# 37 min run-time limit in those builds, its log silent after the clone. A cold build is bounded under the step's
+# limit (UI_PREVIEW_PUSH_COLD_BUILD_S, default 20 min), and a warm-up error a probe needs fails the step with it.
+kinds = {probe.split(":", 1)[0] for probe in probes}
+want_web = any(k != "swift" for k in kinds)
+want_swift = any(k != "web" for k in kinds)
+w.COLD_BUILD_SECONDS = min(w.COLD_BUILD_SECONDS, int(os.environ.get("UI_PREVIEW_PUSH_COLD_BUILD_S", 20 * 60)))
 worker = w.Worker(Path(state), "http://preview-worker.invalid:8765", None, None)
 report = {"host": worker.host, "warm": None, "looks": []}
 t = time.monotonic()
-report["warm"] = worker.warm()
+w.log(f"warm: web {want_web}, swift {want_swift} (probes: {', '.join(sorted(kinds))})")
+report["warm"] = worker.warm(web=want_web, swift=want_swift)
 report["warm"]["wall_s"] = round(time.monotonic() - t, 2)
 print("warm:", json.dumps(report["warm"]), flush=True)
+needed = [e for e in report["warm"].get("errors") or []
+          if (want_web and e.startswith("web:")) or (want_swift and e.startswith("swift:"))]
+if needed:
+    worker.stop_gallery()
+    Path(out, "report.json").write_text(json.dumps(report, indent=1))
+    print("ui-preview-push: warm-up failed: " + "; ".join(needed), file=sys.stderr, flush=True)
+    sys.exit(1)
 try:
     for probe in probes:
         kind, branch, base, head, files = probe.split(":", 4)

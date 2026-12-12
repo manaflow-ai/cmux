@@ -264,9 +264,29 @@ impl ModelLists {
         }
         // Only a report that lists `availableModels` says what the levels are: a resumed chat's
         // answer without them keeps the known ones as they are, so a full report and a resumed
-        // one never swap a model's levels back and forth.
-        if !replace_efforts && let Some(old) = old {
-            list.efforts = old.efforts.clone();
+        // one never swap a model's levels back and forth. It still adds the levels of a model the
+        // kept list has none for, and a report from another binary (the harness was updated)
+        // says them itself: the kept ones only fill in what it did not report. Replacing them
+        // whole left an updated Antigravity's new levels unseen until a restart (Leo, 2026-12-10:
+        // "it seemed to cache a previous version of the agy harness and didnt show reasoning
+        // levels").
+        if let Some(old) = old {
+            if !replace_efforts {
+                list.efforts = merge_efforts(&old.efforts, list.efforts, old.binary == list.binary);
+            } else if old.binary == list.binary {
+                // `availableModels` can omit level suffixes for models whose levels were learned
+                // via `option_efforts` on another session of the same binary (e.g. `gemini-pro-agent`).
+                // Keep previously learned levels for models still listed when the new report named none.
+                let listed: HashSet<&str> = list.models.iter().map(|(id, _)| id.as_str()).collect();
+                for (model, levels) in &old.efforts {
+                    if !levels.is_empty()
+                        && listed.contains(model.as_str())
+                        && list.efforts.get(model).is_none_or(Vec::is_empty)
+                    {
+                        list.efforts.insert(model.clone(), levels.clone());
+                    }
+                }
+            }
         }
         let changed =
             old.is_none_or(|old| old.models != list.models || old.efforts != list.efforts);
@@ -375,6 +395,28 @@ impl ModelLists {
             cache.invalidate(ListTag::Disk);
         }
     }
+}
+
+/// The levels a report without `availableModels` leaves: with the same binary, the kept ones
+/// win and the report adds only models the kept list has no levels for; from another binary,
+/// the report's win and the kept ones fill in only the models it named none for.
+pub(crate) fn merge_efforts(
+    kept: &std::collections::HashMap<String, Vec<String>>,
+    reported: std::collections::HashMap<String, Vec<String>>,
+    same_binary: bool,
+) -> std::collections::HashMap<String, Vec<String>> {
+    let (mut out, other) =
+        if same_binary { (kept.clone(), reported) } else { (reported, kept.clone()) };
+    for (model, levels) in other {
+        match out.get(&model) {
+            Some(have) if !have.is_empty() => {}
+            _ if levels.is_empty() => {}
+            _ => {
+                out.insert(model, levels);
+            }
+        }
+    }
+    out
 }
 
 fn tags(harness: &str, binary: Option<CacheKey>) -> Vec<ListTag> {

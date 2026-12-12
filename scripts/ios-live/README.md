@@ -266,6 +266,8 @@ One device with one driver made agents queue, so the default is slots:
   renews it) and prints `HOST/SLOT`. Every other command then drives that slot. The client
   remembers it in `~/.cache/ios-live/held-OWNER`.
 - `ios-live slots` lists every slot, its base and its holder, and how many are free.
+  When a host cannot report, it lists the responding hosts' slots, marks fleet availability
+  unknown, and exits with status 1.
 - `ios-live lease release` puts the slot back at `origin/feat-cmux-next` with no patch (`ios-live up`)
   and frees it. `lease release --erase` erases the device first: use it only if you changed its
   state (sign-in, settings, data).

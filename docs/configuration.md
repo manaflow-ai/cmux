@@ -499,6 +499,64 @@ Whether the sidebar groups workspaces by computer.
 
 Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupByComputer true`.
 
+## `sidebar.groupBy`
+
+How the sidebar groups workspaces in the Projects list.
+
+```json
+{
+  "sidebar": { "groupBy": "none" }
+}
+```
+
+- `"none"` (default): keeps workspaces in their existing sidebar order.
+- `"folder"`: places loose workspaces under a header for each front tab's working folder, in first-seen order. Set `sidebar.folderlessUngrouped` to `true` to put workspaces without a folder at the end without a `No Folder` header.
+- `"recents"`: puts the first five top-level groups under `Projects`, then places loose workspaces under `Recents` in newest-activity-first order. Use the `Show N more` row to reveal additional groups.
+
+Grouping disables drag reordering while it is on. Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupBy folder`.
+
+## `sidebar.density`
+
+Controls how much detail each workspace row shows and how much vertical space it uses.
+
+```json
+{
+  "sidebar": { "density": "compact" }
+}
+```
+
+- `"compact"` (default): the shortest rows with the minimum status detail.
+- `"comfortable"`: gives rows more room while keeping the standard status details.
+- `"expanded"`: shows status, age, pull request and computer details under each workspace name.
+
+Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.density comfortable`.
+
+## `sidebar.sections.hidden`
+
+Hides sidebar sections by their section id.
+
+```json
+{
+  "sidebar": { "sections": { "hidden": ["sec_pinned"] } }
+}
+```
+
+The default is an empty list (`[]`). The section containing the selected workspace stays visible so the current workspace remains reachable. Set the value with a JSON array, for example `cmux settings set sidebar.sections.hidden '["sec_pinned"]'`.
+
+## `sidebar.sections.order`
+
+Places sidebar sections in a chosen order within their part of the sidebar.
+
+```json
+{
+  "sidebar": { "sections": { "order": ["sec_pinned", "sec_workspaces"] } }
+}
+```
+
+The default is an empty list (`[]`), which keeps the normal order. List section ids in the order you want them to appear. The built-in pinned and workspace sections use `sec_pinned` and `sec_workspaces`. Set the value with a JSON array, for example `cmux settings set sidebar.sections.order '["sec_pinned", "sec_workspaces"]'`.
+
+Read any of these values back with `cmux settings get <key>` after changing them, for example `cmux settings get sidebar.sections.order`.
+
 ## `workspaces.autoName`
 
 Whether a workspace you have not named takes its name from its front tab (the selected tab of its most recently focused pane).
@@ -769,6 +827,18 @@ Or turn off Settings > General > Show Menu Bar Icon. With the icon off and no cm
 The + button beside the Chief's message box opens a menu. Attach Files or Images… opens the file picker (files only; to send a folder, attach its files or a ZIP of it). Below it, the Clipboard section lists text and images from your clipboard, newest first: what was on it each time you opened the menu, plus, when cmux may read the clipboard without asking (below), what you copied in other apps before switching back to cmux. Click a text row to type it at the caret, or an image row to attach the image as if you had pasted it.
 
 The history is on by default. It stays in memory on this Mac: it's never written to disk or sent anywhere, and it's gone when cmux quits. cmux reads the clipboard for it only when you open the + menu and, if macOS's clipboard privacy lets cmux read without asking (Always Allow, or a macOS before 15.4), when cmux becomes the active app. It never reads on a timer, so something you copy and replace while you're in another app doesn't show. When the history has nothing to list, the + button opens the file picker directly. It skips anything a password manager or clipboard-aware app marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) types), and it skips copied files and text over 256 KB. Images of any size are kept; the oldest entries go first when the history passes its total size, but the newest one always stays. Turn it off in Settings > Privacy and Security > Clipboard History in the + Menu, or:
+
+```json
+{ "home": { "clipboardHistory": false } }
+```
+
+When it's off, cmux doesn't read your clipboard for the menu, and the Clipboard section is gone. The Chief's composer has no @-mentions, slash commands or plan mode yet, so its + menu doesn't show those rows from the agent chat's + menu.
+
+## The Chief's + menu and `home.clipboardHistory`
+
+The + button beside the Chief's message box opens a menu. Attach Files or Images… opens the file picker (files only; to send a folder, attach its files or a ZIP of it). Below it, the Clipboard section lists text and images from your clipboard, newest first: what was on it each time you opened the menu, plus, when cmux may read the clipboard without asking (below), what you copied in other apps before switching back to cmux. Click a text row to type it at the caret, or an image row to attach the image as if you had pasted it.
+
+The history is on by default. It stays in memory on this Mac: it's never written to disk or sent anywhere, and it's gone when cmux quits. cmux reads the clipboard for it only when you open the + menu and, if macOS's clipboard privacy lets cmux read without asking (Always Allow, or a macOS before 15.4), when cmux becomes the active app. It never reads on a timer, so something you copy and replace while you're in another app doesn't show. When the history has nothing to list, the + button opens the file picker directly. It skips anything a password manager or clipboard-aware app marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) types), and it skips copied files, text over 256 KB and images over 10 MB. Turn it off in Settings > Privacy and Security > Clipboard History in the + Menu, or:
 
 ```json
 { "home": { "clipboardHistory": false } }

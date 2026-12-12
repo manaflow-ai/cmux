@@ -67,7 +67,7 @@ fi
         self.env = dict(os.environ, PATH=str(binary) + os.pathsep + os.environ["PATH"],
                         BUILD_SHA=BUILD, KEY=KEY, INSTALLED=PUBLISHER, INSTALLED_KEY=KEY,
                         VERIFY_STATUS="0", VERIFIED_PUBLISHER=PUBLISHER,
-                        CALLS=str(self.calls), CMUX_TREE_MARKER_WAIT_SECONDS="0",
+                        CALLS=str(self.calls), CMUX_TREE_MARKER_WAIT_SECONDS="0",  # short knob: 0: await-tree-marker looks once; the fixture's marker is already there or the cutoff is the test
                         CMUX_TUI_PIN_BASE="https://example.invalid/tree-fixture",
                         MARKER_STATUS="404", MARKER_BODY="")
 
@@ -126,7 +126,7 @@ fi
         process = subprocess.Popen(["bash", str(self.root / STEP)],
                                    env={**self.env, "BLOCK_VERIFY": "true", "READY_PIPE": str(fifo)},
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                   start_new_session=True)
+                                   start_new_session=True, stdin=subprocess.DEVNULL)
         try:
             with selectors.DefaultSelector() as ready:
                 ready.register(descriptor, selectors.EVENT_READ)

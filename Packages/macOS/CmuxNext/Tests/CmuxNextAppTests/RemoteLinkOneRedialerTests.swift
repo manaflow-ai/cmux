@@ -199,7 +199,7 @@ private nonisolated final class RemoteLinkCalls: Sendable {
             nth = len(open(log).read().splitlines()) if os.path.exists(log) else 0
             with open(log, 'a') as out:
                 out.write('identify\n')
-            data = {'app': 'cmux-tui', 'protocol': 99 if nth == 1 else 12, 'generation': 'reconnect-after-failure-%d' % nth,
+            data = {'app': 'cmux-tui', 'protocol': 0 if nth == 1 else 12, 'generation': 'reconnect-after-failure-%d' % nth,
                     'pid': 4242, 'capabilities': []}
         print(json.dumps({'id': frame.get('id'), 'ok': True, 'data': data}), flush=True)
         if frame.get('cmd') == 'subscribe' and nth == 0:
@@ -237,7 +237,7 @@ private nonisolated final class RemoteLinkCalls: Sendable {
         let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
                                         paths: SSHPaths(root: URL(fileURLWithPath: "/private/tmp/reconnect-after-failure-tests")),
                                         environment: { [:] }, mainWork: MainWorkScheduler(budget: MainFrameBudget()))
-        session.daemon.store.markFailed("cmux-tui protocol 99 is not supported (need 12)")
+        session.daemon.store.markFailed("cmux-tui protocol 0 is not supported (need 12)")
         #expect(session.daemonDown, "a failed (ended) daemon connection is down: Reconnect must reach it")
         #expect(SSHConnectionMachine.Status.connected.reconnectStep(daemonConnected: true, daemonFailed: false,
                                                                     daemonDown: session.daemonDown) == .wake)
@@ -266,7 +266,7 @@ private nonisolated final class RemoteLinkCalls: Sendable {
                 nth = len(open(log).read().splitlines()) if os.path.exists(log) else 0
                 with open(log, 'a') as out:
                     out.write('identify\n')
-                data = {'app': 'cmux-tui', 'protocol': 99 if nth == 2 else 12, 'generation': 'consumed-%d' % nth,
+                data = {'app': 'cmux-tui', 'protocol': 0 if nth == 2 else 12, 'generation': 'consumed-%d' % nth,
                         'pid': 4242, 'capabilities': []}
             print(json.dumps({'id': frame.get('id'), 'ok': True, 'data': data}), flush=True)
             if frame.get('cmd') == 'subscribe' and nth in (0, 1):

@@ -12,15 +12,63 @@ public import UIKit
 /// radius less that inset (as SwiftUI's inset rounded rectangle). The host places it with
 /// ``follow(_:cornerRadius:)`` in its own layout pass, so a change made inside an animation (the
 /// keyboard's, the audio stage's spring) moves every ring with it.
+///
+/// A finger on the field (``touch(at:)``, from the field's ``ComposerFieldPress/touchWatcher(onChange:)``)
+/// lights it as the interactive glass does, with the terminal's drawn field's own light
+/// (``ComposerTouchLight``, hosted in the fill, inside the rim) and its 1.6 pt grow, which Reduce Motion
+/// leaves out.
 public final class ComposerFieldSurfaceView: UIView {
     /// Lays the surface over `frame` (the field's, in the superview) with `cornerRadius`, its edges on
     /// the pixel grid: each ring is one pixel at 3x, and a field whose edge falls between pixels (Chief's
-    /// at 554.71 pt) blurred the outer ring into the next (top rim 40 against 47 on the sides).
+    /// at 554.71 pt) blurred the outer ring into the next (top rim 40 against 47 on the sides). Under a
+    /// finger it lies ``ComposerFieldLook/touchGrow`` out on every side.
     public func follow(_ frame: CGRect, cornerRadius: CGFloat) {
-        let aligned = Self.pixelAligned(frame, scale: traitCollection.displayScale)
-        if self.frame != aligned { self.frame = aligned }
+        field = frame
         self.cornerRadius = cornerRadius
+        place()
         layoutIfNeeded()
+    }
+
+    /// The field's frame the surface follows (``follow(_:cornerRadius:)``).
+    private var field: CGRect = .zero
+
+    /// The finger on the field, in the field's own space; the touch light follows it.
+    public let press = ComposerFieldPress()
+
+    /// The surface stands out by ``ComposerFieldLook/touchGrow`` while a finger is on it.
+    public private(set) var isGrown = false
+
+    /// A finger at `point` on the field, in its own space, or nil when it lifted: the light flares and
+    /// follows it, and the surface grows; both settle back as it lifts.
+    public func touch(at point: CGPoint?) {
+        press.update(point)
+        updateGrow()
+    }
+
+    /// Grown while a finger is down on a drawn look, without Reduce Motion: the interactive glass's
+    /// spring out and back (`ComposerFieldSurface`'s `TouchGrow` on the terminal's field).
+    private func updateGrow() {
+        let grow = ComposerFieldLook.grows(isDown: press.isDown, drawn: look != nil,
+                                           reduceMotion: UIAccessibility.isReduceMotionEnabled)
+        guard grow != isGrown else { return }
+        isGrown = grow
+        // The light clips itself to the fill's shape at its final frame at once, while the fill springs
+        // there: the fill clips it while the surface moves, and at rest clips nothing (no offscreen pass).
+        if grow { inner.last?.clipsToBounds = true }
+        UIView.animate(springDuration: ComposerFieldLook.touchFade, bounce: ComposerFieldLook.touchGrowBounce,
+                       options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.place()
+            self.layoutIfNeeded()
+        } completion: { _ in
+            if !self.isGrown { self.inner.last?.clipsToBounds = false }
+        }
+    }
+
+    /// The frame for the field, grown under a finger, on the pixel grid.
+    private func place() {
+        let grow = isGrown ? ComposerFieldLook.touchGrow : 0
+        let aligned = Self.pixelAligned(field.insetBy(dx: -grow, dy: -grow), scale: traitCollection.displayScale)
+        if frame != aligned { frame = aligned }
     }
 
     /// `rect` with each edge on the nearest pixel at `scale`.
@@ -43,12 +91,17 @@ public final class ComposerFieldSurfaceView: UIView {
     public var cornerRadius: CGFloat = 0 {
         didSet {
             guard cornerRadius != oldValue else { return }
+            light?.rootView = SurfaceTouchLight(press: press, cornerRadius: cornerRadius)
             setNeedsLayout()
         }
     }
 
     /// The rim's inner rings, then the fill; the outermost ring is this view's own background.
     private let inner: [UIView]
+    /// The touch light, in the fill (which clips it while the surface grows or settles back) and laid out
+    /// over the whole surface, so a press point in the field's space is one in its own: made with the
+    /// first look, so it is there before the first touch lands.
+    private var light: UIHostingController<SurfaceTouchLight>?
 
     public override init(frame: CGRect) {
         inner = (1...3).map { _ in UIView() }
@@ -81,6 +134,7 @@ public final class ComposerFieldSurfaceView: UIView {
             view.frame = CGRect(origin: CGPoint(x: ComposerFieldLook.ringWidth, y: ComposerFieldLook.ringWidth), size: size)
             view.layer.cornerRadius = max(0, cornerRadius - inset)
         }
+        if let light, let fill = inner.last { light.view.frame = convert(bounds, to: fill) }
     }
 
     @available(*, unavailable)
@@ -88,9 +142,32 @@ public final class ComposerFieldSurfaceView: UIView {
 
     private func applyLook() {
         isHidden = look == nil
+        updateGrow()
         guard let look else { return }
         let colors = look.rim.map { UIColor($0) } + [UIColor(look.fill)]
         for (view, color) in zip([self] + inner, colors) { view.backgroundColor = color }
+        if light == nil, let fill = inner.last {
+            let host = UIHostingController(rootView: SurfaceTouchLight(press: press, cornerRadius: cornerRadius))
+            host.sizingOptions = []
+            host.safeAreaRegions = []
+            host.view.backgroundColor = .clear
+            host.view.isUserInteractionEnabled = false
+            fill.addSubview(host.view)
+            light = host
+            setNeedsLayout()
+        }
+    }
+}
+
+/// ``ComposerTouchLight`` in the surface's own space: the press points are the field's, laid out left
+/// to right as UIKit's frames are, also in a right-to-left language.
+struct SurfaceTouchLight: View {
+    let press: ComposerFieldPress
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        ComposerTouchLight(press: press, cornerRadius: cornerRadius)
+            .environment(\.layoutDirection, .leftToRight)
     }
 }
 #endif

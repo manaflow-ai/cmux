@@ -22,12 +22,14 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import bisect
 import functools
 import hashlib
 import os
 import re
 import subprocess
 import sys
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import job_input_fingerprint as fingerprint  # noqa: E402
@@ -88,6 +90,7 @@ def tree_entries(rev: str) -> dict[str, tuple[str, str, str]]:
     return entries
 
 
+@functools.lru_cache(maxsize=None)  # a pure function of the path, asked ~85k times per commit over 200 commits
 def deny_root(path: str) -> str | None:
     """The denied tree (or file) `path` sits in, or None when it is an input."""
     if path.startswith(KEEP_PREFIXES):
@@ -133,10 +136,16 @@ def digest_reads(path: str, keeps: set[str], ci: set[str]) -> bool:
 
 
 _BATCH: subprocess.Popen | None = None
+_BATCH_LOCK = threading.Lock()  # one cat-file process: digests of several commits may run at once
 
 
 def read_blob(oid: str) -> bytes | None:
     """Blob bytes through one long-lived `git cat-file --batch` (None if missing or big)."""
+    with _BATCH_LOCK:
+        return _read_blob_locked(oid)
+
+
+def _read_blob_locked(oid: str) -> bytes | None:
     global _BATCH
     if _BATCH is None:
         _BATCH = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -169,7 +178,7 @@ def blob_refs(oid: str) -> tuple[frozenset[str], frozenset[str]]:
 
 def ci_closure(entries: dict[str, tuple[str, str, str]]) -> set[str]:
     """CI-side files nightly.yml reaches: named paths, directory prefixes, sibling scripts."""
-    ci_files = [p for p in entries if p.startswith((".github/", "scripts/ci/"))]
+    ci_files = sorted(p for p in entries if p.startswith((".github/", "scripts/ci/")))
     by_base: dict[str, list[str]] = {}
     for p in ci_files:
         if p.startswith("scripts/ci/"):
@@ -194,7 +203,10 @@ def ci_closure(entries: dict[str, tuple[str, str, str]]) -> set[str]:
                 found.add(ref)
             else:
                 pre = ref.rstrip("/") + "/"
-                found.update(p for p in ci_files if p.startswith(pre))
+                at = bisect.bisect_left(ci_files, pre)
+                while at < len(ci_files) and ci_files[at].startswith(pre):
+                    found.add(ci_files[at])
+                    at += 1
         for name in bare:
             found.update(by_base.get(name, ()))
         for f in found:
@@ -204,23 +216,60 @@ def ci_closure(entries: dict[str, tuple[str, str, str]]) -> set[str]:
     return included
 
 
+# A walk digests 60 neighbouring commits (app_pointer_publisher.py): their product keeps, CI closure and per-path
+# decisions are each a function of a few blobs that rarely change between them, so each is computed once per
+# distinct input and reused. Uncached, 20 commits took 57 s on a loaded fleet Mac, most of the shadow pointer's
+# 5-minute step (cmux base red "NIGHTLY pointer (shadow)").
+KEEP_SOURCES = (fingerprint.GRAPH, fingerprint.TUI_TREE_INPUTS, fingerprint.PROJECT)
+_KEEPS: dict[tuple, frozenset[str]] = {}
+_CLOSURES: dict[frozenset, frozenset[str]] = {}
+_DECISIONS: dict[tuple, dict[str, bool]] = {}
+
+
+def oid_of(entries: dict[str, tuple[str, str, str]], path: str) -> str | None:
+    entry = entries.get(path)
+    return entry[2] if entry else None
+
+
+def keeps_for(rev: str, entries: dict[str, tuple[str, str, str]]) -> tuple[tuple, frozenset[str]]:
+    """product_keeps reads only KEEP_SOURCES at rev (the crate graph, the cmux-tui tree inputs, the Xcode project)
+    besides static lists, so commits whose three blobs match share one answer."""
+    key = tuple(oid_of(entries, path) for path in KEEP_SOURCES)
+    if key not in _KEEPS:
+        _KEEPS[key] = frozenset(fingerprint.product_keeps(".", rev))
+    return key, _KEEPS[key]
+
+
+def closure_for(entries: dict[str, tuple[str, str, str]]) -> tuple[frozenset, frozenset[str]]:
+    """ci_closure reads only the CI-side paths and blobs, so commits with the same CI files share one answer."""
+    key = frozenset((p, e[2]) for p, e in entries.items() if p.startswith((".github/", "scripts/ci/")))
+    if key not in _CLOSURES:
+        _CLOSURES[key] = frozenset(ci_closure(entries))
+    return key, _CLOSURES[key]
+
+
 def digest_for(rev: str, fixed_ci: set[str] | None = None) -> str:
     """fixed_ci: replay passes the newest commit's CI closure, so an old commit's workflow and scripts need
     not be readable (a partial clone lacks old blobs); always-in prefixes are still taken from its own tree."""
     entries = tree_entries(rev)
     if fixed_ci is None:
-        ci = ci_closure(entries)
+        ci_key, ci = closure_for(entries)
     else:
-        ci = {p for p in entries if p in fixed_ci or p.startswith(ALWAYS_PREFIXES)}
+        ci = frozenset(p for p in entries if p in fixed_ci or p.startswith(ALWAYS_PREFIXES))
+        ci_key = ci
     # What the nightly product key lists stays in here too: the bundled cmux-tui tree's inputs reach into
     # workers/, plans/ and web/ (scripts/cmux-next/cmux-tui-tree-inputs.txt).
-    keeps = fingerprint.product_keeps(".", rev)
+    keeps_key, keeps = keeps_for(rev, entries)
+    decided = _DECISIONS.setdefault((keeps_key, ci_key), {})
     h = hashlib.sha256(SCHEMA.encode() + b"\n")
     lines = []
     for path, (mode, kind, oid) in entries.items():
         if kind not in ("blob", "commit"):
             continue
-        if not digest_reads(path, keeps, ci):
+        reads = decided.get(path)
+        if reads is None:
+            reads = decided[path] = digest_reads(path, keeps, ci)
+        if not reads:
             continue
         lines.append(f"{mode} {kind} {oid}\t{path}")
     for line in sorted(lines):

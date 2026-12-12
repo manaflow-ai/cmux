@@ -79,11 +79,10 @@ enum TabGroupHandlers {
             guard let (selected, pane) = ctx.actionTabs(invocation) else { return }
             let tabs = selected.filter { !$0.pinned }
             guard !tabs.isEmpty else { return ctx.refuse(RefusalStrings.pinnedCannotGroup) }
-            let name = invocation["name"]?.stringValue
-            // No color unless one is asked for (Leo 2026-10-31: "WHY DOES THIS HAVE A LINE AND COLOR").
-            let color = invocation["color"]?.stringValue ?? GroupTint.noneWire
-            let writes = TabGroupWrites(pane: pane, daemon: ctx.services.daemon(for: pane))
-            run("create-tab-group", pane: pane, ctx, writes.create(tabs, name: name, color: color))
+            guard connection(for: pane, ctx) != nil else { return }
+            TabGroupWrites.create(tabs, in: pane, invocation: invocation, daemon: ctx.services.daemon(for: pane),
+                                  onFailure: { ctx.services.paneController(for: pane)?.resyncStrip() },
+                                  onOpenEditor: { id in guard let pane = ctx.services.paneController(for: pane) else { return }; pane.syncStripFromStore(); CmuxNextTabs.TabGroupID(id.rawValue).openEditorWhenReady(in: pane.view.stripView, verticalList: pane.view.verticalList) })
             ctx.services.paneController(for: pane)?.stripModel.clearMultiSelection()
         }
         bind("tabGroup.addTab") { invocation in
@@ -208,9 +207,7 @@ enum TabGroupHandlers {
         }
         bind("tabGroup.unsave") { invocation in
             guard let (group, pane) = group(invocation, ctx) else { return }
-            guard ctx.services.activeDaemon.store.savedTabGroups.contains(where: { $0.openGroup == group }) else {
-                return ctx.refuse(RefusalStrings.groupNotSaved)
-            }
+            guard ctx.services.activeDaemon.store.savedTabGroups.contains(where: { $0.openGroup == group }) else { return ctx.refuse(RefusalStrings.groupNotSaved) }
             run("unsave-tab-group", pane: pane, ctx) { c, _ in _ = try await c.unsaveTabGroup(group: group) }
         }
         bind("tabGroup.deleteSaved") { invocation in
@@ -226,10 +223,8 @@ enum TabGroupHandlers {
         }
     }
 
-    /// A saved group by saved id or by the id of its open group.
     private static func savedGroup(_ invocation: ActionInvocation, _ ctx: AppActionContext) -> SavedTabGroupModel? {
         guard let ref = invocation["group"]?.targetValue ?? ctx.refuse(RefusalStrings.groupArgumentRequired) else { return nil }
-        let saved = ctx.services.activeDaemon.store.savedTabGroups
-        return saved.first { $0.id.rawValue == ref.id || $0.openGroup?.rawValue == ref.id } ?? ctx.refuse(RefusalStrings.noSavedTabGroup(ref.id))
+        return TabGroupWrites.savedGroup(id: ref.id, in: ctx.services.activeDaemon.store) ?? ctx.refuse(RefusalStrings.noSavedTabGroup(ref.id))
     }
 }

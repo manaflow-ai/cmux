@@ -72,7 +72,7 @@ pub(super) fn is_stopped_steer_refused(result: &Result<Value, RpcError>) -> bool
 pub(super) async fn agent_prompt_hook<F: FnOnce()>(
     session: &Session,
     child: &ChildAgent,
-    params: Value,
+    mut params: Value,
     turn_id: &str,
     steer: bool,
     bound: bool,
@@ -152,6 +152,9 @@ pub(super) async fn agent_prompt_hook<F: FnOnce()>(
             }
         }
         delivery_started.store(true, std::sync::atomic::Ordering::SeqCst);
+        // A turn acpmux ended on its own says why here, after the stop's text the harness wrote
+        // as the person's (`cut_cause.rs`).
+        super::cut_cause::add_note(session, &mut params);
         let callback = move || {
             // Tests only: the prompt is written and its `on_sent` has not run yet.
             #[cfg(test)]
@@ -247,7 +250,8 @@ impl Hub {
         // With what a run of it checks again, as a turn's prompt records it (`turns.rs`): a restart
         // that finds it unread runs it next under the same rules (`unread_steer.rs`).
         let mut msg = json!({"text": text, "steer": true, "client": client, "promptId": prompt_id, "turnId": turn_id,
-                             "control": control.as_str(), "cloudMobile": opts.cloud_mobile, "trustGate": trust_gate});
+                             "control": control.as_str(), "cloudMobile": opts.cloud_mobile, "trustGate": trust_gate,
+                             "phoneAsApp": self.phone_record(control, opts.full_access_device.as_deref())});
         // Into this turn or nowhere: a restart that finds it unread does not run it next
         // (`unread_steer.rs`).
         if opts.steer_only {
@@ -402,7 +406,10 @@ impl Hub {
             if agent_message && super::cancel::is_stopping(session, turn_id) {
                 stop_held.store(true, std::sync::atomic::Ordering::SeqCst);
                 true
-            } else if trigger || session.turn().is_some_and(|t| t.trigger) {
+            } else if trigger
+                || session.turn().is_some_and(|t| t.trigger)
+                || (agent_message && session.rate_hold.limited())
+            {
                 true
             } else if inbox_notice {
                 super::inbox::notice_held(session)
@@ -433,8 +440,6 @@ impl Hub {
             Some(&held as &(dyn Fn() -> bool + Send + Sync)),
             || {
                 written.notify_one();
-                // A question it carries is answered by this turn (`question_replies.rs`).
-                self.question_reply_in_turn(session, &prompt_id, turn_id);
                 if inbox_notice {
                     self.inbox_prompt_written(session, &prompt_id);
                 }

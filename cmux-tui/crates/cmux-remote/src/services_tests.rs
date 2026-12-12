@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use cmux_remote_protocol::{
     ByteString, FrameFlags, ProcessEnvironment, ProcessEvent, ProcessIo, ProcessLifetime,
-    ProcessSignal, RpcEvent, WorkspaceId, WorkspaceResponse,
+    ProcessSignal, RpcEvent, WorkspaceId, WorkspaceRequest, WorkspaceResponse,
 };
+use serde_json::json;
 use tempfile::tempdir;
 #[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -17,6 +18,58 @@ use crate::client::WorkspaceClient;
 use crate::crypto::ServiceAuthority;
 use crate::service::{ServiceMultiplexer, SessionEndpoint};
 use crate::session::ReceivedFrame;
+
+#[tokio::test]
+async fn workspace_api_discovery_returns_strict_manifest_and_errors_for_unknown_methods() {
+    let workspace = WorkspaceService::new();
+    let WorkspaceResponse::ApiList { manifest } =
+        workspace.handle_request(WorkspaceRequest::ApiList {}).await.unwrap()
+    else {
+        panic!("api-list returned the wrong response variant")
+    };
+    assert_eq!(manifest.contract, "cmux-remote-workspace");
+    assert!(!manifest.digest.is_empty());
+    assert!(manifest.methods.iter().any(|method| method.name == "api-describe"));
+    assert!(
+        manifest
+            .methods
+            .iter()
+            .all(|method| method.request["additionalProperties"] == json!(false))
+    );
+
+    let WorkspaceResponse::ApiDescription { method } = workspace
+        .handle_request(WorkspaceRequest::ApiDescribe { method: "diff".into() })
+        .await
+        .unwrap()
+    else {
+        panic!("api-describe returned the wrong response variant")
+    };
+    assert_eq!(method.name, "diff");
+    assert_eq!(method.response["oneOf"].as_array().map(Vec::len), Some(2));
+
+    let WorkspaceResponse::ApiLlms { text } =
+        workspace.handle_request(WorkspaceRequest::ApiLlms {}).await.unwrap()
+    else {
+        panic!("api-llms returned the wrong response variant")
+    };
+    assert!(text.contains("- api-list capability api-describe-v1"));
+
+    let error = workspace
+        .handle_request(WorkspaceRequest::ApiDescribe { method: "does-not-exist".into() })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "method-not-found");
+}
+
+#[test]
+fn workspace_api_requests_reject_unknown_fields_at_the_rpc_boundary() {
+    let error = serde_json::from_value::<WorkspaceRequest>(json!({
+        "type": "api-list",
+        "unknown": true,
+    }))
+    .unwrap_err();
+    assert!(error.to_string().contains("unknown field"));
+}
 
 #[cfg(test)]
 #[path = "wire_lockstep.rs"]

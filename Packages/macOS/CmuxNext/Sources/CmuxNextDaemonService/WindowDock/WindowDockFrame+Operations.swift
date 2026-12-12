@@ -1,3 +1,4 @@
+public import CmuxNextActions
 public import CmuxNextLayout
 
 // Docked workspaces and the window dock (plans/cmux-next/docked-workspace-DESIGN.md, user 2026-11-05): the frame
@@ -33,24 +34,39 @@ public extension WindowDockFrame {
     }
 
     /// Shows or hides the dock at `edge`; with none there, a new workspace opens docked there (in the focused
-    /// workspace's directory when `cwd` is nil). Hiding the dock that has the focus gives it to the stage.
-    func toggleDock(_ edge: DockEdge, cwd: String?) {
+    /// workspace's directory when `cwd` is nil; the right edge's is the Dock sidebar, seeded from `dock.json` or
+    /// classic's Dock: ``frameCreateDockWorkspace(at:cwd:)``). Hiding the dock that has the focus gives it to the
+    /// stage. Returns tracked background work when a new workspace is created.
+    @discardableResult
+    func toggleDock(_ edge: DockEdge, cwd: String?) -> ActionWork? {
         switch frameDocks.toggle(edge) {
         case .empty:
-            // task-owner: one workspace for the empty edge, bounded by the daemon's reply.
-            Task { [weak self] in
-                guard let made = await self?.frameCreateWorkspace(cwd: cwd) else { return }
-                self?.frameDockWhenReported(made, at: edge)
+            guard frameBeginDockCreation(at: edge) else { return nil }
+            // task-owner: one workspace for the empty edge, bounded by the daemon's reply and tracked by the caller.
+            return Task { [weak self] in
+                let made = await self?.frameCreateDockWorkspace(at: edge, cwd: cwd)
+                self?.frameFinishDockCreation(at: edge, workspace: made)
+                return nil
             }
-            return
         case .hidden:
-            if let focused = frameFocusedWorkspaceID, frameDocks.dock(at: edge)?.workspace == focused, let stage = frameStageWorkspaceID {
-                frameShow(stage, thisWindow: false)
+            if let docked = frameDocks.dock(at: edge)?.workspace,
+               frameFocusedWorkspaceID == docked || frameShownWorkspaceID == docked {
+                if let stage = frameDocks.stage(focused: nil, previous: frameStageWorkspaceID, recency: frameRecency, listed: frameMembers) {
+                    if frameShownWorkspaceID == docked { frameLeaveHiddenDock(to: stage) }
+                } else {
+                    frameDidChange()
+                    // task-owner: one workspace for the empty stage when hiding the last workspace, bounded by the daemon's reply.
+                    return Task { [weak self] in
+                        _ = await self?.frameCreateWorkspace(cwd: nil)
+                        return nil
+                    }
+                }
             }
         case .shown:
             break
         }
         frameDidChange()
+        return nil
     }
 
     /// Docked <-> Floating for workspace `id`'s dock; nil when it has none.
@@ -86,8 +102,10 @@ public extension WindowDockFrame {
     func toggleTargetDock() -> Bool? {
         guard let dock = targetDock else { return nil }
         let result = frameDocks.toggle(dock.edge)
-        if result == .hidden, frameFocusedWorkspaceID == dock.workspace, let stage = frameStageWorkspaceID {
-            frameShow(stage, thisWindow: false)
+        if result == .hidden, frameFocusedWorkspaceID == dock.workspace || frameShownWorkspaceID == dock.workspace,
+           let stage = frameDocks.stage(focused: nil, previous: frameStageWorkspaceID, recency: frameRecency, listed: frameMembers),
+           frameShownWorkspaceID == dock.workspace {
+            frameLeaveHiddenDock(to: stage)
         }
         frameDidChange()
         return result == .shown

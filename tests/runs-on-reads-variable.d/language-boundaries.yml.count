@@ -1,0 +1,3 @@
+# A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
+# label fails tests/test_ci_same_repo_linux_owned_first.py here, and cmux-linux is persistent.
+1

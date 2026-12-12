@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Body of check-version-surfaces.sh: check-version-surfaces.py <app> <expected version>."""
-import os, plistlib, re, subprocess, sys
+import concurrent.futures, errno, os, plistlib, re, subprocess, sys
 
 app, expected = sys.argv[1], sys.argv[2]
 bad = []
@@ -28,15 +28,33 @@ surfaces = [
     ("acpmux", "acpmux", False),
     ("cmux-browser-host", "cmux-browser-host", False),
 ]
-for name, program, required in surfaces:
-    path = os.path.join(bin_dir, name)
-    if not os.access(path, os.X_OK):
-        if required:
-            bad.append(f"Contents/Resources/bin/{name}: missing")
-        continue
+
+
+def version_of(path):
+    """(stdout, None) of `path --version`, or (None, the error)."""
     try:
-        out = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20).stdout
+        return subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                              timeout=20).stdout, None
     except (OSError, subprocess.TimeoutExpired) as error:
+        return None, error
+
+
+# A freshly signed binary's first run waits on the system's code assessment, so the four run side by side
+# (cmux#77567: post-build checks ~15 s); the verdicts are read in the list's order.
+present = [(name, program, os.path.join(bin_dir, name)) for name, program, required in surfaces
+           if os.access(os.path.join(bin_dir, name), os.X_OK)]
+for name, program, required in surfaces:
+    if required and not os.access(os.path.join(bin_dir, name), os.X_OK):
+        bad.append(f"Contents/Resources/bin/{name}: missing")
+with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(present))) as pool:
+    results = list(pool.map(lambda entry: version_of(entry[2]), present))
+for (name, program, path), (out, error) in zip(present, results):
+    # Thin cross-arch variant (e.g. x86_64 verified on an arm64 runner without Rosetta): the matching
+    # and universal variants verify --version on the same binary.
+    if isinstance(error, OSError) and error.errno == getattr(errno, "EBADARCH", 86):
+        checked.append(f"bin/{name} skipped (non-host arch)")
+        continue
+    if error is not None:
         bad.append(f"Contents/Resources/bin/{name} --version: {error}")
         continue
     line = out.strip().splitlines()[0] if out.strip() else ""

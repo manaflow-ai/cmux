@@ -1351,7 +1351,7 @@ pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 #[cfg(unix)]
 pub(super) use agent_roster::unseen_terminals;
 #[cfg(unix)]
-pub(super) use created_by_stamp::agent_session;
+pub(super) use created_by_stamp::{agent_name, agent_session};
 pub(super) use created_by_stamp::{
     drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
 };

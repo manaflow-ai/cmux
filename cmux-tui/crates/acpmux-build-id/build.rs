@@ -127,8 +127,18 @@ fn main() {
     // (reproducible-builds.org/specs/source-date-epoch). A malformed value
     // fails the build, as that spec asks, rather than silently embedding the
     // wall-clock date into a build that was meant to be reproducible.
+    //
+    // ACPMUX_SOURCE_DATE_EPOCH, when set, is read instead. A dev build keeps
+    // SOURCE_DATE_EPOCH constant for cargo: the cc crate reruns every C build
+    // script (zstd-sys, ring, aws-lc-sys) when it changes, which recompiled
+    // acpmux and every crate above zstd on each new commit, though no source
+    // changed. This leaf crate
+    // alone keeps the commit's date and time.
+    println!("cargo:rerun-if-env-changed=ACPMUX_SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    let date = match std::env::var("SOURCE_DATE_EPOCH") {
+    let epoch =
+        std::env::var("ACPMUX_SOURCE_DATE_EPOCH").or_else(|_| std::env::var("SOURCE_DATE_EPOCH"));
+    let date = match epoch.clone() {
         Ok(raw) => match source_date_epoch::parse(&raw) {
             Ok(secs) => source_date_epoch::utc_date(secs),
             Err(e) => panic!("acpmux build: {e}"),
@@ -153,11 +163,7 @@ fn main() {
         .as_ref()
         .and_then(|_| git(&["log", "-1", "--format=%ct", "HEAD"]))
         .and_then(|t| t.parse::<u64>().ok())
-        .or_else(|| {
-            std::env::var("SOURCE_DATE_EPOCH")
-                .ok()
-                .and_then(|raw| source_date_epoch::parse(&raw).ok())
-        })
+        .or_else(|| epoch.ok().and_then(|raw| source_date_epoch::parse(&raw).ok()))
         .unwrap_or(0);
     println!("cargo:rustc-env=ACPMUX_COMMIT_TIME={commit_time}");
     // The commit: HEAD (a checkout, or a commit on a detached HEAD, rewrites

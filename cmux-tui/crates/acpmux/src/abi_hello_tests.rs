@@ -95,7 +95,7 @@ async fn old_and_new_peers_initialize_and_status_counts_them() {
 /// read, outbox, watchdog and `acpmux-ls-paged` clients were 3708 of 20k hellos, all `pre-hello`.
 #[test]
 fn every_in_tree_hello_carries_the_abi() {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = std::path::Path::new(crate::manifest_dir()).join("src");
     let mut missing = Vec::new();
     let mut stack = vec![src];
     while let Some(dir) = stack.pop() {

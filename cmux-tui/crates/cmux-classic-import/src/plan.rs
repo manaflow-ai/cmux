@@ -92,13 +92,16 @@ pub fn decision(load: &Load, source: Option<&Source>, classic_running: bool) -> 
     if classic_running { Decision::Skip(SkipReason::ClassicRunning) } else { Decision::Merge }
 }
 
-/// One classic window's workspaces that come over in this run, in sidebar order.
+/// One classic window's workspaces that come over in this run, in sidebar order, plus its Dock.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanWindow {
     pub frame: Option<Rect>,
     /// The key of the workspace classic had selected, when it comes over in this run.
     pub selected_key: Option<String>,
     pub workspaces: Vec<Workspace>,
+    /// Classic's per-window Dock (`window.dock`) to restore into this window's right dock, hidden by default (cmux#74660).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock: Option<Workspace>,
 }
 
 /// A classic group the run needs: one to make, or one an earlier run made.
@@ -217,8 +220,13 @@ impl Plan {
     fn tabs_mut(&mut self) -> Vec<&mut Tab> {
         self.windows
             .iter_mut()
-            .flat_map(|window| window.workspaces.iter_mut())
-            .flat_map(|workspace| workspace.layout.tabs_mut())
+            .flat_map(|window| {
+                window
+                    .workspaces
+                    .iter_mut()
+                    .chain(window.dock.iter_mut())
+                    .flat_map(|workspace| workspace.layout.tabs_mut())
+            })
             .collect()
     }
 
@@ -226,7 +234,7 @@ impl Plan {
     /// counts or lists folders needs, at a fraction of the size.
     pub fn outline(mut self) -> Plan {
         for window in &mut self.windows {
-            for workspace in &mut window.workspaces {
+            for workspace in window.workspaces.iter_mut().chain(window.dock.iter_mut()) {
                 workspace.layout.for_each_tab(&mut |tab| tab.scrollback = None);
             }
         }
@@ -306,7 +314,34 @@ pub fn plan(
                 needed.push(&group.id);
             }
         }
-        if coming.is_empty() {
+        let dock = window.dock.as_ref().and_then(|dock| {
+            if !seen.insert(dock.key.as_str()) {
+                plan.skipped.entry(dock.key.clone()).or_insert(Skip::Duplicate);
+                return None;
+            }
+            if let Some(entry) = ledger.and_then(|ledger| ledger.workspaces.get(&dock.key)) {
+                match entry.stage {
+                    Stage::Done | Stage::Skipped => {
+                        let open =
+                            entry.next_workspace.as_ref().is_some_and(|made| live.contains(made));
+                        let reopen = mode == Mode::Manual && entry.stage == Stage::Done && !open;
+                        if !reopen {
+                            plan.skipped.insert(dock.key.clone(), Skip::AlreadyMigrated);
+                            return None;
+                        }
+                    }
+                    Stage::Pending | Stage::Created => {
+                        if let Some(half) =
+                            entry.next_workspace.as_ref().filter(|half| live.contains(*half))
+                        {
+                            plan.cleanup.push(half.clone());
+                        }
+                    }
+                }
+            }
+            Some(dock.clone())
+        });
+        if coming.is_empty() && dock.is_none() {
             continue;
         }
         let selected = window
@@ -319,6 +354,7 @@ pub fn plan(
             frame: window.frame,
             selected_key: selected,
             workspaces: coming,
+            dock,
         });
     }
     plan.groups = needed
@@ -340,7 +376,9 @@ pub fn plan(
 /// A manual run still brings each one over; an automatic merge brings only
 /// later ones.
 pub fn baseline(snapshot: &Snapshot, mut ledger: Ledger) -> Ledger {
-    for workspace in snapshot.workspaces() {
+    for workspace in
+        snapshot.workspaces().chain(snapshot.windows.iter().filter_map(|w| w.dock.as_ref()))
+    {
         ledger.workspaces.entry(workspace.key.clone()).or_insert_with(|| {
             if workspace.cloud_vm.is_some() {
                 Entry::new(Stage::Skipped, None, Some("cloud-vm"))
@@ -396,7 +434,7 @@ pub struct Preview {
     /// Browser tabs on `file:` pages.
     pub local_file_pages: usize,
     pub ssh_workspaces: usize,
-    /// Local agent sessions that resume as chats.
+    /// Local terminal agent sessions (the original wire key is retained).
     pub agent_chats: usize,
 }
 

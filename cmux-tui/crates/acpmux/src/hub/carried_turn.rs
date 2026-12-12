@@ -116,7 +116,8 @@ impl NextTurn {
     /// The ended turn's `turn_result` names the turn it carried into (`carriedTo`), so a restart
     /// before that turn's `turn_started` still runs it (`Hub::recover_carried`).
     /// `control` is the turn's as it is now: a Web steer may have raised it (`check_steer`).
-    pub(super) fn record(&self, control: Control) -> Value {
+    /// `device`: its sender as `Hub::recorded_device` keeps it.
+    pub(super) fn record(&self, control: Control, device: Value) -> Value {
         let t = &self.next;
         json!({
             "turnId": t.turn_id,
@@ -130,11 +131,14 @@ impl NextTurn {
             "trigger": self.continues.trigger,
             "seq": self.carried.seq,
             "promptIds": self.carried.prompt_ids,
+            "device": device,
         })
     }
 
-    /// The turn a `turn_result`'s `carriedTo` names ([`NextTurn::record`]).
-    pub(super) fn from_record(record: &Value) -> Option<Self> {
+    /// The turn a `turn_result`'s `carriedTo` names ([`NextTurn::record`]), its sender read back
+    /// by `hub` as of `at`, when that `turn_result` was logged (`Hub::logged_device`): a phone
+    /// removed since is no longer its sender, one removed before it and paired again still is.
+    pub(super) fn from_record(record: &Value, hub: &Hub, at: u64) -> Option<Self> {
         let text = |k: &str| record.get(k).and_then(Value::as_str).map(str::to_owned);
         let ids = record.get("promptIds").and_then(Value::as_array);
         let carried = Carried {
@@ -156,6 +160,7 @@ impl NextTurn {
         };
         let flag = |k: &str| record.get(k).and_then(Value::as_bool).unwrap_or(false);
         next.trigger = flag("trigger");
+        next.device = hub.logged_phone(control, text("device").as_deref(), at);
         let continues = Continues {
             from: None,
             trust_gate: flag("trustGate"),
@@ -271,16 +276,25 @@ impl Hub {
                     carried_devices.get(p).is_some_and(|s| s.as_deref() == Some(d.as_str()))
                 })
             });
-        // A Local one goes on for the phone served as the app that sent a line it reads, or that
-        // drove the turn it follows (`Hub::turn_device`): it starts only while that phone's Full
-        // access holds (`start_carried`), and ends when it goes off (`hold_policies_again`).
+        // A Local one goes on for the phone served as the app that sent a line it reads: in the
+        // order it reads them, one whose Full access ended first, so it is cancelled
+        // (`begin_carried`), else the first. It ends when that phone's goes off
+        // (`hold_policies_again`). The person's own lines are never the phone's: the device of the
+        // turn it follows only when the carry names no line it knows.
         if control == Control::Local {
-            turn.device = carried_devices
-                .values()
-                .flatten()
-                .next()
-                .cloned()
-                .or_else(|| from.filter(|t| t.control == Control::Local)?.device.clone());
+            let lines: Vec<&String> = carried
+                .prompt_ids
+                .iter()
+                .filter_map(|p| carried_devices.get(p)?.as_ref())
+                .collect();
+            let ended = |d: &&&String| self.phone_as_app_ended(control, Some(d.as_str())).is_some();
+            turn.device = match lines.iter().find(ended).or(lines.first()) {
+                Some(d) => Some((*d).clone()),
+                None if carried_devices.is_empty() => {
+                    from.filter(|t| t.control == Control::Local).and_then(|t| t.device.clone())
+                }
+                None => None,
+            };
         }
         (turn.shown_as(&line), continues)
     }
@@ -302,12 +316,6 @@ impl Hub {
             return;
         };
         turn.turn_seq = self.begin_carried(session, from, &turn, &next.carried, &next.continues);
-        // A steer the phone sent as the app, read after the turn it was steered into ended, runs
-        // as its own turn only while that phone's Full access holds: its agent runs it already,
-        // so it is cancelled, as a prompt it queued is refused (`Hub::phone_as_app_ended`).
-        if self.phone_as_app_ended(turn.control, turn.device.as_deref()).is_some() {
-            self.remote_floor_cancel(session, "remote.full_access_ended");
-        }
         // The daemon stops: the next one runs it on from the log (`recover_carried`).
         if self.shutting_down() {
             return;
@@ -358,7 +366,7 @@ impl Hub {
             // Started before the restart: its cap counts from its start (`turn_cap.rs`).
             self.arm_turn_cap(session, &turn.turn_id);
         }
-        self.recovered_floor(session, turn.control);
+        self.recovered_floor(session, turn.control, turn.device.as_deref());
         self.set_status(session, NotWaiting::Running);
         // An outage that cuts it after the restart is a cut like any other: it goes on by
         // itself (`auto_resume.rs`), once, as a turn adopted across a restart does
@@ -376,14 +384,23 @@ impl Hub {
         );
     }
 
-    /// As a recovered turn (`hosts.rs` `recover_work`): a Web turn in an agent the sandbox did
-    /// not start, or in a mode only a machine's Full-access setting allows, does not go on.
-    pub(super) fn recovered_floor(&self, session: &Session, control: Control) {
-        session.floor.mark_last_turn(control == Control::Web, None);
+    /// A turn a restart adopted or runs on (`hosts.rs` `recover_work`), sent by `device` as
+    /// logged: a Web turn in an agent the sandbox did not start, or in a mode only a machine's
+    /// Full-access setting allows (unless that machine still has it), does not go on; nor a Local
+    /// one of the phone served as the app whose Full access ended (`Hub::phone_as_app_ended`).
+    pub(super) fn recovered_floor(
+        &self,
+        session: &Session,
+        control: Control,
+        device: Option<&str>,
+    ) {
+        session.floor.mark_last_turn(control == Control::Web, device.map(str::to_owned));
         if control == Control::Web && session.floor.unsandboxed.load(Ordering::SeqCst) {
             self.remote_floor_cancel(session, "remote.unsandboxed_agent");
         }
-        if self.full_access_hold(&session.meta(), control, None).is_err() {
+        if self.full_access_hold(&session.meta(), control, device).is_err()
+            || self.phone_as_app_ended(control, device).is_some()
+        {
             self.remote_floor_cancel(session, "remote.full_access_ended");
         }
     }
@@ -427,7 +444,7 @@ impl Hub {
             "trigger": turn.trigger,
             "carried": {"fromTurnId": from, "promptIds": c.prompt_ids},
             // The paired device that drove it, read back after a restart (`hosts.rs`).
-            "device": turn.device.as_deref().filter(|_| turn.control == Control::Web),
+            "device": self.recorded_device(turn.control, turn.device.as_deref()),
         });
         if turn.trigger {
             self.start_trigger_background(session, &turn.turn_id);
@@ -440,7 +457,18 @@ impl Hub {
             }
         }
         self.arm_turn_cap(session, &turn.turn_id);
+        self.phone_turn_ended(session, turn);
         seq
+    }
+
+    /// A Local turn of the phone served as the app that sent a line it reads, read after the turn
+    /// it went into ended or adopted across a restart, runs only while that phone's Full access
+    /// holds: its agent runs it already, so it is cancelled, as a prompt it queued is refused
+    /// (`Hub::phone_as_app_ended`). Checked at each carry, the first and every later one.
+    pub(super) fn phone_turn_ended(&self, session: &Session, turn: &TurnInfo) {
+        if self.phone_as_app_ended(turn.control, turn.device.as_deref()).is_some() {
+            self.remote_floor_cancel(session, "remote.full_access_ended");
+        }
     }
 
     /// Runs carried turns until one ends with nothing carried: each holds the turn lock (its
@@ -514,6 +542,7 @@ impl Hub {
                         prompt_id,
                         turn_id,
                         control: turn.control,
+                        device: turn.device.as_deref().filter(|_| turn.control == Control::Local),
                         trust_gate: c.trust_gate,
                         not_before: super::auto_resume::reset_hint::error_reset_at(
                             e.data.as_ref(),

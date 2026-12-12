@@ -96,6 +96,7 @@ import urllib.request
 
 PROTECTED = ("refs/heads/main", "refs/heads/feat-cmux-next")
 PIN_PREFIX = "refs/heads/cmux-tui-pin-"
+RC_PREFIX = "refs/heads/rc/"  # release candidates: never superseded as unrequested (verdict)
 # Trunk and integration refs keep the plain moved-branch rule: nightly-next and
 # release-next are promoted only to published feat-cmux-next trees, and a
 # feat-cmux-next-* integration branch is a base other heads build on. Every
@@ -408,6 +409,12 @@ def verdict(event: str, ref: str, sha: str, key: str, run_id: str,
         return stale, reason
     if ref in PROTECTED or ref.startswith("refs/heads/next-batch/"):
         return False, f"{ref} gates promotion; its runs are kept"
+    if ref.startswith(RC_PREFIX):
+        # A release-candidate push is its RC's one build of the universal (arm64 + x86_64) cmux-tui manifest that
+        # its Nightly macOS build waits on (pin-cmux-tui.sh CMUX_TUI_TREE_REQUIRE_X86_64). Run 48672197751 on
+        # rc/v2.0.0 was superseded as "built on request only" when the cmux-next lookup was rate-limited, and its
+        # nightly run 48672197757 failed after 50 min waiting for that manifest.
+        return False, f"{ref} is a release candidate; its push builds its universal manifest and is kept"
     if needs_open_pull_request(ref):
         # A moved branch is superseded whatever its pull requests say, so its
         # head (a free git read) goes first and the API lookups only follow

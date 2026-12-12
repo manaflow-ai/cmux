@@ -9,6 +9,7 @@ import { hourRateUsd, hoursFor, hoursOf, parseSpendLimit, planBuysOverage, poolS
 import { day, usd } from "./spendCap";
 import type { CloudState, CloudStore } from "./store";
 import { format, L } from "./strings";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 export function PoolPanel({
   store,
@@ -126,18 +127,22 @@ export function PoolPanel({
         <div className="cloud-pool-upgrade">
           <p className="cloud-muted cloud-pool-hint">{t(L.poolOverageMaxOnly)}</p>
           {/* A plain link: the host opens it outside the page on the person's click (PageNavigation). */}
-          <a className="cloud-button primary cloud-see-plans" href={PLANS_URL}>
-            {t(L.seePlans)}
-          </a>
+          {releaseFlagOn("pricingRelease") && (
+            <a className="cloud-button primary cloud-see-plans" href={PLANS_URL}>
+              {t(L.seePlans)}
+            </a>
+          )}
         </div>
       )}
       {state.spendLimit?.forbidden && <output className="cloud-muted">{t(L.poolLimitAdminOnly)}</output>}
       {state.spendLimit?.planRequired && (
         <div className="cloud-pool-upgrade" role="alert">
           <p className="cloud-muted cloud-pool-hint">{t(L.poolOverageMaxOnly)}</p>
-          <a className="cloud-button primary cloud-see-plans" href={PLANS_URL}>
-            {t(L.seePlans)}
-          </a>
+          {releaseFlagOn("pricingRelease") && (
+            <a className="cloud-button primary cloud-see-plans" href={PLANS_URL}>
+              {t(L.seePlans)}
+            </a>
+          )}
         </div>
       )}
       {state.spendLimit?.error && (

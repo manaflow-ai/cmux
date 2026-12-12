@@ -17,7 +17,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-import r2_cas
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import r2_cas  # noqa: E402
 
 
 GUARD = Path(__file__).with_name("nightly-next-guard.py")
@@ -28,6 +29,8 @@ PUBLIC_STATUS_INTERVAL = 300
 PUBLIC_MAX_JOB_PAGES = 3
 PUBLIC_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 ACTIVE_STATUSES = {"queued", "in_progress", "waiting", "requested", "pending"}
+# The signer job of a run: while the reservation is unadopted (job_id None), its end ends the run's claim.
+SIGNER_JOB = "nightly-next-one"
 CONCLUSIONS = {
     "action_required", "cancelled", "failure", "neutral", "skipped", "stale",
     "startup_failure", "success", "timed_out",
@@ -40,6 +43,10 @@ class AdmissionError(Exception):
 
 class Contended(AdmissionError):
     pass
+
+
+class Duplicate(Contended):
+    """Another live run holds this source's reservation: it builds and publishes this source."""
 
 
 @dataclass(frozen=True)
@@ -56,9 +63,17 @@ def positive_int(value):
 def github_json(path, *, paginate=False):
     if not os.environ.get("GH_TOKEN"):
         raise AdmissionError("Checking the reservation owner requires GH_TOKEN")
-    args = ["gh", "api", path]
     if paginate:
-        args += ["--paginate", "--slurp"]
+        # One bounded call per page, never `gh api --paginate` (one unbounded call the gh quota wrapper
+        # refuses: tests/test_gh_pages.py). A page shorter than per_page=100 is the last one.
+        pages = []
+        for page in range(1, PUBLIC_MAX_JOB_PAGES + 1):
+            payload = github_json(f"{path}&page={page}")
+            pages.append(payload)
+            if not isinstance(payload, dict) or len(payload.get("jobs") or []) < 100:
+                return pages
+        raise AdmissionError("GitHub owner jobs exceeded the page limit")
+    args = ["gh", "api", path]
     try:
         result = subprocess.run(
             args, check=True, capture_output=True, timeout=15,
@@ -74,11 +89,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def public_owner_response(path):
-    request = urllib.request.Request(
-        f"{PUBLIC_API}/{path}",
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "nightly-signer-admission"},
-    )
+def job_token():
+    """The job's GitHub token when its step passes one (GH_TOKEN or GITHUB_TOKEN), else ''."""
+    for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def public_owner_response(path, *, token=None):
+    # The job's token, sent only to the fixed api.github.com origin with redirects refused: the anonymous budget is
+    # 60 calls an hour per runner IP, shared by every job on the host (2026-12-10: 4 of 60 left during the
+    # 3422f101ec28 stall). A token GitHub refuses (401/403) falls back to one anonymous read.
+    if token is None:
+        token = job_token()
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "nightly-signer-admission"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(f"{PUBLIC_API}/{path}", headers=headers)
     try:
         with urllib.request.build_opener(NoRedirect()).open(request, timeout=5) as response:
             body = response.read(PUBLIC_MAX_RESPONSE_BYTES + 1)
@@ -87,6 +116,8 @@ def public_owner_response(path):
             return json.loads(body), response.headers.get("Link", "")
     except urllib.error.HTTPError as error:
         error.close()
+        if token and error.code in (401, 403):
+            return public_owner_response(path, token="")
         raise AdmissionError(f"Public GitHub owner status returned HTTP {error.code}") from error
     except (OSError, ValueError, http.client.HTTPException) as error:
         raise AdmissionError("Cannot read the exact public GitHub reservation owner") from error
@@ -119,6 +150,30 @@ def public_terminal(owner):
         return None
 
 
+def unadopted_signer_ended(attempt_path, owner, read_api):
+    """True when the run that reserved this source (job_id None: its signer never adopted it) has a signer job
+    that already ended: refused, failed, cancelled or skipped. The run stays live for minutes after (other jobs, the
+    release-unadopted job), but it builds nothing, so the reservation is finished, not building.
+
+    2026-12-10, source 3422f101ec28: owner run 48591556095's signer was refused at 16:55:32 by SIGNING_PACK ("waits
+    for this mini to drain") and released only at 16:56:52; run 48597550271's admission at 16:56:07 saw the run live,
+    ended as a duplicate, and nobody built the source until 17:38Z. An unreadable jobs list keeps the run's status."""
+    try:
+        pages = read_api(f"{attempt_path}/jobs?per_page=100", paginate=True)
+        signers = [
+            job for page in pages for job in page["jobs"]
+            if isinstance(job, dict) and job.get("name") == SIGNER_JOB
+        ]
+    except (AdmissionError, KeyError, TypeError):
+        return False
+    return (
+        len(signers) == 1
+        and signers[0].get("run_id") == owner.run_id
+        and signers[0].get("status") == "completed"
+        and signers[0].get("conclusion") in CONCLUSIONS
+    )
+
+
 def exact_status(repos_path, api_url, owner, *, read_api=github_json):
     attempt_path = f"{repos_path}/actions/runs/{owner.run_id}/attempts/{owner.attempt}"
     if owner.job_id is None:
@@ -131,6 +186,11 @@ def exact_status(repos_path, api_url, owner, *, read_api=github_json):
             or entry["run_attempt"] != owner.attempt
         ):
             raise AdmissionError("GitHub returned a different workflow run attempt")
+        if (
+            entry.get("status") in ACTIVE_STATUSES and entry.get("conclusion") is None
+            and unadopted_signer_ended(attempt_path, owner, read_api)
+        ):
+            return True
     else:
         # Actions jobs can be pinned to an attempt, and their check URL maps
         # directly to job.check_run_id without assuming equal numeric IDs.
@@ -211,7 +271,7 @@ class Reservation:
 
     def acquire(
         self, owner, *, wait, terminal, status_interval=120,
-        clock=time.monotonic, sleep=time.sleep,
+        clock=time.monotonic, sleep=time.sleep, exit_if_building=False,
     ):
         deadline = clock() + wait
         delay = 5
@@ -237,6 +297,12 @@ class Reservation:
                         owner_status[current] = (owner_terminal, clock() + status_interval)
                 if owner_terminal is True and self.write(etag, owner):
                     return
+                if owner_terminal is False and exit_if_building:
+                    # Another run builds this same source; waiting for it only holds a runner and the
+                    # feed alarm, then finds the source published (2026-12-09: 33 minutes).
+                    raise Duplicate(f"Run {current.run_id} attempt {current.attempt} is building this source")
+            except Duplicate:
+                raise
             except Exception as error:
                 if not r2_cas.transient(error):
                     raise
@@ -298,6 +364,10 @@ def main():
     acquire = commands.add_parser("acquire")
     acquire.add_argument("--wait-seconds", type=int, required=True)
     acquire.add_argument("--public-owner-status", action="store_true")
+    acquire.add_argument(
+        "--exit-if-building", action="store_true",
+        help="exit 4 at once when another live run holds this source, instead of waiting for it",
+    )
     commands.add_parser("adopt").add_argument("--job-id", type=int, required=True)
     commands.add_parser("release").add_argument("--job-id", type=int)
     args = parser.parse_args()
@@ -325,7 +395,7 @@ def main():
                     raise AdmissionError("Public owner status is restricted to manaflow-ai/cmux")
                 reservation.acquire(
                     Owner(run_id, attempt), wait=args.wait_seconds, terminal=public_terminal,
-                    status_interval=PUBLIC_STATUS_INTERVAL,
+                    status_interval=PUBLIC_STATUS_INTERVAL, exit_if_building=args.exit_if_building,
                 )
             else:
                 if args.wait_seconds != 0:
@@ -333,11 +403,15 @@ def main():
                 reservation.acquire(
                     Owner(run_id, attempt), wait=0,
                     terminal=lambda owner: exact_status(f"repos/{repo}", api_url, owner),
+                    exit_if_building=args.exit_if_building,
                 )
         else:
             if args.job_id is not None and not positive_int(args.job_id):
                 raise AdmissionError("--job-id must be positive")
             reservation.update(Owner(run_id, attempt, args.job_id), adopt=args.command == "adopt")
+    except Duplicate as error:
+        print(f"Signer reservation: {error}", file=sys.stderr)
+        return 4
     except Contended as error:
         print(f"Signer reservation: {error}", file=sys.stderr)
         return 3

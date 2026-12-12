@@ -105,6 +105,8 @@ export class ChiefWire {
   private state?: ChiefConnection;
   private people = new Map<string, { agent: boolean; name?: string; chief: boolean }>();
   private messages = new Map<string, Message>();
+  /** The server may replay one client send under a new row id. Keep one canonical row for it. */
+  private messageIds = new Map<string, string>();
   /** Rebuilt only on committed changes, never by a streamed token. */
   private committed: AcpmuxRow[] = [];
   private readonly runs = new Map<string, LiveRun>();
@@ -408,6 +410,18 @@ export class ChiefWire {
     };
   }
 
+  private messageKey(message: Message): string {
+    return `${message.author}\0${message.clientId}`;
+  }
+
+  private removeMessage(id: string): void {
+    const previous = this.messages.get(id);
+    if (!previous) return;
+    this.messages.delete(id);
+    const key = this.messageKey(previous);
+    if (this.messageIds.get(key) === id) this.messageIds.delete(key);
+  }
+
   private loginNeeded(author: string, run: unknown): void {
     if (author !== this.options.identity.chiefId || typeof run !== "string" || !/^run_[0-9]{1,15}$/.test(run)) return;
     const order = Number(run.slice(4));
@@ -418,15 +432,33 @@ export class ChiefWire {
 
   private put(message: Message): void {
     const previous = this.messages.get(message.id);
-    if (!previous && (message.author === this.user || message.author === `user_${this.user}`)) {
+    const key = this.messageKey(message);
+    const existingId = this.messageIds.get(key);
+    const existing = existingId ? this.messages.get(existingId) : undefined;
+    if (!previous && !existing && (message.author === this.user || message.author === `user_${this.user}`)) {
       this.callbacks.accepted?.(message.clientId);
     }
     if (!message.retracted) {
       const prefix = `chief-machine-auth:${this.options.identity.chiefId}:`;
       if (message.clientId.startsWith(prefix)) this.loginNeeded(message.author, message.clientId.slice(prefix.length));
     }
-    if (message.retracted) this.messages.delete(message.id);
-    else this.messages.set(message.id, message);
+    if (message.retracted) {
+      if (existingId) this.removeMessage(existingId);
+      this.removeMessage(message.id);
+    } else if (existingId && existingId !== message.id) {
+      // A retried HTTP send can be committed twice with different server ids. The first row is
+      // already visible and is the canonical receipt, so discard this replay without publishing a
+      // second bubble or changing the row identity.
+    } else {
+      if (
+        previous &&
+        this.messageKey(previous) !== key &&
+        this.messageIds.get(this.messageKey(previous)) === message.id
+      )
+        this.messageIds.delete(this.messageKey(previous));
+      this.messages.set(message.id, message);
+      this.messageIds.set(key, message.id);
+    }
     for (const [key, run] of this.runs) {
       // The run's `turn` is the persisted message's client nonce. A same-author message can be a
       // later turn, so never settle a live reply merely because the run is done.
@@ -445,6 +477,11 @@ export class ChiefWire {
     const first = rows.reduce((lowest, row) => Math.min(lowest, row!.seq), Infinity);
     const old = this.messages;
     this.messages = new Map([...old].filter(([, message]) => message.seq < first && rows.length > 0));
+    this.messageIds = new Map();
+    for (const message of this.messages.values()) {
+      const key = this.messageKey(message);
+      if (!this.messageIds.has(key)) this.messageIds.set(key, message.id);
+    }
     for (const row of rows) {
       if (row && old.has(row.id)) this.messages.set(row.id, old.get(row.id)!);
       if (row) this.put(row);
@@ -471,7 +508,7 @@ export class ChiefWire {
       } else return false;
     }
     for (const change of changes) {
-      if (typeof change === "string") this.messages.delete(change);
+      if (typeof change === "string") this.removeMessage(change);
       else this.put(change);
     }
     this.rebuild();

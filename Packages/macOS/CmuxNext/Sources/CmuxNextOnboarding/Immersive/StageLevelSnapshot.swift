@@ -34,17 +34,18 @@ struct StageLevelSnapshot {
     }
 }
 
-/// The display onboarding opens on: where the person is (the pointer's display), never the primary
-/// display by default (Leo: "if you start on an extended display, the accessibility settings pop up on the
-/// main display"; "more situations where the app forces a move to the main display").
+/// The display onboarding opens on: always the user's main (primary) display, never whichever
+/// secondary display the pointer or active window happened to be on.
 @MainActor
 enum OnboardingScreen {
-    static func preferred(pointer: NSPoint = NSEvent.mouseLocation, screens: [NSScreen] = NSScreen.screens) -> NSScreen? {
-        index(of: pointer, in: screens.map(\.frame)).map { screens[$0] } ?? NSScreen.main ?? screens.first
+    static func preferred(screens: [NSScreen] = NSScreen.screens) -> NSScreen? {
+        primaryIndex(in: screens.map(\.frame)).map { screens[$0] } ?? screens.first ?? NSScreen.main
     }
 
-    /// The index in `frames` (AppKit screen frames) holding `pointer`, nil when none does.
-    nonisolated static func index(of pointer: NSPoint, in frames: [NSRect]) -> Int? {
-        frames.firstIndex { NSMouseInRect(pointer, $0, false) }
+    /// The index in `frames` (AppKit screen frames) of the primary display (origin `(0, 0)`),
+    /// falling back to index `0` when non-empty.
+    nonisolated static func primaryIndex(in frames: [NSRect]) -> Int? {
+        guard !frames.isEmpty else { return nil }
+        return frames.firstIndex { $0.origin == .zero } ?? 0
     }
 }

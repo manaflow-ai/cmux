@@ -114,6 +114,10 @@ struct TabTransitionVariant: Equatable, Sendable {
 struct ZoomPresentation: Equatable, Sendable {
     var rect: CGRect
     var radius: CGFloat
+    /// The leading corners' radius: `radius`, except in a zoom from a page whose leading edge meets
+    /// an opaque column (`OverviewLayout.coveredLeading`): square there full screen, as the page
+    /// meets the column, and the card's on the card.
+    var leadingRadius: CGFloat
     /// The card shadow's opacity, as a fraction of the grid cards' shadow.
     var shadow: Double
     /// `rect` is in grid content coordinates; add the grid's screen origin.
@@ -130,18 +134,24 @@ struct ZoomPresentation: Equatable, Sendable {
     ///     zoom's card end is `card` moved there, as the settled card is).
     ///   - settledPageRadius: the page's corner radius at rest (0, or the
     ///     screen's during a toolbar swipe).
+    ///   - leadingScreenRadius: the zoom's leading corners full screen, where
+    ///     they are not the screen's (0: the page meets a column there); nil:
+    ///     `screenRadius`.
     static func make(phase: TabZoomState.Phase, progress: Double, offset: CGVector, full: CGRect, card: CGRect,
                      gridOrigin: CGPoint, screenRadius: CGFloat, cardRadius: CGFloat, settledPageRadius: CGFloat,
-                     variant: TabTransitionVariant) -> ZoomPresentation {
+                     leadingScreenRadius: CGFloat? = nil, variant: TabTransitionVariant) -> ZoomPresentation {
         switch phase {
         case .page:
-            return ZoomPresentation(rect: full, radius: settledPageRadius, shadow: 0, followsGrid: false)
+            return ZoomPresentation(rect: full, radius: settledPageRadius, leadingRadius: settledPageRadius, shadow: 0,
+                                    followsGrid: false)
         case .overview:
-            return ZoomPresentation(rect: card, radius: cardRadius, shadow: 1, followsGrid: true)
+            return ZoomPresentation(rect: card, radius: cardRadius, leadingRadius: cardRadius, shadow: 1, followsGrid: true)
         case .animating, .interactive:
             let path = ZoomRectPath(full: full, card: card.offsetBy(dx: gridOrigin.x, dy: gridOrigin.y))
-            return ZoomPresentation(rect: path.rect(progress: progress, offset: offset),
-                                    radius: variant.radius(progress: progress, screen: screenRadius, card: cardRadius),
+            let radius = variant.radius(progress: progress, screen: screenRadius, card: cardRadius)
+            return ZoomPresentation(rect: path.rect(progress: progress, offset: offset), radius: radius,
+                                    leadingRadius: leadingScreenRadius.map { variant.radius(progress: progress, screen: $0, card: cardRadius) }
+                                        ?? radius,
                                     shadow: variant.shadow(progress: progress), followsGrid: false)
         }
     }

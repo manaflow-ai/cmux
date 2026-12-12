@@ -85,7 +85,7 @@ fn the_census_lets_the_waits_own_processes_by() {
 
 #[tokio::test]
 async fn under_static_nothing_is_handed_over() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

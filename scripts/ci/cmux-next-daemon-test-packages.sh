@@ -75,6 +75,20 @@ src_targets() {
   if [[ -f "$dir/src/main.rs" || -d "$dir/src/bin" ]] || grep -q '^\[\[bin\]\]' "$dir/Cargo.toml"; then targets+=("--bins"); fi
   return 0
 }
+# The test target that builds tests/... file REL as a `#[path = ".../REL-under-tests"]` module of one of its files, or
+# nothing. #77270 (acpmux tests: 368 -> 127 test binaries) dropped tests/harness_health.rs and pulls
+# tests/harness_health/*.rs into tests/stand_in_tests/harness_health.rs by #[path]; with no target to place them in,
+# acpmux and the whole gate fell back to every test target (cmux-next-acpmux, -tui-core, -tui and -idle-wakeups red on
+# feat-cmux-next, run 48235546958).
+path_target() {
+  local dir="$1" rel="$2" sub includer top
+  sub="${rel#tests/}"
+  includer="$(grep -rlE --include='*.rs' "#\[path *= *\"([^\"]*/)?${sub//./\\.}\"\]" "$dir/tests" 2>/dev/null | head -n 1 || true)"
+  [[ -n "$includer" ]] || return 0
+  top="${includer#"$dir"/tests/}"; top="${top%%/*}"; top="${top%.rs}"
+  if [[ -f "$dir/tests/$top.rs" || -f "$dir/tests/$top/main.rs" ]]; then printf '%s\n' "$top"; fi
+  return 0
+}
 packages=()
 targets=()
 placed=1
@@ -116,7 +130,8 @@ while IFS= read -r file; do
       if [[ -f "$dir/tests/$test_name.rs" || -f "$dir/tests/$test_name/main.rs" ]]; then
         targets+=("--test" "$test_name")
       else
-        placed=0
+        test_name="$(path_target "$dir" "$rel")"
+        if [[ -n "$test_name" ]]; then targets+=("--test" "$test_name"); else placed=0; fi
       fi
       ;;
     *) placed=0 ;;

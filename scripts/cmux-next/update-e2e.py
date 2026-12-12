@@ -15,8 +15,8 @@ is staged (downloaded and verified, delta when the feed has one), then:
      relaunch, then streams "after-gate"; two prompts queued behind that turn
      run after it in order, each prompt reaches the agent exactly once, and
      the chat's unsent draft is kept;
-  2. (--click) a second older build, staged the same way, installs with the
-     one-click action and Sparkle relaunches it by itself.
+  2. (--click) an older build, preferably distinct from the first leg's source, installs
+     with the one-click action and Sparkle relaunches it by itself.
   3. (--idle) an older build with the nightly-next idle-install policy stages
      and replaces itself without a click, while its daemon terminal survives.
 
@@ -41,7 +41,7 @@ app's `updates.status` build, the feed's expected build) and fails unless all th
 
   scripts/cmux-next/update-e2e.py [--channel nightly|stable] [--feed URL] [--from BUILD] [--to BUILD] [--click] [--idle] [--keep]
 """
-import argparse, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, http.client, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from collections import deque
 
 # nightly-next ships as cmux NIGHTLY (.github/workflows/nightly.yml, track nightly-next: bundleId
@@ -211,6 +211,46 @@ def fetch(url, timeout=600):
     return urllib.request.urlopen(urllib.request.Request(url, headers=USER_AGENT), timeout=timeout)
 
 
+# A feed or DMG GET that fails in transport (a connect or read timeout, a reset, a refused or dropped connection,
+# a failed name lookup) or with a 5xx is tried again: run 48686913014 lost a whole 40-minute stable e2e to one
+# 30 s connect timeout to the appcast. A 4xx, or any other error, is the answer and fails at once. FETCH_TRIES
+# tries with FETCH_BACKOFF s, then 2 x FETCH_BACKOFF s between them, so the feed read ends within 3 x 30 s + 15 s.
+# (scripts/ci/deadline_http.py bounds one call but does not retry, and this step checks out only this file.)
+FETCH_TRIES = 3
+FETCH_BACKOFF = 5
+_TRANSIENT = (TimeoutError, socket.timeout, ConnectionError, socket.gaierror, http.client.IncompleteRead,
+              http.client.RemoteDisconnected)
+
+
+def transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    if isinstance(error, urllib.error.URLError):
+        return isinstance(error.reason, _TRANSIENT)
+    return isinstance(error, _TRANSIENT)
+
+
+def with_retry(what, call):
+    """call(), tried again (printed) after a transient failure, at most FETCH_TRIES times in all."""
+    for attempt in range(1, FETCH_TRIES + 1):
+        try:
+            return call()
+        except Exception as error:
+            if attempt == FETCH_TRIES or not transient(error):
+                raise
+            pause = FETCH_BACKOFF * attempt
+            print(f"fetch retry: {what}: {error!r} (try {attempt} of {FETCH_TRIES}); trying again in {pause} s",
+                  flush=True)
+            time.sleep(pause)
+
+
+def fetch_bytes(url, timeout):
+    def get():
+        with fetch(url, timeout=timeout) as response:
+            return response.read()
+    return with_retry(url, get)
+
+
 # The channels a Nightly app accepts (scripts/ci/nightly_next_launch_smoke.py NIGHTLY_CHANNELS): no channel,
 # cmux-next-stable or cmux-next. A Dev-ring (cmux-next-dev) or Canary-only item is never offered to a Nightly app,
 # so it is never the build an update is expected to reach, nor the one installed before it.
@@ -218,7 +258,7 @@ NIGHTLY_CHANNELS = (None, "cmux-next-stable", "cmux-next")
 
 
 def feed_items():
-    xml = fetch(opts.feed, timeout=30).read().decode()
+    xml = fetch_bytes(opts.feed, timeout=30).decode()
     items = []
     for item in re.findall(r"<item>.*?</item>", xml, re.S):
         channel = re.search(r"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>", item)
@@ -238,8 +278,12 @@ def feed_items():
 def install(item, folder):
     dmg = os.path.join(folder, "build.dmg")
     print(f"downloading {item['url']}")
-    with fetch(item["url"]) as response, open(dmg, "wb") as out:
-        shutil.copyfileobj(response, out, 1 << 20)
+
+    def download():
+        # "wb": a retry starts the file over.
+        with fetch(item["url"]) as response, open(dmg, "wb") as out:
+            shutil.copyfileobj(response, out, 1 << 20)
+    with_retry(item["url"], download)
     mount = os.path.join(folder, "mnt")
     os.makedirs(mount, exist_ok=True)
     attach = run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg, timeout=300)
@@ -273,12 +317,40 @@ def bundle_build(app):
         return plistlib.load(f).get("CFBundleVersion")
 
 
+_feed_lists = {}
+
+
+def reached_build(build, expected):
+    """`build` is the build the update was expected to reach, or a newer one the feed lists now.
+
+    A Nightly can go live between the feed read that picked `expected` and the relaunch; the app then correctly
+    updates to that newer build (run 48442433580). Newer counts only when a fresh feed read lists it, so a bundle
+    that is unchanged, older, or not from the feed never passes. `expected` is newer than the installed starting
+    build, so a pass always means the update happened."""
+    if not build or not expected:
+        return False
+    if build == expected:
+        return True
+    try:
+        if int(build) <= int(expected):
+            return False
+    except ValueError:
+        return False
+    if build not in _feed_lists:
+        _feed_lists[build] = any(item["build"] == build for item in feed_items())
+        if _feed_lists[build]:
+            print(f"build {build} is newer than the expected {expected} and the feed lists it now "
+                  "(published during the run)", flush=True)
+    return _feed_lists[build]
+
+
 def check_relaunched_build(app, path, expected, leg):
-    """The relaunched app is the new build: the bundle on disk, the running app's own `updates.status` build and the
-    feed's expected build are one number. Prints "relaunched build N" so a run log names what was read back."""
+    """The relaunched app is the new build: the bundle on disk and the running app's own `updates.status` build are
+    one number, and it is the feed's expected build or a newer one the feed published during the run
+    (reached_build). Prints "relaunched build N" so a run log names what was read back."""
     on_disk = bundle_build(path)
     running = wait(lambda: app.status().get("build"), 60)
-    ok = bool(expected) and on_disk == expected and running == expected
+    ok = on_disk == running and reached_build(running, expected)
     record(f"{leg}: relaunched build {running} is the new build", ok,
            f"running {running}, bundle {on_disk}, feed expects {expected}")
     print(f"relaunched build ({leg}): {running}", flush=True)
@@ -556,8 +628,8 @@ def stage_update(app, label, expected_build=None):
         state = observe()
         if state.get("phase") == "installing":
             return state
-        if expected_build and bundle_build(app.path) == expected_build:
-            return {"phase": "replaced", "build": expected_build}
+        if expected_build and reached_build(bundle_build(app.path), expected_build):
+            return {"phase": "replaced", "build": bundle_build(app.path)}
         return None
     s = wait(ready, 900, 2)
     log = "\n".join(observe().get("log", []))
@@ -634,15 +706,33 @@ def stable_click_leg(app, path, to_item):
     off there, a default this run leaves alone), so it finds the newest build on the Stable feed, shows it, and one
     click (palette.applyUpdateIfAvailable, the Install button) downloads, installs and relaunches into it."""
     check = app.rpc("action.run", {"id": "palette.checkForUpdates"})
-    detected = wait(lambda: app.status().get("detected_version") if str(app.status().get("detected_version") or "").endswith(to_item["build"]) else None, 120, 2)
+    def found():
+        version = str(app.status().get("detected_version") or "")
+        build = re.search(r"(\d+)\D*$", version)
+        return version if build and reached_build(build.group(1), to_item["build"]) else None
+    detected = wait(found, 120, 2)
     record("stable: the older build found the newest build on the Stable feed", bool(detected),
            f"detected {detected}; check {json.dumps((check or {}).get('result'))}")
     app.rpc("action.run", {"id": "palette.applyUpdateIfAvailable"})
     # Sparkle downloads, installs and relaunches by itself (no launch environment).
-    relaunched = wait(lambda: bundle_build(path) == to_item["build"] and app.status().get("build") == to_item["build"], 900, 2)
+    relaunched = wait(lambda: bundle_build(path) == app.status().get("build")
+                      and reached_build(bundle_build(path), to_item["build"]), 900, 2)
     record("stable: one click installed and Sparkle relaunched", bool(relaunched), f"bundle {bundle_build(path)}")
     check_relaunched_build(app, path, to_item["build"], "stable click path")
     raise StableDone()
+
+
+def click_start_item(items, from_item, to_item):
+    target = int(to_item["build"])
+    other = next(
+        (item for item in items if item["build"] != from_item["build"] and int(item["build"]) < target),
+        None,
+    )
+    if other is not None:
+        return other
+    if int(from_item["build"]) < target:
+        return from_item
+    raise ValueError(f"no older build available for the one-click update to {target}")
 
 
 def main():
@@ -711,10 +801,10 @@ def main():
             deltas = [f for f in files if f.endswith(".delta")]
             record("delta update used", bool(deltas), ", ".join(deltas) or f"no .delta in the Sparkle cache ({len(files)} files)")
         if opts.idle:
-            replaced = wait(lambda: bundle_build(path) == to_item["build"], 300, 2)
+            replaced = wait(lambda: reached_build(bundle_build(path), to_item["build"]), 300, 2)
             record("idle install replaced the bundle without a click", bool(replaced),
                    f"bundle build {bundle_build(path)}")
-            record("idle install relaunched", bool(wait(lambda: app.status().get("build") == to_item["build"], 90)),
+            record("idle install relaunched", bool(wait(lambda: reached_build(app.status().get("build"), to_item["build"]), 90)),
                    app.status().get("build"))
         else:
             # The quit leg needs updates.installOnQuit on (off by default, the nightly restart
@@ -745,12 +835,13 @@ def main():
             app.quit()
             left = [p for p in still if run("kill", "-0", str(p)).returncode == 0]
             print(f"quit: pids before {still}, still running after the quit wait {left}")
-            installed = bool(wait(lambda: bundle_build(path) == to_item["build"], 300, 2))
+            installed = bool(wait(lambda: reached_build(bundle_build(path), to_item["build"]), 300, 2))
             record("install on quit replaced the bundle", installed, f"bundle build {bundle_build(path)}")
             if not installed:
                 print_install_logs(quit_started, pre_quit_log)
             record("relaunched", bool(app.launch(log)))
-        record("running the newest build", app.status().get("build") == to_item["build"], app.status().get("build"))
+        record("running the newest build", reached_build(app.status().get("build"), to_item["build"]),
+               app.status().get("build"))
         check_relaunched_build(app, path, to_item["build"], "idle path" if opts.idle else "quit path")
         record("terminal output kept across the update", bool(wait(lambda: token in screen(), 20)))
         alive = shell_pid and run("kill", "-0", shell_pid).returncode == 0
@@ -778,9 +869,9 @@ def main():
             record("each prompt reached the agent exactly once", expected <= set(sent) and all(sent[k] == 1 for k in expected), str(sent))
             record("draft kept across the update", draft(acp, agent_session) == DRAFT, repr(draft(acp, agent_session)))
 
-        if opts.click and len(items) > 2:
+        old = click_start_item(items, from_item, to_item) if opts.click else None
+        if old is not None:
             app.quit()
-            old = next(i for i in items if i["build"] not in (to_item["build"], from_item["build"]))
             shutil.rmtree(path)
             path = install(old, apps)
             app = App(path, config)
@@ -788,7 +879,8 @@ def main():
             stage_update(app, "click path")
             app.rpc("action.run", {"id": "palette.applyUpdateIfAvailable"})
             # Sparkle relaunches the app by itself (no launch environment).
-            relaunched = wait(lambda: bundle_build(path) == to_item["build"] and app.status().get("build") == to_item["build"], 300, 2)
+            relaunched = wait(lambda: bundle_build(path) == app.status().get("build")
+                              and reached_build(bundle_build(path), to_item["build"]), 300, 2)
             record("click path: one click installed and Sparkle relaunched", bool(relaunched), f"bundle {bundle_build(path)}")
             check_relaunched_build(app, path, to_item["build"], "click path")
 

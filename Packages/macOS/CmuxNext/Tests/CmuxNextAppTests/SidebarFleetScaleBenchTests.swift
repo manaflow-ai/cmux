@@ -164,4 +164,61 @@ import Testing
         #expect(drawn.count == Self.machines)
         #expect(store.personal.sessionIDsByKeyBuilds == 1, "the machine-id index is built once, not per header or per pass")
     }
+
+    /// The stable-sort `PersonalStore.workspaces.didSet` ran before enumerated sorting: built an `orderKey` string
+    /// dictionary and allocated two keys per equal-index comparison, plus a second pass to group by session.
+    private static func legacyOrderAndGroup(_ workspaces: [PersonalWorkspace]) -> ([PersonalWorkspace], [String: [PersonalWorkspace]], [String: [Int]]) {
+        func key(_ row: PersonalWorkspace) -> String { row.sessionID + "\u{0}" + row.workspaceKey.rawValue }
+        let offsets = Dictionary(workspaces.enumerated().map { (key($0.element), $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let ordered = workspaces.sorted {
+            $0.index == $1.index ? (offsets[key($0)] ?? .max) < (offsets[key($1)] ?? .max) : $0.index < $1.index
+        }
+        let bySession = Dictionary(grouping: ordered, by: \.sessionID)
+        var positions: [String: [Int]] = [:]
+        for (position, row) in ordered.enumerated() { positions[row.sessionID, default: []].append(position) }
+        return (ordered, bySession, positions)
+    }
+
+    /// `PersonalStore.workspaces` set and `PersonalStore.group(_:)` lookup at fleet scale (583 machines / 3,110 rows):
+    /// enumerated stable sort eliminates O(N log N) string-key allocations and dictionary lookups during tie-breaks,
+    /// and `groupIndex` turns O(G) linear scans into O(1) dictionary lookups.
+    @Test func personalWorkspacesSetAndGroupLookupAtFleetScale() throws {
+        let distinctRows = Self.rows()
+        // Realistic default case: many un-dragged rows share index buckets (ties trigger comparator tie-breaker).
+        let tiedRows = distinctRows.enumerated().map { offset, row in
+            PersonalWorkspace(sessionID: row.sessionID, workspaceKey: row.workspaceKey, index: offset % 5)
+        }
+        let personal = PersonalStore()
+        var legacyDistinct: [PersonalWorkspace] = [], legacyTied: [PersonalWorkspace] = []
+        let distinctBeforeMs = Self.time { legacyDistinct = Self.legacyOrderAndGroup(distinctRows).0 }
+        let distinctAfterMs = Self.time { personal.workspaces = distinctRows }
+        #expect(personal.workspacesInOrder == legacyDistinct, "enumerated sort preserves exact order for distinct indices")
+
+        let tiedBeforeMs = Self.time { legacyTied = Self.legacyOrderAndGroup(tiedRows).0 }
+        let tiedAfterMs = Self.time { personal.workspaces = tiedRows }
+        #expect(personal.workspacesInOrder == legacyTied, "enumerated sort preserves daemon input order on equal indices")
+        print("FLEET-BENCH personalWorkspaces-set rows=\(distinctRows.count) distinct_before_ms=\(String(format: "%.3f", distinctBeforeMs)) distinct_after_ms=\(String(format: "%.3f", distinctAfterMs)) tied_before_ms=\(String(format: "%.3f", tiedBeforeMs)) tied_after_ms=\(String(format: "%.3f", tiedAfterMs))")
+
+        let groupIDs = (0..<40).map { WorkspaceGroupID(rawValue: "g\($0)") }
+        let groups = groupIDs.enumerated().map { offset, id in
+            WorkspaceGroupModel(WorkspaceGroupSnapshot(id: id, name: id.rawValue, index: offset))
+        }
+        personal.groups = groups
+        var linearHits = 0, indexedHits = 0
+        let groupBeforeMs = Self.time {
+            linearHits = 0
+            for _ in 0..<Self.machines {
+                for id in groupIDs where groups.first(where: { $0.id == id }) != nil { linearHits += 1 }
+            }
+        }
+        let groupAfterMs = Self.time {
+            indexedHits = 0
+            for _ in 0..<Self.machines {
+                for id in groupIDs where personal.group(id) != nil { indexedHits += 1 }
+            }
+        }
+        #expect(indexedHits == linearHits && indexedHits == Self.machines * groupIDs.count)
+        #expect(personal.group(WorkspaceGroupID(rawValue: "missing")) == nil)
+        print("FLEET-BENCH personalGroup-lookup groups=\(groupIDs.count) lookups=\(indexedHits) before_ms=\(String(format: "%.3f", groupBeforeMs)) after_ms=\(String(format: "%.3f", groupAfterMs))")
+    }
 }

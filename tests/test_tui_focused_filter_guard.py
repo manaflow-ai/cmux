@@ -101,7 +101,7 @@ def _run_focused_with_output(
                 "RUNNER_TEMP": str(root),
                 "GITHUB_OUTPUT": str(github_output),
                 **(extra_env or {}),
-            },
+            }, stdin=subprocess.DEVNULL
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
         outputs = github_output.read_text(encoding="utf-8")
@@ -161,7 +161,7 @@ def _run_gate(**env_overrides: str) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "gate.sh"
         script.write_text(step["run"], encoding="utf-8")
-        run = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True)
+        run = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     return run.returncode, run.stdout + run.stderr
 
 
@@ -284,7 +284,7 @@ fi
                 str(ignored_names),
                 str(runnable_names),
             ],
-            check=False,
+            check=False, stdin=subprocess.DEVNULL
         )
 
     assert result.returncode == 17
@@ -369,7 +369,7 @@ def _run_full_step(
             text=True,
             cwd=work,
             env={"PATH": f"{root}:/usr/bin:/bin", "MODE": "full", "TEST_FILTER": "", "RUNNER_TEMP": str(root),
-                 "GITHUB_WORKSPACE": str(ROOT)},
+                 "GITHUB_WORKSPACE": str(ROOT)}, stdin=subprocess.DEVNULL
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
     return result.returncode, calls
@@ -443,7 +443,8 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
     test_commands = "\n".join(str(step.get("run", "")) for step in test["steps"])
     gate_commands = "\n".join(str(step.get("run", "")) for step in gate["steps"])
 
-    assert lint["needs"] == "validate-inputs"
+    # ci-infra-overlay lays cmux-infra scripts/ci before lint reads it (RFD 0284).
+    assert sorted([lint["needs"]] if isinstance(lint["needs"], str) else lint["needs"]) == ["ci-infra-overlay", "validate-inputs"], lint["needs"]
     assert lint["name"] == "lint (${{ matrix.os }})"
     assert lint["strategy"]["fail-fast"] is False
     [row] = lint["strategy"]["matrix"]["include"]
@@ -606,7 +607,7 @@ def test_hosted_verification_gate_reports_every_selected_job_before_failing() ->
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "gate.sh"
         script.write_text(step["run"], encoding="utf-8")
-        run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+        run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     output = run.stdout + run.stderr
     assert run.returncode == 1, output
     assert "lint finished with result 'failure'" in output, output

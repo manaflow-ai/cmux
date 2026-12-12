@@ -51,6 +51,8 @@ struct MacFolderPrompts: ViewModifier {
 /// The folder browser: a navigation stack of one Mac's folders from its home folder. Folders open
 /// on a tap; files and locked items show but don't open; New Terminal starts a terminal workspace in
 /// the folder on screen, New Agent Chat an agent chat workspace there (any folder, as on the Mac).
+/// Go to Folder… (the ⋯ menu, as Finder's ⇧⌘G) goes to a typed path: the compose panel's Open
+/// Folder… row lives here when the Mac's folders can be browsed (Aziz, 2026-12-10).
 struct MacFolderBrowser: View {
     let folders: MacFolderBrowsing
     let session: MacFolderBrowsing.Session
@@ -59,14 +61,17 @@ struct MacFolderBrowser: View {
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
     @State private var showsHidden = false
+    @State private var goingToFolder = false
+    @State private var folderText = ""
+    @State private var folderRefusal: String?
 
     var body: some View {
         NavigationStack(path: $path) {
             MacFolderPage(folders: folders, session: session, path: "~", first: true, showsHidden: $showsHidden,
-                          startsAgents: startsAgents, open: open)
+                          startsAgents: startsAgents, goToFolder: askFolder, open: open)
                 .navigationDestination(for: String.self) { folder in
                     MacFolderPage(folders: folders, session: session, path: folder, first: false, showsHidden: $showsHidden,
-                                  startsAgents: startsAgents, open: open)
+                                  startsAgents: startsAgents, goToFolder: askFolder, open: open)
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -76,6 +81,39 @@ struct MacFolderBrowser: View {
                 }
         }
         .accessibilityIdentifier("folders.sheet")
+        .alert("Go to Folder", isPresented: $goingToFolder) {
+            TextField("~/code/project", text: $folderText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("folders.goTo.path")
+            Button("Cancel", role: .cancel) {}
+            Button("Go") { goToFolder() }
+                .disabled(WorkspaceFolderPath(folderText) == nil)
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("A folder on \(session.macName), starting with / or ~/.")
+        }
+        .alert("Can't open this folder", isPresented: Binding(get: { folderRefusal != nil }, set: { if !$0 { folderRefusal = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(folderRefusal ?? "")
+        }
+    }
+
+    private func askFolder() {
+        folderText = ""
+        goingToFolder = true
+    }
+
+    /// The typed folder's page, on top of the stack: its New Terminal and New Agent Chat start there,
+    /// and a folder the Mac doesn't have says so on that page.
+    private func goToFolder() {
+        guard let folder = WorkspaceFolderPath(folderText) else { return }
+        if let refusal = folder.refusal(macName: session.macName) {
+            folderRefusal = refusal
+            return
+        }
+        path.append(folder.path)
     }
 }
 
@@ -88,6 +126,8 @@ struct MacFolderPage: View {
     let first: Bool
     @Binding var showsHidden: Bool
     var startsAgents = false
+    /// Go to Folder…: asks for a path (`MacFolderBrowser`).
+    var goToFolder: () -> Void = {}
     let open: (_ path: String, _ agent: Bool) -> Void
 
     enum Load: Equatable {
@@ -119,6 +159,8 @@ struct MacFolderPage: View {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
+                        Button("Go to Folder…", systemImage: "folder.badge.questionmark", action: goToFolder)
+                            .accessibilityIdentifier("folders.goTo")
                         Toggle(isOn: $showsHidden) {
                             Label("Show Hidden Items", systemImage: "eye")
                         }

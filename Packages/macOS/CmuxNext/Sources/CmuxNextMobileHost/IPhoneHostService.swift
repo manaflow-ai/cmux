@@ -109,17 +109,7 @@ public final class IPhoneHostService {
     }
 
     /// Where this app's Chief owner listens (``Dependencies/chief``).
-    public struct ChiefPlacement: Equatable, Sendable {
-        /// `ChiefHome.session` of the app's Chief home.
-        public var session: String
-        /// The owner's socket, once the app is connected to it.
-        public var socket: String?
-
-        public init(session: String, socket: String?) {
-            self.session = session
-            self.socket = socket
-        }
-    }
+    public typealias ChiefPlacement = MobileHostChiefPlacement
 
     /// `mobile.allowIPhoneConnections`, as the settings file has it.
     private(set) var allowed = false
@@ -172,7 +162,14 @@ public final class IPhoneHostService {
     @ObservationIgnored private var listing: Task<Void, Never>?
     @ObservationIgnored let supervisor = MobileHostSupervisor()
     /// Pairing requests waiting for the person, and the anti-flood state (Settings > Mobile lists them).
-    internal(set) var prompts = MobileHostPairPrompts()
+    /// hostd hears every change of the waiting set (`pair_asking`): only those phones say "Approve
+    /// this iPhone"; a phone this app lets in by itself (its list still loading, the dev auto-approve,
+    /// Approve Phone Requests Automatically) is only held, so it never asks its person for nothing.
+    internal(set) var prompts = MobileHostPairPrompts() {
+        didSet {
+            if prompts.pending != oldValue.pending { supervisor.setPairAsking(prompts.pending) }
+        }
+    }
     /// Pair requests that came before the paired list was in, answered once it is (``MobileHostHeldPairRequests``).
     @ObservationIgnored var heldPairRequests = MobileHostHeldPairRequests()
     /// The open "Allow … to connect?" dialog: its dialog id and the request it shows.

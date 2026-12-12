@@ -41,6 +41,34 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::config::write_atomic(path, bytes).map_err(std::io::Error::other)
 }
 
+/// The stop's writer (`finish`): atomic (a reader never sees a partial file) but not synced, so
+/// a stop never waits on the disk for its own bookkeeping. On a slow disk each synced write held
+/// the stop's runtime for hundreds of ms, past the shutdown budget. The next start syncs them
+/// ([`sync_previous_end`]); a power loss before that can only lose the end mark, which the next
+/// start then reads as a death: counted, never a lost chat.
+fn write_unsynced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    crate::config::write_atomic_unsynced(path, bytes).map_err(std::io::Error::other)
+}
+
+/// The previous stop's end and count (written unsynced by its `finish`) made durable, with
+/// their folder, on a thread of their own: the start never waits on it.
+fn sync_previous_end(files: &Files) {
+    let paths = [files.end.clone(), files.budget.path().to_path_buf()];
+    let spawned = std::thread::Builder::new().name("supervision-sync".into()).spawn(move || {
+        for path in &paths {
+            if let Ok(f) = std::fs::File::open(path) {
+                let _ = f.sync_all();
+            }
+        }
+        if let Some(dir) = paths[0].parent() {
+            let _ = crate::home_fs::sync_dir(dir);
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("could not sync the previous daemon's end: {e}");
+    }
+}
+
 /// After the lock, before serving: settle the previous owner's end, then write this one's
 /// record. Best effort: a daemon that cannot write it (a full disk) serves without it; a client
 /// then reads its liveness as unknown and keeps it.
@@ -61,6 +89,7 @@ pub(super) fn start(home: &Path) {
         }
         ends::Previous::None | ends::Previous::Running(_) => {}
     }
+    sync_previous_end(&files);
     match record::claim_current_with(&files.owner, &write) {
         Ok(owner) => *OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(owner),
         Err(e) => tracing::warn!("the daemon's owner record: {e}"),
@@ -130,7 +159,7 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
         }
         _ => named.unwrap_or_else(|| StopCause::Intentional("stopped".into())),
     };
-    if let Err(e) = ends::mark(&files(home), owner.epoch, cause, &write) {
+    if let Err(e) = ends::mark(&files(home), owner.epoch, cause, &write_unsynced) {
         tracing::warn!("the daemon's end: {e}");
     }
 }

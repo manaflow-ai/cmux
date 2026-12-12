@@ -142,9 +142,9 @@ LOAD_BOUND_PER_CORE = 0.5
 LOAD_WAIT_S = 120.0
 # The whole plan's load waits share this budget: once it is spent, rounds launch at once (a round over the bound is kept
 # and left out of the p50/p95, as above). Without it, a busy Mac spent the plan's deadline waiting: on 2026-11-29
-# (cmuxterm-hq job 141303190061, cmux33 at 6.65 load as the run began) 10 of 15 rounds waited 95-120 s, 1031 of 1359 s
+# (cmuxterm-hq job 141303190061, a mini at 6.65 load as the run began) 10 of 15 rounds waited 95-120 s, 1031 of 1359 s
 # went to waits and the check stopped at 15 of 48 rounds with every row refused. 300 s is the idle run's 255 s of waits
-# (job 141274368830, cmux31, 48 rounds) with room.
+# (job 141274368830, another mini, 48 rounds) with room.
 LOAD_WAIT_TOTAL_S = 300.0
 # A round whose KIND_FRONT cell is still short of --min-quiet quiet measured rounds may wait past the shared budget, up to
 # this much more. Without it, a Mac that ran quiet at the start spent the 300 s on early warm and cold_after_update rounds,

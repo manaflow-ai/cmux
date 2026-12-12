@@ -991,7 +991,7 @@ impl GhFetch {
         if !broker {
             return Err(said);
         }
-        let Ok(program) = crate::cli::send_relay::find_relay_program(BROKER) else {
+        let Ok(program) = crate::send_relay::find_relay_program(BROKER) else {
             return Err(said);
         };
         let program = self.broker.get_or_init(|| program);

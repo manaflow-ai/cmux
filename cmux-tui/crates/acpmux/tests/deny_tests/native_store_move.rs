@@ -2,7 +2,6 @@
 //! context on the target machine, whatever profile started it: Claude Code's project file,
 //! Codex's rollout, pi's session file, OpenCode's exported session.
 
-use crate::daemon_env;
 // No agent starts here: the stores are files the tests write.
 
 use acpmux::native;

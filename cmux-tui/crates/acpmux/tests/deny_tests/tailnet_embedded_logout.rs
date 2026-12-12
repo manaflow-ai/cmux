@@ -1,7 +1,6 @@
 //! Exercise the library's shipped Controller, not a cfg(test) replacement.
 #![cfg(all(unix, feature = "tailnet"))]
 
-use crate::daemon_env;
 // No daemon and no agent: the controller only edits its own state folder.
 
 mod tailnet {

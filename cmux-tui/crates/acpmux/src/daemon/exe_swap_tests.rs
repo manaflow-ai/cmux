@@ -12,7 +12,7 @@ fn ended(script: &str) -> std::process::ExitStatus {
 #[test]
 fn a_keepalive_launchd_job_exits_after_readiness_without_starting_a_successor() {
     let label = "com.cmux.acpmux.daemon.077f602dcb3c3936";
-    for domain in ["system", "gui/501"] {
+    for domain in ["system", "gui/501", "user/501"] {
         let restart = launchd_restart_plan(label, 501, 420, |job| {
             (job == format!("{domain}/{label}"))
                 .then(|| "state = running\npid = 420\nproperties = keepalive | runatload\n".into())
@@ -69,6 +69,25 @@ fn a_launchagent_with_unusable_gui_output_uses_its_stable_label() {
             "kickstart".into(),
             "-k".into(),
             format!("gui/501/{label}"),
+        ])
+    );
+}
+
+/// A Background-domain job (user/501) with no parseable pid is kickstarted there, not in gui/501, where launchd
+/// has no such service (exit 113).
+#[test]
+fn a_launchagent_in_the_background_domain_is_kickstarted_there() {
+    let label = "com.acpmux.daemon";
+    let command = launchd_restart_plan(label, 501, 420, |job| {
+        (job == format!("user/501/{label}")).then(|| "state = waiting\n".into())
+    });
+    assert_eq!(
+        command,
+        ServiceRestart::Command(vec![
+            "launchctl".into(),
+            "kickstart".into(),
+            "-k".into(),
+            format!("user/501/{label}"),
         ])
     );
 }

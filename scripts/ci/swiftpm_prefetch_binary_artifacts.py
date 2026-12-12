@@ -17,8 +17,8 @@ downloads nothing.
 Which artifacts: the package's own manifest and every local path dependency, evaluated with `swift package
 dump-package` (manifests build URLs at evaluation time, so a text scan would miss them), plus every remote pin
 in the root Package.resolved, whose manifests are read at the pinned revision with a one-commit, blob-less git
-fetch. A pin's result is kept in the store by location and revision (a revision never changes), so a warm run
-does not touch the network.
+fetch if they aren't already in the Xcode checkout given by CMUX_SWIFTPM_PIN_CHECKOUTS. A pin's result is kept
+in the store by location and revision (a revision never changes), so a warm run does not touch the network.
 
 Trust: `dump-package` evaluates the snapshot's own manifests, which the command evaluates a moment later in
 the same job anyway (contents: read, no secrets), so this adds no reach; the store only ever serves a file
@@ -28,7 +28,7 @@ Owned Macs (glaeda runners): every runner slot on a mini runs as one user, so al
 (~/Library/Caches/org.swift.swiftpm). On a cache miss SwiftPM downloads the artifact and copies it in at its
 cache name, and a second SwiftPM that missed the same URL at the same moment fails with "failed downloading
 '<url>' ... /artifacts/<name> already exists in file system" (cmux#43892's daemon test, six artifacts new to
-cmux11s-mac-mini, 2026-11-15). Seeded first, SwiftPM only reads the cache ("Fetching binary artifact ...
+a fleet mini, 2026-11-15). Seeded first, SwiftPM only reads the cache ("Fetching binary artifact ...
 from cache"): each file goes in with an atomic rename, and an exclusive lock on the store (.seed.lock) makes
 jobs starting together download each artifact once, the later ones waiting and then linking the store's
 copy. The cache stays the host's own and warm; nothing is per runner. The Mac store defaults to MAC_STORE,
@@ -100,6 +100,12 @@ def warn(message: str) -> None:
 
 def say(message: str) -> None:
     print(f"swiftpm prefetch: {message}", flush=True)
+
+
+def report_timing(phase: str, started: float) -> None:
+    # Download workers can finish together. Emit each record with one write.
+    sys.stdout.write(f"swiftpm prefetch: timing phase={phase} elapsed_seconds={time.monotonic() - started:.3f}\n")
+    sys.stdout.flush()
 
 
 def command_env(command: str) -> dict[str, str]:
@@ -252,23 +258,46 @@ def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = 
     return json.loads(done.stdout)
 
 
-def pin_manifests(location: str, revision: str, into: Path) -> None:
-    """Write the pin's root Package*.swift files at `revision` into `into` (one-commit, blob-less fetch)."""
-    git = ["git", "-C", str(into)]
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0",
-               GIT_HTTP_LOW_SPEED_LIMIT=os.environ.get("GIT_HTTP_LOW_SPEED_LIMIT", GIT_HTTP_LOW_SPEED_LIMIT),
-               GIT_HTTP_LOW_SPEED_TIME=os.environ.get("GIT_HTTP_LOW_SPEED_TIME", GIT_HTTP_LOW_SPEED_TIME))
-    subprocess.run(git + ["init", "-q"], check=True, env=env, timeout=60)
-    subprocess.run(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
-                   check=True, env=env, timeout=600, capture_output=True)
-    names = subprocess.run(git + ["ls-tree", "--name-only", "FETCH_HEAD"], check=True, env=env, timeout=120,
+def pin_manifest_blobs(git: list[str], ref: str, env: dict[str, str], *, local_timeout: int = 0) -> dict[str, bytes]:
+    names = subprocess.run(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
                            capture_output=True, text=True).stdout.split()
     manifests = [name for name in names if MANIFEST.fullmatch(name)]
     if "Package.swift" not in manifests:
-        raise RuntimeError(f"{location}@{revision} has no Package.swift")
-    for name in manifests:
-        body = subprocess.run(git + ["show", f"FETCH_HEAD:{name}"], check=True, env=env, timeout=300,
-                              capture_output=True).stdout
+        raise ValueError(f"{ref} has no Package.swift")
+    return {name: subprocess.run(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
+                                 capture_output=True).stdout for name in manifests}
+
+
+def checkout_pin_manifest_blobs(location: str, revision: str) -> dict[str, bytes] | None:
+    checkouts = os.environ.get("CMUX_SWIFTPM_PIN_CHECKOUTS")
+    name = location.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    if not checkouts or name in ("", ".", "..") or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
+        return None
+    checkout = Path(checkouts) / name
+    if not (checkout / ".git").exists():
+        return None
+    # Read immutable objects, even when the checkout is dirty or at a different commit. A partial
+    # checkout with a missing object takes the same authenticated fetch as a missing checkout.
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
+    try:
+        return pin_manifest_blobs(["git", "-C", str(checkout)], revision, env, local_timeout=5)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def pin_manifests(location: str, revision: str, into: Path) -> None:
+    """Write the exact pin's root Package*.swift files into `into`."""
+    blobs = checkout_pin_manifest_blobs(location, revision)
+    if blobs is None:
+        git = ["git", "-C", str(into)]
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0",
+                   GIT_HTTP_LOW_SPEED_LIMIT=os.environ.get("GIT_HTTP_LOW_SPEED_LIMIT", GIT_HTTP_LOW_SPEED_LIMIT),
+                   GIT_HTTP_LOW_SPEED_TIME=os.environ.get("GIT_HTTP_LOW_SPEED_TIME", GIT_HTTP_LOW_SPEED_TIME))
+        subprocess.run(git + ["init", "-q"], check=True, env=env, timeout=60)
+        subprocess.run(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
+                       check=True, env=env, timeout=600, capture_output=True)
+        blobs = pin_manifest_blobs(git, "FETCH_HEAD", env)
+    for name, body in blobs.items():
         (into / name).write_bytes(body)
 
 
@@ -291,11 +320,14 @@ def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift
 
 
 def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
-                    jobs: int = 8) -> list[tuple[str, str]]:
+                    jobs: int = 8, visited: list[Path] | None = None,
+                    problems: list[str] | None = None) -> list[tuple[str, str]]:
     """Every remote zip binary target of root's package graph: its local packages and its pins. Pins are
-    evaluated without `env`: a dependency's manifest at a fixed revision does not read cmux's variables."""
+    evaluated without `env`: a dependency's manifest at a fixed revision does not read cmux's variables.
+    `visited` gets every local package evaluated, `problems` every package or pin skipped."""
     found: dict[str, str] = {}
     seen: set[Path] = set()
+    problems = problems if problems is not None else []
     frontier = [root.resolve()]
     try:
         resolved = remote_pins(root)
@@ -314,6 +346,7 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
                     dump = future.result()
                 except Exception as error:  # noqa: BLE001 - reported, and SwiftPM fetches what is missed
                     warn(f"skipped {path}: {error}")
+                    problems.append(str(path))
                     continue
                 found.update(binary_artifacts(dump))
                 frontier.extend(local_dependencies(dump, path))
@@ -322,7 +355,84 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
                 found.update(future.result())
             except Exception as error:  # noqa: BLE001
                 warn(f"skipped pin {location}: {error}")
+                problems.append(location)
+    if visited is not None:
+        visited.extend(sorted(seen))
     return sorted(found.items())
+
+
+# The graph walk above runs `swift package dump-package` on every local package and reads each pin's manifests on
+# every seed (the NIGHTLY Release build step seeds before each build), for an answer that changes only when a
+# manifest or a pin file does.
+# memo_graph_artifacts keeps the answer in the store, keyed by everything the walk reads: the bytes of every file at
+# the top of each visited package (its manifests, Package.resolved, and the pins they decode, such as CmuxNext's
+# app-ffi-pin.json, which names the CCmuxAppFFI zip), the variables the manifests read, and the toolchain.
+# tests/test_ci_swiftpm_prefetch_shared_cache.py holds every manifest in the repository to reading only such files.
+GRAPH_CACHE_VERSION = "1"
+ENV_READ = re.compile(r'environment\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\]|getenv\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)')
+ENV_ANY = re.compile(r"environment\s*\[|getenv\s*\(")
+
+
+def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
+    """The digest of what the walk read from `packages`, or None when a manifest reads a variable by a name this
+    cannot see (then the walk runs every time)."""
+    digest = hashlib.sha256(GRAPH_CACHE_VERSION.encode())
+    names: set[str] = set()
+    for package in packages:
+        digest.update(f"\0package {package}".encode())
+        files = sorted(path for path in package.iterdir() if path.is_file())
+        for path in files:
+            body = path.read_bytes()
+            digest.update(f"\0{path.name} {len(body)}\0".encode() + body)
+            if MANIFEST.fullmatch(path.name):
+                text = body.decode("utf-8", "replace")
+                literal = [a or b for a, b in ENV_READ.findall(text)]
+                if len(literal) != len(ENV_ANY.findall(text)):
+                    return None
+                names.update(literal)
+    for name in sorted(names):
+        digest.update(f"\0env {name}={env.get(name)!r}".encode())
+    return digest.hexdigest()
+
+
+def toolchain_identity(swift: str) -> str:
+    found = shutil.which(swift)
+    version = subprocess.run([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
+    return f"{os.path.realpath(found) if found else swift} {os.environ.get('DEVELOPER_DIR', '')} {version.strip()}"
+
+
+def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
+                         collect=graph_artifacts) -> list[tuple[str, str]]:
+    """graph_artifacts, answered from the store when no input of the last walk of `root` changed."""
+    merged = {**os.environ, **(env or {})}
+    try:
+        identity = toolchain_identity(swift)
+    except (OSError, subprocess.SubprocessError):
+        return collect(root, store, swift, env)
+    key = hashlib.sha256(f"{GRAPH_CACHE_VERSION}\0{root.resolve()}\0{identity}".encode()).hexdigest()
+    record = store / "graphs" / f"{key}.json"
+    try:
+        kept = json.loads(record.read_text())
+        packages = [Path(path) for path in kept["packages"]]
+        if packages and graph_digest(packages, merged) == kept["digest"]:
+            say(f"package graph of {root} unchanged since its last walk: {len(kept['artifacts'])} binary artifacts")
+            return [tuple(item) for item in kept["artifacts"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    visited: list[Path] = []
+    problems: list[str] = []
+    found = collect(root, store, swift, env, visited=visited, problems=problems)
+    try:
+        digest = graph_digest(visited, merged) if visited and not problems else None
+        if digest:
+            record.parent.mkdir(parents=True, exist_ok=True)
+            tmp = record.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({"root": str(root.resolve()), "packages": [str(path) for path in visited],
+                                       "digest": digest, "artifacts": found}))
+            tmp.replace(record)
+    except OSError as error:
+        warn(f"could not keep the package graph of {root}: {error}")
+    return found
 
 
 def sha256(path: Path) -> str:
@@ -403,17 +513,23 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
                   fetch=github_download) -> None:
     """Download `url`, through the controller's release proxy first when the worker names one; then GitHub
     (the job's token through the API when it has one, else anonymously)."""
-    proxied = release_proxy_url(url, environ)
-    if proxied:
-        try:
-            # Two retries, not four: GitHub is the fallback.
-            proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg for i, arg in enumerate(CURL_ARGS)]
-            run(proxy_args + ["--output", str(destination), proxied],
-                check=True, timeout=1800)
-            return
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
-            warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
-    fetch(url, destination, environ, run)
+    started = time.monotonic()
+    try:
+        proxied = release_proxy_url(url, environ)
+        if proxied:
+            try:
+                # Two retries, not four: GitHub is the fallback.
+                proxy_args = ["2" if arg == "4" and CURL_ARGS[i - 1] == "--retry" else arg
+                              for i, arg in enumerate(CURL_ARGS)]
+                run(proxy_args + ["--output", str(destination), proxied],
+                    check=True, timeout=1800)
+                return
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:
+                warn(f"the controller's release proxy failed for {url} ({error}); trying GitHub")
+        fetch(url, destination, environ, run)
+    finally:
+        # Record transport and retries when this worker finishes, before the checksum and cache install.
+        report_timing("archive_download", started)
 
 
 def stored_artifact(url: str, checksum: str, store: Path, download=curl_download) -> Path:
@@ -421,6 +537,10 @@ def stored_artifact(url: str, checksum: str, store: Path, download=curl_download
     blob = store / "sha256" / f"{checksum}.zip"
     if blob.is_file():
         if sha256(blob) == checksum:
+            # The disk registry (cmux-ci config/disk-registry.toml swiftpm-artifact-store) evicts this store least
+            # recently used first under a byte cap; a use is a touch, since a read need not move the access time.
+            with contextlib.suppress(OSError):
+                os.utime(blob)
             return blob
         blob.unlink()
     blob.parent.mkdir(parents=True, exist_ok=True)
@@ -446,7 +566,7 @@ def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: P
     (nightly-app-ffi-tip-pin.sh's from-source CCmuxAppFFI) can come from nowhere else. The nightly Release build
     resolves with -packageCachePath BUILD_ROOT/.spm-cache/.package-cache, whose artifacts/ is not SwiftPM's default
     cache, so a zip seeded only into the default cache was never read and SwiftPM fetched the release URL: 404
-    (nightly-next run 47487073551, cmux30, 2026-12-05). `seed` reads the store before it downloads anything.
+    (nightly-next run 47487073551, a fleet mini, 2026-12-05). `seed` reads the store before it downloads anything.
     """
     if not re.fullmatch(r"[0-9a-f]{64}", checksum):
         raise ValueError(f"checksum is not 64 hex chars: {checksum}")
@@ -581,8 +701,9 @@ def seed_lock(store: Path, wait: float = SEED_LOCK_WAIT_SECONDS):
 
 
 def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", download=curl_download,
-         collect=graph_artifacts, env: dict[str, str] | None = None) -> int:
+         collect=memo_graph_artifacts, env: dict[str, str] | None = None) -> int:
     """Seed the cache for every package; returns how many artifacts did not make it (warned, not fatal)."""
+    started = time.monotonic()
     artifacts: dict[str, str] = {}
     for package in packages:
         if not (package / "Package.swift").is_file():
@@ -592,15 +713,21 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
             artifacts.update(collect(package, store, swift, env))
         except Exception as error:  # noqa: BLE001 - SwiftPM fetches whatever is not seeded
             warn(f"could not list {package}'s binary artifacts: {error}")
+    report_timing("manifest_lookup", started)
     missed = 0
+    started = time.monotonic()
     with seed_lock(store):
+        report_timing("seed_lock", started)
         # Every missing artifact downloads at once (curl, not SwiftPM, so the parallel-download crash above
         # does not apply). One after another, a cold store on an office Mac took 33 min for 11 zips at GitHub's
         # per-connection speed and held the NIGHTLY slot (nightly-next run 47727630581, 2026-12-07).
         # Leo, 2026-12-06: "bro it's been like 30 minutes ... but still no nightly!"
         items = sorted(artifacts.items())
+        started = time.monotonic()
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(SEED_DOWNLOAD_WORKERS, len(items)))) as pool:
             futures = [pool.submit(stored_artifact, url, checksum, store, download) for url, checksum in items]
+        report_timing("archive_store", started)
+        started = time.monotonic()
         for (url, checksum), future in zip(items, futures):
             try:
                 entry = link_into_cache(future.result(), cache, url)
@@ -608,6 +735,7 @@ def seed(packages: list[Path], store: Path, cache: Path, swift: str = "swift", d
             except Exception as error:  # noqa: BLE001 - SwiftPM downloads it as before
                 missed += 1
                 warn(f"left {url} for SwiftPM to download: {error}")
+        report_timing("cache_install", started)
     say(f"{len(artifacts) - missed} of {len(artifacts)} binary artifacts are in {cache}")
     return missed
 

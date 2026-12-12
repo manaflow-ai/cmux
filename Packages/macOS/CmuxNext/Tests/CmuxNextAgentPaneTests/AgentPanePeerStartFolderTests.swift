@@ -170,6 +170,16 @@ struct AgentPanePeerStartFolderTests {
         #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
         _ = await inbox.frame(containing: #""id":0"#)
         let sessionId = existingChat ? "existing-peer-chat" : nil
+        if let sessionId {
+            // acp.trust.set is optionally session-scoped (policy.json, 7a0b3966f4c): the scope check
+            // runs before the gesture check, so a chat outside the pane is refused as out of scope.
+            let foreign = try Self.trust(id: 9, cwd: Self.peerOnly, level: level, sessionId: sessionId)
+            #expect(await transport.send(connection: id, frames: [foreign]) == .sessionNotInPane)
+            #expect(server.peers.first?.frames.contains { $0.contains("acp.trust.set") } != true,
+                    "a trust set for a chat outside the pane reached acpmux")
+            // The existing chat this case trusts a folder for is the pane's own chat.
+            transport.sessions.add(sessionId)
+        }
         let asked = try Self.trust(cwd: Self.peerOnly, level: level, sessionId: sessionId)
         let refusal = await transport.send(connection: id, frames: [asked])
         #expect(refusal == .gestureRequired, "peer trust set bypassed the fresh gesture rule")

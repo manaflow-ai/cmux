@@ -105,6 +105,7 @@ final class SidebarUpdatedCardHost: NSView {
             guard let island else { return }
             island.view.frame = bounds
             island.view.autoresizingMask = [.width, .height]
+            if island.contentSettled, island.contentHeight(width: max(slotWidth, bounds.width, 200)) > 0 { pageReported = true } // a native card draws in its first frame; a page is settled only once drawn
             // Undrawn until the page reports its words (``drawn``).
             island.view.alphaValue = drawn || showsPicture ? 1 : 0
             // Over the glass and under the x: the page never covers it.
@@ -297,7 +298,7 @@ final class SidebarUpdatedCardHost: NSView {
 
     private func pageDidReportHeight() {
         if !pageReported { (pageReported, landsAtOnce) = (true, true) }
-        if let height = island?.contentHeight, height > 0 {
+        if let height = island?.contentHeight(width: slotWidth), height > 0 {
             // Before the first layout the width is unknown, and writing now would replace the height the
             // hold is about to read: the slot remembers it once it has armed the hold.
             if slotWidth > 0, holdArmed { Self.remember(height: height, width: slotWidth) } else { pendingRememberedHeight = height }
@@ -400,7 +401,7 @@ final class SidebarUpdatedCardHost: NSView {
         guard pageReported else {
             return heldHeight > 0 ? held : Self.rememberedHeight(width: slotWidth > 0 ? slotWidth : bounds.width)
         }
-        let content = island.contentHeight
+        let content = island.contentHeight(width: slotWidth > 0 ? slotWidth : bounds.width) // the width this pass gives
         // The hold lasts while the words load; once they are final the card is as tall as they are (u51892
         // review F1: the card's height varies with its change line, so a taller card remembered from the last
         // showing stood with a blank band above shorter words, its x above their title).
@@ -413,7 +414,7 @@ final class SidebarUpdatedCardHost: NSView {
     /// page's reported height up from the bottom even while the slot holds more room than that.
     private var wordsTop: CGFloat {
         let card = cardRect
-        guard anchor != .top, !previewIsOpen, let content = island?.contentHeight, content > 0 else { return card.minY }
+        guard anchor != .top, !previewIsOpen, let content = island?.contentHeight(width: bounds.width), content > 0 else { return card.minY }
         return max(card.minY, bounds.maxY - content)
     }
 
@@ -551,9 +552,8 @@ final class SidebarUpdatedCardHost: NSView {
         didSet { if standsOffRest != oldValue { needsLayout = true } }
     }
 
-    /// Whether the native frost shows under the page: only while the card or its open preview stands over the
-    /// rows, which the page's own blur cannot reach (Leo 2026-11-08: "we should be able to keep it as glass").
-    func frosts(preview: CGFloat) -> Bool { preview > 0 || closingHeight != nil || heldOffset != nil || standsOffRest }
+    /// Whether the native frost shows: always under a native card, else when over rows.
+    func frosts(preview: CGFloat) -> Bool { island?.paintsOwnGlass == false || preview > 0 || closingHeight != nil || heldOffset != nil || standsOffRest }
 
     /// Whether the card's glass covers `windowPoint`: the rows under it light nothing and open no card
     /// (``SidebarListView/hoverOccluded``).

@@ -804,12 +804,30 @@
       };
     }
 
+    // A tab the person links is `cmux-nightly://tab/tab_…` (any cmux
+    // scheme, `cmux://tab/…` too): its id is the tab_ id.
+    function tabIdOf(id) {
+      const text = String(id).trim();
+      const link = /^cmux[a-z0-9.+-]*:\/\/tab\/([^/?#\s]+)\/?(?:[?#]|$)/i.exec(text);
+      return link ? decodeURIComponent(link[1]) : text;
+    }
+
     async function pageById(id) {
       if (id instanceof core.Page) return id;
+      id = tabIdOf(id);
       // Any tab tabs.list({ all: true }) lists can be attached (a claim).
       const list = await session.call("tabs.list", { all: true });
-      if (!list.some((t) => t.targetId === String(id))) throw new Error(`No open tab with id ${JSON.stringify(String(id))}; see tabs.list()`);
-      const page = session.pageFor(String(id));
+      if (!list.some((t) => t.targetId === id)) {
+        // A tab_ id is a cmux app tab: a headless session never lists one.
+        const appTab = /^tab_[0-9a-f]+$/i.test(id) && list.length > 0 && !list.some((t) => /^tab_/.test(t.targetId));
+        throw new Error(
+          `No open tab with id ${JSON.stringify(id)}; see tabs.list()` +
+            (appTab
+              ? `. ${id} is a cmux app tab and this session runs in its own headless browser: open a session on the app's tabs (browser_repl_open {session: "NAME", engine: "cef"}) and tabs.use it there, or drive it with \`cmux browser ${id} <verb>\``
+              : ""),
+        );
+      }
+      const page = session.pageFor(id);
       await page._syncInfo().catch(() => {});
       return page;
     }

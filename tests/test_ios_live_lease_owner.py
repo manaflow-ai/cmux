@@ -178,6 +178,22 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/2", r.stderr)
         self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
 
+    def test_a_host_marked_no_slots_takes_no_slot_and_the_take_moves_on(self) -> None:
+        # A host its operator took out of ios-live (IOS_LIVE_ROOT/no-slots), still named in a pool list: the take goes
+        # on to the next host and says why, as for a controller member's Mac.
+        hosts = self.tmp / "hosts"
+        hosts.mkdir()
+        (self.tmp / "bin" / "reach").write_text(
+            '#!/usr/bin/env bash\nh="$1"; shift\nmkdir -p "$FAKE_HOSTS/$h"\n'
+            'HOME="$FAKE_HOSTS/$h" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
+        env = dict(FAKE_HOSTS=str(hosts), IOS_LIVE_HOSTS="busy,other")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "busy/1")
+        (hosts / "busy" / "ios-live" / "no-slots").write_text("")
+        r = self.call("b", "lease", "take", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "other/1")
+        self.assertIn("this host takes no ios-live work", r.stderr)
+
     def test_a_controller_member_host_takes_no_slot_and_runs_nothing(self) -> None:
         # A signing-only Mac that holds a build controller member's secrets, still named in ios-live's pool list: a take
         # could build and run any agent's patch beside those secrets. host.sh sees the member's directory
