@@ -2146,26 +2146,11 @@ async fn dispatch_method(
             // forge durable message records in another session's journal. A paired
             // `client` device is served as a peer too (`pairing::origin_of`), so the
             // proof is the peer token, not the origin.
-            let message_sender =
-                (conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web)
-                    .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
-                    .flatten()
-                    .and_then(|raw| {
-                        let mut sender: crate::protocol::MessageSender =
-                            serde_json::from_value(raw.clone()).ok()?;
-                        sender.display_name =
-                            sender.display_name.filter(|n| crate::session_handle::valid(n));
-                        if sender.name.is_empty() || sender.session_id.is_empty() {
-                            return None;
-                        }
-                        let mut sender = serde_json::to_value(sender).ok()?;
-                        crate::prompt_provenance::links::copy_peer(
-                            &mut sender,
-                            raw,
-                            provenance.as_ref(),
-                        );
-                        Some(sender)
-                    });
+            let from_peer = conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web;
+            let message_sender = from_peer
+                .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
+                .flatten()
+                .and_then(|raw| crate::prompt_provenance::links::peer(raw, provenance.as_ref()));
             let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and
             // the owner only: a person's prompt neither replaces nor is replaced.

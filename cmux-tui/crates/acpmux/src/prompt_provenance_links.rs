@@ -37,6 +37,19 @@ pub(super) fn inbox(record: &mut Value, id: &str, provenance: &Value, meta: Opti
 
 /// An authenticated peer knows the native session id and tab. Retain only
 /// canonical links for the sender that peer stamped, after wire validation.
+/// A peer daemon's `messageSender` as this daemon records it: a valid display name only, none
+/// without a name and session, and its agent link when the provenance names the same session.
+pub(crate) fn peer(raw: &Value, provenance: Option<&Value>) -> Option<Value> {
+    let mut sender: crate::protocol::MessageSender = serde_json::from_value(raw.clone()).ok()?;
+    sender.display_name = sender.display_name.filter(|n| crate::session_handle::valid(n));
+    if sender.name.is_empty() || sender.session_id.is_empty() {
+        return None;
+    }
+    let mut sender = serde_json::to_value(sender).ok()?;
+    copy_peer(&mut sender, raw, provenance);
+    Some(sender)
+}
+
 pub(crate) fn copy_peer(sender: &mut Value, raw: &Value, provenance: Option<&Value>) {
     let (session, harness) = super::sender_of(provenance);
     if session.is_none() || session.as_deref() != sender["sessionId"].as_str() {
