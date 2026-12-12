@@ -158,8 +158,12 @@ pub fn read_lines(
         let Some(mut who) = who(&kind, &text) else {
             continue;
         };
+        // Retired links still identify words from another person or agent.
+        let author_key = key
+            .as_deref()
+            .map(|k| optchat_host::db::retired_key(k).unwrap_or(k));
         if who == "person"
-            && let Some(marked) = key.as_ref().and_then(|k| authors.get(k))
+            && let Some(marked) = author_key.and_then(|k| authors.get(k))
         {
             who = if marked == "agent" { "agent" } else { "other" };
         }

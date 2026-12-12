@@ -317,7 +317,18 @@ impl Brain {
                 .get(&self.settings.membership.participant)
                 .copied()
                 .unwrap_or(0);
-            let from = self.handled.max(cursor);
+            // A restored local Home can keep its id while reverting to a
+            // shorter history. Only a durable position beyond a complete
+            // snapshot proves this. A lagging read receipt alone is normal.
+            let rewind = summary.owner == cmux_conversation::OWNER_LOCAL
+                && self.state.logged_seq > summary.last_seq
+                && cursor <= summary.last_seq
+                && messages.last().map_or(0, |m| m.seq) == summary.last_seq;
+            let from = if rewind {
+                cursor
+            } else {
+                self.handled.max(cursor)
+            };
             let mut pending: Vec<Message> =
                 messages.iter().filter(|m| m.seq > from).cloned().collect();
             // Page back until the first missing message is in hand.
@@ -332,10 +343,33 @@ impl Brain {
                 merged.append(&mut pending);
                 pending = merged;
             }
-            Ok::<_, OpError>((summary, messages, pending, from))
+            if rewind && (from + 1..=summary.last_seq).ne(pending.iter().map(|m| m.seq)) {
+                return Err(OpError::Transport(
+                    "incomplete restored conversation".into(),
+                ));
+            }
+            Ok::<_, OpError>((summary, messages, pending, from, rewind))
         })();
         match fetched {
-            Ok((summary, messages, pending, from)) => {
+            Ok((summary, messages, pending, from, rewind)) => {
+                // Finish paging before changing durable state. Even an empty
+                // restore must accept the very next message after a restart.
+                if rewind {
+                    let mut next = self.state.clone();
+                    next.logged_seq = from;
+                    let writes = self.file.writes(&next);
+                    if let Err(e) = self.chat.rewind_conversation(&conversation, from, &writes) {
+                        (self.log)(&format!("restoring the Chief conversation failed: {e}"));
+                        self.drop_daemon();
+                        return;
+                    }
+                    (self.log)(&format!(
+                        "Chief position {} exceeds the restored history ending at {}. Reading after {from}",
+                        self.state.logged_seq, summary.last_seq
+                    ));
+                    self.file.committed(&writes);
+                    self.state = next;
+                }
                 for m in messages.iter().chain(pending.iter()) {
                     if m.author == self.settings.membership.participant {
                         self.mux_messages.insert(m.id.clone());
