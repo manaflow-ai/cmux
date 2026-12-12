@@ -1151,11 +1151,14 @@ final class ChatScrollBench: NSObject {
         let store = list.store
         if port.topHolding() {
             stats.topHold += 1
-            if let before = topHoldOffset, abs(before - offset) > 0.5 { stats.topHoldMoves += 1 }
-            topHoldOffset = offset
+            // By the rows as drawn (a page going in above moves the offset and no row).
+            var drawn: [String: CGFloat] = [:]
+            for row in rows { drawn[row.id] = row.frame.minY - offset }
+            if drawn.contains(where: { id, y in topHoldDrawn[id].map { abs($0 - y) > 0.5 } ?? false }) { stats.topHoldMoves += 1 }
+            topHoldDrawn = drawn
             return
         }
-        topHoldOffset = nil
+        topHoldDrawn = [:]
         guard !port.topBusy(), firstRowOnScreen(rows, list, offset: offset, bandTop: bandTop, bandBottom: bandBottom) else { return }
         let first = list.layout.items.first?.id
         if store.hasEarlierHistory || store.turnsOnDisk > 0 || list.steadyWaitingTurns > 0 {
@@ -1165,7 +1168,7 @@ final class ChatScrollBench: NSObject {
         }
         topLandedFirst = first
     }
-    private var topHoldOffset: CGFloat?
+    private var topHoldDrawn: [String: CGFloat] = [:]
 
     private func waitUntilLoaded(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, _ now: CFTimeInterval) {
         let store = list.store

@@ -1471,6 +1471,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         endFoldHold(force: true)
         guard !toTop else {
             stopChase()
+            let wasFollowing = surface.following
             surface.following = false
             topLanding = false
             endTopSwap()
@@ -1504,6 +1505,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if goToTop(animated: animated) { return }
             // The chat's first page is still on the Mac: the reader stays where they are until it is on
             // this phone, and then goes there in the one motion. Never to the oldest row held, never page by page.
+            // A reader on the newest row goes on following it meanwhile.
+            surface.following = wasFollowing
             holdForTop(animated: animated)
             return
         }
@@ -1684,20 +1687,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             context.cgContext.translateBy(x: -bounds.minX, y: -bounds.minY)
             scrollView.layer.render(in: context.cgContext)
         }
-        let cover = UIImageView(image: image)
-        cover.frame = scrollView.frame
+        // The picture shows from the top bar's bottom edge down: above it the rows are under the system's
+        // scroll edge, which a picture over the list has none of (rows passed sharp under the clock, 2026-12-12).
+        let under = max(0, headerBottom - scrollView.frame.minY)
+        let cover = UIView(frame: scrollView.frame.inset(by: UIEdgeInsets(top: under, left: 0, bottom: 0, right: 0)))
+        cover.clipsToBounds = true
         cover.isUserInteractionEnabled = false
+        let picture = UIImageView(image: image)
+        picture.frame = CGRect(x: 0, y: -under, width: bounds.width, height: bounds.height)
         // The picture has no background of its own (the rows are drawn on the list's): without one, the page
         // arriving shows through it and the two sets of rows overlap (seen in the frame sheets, 2026-12-10).
-        cover.backgroundColor = scrollView.backgroundColor ?? .cmuxMobileBackground
+        picture.backgroundColor = scrollView.backgroundColor ?? .cmuxMobileBackground
+        cover.addSubview(picture)
         host.insertSubview(cover, aboveSubview: scrollView)
         topCover = cover
         // The first page lands within a frame or two (it is on this phone); a picture that is
         // still standing after a second covers rows the reader could be reading.
         Task { @MainActor [weak self, weak cover] in
             try? await Task.sleep(for: .seconds(1))
-            guard let self, let cover, self.topCover === cover, cover.layer.animation(forKey: Self.topSwapKey) == nil,
-                  !self.topCoverLeaving else { return }
+            guard let self, let cover, self.topCover === cover, !self.topCoverLeaving else { return }
             self.runTopSwap(cover: cover, listArrives: false)
         }
         return cover
@@ -1735,10 +1743,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak cover] in
+            if let self, self.scrollView.layer.animation(forKey: Self.topSwapKey) == nil { self.scrollView.layer.mask = nil }
             guard motion.coverTravels else { return }
             cover?.removeFromSuperview()
             if let self, self.topCover === cover { self.topCover = nil }
             self?.topCoverLeaving = false
+        }
+        if listArrives, motion.arrive > 0 {
+            // The page arriving shows from the top bar's bottom edge down while it travels: the system's
+            // scroll edge is the list's own sublayer and travels with it.
+            let under = max(0, headerBottom - scrollView.frame.minY)
+            let shown = CALayer()
+            shown.backgroundColor = UIColor.black.cgColor
+            shown.frame = scrollView.bounds.inset(by: UIEdgeInsets(top: under, left: 0, bottom: 0, right: 0))
+            scrollView.layer.mask = shown
         }
         if listArrives, motion.arrive > 0, motion.coverTravels {
             // The page and the picture of the rows left move as one sheet, edge to edge, along the scroll's path.
@@ -1763,7 +1781,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             leave.duration = motion.duration
             leave.fillMode = .forwards
             leave.isRemovedOnCompletion = false
-            cover.layer.add(leave, forKey: Self.topSwapKey)
+            (cover.subviews.first ?? cover).layer.add(leave, forKey: Self.topSwapKey)
         }
         CATransaction.commit()
         #if DEBUG
@@ -1788,6 +1806,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 lastOffsetY = scrollView.contentOffset.y
             }
         }
+        scrollView.layer.mask = nil
         topCover?.removeFromSuperview()
         topCover = nil
     }
@@ -1838,6 +1857,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Jump to top, when the list can go there now: the chat's first page is on this phone (on disk, or
     /// read ahead from the Mac and kept) or its first turn is in the store. False: it is still on the Mac.
     private func goToTop(animated: Bool) -> Bool {
+        // After a hold the reader may be following the newest row again: the list's reload for the first
+        // page would put a following chat back on its newest turns (`collapseToNewest`), and the jump
+        // ended where it began (a slot, 2026-12-12).
+        let wasFollowing = surface.following
+        stopChase()
+        surface.following = false
         let route = ChatJumpTop.route
         // `swap` has no motion under Reduce Motion; the others dissolve, and `cut` has no picture of the rows left.
         let still = reducesMotion()
@@ -1854,7 +1879,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             return true
         }
         topLanding = false
-        guard !list.pagesToTop else { return false }
+        guard !list.pagesToTop else {
+            // Not yet (the store is busy with another page): the reader is where they were.
+            surface.following = wasFollowing
+            return false
+        }
         // The chat's first turn is in the store (or the list does not page): it goes there.
         topInMemory(cover: covers ? makeTopCover() : nil, animated: animated)
         return true
