@@ -91,8 +91,8 @@
 //! One model request per probe (gui-429-finish's live storm, 2026-11-19: each probe sent two
 //! full-context bodies). A turn that fails on the limit takes about a second (Claude Code's own
 //! retries), and another agent's notice steered into it meanwhile. While the chat has a strike, no
-//! notice steers into its turn (`inbox.rs`): what comes in waits for the turn's end, then the next
-//! probe carries it or it goes in after the one that succeeds.
+//! agent message steers into its turn, whether sent directly, queued, or carried by an inbox
+//! notice. The next probe carries it or it goes in after the one that succeeds.
 //!
 //! A held chat sleeps (Leo, 2026-11-22, of ~250 awake agent sessions on the fleet: "thats
 //! extremely dumb. simply clear th nonsense. theres noway tere's >100 of actually needed stuff
@@ -251,7 +251,8 @@ impl RateHold {
     }
 
     /// Whether the limit has the chat: held, parked, or with a strike. A Stop parks such a chat
-    /// ([`Hub::park_at_stop`]).
+    /// ([`Hub::park_at_stop`]). Agent messages wait through the probe because the backoff
+    /// expires before the probe starts and only a successful turn clears its strikes.
     pub(super) fn limited(&self) -> bool {
         let s = self.lock();
         s.until.is_some() || s.parked.is_some() || s.strikes > 0

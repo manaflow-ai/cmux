@@ -1091,6 +1091,16 @@ jobs:
             /scripts/ci/reset-stale-submodules.sh
             /scripts/cmux-next/pin-cmux-tui.sh
             /.gitmodules
+            scripts/ci/base_red_skip.py
+            scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
+            scripts/ci/cmux-next-steps/path-route-report-a-probe-that-failed-open.sh
+            scripts/ci/cmux-next-steps/path-route-summarize-the-same-tree-cmux-tui.sh
+            scripts/ci/cmux-next-steps/write-tree-wait-marker.sh
+            scripts/ci/deadline_http.py
+            scripts/ci/github_refusal.py
+            scripts/ci/pool-token-pick.sh
+            scripts/ci/reset-stale-submodules.sh
+            scripts/cmux-next/pin-cmux-tui.sh
       - name: Pause before the checkout retry
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
@@ -6112,6 +6122,44 @@ jobs:
           submodules: false
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      # GitHub's workflow token shares one installation hour across the repository's jobs. The REF and
+      # reuse lookups are reads, so use the CI pool's separate installation hours before that shared fallback.
+      - name: Check out the CI pool mint for GitHub API reads
+        id: hybrid-ref-pool-checkout
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci for the CI pool mint
+        id: hybrid-ref-pool-overlay
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .ci-pool-mint/scripts/ci
+      - name: Mint the CI pool tokens for GitHub API reads
+        id: hybrid-ref-pool-mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
       # Why: note-304
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
@@ -6143,7 +6191,8 @@ jobs:
         # Why: note-306
         timeout-minutes: 12
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           # Why: note-307
           HYBRID_REF_SETTINGS: |
             CMUX_NEXT_CONFIGURATION=Release
@@ -6162,7 +6211,8 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           # Why: note-308
           SKIP_REASON: ${{ inputs.no_reuse == true && 'no_reuse dispatch' || steps.hybrid-ref.outputs.compile == 'true' && 'a REF capture needs a real compile' || format('{0}', vars.CI_NEXT_DEV_PRODUCT_REUSE) == '0' && 'vars.CI_NEXT_DEV_PRODUCT_REUSE is 0' || '' }}
           # Why: note-309
@@ -6190,7 +6240,8 @@ jobs:
           CMUX_TUI_TREE_WAIT_SECONDS: "120"
           # Why: note-312
           CMUX_TUI_TREE_PUBLISHER_SHA: ${{ inputs.same_tree_sha == '' && github.event_name != 'pull_request' && github.sha || '' }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
         run: scripts/cmux-next/pin-cmux-tui.sh fetch
 
       - name: Install Rust (diff sidecar)

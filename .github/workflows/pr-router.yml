@@ -1152,6 +1152,20 @@ jobs:
     permissions:
       contents: read
 
+  # The nightly simulation (nightly-sim.yml), seconds on one Linux runner, on every head that touches the nightly
+  # workflows or the scripts they start, drafts included, as its own pull_request trigger did before it joined the plan
+  # (scripts/ci/pr_router.json "nightly-sim.yml"). Not behind fast gates: it is cheaper than waiting for them.
+  nightly-sim:
+    name: nightly-sim
+    needs: route
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'nightly-sim.yml') }}
+    uses: ./.github/workflows/nightly-sim.yml
+    concurrency:
+      group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-nightly-sim-${{ needs.route.outputs.qkey || github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+
   compile-preflight:
     # The build a change can break, on every tier (Leo, 2026-11-27: "surely we can just have legit build fail
     # preflight checks"). No tier rule and no `start` gate: the land tier's cheap and none tiers skip every other
