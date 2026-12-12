@@ -3,7 +3,6 @@
 #
 #   nightly-source.sh pack SHA OUTDIR     (resolve-nightly-cmux-tui-client, from its mirror-served checkout)
 #   unpack.sh unpack SHA DIR              (every job that checks out the build ref, before actions/checkout)
-#   nightly-source.sh mirror SHA MIRROR   (the same jobs, before the download: a host git mirror that holds SHA)
 #
 # Why: Leo, "are nightlies not publishin? where the priority?" and "can you help us on the nightlies :o".
 # Run 46101546346 (NIGHTLY 4610154634601) made about 8 github.com git fetches, three of them for the
@@ -23,8 +22,8 @@ set -euo pipefail
 mode="${1:-}"
 sha="${2:-}"
 dir="${3:-}"
-[[ "$mode" =~ ^(pack|unpack|mirror)$ && "$sha" =~ ^[0-9a-f]{40}$ && -n "$dir" ]] || {
-  echo "usage: $0 pack|unpack|mirror SHA DIR" >&2
+[[ "$mode" =~ ^(pack|unpack)$ && "$sha" =~ ^[0-9a-f]{40}$ && -n "$dir" ]] || {
+  echo "usage: $0 pack|unpack SHA DIR" >&2
   exit 2
 }
 
@@ -138,57 +137,6 @@ unpack() {
   rm -rf "$src"
   say "checked out $sha from this run's pack in $((SECONDS - started)) s"
   echo "github.com git fetches this job: 0 (build source from this run's pack)"
-  [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "ok=true" >>"$GITHUB_OUTPUT"
-}
-
-mirror() {
-  # The same sparse checkout as unpack, with the objects lent by the host's git mirror (DIR) through
-  # objects/info/alternates, as .github/actions/mirror-checkout does: no 350 MB artifact download and no
-  # index-pack. On the owned Linux hosts on 2026-12-05 the download took up to 300 s and the unpack 17 s
-  # to over 5 min; this took 11 to 18 s on the same hosts and commit. The objects are the same by hash, so
-  # the tree is the same. Any failure removes what it made and leaves ok unset: the download and unpack run.
-  local m="$dir" ws="${GITHUB_WORKSPACE:-$PWD}" started=$SECONDS made_git=0
-  export GIT_NO_LAZY_FETCH=1
-  mg() { git -c safe.directory="$m" --git-dir="$m" "$@"; }
-  mg cat-file -e "$sha^{commit}" 2>/dev/null || {
-    say "the host mirror lacks $sha; this run's pack serves it"
-    return 1
-  }
-  mkdir -p "$ws"
-  cd "$ws"
-  [[ -d .git ]] || made_git=1
-  mirror_undo() {
-    trap - ERR INT TERM
-    if ((made_git)); then
-      rm -rf .git
-    else
-      git config --unset core.sparseCheckout 2>/dev/null || true
-      git config --unset core.sparseCheckoutCone 2>/dev/null || true
-      rm -f .git/index.lock .git/info/sparse-checkout
-    fi
-  }
-  trap 'mirror_undo' ERR
-  trap 'say "stopped by a signal; undoing the checkout"; mirror_undo; exit 130' INT TERM
-  git init -q .
-  local url="${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}"
-  git remote get-url origin >/dev/null 2>&1 && git remote set-url origin "$url" || git remote add origin "$url"
-  rm -f .git/index.lock .git/shallow.lock
-  mkdir -p .git/objects/info .git/info
-  grep -qsx "$m/objects" .git/objects/info/alternates || echo "$m/objects" >>.git/objects/info/alternates
-  git cat-file -e "$sha^{commit}"
-  # The lean patterns of the build commit itself (the workspace has no checkout yet).
-  if ! mg show "$sha:.github/checkout-lean.json" 2>/dev/null |
-    python3 -I -c 'import json,sys; print("\n".join(json.load(sys.stdin)["sparse_checkout"]))' >.git/info/sparse-checkout 2>/dev/null; then
-    printf '%s\n' '/*' '!/cmux-next-ios/verify/' >.git/info/sparse-checkout
-  fi
-  git config core.sparseCheckout true
-  git config core.sparseCheckoutCone false
-  git -c advice.detachedHead=false checkout -q --force --detach "$sha"
-  git clean -ffdxq
-  [[ "$(git rev-parse HEAD)" == "$sha" ]]
-  trap - ERR INT TERM
-  say "checked out $sha from the host git mirror in $((SECONDS - started)) s"
-  echo "github.com git fetches this job: 0 (build source from the host git mirror)"
   [[ -z "${GITHUB_OUTPUT:-}" ]] || echo "ok=true" >>"$GITHUB_OUTPUT"
 }
 
