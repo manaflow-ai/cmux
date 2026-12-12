@@ -335,7 +335,9 @@ fn a_footer_link_and_what_the_page_opens_name_the_reference() {
     assert!(is_agent_reference(id));
     assert!(!is_agent_reference(&format!("{id}\n")));
     assert!(opens_agent_chat("cmux-dev-tag://agent/claude/s1", "cmux-dev-tag"));
-    assert!(!opens_agent_chat("cmux://agent/claude/s1", "cmux-dev-tag"));
+    // A link minted in any cmux build opens in every other build.
+    assert!(opens_agent_chat("cmux://agent/claude/s1", "cmux-dev-tag"));
+    assert!(!opens_agent_chat("other://agent/claude/s1", "cmux-dev-tag"));
 }
 
 #[test]
