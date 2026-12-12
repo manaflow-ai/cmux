@@ -329,12 +329,15 @@ class SwiftPulls:
         self.cond = threading.Condition()
         self.waiting: list[dict] = []  # asked, not yet taken by a Mac
         self.answers: dict[str, dict | None] = {}  # id -> its answer (None until it comes), while its ask waits
+        self.started_at = time.monotonic()
         self.polled_at = 0.0  # when a Mac last asked for a job
 
     def ask(self, job: dict, timeout: float = PEER_SECONDS) -> dict:
         job = dict(job, id=secrets.token_hex(16))
         with self.cond:
-            if time.monotonic() - self.polled_at > PULL_STALE_S:
+            now = time.monotonic()
+            last_poll = self.polled_at if self.polled_at else self.started_at
+            if now - last_poll > PULL_STALE_S:
                 raise LookError(f"no display Mac has pulled a Swift job in {PULL_STALE_S} s (`pull --from` on the "
                                 f"ui-preview-swift holder)")
             self.waiting.append(job)
@@ -359,7 +362,9 @@ class SwiftPulls:
     def fresh(self) -> bool:
         """A Mac asked for a job within PULL_STALE_S: an ask now goes to it."""
         with self.cond:
-            return time.monotonic() - self.polled_at <= PULL_STALE_S
+            now = time.monotonic()
+            last_poll = self.polled_at if self.polled_at else self.started_at
+            return now - last_poll <= PULL_STALE_S
 
     def answer(self, job_id: str, doc: dict) -> bool:
         with self.cond:

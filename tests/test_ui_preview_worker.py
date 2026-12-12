@@ -698,11 +698,24 @@ class SwiftPullTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             web = FakeWorker(Path(tmp))
             web.swift_on, web.swift_peer = False, w.PULL
-            started = time.monotonic()
-            receipt = web.look(request())
-            self.assertLess(time.monotonic() - started, 5)
+            with mock.patch.object(w.time, "monotonic", return_value=w.PULL_STALE_S + 1):
+                started = time.monotonic()
+                receipt = web.look(request())
+                self.assertLess(time.monotonic() - started, 5)
             self.assertIsNone(receipt["posted_at"])
             self.assertIn("no display Mac has pulled a Swift job", receipt["error"])
+
+    def test_a_never_polled_mac_is_fresh_only_during_startup_grace(self):
+        with mock.patch.object(w.time, "monotonic", return_value=5.0):
+            pulls = w.SwiftPulls()
+        with mock.patch.object(w.time, "monotonic", return_value=94.0):
+            self.assertTrue(pulls.fresh())
+            with self.assertRaisesRegex(w.LookError, "did not answer in 0 s"):
+                pulls.ask({"sha": HEAD, "scenes": ["tabs"]}, timeout=0)
+        with mock.patch.object(w.time, "monotonic", return_value=95.1):
+            self.assertFalse(pulls.fresh())
+            with self.assertRaisesRegex(w.LookError, "no display Mac has pulled a Swift job"):
+                pulls.ask({"sha": HEAD, "scenes": ["tabs"]}, timeout=0)
 
     def test_a_result_is_taken_only_for_a_job_still_waiting(self):
         pulls = w.SwiftPulls()
