@@ -16,7 +16,7 @@ edits = [
     ('    if not _registry_lane_is_inert(root, test):\n        return False\n    stem = Path(test).stem',
      '    if not _registry_lane_is_inert(root, test, no_entry=True):\n        return False\n    stem = Path(test).stem'),
     ('        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        return False',
-     '        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif namer.startswith("scripts/") and namer.endswith((".sh", ".bash", ".zsh")):\n            hand = _files_naming(root, Path(namer).stem)\n            if hand is not None and not [n for n in hand if n != namer and referrer_role(n) not in ("documentation", "data")]:\n                continue\n        return False'),
+     '        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:\n            continue\n        elif namer.startswith("scripts/") and namer.endswith((".sh", ".bash", ".zsh")):\n            hand = _files_naming(root, Path(namer).stem)\n            if hand is not None and not [n for n in hand if n != namer and _may_run(root, n, namer)]:\n                continue\n        return False'),
     ('def _nothing_imports_test(root: Path, test: str) -> bool:',
      'def _nothing_imports_test(root: Path, test: str, references=None) -> bool:'),
     ('        if namer.endswith(".py"):\n            try:\n                text = (root / namer).read_text(encoding="utf-8", errors="replace")\n            except OSError:\n                return False\n            if _python_names(text, stem, imports_only=True) is False:',
@@ -34,7 +34,9 @@ edits = [
     ('                        and not (runner.endswith(_HASH_COMMENT_SUFFIXES)\n                                 and _shell_runner_names(root, runner, referrer) is False)',
      '                        and not _cites_only_in_comments(root, runner, referrer)'),
     ('                            if not [namer for namer in namers if namer != runner]:',
-     '                            if not [namer for namer in namers if namer != runner and referrer_role(namer) not in ("documentation", "data")]:'),
+     '                            if not [namer for namer in namers if namer != runner and _may_run(root, namer, runner)]:'),
+    ('def _cites_only_in_comments(root: Path, runner: str, test: str) -> bool:',
+     'def _may_run(root: Path, namer: str, target: str) -> bool:\n    if referrer_role(namer) in ("documentation", "data") or _cites_only_in_comments(root, namer, target):\n        return False\n    return not (namer.endswith(".py") and _python_runner_names(root, namer, target) is False)\n\n\ndef _cites_only_in_comments(root: Path, runner: str, test: str) -> bool:'),
 ]
 for old, new in edits:
     assert s.count(old) == 1, old
