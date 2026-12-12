@@ -47,6 +47,11 @@ OVERFLOW_SWITCH = re.compile(
     # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
     # The pull_request-only form takes the size-matched label the same way (pr-pipeline.yml, cmux#78288).
     r"(?:(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
+    # A measured job takes its size class's overflow pool while the switch is on (.github/runner-vocabulary.json; Leo,
+    # 2026-12-08: "do we have normalized labels etc that jobs expect or at least have good sizing for each"): the
+    # pool's members are derived shapes (tests/test_ci_runner_vocabulary.py), the switch still decides on or off.
+    r"(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*(?:fromJSON\(vars\.RUNNER_POOLS\)\.overflow_linux_[a-z0-9]+"
+    r"|\(\s*fromJSON\(vars\.RUNNER_POOLS\)\.overflow_linux_[a-z0-9]+\s*\|\|\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\))\s*\|\|\s*)?"
     # A job whose environment is empty on pull_request reads the switch there only (its protected-environment runs stay owned).
     # A pull_request-only CI_LINUX_SPLIT read keeps the overflow read after it pull_request-only too: ungated, a push run of
     # a protected-environment job would follow the switch (cmux-next.yml generated-files-base-red after cmux#79936).

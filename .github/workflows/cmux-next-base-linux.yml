@@ -389,7 +389,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-record-${{ github.sha }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
     container: ${{ '' }}
     # The markers' download takes seconds, its pushes up to 120 s each.
