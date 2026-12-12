@@ -52,8 +52,6 @@ public struct PaletteUiScene {
             while !settled {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             }
-            let sectionSummary = palette.model.sections.map { "\($0.title):\($0.rows.count)" }.joined(separator: ",")
-            print("PALETTE_CAPTURE query=\(palette.model.query) sections=\(sectionSummary) version=\(palette.model.resultsVersion) loading=\(palette.model.isLoading) ranking=\(palette.model.isRanking) \(content.captureDebugDescription)")
             // Observation schedules view updates on the main actor. The model is settled above, so apply the
             // settled rows synchronously before replacing the scroll host for bitmap capture.
             content.render()
