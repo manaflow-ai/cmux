@@ -559,6 +559,9 @@ export function ComposerContext({
       ? routeOnOwnCloud(route)
       : peerKinds[selectedComputer] === "cloud" ||
         (selectedComputer === initialComputer && summary?.hostKind === "cloud");
+  // The page's own acpmux is another of the person's machines (an SSH host, a Remote Space's computer), not Cloud:
+  // its `local` row is that machine, so Where reads it as another device, never This Mac (rs-int-18 run 3).
+  const routeOffMac = selectedComputer === "local" && routeElsewhere && !machineOnCloud;
   // Same list while it holds the same folders: the summary is remade on every chat change, and the folder menu groups
   // thousands of folders by repository (FolderPopover `groupByRepo`; bench/session-scale-typing.bench.ts).
   const madeFolders = useMemo(
@@ -979,7 +982,7 @@ export function ComposerContext({
   const placeName =
     waitingName ??
     (savedPick ? savedEnvironmentLabel(savedPick) : undefined) ??
-    (currentComputer?.kind === "local" ? t("composer.thisMac") : currentComputer?.label) ??
+    (currentComputer?.kind === "local" ? (routeOffMac ? ownName : undefined) ?? t("composer.thisMac") : currentComputer?.label) ??
     t(CONTEXT_LABELS.chooseComputer);
   const pickEnvironment = (id: string) => {
     if (pickCloudMachine(id)) return;
@@ -1073,7 +1076,7 @@ export function ComposerContext({
   };
   // Where it runs: Cloud (person's machine, a new one, or one from Machines…), Sandboxed, another machine (own, SSH), or this Mac.
   // Each machine sits under where it runs, so the Where chip never contradicts its neighbor.
-  const pickedOff = selectedComputer !== "local" && !savedPick;
+  const pickedOff = (selectedComputer !== "local" || routeOffMac) && !savedPick;
   // A page whose own route reaches its Cloud machine (Cmd+D beside a Cloud chat, a new tab in its workspace) starts there: Cloud, never This Mac (cmux#47677).
   const pageOnCloud = selectedComputer === "local" && !savedPick && machineOnCloud;
   // What the folder chip says (folderlessCloud.ts): Cloud with no folder is No folder, a valid start in a fresh machine folder, never Choose folder.
