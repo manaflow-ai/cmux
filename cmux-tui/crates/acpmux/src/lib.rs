@@ -375,6 +375,7 @@ pub mod working_set;
 #[cfg(unix)]
 pub use joined_model_plane::install_github_source;
 pub mod chat_secrets;
+pub(crate) mod create_phases;
 pub mod exit_record;
 /// When git on a Cloud machine cannot reach GitHub, told to the agent that starts or arrives there.
 pub mod github_arrival;
