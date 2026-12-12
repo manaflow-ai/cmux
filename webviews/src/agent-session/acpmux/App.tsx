@@ -173,7 +173,7 @@ import type { HeldCloneDraft } from "./localCloneStart";
 import { composerPlace } from "./composerPlace.experiment";
 import { useSessionCommands } from "./newtab/useSessionCommands";
 import { shownTemplate } from "./newtab/templates";
-import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff";
+import { dismissNewTabBoot, markDocumentBecameChat, newTabBootOutlivesPage } from "./newtab/bootHandoff";
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
@@ -10591,9 +10591,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
-  // never covers `#root`.
+  // never covers `#root`. A page loading a chat dismisses it at once, before the chat is drawn: the
+  // boot's text area kept focus and its caret over the loading transcript (newTabBootOutlivesPage).
+  const loadsChat = newTab === undefined || adoptingSession !== undefined || sessionSelection?.state === "pending";
   useLayoutEffect(() => {
-    if (!showsWhatItIs) return;
     const rendersMinimalNewTab =
       showNewTab &&
       !harnessesOpen &&
@@ -10603,8 +10604,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       !newTab.app &&
       !newTab.clock &&
       shownTemplate(newTab) !== "classic";
-    if (!rendersMinimalNewTab) dismissNewTabBoot();
-  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen]);
+    if (newTabBootOutlivesPage({ showsWhatItIs, rendersMinimalNewTab, loadsChat })) dismissNewTabBoot();
+  }, [showsWhatItIs, showNewTab, newTab, harnessesOpen, contextOpen, loadsChat]);
   // The extension picked to draw over the composer (`tabs.newTabApp`), until it could not show.
   const newTabApp = showNewTab ? pickedNewTabApp(newTab, newTabAppGone, newTabAdoptions) : undefined;
   /// The chat view (header, transcript, dock, composer) shows: no page or screen stands in.

@@ -129,6 +129,18 @@ function normalizeDirection(value: string | null | undefined): "forward" | "back
 }
 
 /**
+ * A document that became a chat (`markDocumentBecameChat`) is a chat when it reloads: the host's commit may
+ * still name it a New Tab page, but its boot composer would sit focused over the loading transcript.
+ */
+function documentBecameChat(win: Window): boolean {
+  try {
+    return win.sessionStorage?.getItem("__cmuxBecameChat") === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Activates the prerendered `#nt-boot` overlay when `window.__cmuxNewTabContext` describes a minimal
  * New Tab page. Returns the active handle, or `undefined` when left hidden (chat tabs, parked spares,
  * non-minimal templates).
@@ -136,7 +148,7 @@ function normalizeDirection(value: string | null | undefined): "forward" | "back
 export function initNewTabBoot(doc: Document = document, win: Window = window): NewTabBootHandle | undefined {
   const bootWin = win as BootWindow;
   const ctx = bootWin.__cmuxNewTabContext;
-  if (!isMinimalBootContext(ctx) || bootWin.__cmuxPageParked === true) return undefined;
+  if (!isMinimalBootContext(ctx) || bootWin.__cmuxPageParked === true || documentBecameChat(win)) return undefined;
 
   const section = doc.getElementById("nt-boot");
   const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement | null;
