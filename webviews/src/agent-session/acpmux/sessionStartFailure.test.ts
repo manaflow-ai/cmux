@@ -221,8 +221,9 @@ for (const [previous, outcome] of [
         discard: (id) => client.discard(id),
       });
       const requested = await fixture.requested;
+      const preflight = client.startedSession ?? client.ensureSession();
       const send = client.send("use the selected harness");
-      const settled = Promise.allSettled([start, send]);
+      const settled = Promise.allSettled([start, preflight, send]);
       if (outcome === "left") {
         recovery.invalidate();
         await client.select(fixture.previousSession!);
@@ -230,7 +231,7 @@ for (const [previous, outcome] of [
       if (outcome === "refused") fixture.rejectStart(new Error("selected harness failed to start"));
       else fixture.resolveStart(await fixture.answer(requested.method, requested.params));
 
-      const [opened, sent] = await settled;
+      const [opened, ready, sent] = await settled;
       const prompts = requests.filter((request) => request.method === "session/prompt");
       expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
       if (outcome === "opened") {
@@ -239,7 +240,9 @@ for (const [previous, outcome] of [
         expect(client.selectedSession).not.toBe(fixture.previousSession);
         expect(prompts.map((request) => request.params.sessionId)).toEqual([client.selectedSession]);
         expect(opened).toEqual({ status: "fulfilled", value: client.selectedSession });
+        expect(ready).toEqual(opened);
       } else {
+        expect(ready.status).toBe("rejected");
         expect(sent.status).toBe("rejected");
         expect(prompts).toEqual([]);
       }

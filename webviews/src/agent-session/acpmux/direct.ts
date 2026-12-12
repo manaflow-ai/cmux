@@ -12754,9 +12754,9 @@ export class AcpmuxDirectClient {
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
   }
-  /** `send`'s `shown`; none mid-start. */
+  /** The chat ready for an in-frame send. */
   get startedSession(): string | undefined {
-    return this.creating ? undefined : this.selectedSessionId;
+    return this.creating || this.pendingPaneStart?.() ? undefined : this.selectedSessionId;
   }
   /// Latest new chat and its start visit, whose prior sends are its own (startingSends.ts
   /// `startingIn`).
@@ -13268,7 +13268,7 @@ export class AcpmuxDirectClient {
     )
       throw new Error(translate("error.reviewContinuation"));
     // A shown chat sends in-frame unless its replacement is still opening.
-    const shown = this.creating || this.pendingPaneStart?.() ? undefined : this.selectedSessionId;
+    const shown = this.startedSession;
     const sessionId = shown ?? (await this.ensureSession(sendHold));
     // No chat: sender gets the prompt back.
     if (!sessionId) throw new Error(translate("error.notOpen"));
