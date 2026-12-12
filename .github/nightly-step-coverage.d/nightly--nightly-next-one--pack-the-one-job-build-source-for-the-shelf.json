@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Pack the one-job build source for the shelf",
+  "plumbing": true
+}
