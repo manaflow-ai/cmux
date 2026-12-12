@@ -110,7 +110,8 @@ pub(super) fn read_answer(
         |text: &str| serde_json::from_str::<Value>(text.trim()).ok().filter(Value::is_object);
     let exit = code.unwrap_or(1);
     match parsed(stdout) {
-        Some(mut answer) if answer.get("error").is_none() => {
+        // A turn's answer (its `error` a failed turn's words); `{"error": {...}}` is a refusal.
+        Some(mut answer) if !answer.get("error").is_some_and(Value::is_object) => {
             let exit = answer.get("exit").and_then(Value::as_i64).map_or(exit, |exit| exit as i32);
             if let Some(object) = answer.as_object_mut() {
                 object.remove("exit");
