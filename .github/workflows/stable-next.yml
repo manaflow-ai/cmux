@@ -423,9 +423,11 @@ jobs:
     # Only submits and waits: the measurement runs on the M4 Pro its cmux-ci labels pick (measure + macos-27
     # + ram48 + cmux), never here. mac-gui (#61222) also takes M6 minis, which the old M6 refusal then failed
     # (run 46870053777); a re-run's Blacksmith route had no cmux-ci and failed closed.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 600
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
       - name: Name the submitting runner (the measuring host is the step's M4 Pro)
         run: |
@@ -743,6 +745,7 @@ jobs:
             scripts/ci/fresh_home_launch_smoke.py
             scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -803,6 +806,7 @@ jobs:
             scripts/ci/fresh_home_launch_smoke.py
             scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh

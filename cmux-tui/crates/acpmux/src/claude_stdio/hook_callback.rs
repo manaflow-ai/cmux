@@ -169,10 +169,10 @@ impl Translator {
     async fn continue_stop(&self, input: &Value) -> Value {
         let cwd = input["cwd"].as_str().map(std::path::PathBuf::from);
         let read = tokio::task::spawn_blocking(move || {
-            cwd.and_then(|cwd| crate::hub::stop_condition::worktree_fingerprint(&cwd))
+            cwd.and_then(|cwd| crate::stop_continue::worktree_fingerprint(&cwd))
         });
         let fingerprint =
-            match tokio::time::timeout(crate::hub::stop_condition::FINGERPRINT_LIMIT, read).await {
+            match tokio::time::timeout(crate::stop_continue::FINGERPRINT_LIMIT, read).await {
                 Ok(Ok(f)) => f,
                 _ => None,
             };
@@ -186,8 +186,8 @@ impl Translator {
             && self.stop_condition.load(std::sync::atomic::Ordering::Relaxed)
             && input["hook_event_name"].as_str() == Some("Stop")
         {
-            if !crate::hub::stop_condition::continue_enabled() {
-                let answer = async { crate::hub::stop_condition::repeat_stop(input) };
+            if !crate::stop_continue::continue_enabled() {
+                let answer = async { crate::stop_continue::repeat_stop(input) };
                 return within(deadline(STOP_TIMEOUT_S), answer, json!({})).await;
             }
             // Its git read is bounded by FINGERPRINT_LIMIT (2 s), inside the hook's 5 s.

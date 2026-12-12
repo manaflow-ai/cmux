@@ -455,6 +455,12 @@ class Scenario:
         thread = answer.get("threadId")
         if to != "here" and isinstance(first.get("machine_id"), str) and first["machine_id"]:
             MOVED_TO.add(first["machine_id"])
+        elif ok and to != "here":
+            # The move's answer names no machine (run 48874002873: teardown deleted 2 of the run's machines and left
+            # claude/twice's m_ac2fa4bb14e3a2d8fbca ready): ask where the chat sits now, before a bring-back forgets it.
+            on = self.where()
+            if on:
+                MOVED_TO.add(on)
         if ok and to != "here" and isinstance(thread, str) and thread:
             self.stub_claude_on_cloud(thread)
         if not ok and UNAVAILABLE in text:
@@ -987,8 +993,12 @@ def delete_machines(cli: Cli, ids, tag: str) -> dict:
     """Deletes each machine of IDS (`cloud machines delete`); {id: ok}."""
     done = {}
     for mid in sorted(ids):
-        code, ans, text = cli.bridge(["cloud", "machines", "delete", "--machine", mid, "--json"], 120, f"delete-{tag}")
-        done[mid] = code == 0 or code == 5  # 5: gone already
+        for wait in (120, 300):
+            code, ans, text = cli.bridge(["cloud", "machines", "delete", "--machine", mid, "--json"], wait, f"delete-{tag}")
+            done[mid] = code == 0 or code == 5  # 5: gone already
+            # 124: the bridge's delete outlived its wait (run 48874002873, m_de72797aac0232a7c53c at 120 s): once more, longer.
+            if code != 124:
+                break
         if not done[mid]:
             print(f"CMM {tag}: {mid} not deleted (exit {code}): {why(ans, text)[-160:]}", flush=True)
     print(f"CMM {tag}: deleted {sum(done.values())} of {len(done)} machines", flush=True)
