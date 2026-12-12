@@ -598,39 +598,5 @@ async fn a_chat_done_or_waiting_for_hours_does_not_count_toward_the_cap() {
         2,
         "the chat used now and the one asked now; never the one done for hours or waiting for hours"
     );
-    // Nothing that works is parked.
-    assert!(!super::super::residency::parked(
-        SessionStatus::Running,
-        true,
-        0,
-        false,
-        Some(hours_ago),
-        now
-    ));
-    assert!(!super::super::residency::parked(
-        SessionStatus::Ready,
-        false,
-        1,
-        false,
-        Some(hours_ago),
-        now
-    ));
-    assert!(!super::super::residency::parked(
-        SessionStatus::Ready,
-        false,
-        0,
-        true,
-        Some(hours_ago),
-        now
-    ));
-    assert!(!super::super::residency::parked(SessionStatus::Ready, false, 0, false, None, now));
-    assert!(super::super::residency::parked(
-        SessionStatus::Ready,
-        false,
-        0,
-        false,
-        Some(hours_ago),
-        now
-    ));
     hub.shutdown_all().await;
 }

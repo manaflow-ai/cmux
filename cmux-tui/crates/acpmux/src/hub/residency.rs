@@ -331,3 +331,25 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "residency_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod parked_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_chat_quiet_past_the_bound_with_nothing_below_it_is_parked() {
+        let now = 10 * 60 * 60 * 1000;
+        let hours_ago = Some(now - 3 * 60 * 60 * 1000);
+        let just_now = Some(now - PARKED_AFTER.as_millis() as u64 + 1);
+        // Nothing that works is parked: a turn open, a queued prompt, work below it, or never quiet.
+        assert!(!parked(SessionStatus::Running, true, 0, false, hours_ago, now));
+        assert!(!parked(SessionStatus::Ready, false, 1, false, hours_ago, now));
+        assert!(!parked(SessionStatus::Ready, false, 0, true, hours_ago, now));
+        assert!(!parked(SessionStatus::Ready, false, 0, false, None, now));
+        assert!(!parked(SessionStatus::Ready, false, 0, false, just_now, now));
+        // Ready, Idle or Waiting with nothing below it for hours is parked.
+        assert!(parked(SessionStatus::Ready, false, 0, false, hours_ago, now));
+        assert!(parked(SessionStatus::Idle, false, 0, false, hours_ago, now));
+        assert!(parked(SessionStatus::Waiting, false, 0, false, hours_ago, now));
+    }
+}
