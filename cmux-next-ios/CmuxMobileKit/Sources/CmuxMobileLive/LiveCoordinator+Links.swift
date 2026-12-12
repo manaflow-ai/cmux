@@ -1106,7 +1106,7 @@ extension LiveCoordinator {
     func publishPairing() {
         var state = focused.pairingState
         switch state {
-        case .idle, .held, .paired: break
+        case .idle, .paired: break
         default: if !asksPerson(about: focused) { state = .idle }
         }
         if pairingState != state { pairingState = state }
@@ -1136,12 +1136,7 @@ extension LiveCoordinator {
             guard let self, let session, session.currentLink === link else { return }
             self.setPairing(keys.takeReplaced() ? .waitingAfterNewKeys(mac: name) : .waiting(mac: name), for: session)
         }
-        // Held while the Mac's app decides: the link waits, and nobody is asked to approve anything.
-        let onHeld: @MainActor @Sendable () -> Void = { [weak self, weak session] in
-            guard let self, let session, session.currentLink === link, !session.pairingState.asksPerson else { return }
-            self.setPairing(.held(mac: name), for: session)
-        }
-        let outcome = Task.detached { await pairing.finish(auth, macID: macID, onHeld: onHeld, onWaiting: onWaiting) }
+        let outcome = Task.detached { await pairing.finish(auth, macID: macID, onWaiting: onWaiting) }
         return Task { @MainActor [weak self, weak session] in
             let outcome = await outcome.value
             guard let self, let session, session.currentLink === link else { return false }

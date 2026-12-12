@@ -1030,33 +1030,18 @@ final class ShellModel {
         }
         #endif
         if store.isOffline { return .offline }
-        var pairing = live?.pairingState
-        #if DEBUG
-        if let demoPairing { pairing = demoPairing }
-        #endif
-        return Self.pairingBanner(pairing, identity: live?.focusedMacID) ?? live?.banner
-    }
-
-    /// The banner a pairing state says, or nil (idle, paired: the link's own banner shows).
-    /// Pairing (verify/phone-approvals.md): "Approve this iPhone" only while the Mac asks its person
-    /// about this phone (``LinkPairing/asksPerson(_:)``); a Mac that only holds the phone while it
-    /// decides by itself says nothing here.
-    nonisolated static func pairingBanner(_ state: LinkPairing.State?, identity: String?) -> ConnectionBannerState? {
-        switch state {
-        case .waiting(let mac)?: .waitingForPairing(on: mac, identity: identity)
-        case .waitingAfterNewKeys(let mac)?: .waitingForPairingAfterNewKeys(on: mac, identity: identity)
-        case .denied(let mac)?: .failed("\(mac) did not allow this iPhone", identity: identity)
-        case .failed(let reason)?: .failed("Pairing failed: \(reason)", identity: identity)
-        // Held: the Mac decides by itself; the link's own loading state shows.
-        case .idle?, .held?, .paired?, nil: nil
+        // Pairing (verify/phone-approvals.md): the Mac asks the user the first time.
+        switch live?.pairingState {
+        case .waiting(let mac)?: return .waitingForPairing(on: mac, identity: live?.focusedMacID)
+        case .waitingAfterNewKeys(let mac)?: return .waitingForPairingAfterNewKeys(on: mac, identity: live?.focusedMacID)
+        case .denied(let mac)?: return .failed("\(mac) did not allow this iPhone", identity: live?.focusedMacID)
+        case .failed(let reason)?: return .failed("Pairing failed: \(reason)", identity: live?.focusedMacID)
+        default: return live?.banner
         }
     }
 
     #if DEBUG
     static var bannerDemo: String? { UserDefaults.standard.string(forKey: "cmux-mobile-banner-demo") }
-    /// DEBUG scenes only (`-cmux-mobile-demo pairing-*`): the pairing state a rehearsed `auth` left,
-    /// in place of the live link's.
-    var demoPairing: LinkPairing.State?
     #endif
 
     /// The banner has a button: live mode, or the DEBUG signed-out demo (its Sign in
