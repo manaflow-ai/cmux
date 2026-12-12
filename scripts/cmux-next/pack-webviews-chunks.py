@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stores the viewers' lazy chunks raw-deflated in the app (CMUX-570, app size).
 
-    pack-webviews-chunks.py WEBVIEWS_APP_DIR
+    pack-webviews-chunks.py [--pack-pane-css] WEBVIEWS_APP_DIR
 
 The markdown, diff and editor pages share one build, `Resources/markdown-viewer/webviews-app`;
 its `chunks/` folder (about 13 MB of JavaScript in about 470 files) is what their entries import.
@@ -9,6 +9,8 @@ The agent pane's `chunks/` (`CmuxNext_CmuxNextAgentPane.bundle/Contents/Resource
 about 4.6 MB: KaTeX, emoji data, the editors, the new-tab screen) are code `pane.js` imports when
 used, never at first paint; the same phase packs them, and acpmux's disk read of the pane
 (app_assets.rs) and its handler (AgentPaneSchemeHandler) inflate them as the pages' readers do.
+The agent pane also opts in to packing pane.css. Its JavaScript entry stays a loose file so
+Chromium can stream it to the parser.
 The app build ("Pack webviews-app chunks" phase of the cmux-next target) replaces each chunk with
 `<name>.deflate` (raw DEFLATE, level 9: the format pack-pages.mjs gives the pages' `__shared`
 scripts) in the built app, when that takes fewer 4 KiB disk blocks. Every reader inflates the
@@ -65,15 +67,15 @@ def write_atomic(path: Path, data: bytes) -> None:
         raise
 
 
-def pack_folder(app: Path) -> list[tuple[str, int, int]]:
-    """Packs every raw chunk under `app`/chunks that packs into fewer blocks.
+def pack_folder(app: Path, *, pack_pane_css: bool = False) -> list[tuple[str, int, int]]:
+    """Packs chunks and, when requested, pane.css if they fit in fewer blocks.
 
     Returns (path relative to `app`, raw bytes, packed bytes) for each packed file."""
-    chunks = app / "chunks"
+    paths = sorted((app / "chunks").rglob("*"))
+    if pack_pane_css:
+        paths.append(app / "pane.css")
     done = []
-    if not chunks.is_dir():
-        return done
-    for path in sorted(chunks.rglob("*")):
+    for path in paths:
         if path.is_symlink() or not path.is_file() or path.suffix not in PACKED_EXTENSIONS:
             continue
         raw = path.read_bytes()
@@ -93,14 +95,15 @@ def pack_folder(app: Path) -> list[tuple[str, int, int]]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("app", type=Path, help="the built app's markdown-viewer/webviews-app or agent-pane folder")
+    parser.add_argument("--pack-pane-css", action="store_true", help="also pack the agent pane's main stylesheet")
     args = parser.parse_args(argv)
     if not args.app.is_dir():
         print(f"pack-webviews-chunks: no {args.app}; nothing to pack")
         return 0
-    done = pack_folder(args.app)
+    done = pack_folder(args.app, pack_pane_css=args.pack_pane_css)
     raw = sum(item[1] for item in done)
     packed = sum(item[2] for item in done)
-    print(f"pack-webviews-chunks: packed {len(done)} chunks, {raw} -> {packed} bytes")
+    print(f"pack-webviews-chunks: packed {len(done)} files, {raw} -> {packed} bytes")
     return 0
 
 

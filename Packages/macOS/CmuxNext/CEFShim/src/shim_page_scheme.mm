@@ -571,21 +571,24 @@ class PageFactory : public CefSchemeHandlerFactory {
     if ((path.empty() || path == "/") && !entry_.empty()) path = "/" + entry_;
     if (parsed && ResolvePagePath(root_, path, &file, &mime)) {
       if (CefRefPtr<CefStreamReader> stream = CefStreamReader::CreateForFile(file)) {
-        CefResponse::HeaderMap headers = Headers();
-        for (auto& [name, value] : own_renderer) headers.emplace(name, value);
-        // A file named by its content (pane.css?h=...): every page of the renderer shares its parse.
-        if (IsContentHashedQuery(CefString(&parts.query).ToString())) headers.emplace("Cache-Control", kImmutableCacheControl);
-        return new CefStreamResourceHandler(200, "OK", mime, headers, stream);
+        return new CefStreamResourceHandler(200, "OK", mime, FileHeaders(parts, own_renderer), stream);
       }
     }
     // Not in the folder: its packed copy beside it, when the app build stored it so.
     if (parsed && ResolvePackedPagePath(root_, path, &file, &mime)) {
-      CefResponse::HeaderMap headers = Headers();
-      if (IsContentHashedQuery(CefString(&parts.query).ToString())) headers.emplace("Cache-Control", kImmutableCacheControl);
-      return new PackedFileResource(file, mime, headers);
+      return new PackedFileResource(file, mime, FileHeaders(parts, own_renderer));
     }
     static char kBody[] = "Not Found";
     return Respond(404, "Not Found", "text/plain", Headers(), kBody, sizeof(kBody) - 1);
+  }
+
+  CefResponse::HeaderMap FileHeaders(
+      const CefURLParts& parts, const std::vector<std::pair<std::string, std::string>>& own_renderer) const {
+    CefResponse::HeaderMap headers = Headers();
+    for (const auto& [name, value] : own_renderer) headers.emplace(name, value);
+    // A file named by its content (pane.css?h=...): every page of the renderer shares its parse.
+    if (IsContentHashedQuery(CefString(&parts.query).ToString())) headers.emplace("Cache-Control", kImmutableCacheControl);
+    return headers;
   }
 
   CefResponse::HeaderMap Headers() const {

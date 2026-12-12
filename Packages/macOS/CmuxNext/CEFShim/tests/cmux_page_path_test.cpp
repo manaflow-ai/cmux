@@ -399,6 +399,7 @@ int main() {
     std::string chunk = "export const view = 1;\n";
     for (int i = 0; i < 2000; ++i) chunk += "export function f" + std::to_string(i) + "() { return " + std::to_string(i) + "; }\n";
     mkdir((root + "/chunks").c_str(), 0700);
+    WriteBytes(root + "/pane.css.deflate", DeflateRaw(".chat{color:blue}"));
     WriteBytes(root + "/chunks/view.mjs.deflate", DeflateRaw(chunk));
     WriteBytes(root + "/chunks/raw.mjs", "raw");
     WriteBytes(root + "/chunks/raw.mjs.deflate", DeflateRaw("stale"));
@@ -410,6 +411,7 @@ int main() {
     symlink("../../outside/secret.mjs.deflate", (root + "/chunks/escape.mjs.deflate").c_str());  // leaves the root
     symlink("view.mjs.deflate", (root + "/chunks/other.mjs.deflate").c_str());  // another file's copy
     ServedPacked(root, real_root, "/chunks/view.mjs", "chunks/view.mjs.deflate", "text/javascript", chunk);
+    ServedPacked(root, real_root, "/pane.css", "pane.css.deflate", "text/css", ".chat{color:blue}");
     ServedPacked(base + "/root-link", real_root, "/chunks/view.mjs", "chunks/view.mjs.deflate", "text/javascript", chunk);
     // The file itself wins over a packed copy beside it (an incremental build copied it again).
     std::string file;
