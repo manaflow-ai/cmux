@@ -1,4 +1,5 @@
 @testable import CmuxNextAgentPane
+import CmuxNextDesign
 import Foundation
 import Testing
 import WebKit
@@ -65,6 +66,27 @@ struct WebProcessGroupsTests {
         let pidB = try #require(b.value(forKey: "_webProcessIdentifier") as? Int32)
         #expect(pidA != 0)
         #expect(pidA == pidB)
+    }
+
+    /// The hypothesis of the fill fix, observed in WebKit: the group's first page closes, and the next
+    /// page still runs in the process of the pages left (before: a new process, 2 for 3 live pages).
+    @Test func aPageOpenedAfterTheFirstPageClosedJoinsTheLivePagesProcess() async throws {
+        let groups = WebProcessGroups(pagesPerProcess: 8)
+        let pool = WKProcessPool()
+        let store = WKWebsiteDataStore.nonPersistent()
+        let first = groups.webView(for: Self.configuration(pool, store)) { WKWebView(frame: .zero, configuration: $0) }
+        let second = groups.webView(for: Self.configuration(pool, store)) { WKWebView(frame: .zero, configuration: $0) }
+        let third = groups.webView(for: Self.configuration(pool, store)) { WKWebView(frame: .zero, configuration: $0) }
+        try await Self.load(second)
+        try await Self.load(third)
+        WebViewRetirement.closePage(first)
+        #expect(groups.livePagesPerGroup == [2])
+        let next = groups.webView(for: Self.configuration(pool, store)) { WKWebView(frame: .zero, configuration: $0) }
+        try await Self.load(next)
+        let pids = try [second, third, next].map { try #require($0.value(forKey: "_webProcessIdentifier") as? Int32) }
+        #expect(pids[0] != 0)
+        #expect(Set(pids).count == 1)
+        #expect(groups.livePagesPerGroup == [3])
     }
 
     private static func configuration(_ pool: WKProcessPool, _ store: WKWebsiteDataStore) -> WKWebViewConfiguration {
