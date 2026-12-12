@@ -595,7 +595,7 @@ struct SettingsDisclosureStyle: DisclosureGroupStyle {
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.cmuxPressFill)
+            .buttonStyle(.plain)
             .accessibilityValue(Text(configuration.isExpanded ? "Expanded" : "Collapsed"))
             if configuration.isExpanded {
                 // Under the title, on the page's text column.

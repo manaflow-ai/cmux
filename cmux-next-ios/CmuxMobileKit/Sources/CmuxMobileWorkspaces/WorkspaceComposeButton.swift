@@ -230,7 +230,7 @@ struct WorkspaceComposeButton: View, Equatable {
                 .clipShape(.capsule)
                 .contentShape(.capsule)
         }
-        .buttonStyle(.cmuxPressGlass)
+        .buttonStyle(ComposePressStyle())
         // Dimmed with no Mac to take a workspace, never disabled: a disabled button takes no touch,
         // so a tap on it went through to the row under it (Aziz, 2026-12-09: "clicks go to the
         // workspace row underneath it" while the list was dimmed). It takes the tap and says why.
@@ -579,6 +579,14 @@ struct ComposeFades: Equatable {
     }
 }
 
+/// The button's press: it gives a little under the finger, as Slack's does before it opens.
+private struct ComposePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(theme.motion.press.unlessReduceMotion, value: configuration.isPressed)
+    }
+}
 
 /// The panel's rows that open in place.
 private enum ComposeSection: Hashable {

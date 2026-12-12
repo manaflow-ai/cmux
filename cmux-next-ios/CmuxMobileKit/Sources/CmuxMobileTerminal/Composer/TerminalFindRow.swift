@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxMobileDesign
 import SwiftUI
 import UIKit
 
@@ -18,7 +17,7 @@ struct TerminalFindRow: View {
                 } label: {
                     ComposerCircleLabel(systemImage: "xmark")
                 }
-                .buttonStyle(.cmuxPressGlass)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Hide Find Bar")
                 .accessibilityIdentifier("terminal.find.close")
 
@@ -81,7 +80,7 @@ struct TerminalFindRow: View {
                 .frame(width: TerminalDockMetrics.control, height: TerminalDockMetrics.control)
                 .contentShape(.rect)
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.plain)
         .disabled(model.findCount == 0)
         .opacity(model.findCount == 0 ? 0.4 : 1)
         .accessibilityLabel(label)
