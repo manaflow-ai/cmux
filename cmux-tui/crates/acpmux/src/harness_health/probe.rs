@@ -13,6 +13,39 @@ use wait_timeout::ChildExt;
 // cleaned up and the check reports an unknown/problem row. Agent starts do not depend on it.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+impl super::HarnessHealth {
+    pub(super) fn refresh_outdated(&mut self) {
+        let before = self.version.as_deref();
+        let after = self.latest.as_deref();
+        self.outdated =
+            advanced(before, after) && compatible_update(self.package.as_deref(), before, after);
+    }
+}
+
+pub(super) fn installed_program(s: &super::Subject) -> Option<String> {
+    use std::path::Path;
+    let mut found = if Path::new(&s.program).is_absolute() {
+        Path::new(&s.program).is_file().then(|| s.program.clone())
+    } else {
+        crate::config::which(&s.program)
+    };
+    // pi-acp speaks the protocol, but invokes pi from its PATH. Never probe the
+    // adapter as if it were the CLI or update a guessed target for an override.
+    if s.family == "pi"
+        && found.as_deref().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "pi-acp"))
+        && !s.unresolved.iter().any(|key| matches!(key.as_str(), "PATH" | "PI_ACP_PI_COMMAND"))
+    {
+        let env = crate::login_env::effective_for(Some("pi"), &s.env);
+        if !env.contains_key("PI_ACP_PI_COMMAND") {
+            found = match s.env.get("PATH") {
+                Some(path) => crate::config::which_in(path.as_ref(), "pi"),
+                None => crate::config::which("pi"),
+            };
+        }
+    }
+    found
+}
+
 /// Runs `argv` with the login environment plus `env`, no input and a timeout.
 /// Returns its exit status and output, or why it did not finish. The pipes
 /// are read as the program writes, and a timeout ends its whole process

@@ -74,6 +74,10 @@ pub(crate) fn permission_modes(
     (!copied).then(|| modes.clone())
 }
 
+pub(super) fn start_id(modes: Option<&Value>, options: Option<&Value>) -> Option<String> {
+    permission_modes(modes, options)?.get("currentModeId")?.as_str().map(str::to_owned)
+}
+
 /// Newer ACP agents (OpenCode 1.19) may send only the mode select.
 /// Only the literal mode id goes through the guarded config write path.
 /// Never infer a default or expose an unrelated select as permissions.

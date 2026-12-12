@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{HarnessKind, HarnessProfile, which};
+use super::{HarnessKind, HarnessProfile, cursor_agent_launcher, which};
 
 /// Look for agent adapters in the acpx config and on PATH.
 pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
@@ -568,15 +568,6 @@ pub const CODEX_ACP: &str = "codex-acp";
 
 /// The bridge's name before the flip (kept for what recorded it).
 pub const CODEX_APP_SERVER: &str = "codex-app-server";
-
-/// True when the program at `path` resolves (through links) to Cursor's
-/// `cursor-agent` binary.
-pub(crate) fn cursor_agent_launcher(path: &str) -> bool {
-    std::fs::canonicalize(path)
-        .ok()
-        .and_then(|real| real.file_name().map(|n| n == "cursor-agent"))
-        .unwrap_or(false)
-}
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_uniichat_tests.rs"]

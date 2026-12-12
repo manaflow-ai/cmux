@@ -477,12 +477,28 @@ export function buildPickerCatalog({
   acpmux = acpmux.map((row) => {
     if (row.endpoint || (row.id !== "openrouter" && row.id !== "github-copilot")) return row;
     const belongs = (id: string) => id.startsWith(row.id + "/");
+    const live =
+      session?.harness === row.id
+        ? session.configOptions?.find((option) => option.category === "model" || option.id === "model")?.options
+        : undefined;
+    if (live?.length && live.some((option) => option.value.includes("/"))) {
+      const previous = new Map(row.models.map((model) => [model.id, model]));
+      const models = live
+        .filter((option) => belongs(option.value))
+        .map(({ value, name }) => previous.get(value) ?? { id: value, name: name || value });
+      return { ...row, models, topModels: models.map(({ id }) => id) };
+    }
     const own = row.models.filter((model) => belongs(model.id));
     const source = own.length || row.topModels !== undefined || !shared ? row : shared;
     const models = source === row ? own : source.models.filter((model) => belongs(model.id));
     // Named, non-OpenCode profiles may report native ids. Keep their explicit
     // unqualified choices, but never borrow a different provider's ids.
-    if (!models.length && row.models.some((model) => !model.id.includes("/") && !isDefaultChoice(model))) return row;
+    if (
+      !models.length &&
+      row.models.length &&
+      row.models.every((model) => !model.id.includes("/") && !isDefaultChoice(model))
+    )
+      return row;
     if (!models.length && !row.models.length && row.topModels === undefined) return row;
     return { ...row, models, topModels: source.topModels?.filter(belongs) ?? models.map((model) => model.id) };
   });

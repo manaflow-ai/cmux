@@ -773,6 +773,10 @@ export function ModelPicker(given: ModelPickerProps) {
       if (pickerState(entry) !== undefined || entry.notInstalled) return undefined;
       const id = entry.acpmuxHarness ?? entry.id;
       if (signedOut?.[id]) return signedOut[id];
+      // OpenCode can start without a Copilot account. Its unrelated free
+      // models are not evidence of a connected Copilot provider.
+      if (id === "github-copilot" && entry.top?.length === 0 && !entry.models.length && !entry.unavailable)
+        return entry.login ?? terminalLoginFor([], catalog, id);
       if (!entry.unavailable || (props.harnessFixed && entry.ids.includes(harness ?? ""))) return undefined;
       if (
         !/authentication required|not logged in|sign[ -]?in required|not signed in|login required/i.test(

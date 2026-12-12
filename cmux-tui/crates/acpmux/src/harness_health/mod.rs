@@ -191,15 +191,6 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-impl HarnessHealth {
-    fn refresh_outdated(&mut self) {
-        let before = self.version.as_deref();
-        let after = self.latest.as_deref();
-        self.outdated = probe::advanced(before, after)
-            && probe::compatible_update(self.package.as_deref(), before, after);
-    }
-}
-
 /// Login commands for the harnesses acpmux finds on PATH, which carry no
 /// profile (`config/discover.rs`). A profile's `auth.login` comes first.
 pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
@@ -917,25 +908,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             crate::codex_bundle::resolve_now(&[s.program.clone(), "app-server".into()]).health()
         })
         .flatten();
-    let mut found = if Path::new(&s.program).is_absolute() {
-        Path::new(&s.program).is_file().then(|| s.program.clone())
-    } else {
-        crate::config::which(&s.program)
-    };
-    // pi-acp speaks the protocol, but invokes pi from its PATH. Never probe the
-    // adapter as if it were the CLI or update a guessed target for an override.
-    if s.family == "pi"
-        && found.as_deref().is_some_and(|p| Path::new(p).file_name().is_some_and(|n| n == "pi-acp"))
-        && !s.unresolved.iter().any(|key| matches!(key.as_str(), "PATH" | "PI_ACP_PI_COMMAND"))
-    {
-        let env = crate::login_env::effective_for(Some("pi"), &s.env);
-        if !env.contains_key("PI_ACP_PI_COMMAND") {
-            found = match s.env.get("PATH") {
-                Some(path) => crate::config::which_in(path.as_ref(), "pi"),
-                None => crate::config::which("pi"),
-            };
-        }
-    }
+    let mut found = probe::installed_program(&s);
     let real = found.as_deref().and_then(|p| std::fs::canonicalize(p).ok());
     let install = channel::detect(&s.program, real.as_deref(), home);
     let mut problem = None;

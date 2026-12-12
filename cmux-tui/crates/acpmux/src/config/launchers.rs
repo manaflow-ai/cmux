@@ -227,6 +227,15 @@ pub(crate) fn which(bin: &str) -> Option<String> {
         .or_else(|| image_install(bin))
 }
 
+/// True when the program at `path` resolves (through links) to Cursor's
+/// `cursor-agent` binary.
+pub(crate) fn cursor_agent_launcher(path: &str) -> bool {
+    std::fs::canonicalize(path)
+        .ok()
+        .and_then(|real| real.file_name().map(|n| n == "cursor-agent"))
+        .unwrap_or(false)
+}
+
 /// Where a Cloud machine's image puts its harnesses (`claude`, `codex`, ...): only a login shell
 /// lists it on PATH, and the daemon's unit PATH does not. When the 3 s login-shell read timed out
 /// on a just-booted machine, the daemon found no `claude`, and the start was refused as
