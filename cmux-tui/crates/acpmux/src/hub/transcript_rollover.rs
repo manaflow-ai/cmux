@@ -116,10 +116,13 @@ fn last_boundary(file: &mut std::fs::File, len: u64, tail: u64) -> std::io::Resu
     Ok(found)
 }
 
-/// Copies `file` from its last compaction on to `<id>.jsonl` beside it (module docs), never
-/// over a file. An error keeps the chat on `file`: no compaction in its newest `tail` bytes, a
-/// line that does not parse, a tool call with no result yet, no record that names the session.
-pub fn continuation_claude(file: &Path, id: &str, tail: u64) -> anyhow::Result<Continuation> {
+/// Validates the transcript's bounded tail. With a new id, also prepares the rewritten
+/// records. A preflight without an id neither writes a file nor serializes a continuation.
+fn read_continuation(
+    file: &Path,
+    id: Option<&str>,
+    tail: u64,
+) -> anyhow::Result<(u64, Vec<String>)> {
     let mut input = std::fs::File::open(file)?;
     let len = input.metadata()?.len();
     let Some(from) = last_boundary(&mut input, len, tail)? else {
@@ -158,12 +161,28 @@ pub fn continuation_claude(file: &Path, id: &str, tail: u64) -> anyhow::Result<C
         }
         if record.get("sessionId").is_some_and(Value::is_string) {
             named = true;
-            record["sessionId"] = Value::String(id.to_owned());
+            if let Some(id) = id {
+                record["sessionId"] = Value::String(id.to_owned());
+            }
         }
-        lines.push(serde_json::to_string(&record)?);
+        if id.is_some() {
+            lines.push(serde_json::to_string(&record)?);
+        }
     }
     anyhow::ensure!(named, "no record names the session");
     anyhow::ensure!(open.is_empty(), "a tool call has no result yet: the turn is not over");
+    Ok((len, lines))
+}
+
+fn preflight_claude(file: &Path, tail: u64) -> anyhow::Result<()> {
+    read_continuation(file, None, tail).map(|_| ())
+}
+
+/// Copies `file` from its last compaction on to `<id>.jsonl` beside it, never over a file.
+/// A refused continuation leaves the original intact. Even after a successful preflight,
+/// validate the final transcript again: the exiting harness may have appended records.
+pub fn continuation_claude(file: &Path, id: &str, tail: u64) -> anyhow::Result<Continuation> {
+    let (len, lines) = read_continuation(file, Some(id), tail)?;
     let path = file.with_file_name(format!("{id}.jsonl"));
     let mut out =
         crate::home_fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
@@ -202,13 +221,18 @@ impl Hub {
             m.agent_session_id.is_some()
                 && matches!(m.agent_session_family.as_deref(), None | Some("claude"))
         });
-        if bound().is_none() || !stored {
+        if !stored {
             return;
         }
         let (hub, session) = (Arc::clone(self), Arc::clone(session));
         // The hub's scope owns it: shutdown cancels the wait and joins it, so no rollover starts after the hub closes.
         self.scope.spawn_until_cancelled("transcript-rollover", async move {
+            // Recording the id the process actually uses is a correctness fix, independent
+            // of whether size-based rollover has been disabled.
             hub.adopt_reported_claude_id(&session).await;
+            if bound().is_none() {
+                return;
+            }
             tokio::time::sleep(AFTER_TURN).await;
             match hub.transcript_rollover(&session, bound()).await {
                 Ok(v) if v["applied"] == true => {}
@@ -273,12 +297,32 @@ impl Hub {
         {
             return Ok(refused("mid-turn"));
         }
-        // The harness ends first, so nothing it still writes is lost from the copy; with no
-        // copy it starts again on the original.
         let had_child = session.child.lock().await.is_some();
         if had_child {
+            // Refuse an unusable continuation before disturbing the live harness. The turn
+            // lock is held, and the preflight neither writes a copy nor changes session ids.
+            let read = file.clone();
+            let checked = tokio::task::spawn_blocking(move || preflight_claude(&read, TAIL_MAX_BYTES))
+                .await
+                .map_err(anyhow::Error::from)
+                .and_then(|r| r);
+            if let Err(e) = checked {
+                return Ok(refused(&e.to_string()));
+            }
+            // A route switch or another lifecycle operation may have changed the native id
+            // while we read. Never roll over the old transcript in that case.
+            if !session.read_meta(|now| same_rollover_source(&meta, now)) {
+                return Ok(refused("transcript source changed"));
+            }
+            if self.shutting_down() || session.turn().is_some()
+                || !session.pending_permissions().is_empty() || self.holds_work_below(session)
+            {
+                return Ok(refused("no longer idle"));
+            }
             self.detach_child(session).await;
         }
+        // Re-read the final transcript after the harness exits, including any last writes.
+        // If the final copy is refused, the original conversation is still available.
         let id = uuid::Uuid::now_v7().to_string();
         let read = file.clone();
         let made =
