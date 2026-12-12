@@ -191,3 +191,5 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 # committed (cmuxterm-hq RFD 0048). tests/test_generated_files_guard.py fails if git tracks a "build" output.
 /ci/test-reads.txt
 /ci/shell-guard-reads.txt
+# CI: the CI pool mint's base-sha helpers (workflows' "Check out the CI pool mint").
+/.ci-pool-mint/

@@ -24,6 +24,10 @@ from pathlib import Path
 
 import yaml
 
+# The CI pool mint's steps (tests/test_ci_pr_reads_pool.py holds their shape); each fails soft by design.
+POOL_MINT = {"Check out the CI pool mint", "Mint the CI pool's tokens",
+             "Wait through GitHub API rate limits in this job's gh calls"}
+
 import sys as _step_sys  # noqa: E402
 from pathlib import Path as _StepPath  # noqa: E402
 _step_sys.path.insert(0, str(_StepPath(__file__).resolve().parent))  # tests/cmux_next_step_text.py
@@ -111,8 +115,8 @@ class StatusFromOutside(unittest.TestCase):
                 stand_ins = {status.STAND_IN[job] for job in tested if job in status.STAND_IN}
                 self.assertEqual(set(reporter["needs"]), {"same-tree-cmux-tui", *tested, *stand_ins})
                 self.assertEqual(reporter["permissions"].get("statuses"), "write")
-                # Only the spare token's mint may fail soft (SAME_TREE_STATUS_SPARE_TOKEN): the post never does.
-                soft = [s.get("name") for s in reporter["steps"] if "continue-on-error" in s]
+                # Only the token mints may fail soft (SAME_TREE_STATUS_SPARE_TOKEN, the CI pool's): the post never does.
+                soft = [s.get("name") for s in reporter["steps"] if "continue-on-error" in s and s.get("name") not in POOL_MINT]
                 self.assertEqual(soft, ["Mint the cmux-bot same-tree status token"])
                 self.assertNotIn("continue-on-error", reporter)
                 [post] = [s for s in reporter["steps"] if s.get("name") == "Post the same-tree status"]

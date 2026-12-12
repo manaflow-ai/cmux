@@ -572,9 +572,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
           # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
           POOL_FLOOR: "1000"
         run: &pool-pick |
           set -u
@@ -1282,6 +1283,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: 120
           GH_TOKEN: ${{ github.token }}
           # The record is posted as a bot App the gate trusts (proof_record.py DEFAULT_BOTS), each in turn. cmux-bot
@@ -1289,7 +1291,7 @@ jobs:
           # integration (addComment)", since the pool Apps hold pull_requests: read only; continue-on-error read it as
           # success and cmux/ui-proof sat pending on a look that had run. All refused: cmux/ui-proof failure, saying so.
           POST_TOKENS: ${{ steps.cmux-bot-post-token.outputs.token }} ${{ steps.cmux-bot-token.outputs.token }} ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ github.token }} ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           SHA: ${{ inputs.head }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -1338,12 +1340,13 @@ jobs:
         continue-on-error: true
         timeout-minutes: 3
         env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           # github.token holds statuses: write here, but it 403s once the repo's shared hour is spent: on 2026-11-28
           # every failure post of the result runs ("no fleet Mac took the look within 3h0m0s": #63536, #63257,
           # #63593, #38624, #62740, #63639, #62075, #63669, #63367) was refused three rounds running and the status
           # stayed pending for the sweep's 6 h. The sweep's pool secrets post it (ui-proof-stale-sweep.yml), so they
           # follow github.token (ui_proof_verdict.py post_status tries each token in turn).
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
+          TOKENS: ${{ github.token }} ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ inputs.head }}
           PR: ${{ inputs.pr }}

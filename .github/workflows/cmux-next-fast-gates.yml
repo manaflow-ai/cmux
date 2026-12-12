@@ -2420,14 +2420,49 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
+      # The CI pool's tokens, minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS,
+      # secrets.CMUX_CI_POOL_KEYS): its reads no longer lean on the key home's hourly CI_POOL_TOKEN_N refresh
+      # alone (2026-12-11 01:37Z-03:50Z it failed and RC cmux-tui run 48672197751 fell back to a spent
+      # github.token). The helpers are the base's copy, never a pull request head's; a fork's head mints nothing.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            /scripts/ci/gh_budget_wait.sh
+          sparse-checkout-cone-mode: false
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 "$GITHUB_WORKSPACE/.ci-pool-mint/scripts/ci/ci_pool_tokens.py"
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/.ci-pool-mint/scripts/ci/gh_budget_wait.sh" --install --job-minutes 15; rc=$?; rm -rf "$GITHUB_WORKSPACE/.ci-pool-mint"; exit $rc
       - name: Post the cmux-next/fast-gates status
         id: status
         env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.status-token.outputs.token }}
           # The CI pool's quota-goblin tokens (scripts/ci/ci_pool_tokens.py), each its own installation hour. A pool
           # token that cannot post (expired, or no statuses grant) is passed over, never a red.
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           # 2026-11-26 12:39Z and 12:43Z (jobs 139914769975, 139917024944): both tokens spent, the reset 457 s away
           # and past the 8-minute bound once the first gap was spent, so the job failed and a rerun posted green; a
           # false red. The pool tokens make a spent budget rarer, and 14 min covers such a reset.

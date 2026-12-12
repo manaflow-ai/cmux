@@ -224,8 +224,23 @@ class PrReadsPool(unittest.TestCase):
                 self.assertTrue(helper in text or "scripts/cmux-next scripts/ci" in text,
                                 f"{where}: the base restore does not carry {helper}")
             return
-        self.assertIn("$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py", run, f"{where}: mint path")
+        if "$RUNNER_TEMP/ci-pool-mint/" in run:
+            # Over HTTP (a job that never checks out the repository): the base sha's files, by name.
+            fetch = [s for s in steps if s.get("name") == "Fetch the CI pool mint"]
+            self.assertTrue(fetch, f"{where}: mint reads an HTTP fetch this job lacks")
+            env = fetch[-1].get("env") or {}
+            self.assertIn("pull_request.base.sha", str(env.get("BASE_SHA", "")), f"{where}: fetch from the base")
+            text = str(fetch[-1].get("run", ""))
+            self.assertIn("$BASE_SHA", text)
+            for helper in POOL_FILES:
+                self.assertIn(helper.rsplit("/", 1)[-1], text, f"{where}: the base fetch does not carry {helper}")
+            return
         checkouts = [s for s in steps if "actions/checkout" in str(s.get("uses", ""))]
+        if "/.ci-pool-mint/scripts/ci/ci_pool_tokens.py" in run:
+            # Its own checkout beside the job's: path .ci-pool-mint.
+            checkouts = [s for s in checkouts if (s.get("with") or {}).get("path") == ".ci-pool-mint"]
+        else:
+            self.assertIn("$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py", run, f"{where}: mint path")
         self.assertTrue(checkouts, f"{where}: no checkout carries the pool helpers")
         co = checkouts[0].get("with") or {}
         ref = str(co.get("ref", ""))

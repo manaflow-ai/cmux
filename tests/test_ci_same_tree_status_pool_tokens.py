@@ -34,7 +34,9 @@ class PoolTokens(unittest.TestCase):
             with self.subTest(tier=tier):
                 steps = jobs[f"same-tree-status-{tier}"]["steps"]
                 post = next(s for s in steps if s.get("name") == "Post the same-tree status")
+                # The job's own minted CI pool tokens first, the key home's refreshed secrets behind them.
                 self.assertEqual(post["env"]["GH_TOKEN_POOL"],
+                                 "${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} "
                                  "${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}")
 
     def test_the_script_chains_app_then_pool_tokens(self):
