@@ -2335,19 +2335,12 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       const sameClick = Boolean(clickedToggle && clickedToggle.closest(".acpmux-row") === row);
       const toggle = sameClick ? clickedToggle! : header;
-      const opening = opensBody(toggle);
-      // Let a footer "Show less" closing a tall block whose top is scrolled above the viewport keep
-      // its fallback anchor so collapsing above the fold does not blank the view.
-      const closingBelowScrolledTop =
-        !opening &&
-        !followingRef.current &&
-        header !== row &&
-        row.getBoundingClientRect().top < el.getBoundingClientRect().top - 0.5 &&
-        !header.matches(
-          'button.is-toggle[aria-expanded], button.cv-subagents[aria-expanded], [role="button"][aria-expanded], summary, [data-header-toggle]',
-        );
-      if (!closingBelowScrolledTop) event.preventDefault();
+      const opening = typeof detail === "boolean" ? detail : opensBody(toggle);
+      // Only suppress useAnchoredCollapse's fallback rAF anchor when opening (so it does not fight
+      // TanStack Virtual while growing); closing while pinned at the bottom is already handled by
+      // holdDisclosure above, and ordinary unpinned closes keep their existing fallback anchor.
       if (opening) {
+        event.preventDefault();
         disclosureOpenUntilRef.current = performance.now() + MOTION_MS.large;
         if (followingRef.current) inputHandlersRef.current.stopFollowing();
       }
