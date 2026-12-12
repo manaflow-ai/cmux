@@ -319,7 +319,8 @@ fn copilot_login_clears_only_a_prior_sign_out_in_its_own_home() {
     let env = BTreeMap::from([("COPILOT_HOME".into(), tmp.path().display().to_string())]);
     let config = tmp.path().join("config.json");
     for family in ["copilot", "github-copilot-cli"] {
-        let changed = |after, state| credential_file_changed(family, &env, None, after, state, None);
+        let changed =
+            |after, state| credential_file_changed(family, &env, None, after, state, None);
         std::fs::write(&config, r#"{"lastLoggedInUser":{}}"#).unwrap();
         assert_eq!(changed(1, State::SignedOut), None);
         std::fs::write(&config, r#"{"loggedInUsers":[{"login":"alice"}]}"#).unwrap();
