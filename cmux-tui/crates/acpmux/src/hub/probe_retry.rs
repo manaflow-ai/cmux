@@ -91,6 +91,22 @@ pub(crate) fn reprobe_age(failed: &HashMap<String, String>) -> impl Fn(&str) -> 
     }
 }
 
+/// The retry's probe as a boxed `Send` future: the probes call `probe_failed`, which starts this, so
+/// a plain `async` call here would make each probe's future type contain itself.
+fn retry_probe(
+    hub: Arc<Hub>,
+    name: String,
+    kind: ProbeKind,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async move {
+        let only = Some(std::collections::BTreeSet::from([name]));
+        match kind {
+            ProbeKind::Acp => hub.probe_models_with(true, false, only).await,
+            ProbeKind::Live => hub.probe_live_models(false, only).await,
+        }
+    })
+}
+
 impl Hub {
     /// A background probe of `harness` failed with `reason`: retried after a wait while tries
     /// remain (the harness reads as checking, its last good list still served), else recorded.
@@ -131,13 +147,10 @@ impl Hub {
                 let hub = self.clone();
                 let name = harness.to_owned();
                 // Owned by the hub's scope: its close ends a retry still waiting (check-spawn-owner).
+                let retry = retry_probe(hub, name, kind);
                 self.scope.spawn_named("model-probe-retry", async move {
                     tokio::time::sleep(wait).await;
-                    let only = Some(std::collections::BTreeSet::from([name]));
-                    match kind {
-                        ProbeKind::Acp => hub.probe_models_with(true, false, only).await,
-                        ProbeKind::Live => hub.probe_live_models(false, only).await,
-                    }
+                    retry.await;
                 });
             }
         }
