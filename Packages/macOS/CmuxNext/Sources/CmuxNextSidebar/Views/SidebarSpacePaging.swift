@@ -41,9 +41,20 @@ import QuartzCore
     /// list's visible top. Nil at rest.
     var still: (view: SpacePageView, cut: CGFloat, next: CGFloat, keys: Set<SidebarRowKey>)?
 
-    /// How far past the last space the fingers pull, in pages, before a release makes a new space.
-    /// A long pull, so a swipe that only overshoots never makes a space (Lucas 2026-12-04: "scroll a bit more").
-    static let createPull: CGFloat = 1.5
+    /// Trackpad travel past the last space, in points, before a release makes a new space.
+    /// Measured in points rather than sidebar widths so a wide sidebar does not stretch the pull
+    /// off the trackpad, while still long enough that an accidental overshoot past the last space
+    /// never makes one (Lawrence 2026-12-08: "to make a new space i have to scroll right on
+    /// touchpad too much, i run out of space on trackpad").
+    static let createPullPoints: CGFloat = 150
+
+    /// `createPullPoints` in pages for `width`, kept inside `SpacePager.pullLimit` so a pull can
+    /// always overshoot the threshold cleanly.
+    static func createPull(forWidth width: CGFloat) -> CGFloat {
+        min(createPullPoints / max(1, width), SpacePager.pullLimit - 0.2)
+    }
+
+    var createPull: CGFloat { Self.createPull(forWidth: width) }
 
     /// A page move's spring: critically damped (no motion passes its target, `SpringParameters.admitted`) and
     /// softer than the UI's move tokens, so a page glides into place (Lucas 2026-12-04: "flowing like water", not
@@ -208,6 +219,7 @@ import QuartzCore
 
     /// One display frame of a gesture: the pages go part of the way to the fingers, by the time since the last frame.
     func follow(_ tick: FrameTick) -> Bool {
+        guard liveHost != nil else { return false }
         guard let pager else { return settleCue() }
         let target = pager.offset, pull = pager.index == pager.count - 1 ? max(0, pager.raw) : 0
         let step = CGFloat(1 - exp(-tick.frameElapsed / Self.followTime))
@@ -219,7 +231,7 @@ import QuartzCore
         if abs(shownPull - cuePull) * width < 0.25 { cuePull = shownPull }
         place(offset: shown, animated: nil)
         showCreateCue(pull: cuePull)
-        if let dots { PagingChip.move(dots, to: PagingChip.shift(dots, offset: shown, fill: min(cuePull / Self.createPull, 1))) }
+        if let dots { PagingChip.move(dots, to: PagingChip.shift(dots, offset: shown, fill: min(cuePull / createPull, 1))) }
         return shown != target || shownPull != pull || cuePull != pull
     }
 
@@ -244,7 +256,9 @@ import QuartzCore
         follower.deactivate()
         // The pages move as the fingers did: x grows as the fingers go right.
         let glide = Glide(response: Self.releaseResponse, velocity: velocity)
-        let creates = pagesSpaces && pager.index == pager.count - 1 && createCue?.isFull == true
+        let pull = pager.index == pager.count - 1 ? max(0, pager.raw) : 0
+        let creates = pagesSpaces && pager.index == pager.count - 1
+            && (pull >= createPull || (createCue?.isFull == true && pull > 0))
         let id = glideID
         gliding = !creates
         if creates {
