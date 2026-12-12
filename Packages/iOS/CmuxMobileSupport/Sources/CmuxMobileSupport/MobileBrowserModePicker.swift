@@ -61,7 +61,7 @@ struct MobileBrowserModeMenu: View {
             row(.streamed, title: MobileBrowserModePicker.streamedTitle)
             row(.onDevice, title: MobileBrowserModePicker.onDeviceTitle)
         } label: {
-            Image(systemName: picker.current == .streamed ? "play.display" : "iphone")
+            Image(systemName: picker.current == .streamed ? "play.display" : (UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"))
                 .frame(width: 24, height: 24)
         }
         .buttonStyle(.plain)

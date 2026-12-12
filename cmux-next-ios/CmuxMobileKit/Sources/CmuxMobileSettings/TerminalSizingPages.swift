@@ -151,7 +151,7 @@ struct TerminalSizingMacsPage: View {
                     }
                 }
             } footer: {
-                Text("How a terminal is sized when this iPhone and other devices show it at once. Each Mac keeps its own setting.")
+                Text("How a terminal is sized when this \(CmuxMobileDevice.name) and other devices show it at once. Each Mac keeps its own setting.")
             }
         }
         .settingsPage("Terminal Size When Shared")

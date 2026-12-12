@@ -182,18 +182,6 @@ class IOSSimRuntimeTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no iPad Air 11-inch (M3); available iPad types: iPad Pro 11-inch (M5), iPad mini (A17 Pro)", p.stderr)
 
-    def test_the_sim_step_builds_iphone_only_for_every_app_review_ipad(self):
-        # On App Review's iPads the app runs in compatibility mode, as every App Store build is
-        # iPhone-only: the step must build TARGETED_DEVICE_FAMILY=1 for each of them.
-        script = SCRIPT.read_text()
-        case = re.search(r'case "\$device_name" in\n\s*(.+?)\) family_settings=\(TARGETED_DEVICE_FAMILY=1\)', script)
-        self.assertIsNotNone(case)
-        patterns = [s.strip().strip('"').rstrip("*").rstrip('"') for s in case.group(1).split("|")]
-        sys.path.insert(0, str(HELPER.parent))
-        import ios_sim_runtime
-        for name in ios_sim_runtime.IPAD_REVIEW:
-            self.assertTrue(any(name.startswith(prefix) for prefix in patterns), (name, patterns))
-
     def test_ipad_13_without_one_fails_with_the_ipads_it_has(self):
         p = run(FLEET, "23F77", ["--device", "ipad-13"])
         self.assertNotEqual(p.returncode, 0)
@@ -210,11 +198,14 @@ class IOSSimRuntimeTest(unittest.TestCase):
         gate = (ROOT / "cmux-next-ios/scripts/app_review_pick_simulator.py").read_text()
         self.assertIn('"ipad": ' + json.dumps(list(ios_sim_runtime.IPAD_REVIEW)), gate)
 
-    def test_step_script_builds_iphone_only_on_the_13_inch_ipad(self):
-        text = SCRIPT.read_text()
-        self.assertIn('"iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1)', text)
-        for array in ("build_settings+=", "ui_prebuild_args+=", "    ${family_settings[@]+"):
-            self.assertIn(array, text)
+    def test_review_devices_run_the_native_app_and_extensions(self):
+        project = (ROOT / "cmux-next-ios/project.yml").read_text()
+        families = re.findall(r'^        TARGETED_DEVICE_FAMILY: "([^"]+)"', project, re.MULTILINE)
+        self.assertEqual(families, ["1,2"] * 4)
+        self.assertIn("UISupportedInterfaceOrientations~ipad:", project)
+        workflow = (ROOT / ".github/workflows/ios-review-gate.yml").read_text()
+        commands = "\n".join(line for line in workflow.splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotRegex(commands, r"\bTARGETED_DEVICE_FAMILY\s*=")
 
     def test_an_ipad_mini_stands_in_for_an_unfolded_foldable(self):
         for want in ("iPad mini (A17 Pro)", "iPad-mini-A17-Pro"):

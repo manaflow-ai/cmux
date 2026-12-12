@@ -25,7 +25,7 @@ struct FolderAccessPage: View {
                 }
                 .accessibilityIdentifier("settings.folders.allMacs")
             } footer: {
-                Text("Every Mac without a choice of its own below shows its folders on this iPhone without asking.")
+                Text("Every Mac without a choice of its own below shows its folders on this \(CmuxMobileDevice.name) without asking.")
             }
             Section {
                 // While the account's Macs are on their way the section stays empty (last-known
@@ -44,7 +44,7 @@ struct FolderAccessPage: View {
             } header: {
                 Text("Macs")
             } footer: {
-                Text("This iPhone can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.")
+                Text("This \(CmuxMobileDevice.name) can browse the folders cmux can open on a Mac and start a workspace in one. On each Mac, Let iPhones Browse Folders must be on in cmux Settings > Mobile.")
             }
         }
         .settingsPage("Folders on Macs")
@@ -109,7 +109,7 @@ struct FolderAccessMacPage: View {
                     .accessibilityIdentifier("settings.folders.choice.\(choice.rawValue)")
                 }
             } header: {
-                Text("Folders on This iPhone")
+                Text("Folders on This \(CmuxMobileDevice.name)")
             } footer: {
                 Text(macSwitch)
                     .accessibilityIdentifier("settings.folders.macSwitch")

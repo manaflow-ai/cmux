@@ -8,6 +8,31 @@ private func proMax(count: Int) -> OverviewLayout {
 }
 
 struct OverviewLayoutTests {
+    @Test func iPadReflowsPinsCardsAndZoomDestinationsWithTheDetail() {
+        var grid = OverviewLayout(size: CGSize(width: 1180, height: 820), safeTop: 6, safeBottom: 20,
+                                  count: 17, pinned: 4, safeLeading: 320, wholePageCards: true, adaptiveColumns: true)
+        #expect(grid.columns == 3)
+        #expect(grid.pinnedRows == 2)
+        #expect(grid.rows == 5)
+        #expect(grid.card(4).minX == 336)
+        #expect(grid.card(6).maxX == 1164)
+        #expect(grid.card(7).minY > grid.card(6).maxY)
+        grid.safeLeading = 0
+        #expect(grid.columns == 4)
+        #expect(grid.pinnedRows == 1)
+        #expect(grid.rows == 4)
+        for i in 0..<grid.count {
+            let offset = grid.offset(revealing: i, from: 0)
+            #expect(grid.zoomEndpoint(i, contentOrigin: nil, fallbackOffset: offset) == grid.screenFrame(i, offset: offset))
+            #expect(grid.card(i).minX >= 16 && grid.card(i).maxX <= 1164)
+        }
+        grid.size.width = 500
+        #expect(grid.columns == 2)
+        grid.size.width = 951
+        grid.adaptiveColumns = false
+        #expect(grid.columns == 2)
+    }
+
     /// One tab: a larger centred card (device Pro Max 294.7 pt at x 72.7;
     /// simulator Pro 268 pt at x 66.7, top 122, bottom 500).
     @Test func loneTabIsALargerCentredCard() {

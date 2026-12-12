@@ -117,7 +117,7 @@ public struct ConnectMacSteps: View {
             }
             if let approvals {
                 if showsSteps {
-                    step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this iPhone."))
+                    step(3, Text("Click \(Text("Allow").fontWeight(.semibold)) when your Mac asks about this \(CmuxMobileDevice.name)."))
                 }
                 approvalRows(approvals)
                     .padding(.top, showsSteps ? 6 : 0)
@@ -199,8 +199,8 @@ public struct ConnectMacSteps: View {
     private func approvalTitle(_ approval: MacApproval) -> LocalizedStringKey {
         switch approval.state {
         case .connecting: "Connecting to \(approval.name)…"
-        case .asking: "Allow this iPhone on \(approval.name)"
-        case .refused: "\(approval.name) didn't allow this iPhone"
+        case .asking: "Allow this \(CmuxMobileDevice.name) on \(approval.name)"
+        case .refused: "\(approval.name) didn't allow this \(CmuxMobileDevice.name)"
         case .unreachable: "Can't reach \(approval.name)"
         case .signedOut: "Sign in again to reach \(approval.name)"
         case .failed: "Couldn't connect to \(approval.name)"
@@ -214,7 +214,7 @@ public struct ConnectMacSteps: View {
         case .asking: "Look for cmux on your Mac"
         case .refused: "Ask again, then click Allow on the Mac"
         case .unreachable: "Make sure cmux is open on your Mac"
-        case .signedOut: "This iPhone's session ended: sign out, then sign in"
+        case .signedOut: "This \(CmuxMobileDevice.name)'s session ended: sign out, then sign in"
         case .failed(let reason, _): "\(reason)"
         }
     }

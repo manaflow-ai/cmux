@@ -12,10 +12,21 @@ import UserNotifications
 private let theme = CmuxMobileTheme.standard
 
 extension View {
+    /// Keep each setting and its value within one glance, while the navigation
+    /// bar and grouped background still follow the full window on iPad.
+    @ViewBuilder func settingsListWidth() -> some View {
+        if CmuxMobileDevice.isPad {
+            frame(maxWidth: 760).frame(maxWidth: .infinity)
+        } else {
+            self
+        }
+    }
+
     func settingsPage(_ title: LocalizedStringKey) -> some View {
         listStyle(.insetGrouped)
             .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
             .scrollContentBackground(.hidden)
+            .settingsListWidth()
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)

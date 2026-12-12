@@ -62,7 +62,7 @@ the scripted walk below covers its path.
 
 | Check | Where | Catches |
 | --- | --- | --- |
-| Reviewer path | `cmux-next-ios/UITests/AppReviewGateUITests.swift` (`CmuxMobileAppUITests`, scheme `CmuxMobileApp`, Debug with the mock account, built after `xcodegen generate`), on iPhone, iPad (the iPad Air 11-inch (M3) App Review rejected 1.0.0 on, else a 13-inch one; dark mode, the iPhone app in compatibility mode; it also runs `ReviewerWalkUITests`, every screen with the demo account in light and dark) and iPhone Duo | sign-in with Sign in with Apple first and every provider signing in, onboarding's way on without a Mac, Home and its tabs, Chief opening and a sent message getting a reply (mock Chief), Delete Account asking first (never confirmed), Scan with the camera denied, the largest text size, and size-class changes |
+| Reviewer path | `cmux-next-ios/UITests/AppReviewGateUITests.swift` (`CmuxMobileAppUITests`, scheme `CmuxMobileApp`, Debug with the mock account, built after `xcodegen generate`), on iPhone, native iPad (the iPad Air 11-inch (M3) App Review rejected 1.0.0 on, else a 13-inch one; dark mode; it also runs `ReviewerWalkUITests`, every screen with the demo account in light and dark) and iPhone Duo | sign-in with Sign in with Apple first and every provider signing in, onboarding's way on without a Mac, Home and its tabs, Chief opening and a sent message getting a reply (mock Chief), Delete Account asking first (never confirmed), Scan with the camera denied, the largest text size, and size-class changes |
 | Dead-control walk | same file, `walkControls` | a tap that changes nothing (2.1(a), 2026-11-07) on sign-in, onboarding, the Chief tab, Settings (top and bottom) and Account; an already-selected option is skipped; sign out, Delete Account and Remove This iPhone are not tapped |
 | Guideline lint | `cmux-next-ios/scripts/app_review_gate.py lint` | the AppStore configuration (bundle `com.cmux.app`), metadata and every URL, account deletion, Sign in with Apple (source, shipping configuration, every entitlements file it can sign with, binary), outside purchase links, the subscription rules (below), purpose strings from `project.yml`, the App Store Connect processing rules (`scripts/cmux-next/check-app-store-rules.py`), privacy manifest, VPN and private APIs, entitlements, extensions, on the source and on the exact IPA |
 | Public-list classes | `app_review_gate.py` `check_ai_and_copy`, `check_metadata` | classes mapped from the public rejection lists (hq `docs/handbook/app-review-rejections.md`): `ai.consent` (5.1.2(i), Chief asks before the first send and names the company of its Mac's engine, Anthropic (Claude) by default, OpenAI (Codex), Google (Gemini), else the coding agent's AI service in general words; another company asks again), `ugc.report` (1.2, Report a Response), `copy.unfinished` (2.1, "still in progress" in UI copy), `metadata.decoration` and `metadata.competitor-terms` (2.3.7), and the warnings `net.ipv4-only` (2.5.5) and `privacy.pre-prompt` (5.1.1(iv)); the reviewer path asserts the consent question on the first send |
@@ -129,22 +129,16 @@ XCUITest cannot judge (live provider sheets, a live Chief reply, a confirmed
 deletion, a fold, iPad multitasking) is printed as a `GATE-NOTE` and listed as
 a warning.
 
-On iPad the iPhone app runs in a compatibility window that does not start at
-the screen's corner, while the `XCUIApplication` element keeps the app's own
-phone-sized frame at (0, 0). A gate test therefore swipes, taps coordinates
-and takes screenshots through the app's window (`surface(_:)`) or the screen,
-never through `app` itself, judges only controls in the app's window (the
-system keyboard spans the whole screen), and tells iPad from iPhone by the
-simulator's model, since `UIDevice` says phone in compatibility mode.
+On iPad the app owns a native full-size window. A gate test therefore swipes,
+taps coordinates and takes screenshots through the app's window (`surface(_:)`)
+or the screen, judges only controls in the app's window (the system keyboard
+spans the whole screen), and tells iPad from iPhone by the simulator's model.
+The same window-surface handling also covers iPhone Duo's split display.
 
-A pull request does not walk the iPad leg while the app is iPhone-only (every
-`TARGETED_DEVICE_FAMILY` in `project.yml` is `"1"`, checked by the plan job on each
-run): the plan writes an `ipad.skipped.json` marker and the report accepts it in place
-of the iPad result. A feat-cmux-next push, a dispatch and the production pipeline's
-call still walk iPad and require its result, so an iPad-only break (dark mode, the
-compatibility window) is red on base before any upload. The leg comes back on pull
-requests by itself once the app targets iPad (`"1,2"`). Leo, 2026-11-21: "for
-connection and ci, we can simply move. and go."
+Every run walks the iPad leg because the shipping target includes
+`TARGETED_DEVICE_FAMILY "1,2"`. The plan and report require an iPad result on
+pull requests, pushes, dispatches and production submissions, so a native iPad
+break in dark mode, split navigation or transitions is visible before upload.
 Each launch closes Safari first: after a link hands off to it, Safari stays in
 front of the relaunched app on iPad. `scrollTo` scrolls to the end of the
 content, not a fixed number of swipes, since rows per swipe depend on the screen.

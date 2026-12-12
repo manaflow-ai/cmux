@@ -193,6 +193,15 @@ import Testing
 
 /// The dock: key row always, composer open by default, Hide Toolbar folds both.
 @Suite struct TerminalDockVisibilityTests {
+    @Test func keyboardVisibilityIsLocalToTheIPadDetail() {
+        let detail = CGRect(x: 320, y: 96, width: 500, height: 720)
+        let floating = CGRect(x: 10, y: 240, width: 290, height: 230)
+        #expect(TerminalDockVisibility.overlap(keyboard: floating, viewport: detail) == 0)
+        #expect(TerminalDockVisibility.overlap(keyboard: floating.offsetBy(dx: 400, dy: 0), viewport: detail) == 230)
+        let docked = CGRect(x: 0, y: 600, width: 820, height: 300)
+        #expect(TerminalDockVisibility.overlap(keyboard: docked, viewport: detail) == 216)
+    }
+
     @Test func theKeyRowShowsWithTheKeyboardUpOrDown() {
         var dock = TerminalDockVisibility()
         #expect(dock.showsKeyRow && dock.showsComposer)

@@ -29,6 +29,10 @@ public struct TerminalDockVisibility: Equatable, Sendable {
     public var showsKeyRow: Bool { !chromeHidden }
     public var showsComposer: Bool { !chromeHidden && composerPresented }
 
+    static func overlap(keyboard: CGRect, viewport: CGRect) -> CGFloat {
+        max(0, viewport.intersection(keyboard).height)
+    }
+
     /// A will-show or will-change-frame notification's end frame height (pt
     /// on screen): a frame under 100 pt is a hardware keyboard's bar or none.
     public mutating func keyboardWillShow(visibleHeight: CGFloat) {

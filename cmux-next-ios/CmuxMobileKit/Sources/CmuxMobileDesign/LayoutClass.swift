@@ -8,8 +8,8 @@ import UIKit
 ///
 /// - `phone`: one column, pages pushed over their list. Every iPhone screen in either
 ///   orientation (regular × compact at most), iPhone Duo's cover display (compact × regular, or
-///   compact × compact turned), and a half of its inner display in Split View.
-/// - `wide`: regular width and regular height, iPhone Duo's inner display in either orientation.
+///   compact × compact turned), a half of its inner display in Split View and compact iPad windows.
+/// - `wide`: regular width and regular height on iPad or iPhone Duo's inner display in either orientation.
 ///   A list sits beside its detail, as the Mac's sidebar does, and the app turns freely.
 ///
 /// An iPhone turned to landscape never gets `wide`, so the iPhone layout does not change when a
@@ -30,6 +30,15 @@ public enum CmuxMobileLayoutClass: Sendable, Equatable {
     public init(_ traits: UITraitCollection) {
         self.init(horizontal: traits.horizontalSizeClass, vertical: traits.verticalSizeClass)
     }
+}
+
+/// The device named in local actions. Unlike the layout class this stays the same when
+/// the window narrows on iPad or the user opens an iPhone Duo.
+@MainActor
+public enum CmuxMobileDevice {
+    public static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    public nonisolated static let name = String(localized: "mobile.device.name", defaultValue: "iPhone", bundle: .module)
+    public static var symbol: String { isPad ? "ipad" : "iphone" }
 }
 
 extension EnvironmentValues {

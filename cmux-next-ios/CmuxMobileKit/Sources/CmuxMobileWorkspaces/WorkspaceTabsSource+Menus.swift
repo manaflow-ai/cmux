@@ -333,7 +333,7 @@ extension WorkspaceTabsSource {
                     self?.mirrorFromMac(tab.id)
                 }]
                 : canOpenOnPhone(tab)
-                ? [TabsKitMenuItem(id: "browser.openOnPhone", title: "Open on iPhone", systemImage: "iphone") { [weak self] in
+                ? [TabsKitMenuItem(id: "browser.openOnPhone", title: "Open on \(CmuxMobileDevice.name)", systemImage: CmuxMobileDevice.symbol) { [weak self] in
                     self?.openOnPhone(tab.id)
                 }]
                 : []

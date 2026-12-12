@@ -65,7 +65,7 @@ struct ChiefScreen: View {
 /// - `phone` layout (every iPhone screen, iPhone Duo's cover display, a half of its inner display
 ///   in Split View): the list is the root of a stack and a workspace is pushed over it, full
 ///   screen, the tab bar hidden.
-/// - `wide` layout (regular width and height: iPhone Duo's inner display): a split view, the list
+/// - `wide` layout (regular width and height on iPad or iPhone Duo’s inner display): a split view, the list
 ///   in a sidebar beside the open workspace as on the Mac. The tab bar (Chief,
 ///   Workspaces, Settings) stays, in the display's side bar; the page's Back is the sidebar
 ///   toggle (``WorkspaceSplitDetail``). A split view, not a custom pair of columns: the system
@@ -82,11 +82,16 @@ struct WorkspacesScreen: View {
     @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     /// The split's sidebar: shown, or hidden by the page's sidebar toggle. DEBUG captures start
     /// it hidden with `-cmux-mobile-workspaces-list-hidden`.
-    @State private var columns: NavigationSplitViewVisibility = Self.initialColumns
+    @State private var columns: NavigationSplitViewVisibility
     /// The list's refresh over its rows has run the quiet bound: "Updating…" in the top toast,
     /// when no connection banner applies (``WorkspacesList/updatingNotice``).
     @State private var listUpdating = false
     @Environment(\.scenePhase) private var scenePhase
+
+    init(shell: ShellModel, initialColumns: NavigationSplitViewVisibility = Self.initialColumns) {
+        self.shell = shell
+        _columns = State(initialValue: initialColumns)
+    }
 
     private struct CloseNoticeClock: Equatable {
         var id: UUID?
@@ -121,7 +126,12 @@ struct WorkspacesScreen: View {
 
     @ViewBuilder private var container: some View {
         if layoutClass == .wide {
-            split
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // Keep the list beside the detail in portrait as well as landscape.
+                split.navigationSplitViewStyle(.balanced)
+            } else {
+                split
+            }
         } else {
             stack
         }
@@ -187,7 +197,10 @@ struct WorkspacesScreen: View {
         let open = shell.workspacesPath.last
         // As in the stack: a page code shows over the open one is built again in place.
         let page = shell.workspacePage
-        return NavigationSplitView(columnVisibility: $columns) {
+        // A workspace can close while the split is unmounted. Do not present a blank
+        // detail without a way to reach the list when the iPad window expands again.
+        let needsList = open == nil && UIDevice.current.userInterfaceIdiom == .pad
+        return NavigationSplitView(columnVisibility: needsList ? .constant(.all) : $columns) {
             list(selected: open?.id) { shell.workspacesPath = [$0] }
                 .toolbar {
                     SidebarToolbarItem(sidebar: shell.sidebar)
@@ -209,6 +222,12 @@ struct WorkspacesScreen: View {
                 // Another workspace is a new page (its own source), as a push is; so is the same one
                 // shown again by code (`navigate`, `.workspaces`).
                 .id("\(open.id)#\(page)")
+            } else if UIDevice.current.userInterfaceIdiom == .pad && !shell.store.hasActiveWorkspaces {
+                // The list owns connection, loading and retry. Wait for a selectable
+                // row before asking someone to choose a workspace.
+                EmptyState(symbol: "square.stack.3d.up", title: "Workspaces",
+                           message: "Workspace tabs will appear here.")
+                    .background(theme.colors.bg.color.ignoresSafeArea())
             } else {
                 EmptyState(symbol: "square.stack.3d.up", title: "No Workspace Selected",
                            message: "Choose a workspace in the list.")
@@ -222,8 +241,8 @@ struct WorkspacesScreen: View {
         // the fold ended on the list (about 1 fold in 10). The collapse also left the list's bar
         // buttons, empty, in the cover display's floating bar. Kept regular, it never collapses.
         .environment(\.horizontalSizeClass, .regular)
-        // A workspace that closes leaves no page, and so no toggle: the list shows.
-        .onChange(of: open == nil) { _, empty in
+        // The next selection should keep the newly revealed list on screen.
+        .onChange(of: open == nil, initial: needsList) { _, empty in
             if empty, columns == .detailOnly { columns = .all }
         }
     }

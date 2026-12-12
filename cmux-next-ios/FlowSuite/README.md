@@ -87,6 +87,7 @@ Full rows (why each was not caught, evidence): [REGRESSIONS-2026-11.md](REGRESSI
 
 | Row | What broke | Root PR | Fix | Flow | Catching test | Would `cmux ios verify` have caught it |
 | --- | --- | --- | --- | --- | --- | --- |
+| adaptive-workspaces | iPad opened a phone-sized window. A hidden workspace list could strand an empty detail after resizing. | iPhone-only target | this PR | adaptive-workspaces | AdaptiveWorkspaceUITests, WorkspacesSplitTests, DrawerWideLayoutTests, ScreenSharingOrientationTests | The full split walk requires an iPad. The phone walk checks the stack. |
 | 1 | Terminal stuck on its skeleton at first attach | cmux#53596 | cmux#56970 | terminal-first-attach | AttachWaitsForTheLinkTests, TerminalAttachFirstFrameUITests | yes |
 | 2 | Key row floats over terminal text when the keyboard shows or hides | cmux#53325 | cmux#56673, cmux#56712 (Aziz); 2026-11-28 Aziz undid #53325 and #56673, the row shows keyboard up or down again | terminal-key-row-layout | TerminalDockVisibilityTests, TerminalComposerDockUITests, TerminalDockInsetUITests | yes |
 | 3 | Workspace row stays highlighted after going back | cmux#53590 | cmux#56970, then no fill at all once the finger is up (Aziz, 2026-12-03: no highlight after-effect) | workspace-row-selection-clears | WorkspaceRowNoHighlightUITests | yes |

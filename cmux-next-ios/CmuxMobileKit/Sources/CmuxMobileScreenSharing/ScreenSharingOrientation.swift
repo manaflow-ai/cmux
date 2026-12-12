@@ -3,11 +3,10 @@ import CmuxMobileDesign
 import CmuxScreenKitUI
 public import UIKit
 
-/// The app is portrait in the `phone` layout everywhere but a Mac's screen, which turns with the
-/// phone (or as its options menu locks it). In the `wide` layout (regular width and height:
-/// iPhone Duo's inner display) it turns everywhere, as an iPad's does: people hold it either
-/// way. ``CmuxMobileLayoutClass`` decides which, from size classes only. The app delegate
-/// returns ``allowed(in:)`` from `application(_:supportedInterfaceOrientationsFor:)`.
+/// The app is portrait in the `phone` layout on iPhone, except while a Mac's screen is shown. A
+/// native iPad can be compact in multitasking and still turns in every orientation. The `wide`
+/// layout (regular width and height: iPhone Duo's inner display) also turns everywhere. The app
+/// delegate returns ``allowed(in:)`` from `application(_:supportedInterfaceOrientationsFor:)`.
 @MainActor
 public final class ScreenSharingOrientation {
     public static let shared = ScreenSharingOrientation()
@@ -18,24 +17,21 @@ public final class ScreenSharingOrientation {
     /// The screen's own choice (`ScreenOrientation.shared`) while a Mac's screen
     /// shows, else the window's resting orientations.
     public func allowed(in window: UIWindow?) -> UIInterfaceOrientationMask {
-        isPresenting ? ScreenOrientation.shared.allowed : Self.resting(Self.layout(of: window))
+        if isPresenting { return ScreenOrientation.shared.allowed }
+        let traits = window?.traitCollection ?? UIApplication.shared.connectedScenes
+            .lazy.compactMap { ($0 as? UIWindowScene)?.traitCollection }.first
+        // UIKit may ask before a scene exists. An iPad can launch in any orientation.
+        return Self.resting(traits.map { CmuxMobileLayoutClass($0) } ?? .phone,
+                            idiom: traits?.userInterfaceIdiom ?? UIDevice.current.userInterfaceIdiom)
     }
 
-    /// The window's layout class, or its scene's when the system asks with no window.
-    private static func layout(of window: UIWindow?) -> CmuxMobileLayoutClass {
-        if let window { return CmuxMobileLayoutClass(window.traitCollection) }
-        let scene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
-        return scene.map { CmuxMobileLayoutClass($0.traitCollection) } ?? .phone
+    nonisolated static func resting(_ layout: CmuxMobileLayoutClass, idiom: UIUserInterfaceIdiom) -> UIInterfaceOrientationMask {
+        if idiom == .pad { return .all }
+        return layout == .wide ? .allButUpsideDown : .portrait
     }
 
-    /// Portrait in the `phone` layout; any orientation but upside down (as the Info.plist
-    /// lists) in the `wide` one.
-    nonisolated static func resting(_ layout: CmuxMobileLayoutClass) -> UIInterfaceOrientationMask {
-        layout == .wide ? .allButUpsideDown : .portrait
-    }
-
-    /// The window's layout class changed (a fold or an unfold): a fold turns the app back to
-    /// portrait, an unfold lets it turn.
+    /// The window's layout or idiom changed. A fold on iPhone Duo may return to the phone layout,
+    /// while a native iPad keeps its rotation freedom through compact multitasking windows.
     public func layoutChanged() {
         update()
     }
@@ -65,7 +61,8 @@ public final class ScreenSharingOrientation {
                     controller = presented
                 }
             }
-            if !isPresenting, Self.resting(CmuxMobileLayoutClass(scene.traitCollection)) == .portrait {
+            if !isPresenting,
+               Self.resting(CmuxMobileLayoutClass(scene.traitCollection), idiom: scene.traitCollection.userInterfaceIdiom) == .portrait {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait), errorHandler: Self.ignoreGeometryError)
             }
         }

@@ -33,6 +33,14 @@ import UIKit
             controller.view.setNeedsLayout()
             controller.view.layoutIfNeeded()
         }
+
+        func resize(width: CGFloat) {
+            var frame = controller.view.frame
+            frame.size.width = width
+            controller.view.frame = frame
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+        }
     }
 
     func drawer(_ layout: CmuxMobileLayoutClass) -> Drawer {
@@ -111,6 +119,53 @@ import UIKit
         #expect(drawer.card.transform.tx == drawer.sidebar.view.bounds.width)
         #expect(drawer.sidebar.view.transform.tx == 0)
         #expect(drawer.sidebar.view.layer.shadowOpacity == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func resizingAnIPadPreservesDrawerProgressAndCumulativePan(startOpen: Bool) {
+        let drawer = drawer(.wide)
+        defer { drawer.window.isHidden = true }
+        drawer.controller.traitOverrides.userInterfaceIdiom = .pad
+        drawer.controller.updateTraitsIfNeeded()
+        drawer.resize(width: 820)
+        let oldWidth = drawer.sidebar.view.bounds.width
+        if startOpen { drawer.model.open() }
+        let translation = (startOpen ? -oldWidth : oldWidth) / 2
+        drawer.model.beginTracking()
+        drawer.model.track(translationX: translation)
+        drawer.resize(width: 420)
+        let newWidth = drawer.sidebar.view.bounds.width
+        #expect(newWidth < oldWidth)
+        #expect(abs(drawer.model.progress - 0.5) < 0.001)
+        #expect(abs(drawer.sidebar.view.transform.tx + newWidth / 2) < 0.001)
+        drawer.layout(.phone)
+        drawer.model.track(translationX: translation + 20)
+        #expect(abs(drawer.card.transform.tx - (newWidth / 2 + 20)) < 0.001)
+        drawer.model.endTracking(velocityX: 0)
+        #expect(drawer.model.isOpen)
+        #expect(drawer.card.transform.tx == newWidth)
+    }
+
+    @Test func resizingAnIPadDuringASpringKeepsTheDestination() {
+        let drawer = drawer(.wide)
+        defer { drawer.window.isHidden = true }
+        drawer.controller.traitOverrides.userInterfaceIdiom = .pad
+        drawer.controller.updateTraitsIfNeeded()
+        drawer.resize(width: 820)
+        drawer.controller.reducesMotion = { false }
+        drawer.model.open()
+        // Finish a restarted spring synchronously, without depending on the display refresh rate.
+        drawer.controller.reducesMotion = { true }
+        drawer.resize(width: 420)
+        #expect(drawer.model.isOpen)
+        #expect(drawer.sidebar.view.transform.tx == 0)
+        #expect(drawer.model.progress == 1)
+        drawer.controller.reducesMotion = { false }
+        drawer.model.close()
+        drawer.controller.reducesMotion = { true }
+        drawer.resize(width: 820)
+        #expect(drawer.sidebar.view.isHidden)
+        #expect(drawer.model.progress == 0)
     }
 }
 #endif

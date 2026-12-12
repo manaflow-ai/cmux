@@ -600,11 +600,20 @@ struct TabOverview<Source: TabsDataSource>: View {
         selection = TabSelection()
     }
 
+    /// On iPad, Select Tabs replaces the host's navigation items in their own row.
+    private var topControlCenter: CGFloat {
+        let m = theme.metrics
+        if m.hostBar, UIDevice.current.userInterfaceIdiom == .pad {
+            return ToolbarLayout.topBarY(metrics: m, safeTop: layout.safeTop) + m.control / 2
+        }
+        return layout.safeTop + 4 + m.overviewTopControl / 2
+    }
+
     /// Select Tabs: Close (with a confirmation), More (Pin, Copy Links) and
     /// Done, with "N selected" over the grid.
     private var selectControls: some View {
         let d = theme.metrics.overviewTopControl
-        let y = layout.safeTop + 4 + d / 2
+        let y = topControlCenter
         // Inside a side inset, and past the part of the window controls' corner beyond it.
         let leadingX = layout.bandMinX + ToolbarLayout.topLeading(
             metrics: theme.metrics, rowY: y - d / 2, corner: ToolbarLayout.bandCorner(leadingCorner, safeLeading: layout.bandMinX))
@@ -669,7 +678,7 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     private var topControls: some View {
         let d = theme.metrics.overviewTopControl
-        let y = layout.safeTop + 4 + d / 2
+        let y = topControlCenter
         return ZStack(alignment: .topLeading) {
             Menu {
                 Button("Close All Tabs", systemImage: "xmark", role: .destructive, action: onCloseAll)

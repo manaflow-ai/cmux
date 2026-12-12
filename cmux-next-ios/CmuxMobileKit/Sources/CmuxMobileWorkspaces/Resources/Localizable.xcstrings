@@ -240,60 +240,15 @@
     "mobile.workspaces.new.refusal.phoneOffline": {
       "comment": "New Workspace's + tapped while this iPhone has no network.",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This iPhone is offline. New workspaces open once it's back online."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dieses iPhone ist offline. Neue Workspaces lassen sich öffnen, sobald es wieder online ist."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cet iPhone est hors ligne. Vous pourrez ouvrir de nouveaux espaces de travail une fois la connexion rétablie."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "هذا الـ iPhone غير متصل بالإنترنت. يمكن فتح مساحات عمل جديدة بعد عودة الاتصال."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Este iPhone no tiene conexión. Podrás abrir espacios de trabajo nuevos cuando vuelva a estar en línea."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 目前離線。恢復連線後即可開啟新的工作區。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 处于离线状态。恢复联网后即可打开新的工作区。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone이 오프라인 상태입니다. 다시 온라인이 되면 새 작업 공간을 열 수 있습니다."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhoneはオフラインです。オンラインに戻ると新しいワークスペースを開けます。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "This iPad is offline. New workspaces open once it's back online."}}, "other": {"stringUnit": {"state": "translated", "value": "This iPhone is offline. New workspaces open once it's back online."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Dieses iPad ist offline. Neue Workspaces lassen sich öffnen, sobald es wieder online ist."}}, "other": {"stringUnit": {"state": "translated", "value": "Dieses iPhone ist offline. Neue Workspaces lassen sich öffnen, sobald es wieder online ist."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Cet iPad est hors ligne. Vous pourrez ouvrir de nouveaux espaces de travail une fois la connexion rétablie."}}, "other": {"stringUnit": {"state": "translated", "value": "Cet iPhone est hors ligne. Vous pourrez ouvrir de nouveaux espaces de travail une fois la connexion rétablie."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "هذا الـ iPad غير متصل بالإنترنت. يمكن فتح مساحات عمل جديدة بعد عودة الاتصال."}}, "other": {"stringUnit": {"state": "translated", "value": "هذا الـ iPhone غير متصل بالإنترنت. يمكن فتح مساحات عمل جديدة بعد عودة الاتصال."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "Este iPad no tiene conexión. Podrás abrir espacios de trabajo nuevos cuando vuelva a estar en línea."}}, "other": {"stringUnit": {"state": "translated", "value": "Este iPhone no tiene conexión. Podrás abrir espacios de trabajo nuevos cuando vuelva a estar en línea."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad 目前離線。恢復連線後即可開啟新的工作區。"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone 目前離線。恢復連線後即可開啟新的工作區。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "此 iPad 处于离线状态。恢复联网后即可打开新的工作区。"}}, "other": {"stringUnit": {"state": "translated", "value": "此 iPhone 处于离线状态。恢复联网后即可打开新的工作区。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "이 iPad이 오프라인 상태입니다. 다시 온라인이 되면 새 작업 공간을 열 수 있습니다."}}, "other": {"stringUnit": {"state": "translated", "value": "이 iPhone이 오프라인 상태입니다. 다시 온라인이 되면 새 작업 공간을 열 수 있습니다."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "このiPadはオフラインです。オンラインに戻ると新しいワークスペースを開けます。"}}, "other": {"stringUnit": {"state": "translated", "value": "このiPhoneはオフラインです。オンラインに戻ると新しいワークスペースを開けます。"}}}}}
       }
     },
     "mobile.workspaces.new.refusal.noMac": {
@@ -535,60 +490,15 @@
     "mobile.workspaces.new.refusal.notApproved": {
       "comment": "New Workspace's + tapped while the Mac has not approved this iPhone. Both arguments are the Mac's name.",
       "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ hasn't approved this iPhone. Allow it on %2$@ to make workspaces."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ hat dieses iPhone noch nicht zugelassen. Erlaube es auf %2$@, um Workspaces zu erstellen."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ n’a pas autorisé cet iPhone. Autorisez-le sur %2$@ pour créer des espaces de travail."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم يوافق %1$@ على هذا الـ iPhone. اسمح به على %2$@ لإنشاء مساحات عمل."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ no ha aprobado este iPhone. Permítelo en %2$@ para crear espacios de trabajo."
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 尚未核准此 iPhone。請在 %2$@ 上允許它以建立工作區。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 尚未批准此 iPhone。请在 %2$@ 上允许它以创建工作区。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@에서 이 iPhone을 아직 승인하지 않았습니다. 작업 공간을 만들려면 %2$@에서 허용하세요."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@はこのiPhoneをまだ承認していません。ワークスペースを作成するには%2$@で許可してください。"
-          }
-        }
+        "en": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ hasn't approved this iPad. Allow it on %2$@ to make workspaces."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ hasn't approved this iPhone. Allow it on %2$@ to make workspaces."}}}}},
+        "de": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ hat dieses iPad noch nicht zugelassen. Erlaube es auf %2$@, um Workspaces zu erstellen."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ hat dieses iPhone noch nicht zugelassen. Erlaube es auf %2$@, um Workspaces zu erstellen."}}}}},
+        "fr": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ n’a pas autorisé cet iPad. Autorisez-le sur %2$@ pour créer des espaces de travail."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ n’a pas autorisé cet iPhone. Autorisez-le sur %2$@ pour créer des espaces de travail."}}}}},
+        "ar": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "لم يوافق %1$@ على هذا الـ iPad. اسمح به على %2$@ لإنشاء مساحات عمل."}}, "other": {"stringUnit": {"state": "translated", "value": "لم يوافق %1$@ على هذا الـ iPhone. اسمح به على %2$@ لإنشاء مساحات عمل."}}}}},
+        "es": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ no ha aprobado este iPad. Permítelo en %2$@ para crear espacios de trabajo."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ no ha aprobado este iPhone. Permítelo en %2$@ para crear espacios de trabajo."}}}}},
+        "zh-Hant": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未核准此 iPad。請在 %2$@ 上允許它以建立工作區。"}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未核准此 iPhone。請在 %2$@ 上允許它以建立工作區。"}}}}},
+        "zh-Hans": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未批准此 iPad。请在 %2$@ 上允许它以创建工作区。"}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@ 尚未批准此 iPhone。请在 %2$@ 上允许它以创建工作区。"}}}}},
+        "ko": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@에서 이 iPad을 아직 승인하지 않았습니다. 작업 공간을 만들려면 %2$@에서 허용하세요."}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@에서 이 iPhone을 아직 승인하지 않았습니다. 작업 공간을 만들려면 %2$@에서 허용하세요."}}}}},
+        "ja": {"variations": {"device": {"ipad": {"stringUnit": {"state": "translated", "value": "%1$@はこのiPadをまだ承認していません。ワークスペースを作成するには%2$@で許可してください。"}}, "other": {"stringUnit": {"state": "translated", "value": "%1$@はこのiPhoneをまだ承認していません。ワークスペースを作成するには%2$@で許可してください。"}}}}}
       }
     },
     "mobile.workspaces.new.refusal.waitingForMac": {

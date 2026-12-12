@@ -338,6 +338,8 @@ struct SetupPage<Header: View, Content: View, Actions: View>: View {
                 .padding(.bottom, 24)
         }
         .padding(.horizontal, theme.metrics.sideMargin)
+        // Keep the footer buttons with the setup text, even in a full-screen iPad window.
+        .frame(maxWidth: UIDevice.current.userInterfaceIdiom == .pad ? 480 : nil)
         .background(theme.colors.bg.color.ignoresSafeArea())
     }
 }

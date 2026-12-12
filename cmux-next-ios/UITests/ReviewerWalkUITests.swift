@@ -1,8 +1,7 @@
 import XCTest
 
 /// App Review's whole walk with the demo account, screen by screen, in light and dark, on whatever
-/// simulator runs it (iPhone, or an iPad with the iPhone app in compatibility mode, where App Review
-/// rejected 1.0.0 on 2026-12-03). It is the evidence a person reads before a submission: every step
+/// simulator runs it (iPhone, native iPad, or iPhone Duo). It is the evidence a person reads before a submission: every step
 /// is a whole-screen capture named `walk-<device>-<look>-NN-<screen>`, and every screen's text is
 /// checked for copy a v1 build must not show (Cloud, Feed, Screen Sharing, Teams launches, plans and
 /// prices, unfinished words). The demo account is the server-flagged one; this DEBUG test turns it
@@ -53,7 +52,7 @@ final class ReviewerWalkUITests: XCTestCase {
 
         // The Chief tab with the demo account: the demo Mac's Chief is the tab's root.
         app = launch(look: look, tab: "chief")
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): the shell shows\n\(app.debugDescription)")
+        XCTAssertTrue(app.shellMarker.waitForExistence(timeout: 30), "\(look): the shell shows\n\(app.debugDescription)")
         pause(3)
         shot(app, "chief")
         // The demo Mac's Chief answers: no top toast that never ends (2.1).
@@ -63,7 +62,7 @@ final class ReviewerWalkUITests: XCTestCase {
                 finding("\(look): the Chief tab still shows \(notice) (\(toast.label)) 8 s after launch")
             }
         }
-        let tabs = app.tabBars.firstMatch.buttons.allElementsBoundByIndex.map(\.label)
+        let tabs = app.rootTabBar()?.buttons.map(\.label) ?? []
         note("\(look): tab bar = \(tabs)")
         if tabs.first != "Chief" { finding("\(look): the first tab is \(tabs.first ?? "none"), not Chief") }
         for hidden in ["Feed", "Home"] where tabs.contains(hidden) { finding("\(look): the tab bar shows \(hidden)") }
@@ -113,7 +112,7 @@ final class ReviewerWalkUITests: XCTestCase {
 
         // New Message, from the Chief header's "…" menu.
         app = launch(look: look, tab: "chief")
-        _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
+        _ = app.shellMarker.waitForExistence(timeout: 30)
         if app.openNewMessageFromChief() {
             pause(1.5)
             shot(app, "chief-new-message")
@@ -207,7 +206,7 @@ final class ReviewerWalkUITests: XCTestCase {
 
         // Settings, top to bottom.
         app = launch(look: look, tab: "settings")
-        if app.tabBars.buttons["Settings"].waitForExistence(timeout: 30) {
+        if app.shellTab("Settings").waitForExistence(timeout: 30) {
             pause(2)
             // The review notes send the reviewer to "Delete Account" at the top of Settings, on
             // screen without scrolling (5.1.1(v); the 2026-12-03 rejection).
@@ -271,7 +270,7 @@ final class ReviewerWalkUITests: XCTestCase {
         let app = XCUIApplication()
         // The Feed switch is stored at launch (DevSwitches.prepareAtLaunch): an earlier test on this
         // simulator may have left it on. The walk sees what a Release build shows: off.
-        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-tabbar-probe", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look, "-devswitch.features.feed", "off"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {

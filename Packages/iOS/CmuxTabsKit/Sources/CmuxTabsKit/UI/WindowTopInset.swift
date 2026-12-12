@@ -3,30 +3,35 @@ import SwiftUI
 import UIKit
 
 extension View {
-    /// Calls `action` with the window's own top safe-area inset (the status bar's room), whatever a
-    /// navigation bar over this view adds to the safe area SwiftUI reports here. With a host bar
-    /// (`TabsKitTheme.Metrics.hostBar`) the kit's top row sits in that bar's row, so it lays out
-    /// against the window's top, not the bar's bottom.
-    func onWindowTopInsetChange(_ action: @escaping (CGFloat) -> Void) -> some View {
-        background { WindowTopInsetProbe(action: action).allowsHitTesting(false).accessibilityHidden(true) }
+    /// The strip sits in the navigation bar's row. The iPad tab bar can occupy a separate
+    /// row above it, so the window's status bar inset alone is insufficient.
+    func onToolbarTopInsetChange(metrics: TabsKitTheme.Metrics, _ action: @escaping (CGFloat) -> Void) -> some View {
+        background {
+            WindowTopInsetProbe(rowCenter: metrics.topBarGap + metrics.control / 2, action: action)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 }
 
 struct WindowTopInsetProbe: UIViewRepresentable {
+    let rowCenter: CGFloat
     let action: (CGFloat) -> Void
 
     func makeUIView(context: Context) -> Probe {
         let view = Probe()
+        view.rowCenter = rowCenter
         view.action = action
         return view
     }
 
     func updateUIView(_ view: Probe, context: Context) {
+        view.rowCenter = rowCenter
         view.action = action
         view.report()
     }
 
     final class Probe: UIView {
+        var rowCenter: CGFloat = 0
         var action: ((CGFloat) -> Void)?
         private var last: CGFloat?
 
@@ -56,7 +61,12 @@ struct WindowTopInsetProbe: UIViewRepresentable {
 
         func report() {
             guard let window else { return }
-            let top = window.safeAreaInsets.top
+            var top = window.safeAreaInsets.top
+            if traitCollection.userInterfaceIdiom == .pad, let bar = enclosingNavigationBar,
+               bar.window === window, !bar.isHidden, !bar.bounds.isEmpty {
+                // Convert into this page, not the window. A split detail can have its own origin.
+                top = max(0, bar.convert(bar.bounds, to: self).midY - rowCenter)
+            }
             guard top != last else { return }
             last = top
             // Never inside SwiftUI's update: the value feeds layout state.
