@@ -99,7 +99,7 @@ jobs:
 
       # The next step runs scripts/ci/fleet_ios_build.py from this checkout: lay ci-stable scripts/ci over it first
       # (RFD 0284; tests/test_ci_infra_overlay_steps.py). The lay copies over the checkout, so files only cmux holds stay.
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      - name: Lay ci-infra/stable scripts/ci in this job
         uses: ./.github/actions/ci-infra-lay
         with:
           path: scripts/ci
