@@ -393,100 +393,62 @@ fn finish_resource_surface_attach(
     detach_committed_attach(mux, client, start.surface, start.outbound.id);
 }
 
-pub(super) fn start_terminal_resource_attach(
+enum ResourceAttachKind {
+    Terminal,
+    Browser,
+}
+
+fn start_resource_surface_attach(
     mux: Arc<Mux>,
     client: u64,
     writer: MessageWriter,
-    start: TerminalResourceAttachStart,
+    common: ResourceSurfaceAttachStart,
+    kind: ResourceAttachKind,
+    run: impl FnOnce(&Mux, &MessageWriter, &ResourceSurfaceAttachStart) + Send + 'static,
 ) {
-    let stream_id = start.common.stream_id.clone();
-    let outbound = start.common.outbound.clone();
-    let surface = start.common.surface;
-    let lifecycle = start.common.lifecycle.clone();
-    let client_changed = start.common.client_changed.clone();
-    let size_rollback = start.common.size_rollback;
-    let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
+    let (operation, method, retry_hint, thread_name) = match kind {
+        ResourceAttachKind::Terminal => (
+            ResourceOperation::TerminalAttach,
+            "terminal.attach",
+            "open a fresh terminal attachment",
+            "mux-resource-terminal-attach",
+        ),
+        ResourceAttachKind::Browser => (
+            ResourceOperation::BrowserAttach,
+            "browser.attach",
+            "open a fresh browser attachment",
+            "mux-resource-browser-attach",
+        ),
+    };
+    let stream_id = common.stream_id.clone();
+    let outbound = common.outbound.clone();
+    let surface = common.surface;
+    let lifecycle = common.lifecycle.clone();
+    let changed = common.client_changed.clone();
+    let size_rollback = common.size_rollback;
+    let (start, committed) = std::sync::mpsc::sync_channel(1);
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
     let spawn = std::thread::Builder::new()
-        .name("mux-resource-terminal-attach".into())
+        .name(thread_name.into())
         .stack_size(RESOURCE_WORKER_STACK_BYTES)
         .spawn(move || {
-            if worker_committed.recv().is_err() {
-                return;
+            if committed.recv().is_ok() {
+                run(&worker_mux, &worker_writer, &common);
             }
-            let mut sequence = 0u64;
-            if !send_resource_uncursored_stream_item(
-                &worker_writer,
-                &start.common.outbound,
-                &start.common.stream_id,
-                sequence,
-                terminal_resource_snapshot(
-                    &worker_writer.render_service,
-                    &start.terminal_id,
-                    &start.attach.initial,
-                ),
-            ) {
-                finish_resource_surface_attach(
-                    &worker_mux,
-                    client,
-                    &worker_writer,
-                    &start.common,
-                    "gap",
-                );
-                return;
-            }
-            sequence = sequence.saturating_add(1);
-            let mut render_state =
-                RenderClientState::new(worker_writer.render_service.clone(), &start.attach.initial);
-            let interrupt = resource_attach_interrupt(&worker_writer, &start.common);
-            start.attach.stream.wake_on(&interrupt);
-            while worker_writer.is_open()
-                && start.common.outbound.is_open()
-                && !start.common.canceled.load(Ordering::Acquire)
-                && !start.common.lifecycle.is_canceled()
-            {
-                let item = match start.attach.stream.recv_until_interrupted(&interrupt) {
-                    Ok(RenderAttachFrame::Frame(frame)) => {
-                        terminal_resource_patch(&start.terminal_id, &mut render_state, &frame)
-                    }
-                    Ok(RenderAttachFrame::ScrollChanged { offset, at_bottom }) => {
-                        terminal_resource_scroll(&start.terminal_id, offset, at_bottom)
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-                };
-                if !send_resource_uncursored_stream_item(
-                    &worker_writer,
-                    &start.common.outbound,
-                    &start.common.stream_id,
-                    sequence,
-                    item,
-                ) {
-                    break;
-                }
-                sequence = sequence.saturating_add(1);
-            }
-            finish_resource_surface_attach(
-                &worker_mux,
-                client,
-                &worker_writer,
-                &start.common,
-                "closed",
-            );
         });
-    if let Err(error) = spawn {
+    let report = |error: String| {
         let end = resource_stream_end(
             &stream_id,
             "error",
             None,
-            Some("open a fresh terminal attachment"),
-            Some((
-                ResourceOperation::TerminalAttach,
-                ResourceError::operation_failed("terminal.attach", error.to_string(), json!({})),
-            )),
+            Some(retry_hint),
+            Some((operation, ResourceError::operation_failed(method, error, json!({})))),
         );
         let _ = writer.send_terminal(&end, &outbound);
+    };
+    if let Err(error) = spawn {
+        report(error.to_string());
         lifecycle.cancel();
         cleanup_resource_stream(&mux, client, &stream_id);
         rollback_failed_attach(&mux, client, surface, outbound.id, size_rollback);
@@ -497,26 +459,76 @@ pub(super) fn start_terminal_resource_attach(
         client,
         surface,
         outbound.id,
-        AttachWorkerCommit {
-            start: worker_start,
-            lifecycle,
-            changed: client_changed,
-            size_rollback,
-        },
+        AttachWorkerCommit { start, lifecycle, changed, size_rollback },
     ) {
-        let end = resource_stream_end(
-            &stream_id,
-            "error",
-            None,
-            Some("open a fresh terminal attachment"),
-            Some((
-                ResourceOperation::TerminalAttach,
-                ResourceError::operation_failed("terminal.attach", error.to_string(), json!({})),
-            )),
-        );
-        let _ = writer.send_terminal(&end, &outbound);
+        report(error.to_string());
         cleanup_resource_stream(&mux, client, &stream_id);
     }
+}
+
+pub(super) fn start_terminal_resource_attach(
+    mux: Arc<Mux>,
+    client: u64,
+    writer: MessageWriter,
+    start: TerminalResourceAttachStart,
+) {
+    let TerminalResourceAttachStart { common, terminal_id, attach } = start;
+    start_resource_surface_attach(
+        mux,
+        client,
+        writer,
+        common,
+        ResourceAttachKind::Terminal,
+        move |worker_mux, worker_writer, common| {
+            let mut sequence = 0u64;
+            if !send_resource_uncursored_stream_item(
+                worker_writer,
+                &common.outbound,
+                &common.stream_id,
+                sequence,
+                terminal_resource_snapshot(
+                    &worker_writer.render_service,
+                    &terminal_id,
+                    &attach.initial,
+                ),
+            ) {
+                finish_resource_surface_attach(worker_mux, client, worker_writer, common, "gap");
+                return;
+            }
+            sequence = sequence.saturating_add(1);
+            let mut render_state =
+                RenderClientState::new(worker_writer.render_service.clone(), &attach.initial);
+            let interrupt = resource_attach_interrupt(worker_writer, common);
+            attach.stream.wake_on(&interrupt);
+            while worker_writer.is_open()
+                && common.outbound.is_open()
+                && !common.canceled.load(Ordering::Acquire)
+                && !common.lifecycle.is_canceled()
+            {
+                let item = match attach.stream.recv_until_interrupted(&interrupt) {
+                    Ok(RenderAttachFrame::Frame(frame)) => {
+                        terminal_resource_patch(&terminal_id, &mut render_state, &frame)
+                    }
+                    Ok(RenderAttachFrame::ScrollChanged { offset, at_bottom }) => {
+                        terminal_resource_scroll(&terminal_id, offset, at_bottom)
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+                if !send_resource_uncursored_stream_item(
+                    worker_writer,
+                    &common.outbound,
+                    &common.stream_id,
+                    sequence,
+                    item,
+                ) {
+                    break;
+                }
+                sequence = sequence.saturating_add(1);
+            }
+            finish_resource_surface_attach(worker_mux, client, worker_writer, common, "closed");
+        },
+    );
 }
 
 fn browser_snapshot_for_id(
@@ -629,72 +641,58 @@ pub(super) fn start_browser_resource_attach(
     writer: MessageWriter,
     start: BrowserResourceAttachStart,
 ) {
-    let stream_id = start.common.stream_id.clone();
-    let outbound = start.common.outbound.clone();
-    let surface = start.common.surface;
-    let lifecycle = start.common.lifecycle.clone();
-    let client_changed = start.common.client_changed.clone();
-    let size_rollback = start.common.size_rollback;
-    let (worker_start, worker_committed) = std::sync::mpsc::sync_channel(1);
-    let worker_mux = mux.clone();
-    let worker_writer = writer.clone();
-    let spawn = std::thread::Builder::new()
-        .name("mux-resource-browser-attach".into())
-        .stack_size(RESOURCE_WORKER_STACK_BYTES)
-        .spawn(move || {
-            if worker_committed.recv().is_err() {
-                return;
-            }
+    let BrowserResourceAttachStart { common, initial, frames, snapshot } = start;
+    start_resource_surface_attach(
+        mux,
+        client,
+        writer,
+        common,
+        ResourceAttachKind::Browser,
+        move |worker_mux, worker_writer, common| {
             let mut sequence = 0u64;
             if !send_resource_uncursored_stream_item(
-                &worker_writer,
-                &start.common.outbound,
-                &start.common.stream_id,
+                worker_writer,
+                &common.outbound,
+                &common.stream_id,
                 sequence,
-                start.snapshot,
+                snapshot,
             ) {
-                finish_resource_surface_attach(
-                    &worker_mux,
-                    client,
-                    &worker_writer,
-                    &start.common,
-                    "gap",
-                );
+                finish_resource_surface_attach(worker_mux, client, worker_writer, common, "gap");
                 return;
             }
             sequence = sequence.saturating_add(1);
-            if let Some(frame) = start.initial.frame.as_ref() {
+            if let Some(frame) = initial.frame.as_ref() {
                 if !send_resource_uncursored_stream_item(
-                    &worker_writer,
-                    &start.common.outbound,
-                    &start.common.stream_id,
+                    worker_writer,
+                    &common.outbound,
+                    &common.stream_id,
                     sequence,
-                    browser_resource_frame(frame, start.initial.pointer_frame_seq),
+                    browser_resource_frame(frame, initial.pointer_frame_seq),
                 ) {
                     finish_resource_surface_attach(
-                        &worker_mux,
+                        worker_mux,
                         client,
-                        &worker_writer,
-                        &start.common,
+                        worker_writer,
+                        common,
                         "gap",
                     );
                     return;
                 }
                 sequence = sequence.saturating_add(1);
             }
-            let interrupt = resource_attach_interrupt(&worker_writer, &start.common);
-            start.frames.notify.wake_on(&interrupt);
+            let interrupt = resource_attach_interrupt(worker_writer, common);
+            frames.notify.wake_on(&interrupt);
             while worker_writer.is_open()
-                && start.common.outbound.is_open()
-                && !start.common.canceled.load(Ordering::Acquire)
-                && !start.common.lifecycle.is_canceled()
+                && common.outbound.is_open()
+                && !common.canceled.load(Ordering::Acquire)
+                && !common.lifecycle.is_canceled()
             {
-                match start.frames.notify.recv_until_interrupted(&interrupt) {
+                match frames.notify.recv_until_interrupted(&interrupt) {
                     Ok(()) => {}
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 }
-                let update = std::mem::take(&mut *start.frames.slot.lock().recover_poison());
+                let update = std::mem::take(&mut *frames.slot.lock().recover_poison());
                 let mut items = Vec::with_capacity(2);
                 if let Some(state) = update.state.as_ref() {
                     items.push(browser_resource_state(state));
@@ -704,17 +702,17 @@ pub(super) fn start_browser_resource_attach(
                 }
                 for item in items {
                     if !send_resource_uncursored_stream_item(
-                        &worker_writer,
-                        &start.common.outbound,
-                        &start.common.stream_id,
+                        worker_writer,
+                        &common.outbound,
+                        &common.stream_id,
                         sequence,
                         item,
                     ) {
                         finish_resource_surface_attach(
-                            &worker_mux,
+                            worker_mux,
                             client,
-                            &worker_writer,
-                            &start.common,
+                            worker_writer,
+                            common,
                             "gap",
                         );
                         return;
@@ -723,57 +721,10 @@ pub(super) fn start_browser_resource_attach(
                 }
             }
             // Release the frame claim before the detach can resize the page.
-            drop(start.frames);
-            finish_resource_surface_attach(
-                &worker_mux,
-                client,
-                &worker_writer,
-                &start.common,
-                "closed",
-            );
-        });
-    if let Err(error) = spawn {
-        let end = resource_stream_end(
-            &stream_id,
-            "error",
-            None,
-            Some("open a fresh browser attachment"),
-            Some((
-                ResourceOperation::BrowserAttach,
-                ResourceError::operation_failed("browser.attach", error.to_string(), json!({})),
-            )),
-        );
-        let _ = writer.send_terminal(&end, &outbound);
-        lifecycle.cancel();
-        cleanup_resource_stream(&mux, client, &stream_id);
-        rollback_failed_attach(&mux, client, surface, outbound.id, size_rollback);
-        return;
-    }
-    if let Err(error) = commit_client_attach_and_start_worker(
-        &mux,
-        client,
-        surface,
-        outbound.id,
-        AttachWorkerCommit {
-            start: worker_start,
-            lifecycle,
-            changed: client_changed,
-            size_rollback,
+            drop(frames);
+            finish_resource_surface_attach(worker_mux, client, worker_writer, common, "closed");
         },
-    ) {
-        let end = resource_stream_end(
-            &stream_id,
-            "error",
-            None,
-            Some("open a fresh browser attachment"),
-            Some((
-                ResourceOperation::BrowserAttach,
-                ResourceError::operation_failed("browser.attach", error.to_string(), json!({})),
-            )),
-        );
-        let _ = writer.send_terminal(&end, &outbound);
-        cleanup_resource_stream(&mux, client, &stream_id);
-    }
+    );
 }
 
 pub(super) fn prepare_sidebar_resource_attach(
