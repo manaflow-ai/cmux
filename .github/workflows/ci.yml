@@ -167,6 +167,7 @@ jobs:
       # (scripts/ci/next_line.sh); the legacy lanes below skip it.
       next_line: ${{ steps.line.outputs.next_line }}
       macos: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.next-route.outputs.macos || steps.detect.outputs.macos) }}
+      head_tier: ${{ steps.tier.outputs.tier }}
       # The last green head a merge-only head was routed from; empty otherwise.
       delta_base_sha: ${{ steps.delta.outputs.base_sha }}
       browser: ${{ (steps.tier.outputs.tier == 'cheap' || steps.tier.outputs.tier == 'none') && 'false' || (steps.standalone.outputs.browser) }}
@@ -1498,6 +1499,7 @@ jobs:
       web: ${{ needs.changes.outputs.web }}
       macos: ${{ needs.changes.outputs.macos }}
       agent_session_web: ${{ needs.changes.outputs.agent_session_web }}
+      head_tier: ${{ needs.changes.outputs.head_tier }}
 
   # macOS compile admission starts as soon as `changes` and the static stage
   # pass, beside the fast Linux-only jobs instead of behind them. Over 75 gated
