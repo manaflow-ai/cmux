@@ -28,7 +28,7 @@ export function receiveViewerAnnotation(value: unknown) {
   const change = viewerAnnotationChange(value);
   if (!session || !change) return;
   applyViewerAnnotation(session, change);
-  report(session, viewerAnnotations(annotationDraft(session)));
+  report(session, viewerAnnotations(annotationDraft(session), session));
 }
 
 /** Takes viewer annotations for `session` while it is shown, and reports its viewer annotations. */
@@ -44,7 +44,7 @@ export function useViewerAnnotationBridge(session: string | undefined, draft: An
   const reported = useRef<{ session: string; key: string }>(undefined);
   useEffect(() => {
     if (!session) return;
-    const list = viewerAnnotations(draft);
+    const list = viewerAnnotations(draft, session);
     const key = JSON.stringify(list);
     const last = reported.current?.session === session ? reported.current.key : undefined;
     if (key === last) return;

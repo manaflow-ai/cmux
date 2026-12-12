@@ -1,10 +1,10 @@
 // "Annotation N" in a reply: the agent's `:cmux-annotation{index="N" id="ID"}` for an annotation the
 // person sent (annotationModel.ts). Hovering it shows the selected text and the comment; a click goes
 // to the text when the transcript still draws it, else opens the card.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
-import { sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
+import { markAnnotationAnswered, sentAnnotation, useSentAnnotationsVersion } from "./annotationModel";
 import { AnnotationList } from "./AnnotationChip";
 import { useKeptHover } from "./useKeptHover";
 import { revealAnnotation } from "./annotationActions";
@@ -16,6 +16,9 @@ export function AnnotationRef({ index, id }: { index: number; id?: string }) {
   const { open, setOpen, show, hideSoon, keep, card } = useKeptHover(anchor);
   useSentAnnotationsVersion();
   const annotation = sentAnnotation(index, id);
+  useEffect(() => {
+    if (annotation) markAnnotationAnswered(index, id);
+  }, [annotation, id, index]);
   const label = t("annotation.label", { number: index });
   return (
     <>

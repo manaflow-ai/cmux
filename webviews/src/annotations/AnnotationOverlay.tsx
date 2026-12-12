@@ -5,7 +5,7 @@
 // (`AnnotationSurface`); a store holds the annotations (`AnnotationOverlayStore`). Drawn on the
 // document's body. It reads the DOM only on a selection's end, and, while there are annotations,
 // when the page scrolls or a watched element changes size.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { Surface } from "../ui/surface/Surface";
@@ -24,6 +24,8 @@ const EDITOR_COLLAPSED = 44;
 const EDITOR_MAX_LINES = 4;
 /** Edit mode: the text row is 36 tall, the button row 44: 8 above the 28 px buttons, 8 under them (80 in all). */
 const EDITOR_FOOTER = 36;
+/** The comment's files: a 28 px row of chips, 8 under it (36), between the text and the buttons. */
+const EDITOR_FILES = 36;
 const GAP = 8;
 /** The toolbar's height and ring with room to spare: less room than this above the words puts it under them. */
 const TOOLBAR_ROOM = 36;
@@ -32,7 +34,15 @@ const isMac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
 
 /** What the overlay needs of an annotation. */
 /** `number`: its marker's number, when the store numbers them (else its place in the list). */
-export type OverlayAnnotation = { id: string; annotation?: string; number?: number };
+export type OverlayAnnotation = {
+  id: string;
+  annotation?: string;
+  number?: number;
+  /** Files on the comment (a store with `attach`): drawn as chips in the editor. */
+  attachments?: readonly OverlayAttachment[];
+};
+/** A file on a comment, as the editor draws its chip: an image's bytes for its thumbnail. */
+export type OverlayAttachment = { id: string; name: string; kind: string; mimeType: string; data?: string };
 /** The annotation whose editor is open: `create` just made it (Escape deletes it), `edit` reopened it. */
 export type OverlayEditing = { id: string; mode: "create" | "edit" };
 export type OverlayDraft<A extends OverlayAnnotation> = {
@@ -78,6 +88,11 @@ export type AnnotationOverlayStore<A extends OverlayAnnotation, C extends Overla
   send?(annotation: A, comment: string): void;
   /** The editor closed (saved, cancelled, dropped): focus goes back where the surface keeps it. */
   closed?(): void;
+  /** Reads `files` (picked, pasted or dropped on the editor) onto annotation `id`'s comment; the note
+   *  to show when some were refused. Absent: the editor takes no files. */
+  attach?(id: string, files: File[]): Promise<string | undefined>;
+  /** Takes file `attachmentId` off annotation `id`'s comment. */
+  detach?(id: string, attachmentId: string): void;
 };
 
 export type AnnotationLabels = {
@@ -91,6 +106,10 @@ export type AnnotationLabels = {
   delete: string;
   cancel: string;
   save: string;
+  /** The editor's attach button (a store with `attach`). */
+  attach?: string;
+  /** A file chip's ×. */
+  removeAttachment?(name: string): string;
 };
 
 type Watched = { root: Element | null; rows?: string; mounts?: Element | null };
@@ -474,24 +493,31 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   const annotations = draft.annotations;
   const place = () => placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>);
   const editing = draft.editing;
-  // Anchored markers ride their scroller: no script runs per scrolled frame unless the editor is open
-  // (it keeps inside the band) or a marker is drawn fixed.
+  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller));
+  // The open editor rides its words' scroller as their marker does (Leo, 2026-12-12: "please fix the
+  // annotation text box so that it ALSO has the fix for following the scroll like the annotation
+  // number does"): drawn in the marker's layer, so the compositor moves it and no script runs per
+  // scrolled frame. With no layer it is drawn fixed and placed again on each scroll.
+  const editingMarker = editing ? placed.find((marker) => marker.id === editing.id) : undefined;
+  const editorLayer = editingMarker?.scroller ? layers.get(editingMarker.scroller) : undefined;
+  // Anchored markers and editor ride their scroller: no script runs per scrolled frame unless the
+  // editor is drawn fixed (it keeps inside the band) or a marker is.
   useSurfaceChanges(
     doc,
     annotations.length > 0,
     () => surface.watched(doc),
     () => setPlaced(place()),
-    Boolean(editing) || !surface.scroller || Boolean(placed.fixed),
+    (Boolean(editing) && !editorLayer) || !surface.scroller || Boolean(placed.fixed),
   );
-  const layers = useScrollerLayers(doc, useScrollerSet(placed, shownToolbar?.scroller));
   useLayoutEffect(() => {
     setPlaced(
       annotations.length ? placeMarkers(doc, annotations, surface as AnnotationSurface<A, OverlayCandidate>) : [],
     );
   }, [doc, annotations, surface]);
   // The editor stays mounted (its words kept) while its text scrolls out of view: hidden at its last
-  // place until the text shows again.
-  const shownPlace = editing ? placed.find((marker) => marker.id === editing.id && marker.shown) : undefined;
+  // place until the text shows again. An anchored one is placed while its words are drawn, shown or
+  // not: the scroller clips it, and no scroll measures it again.
+  const shownPlace = editingMarker && (editingMarker.shown || editorLayer) ? editingMarker : undefined;
   useLayoutEffect(() => {
     if (shownPlace) setLastPlace(shownPlace);
   }, [shownPlace]);
@@ -601,20 +627,26 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
       <div className="cv-annotation-markers">
         {fixed.flatMap((marker) => [markerButton(marker), previewOf(marker)])}
       </div>
-      {editing && editingAnnotation && editingPlaced ? (
-        <AnnotationEditor
-          key={editing.id}
-          store={store}
-          surface={surface}
-          focusTick={draft.focusTick}
-          annotation={editingAnnotation}
-          mode={editing.mode}
-          marker={editingPlaced}
-          hidden={!shownPlace}
-          doc={doc}
-          labels={labels}
-        />
-      ) : null}
+      {editing && editingAnnotation && editingPlaced
+        ? (() => {
+            const editor = (
+              <AnnotationEditor
+                key={editing.id}
+                store={store}
+                surface={surface}
+                focusTick={draft.focusTick}
+                annotation={editingAnnotation}
+                mode={editing.mode}
+                marker={editingPlaced}
+                hidden={!shownPlace}
+                origin={editorLayer && shownPlace ? shownPlace.origin : undefined}
+                doc={doc}
+                labels={labels}
+              />
+            );
+            return editorLayer && shownPlace ? createPortal(editor, editorLayer, editing.id) : editor;
+          })()
+        : null}
       {toolbarLayer ? createPortal(toolbar, toolbarLayer) : toolbar}
     </div>,
     doc.body,
@@ -629,6 +661,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   mode,
   marker,
   hidden,
+  origin,
   doc,
   labels,
 }: {
@@ -639,6 +672,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   mode: "create" | "edit";
   marker: Placed;
   hidden: boolean;
+  /** Drawn in its words' scroller layer: the layer's viewport origin when measured. */
+  origin?: { x: number; y: number };
   doc: Document;
   labels: AnnotationLabels;
 }) {
@@ -652,8 +687,64 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const valueRef = useRef(value);
   useHighlight(hidden ? undefined : marker.range);
 
-  const footer = mode === "edit" ? EDITOR_FOOTER : 0;
+  const attaches = Boolean(store.attach);
+  const files = annotation.attachments ?? [];
+  const [reading, setReading] = useState(0);
+  const [note, setNote] = useState<string>();
+  const chooser = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const filesRow = files.length > 0 || reading > 0 || note !== undefined ? EDITOR_FILES : 0;
+  const footer = (mode === "edit" ? EDITOR_FOOTER : 0) + filesRow;
   const height = EDITOR_COLLAPSED + (Math.min(lines, EDITOR_MAX_LINES) - 1) * EDITOR_LINE + footer;
+  // Files picked, pasted or dropped on the editor go on this comment, never the composer's prompt.
+  const attach = (list: File[]) => {
+    if (!store.attach || !list.length) return;
+    setNote(undefined);
+    setReading((count) => count + list.length);
+    void store
+      .attach(annotation.id, list)
+      .catch(() => undefined)
+      .then((refused) => {
+        if (!mounted.current) return;
+        setReading((count) => Math.max(0, count - list.length));
+        setNote(refused);
+      });
+  };
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  // A file drag over the editor is its own: the composer's drop overlay (document listeners) never
+  // sees it, so a drop here never lands in the prompt too.
+  useEffect(() => {
+    const node = frame.current;
+    if (!node || !attaches) return;
+    const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    const own = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const drop = (event: DragEvent) => {
+      if (!hasFiles(event)) return;
+      own(event);
+      attachRef.current(Array.from(event.dataTransfer?.files ?? []));
+    };
+    node.addEventListener("dragenter", own);
+    node.addEventListener("dragover", own);
+    node.addEventListener("dragleave", own);
+    node.addEventListener("drop", drop);
+    return () => {
+      node.removeEventListener("dragenter", own);
+      node.removeEventListener("dragover", own);
+      node.removeEventListener("dragleave", own);
+      node.removeEventListener("drop", drop);
+    };
+  }, [attaches]);
 
   // Place: 8 px above the selection (and above its marker when the editor would cover it), flipped
   // below when one line has no room, inside the surface's band. The side comes from the one-line
@@ -670,15 +761,27 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   const spanTop = coversMarker ? Math.min(marker.selection.top, marker.y - HALF) : marker.selection.top;
   const spanBottom = marker.selection.bottom;
   const oneLine = EDITOR_COLLAPSED + footer;
-  const below = spanTop - GAP - oneLine < clip.top + GAP && spanBottom + GAP + oneLine <= clip.bottom - GAP;
-  let top = below ? spanBottom + GAP : spanTop - GAP - height;
-  top = Math.max(clip.top + GAP, Math.min(top, clip.bottom - GAP - height));
+  // Anchored, its side and its nudge into the band are taken once, as it opens: a later measure (a
+  // row grown above, a reply streaming in) while the words are scrolled away moves it with the words,
+  // never back into the band.
+  const placedOnce = useRef<{ below: boolean; nudge: number }>();
+  if (!origin) placedOnce.current = undefined;
+  const below =
+    placedOnce.current?.below ??
+    (spanTop - GAP - oneLine < clip.top + GAP && spanBottom + GAP + oneLine <= clip.bottom - GAP);
+  const free = below ? spanBottom + GAP : spanTop - GAP - height;
+  const nudge =
+    placedOnce.current?.nudge ?? Math.max(clip.top + GAP, Math.min(free, clip.bottom - GAP - height)) - free;
+  if (origin && !placedOnce.current) placedOnce.current = { below, nudge };
+  const top = free + nudge;
 
   const close = () => {
     store.open(undefined);
     store.closed?.();
   };
-  const focusField = () => focusRoute(field.current, "person", "annotation editor: open or refocused by the person");
+  // No scroll: drawn in the transcript's scroller, a focus must not move the chat to it.
+  const focusField = () =>
+    focusRoute(field.current, "person", "annotation editor: open or refocused by the person", { preventScroll: true });
   const save = () => {
     store.setComment(annotation.id, valueRef.current);
     close();
@@ -771,9 +874,16 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
     <Surface
       role="card"
       ref={frame}
-      className="cv-annotation-editor"
+      className={`cv-annotation-editor${origin ? " cv-annotation-editor--anchored" : ""}`}
       data-mode={mode}
-      style={{ left, top, width: EDITOR_WIDTH, height, visibility: hidden ? "hidden" : undefined }}
+      data-attaches={attaches ? "" : undefined}
+      style={{
+        left: left - (origin?.x ?? 0),
+        top: top - (origin?.y ?? 0),
+        width: EDITOR_WIDTH,
+        height,
+        visibility: hidden ? "hidden" : undefined,
+      }}
       // The entrance plays once: marked done, a shake after it never plays it again.
       onAnimationEnd={(event) => {
         if (event.animationName === "cv-annotation-editor-enter") event.currentTarget.setAttribute("data-entered", "");
@@ -781,6 +891,22 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
       }}
     >
       <div className="cv-annotation-editor__body" style={{ height: height - footer }}>
+        {attaches ? (
+          <input
+            ref={chooser}
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(event) => {
+              const picked = Array.from(event.currentTarget.files ?? []);
+              event.currentTarget.value = "";
+              attach(picked);
+              focusField();
+            }}
+          />
+        ) : null}
         <textarea
           ref={field}
           className="cv-annotation-editor__field"
@@ -795,6 +921,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             setValue(event.target.value);
           }}
           onBlur={() => setCommandHeld(false)}
+          onPaste={(event) => {
+            // A pasted file or picture goes on the comment; pasted words stay the field's.
+            const pasted = Array.from(event.clipboardData?.files ?? []);
+            if (!attaches || !pasted.length) return;
+            event.preventDefault();
+            event.stopPropagation();
+            attach(pasted);
+          }}
           onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
           onKeyDown={(event) => {
             setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
@@ -806,10 +940,14 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
             }
           }}
         />
+        {mode === "create" && attaches ? (
+          <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} />
+        ) : null}
         {mode === "create" ? (
           <Button
             bare
             className="cv-annotation-editor__submit"
+            data-ready={value.trim() || files.length ? "" : undefined}
             aria-label={sending ? labels.send : labels.comment}
             title={canSend ? `${labels.add} ⏎  ·  ${labels.send} ${modifier}⏎` : `${labels.add} ⏎`}
             onMouseDown={(event) => event.preventDefault()}
@@ -819,6 +957,15 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           </Button>
         ) : null}
       </div>
+      {filesRow ? (
+        <AttachmentRow
+          files={files}
+          reading={reading}
+          note={note}
+          remove={(id) => store.detach?.(annotation.id, id)}
+          removeLabel={labels.removeAttachment}
+        />
+      ) : null}
       {mode === "edit" ? (
         <div className="cv-annotation-editor__footer" data-sends={canSend ? "" : undefined}>
           <Button
@@ -831,6 +978,7 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           >
             <Icon name="action.delete" size={16} />
           </Button>
+          {attaches ? <AttachButton label={labels.attach} onPick={() => chooser.current?.click()} /> : null}
           <span className="cv-annotation-editor__spacer" />
           <Button
             bare
@@ -862,5 +1010,87 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
         </div>
       ) : null}
     </Surface>
+  );
+}
+
+/** The editor's attach button: the composer's attach glyph, a quiet 28 px disc. */
+function AttachButton({ label, onPick }: { label?: string; onPick: () => void }) {
+  return (
+    <Button
+      bare
+      className="cv-annotation-editor__attach"
+      aria-label={label}
+      title={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onPick}
+    >
+      <Icon name="composer.attach" size={16} />
+    </Button>
+  );
+}
+
+/** The comment's files: one row that scrolls sideways (any number keeps the editor's height), each a
+ *  chip with its thumbnail or file glyph, its name and an ×; a quiet chip per file still being read;
+ *  the note of what was refused. Drawn again only when its files change (not per key typed). */
+const AttachmentRow = memo(function AttachmentRow({
+  files,
+  reading,
+  note,
+  remove,
+  removeLabel,
+}: {
+  files: readonly OverlayAttachment[];
+  reading: number;
+  note?: string;
+  remove: (id: string) => void;
+  removeLabel?: (name: string) => string;
+}) {
+  const removeRef = useRef(remove);
+  removeRef.current = remove;
+  return (
+    <div className="cv-annotation-editor__files">
+      {files.map((file) => (
+        <AttachmentChip key={file.id} file={file} removeLabel={removeLabel} remove={() => removeRef.current(file.id)} />
+      ))}
+      {Array.from({ length: Math.min(reading, 10) }, (_, index) => (
+        <span key={`reading-${index}`} className="cv-annotation-editor__file" data-reading="" aria-busy="true" />
+      ))}
+      {note ? <span className="cv-annotation-editor__file-note">{note}</span> : null}
+    </div>
+  );
+});
+
+function AttachmentChip({
+  file,
+  remove,
+  removeLabel,
+}: {
+  file: OverlayAttachment;
+  remove: () => void;
+  removeLabel?: (name: string) => string;
+}) {
+  // The thumbnail's URL is made once per file, not per draw.
+  const thumb = useMemo(
+    () => (file.kind === "image" && file.data ? `data:${file.mimeType};base64,${file.data}` : undefined),
+    [file.kind, file.mimeType, file.data],
+  );
+  return (
+    <span className="cv-annotation-editor__file" title={file.name}>
+      {thumb ? (
+        <img className="cv-annotation-editor__file-thumb" src={thumb} alt="" decoding="async" draggable={false} />
+      ) : (
+        <Icon name="composer.attach" size={14} />
+      )}
+      <span className="cv-annotation-editor__file-name">{file.name}</span>
+      <Button
+        bare
+        className="cv-annotation-editor__file-remove"
+        aria-label={removeLabel?.(file.name)}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={remove}
+      >
+        <Icon name="action.close" size={12} />
+      </Button>
+    </span>
   );
 }

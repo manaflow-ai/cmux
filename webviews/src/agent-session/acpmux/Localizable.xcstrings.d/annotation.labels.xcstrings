@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "annotation.count.one" : {
-      "comment" : "Agent pane: the composer chip for annotations, one annotation",
+    "annotation.labels" : {
+      "comment" : "Agent pane: the chip over a message, or in the composer, for several annotations; {numbers} are their running numbers, e.g. \"2–4\" or \"2, 5\"",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{count} annotation"
+            "value" : "Annotations {numbers}"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} تعليق توضيحي"
+            "value" : "التعليقات التوضيحية {numbers}"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} bilješka"
+            "value" : "Bilješke {numbers}"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} annotation"
+            "value" : "Annotationer {numbers}"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} Anmerkung"
+            "value" : "Anmerkungen {numbers}"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} anotación"
+            "value" : "Anotaciones {numbers}"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} annotation"
+            "value" : "Annotations {numbers}"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} annotazione"
+            "value" : "Annotazioni {numbers}"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} 件の注釈"
+            "value" : "注釈 {numbers}"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "កំណត់ចំណាំ {count}"
+            "value" : "កំណត់ចំណាំ {numbers}"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "주석 {count}개"
+            "value" : "주석 {numbers}"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} merknad"
+            "value" : "Merknader {numbers}"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} adnotacja"
+            "value" : "Adnotacje {numbers}"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} anotação"
+            "value" : "Anotações {numbers}"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} аннотация"
+            "value" : "Аннотации {numbers}"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} คำอธิบายประกอบ"
+            "value" : "คำอธิบายประกอบ {numbers}"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} not"
+            "value" : "Notlar {numbers}"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} анотація"
+            "value" : "Анотації {numbers}"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} chú thích"
+            "value" : "Chú thích {numbers}"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} 条批注"
+            "value" : "批注 {numbers}"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{count} 則註解"
+            "value" : "註解 {numbers}"
           }
         }
       }

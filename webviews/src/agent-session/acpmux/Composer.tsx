@@ -218,9 +218,12 @@ import { withOutcomeAsk } from "./outcomeAsk";
 import {
   annotationDraft as readAnnotationDraft,
   clearAnnotations,
+  numberedAnnotations,
   parseAnnotatedPrompt,
   restoreAnnotations,
   setAnnotationComposer,
+  trackSentAnnotations,
+  untrackSentAnnotations,
   useAnnotationDraft,
   withAnnotations,
   type ResponseAnnotation,
@@ -1168,6 +1171,9 @@ function ComposerFrame({
   /// Newest `onOpenInWindow`, for a ⌘Return held until a screenshot chip is ready.
   const openInWindow = useRef(onOpenInWindow);
   const allowImages = snapshot.summary?.promptCapabilities?.image !== false;
+  // Read by the annotation editor as it takes files (annotationModel.ts `takesImages`).
+  const allowImagesRef = useRef(allowImages);
+  allowImagesRef.current = allowImages;
   // Paste on prompt or shell field, and file drop anywhere (composer/attachmentIntake.tsx).
   // The composer card and the chat column a drag covers (composer/DropOverlay.tsx).
   const composerBox = useRef<HTMLDivElement | null>(null);
@@ -2377,13 +2383,18 @@ function ComposerFrame({
     const tuck = tucks ? tuckContent(composerBox.current, marked.text) : undefined;
     // `/customize …` and `/try …` go as the ask they stand for (customizeCommand.ts, appTryCommand.ts).
     const taken = onSend(
-      withAnnotations(customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text, sentAnnotations),
+      withAnnotations(
+        customizeMessage(marked.text) ?? appTryMessage(marked.text) ?? marked.text,
+        sentAnnotations,
+        sessionId,
+      ),
       sent,
       steer,
       kept,
     );
     if (taken === false || taken instanceof Promise) keepSendOrigins();
     if (taken === false) return false;
+    trackSentAnnotations(sessionId, sentAnnotations);
     const written = field.current?.value() ?? "";
     const clear = (rest = "") => {
       if (tuck) tuckSent(composerBox.current, tuck);
@@ -2410,6 +2421,7 @@ function ComposerFrame({
     if (wentAhead) {
       clear();
       taken.catch(() => {
+        untrackSentAnnotations(sessionId, sentAnnotations);
         if (sentAnnotations.length && sessionId) restoreAnnotations(sessionId, sentAnnotations);
         if (!(field.current?.value() ?? "")) edit(written, written.length);
         setAttachError(t("composer.stillSending"));
@@ -2427,6 +2439,7 @@ function ComposerFrame({
       },
       () => {
         markSending(false);
+        untrackSentAnnotations(sessionId, sentAnnotations);
         const note = t("composer.stillSending");
         setAttachError((current) => (current === note ? undefined : current));
       },
@@ -2631,13 +2644,14 @@ function ComposerFrame({
     annotationSend.current = (annotations, onTaken) => {
       if (!remote.canSend || sending.current) return false;
       const taken = onSend(
-        withAnnotations("", annotations),
+        withAnnotations("", annotations, sessionId),
         annotationShots(annotations),
         followUpSteers("return", followUpMode, followUp),
       );
       if (taken === false) return false;
+      trackSentAnnotations(sessionId, annotations);
       // A host that may still refuse it (a View Only chat's takeover): the annotation stays until it took it.
-      if (taken instanceof Promise) taken.then(onTaken, () => undefined);
+      if (taken instanceof Promise) taken.then(onTaken, () => untrackSentAnnotations(sessionId, annotations));
       else onTaken();
       return true;
     };
@@ -2647,6 +2661,7 @@ function ComposerFrame({
       setAnnotationComposer(sessionId, {
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+        takesImages: () => allowImagesRef.current,
       }),
     [sessionId],
   );
@@ -3697,7 +3712,10 @@ function ComposerFrame({
         attachError={attachError ?? (heldForHost ? t("composer.sendingWhenReady") : undefined)}
         trailingChips={
           annotationDraft.annotations.length && sessionId ? (
-            <AnnotationChip annotations={annotationDraft.annotations} sessionId={sessionId} />
+            <AnnotationChip
+              annotations={numberedAnnotations(annotationDraft.annotations, sessionId)}
+              sessionId={sessionId}
+            />
           ) : undefined
         }
         codex={snapshot.summary?.family === "codex" || snapshot.summary?.harness === "codex"}
