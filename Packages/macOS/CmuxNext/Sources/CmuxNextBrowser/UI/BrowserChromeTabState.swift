@@ -70,7 +70,7 @@ public final class BrowserChromeTabState: Sendable {
     public var bookmarkStar: BookmarkStarState = .hidden { didSet { chrome?.addressBar.setBookmarkStar(bookmarkStar) } }
     public var onBookmarkStar: ((NSView) -> Void)? { didSet { chrome?.addressBar.onBookmarkStar = onBookmarkStar } }
     public var onPageURLChange: ((URL?) -> Void)? { didSet { chrome?.addressBar.onPageURLChange = onPageURLChange } }
-    public var rowFavicon: ((URL) async -> NSImage?)? { didSet { chrome?.addressBar.rowFavicon = rowFavicon } }
+    public var rowFavicon: OmnibarFaviconSource? { didSet { chrome?.addressBar.rowFavicon = rowFavicon } }
 
     // MARK: The toolbar's per-tab parts
 

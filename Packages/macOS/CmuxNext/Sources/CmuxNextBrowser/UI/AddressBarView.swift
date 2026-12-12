@@ -72,9 +72,9 @@ public final class AddressBarView: NSView {
     private var cursorTextArea = NSRect.zero
     /// The page's title, for a drag of the address out of the bar.
     public var pageTitle: (() -> String?)?
-    /// The site icon of a page suggestion row, fetched as the tab fetches
-    /// favicons (the App names the site's icon address). Nil: kind glyphs.
-    public var rowFavicon: ((URL) async -> NSImage?)? {
+    /// The site icon of a suggestion row that names a site, the one already known for its site or
+    /// fetched as the tab fetches favicons (``OmnibarFaviconSource``). Nil: kind glyphs.
+    public var rowFavicon: OmnibarFaviconSource? {
         get { panel.faviconSource }
         set { panel.faviconSource = newValue }
     }

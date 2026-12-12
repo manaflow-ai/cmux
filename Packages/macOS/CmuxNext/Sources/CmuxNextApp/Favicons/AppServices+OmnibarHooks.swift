@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBookmarks
 import CmuxNextBrowser
+import CmuxNextFavicons
 import CmuxNextSettings
 import Foundation
 
@@ -22,12 +23,11 @@ extension AppServices {
         display.manageSearchEngines = { [weak self] in
             try? self?.settingsWindow.show(section: .browser, setting: BrowserOmnibarSetting.searchEnginePath.joined(separator: "."))
         }
-        // The icon an open tab of the site shows, else the site's /favicon.ico, fetched as this tab
-        // fetches icons (its profile; a Chromium tab through its own request context).
-        entry.state.rowFavicon = { [weak self, weak tab = entry.tab] url in
-            guard let self, let tab, let origin = BookmarkURL.faviconKey(for: url),
-                  let address = URL(string: siteFaviconAddress(origin: origin)) else { return nil }
-            return await tab.fetchFavicon(address)
+        // A row's site icon: the one known for its site, else fetched as this tab fetches icons (`TabFaviconStore.rowIcon`).
+        entry.state.rowFavicon = { [weak self, weak entry] url, fetching in
+            guard let self, let entry, let origin = BookmarkURL.faviconKey(for: url) else { return nil }
+            return await favicons.rowIcon(at: siteFaviconAddress(origin: origin), origin: origin, profile: browserProfiles.engineProfile(forTab: entry.key),
+                                          persist: !cache.browserTabs.isIncognitoTab(entry.key), fetching: fetching) { await entry.tab.fetchFavicon($0) }
         }
     }
 }
