@@ -60,7 +60,7 @@
 //! `ACPMUX_TEST_APP_ORPHAN_RECHECK_MS` replace the two intervals.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Whether a stop keeps this daemon's chats: agents under agent hosts (as the hub runs them,
 /// never for a memory store, whatever `ACPMUX_AGENT_HOSTS` says), or chats on disk. The
@@ -186,12 +186,40 @@ pub(crate) enum Decision {
     Exit,
 }
 
+/// A moment by two clocks. `Instant` is the awake clock on a Mac
+/// (`CLOCK_UPTIME_RAW`): it stops while the Mac sleeps, so on a laptop that
+/// sleeps every night [`ORPHAN_EXIT_DELAY`] counted on it alone took far
+/// longer than its hour of real time (the same bug kept abandoned terminal
+/// hosts 8 to 16 days on Leo's Mac, cmux#48608). The wall clock counts sleep;
+/// a wall clock set back counts nothing, and the awake time still does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Moment {
+    pub(crate) awake: Instant,
+    pub(crate) wall: SystemTime,
+}
+
+impl Moment {
+    pub(crate) fn now() -> Self {
+        Self { awake: Instant::now(), wall: SystemTime::now() }
+    }
+
+    /// The longer of the awake and the wall time from `earlier` to `self`.
+    pub(crate) fn since(self, earlier: Self) -> Duration {
+        let awake = self.awake.saturating_duration_since(earlier.awake);
+        awake.max(self.wall.duration_since(earlier.wall).unwrap_or_default())
+    }
+}
+
 /// The policy. `absent_since` is when the app was first seen gone (a
 /// refused connect after it answered once, or a changed executable) since it
-/// last answered; `None` while it answers or before it ever did.
-pub(crate) fn decide(absent_since: Option<Instant>, now: Instant, timing: Timing) -> Decision {
+/// last answered; `None` while it answers or before it ever did. Time absent
+/// counts the Mac's sleep (see [`Moment`]). Every wait is at most
+/// `timing.recheck`: the watch sleeps on the awake clock, so a wait to the
+/// full deadline would not notice a long sleep; capped, a sleep past the delay
+/// is seen within one recheck of waking.
+pub(crate) fn decide(absent_since: Option<Moment>, now: Moment, timing: Timing) -> Decision {
     let Some(since) = absent_since else { return Decision::Wait(timing.recheck) };
-    let absent = now.saturating_duration_since(since);
+    let absent = now.since(since);
     if absent >= timing.delay {
         Decision::Exit
     } else {
@@ -508,7 +536,7 @@ async fn watch_app(mut app: App, executable: Executable) -> bool {
             Some(probe) => tokio::task::spawn_blocking(move || app_reachable(&probe)).await.ok(),
             None => Some(true),
         };
-        let now = Instant::now();
+        let now = Moment::now();
         // A failed task changes nothing.
         let decision = match reachable {
             Some(reachable) => {
@@ -552,6 +580,8 @@ async fn watch_app(mut app: App, executable: Executable) -> bool {
                 return end_agents;
             }
             Decision::Wait(after) => {
+                // `after` is at most `timing.recheck` (see `decide`): this sleep is on the
+                // awake clock, which stops while the Mac sleeps.
                 // Sleeps in steps, following a moved app at each, so a move and an update
                 // there in one recheck interval still find the updated app (see `App::follow`).
                 let until = tokio::time::Instant::now() + after;
