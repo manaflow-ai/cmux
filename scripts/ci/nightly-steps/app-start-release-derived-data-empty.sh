@@ -19,7 +19,7 @@ set -euo pipefail
 # `mode`: clean or incremental.
 scripts/ci/clear-dirs.sh build-universal
 mkdir -p build-universal
-if [ "${DECIDE_TRACK}" = nightly-next ]; then
+if [ "${DECIDE_TRACK}" = nightly-next ] || [ "${DECIDE_TRACK}" = rc ]; then
   # A trusted worker keeps only its package checkouts and its
   # content-keyed compilation cache on disk, and deletes the build
   # state that earlier revisions kept. Elsewhere NEXT restores no
@@ -30,7 +30,7 @@ if [ "${DECIDE_TRACK}" = nightly-next ]; then
   # which cmux-infra #3389 and #3394 had already fixed. Falls back to this repo's copy when no tooling is staged.
   state_script=scripts/ci/nightly_build_state.py
   [[ -n "${PUBLISH_TOOLING:-}" && -f "$PUBLISH_TOOLING/ci/nightly_build_state.py" ]] && state_script="$PUBLISH_TOOLING/ci/nightly_build_state.py"
-  python3 "$state_script" prepare nightly-next
+  python3 "$state_script" prepare "$DECIDE_TRACK"
   exit 0
 fi
 case "${RUNNER_NAME:-}" in

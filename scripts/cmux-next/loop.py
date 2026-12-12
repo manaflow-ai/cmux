@@ -1795,7 +1795,7 @@ def live_since(prof: Path) -> float | None:
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
-# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a --build-only
+# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a build-only
 # run may never print, and then the CAS counts were never read.
 RELOAD_LOG = re.compile(r"^==> reload starting \(.*\blog: (.+)\)\s*$")
 
@@ -1833,7 +1833,7 @@ def live_build(p, state) -> str:
 
 
 def debug_build(p, state) -> str:
-    """The slot's incremental Debug build (reload.sh --build-only) in its own seat's DerivedData; the app's path."""
+    """The slot's incremental Debug build (reload.sh build-only, app kept) in its own seat's DerivedData; the app's path."""
     env = build_env(p, state)
     # --keep-app: reload.sh keeps the tagged app there (a build-only run otherwise deletes it after validating).
     keep = p["cache"] / "app" / f"cmux warm-{state['slot']}.app"

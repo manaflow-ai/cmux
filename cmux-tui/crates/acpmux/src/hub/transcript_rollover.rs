@@ -178,7 +178,10 @@ pub fn continuation_claude(file: &Path, id: &str, tail: u64) -> anyhow::Result<C
 
 /// The transcript lookup is asynchronous. Its source must still be the same when the
 /// turn lock is acquired, including the account/profile that selects the transcript store.
-fn same_rollover_source(before: &crate::store::SessionMeta, now: &crate::store::SessionMeta) -> bool {
+fn same_rollover_source(
+    before: &crate::store::SessionMeta,
+    now: &crate::store::SessionMeta,
+) -> bool {
     before.agent_session_id == now.agent_session_id
         && before.agent_session_family == now.agent_session_family
         && before.harness == now.harness
