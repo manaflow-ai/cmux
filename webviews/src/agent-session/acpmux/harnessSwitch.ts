@@ -26,6 +26,7 @@ import {
   SIGN_IN_REQUIRED,
 } from "./startRefusal";
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
+import { primeSentImages } from "./conversation/imageEntries";
 import { sentRowContent } from "./direct/queue";
 import type { RuleChange, RuleOutcome, RulePick } from "./pickRule";
 
@@ -611,6 +612,7 @@ export class HarnessSwitch {
     })();
     const id = promptId ?? crypto.randomUUID();
     const queued: Queued = { id, text, attachments, at: Date.now(), resolve, reject, written };
+    if (attachments.length) void primeSentImages(attachments);
     intent.queued = [...intent.queued, queued];
     if (bound && this.port) queued.ticket = { port: this.port, value: bound.catch(() => undefined) };
     // A prompt sent while waiting for the trust answer keeps this send's gesture for after Trust

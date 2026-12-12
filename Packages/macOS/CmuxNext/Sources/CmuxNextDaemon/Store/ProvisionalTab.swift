@@ -96,10 +96,11 @@ public struct ProvisionalTab: Sendable, Hashable {
         store.intentLog.noteCreatedToReport(id, page: provisional.conversation?.page != nil, tab: tab)
     }
 
-    /// The provisional tab a create intent shows: a created tab's, or a new workspace's first tab.
+    /// The provisional tab a create intent shows: a created tab's, a split's, or a new workspace's first tab.
     private static func createdTab(of intent: Intent) -> TabSnapshot? {
         switch intent {
         case .createTab(_, let provisional): provisional
+        case .splitPane(_, _, _, let provisional): provisional.tab
         case .createWorkspace(let provisional, _): provisional.tab
         default: nil
         }

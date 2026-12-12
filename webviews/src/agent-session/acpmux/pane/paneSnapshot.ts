@@ -186,7 +186,8 @@ import {
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
-import { paneReveal } from "../subagents/subagentPanes";
+import { pinAgentTone } from "../subagents/agentTones";
+import { paneReveal, revealedSubagent } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
@@ -204,7 +205,7 @@ import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
 import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
-import { setSuggestedTasks } from "../offer/offersShown";
+import { setSuggestedTasks, subscribeSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
 import { setLinkPlaces, updateLinkPlaces } from "../chips/cmuxLinkPlaces";
@@ -832,7 +833,7 @@ export function paneSnapshotEffect({
       if (typeof sessionId === "string") agentAvatarChanged(sessionId);
     },
     applySuggestedTasks(on) {
-      if (setSuggestedTasks(on === true)) directClient.current?.suggestedTasksChanged();
+      setSuggestedTasks(on === true);
     },
     applyRemoteControl(value) {
       setRemoteControl(value);
@@ -870,7 +871,9 @@ export function paneSnapshotEffect({
     applyLinkPlacesChanged(places) {
       updateLinkPlaces(places);
     },
-    revealTurn(turnId) {
+    revealTurn(turnId, subagentTone) {
+      const agent = revealedSubagent(turnId);
+      if (agent !== undefined && typeof subagentTone === "number") pinAgentTone(agent, subagentTone);
       revealRef.current(turnId);
     },
     togglePlace() {
@@ -919,6 +922,7 @@ export function paneSnapshotEffect({
   // window.cmuxAcpmuxBridge stays the document's.
   const unregisterViewBridge =
     paneView !== null && window.cmuxAcpmuxBridge ? registerViewBridge(paneView, window.cmuxAcpmuxBridge) : undefined;
+  const unsubscribeSuggestedTasks = subscribeSuggestedTasks(() => directClient.current?.suggestedTasksChanged());
   // On the shared page host, pushes arrive as events once the bridge exists.
   const pageHost = pageHostClient();
   if (pageHost) void startHostEvents(pageHost, paneView).catch(() => undefined);
@@ -1282,6 +1286,8 @@ export function paneSnapshotEffect({
         revealTurn?: unknown;
         /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
         subagentPane?: unknown;
+        /// The parent chat's identity tone for the opened subagent (`agentTones.ts`), pinned before render.
+        subagentTone?: unknown;
         wake?: unknown;
         /// Where the reader left the chat in this tab (AgentPaneHandshake `place`): read with no
         /// host round trip (scrollAnchorHost.ts `openingAnchor`).
@@ -1334,7 +1340,11 @@ export function paneSnapshotEffect({
             }
           : undefined,
       );
-      if (subagentReveal !== undefined) revealRef.current(subagentReveal);
+      if (subagentReveal !== undefined) {
+        const agent = revealedSubagent(subagentReveal);
+        if (agent !== undefined && typeof host.subagentTone === "number") pinAgentTone(agent, host.subagentTone);
+        revealRef.current(subagentReveal);
+      }
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
@@ -3012,7 +3022,16 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture }) => {
+        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture, expectedSessionId }) => {
+          // A held send may reach this action after reconnect or navigation.
+          // Refuse it before taking a gesture or starting a fork of a different chat.
+          if (
+            expectedSessionId !== undefined &&
+            (typeof expectedSessionId !== "string" ||
+              directClient.current !== client ||
+              !client.matchesForkSource(expectedSessionId))
+          )
+            throw startCancelled();
           harnessSwitch.cancel();
           // The held mode (forkHold.ts `mode`: the access chip's pick for this harness, else its last
           // one) takes its gesture ticket now, in the send's handler, as a held start mode does.
@@ -3518,6 +3537,7 @@ export function paneSnapshotEffect({
     pendingPaneDraw.forget();
     unregisterHiddenFlush();
     unregisterViewBridge?.();
+    unsubscribeSuggestedTasks();
     for (const name of HOST_WAKE_EVENTS.document) document.removeEventListener(name, wake);
     for (const name of HOST_WAKE_EVENTS.window) window.removeEventListener(name, wake);
     unwatchSignIn();

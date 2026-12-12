@@ -159,7 +159,13 @@ extension ScreenContentView {
         case let host as PaneHostView:
             return liveRank(of: host.pane, in: geometry)
         case let divider as DividerHandleView:
-            guard !scrolls(divider.kind) else { return 1 }
+            guard !scrolls(divider.kind) else {
+                // A column edge owns the gap beside its column. Its band can overlap a
+                // split at the end of a full-width column, where the edge must remain
+                // draggable regardless of dictionary insertion order.
+                if case .columnEdge = divider.kind { return 2 }
+                return 1
+            }
             if case let .columnEdge(id) = divider.kind { return 4 + cornerRank(geometry.dock.first { $0.column == id }) }
             return 4 + cornerRank(dock(containing: divider.frame))
         case let backdrop as DockBackdropView:
@@ -208,7 +214,16 @@ extension ScreenContentView {
         guard !isHidden, geometry.dock.contains(where: { $0.cover.contains(local) }) else { return super.hitTest(point) }
         for view in subviews.reversed() where !view.isHidden {
             if let host = view as? PaneHostView, geometry.scrolls(pane: host.pane) { continue }
-            if let divider = view as? DividerHandleView, scrolls(divider.kind) { continue }
+            if let divider = view as? DividerHandleView {
+                if scrolls(divider.kind) {
+                    // A scrolling edge can extend a fraction past the viewport when the
+                    // strip camera is at its end. AppKit rejects a child hit outside its
+                    // parent bounds, but the divider's cursor band remains actionable.
+                    let band = convert(divider.cursorRectInBounds, from: divider)
+                    if band.contains(local) { return divider }
+                    continue
+                }
+            }
             if let hit = view.hitTest(local) { return hit }
         }
         return self

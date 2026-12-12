@@ -795,49 +795,27 @@
     {
       "id": "split",
       "title": "A workspace split into panes",
-      "steps": [
-        {
-          "cmux": [
-            "workspace",
-            "new",
-            "--focus",
-            "--name",
-            "Split"
-          ],
-          "wait": 1.5
-        }
-      ],
       "default_variant": "right",
       "variants": {
         "right": {
           "steps": [
             {
-              "cmux": [
-                "action",
-                "run",
-                "splitRight"
-              ],
-              "wait": 1.5
+              "terminal_workspace": {
+                "name": "Split",
+                "splits": ["right"]
+              },
+              "wait": 0
             }
           ]
         },
         "grid": {
           "steps": [
             {
-              "cmux": [
-                "action",
-                "run",
-                "splitRight"
-              ],
-              "wait": 1
-            },
-            {
-              "cmux": [
-                "action",
-                "run",
-                "splitDown"
-              ],
-              "wait": 1.5
+              "terminal_workspace": {
+                "name": "Split",
+                "splits": ["right", "down"]
+              },
+              "wait": 0
             }
           ]
         }
@@ -856,14 +834,10 @@
       "title": "A terminal workspace",
       "steps": [
         {
-          "cmux": [
-            "workspace",
-            "new",
-            "--focus",
-            "--name",
-            "Shell"
-          ],
-          "wait": 2
+          "terminal_workspace": {
+            "name": "Shell"
+          },
+          "wait": 0
         }
       ],
       "paths": [

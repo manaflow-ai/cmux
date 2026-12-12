@@ -402,6 +402,8 @@ type Props = {
   /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   /// Stable: each thumbnail reads once.
   queueImage?(id: string): Promise<string | undefined>;
+  readLocalQueueDraft?(id: string): { text: string; attachments: ComposerAttachment[] } | undefined;
+  onQueueRestoreUnavailable?(message: string): void;
   /// Asks a queued prompt in a new side chat and withdraws it (Open in side chat); absent where
   /// no side chat opens.
   onQueueSideChat?(promptId: string, prompt: string): Promise<boolean>;
@@ -803,6 +805,8 @@ function ComposerFrame({
   onQueueSideChat,
   sendsToSide,
   queueImage,
+  readLocalQueueDraft,
+  onQueueRestoreUnavailable,
   draft,
   chatKnown = true,
   stackAbove = false,
@@ -3554,6 +3558,8 @@ function ComposerFrame({
         onLost={onQueueLost}
         onSideChat={onQueueSideChat}
         readImage={queueImage}
+        readLocalDraft={readLocalQueueDraft}
+        onRestoreUnavailable={onQueueRestoreUnavailable}
         commands={commands}
         handle={queueHandle}
         onLeave={leaveQueue}
