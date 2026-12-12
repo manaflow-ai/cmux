@@ -253,6 +253,7 @@ impl Hub {
             ends_moved: Notify::new(),
             launchers: StdMutex::new(HashMap::new()),
             probe_errors: StdMutex::new(HashMap::new()),
+            probe_retries: StdMutex::new(Default::default()),
             clock: StdMutex::new(crate::clock::TokioClock::new()),
             idle_child: StdMutex::new(Some(IDLE_CHILD)),
             idle_policy: std::sync::atomic::AtomicU8::new(IdlePolicyKind::Static as u8),

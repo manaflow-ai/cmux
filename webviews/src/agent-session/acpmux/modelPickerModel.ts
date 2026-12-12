@@ -39,6 +39,8 @@ export type HarnessChoice = {
   pickable: boolean;
   /** A catalog harness this machine does not have: its tab lists, its models cannot start. */
   notInstalled?: boolean;
+  /** acpmux is retrying a failed model probe of it: its tab says Checking…, never Unavailable. */
+  checking?: true;
   /** A profile from the chat's folder and its state. */
   folder?: ModelPickerProps["catalog"][number]["folder"];
   /** The brand the row's mark draws (a folder profile's icon or family, else its id). */
@@ -132,6 +134,7 @@ export function uniqueHarnesses(catalog: ModelPickerProps["catalog"]): HarnessCh
         ...(entry.kind ? { kind: entry.kind } : {}),
         pickable: true,
         ...(entry.notInstalled ? { notInstalled: true } : {}),
+        ...(entry.checking ? { checking: true as const } : {}),
         ...(entry.top ? { top: entry.top } : {}),
         ...(entry.mark ? { mark: entry.mark } : {}),
         ...(entry.accountName ? { accountName: entry.accountName } : {}),

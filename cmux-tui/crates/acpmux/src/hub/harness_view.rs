@@ -52,6 +52,8 @@ impl Hub {
                 }
                 if let Some(r) = self.probe_errors.lock().unwrap().get(name) {
                     o.insert("probeError".into(), json!(r));
+                } else if self.probe_checking(name) {
+                    o.insert("probeChecking".into(), json!(true));
                 }
                 let d = cfg.defaults_for(name);
                 if !d.is_empty() {
