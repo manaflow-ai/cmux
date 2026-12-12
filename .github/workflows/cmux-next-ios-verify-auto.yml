@@ -819,6 +819,7 @@ jobs:
           persist-credentials: false
           ref: feat-cmux-next
           sparse-checkout: |
+            /scripts/ci/
             /.gitmodules
             scripts/ci/ios_verify_requeue.py
             scripts/ci/ci_process_tree.py
@@ -832,6 +833,7 @@ jobs:
           ref: main
           path: main-floor
           sparse-checkout: |
+            /scripts/ci/
             /.gitmodules
             scripts/ci/job_token_floor.py
             scripts/ci/app_spend_mark.py

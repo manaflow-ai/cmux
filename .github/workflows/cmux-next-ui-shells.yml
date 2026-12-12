@@ -214,6 +214,7 @@ jobs:
           submodules: false
           fetch-depth: 1
           sparse-checkout: |
+            /scripts/ci/
             /.gitmodules
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py

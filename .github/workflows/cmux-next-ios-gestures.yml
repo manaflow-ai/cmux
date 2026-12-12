@@ -104,6 +104,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             .github/actions/fleet-client
             .gitmodules
             scripts/ci/fleet_client_fetch.py

@@ -119,6 +119,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
           sparse-checkout: |
+            /scripts/ci/
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
@@ -128,6 +129,7 @@ jobs:
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
+            /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -304,6 +306,7 @@ jobs:
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
+            /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -633,6 +636,7 @@ jobs:
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
+            /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -771,6 +775,7 @@ jobs:
             /scripts/
             /cmux-next-ios/
             !/cmux-next-ios/verify/
+            /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # GitHub reads on the cmux-bot App's own hourly quota, not the GITHUB_TOKEN every workflow shares (gh_api in
@@ -801,6 +806,7 @@ jobs:
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
             scripts/select-ci-xcode.sh
+            /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.
@@ -1097,6 +1103,7 @@ jobs:
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py
             scripts/ci/job_deadline.py
+            /scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         # RFD 0284: the mint runs cmux-infra's scripts/ci at ci-stable (trusted, never a branch's edit), as the root does.

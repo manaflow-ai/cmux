@@ -238,6 +238,7 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           sparse-checkout: |
+            scripts/ci/
             .xcode-version
             scripts/select-ci-xcode.sh
             scripts/ci/xcode-pins.txt
@@ -247,6 +248,7 @@ jobs:
             scripts/cmux-next/state_wait.py
             scripts/cmux-next/cmd-n-paint-e2e.py
             scripts/cmux-next/bench-startup.py
+            scripts/cmux-next/idle_cost_load.py
             scripts/cmux-next/bench_memory.py
             scripts/cmux-next/macos_libs.py
             scripts/cmux-next/bench_arms.py

@@ -7091,6 +7091,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
           sparse-checkout: |
+            /scripts/ci/
             /scripts/ci/ci_pool_tokens.py
             /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py

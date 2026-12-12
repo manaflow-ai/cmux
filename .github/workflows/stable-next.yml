@@ -742,6 +742,7 @@ jobs:
           persist-credentials: false
           path: .stable-next-smoke
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/fresh_home_launch_smoke.py
             scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
@@ -751,6 +752,7 @@ jobs:
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/ci/stable-next-smoke.sh
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -812,6 +814,7 @@ jobs:
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/ci/stable-next-smoke.sh
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:

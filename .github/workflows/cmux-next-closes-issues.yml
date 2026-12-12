@@ -57,6 +57,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/next_closes_issues.py
             .gitmodules
             scripts/ci/ci_process_tree.py

@@ -56,6 +56,7 @@ jobs:
           persist-credentials: false
           path: .supersede-tooling
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/nightly_next_supersede.py
             scripts/ci/ci_process_tree.py
             .gitmodules
@@ -69,6 +70,7 @@ jobs:
           ref: refs/heads/main
           path: .main-rules
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/delivery_workflows.py
             .gitmodules
           sparse-checkout-cone-mode: false

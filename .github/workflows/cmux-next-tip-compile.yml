@@ -305,6 +305,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/tip_compile_watch.py
             .gitmodules
             scripts/ci/gh_pages.py

@@ -43,6 +43,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/nightly_speed.py
             tests/test_nightly_speed.py
             tests/git_fixture_env.py

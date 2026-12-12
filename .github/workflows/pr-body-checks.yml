@@ -99,6 +99,7 @@ jobs:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
           persist-credentials: false
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/fleet_config.py
             scripts/ci/pr_capture_check.py
             scripts/cmux-next/media/path_map.py
