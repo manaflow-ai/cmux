@@ -5,7 +5,7 @@
 // 2026-11-11: "it sort of, like, steals commands that came in, perhaps, like, in between something,
 // and it just shunts them to the top, like it rewrites the transcript in a way").
 // Gallery: agent-pane.one-fold-per-turn.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { backgroundTurnRowId } from "../src/agent-session/acpmux/conversation/backgroundTurns";
 import { backgroundRunRowId } from "../src/agent-session/acpmux/conversation/backgroundRuns";
@@ -95,6 +95,10 @@ const FAMILIES = ["claude", "codex", "gemini", "muse", undefined];
 const view = (rows: AcpmuxRow[], family: string | undefined, expanded: ReadonlySet<string> = new Set()) =>
   turnView(rows, expanded, { agentFamily: family, now: START + 400_000 }).filter((shown) => shown.kind !== "date");
 const ids = (rows: AcpmuxRow[]) => rows.filter((shown) => shown.kind !== "turnSummary").map((shown) => shown.id);
+
+beforeEach(() => {
+  globalThis.cmuxExperiments = { "turn-fold-steered": "in-order" };
+});
 
 afterEach(() => {
   globalThis.cmuxExperiments = undefined;
@@ -284,7 +288,7 @@ test("a wrap-up after the steer draws its card once, under the answer before the
   }
 });
 
-test("under Codex's reply fold (the default), another agent's message splits nothing: no two lines meet", () => {
+test("under Codex's reply fold, another agent's message splits nothing: no two lines meet", () => {
   // The reply before it folds with the work (turnFoldReplies `answer`), so a split would draw the
   // prompt's Worked for right above the message's, nothing between them.
   const folds = view(messaged, "codex").filter((shown) => shown.kind === WORKED);
