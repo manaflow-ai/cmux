@@ -690,7 +690,7 @@ jobs:
     # jobs use. These jobs used to take cmux-gcp-build-jit-x64 and
     # cmux-gcp-nightly-jit-x64, but the GCP CI ceiling is now zero (Leo: "yeah we dont need this we can just use our
     # own servers"), so those labels start nothing and a job on them waits until it times out.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     # A cold build of acpmux's lib test target does not fit 25 min, and a cold build is this job's usual case, not a
     # rare one. 2026-12-06: no GitHub cache entry named cmux-tui-acpmux-* existed (the store sat at 11.9 GB, over its
     # 10 GB cap, so saves are evicted), and the R2 target key is per workspace path, which differs per elastic slot
