@@ -81,7 +81,36 @@ public struct TerminalGitHubReferenceDetector: Sendable {
         repositorySlug: String?
     ) -> TerminalGitHubReference? {
         guard let segment = whitespaceSegment(of: line, containing: column) else { return nil }
-        return reference(inToken: segment, repositorySlug: repositorySlug)
+        guard let reference = reference(inToken: segment, repositorySlug: repositorySlug) else { return nil }
+        if case .commit = reference.kind, namesAnAgentId(line: line, column: column) { return nil }
+        return reference
+    }
+
+    /// Words an agent writes right before a helper, task, or session id
+    /// (`helper af6ac0a5`, `task 3f2a9c1d`). Those ids are short hex runs too, and
+    /// a link to a commit that does not exist is worse than no link. The
+    /// canonical reference for them is `helper:`/`session:`/`bg:`
+    /// (cmux-github-refs `agent_refs`); this keeps the bare ids older output
+    /// still prints from reading as commits. Git output never puts these words
+    /// right before a SHA, so `git log` and `git rebase` lines keep their links.
+    private static let agentIdWords: Set<String> = [
+        "helper", "helpers", "subagent", "subagents", "agent", "agents",
+        "task", "tasks", "session", "sessions", "lane", "lanes",
+    ]
+
+    /// Whether the token before the one under `column` is an ``agentIdWords`` word.
+    private func namesAnAgentId(line: String, column: Int) -> Bool {
+        let characters = Array(line)
+        guard column >= 0, column < characters.count else { return false }
+        var start = column
+        while start > 0, !characters[start - 1].isWhitespace { start -= 1 }
+        var end = start
+        while end > 0, characters[end - 1].isWhitespace { end -= 1 }
+        guard end > 0 else { return false }
+        var wordStart = end
+        while wordStart > 0, !characters[wordStart - 1].isWhitespace { wordStart -= 1 }
+        let previous = trimWrappingPunctuation(String(characters[wordStart..<end])).lowercased()
+        return Self.agentIdWords.contains(previous)
     }
 
     /// Resolves the GitHub reference a single token names.
