@@ -121,6 +121,31 @@ import Testing
         return root
     }
 
+    /// A crash or an interrupted update can lose `Local State` while a profile's `Cookies` stays: that root is never
+    /// fresh, so the keychain step never treats its cookies as written under no key (#77105, carried from #77189).
+    @Test func aProfileWithCookiesButNoLocalStateIsNotFresh() throws {
+        let base = FileManager.default.temporaryDirectory.appending(path: "cef-has-profile-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        #expect(!CEFKeychainMigration.hasProfile(root: base))
+        let other = base.appending(path: "Other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data().write(to: other.appending(path: "Cookies"))
+        #expect(!CEFKeychainMigration.hasProfile(root: base), "only Default and Profile-* folders are profiles")
+        let profile = base.appending(path: "Profile-8E5C0D1F-2B7A-4F3C-9A61-5D2E7B0C4A11")
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
+        try Data("sqlite".utf8).write(to: profile.appending(path: "Cookies"))
+        #expect(CEFKeychainMigration.hasProfile(root: base))
+        try FileManager.default.removeItem(at: profile)
+        let defaultProfile = base.appending(path: "Default")
+        try FileManager.default.createDirectory(at: defaultProfile, withIntermediateDirectories: true)
+        try Data("sqlite".utf8).write(to: defaultProfile.appending(path: "Cookies"))
+        #expect(CEFKeychainMigration.hasProfile(root: base))
+        try FileManager.default.removeItem(at: defaultProfile)
+        try Data("{}".utf8).write(to: base.appending(path: "Local State"))
+        #expect(CEFKeychainMigration.hasProfile(root: base))
+    }
+
     @Test func anExistingOwnItemIsAllThatIsLookedAt() throws {
         let keychain = FakeKeychain()
         keychain.items = [Self.own: Data("own".utf8), Self.shared: Data("shared".utf8)]

@@ -1344,8 +1344,10 @@ jobs:
           fi
           cat "$out/cargo.txt"
           # --ignore-submodules: ghostty-next may hold zig build output; a repair never writes a submodule.
-          git diff --binary --ignore-submodules=all > "$out/cargo.patch"
-          git diff --stat --ignore-submodules=all | tail -1
+          # The laid ci-stable scripts/ci (RFD 0284) is left out: it is not a repair, and the autofix job, which lays the
+          # same overlay, could not apply it (run 48818380861; tests/test_ci_overlay_not_committed.py).
+          git diff --binary --ignore-submodules=all -- . ':(exclude)scripts/ci' > "$out/cargo.patch"
+          git diff --stat --ignore-submodules=all -- . ':(exclude)scripts/ci' | tail -1
 
       - name: Record this runner's warm cargo target
         if: ${{ !cancelled() && steps.warm.outputs.linked == 'true' }}
@@ -1800,12 +1802,13 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # --ignore-submodules: ghostty-next, initialized for cargo clippy --fix, may hold build output
           # (zig-pkg/, .zig-cache/); a repair never writes a submodule.
-          if [[ -z "$(git status --porcelain --ignore-submodules=all)" ]]; then
+          # The laid ci-stable scripts/ci (RFD 0284) is never part of the repair (tests/test_ci_overlay_not_committed.py).
+          if [[ -z "$(git status --porcelain --ignore-submodules=all -- . ':(exclude)scripts/ci')" ]]; then
             echo "Nothing to repair at ${HEAD_SHA:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          git add -A
+          git add -A -- . ':(exclude)scripts/ci'
           git commit --quiet -m "chore(next): base autofix at ${HEAD_SHA:0:12}" \
             -m "$(grep '^fixed: ' "$RUNNER_TEMP/autofix.txt" | sed 's/^fixed: /- /')" \
             -m "scripts/cmux-next/base-autofix.sh: $RUN_URL"
