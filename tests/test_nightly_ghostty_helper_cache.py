@@ -233,6 +233,142 @@ class FindTests(unittest.TestCase):
                 self.assertEqual(sha, A if key_of_a == "same" else "")
                 self.assertEqual(found is not None, key_of_a == "same")
 
+    def test_candidates_filters_untrusted_and_malformed_head_branch_before_limit(self):
+        untrusted = [
+            {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + f"{i:064x}",
+             "created_at": f"2026-10-27T05:{i:02d}:00Z", "workflow_run": {"id": 100 + i, "head_branch": "rc/v2.0.0"}}
+            for i in range(reuse.MAX_CANDIDATES)
+        ]
+        malformed = [
+            {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "c" * 64,
+             "created_at": "2026-10-27T04:50:00Z", "workflow_run": {"id": 91, "head_branch": ["main"]}},
+            {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "d" * 64,
+             "created_at": "2026-10-27T04:49:00Z", "workflow_run": {"id": 92, "head_branch": 0}},
+            {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "e" * 64,
+             "created_at": "2026-10-27T04:48:00Z", "workflow_run": "bad"},
+        ]
+        trusted = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "a" * 64,
+                   "created_at": "2026-10-27T04:00:00Z", "workflow_run": {"id": 1, "head_branch": "nightly-next"}}
+        no_branch = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "b" * 64,
+                     "created_at": "2026-10-27T03:00:00Z", "workflow_run": {"id": 2}}
+        null_run = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "f" * 64,
+                    "created_at": "2026-10-27T02:00:00Z", "workflow_run": None}
+        with mock.patch.object(reuse.download, "api_json",
+                               return_value={"artifacts": [*untrusted, *malformed, trusted, no_branch, null_run]}):
+            got = reuse.candidates(REPO, "token")
+        self.assertEqual([a["digest"] for a in got], [trusted["digest"], no_branch["digest"], null_run["digest"]])
+
+    def test_find_batches_runs_preserves_newest_order_and_memoizes_cross_batch(self):
+        a1 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "1" * 64,
+              "created_at": "2026-10-27T04:35:00Z", "workflow_run": {"id": 10, "head_branch": "nightly-next"}}
+        a2 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "2" * 64,
+              "created_at": "2026-10-27T04:30:00Z", "workflow_run": {"id": 11, "head_branch": "nightly-next"}}
+        a3 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "3" * 64,
+              "created_at": "2026-10-27T04:25:00Z", "workflow_run": {"id": 12, "head_branch": "nightly-next"}}
+        a4 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "4" * 64,
+              "created_at": "2026-10-27T04:20:00Z", "workflow_run": {"id": 13, "head_branch": "nightly-next"}}
+        # Batch 2: a5 reuses memoized run 10 (and matches), while a6 (run 14, len(need)==1) errors.
+        a5 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "5" * 64,
+              "created_at": "2026-10-27T04:15:00Z", "workflow_run": {"id": 10, "head_branch": "nightly-next"}}
+        a6 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "6" * 64,
+              "created_at": "2026-10-27T04:10:00Z", "workflow_run": {"id": 14, "head_branch": "nightly-next"}}
+        calls = []
+
+        def fake_api(path, token):
+            calls.append(path)
+            if path.startswith(f"/repos/{REPO}/actions/artifacts"):
+                return {"artifacts": [a6, a5, a4, a3, a2, a1]}
+            if path.endswith("/runs/14"):
+                raise ValueError("later candidate error must not block earlier cached match")
+            if path.endswith("/jobs?per_page=100&page=1"):
+                rid = int(path.split("/runs/")[1].split("/")[0])
+                return {"total_count": 1, "jobs": [job("build-nightly-ghostty-cli-helper", job_id=rid)]}
+            return run()
+
+        with mock.patch.object(reuse.download, "api_json", side_effect=fake_api), \
+                mock.patch.object(reuse, "job_log", return_value=f"ghostty-cli-helper-build={A}"), \
+                mock.patch.object(reuse, "input_key", return_value="same"):
+            key, found, sha = reuse.find(REPO, B, "token", lambda artifact: artifact["digest"] == a5["digest"])
+        self.assertEqual(key, "same")
+        self.assertEqual(sha, A)
+        self.assertEqual(found["digest"], a5["digest"])
+        self.assertEqual(calls.count(f"/repos/{REPO}/actions/runs/10"), 1)
+
+    def test_find_raises_newest_error_and_propagates_keyboard_interrupt(self):
+        import urllib.error
+        a1 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "1" * 64,
+              "created_at": "2026-10-27T04:35:00Z", "workflow_run": {"id": 21, "head_branch": "nightly-next"}}
+        a2 = {"name": reuse.ARTIFACT, "expired": False, "digest": "sha256:" + "2" * 64,
+              "created_at": "2026-10-27T04:30:00Z", "workflow_run": {"id": 22, "head_branch": "nightly-next"}}
+
+        def fake_errors(path, token):
+            if path.startswith(f"/repos/{REPO}/actions/artifacts"):
+                return {"artifacts": [a2, a1]}
+            if path.endswith("/runs/21"):
+                raise urllib.error.HTTPError("u", 403, "first", {}, None)
+            raise ValueError("second")
+
+        with mock.patch.object(reuse.download, "api_json", side_effect=fake_errors), \
+                mock.patch.object(reuse, "input_key", return_value="same"):
+            with self.assertRaises(urllib.error.HTTPError) as raised:
+                reuse.find(REPO, B, "token", lambda artifact: True)
+        self.assertEqual(raised.exception.code, 403)
+
+        def fake_interrupt(path, token):
+            if path.startswith(f"/repos/{REPO}/actions/artifacts"):
+                return {"artifacts": [a2, a1]}
+            if path.endswith("/runs/22"):
+                raise KeyboardInterrupt()
+            if path.endswith("/jobs?per_page=100&page=1"):
+                return {"total_count": 1, "jobs": [job("build-nightly-ghostty-cli-helper", job_id=21)]}
+            return run()
+
+        with mock.patch.object(reuse.download, "api_json", side_effect=fake_interrupt), \
+                mock.patch.object(reuse, "job_log", return_value=f"ghostty-cli-helper-build={A}"), \
+                mock.patch.object(reuse, "input_key", return_value="same"):
+            with self.assertRaises(KeyboardInterrupt):
+                reuse.find(REPO, B, "token", lambda artifact: True)
+
+    def test_download_concurrent_spare_failover_pops_once_and_preserves_healthy_spare(self):
+        import urllib.error
+        dl = reuse.download
+        saved = (list(dl.spares), dl.active, dl.job_refusal, dl._token_generation)
+        try:
+            dl.spares[:] = ["s1", "s2"]
+            dl.active = None
+            dl.job_refusal = None
+            dl._token_generation = 0
+            a0, g0 = dl._snapshot_token()
+            err403 = urllib.error.HTTPError("u", 403, "limit", {"X-RateLimit-Remaining": "0"}, None)
+            self.assertTrue(dl.next_spare(err403, "t1", seen_generation=g0, seen_active=a0))
+            self.assertEqual(dl.active, "s1")
+            self.assertEqual(dl.spares, ["s2"])
+            # Concurrent thread with stale generation retries on s1 without popping s2.
+            self.assertTrue(dl.next_spare(err403, "t2", seen_generation=g0, seen_active=a0))
+            self.assertEqual(dl.active, "s1")
+            self.assertEqual(dl.spares, ["s2"])
+            # Non-switchable stale-generation 404 on the job token must not retry on s1 or evict it.
+            err404 = urllib.error.HTTPError("u", 404, "missing", {}, None)
+            self.assertFalse(dl.next_spare(err404, "t3", seen_generation=g0, seen_active=a0))
+            self.assertEqual(dl.active, "s1")
+            self.assertEqual(dl.spares, ["s2"])
+            # Concurrent 401 on dead spare s1 when spares empty: both threads get job_refusal, not raw 401.
+            dl.spares[:] = []
+            a1, g1 = dl._snapshot_token()
+            err401 = urllib.error.HTTPError("u", 401, "unauth", {}, None)
+            self.assertFalse(dl.next_spare(err401, "t1", seen_generation=g1, seen_active=a1))
+            r1 = dl.back_to_job_token(err401, "t1", seen_generation=g1, seen_active=a1)
+            self.assertIs(r1, err403)
+            self.assertIsNone(dl.active)
+            self.assertFalse(dl.next_spare(err401, "t2", seen_generation=g1, seen_active=a1))
+            r2 = dl.back_to_job_token(err401, "t2", seen_generation=g1, seen_active=a1)
+            self.assertIs(r2, err403)
+        finally:
+            dl.spares[:] = saved[0]
+            dl.active = saved[1]
+            dl.job_refusal = saved[2]
+            dl._token_generation = saved[3]
+
 
 class InputKeyTests(unittest.TestCase):
     """The key comes from git ls-tree, not the contents API (REST core budget, 403 in run 45776501690)."""

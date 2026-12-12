@@ -1035,6 +1035,53 @@ class DailyMatrix(unittest.TestCase):
                     {"name": "macos-matrix-nightly retry route", "status": "completed", "conclusion": "success"}):
             self.assertTrue(gate.due([{"id": 7}], lambda r: [job], "macos-matrix-nightly", "8")[0], job)
 
+    def test_due_skips_other_branches_probes_oldest_first_and_stops_on_first_batch_hit(self):
+        gate = self._gate()
+        # Newest-first list from GitHub: 10 other-branch runs + 6 nightly-next runs (oldest run 1 ran the matrix).
+        runs = [
+            *[{"id": 200 + i, "head_branch": "main", "event": "schedule"} for i in range(5)],
+            *[{"id": 300 + i, "head_branch": "rc/v2.0.0", "event": "push"} for i in range(5)],
+            {"id": 6, "head_branch": "nightly-next"},
+            {"id": 5, "head_branch": "nightly-next"},
+            {"id": 4, "head_branch": "nightly-next"},
+            {"id": 3, "head_branch": "nightly-next"},
+            {"id": 2, "head_branch": "nightly-next"},
+            {"id": 1, "head_branch": "nightly-next"},
+        ]
+        seen = []
+
+        def jobs_of(rid):
+            seen.append(rid)
+            if rid >= 200:
+                raise AssertionError(f"non-nightly-next run {rid} must be skipped")
+            if rid in (5, 6):
+                raise AssertionError(f"second batch run {rid} must not be queried after batch 1 hits")
+            if rid == 1:
+                return [{"name": "macos-matrix-nightly", "status": "completed", "conclusion": "success"}]
+            if rid == 2:
+                raise RuntimeError("later run error in same batch must not shadow earlier hit")
+            return []
+
+        is_due, why = gate.due(runs, jobs_of, "macos-matrix-nightly", "99")
+        self.assertFalse(is_due)
+        self.assertIn("run 1", why)
+        self.assertTrue(set(seen).issubset({1, 2, 3, 4}))
+
+    def test_todays_runs_passes_branch_filter_when_requested(self):
+        gate = self._gate()
+        paths = []
+
+        def fake_api(path, token):
+            paths.append(path)
+            return {"workflow_runs": []}
+
+        from unittest import mock
+        with mock.patch.object(gate, "api", side_effect=fake_api):
+            gate.todays_runs("o/r", "tok", now=1700000000.0)
+            gate.todays_runs("o/r", "tok", now=1700000000.0, branch="nightly-next")
+        self.assertNotIn("branch=", paths[0])
+        self.assertIn("branch=nightly-next&", paths[1])
+
     def test_wiring(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn("macos_matrix_gate.py due --job macos-matrix-nightly", text)
