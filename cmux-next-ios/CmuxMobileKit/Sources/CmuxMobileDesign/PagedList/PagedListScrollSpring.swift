@@ -20,6 +20,12 @@ final class PagedListScrollSpring {
     var holds: () -> Bool = { false }
     /// Sets the offset (the list marks it as its own move).
     var apply: (CGFloat) -> Void = { _ in }
+    /// The offsets the scroll view holds as they are now: a step never goes past them. When the
+    /// target drops mid-flight (a row above the newest end shrank) the step's carried velocity took
+    /// the offset past the newest end, and UIKit pulled it back outside any pass of the list's: a
+    /// move nobody explains under the row being read (PagedList stress 48103586983,
+    /// STRESS-up-medium-edits: `spring=true trail=o+18.0,n-2.0`, the row moved 2 pt).
+    var limits: (() -> ClosedRange<CGFloat>)?
     /// The slide reached its target, after this many display frames.
     var finished: (_ frames: Int) -> Void = { _ in }
 
@@ -74,7 +80,11 @@ final class PagedListScrollSpring {
 
     fileprivate func step(_ link: CADisplayLink) {
         // The frame being prepared shows at `targetTimestamp`: place the offset for that moment.
-        let now = link.targetTimestamp
+        advance(to: link.targetTimestamp, link: link)
+    }
+
+    /// One frame at `now` (`link`: the running display link, nil in a unit test).
+    func advance(to now: CFTimeInterval, link: CADisplayLink? = nil) {
         let dt = min(max(now - lastTime, 0), 1.0 / 20)
         lastTime = now
         if let current, let applied { position += current() - applied }
@@ -85,16 +95,16 @@ final class PagedListScrollSpring {
             applied = current?()
             if !held {
                 held = true
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
+                link?.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
             }
             return
         }
         if held {
             held = false
-            link.preferredFrameRateRange = Self.sliding
+            link?.preferredFrameRateRange = Self.sliding
         }
         frames += 1
-        let goal = target()
+        let goal = inRange(target())
         if jumps {
             finish(at: goal)
             return
@@ -111,8 +121,19 @@ final class PagedListScrollSpring {
         }
         position = goal + CGFloat(nextX)
         velocity = CGFloat(nextV)
+        let inside = inRange(position)
+        if inside != position {
+            // Past the scroll view's range: stop there, as UIKit would, but as the list's own move.
+            position = inside
+            velocity = 0
+        }
         apply(position)
         applied = current?()
+    }
+
+    private func inRange(_ y: CGFloat) -> CGFloat {
+        guard let range = limits?() else { return y }
+        return min(max(y, range.lowerBound), range.upperBound)
     }
 
     private func finish(at goal: CGFloat) {
