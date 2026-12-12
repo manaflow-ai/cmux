@@ -53,7 +53,7 @@ import {
   writePersistedDraft,
 } from "../composerDraft";
 import { paneContext } from "../paneContext";
-import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
+import { followHarnessChanges, rereadHarnesses, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
 import { harnessAccess } from "../harnessAccess";
@@ -2532,9 +2532,7 @@ export function paneSnapshotEffect({
             await client.refreshModels();
           } finally {
             // A refused or failed probe still re-reads what acpmux has.
-            await queryClient.invalidateQueries({
-              queryKey: ["acpmux", "harnesses"],
-            });
+            await rereadHarnesses(queryClient);
           }
         },
         // Enables a folder profile, then starts the chat on it. The request goes out before any
@@ -2545,9 +2543,7 @@ export function paneSnapshotEffect({
           client.harnessEnable(String(folder), String(id)).then(
             async (result) => {
               setBlockedHarness(undefined);
-              await queryClient.invalidateQueries({
-                queryKey: ["acpmux", "harnesses"],
-              });
+              await rereadHarnesses(queryClient);
               void harnessSwitch.switchTo(String(id));
               return result;
             },
@@ -3301,9 +3297,7 @@ export function paneSnapshotEffect({
         opened: (sessionId) => {
           void persistSession(sessionId);
           // The harness has started and probed its models: refresh the picker's catalog.
-          void queryClient.invalidateQueries({
-            queryKey: ["acpmux", "harnesses"],
-          });
+          void rereadHarnesses(queryClient);
         },
         notice: (text) => client.notice(text),
         // A held pick spends its gesture now (pane-native transport); the ticket goes with the pick's
