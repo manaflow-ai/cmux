@@ -274,13 +274,13 @@ describe("harnesses this machine does not have", () => {
   });
 });
 
-// Lucas 2026-11-25: "reconcile everything and sort of package it and organize it". A harness that
-// reports only its default (Chief) is a tab that starts it, never "No models yet"; one whose probe
-// failed (Gemini CLI with no API key) says Unavailable on its tab.
+// A harness whose probe failed must never show a dead-end "Unavailable" label in any model picker;
+// instead, when setup is available it offers an Install button that invokes onSetUpPick.
 describe("harnesses that cannot list models", () => {
-  test("an unavailable harness says so on its tab", async () => {
+  test("a probe-failed harness never shows Unavailable and offers Install…", async () => {
     const { createRoot } = await import("react-dom/client");
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const setupPicks: unknown[] = [];
     const geminiCli = {
       id: "gemini",
       name: "Antigravity",
@@ -302,16 +302,118 @@ describe("harnesses that cannot list models", () => {
           onCombo={() => {}}
           onHarness={() => {}}
           onEffort={() => {}}
+          onSetUpPick={(pick) => setupPicks.push(pick)}
           quick={{}}
         />,
       ),
     );
     await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
     await settle();
-    const titles = [...dom.window.document.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')].map(
-      (tab) => tab.title,
+    const doc = dom.window.document;
+    const titles = [...doc.querySelectorAll<HTMLElement>('.acpmux-cols-tab[role="tab"]')].map((tab) => tab.title);
+    expect(titles.some((title) => /unavailable/i.test(title))).toBe(false);
+    const geminiTab = doc.querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Antigravity"]')!;
+    await act(async () => geminiTab.click());
+    await settle();
+    const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
+    expect(menu.textContent).not.toMatch(/unavailable/i);
+    const install = [...menu.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      (item) => item.textContent === "Install…",
     );
-    expect(titles).toContain("Antigravity · Unavailable");
+    expect(install).not.toBeUndefined();
+    await act(async () => install!.click());
+    expect(setupPicks).toEqual([{ harness: "gemini", name: "Antigravity", model: "", notInstalled: true }]);
+  });
+
+  test("uninstalled harnesses in the full picker invoke onSetUpPick even without onAddAgent (started chats)", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const setupPicks: unknown[] = [];
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <ModelPicker
+          catalog={[
+            {
+              ...claude,
+              models: [
+                { id: "opus", name: "Opus 5.5" },
+                { id: "beta", name: "Beta", unavailable: "Requires newer CLI" },
+              ],
+            },
+            pi,
+          ]}
+          harness="claude"
+          model="opus"
+          label="Opus 5.5"
+          efforts={[]}
+          recents={[]}
+          onLand={() => {}}
+          onCombo={() => {}}
+          onHarness={() => {}}
+          onEffort={() => {}}
+          onSetUpPick={(pick) => setupPicks.push(pick)}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-picker-button")!.click());
+    await settle();
+    const doc = dom.window.document;
+    // Model rows with unavailable reason do not render "Unavailable" text.
+    expect(doc.querySelector(".acpmux-mp-models")?.textContent).not.toMatch(/unavailable/i);
+    const piTab = [...doc.querySelectorAll<HTMLButtonElement>(".acpmux-mp-harness")].find(
+      (tab) => tab.textContent?.trim() === "Pi",
+    )!;
+    expect(piTab).not.toBeUndefined();
+    await act(async () => piTab.click());
+    await settle();
+    const install = [...doc.querySelectorAll<HTMLButtonElement>(".acpmux-mp-models button")].find(
+      (item) => item.textContent?.trim() === "Install…",
+    );
+    expect(install).not.toBeUndefined();
+    await act(async () => install!.click());
+    expect(setupPicks).toEqual([{ harness: "pi", name: "Pi", model: "", notInstalled: true }]);
+  });
+
+  test("uninstalled harnesses on a started chat's compact menu invoke onSetUpPick", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const setupPicks: unknown[] = [];
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <ModelPicker
+          catalog={[claude, pi]}
+          harness="claude"
+          harnessFixed
+          model="opus"
+          label="Opus 5.5"
+          efforts={[]}
+          recents={[]}
+          onLand={() => {}}
+          onCombo={() => {}}
+          onEffort={() => {}}
+          onSetUpPick={(pick) => setupPicks.push(pick)}
+          fork={{ targets: new Set(["claude"]), hold: () => {} }}
+          quick={{}}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
+    await settle();
+    const doc = dom.window.document;
+    const piTab = doc.querySelector<HTMLElement>('.acpmux-cols-tab[role="tab"][aria-label="Pi"]')!;
+    expect(piTab).not.toBeUndefined();
+    await act(async () => piTab.click());
+    await settle();
+    const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
+    expect(menu.textContent).not.toMatch(/unavailable/i);
+    const install = [...menu.querySelectorAll<HTMLElement>('[role="button"]')].find(
+      (item) => item.textContent === "Install…",
+    );
+    expect(install).not.toBeUndefined();
+    await act(async () => install!.click());
+    expect(setupPicks).toEqual([{ harness: "pi", name: "Pi", model: "", notInstalled: true }]);
   });
 
   // Lucas 2026-11-25: "we should also remove chief as a harness".

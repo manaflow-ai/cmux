@@ -306,6 +306,7 @@ pub(crate) fn which_in(path: &std::ffi::OsStr, bin: &str) -> Option<String> {
 const HOME_INSTALL_DIRS: &[&str] = &[
     ".local/bin",
     ".opencode/bin",
+    ".grok/bin",
     ".bun/bin",
     ".npm-global/bin",
     ".npm/bin",
@@ -514,6 +515,7 @@ mod tests {
             (".npm-global/bin", "gemini"),
             (".local/share/mise/shims", "codex-acp"),
             (".cargo/bin", "grok"),
+            (".grok/bin", "grok"),
         ];
         for (dir, name) in cases {
             let file = install(&home.path().join(dir), name);

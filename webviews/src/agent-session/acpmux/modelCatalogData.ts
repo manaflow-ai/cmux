@@ -170,6 +170,8 @@ type AcpmuxHarness = AcpmuxCatalog[number];
 type AcpmuxModel = AcpmuxHarness["models"][number];
 type ConfigOptions = NonNullable<NonNullable<AcpmuxSnapshot["summary"]>["configOptions"]>;
 
+const GROK_EFFORTS: EffortValue[] = ["low", "medium", "high", "xhigh"];
+
 const providerHarnesses: CatalogHarness[] = [
   {
     id: "grok",
@@ -179,10 +181,77 @@ const providerHarnesses: CatalogHarness[] = [
     families: ["grok"],
     modelSource: "catalog",
     defaultModel: "grok-build-0.1",
+    docsUrl: "https://docs.x.ai",
     models: [
       // l10n-allow: a product's name
-      { id: "grok-build-0.1", name: "Grok Build", shortName: "Grok Build" },
-      { id: "grok-4.7", name: "Grok 4.7", shortName: "4.7" },
+      {
+        id: "grok-build-0.1",
+        ref: "xai/grok-build-0.1",
+        name: "Grok Build",
+        shortName: "Grok Build",
+        provider: "xai",
+        efforts: GROK_EFFORTS,
+        defaultEffort: "medium",
+      },
+      {
+        id: "grok-4.7",
+        ref: "xai/grok-4.7",
+        name: "Grok 4.7",
+        shortName: "4.7",
+        provider: "xai",
+        efforts: GROK_EFFORTS,
+        defaultEffort: "medium",
+        fast: true,
+      },
+      {
+        id: "grok-4.6",
+        ref: "xai/grok-4.6",
+        name: "Grok 4.6",
+        shortName: "4.6",
+        provider: "xai",
+        efforts: GROK_EFFORTS,
+        defaultEffort: "medium",
+      },
+      {
+        id: "grok-4.5",
+        ref: "xai/grok-4.5",
+        name: "Grok 4.5",
+        shortName: "4.5",
+        provider: "xai",
+        efforts: GROK_EFFORTS,
+        defaultEffort: "medium",
+      },
+      {
+        id: "grok-4.3",
+        ref: "xai/grok-4.3",
+        name: "Grok 4.3",
+        shortName: "4.3",
+        provider: "xai",
+        efforts: GROK_EFFORTS,
+        defaultEffort: "medium",
+      },
+      {
+        id: "grok-4.20-0309-reasoning",
+        ref: "xai/grok-4.20-0309-reasoning",
+        // l10n-allow: a product's name
+        name: "Grok 4.20 (Reasoning)",
+        // l10n-allow: a product's name
+        shortName: "4.20 Reasoning",
+        provider: "xai",
+        efforts: GROK_EFFORTS,
+        defaultEffort: "medium",
+      },
+      {
+        id: "grok-4.20-multi-agent-0309",
+        ref: "xai/grok-4.20-multi-agent-0309",
+        // l10n-allow: a product's name
+        name: "Grok 4.20 Multi-Agent",
+        // l10n-allow: a product's name
+        shortName: "4.20 Multi-Agent",
+        provider: "xai",
+        efforts: GROK_EFFORTS,
+        defaultEffort: "medium",
+      },
     ],
   },
   {
@@ -222,6 +291,7 @@ function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
         ...harness,
         modelSource: fallback.modelSource,
         defaultModel: harness.defaultModel ?? fallback.defaultModel,
+        ...(harness.docsUrl || fallback.docsUrl ? { docsUrl: harness.docsUrl || fallback.docsUrl } : {}),
         models: fallback.models,
       });
   }

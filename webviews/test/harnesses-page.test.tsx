@@ -335,7 +335,7 @@ test("a health answer with no sign-in is unknown: never Ready or Start Chat, and
   expect(grok.textContent).not.toContain("Start Chat");
   expect(grok.querySelector(".acpmux-harness-spinner")).toBeNull();
   const fix = grok.querySelector<HTMLButtonElement>("button")!;
-  expect(["Setup guide", "Check again"]).toContain(fix.textContent ?? "");
+  expect(["Install…", "Setup guide", "Check again"]).toContain(fix.textContent ?? "");
   await act(async () => fix.click());
   expect(calls.some((call) => call.method === "chat.new")).toBe(false);
   expect(closed).toEqual([]);
@@ -393,11 +393,11 @@ test("a pending Start Chat cannot duplicate a launch or close the page early", a
 test("Install… opens the setup page of a harness with no install command in a browser tab", async () => {
   const calls: Call[] = [];
   const container = await renderPage(calls);
-  await act(async () => row(container, "Pi")!.querySelector<HTMLButtonElement>("button")!.click());
+  await act(async () => row(container, "Vercel AI Gateway")!.querySelector<HTMLButtonElement>("button")!.click());
   expect(calls.filter((call) => call.method === "tab.open")).toEqual([
     {
       method: "tab.open",
-      params: { kind: "browser", text: "https://github.com/earendil-works/pi", keep: true },
+      params: { kind: "browser", text: "https://vercel.com/docs/ai-gateway", keep: true },
     },
   ]);
 });

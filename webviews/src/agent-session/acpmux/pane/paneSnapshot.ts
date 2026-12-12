@@ -2313,6 +2313,22 @@ export function paneSnapshotEffect({
             switch: harnessSwitch,
             setConfig: (id, value) => client.setConfig(id, value),
           }),
+        // Post-install rescan and sign-in check (harnessSetup.ts via ComposerPickers `callNative`):
+        // Swift has no `harness.health` handler, so routing it directly to this Mac's acpmux ensures
+        // `rescan: true` discovers newly installed CLIs immediately instead of timing out.
+        "harness.health": async ({ id, refresh, rescan }) => {
+          const snap = snapshotRef.current;
+          const local =
+            !snap?.summary?.peer &&
+            snap?.summary?.hostKind !== "cloud" &&
+            (snap?.sessionId !== undefined || !client.newChatPeer());
+          if (!local) return {};
+          const row = await client.harnessHealth(String(id ?? ""), {
+            refresh: refresh === true,
+            rescan: rescan === true,
+          });
+          return { health: row ?? null };
+        },
         // A likely next switch (a hover over a chat's row in the host's lists): its newest page is
         // read now so the switch draws from memory (direct.ts `prefetch`).
         // `hover`: the native sidebar's pointer is on that row (no sessionId: on none); the page

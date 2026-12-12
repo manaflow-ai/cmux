@@ -275,11 +275,14 @@ export function HarnessesScreen({
     return () => window.removeEventListener("focus", recheck);
   }, [checkAgain, stuckRows]);
   /// The one fix a row acpmux cannot run offers: its update when acpmux has one that needs no
-  /// admin rights (through the channel it was installed with), its setup page, or another look.
+  /// admin rights (through the channel it was installed with), its install command, its setup page,
+  /// or another look.
   const fix = (row: HarnessRow): { label: string; run(): void } => {
     const update = health[target(row)]?.update;
     if (update?.command && !update.elevated)
       return { label: t("harnesses.update"), run: () => runInPlace(row, update.command) };
+    if (row.status === "unavailable" && row.install)
+      return { label: t("harnesses.install"), run: () => runInPlace(row, row.install!) };
     if (row.docsUrl) return { label: t("harnesses.setupGuide"), run: () => openDocs(row) };
     return { label: t("harnesses.checkAgain"), run: () => checkAgain(row) };
   };
@@ -333,6 +336,8 @@ export function HarnessesScreen({
       runInPlace(row, row.install);
     } else if (row.status === "notInstalled" && row.docsUrl) {
       openDocs(row);
+    } else if (row.status === "notInstalled") {
+      checkAgain(row);
     } else if (row.status === "unavailable") {
       fix(row).run();
     } else if (row.status === "ready") {
@@ -367,9 +372,11 @@ export function HarnessesScreen({
             ? t("harnesses.installAgent", { name: row.needs.name })
             : row.status === "notInstalled" && (row.install || row.docsUrl)
               ? t("harnesses.install")
-              : row.status === "unavailable"
-                ? fix(row).label
-                : undefined;
+              : row.status === "notInstalled"
+                ? t("harnesses.checkAgain")
+                : row.status === "unavailable"
+                  ? fix(row).label
+                  : undefined;
   return (
     <section className="acpmux-harnesses" aria-label={t("harnesses.title")}>
       <header className="acpmux-harnesses-head">

@@ -2728,13 +2728,13 @@ function Columns({
                     {tabEmpty && (
                       <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                         <span className="acpmux-cols-name">
-                          {shown.setUp
+                          {shown.notInstalled || (shown.note && shown.setUp)
                             ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
                             : (shown.note ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
                         </span>
                       </div>
                     )}
-                    {!query && shown?.note && rows.length > 0 && shown.setUp && (
+                    {!query && (shown?.notInstalled || shown?.note) && rows.length > 0 && shown.setUp && (
                       <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                         <span className="acpmux-cols-name">
                           {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
@@ -2762,7 +2762,7 @@ function Columns({
                         <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
                       </div>
                     )}
-                    {!query && shown?.note && shown.setUp && (
+                    {!query && shown?.setUp && (
                       <DrivenRow
                         kind="button"
                         className="acpmux-cols-row"
