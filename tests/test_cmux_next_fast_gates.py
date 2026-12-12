@@ -3790,14 +3790,14 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
 
         # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
         # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
-        # controller's clippy-changed mode (feat-parity-check.sh) does not run (job 145868679609).
+        # controller's clippy-changed mode (scripts/ci/feat-parity-check.sh) does not run (job 145868679609).
         # tests/test_ci_tui_clippy_skipped_stops_job.py keeps that step unconditional.
         tui_spec = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-spec.yml").read_text())
         ts_steps = tui_spec["jobs"]["clippy"]["steps"]
         self.assertEqual([s for s in ts_steps if s.get("id") == "controller"], [])
 
     def test_feat_parity_check_declares_static_checks_and_compile_rust(self):
-        text = (ROOT / "scripts" / "ci" / "feat-parity-check.sh").read_text()
+        text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
         for mode in ("static-checks", "compile-rust"):
             self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)
 
