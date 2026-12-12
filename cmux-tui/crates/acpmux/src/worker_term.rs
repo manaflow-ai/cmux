@@ -12,12 +12,12 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 /// macOS `loginwindow` executable path. Genuine logout or shutdown stops processes from `launchd`
 /// (pid 1), never `loginwindow`.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, acpmux_tests_rest))), allow(dead_code))]
 const MACOS_LOGINWINDOW_PATH: &str =
     "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
 
 /// Whether a `ps` command string belongs to macOS `loginwindow`.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(any(target_os = "macos", all(test, acpmux_tests_rest))), allow(dead_code))]
 pub(crate) fn is_loginwindow_command(command: &str) -> bool {
     let trimmed = command.trim();
     trimmed == MACOS_LOGINWINDOW_PATH
@@ -127,6 +127,6 @@ impl WorkerTerm {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "worker_term_tests.rs"]
 mod tests;
