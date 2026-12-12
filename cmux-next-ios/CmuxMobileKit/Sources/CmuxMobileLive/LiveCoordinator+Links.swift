@@ -9,6 +9,7 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
+import CmuxTelemetryUplink
 import Foundation
 import Observation
 import OSLog
@@ -34,6 +35,8 @@ extension LiveCoordinator {
                 self.incidents.dialFailed(macID: session.macID, reason: reason, code: code)
             case .kept:
                 self.linkKept(session)
+            case .standbyEnded:
+                self.refocusIfFocusedLinkLost(session)
             }
         }
         session.link.endpoint = { [weak self] macID in
@@ -302,12 +305,14 @@ extension LiveCoordinator {
         let auth = await pairing?.open(link: link, macID: macID)
         ConnectTimeline.shared.mark("pairing_opened")
         do {
-            let channel = try await link.openChannel(service: "daemon", args: DeflatedMessage.channelArgs)
+            let args = WorkspaceSync.channelArgs()
+            let channel = try await link.openChannel(service: "daemon", args: args)
             ConnectTimeline.shared.mark("daemon_channel_open")
             let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
             let known = macID.map(WorkspaceSync.pagedBefore) ?? false
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
-                                                                                        pages: pages, known: known)))
+                                                                                        pages: pages, known: known,
+                                                                                        compressed: !args.isEmpty)))
         } catch {
             return PreparedLink(auth: auth, daemon: .failure(error as? LinkError ?? LinkError(code: "daemon", message: LinkController.reason(error))))
         }
@@ -502,7 +507,7 @@ extension LiveCoordinator {
                 }
                 await session.workspaces.bind(ready, macID: macID, cached: cached, owner: link)
             } else {
-                let daemon = try await link.openChannel(service: "daemon", args: DeflatedMessage.channelArgs)
+                let daemon = try await link.openChannel(service: "daemon", args: WorkspaceSync.channelArgs())
                 ConnectTimeline.shared.mark("daemon_channel_open")
                 // The link moved on, or this bind was ended (Retry, a new link), while the channel
                 // opened: it never binds over the list's current channel (review M2).
@@ -1101,7 +1106,7 @@ extension LiveCoordinator {
     func publishPairing() {
         var state = focused.pairingState
         switch state {
-        case .idle, .paired: break
+        case .idle, .held, .paired: break
         default: if !asksPerson(about: focused) { state = .idle }
         }
         if pairingState != state { pairingState = state }
@@ -1131,7 +1136,12 @@ extension LiveCoordinator {
             guard let self, let session, session.currentLink === link else { return }
             self.setPairing(keys.takeReplaced() ? .waitingAfterNewKeys(mac: name) : .waiting(mac: name), for: session)
         }
-        let outcome = Task.detached { await pairing.finish(auth, macID: macID, onWaiting: onWaiting) }
+        // Held while the Mac's app decides: the link waits, and nobody is asked to approve anything.
+        let onHeld: @MainActor @Sendable () -> Void = { [weak self, weak session] in
+            guard let self, let session, session.currentLink === link, !session.pairingState.asksPerson else { return }
+            self.setPairing(.held(mac: name), for: session)
+        }
+        let outcome = Task.detached { await pairing.finish(auth, macID: macID, onHeld: onHeld, onWaiting: onWaiting) }
         return Task { @MainActor [weak self, weak session] in
             let outcome = await outcome.value
             guard let self, let session, session.currentLink === link else { return false }
@@ -1818,6 +1828,7 @@ extension LiveCoordinator {
         // shows in its own section header.
         guard session === focused else { return }
         updateBanner(session)
+        refocusIfFocusedLinkLost(session)
     }
 
     /// The focused Mac's banner for its link's phase. A reconnect the link keeps trying
@@ -1830,6 +1841,7 @@ extension LiveCoordinator {
         bannerTask?.cancel()
         bannerTask = nil
         let name = session.link.target?.name ?? "Mac"
+        if SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", LinkBannerTimeline.cause(phase, macID: session.macID)) }
         let next: ConnectionBannerState?
         switch phase {
         case .idle:

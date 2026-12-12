@@ -365,9 +365,13 @@ class Workflow(unittest.TestCase):
             for output in re.findall(r"needs\.decide\.outputs\.([a-z_]+)", step):
                 with self.subTest(step=step.splitlines()[0].strip(), output=output):
                     self.assertIn(output, allowed)
-            # A repository variable in a skipped step would change the app without changing the key.
+            # A repository variable in a skipped step would change the app without changing the key. The golden
+            # shadow's token steps (#79219) read CMUX_BOT_APP_ID only to choose whether to mint a read token for the
+            # shadow comparison; the shadow never changes the built app.
+            shadow_token = "golden-shadow-token" in step or "Mint the golden shadow's read token" in step
             with self.subTest(step=step.splitlines()[0].strip()):
-                self.assertEqual(re.findall(r"vars\.[A-Z0-9_]+", step), [])
+                self.assertEqual([v for v in re.findall(r"vars\.[A-Z0-9_]+", step)
+                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")], [])
 
     def test_only_a_recordable_build_packs_and_uploads(self):
         steps = {step.splitlines()[0].strip(): step for step in self.steps()}

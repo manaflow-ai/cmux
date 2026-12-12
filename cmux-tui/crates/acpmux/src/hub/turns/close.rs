@@ -305,6 +305,7 @@ impl Hub {
                 sessions.remove(&session.id);
             }
             self.remove_live_session_index(&session.id);
+            self.keep_reply_to(session);
             // Tell watchers after local resolution can no longer find it, while the sessions lock
             // still prevents a fixed-ID replacement from publishing first.
             let _ = self.events.send(HubEvent {

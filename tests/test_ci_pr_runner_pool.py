@@ -544,9 +544,8 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual(mint["with"]["permission-administration"], "read")
         # The minis are org runners (glaeda-minis), listed with the org permission.
         self.assertEqual(mint["with"]["permission-organization-self-hosted-runners"], "read")
-        # e4491c9598b2: cmux-bot mints it when its App is set, the controller's App only otherwise.
-        self.assertEqual(mint["with"]["private-key"],
-                         "${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}")
+        # cmux-bot's installation lacks administration, so the routing App mints it (test_app_token_admin_mints).
+        self.assertEqual(mint["with"]["private-key"], "${{ secrets.GLAEDA_ROUTE_APP_KEY }}")
         self.assertEqual(steps[ids.index("macos-pool")]["env"]["ROUTE_TOKEN"], BOTH_TOKENS)
         self.assert_repo_fallback_mint(steps, "read")
         late = yaml.safe_load((WORKFLOWS / "ci-macos.yml").read_text())
@@ -4227,7 +4226,8 @@ class IrohReleaseGateWiring(unittest.TestCase):
     def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
         self.assertNotIn("runner", self.jobs)
         job = self.jobs["tailscale-version-skew"]
-        self.assertEqual(job["needs"], ["resolve-ref"])
+        # #78543 (RFD 0284 step 2): the job lays cmux-infra's ci-stable scripts/ci, so it also needs the overlay.
+        self.assertEqual(job["needs"], ["ci-infra-overlay", "resolve-ref"])
         self.assertEqual(job["if"], "${{ !cancelled() && needs.resolve-ref.result == 'success' }}")
         self.assertEqual(runs_on_of(job), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}")
         self.assertNotIn("CMUX_CI_XCODE_APP", env_of(job))

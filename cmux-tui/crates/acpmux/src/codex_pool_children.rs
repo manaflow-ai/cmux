@@ -90,6 +90,7 @@ pub(super) async fn end_server(
     signal_group(group, libc::SIGTERM);
     // timeout: SIGTERM grace before SIGKILL for a server being ended
     if tokio::time::timeout(Duration::from_secs(10), exit.ended(child)).await.is_err() {
+        // timeout: escalate only after the child ignores graceful termination
         let _ = child.kill();
     }
     signal_group(group, libc::SIGKILL);

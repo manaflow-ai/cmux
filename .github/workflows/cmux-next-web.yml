@@ -61,7 +61,7 @@ jobs:
     with:
       name: cmux-next-web
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   coalesce:
     name: coalesce
@@ -315,7 +315,7 @@ jobs:
           mkdir -p "$WEB_BISECT_RUNNER" "$WEB_BISECT_RUNNER/../cmux-next"
           cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
             scripts/ci/webviews_test_history.py scripts/ci/web_subareas.py scripts/ci/web_coalesce.py \
-            scripts/ci/web-bisect-probe.sh scripts/ci/ensure-system-chrome.sh \
+            scripts/ci/web-bisect-probe.sh scripts/ci/ensure-system-chrome.sh scripts/ci/playwright-install.sh \
             scripts/ci/pin-browser-test-font.sh "$WEB_BISECT_RUNNER/"
           cp scripts/cmux-next/web-bundle-key.py "$WEB_BISECT_RUNNER/../cmux-next/"
           shopt -s nullglob

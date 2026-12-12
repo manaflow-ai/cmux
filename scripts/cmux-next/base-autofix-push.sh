@@ -43,7 +43,8 @@
 # (run 39633520123, 2026-10-21). When a commit after ACTIONS_MADE_AT wrote one of them itself, its
 # copy stays (a generated file takes either side) and this repair drops them; nothing waits for them.
 # Their inputs are the actions area only; the shortcuts and app-host areas hold what is built from
-# them, which base-autofix-land.sh makes again on the tip from the exports there.
+# them. The merged app catalog index is regenerated in the candidate before its action export
+# lands. base-autofix-land.sh makes the remaining held outputs again from the exports on the tip.
 #
 # The rest lands; when anything waited the run still fails, so the next run
 # diffs from an older successful one and repairs it. Nothing already on the tip
@@ -66,6 +67,8 @@ attempts="${CMUX_BASE_AUTOFIX_PUSH_ATTEMPTS:-5}"
 # SHA after "at" is the tree the repair was made from. Only the subject counts.
 autofix_subject='^chore\(next\): base autofix at ([0-9a-f]{7,40})([^0-9a-f]|$)'
 snapshot=schemas/defaults/cmux-next.json
+app_host_index=cmux-tui/crates/cmux-app-host/schema/merged/index.json
+app_host_generator=cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 # Every file of the settings export: scripts/cmux-next/settings-exports.txt is the one list, which
 # regenerate-settings-exports.sh exports and check-settings-exports.sh restores.
 settings_exports=()
@@ -302,16 +305,17 @@ held_everything() {
   printf '%s' "$held" | sed 's/^/  /' >&2
   exit 1
 }
-action_parity() { # <dir>
-  (
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-    for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
-      [[ -z "$auth_var" ]] || unset "$auth_var"
-    done
-    cd "$1"
-    cargo test --locked --manifest-path "$1/cmux-tui/Cargo.toml" -p cmux-action-catalog --test swift_parity
-  )
-}
+without_publish_credentials() (
+  unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+  for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
+    [[ -z "$auth_var" ]] || unset "$auth_var"
+  done
+  "$@"
+)
+action_parity() ( # <dir>
+  cd "$1"
+  without_publish_credentials cargo test --locked --manifest-path "$1/cmux-tui/Cargo.toml" -p cmux-action-catalog --test swift_parity
+)
 # The same check at commit REV (output to the log OUT, else stdout), in a second worktree at one fixed
 # path with its own target dir. The tests bake their checkout's path in (env!("CARGO_MANIFEST_DIR")),
 # and cargo's fingerprints are workspace-relative: a build of another tree into the candidate's target
@@ -560,6 +564,18 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         rm -f -- "$path"
       fi
     done
+    # The moved tip may have changed the app catalog too. Generate its index from the staged
+    # action export and the candidate's app inputs before a single push publishes both.
+    if [[ -f "$app_host_generator" && -f "$app_host_index" ]] \
+      && ! git diff --cached --quiet -- plans/cmux-next/action-surfaces.json; then
+      if ! without_publish_credentials bun "$app_host_generator" --write-merged-index; then
+        echo "::error::could not regenerate $app_host_index on ${tip:0:12}; the action export was not pushed" >&2
+        exit 1
+      fi
+      git add -- "$app_host_index"
+      held="$(grep -vxF -- "$app_host_index" < <(printf '%s\n' "$held") | sed '/^$/d' || true)"
+      [[ -z "$held" ]] || held+=$'\n'
+    fi
     if printf '%s\n' "${kept[@]}" | grep -qxF -- "$snapshot"; then
       if [[ -f scripts/ci/defaults_guard.py ]] && python3 scripts/ci/defaults_guard.py snapshot >/dev/null; then
         git add -- "$snapshot"
