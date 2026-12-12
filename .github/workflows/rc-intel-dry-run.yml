@@ -296,9 +296,19 @@ jobs:
           WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
         run: |
           set -euo pipefail
-          failed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
-            -q '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | .name' | paste -sd ';' -)"
-          echo "RC dry run $WORKFLOW_NAME $RUN_URL ($HEAD_BRANCH): $CONCLUSION${failed:+; failed: $failed}" >> "$GITHUB_STEP_SUMMARY"
+          jobs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" -q '.jobs[] | [.name, .conclusion // ""] | @tsv')"
+          failed="$(awk -F'\t' '$2 == "failure" || $2 == "timed_out" {print $1}' <<<"$jobs" | paste -sd ';' -)"
+          # A cold or crowded owned macOS leg fails on purpose and build-darwin-fallback rebuilds it on the warm route in
+          # the same run (RFD 0021). Run 48931364943: "build / build aarch64-apple-darwin" handed off at load 206 on 4
+          # cores, "build-darwin-fallback / build aarch64-apple-darwin" passed and R2 published, yet this verdict failed.
+          # Only a leg whose fallback twin succeeded counts as recovered; any other failure still fails the verdict.
+          unrecovered="$(awk -F'\t' '{c[$1] = $2} END {for (n in c) if (c[n] == "failure" || c[n] == "timed_out") {
+              twin = n; if (sub(/^build \/ build /, "build-darwin-fallback / build ", twin) && c[twin] == "success") continue; print n}}' <<<"$jobs" | paste -sd ';' -)"
+          echo "RC dry run $WORKFLOW_NAME $RUN_URL ($HEAD_BRANCH): $CONCLUSION${failed:+; failed: $failed; unrecovered: ${unrecovered:-none}}" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CONCLUSION" = failure ] && [ -n "$failed" ] && [ -z "$unrecovered" ]; then
+            echo "::notice title=RC Intel dry run recovered ($WORKFLOW_NAME)::$RUN_URL: $failed rebuilt by build-darwin-fallback"
+            exit 0
+          fi
           if [ "$CONCLUSION" != success ]; then
             echo "::error title=RC Intel dry run $CONCLUSION ($WORKFLOW_NAME)::$RUN_URL${failed:+ failed: $failed}"
             exit 1
