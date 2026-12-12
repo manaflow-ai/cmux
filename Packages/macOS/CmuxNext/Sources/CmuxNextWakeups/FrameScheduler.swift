@@ -351,7 +351,7 @@ public final class FrameScheduler: NSObject {
         }
         lastStall = FrameStall(startedAt: lastLinkFrame, detectedAt: mediaTime())
         ledger.record("FrameScheduler.\(name)", reason: "stalled frame")
-        deliver(timestamp: nil, refreshInterval: nil)
+        deliver(timestamp: nil, refreshInterval: nil, stalled: true)
         guard !clients.isEmpty else { return pause() }
         if link == nil { _ = makeLink() }
         setLink(paused: false)
@@ -366,7 +366,7 @@ public final class FrameScheduler: NSObject {
         if clients.isEmpty { pause() } else { armStall() }
     }
 
-    private func deliver(timestamp: CFTimeInterval?, refreshInterval: Double?) { // perf-hot: 0.5ms frame-tick (every frame)
+    private func deliver(timestamp: CFTimeInterval?, refreshInterval: Double?, stalled: Bool = false) { // perf-hot: 0.5ms frame-tick (every frame)
         frames &+= 1
         let now = timestamp ?? CACurrentMediaTime()
         // The first frame after the link was idle has no previous one: it steps by the display's own refresh
@@ -396,14 +396,15 @@ public final class FrameScheduler: NSObject {
         let order = budgetedOrder
         budget?.beginFrame(timestamp: timestamp, refreshInterval: refreshInterval)
         let outOfSight = isOutOfSight
-        for client in ticking where !client.workClass.isBudgeted {
+        for client in ticking where !client.workClass.isBudgeted && (!stalled || client.receivesStallTicks) {
             // A window that went out of sight between frames: its animations end, the rest tick.
             if outOfSight, client.isAnimation { end(client) } else { fire(client, tick) }
         }
         guard let budget else { return }
         for workClass in MainWorkClass.budgeted {
             for id in order {
-                guard let client = clients[id], client.workClass == workClass, client.isActive else { continue }
+                guard let client = clients[id], client.workClass == workClass, client.isActive,
+                      !stalled || client.receivesStallTicks else { continue }
                 guard budget.mayRun(workClass) else { break }
                 fire(client, tick)
                 // It ran: the clients of its class that did not get to run go first next frame.

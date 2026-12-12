@@ -591,7 +591,7 @@ final class CEFLayerHosting {
         // render window; a click on the tab moves it to its pane) shows in the other one: the wait moves there, and the
         // hold's end grants the kept ask. With the drop taken as the frame, the tab kept its ask and no key reached it.
         let waited = view?.window
-        let client = FrameClient(owner: "cef.first-frame-attach", isAnimation: false,
+        let client = FrameClient(owner: "cef.first-frame-attach", isAnimation: false, receivesStallTicks: false,
                                  scheduler: { [weak view] in view.map(FrameScheduler.forView) ?? .app },
                                  dropped: { [weak self] in
                                      if let self, let now = self.view?.window, now !== waited {
