@@ -121,42 +121,60 @@ final class BrowserPageRequests: BrowserTabDelegate {
         downloads.latestBlocked.flatMap { services?.cache.existingBrowser($0.tab) } != nil
     }
 
-    /// A row of the DevTools divider or of the Back and Forward menus: the palette's action on this tab
-    /// (Developer Tools, Go Back or Forward to…), so the row and the palette run one handler. The row
-    /// stands in for its page as a right-click on the page does (`implied`). Where the action does not
-    /// run (the active window's focus is elsewhere, the tab is not adopted yet, the feature is off),
-    /// the row acts on its page itself, as it did before. False for any other intent.
-    private func runMenuRow(_ intent: BrowserTabIntent, of page: any BrowserTab) -> Bool {
-        let id: ActionID, implied: ActionContext, arguments: [String: ActionValue], direct: () -> Void
+    /// A page the undo toast hid: its close ends the hide (true: nothing else
+    /// to do), its activate restores it. Its own method so browserTab(_:didRequest:)
+    /// stays inside the type-check budget (cmux#74058: 582 ms against 500 ms).
+    private func undoToastTookIntent(_ key: String, _ intent: BrowserTabIntent) -> Bool {
+        guard let undo = services?.closedTabs?.undoToasts else { return false }
+        if case .close = intent, undo.pageHides.pageClosed(key) {
+            undo.pageClosing.end(key)
+            return true
+        }
+        if case .activate = intent { undo.pageHides.restore(key) }
+        return false
+    }
+
+    /// A new page the intent asks for (a link, a page Chromium made): true when
+    /// it opened one. Its own method, as cloudChatTookIntent, so
+    /// browserTab(_:didRequest:) stays inside the type-check budget (cmux#74058).
+    private func openRequested(_ intent: BrowserTabIntent, from page: any BrowserTab, engine: String, profile: String?,
+                               pane: PaneModel, opener openerTab: TabModel) -> Bool {
         switch intent {
-        case .devTools(let command):
-            id = ActionID(rawValue: command.actionID); implied = [.browserFocused, .webViewFocused]; arguments = [:]
-            direct = { if let placement = command.placement { (page as? any BrowserDevToolsHosting)?.performDevTools(placement) } }
-        case .goToHistoryEntry(let offset):
-            id = "browser.goToHistoryEntry"; implied = .browserFocused; arguments = ["entry": .string(String(offset))]
-            direct = { (page as? any BrowserBackForwardListing)?.goToEntry(offset: offset) }
-        default:
-            return false
+        case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
+        case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
+        case .openURL(let url, .linkPlacement): openOnRight(url: url, adopting: nil, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
+        case .adoptTab(let child, .linkPlacement): openOnRight(url: child.state.url, adopting: child, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
+        case .openURL(let url, let disposition): open(url: url, adopting: nil, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
+        case .adoptTab(let child, let disposition): open(url: child.state.url, adopting: child, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
+        default: return false
         }
-        if let services, let key = services.cache.key(of: page) {
-            var invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: key), arguments: arguments)
-            invocation.keyContext = services.registry.context.union(implied)
-            if services.registry.perform(id, invocation: invocation) { return true }
-        }
-        direct()
         return true
+    }
+
+    private func cloudChatTookIntent(_ intent: BrowserTabIntent, of page: any BrowserTab, key: String, services: AppServices,
+                                     profile: String?, pane: PaneModel, opener openerTab: TabModel) -> Bool {
+        CloudChatFocus.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
+            guard let self else { return child.close() }
+            if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
+            else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
+        })
     }
 
     func browserTab(_ page: any BrowserTab, didRequest intent: BrowserTabIntent) {
         // A popup panel's page: the panel handles it (window.close closes
         // the panel), except links it opens in tabs (its opener's pane).
         if let services, services.popups.handle(page, intent) { return }
-        if let services, services.cache.key(of: page) == nil {
-            if case .close = intent { return pageClosedBeforeAdoption(page) }
+        let cachedKey = services?.cache.key(of: page)
+        if let cachedKey, undoToastTookIntent(cachedKey, intent) { return }
+        if services != nil, cachedKey == nil {
+            if case .close = intent {
+                // Not installed yet: its daemon tab is still being created.
+                return pageClosedBeforeAdoption(page)
+            }
             if case .rerouteStore(let url) = intent { (page as? CEFTab)?.rememberPendingReroute(url); return }
         }
-        if runMenuRow(intent, of: page) { return }
-        guard let services, let key = services.cache.key(of: page) ?? services.popups.openerKey(of: page),
+        if intent.runMenuRow(on: page, registry: services?.registry, tab: cachedKey) { return }
+        guard let services, let key = cachedKey ?? services.popups.openerKey(of: page),
               let (openerTab, pane) = services.locateTabOnAnyMachine(key) else {
             // The opener is gone: nowhere to show a new page.
             switch intent {
@@ -165,8 +183,13 @@ final class BrowserPageRequests: BrowserTabDelegate {
             }
             return
         }
-        // A page an agent drives passes that on to the pages it makes (an OAuth popup must not get a saved password
-        // filled either), and they open behind it: never a new workspace, a panel or a selection (fromAgentDrivenPage).
+        route(intent, from: page, key: key, opener: openerTab, pane: pane, services: services)
+    }
+
+    /// Routes requests after resolving the opener, within the type-check budget (cmux#74058).
+    private func route(_ intent: BrowserTabIntent, from page: any BrowserTab, key: String, opener openerTab: TabModel,
+                       pane: PaneModel, services: AppServices) {
+        // Child pages inherit the agent mark before opening in the background.
         var intent = intent
         if services.cache.agentDrivenTabs.contains(key) {
             if case .adoptTab(let child, _) = intent { child.takeOpenersAgentMark() } else if case .openPopup(let child, _) = intent { child.takeOpenersAgentMark() }
@@ -185,55 +208,22 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A page's new tabs stay in its browser profile (its cookies, and the
         // store an engine-made child page already uses).
         let profile = services.cache.tabModel(key).map(services.browserProfiles.profileID(ofTab:))
-        if CloudChatFocus.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
-            guard let self else { return child.close() }
-            if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
-            else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
-        }) { return }
+        if cloudChatTookIntent(intent, of: page, key: key, services: services, profile: profile, pane: pane, opener: openerTab) { return }
         linkTitles.noteLink(of: intent, from: page)
+        if openRequested(intent, from: page, engine: engine, profile: profile, pane: pane, opener: openerTab) { return }
         switch intent {
-        case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
-        case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
-        case .openURL(let url, .linkPlacement): openOnRight(url: url, adopting: nil, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
-        case .adoptTab(let child, .linkPlacement): openOnRight(url: child.state.url, adopting: child, engine: engine, profile: profile, from: pane, opener: openerTab.surface)
-        case .openURL(let url, let disposition): open(url: url, adopting: nil, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
-        case .adoptTab(let child, let disposition): open(url: child.state.url, adopting: child, engine: engine, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab)
+        case .openURL, .adoptTab:
+            break // openRequested
         case .close:
             services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: key)))
         case .activate:
             services.paneController(for: pane)?.select(StripTabID(key), source: .intent)
         case .contextMenu(let request):
-            let leading = hitItems(for: request.target, tab: key)
-            // WebKit shows its own menu: the rows go into it.
-            if let insert = request.insertLeading { return insert(leading) }
-            let target = ActionTargetRef(kind: .tab, id: key)
-            let host = services.registry.makeContextMenu(for: .browserPage, target: target,
-                                                         entries: services.registry.browserPageAfterEngineMenu,
-                                                         implied: .browserFocused)
-            let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
-                                                     services: services) + ActionRegistry.foldersLast(host.items + PageShareMenu.items(for: page.state.url))
-            host.removeAllItems()
-            // The engine's menu holds the page rows: Customize Menu… ends it as it ends every whole menu.
-            // The engine's menu puts a separator before the extra rows; one more only after rows of ours.
-            let customize = services.registry.customizeMenuItem(for: .browserPage).map { extra.isEmpty ? [$0] : [NSMenuItem.separator(), $0] } ?? []
-            services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize, leavingOut: BrowserContextMenuItem.leftOutChromiumRows)
+            presentContextMenu(request, of: page, key: key, pane: pane, services: services)
         case .notice(let text):
             services.cache.existingBrowser(key)?.state.showNotice(text)
         case .download(let item):
-            downloads.add(item, tab: key, keep: !services.cache.browserTabs.isIncognitoTab(key)) { [weak services] notice in
-                guard let services, let entry = services.cache.existingBrowser(key) else { return }
-                // A finished download opens the Downloads popup under the tab's
-                // button, as Chrome's bubble does; the notice is for a tab not on screen.
-                if notice.finished, BrowserToolbarHandlers.showDownloads(for: entry, services: services, finished: true) { return }
-                let chrome = entry.state
-                // A blocked download offers the blocking site's Site
-                // settings, where its automatic-downloads choice changes
-                // (the same path as browser.download.openBlockedSiteSettings).
-                let action = notice.siteSettingsOrigin.map { origin -> (title: String, run: () -> Void) in
-                    (title: BrowserHitStrings.siteSettings, run: { [weak self] () -> Void in _ = self?.openBlockedSiteSettings(site: origin, tab: key) })
-                }
-                chrome.showNotice(notice.text, action: action)
-            }
+            addDownload(item, key: key, services: services)
         case .rerouteStore(let url):
             services.cache.reroute(key, to: url)
         case .openLocalFile(let url):
@@ -549,9 +539,4 @@ final class BrowserPageRequests: BrowserTabDelegate {
             closeOnArrival.insert(surface)
         }
     }
-}
-
-/// A page reference that does not keep the page alive.
-struct WeakPage {
-    weak var page: (any BrowserTab)?
 }

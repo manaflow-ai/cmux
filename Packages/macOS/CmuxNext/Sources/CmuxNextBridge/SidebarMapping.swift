@@ -350,7 +350,7 @@ public struct SidebarMapping {
     /// Status entry keys that feed their own row elements, not the status
     /// line (`cmux workspace status set ports|pr <text>`).
     public static let portsKey = "ports"
-    public static let pullRequestKey = "pr"
+    nonisolated public static let pullRequestKey = "pr"
 
     /// The status block: every entry but the ones other elements show, the
     /// newest log line and the progress label; nil when none is reported. `asset` draws an

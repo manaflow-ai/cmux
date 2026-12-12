@@ -261,19 +261,18 @@ extension PaneController {
     /// store (`DaemonStore.intendClose`), the same log as the creates: they stay
     /// out until the daemon's records drop them, and come back only when the
     /// daemon refused the close (tab-spam-race).
-    func close(_ ids: [StripTabID]) {
+    func close(_ ids: [StripTabID], userClose: Bool? = nil) {
         guard let prepared = prepareClose(ids) else { return }
-        Self.send([prepared], from: self, userClose: CloseUndoToasts.isUserClose)
+        Self.send([prepared], from: self, userClose: userClose ?? CloseUndoToasts.isUserClose)
     }
 
-    /// The local half of a close of `ids`: app-local tabs and tabs still being
-    /// created go now; the daemon tabs leave the visible state through one
-    /// close intent, and the pane starts leaving when its last tab goes. Nil
-    /// when no daemon tab is left to close. The caller sends the returned
-    /// commands (alone, or with other panes' in one batch, `PaneController.close(_:)`)
-    /// and then calls its `finish`.
+    /// Closes local and pending tabs, commits the visible close intent for daemon tabs,
+    /// and starts the pane's departure when its last tab goes. If daemon tabs remain
+    /// to close, the caller sends their commands (alone or in a batch) and calls `finish`.
     func prepareClose(_ ids: [StripTabID]) -> PreparedTabClose? {
         guard !ids.isEmpty else { return nil }
+        // A tab out of its strip while its page decided: its hide ends as this close takes it out (same turn).
+        services.closedTabs?.undoToasts.pageHides.lift(ids.map(\.rawValue))
         var commands: [DaemonService.CloseRun] = [], surfaces: [SurfaceID] = [], keys: [String] = []
         let closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: workspace?.layoutModel)
         for id in ids {
