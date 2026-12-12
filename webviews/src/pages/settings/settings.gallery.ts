@@ -318,6 +318,11 @@ const variant = (section: string, extra: Omit<SettingsPageVariant, "section"> = 
     throw new Error(`settings gallery: ${JSON.stringify(section)} is not a Settings category or alias`);
   return { section, host, accounts: accounts(), ...extra };
 };
+/** The host with no space or workspace theme: the Color scheme row shows appearance.theme alone. */
+const noScopeTheme: Partial<HostLists> = {
+  ...host,
+  theme: { levels: ["room", "workspace"], current: { room: null, workspace: null } },
+};
 /** The Endpoint form captured in view (the tab sits below the Agents list), once `ready` shows. */
 const showEndpoint =
   (ready = "[data-agents-endpoint]") =>
@@ -1329,6 +1334,58 @@ Object.assign(variants, {
     allThemes: true,
     options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
     note: "Match System Appearance: a light and a dark theme.",
+  }),
+  // #80076: a workspace theme that is a light/dark pair. Its note names the side in effect: Rose
+  // Pine Dawn under light, Dracula under dark (ScopeOverrides.tsx), never the raw pair.
+  "theme-sides-override": variant("theme", {
+    allThemes: true,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    host: {
+      ...host,
+      theme: { levels: ["room", "workspace"], current: { room: null, workspace: "light:Rose Pine Dawn,dark:Dracula" } },
+    },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-override="workspace"]')],
+    note: "A workspace theme pair: the note names the scheme of the side in effect.",
+  }),
+  // #80076 (themeSides.ts): appearance.theme is one light and one dark scheme; the Color scheme
+  // picker lists the side in effect only. Shot in both gallery schemes: the light shot lists light
+  // schemes and shows the light slot, the dark shot the dark ones.
+  "theme-sides-picker": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    steps: [
+      input("[data-settings-search]", "theme"),
+      click('[data-row-key="appearance.theme"] [data-theme-picker]'),
+      wait(".theme-popover [data-theme-option]"),
+    ],
+    note: "The Color scheme picker on a light/dark pair: light lists light schemes with Catppuccin Latte chosen; dark lists dark schemes with Catppuccin Mocha chosen.",
+  }),
+  "theme-sides-row": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "light:Catppuccin Latte,dark:Catppuccin Mocha" } },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-row-key="appearance.theme"] [data-theme-picker]')],
+    note: "One stored pair: the row shows the light slot under a light appearance and the dark slot under a dark one, so switching the system appearance flips it.",
+  }),
+  "theme-sides-migrated": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    // What the settings owner writes for an old single "Dracula" (theme_sides.rs migrated()).
+    options: { values: { "appearance.theme": "light:Apple System Colors Light,dark:Dracula" } },
+    steps: [
+      input("[data-settings-search]", "theme"),
+      click('[data-row-key="appearance.theme"] [data-theme-picker]'),
+      wait(".theme-popover [data-theme-option]"),
+    ],
+    note: "An old single theme (Dracula, a dark scheme) after the one-time migration: dark keeps Dracula; light gets the default, Apple System Colors Light.",
+  }),
+  "theme-sides-legacy-single": variant("theme", {
+    allThemes: true,
+    host: noScopeTheme,
+    options: { values: { "appearance.theme": "Dracula" } },
+    steps: [input("[data-settings-search]", "theme"), wait('[data-row-key="appearance.theme"] [data-theme-picker]')],
+    note: "An old single theme before the settings owner migrates it: the page reads it as the same two slots (slotsOf).",
   }),
   "theme-overrides": variant("theme", {
     allThemes: true,

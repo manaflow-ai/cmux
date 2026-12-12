@@ -9,7 +9,6 @@
 //! Two hubs: B serves WebSocket; A mirrors B as peer `b`. And a fake peer that records what A
 //! forwards, with and without the feature.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

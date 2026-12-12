@@ -1408,7 +1408,7 @@ mod prompt_tests {
     async fn daemon_with_env(
         env: BTreeMap<String, String>,
     ) -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut harnesses = BTreeMap::new();
         harnesses.insert(
             "fake".to_owned(),

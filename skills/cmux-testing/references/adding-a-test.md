@@ -29,6 +29,9 @@ The map is `scripts/ci/focused_tests.py`, with the Rust crate graph in `scripts/
 Python test that covers a file it neither names nor imports stays invisible to the map. Name
 the path in the test, for example in the `SCRIPT = ROOT / "scripts/ci/x.py"` line it already
 needs. Use `scripts/ci/focused-tests-extra.json` only when the test truly cannot name the path.
+Every `web/` source path is mapped to the web app suite by `affected_tests.py`, including new API routes and
+helpers. Keep that mapping intact when adding a web test so a new path does not fall through to the planner's
+unmapped-path safety rule.
 
 ## See the answer before you push
 

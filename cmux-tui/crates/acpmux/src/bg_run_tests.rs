@@ -45,12 +45,19 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
     assert_eq!(view(json!({"state": "lost", "command": "x"})).1, "failed");
     // An exit 0 whose last stage is an echo says its exit may not be the command's own.
     let masked = view(json!({"state": "exited", "exitCode": 0,
-        "command": "cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log"}));
+        "command": "cmux-ci test -- x; echo done"}));
     assert_eq!(
         masked.0,
-        "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0; this command's exit may not be its own: last stage is echo)"
+        "Background command finished: cmux-ci test -- x; echo done (exit 0; this command's exit may not be its own: last stage is echo)"
     );
     assert_eq!(masked.1, "ok");
+    // One whose echo records the status itself (#77816, `bg_exit_masking::check_end`) does not.
+    let recorded = view(json!({"state": "exited", "exitCode": 0,
+        "command": "cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log"}));
+    assert_eq!(
+        recorded.0,
+        "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0)"
+    );
     // A failed exit is already a failure; a resultLine task prints its own outcome.
     let failed = view(json!({"state": "exited", "exitCode": 1, "command": "make || true"}));
     assert_eq!(failed.0, "Background command finished: make || true (exit 1)");

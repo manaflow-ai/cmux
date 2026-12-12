@@ -38,14 +38,14 @@ class MediaDeferKeepsClipsTest(unittest.TestCase):
         self.assertEqual(hold["id"], "hold")
         self.assertIn("steps.last_toured.outputs.defer == 'true'", hold["if"])
         self.assertIn("steps.clips.outputs.plan", hold["env"]["CLIPS_PLAN"])
-        pick = self.steps["Pick an owned gui runner"]["if"]
+        pick = self.steps["Ask for a GUI session grant"]["if"]
         self.assertIn("steps.hold.outputs.held != 'true'", pick)
         self.assertNotIn("last_toured.outputs.defer", pick)
         order = [self.names.index(n) for n in (
             "Find the last toured tip",
             "Plan the What's New clips",
             "Hold a tip under the gap with no clips waiting",
-            "Pick an owned gui runner",
+            "Ask for a GUI session grant",
         )]
         self.assertEqual(order, sorted(order))
 

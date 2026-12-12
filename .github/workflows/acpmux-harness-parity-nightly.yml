@@ -49,7 +49,11 @@ jobs:
   # client, named so (chat-move-nightly-readback.yml).
   parity-fleet:
     if: github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The exclusive queue can wait hours (chat-move-nightly-readback.yml): up to 3 h for a quiet Mac, then the
     # step's own 90 minutes.
     timeout-minutes: 280
@@ -62,6 +66,7 @@ jobs:
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
             scripts/ci/deadline_http.py
+            /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -69,6 +74,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Each harness raw and through acpmux on a quiet fleet Mac
+        id: parity
         env:
           N: ${{ inputs.n || '12' }}
           HARNESS: ${{ inputs.harness || 'claude,codex,opencode,gemini,pi,antigravity' }}
@@ -139,6 +145,14 @@ jobs:
             echo "::error::the fleet took no step (client exit $status); the rig could not run it"
             exit 3
           fi
+          # A step whose worker went away (lease lost, worker lost) failed on the machine, not the commit: the
+          # client exits 1 for it too. It ends this step green and fails the infra fault step below, so it is
+          # never counted as a product failure (run 48796016727 called a lost lease "a product step failed").
+          if [[ "$status" != 0 ]] && fault="$(python3 -I scripts/measure/fleet_step_verdict.py "$out/step.log")"; then
+            echo "acpmux harness parity: infra fault, $fault" >> "$GITHUB_STEP_SUMMARY"
+            echo "host_fault=$fault" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$status" in
             0) ;;
             # Exit 1 is also the client's code for a step the controller cancelled (47705879364: "head is no
@@ -149,10 +163,23 @@ jobs:
                else
                  echo "::error::the step ended with no measurement (cancelled or never ran, exit 1; see the step log); this is no overhead result"
                fi ;;
-            75) echo "::error::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this is no result" ;;
+            75)
+              echo "::warning::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this parity pass has no result"
+              # A queue timeout leaves the measurement step queued or cancelled without running any harness. Keep
+              # this infrastructure no-verdict from becoming a base red. A measured budget miss still exits 1.
+              status=0
+              ;;
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
+
+      - name: "infra fault: a fleet host lost the step"
+        if: steps.parity.outputs.host_fault != ''
+        env:
+          FAULT: ${{ steps.parity.outputs.host_fault }}
+        run: |
+          echo "::error title=infra fault::acpmux harness parity: $FAULT"
+          exit 3
 
       - name: Upload the step log
         if: always()

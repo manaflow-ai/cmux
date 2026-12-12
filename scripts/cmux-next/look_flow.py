@@ -66,11 +66,38 @@ def problems(manifest: object) -> list[str]:
         out.append("steps is a non-empty list")
     elif not any(isinstance(s, dict) and "shot" in s for s in steps):
         out.append("steps take at least one shot")
+    if isinstance(steps, list):
+        out += click_problems(steps)
     cleanup = manifest.get("cleanup", [])
     if not isinstance(cleanup, list) or not all(isinstance(s, dict) for s in cleanup):
         out.append("cleanup is a list of steps")
     if manifest.get("engine", "webkit") not in ENGINES:
         out.append(f"engine is one of {', '.join(ENGINES)}")
+    return out
+
+
+def click_problems(steps: list) -> list[str]:
+    """A click step's "ok" says the click was sent, not that it landed (docs/handbook in cmuxterm-hq:
+    click-sent-is-not-click-landed.md). cmux#77990's composer look clicked the chip's Remove, every step said ok, and
+    its composer-removed shot still showed the picture; the base copy's first read of the window had 45 nodes, none
+    of the page's, and failed. So in a flow a click on an element first waits for that element with a `look` step,
+    and every click is read back by a `look` step before the flow's next shot (or its end)."""
+    out = []
+    for index, step in enumerate(steps):
+        click = step.get("click") if isinstance(step, dict) else None
+        if not isinstance(click, dict):
+            continue
+        element = click.get("element")
+        if isinstance(element, dict):
+            waited = next((s for s in reversed(steps[:index]) if isinstance(s, dict) and ("look" in s or "click" in s)),
+                          None)
+            look = waited.get("look") if waited else None
+            if not (isinstance(look, dict) and look.get("element") == element and not look.get("absent")):
+                out.append(f"step {index}: a click on an element waits for it with a look step just before it")
+        later = [s for s in steps[index + 1:] if isinstance(s, dict)]
+        until = next((i for i, s in enumerate(later) if "shot" in s or "click" in s), len(later))
+        if not any("look" in s for s in later[:until]):
+            out.append(f"step {index}: a click is read back by a look step before the next shot")
     return out
 
 

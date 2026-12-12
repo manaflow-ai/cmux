@@ -105,6 +105,8 @@ export const GRADUATED_APT_CHECKS: Readonly<Record<string, string>> = {
   file: "file --version >/dev/null",
   tree: "tree --version >/dev/null",
   bc: "echo 1+1 | bc >/dev/null",
+  ruby: "ruby --version >/dev/null",
+  shellcheck: "shellcheck --version >/dev/null",
 };
 
 /**
