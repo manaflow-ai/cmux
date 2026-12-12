@@ -189,6 +189,7 @@ jobs:
             exit 0
           fi
           cd head
+          # Placeholder; the push step re-stamps the commit with the App's real login and account id.
           git config user.name "cmux-autofix[bot]"
           git config user.email "cmux-autofix[bot]@users.noreply.github.com"
           git add -A
@@ -214,9 +215,15 @@ jobs:
         working-directory: head
         env:
           TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           HEAD_REF: ${{ needs.probe.outputs.ref }}
         run: |
           set -euo pipefail
+          # Stamp the commit as the App that pushes it, with its numeric account id, so GitHub resolves its
+          # real login. The bare slug address resolved to no account.
+          app_id="$(GH_TOKEN="$TOKEN" gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git -c user.name="${APP_SLUG}[bot]" -c user.email="${app_id}+${APP_SLUG}[bot]@users.noreply.github.com" \
+            commit --quiet --amend --no-edit --reset-author
           auth="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           # A plain push, never a force: a newer push to the branch wins, and its run repairs it.
