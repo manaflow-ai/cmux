@@ -102,7 +102,7 @@ jobs:
           skip-token-revoke: true
       - name: "CLA Assistant"
         id: cla
-        uses: manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+        uses: manaflow-ai/cla-github-action@699ae41df2aa47a9780c4e05b31bf3305b70a726
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CLA_READ_TOKEN: ${{ secrets.CLA_READ_TOKEN }},${{ steps.glaeda-token.outputs.token }}
