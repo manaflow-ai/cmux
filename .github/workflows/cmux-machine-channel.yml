@@ -625,6 +625,14 @@ jobs:
           scripts/ci/cmux-machine-linux-bytes.sh early assets/cmux-tui || rc=$?
           [[ $rc == 3 ]] && exit 0
           [[ $rc == 0 ]] || exit "$rc"
+          # MACHINE_UPDATE_FILES (RFD 0166): each binary's .zst and a zstd patch from the build the channel names now,
+          # written beside it before the channel names this one, so the first machine to look reads the patch
+          # (15 to 20 MB one build behind against the 233 MB binary, 82 MB for the .zst, about 30 s to make: x86_64,
+          # 2026-12-01). Never stops
+          # the point: bounded, every failure a warning, and a machine that finds no such file reads the binary.
+          scripts/ci/timeout.sh 180 python3 scripts/cas/machine_update_files.py --assets-dir assets/cmux-tui \
+            --commit "$GITHUB_SHA" --uploader scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries || echo "::warning title=machine update files::not made (exit $?); machines read the binary"
           rollout=()
           [[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
           [[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]] || rollout+=(--internal-pct \
@@ -792,6 +800,14 @@ jobs:
           scripts/ci/cmux-machine-linux-bytes.sh early assets/cmux-tui || rc=$?
           [[ $rc == 3 ]] && exit 0
           [[ $rc == 0 ]] || exit "$rc"
+          # MACHINE_UPDATE_FILES (RFD 0166): each binary's .zst and a zstd patch from the build the channel names now,
+          # written beside it before the channel names this one, so the first machine to look reads the patch
+          # (15 to 20 MB one build behind against the 233 MB binary, 82 MB for the .zst, about 30 s to make: x86_64,
+          # 2026-12-01). Never stops
+          # the point: bounded, every failure a warning, and a machine that finds no such file reads the binary.
+          scripts/ci/timeout.sh 180 python3 scripts/cas/machine_update_files.py --assets-dir assets/cmux-tui \
+            --commit "$GITHUB_SHA" --uploader scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" \
+            --bucket cmux-binaries || echo "::warning title=machine update files::not made (exit $?); machines read the binary"
           rollout=()
           [[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
           [[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]] || rollout+=(--internal-pct \

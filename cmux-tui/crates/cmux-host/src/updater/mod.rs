@@ -61,6 +61,10 @@ mod resolve;
 mod resolve_tests;
 #[cfg(target_os = "linux")]
 pub mod role;
+#[cfg(target_os = "linux")]
+mod smaller;
+#[cfg(all(test, target_os = "linux"))]
+mod smaller_tests;
 pub mod store;
 #[cfg(all(test, unix))]
 mod tests;

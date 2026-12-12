@@ -214,6 +214,11 @@ path = "tests/test_cas_acpmux_update_replay.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cas_machine_update_files.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cas_machine_update_files.py"
+
+[[test]]
 path = "tests/test_cas_derived_data_replay.py"
 lane = "linux-guard"
 
