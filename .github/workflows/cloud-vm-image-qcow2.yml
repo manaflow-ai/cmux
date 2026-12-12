@@ -100,7 +100,8 @@ jobs:
 
   # RFD 0100 step 6: every rolled image also goes out as a compressed qcow2 with its sha256, the second format
   # beside the snapshot chain, for hosts that run agent VMs themselves. It runs beside promote, never
-  # before it, so it adds no time to a roll, and a failed export never turns the roll red (continue-on-error).
+  # before it, so it adds no time to a roll, and a failed export never turns the roll red: the roll only dispatches this
+  # workflow. No continue-on-error here: it painted a failed export green (run 48832713518).
   # The kept candidate snapshot is the one promote rolls; scripts/ci/vm-image-qcow2-publish.sh boots one VM from it
   # and writes cmux-vm-image/<revision>/cmux-vm-<revision>.qcow2 and .qcow2.sha256 to the private
   # cmux-fleet-artifacts bucket (no r2.dev, no custom domain; hosts fetch with presigned GET URLs).
@@ -119,7 +120,6 @@ jobs:
   qcow2-grant:
     needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
-    continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     environment: billing-e2e
@@ -241,10 +241,9 @@ jobs:
   qcow2:
     needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
-    continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
-    # The ext4 + qcow2 build of a 2.6 GB rootfs runs past an hour on a pool runner (run 48813537043: export 5 min,
-    # build cancelled at 75 min). 180 stays inside the 240-minute life of qcow2-grant's token and presigned URLs.
+    # 180 until the streamed, root-built export (cmux-infra) shows its real time; inside the 240-minute life of
+    # qcow2-grant's token and presigned URLs.
     timeout-minutes: 180
     # The dev account, as the bake: the candidate snapshot lives there. feat-cmux-next only.
     environment:
