@@ -339,14 +339,28 @@ impl Hub {
             };
             signed_out = true;
         }
-        // A Codex with no sign-in and no team plane: say so, typed as a sign-in failure, never
-        // codex's bare missing env var (`codex_cloud_auth::explain_missing_key`) or the model
-        // route's bare 401 (`explain_unauthorized`). Only a Codex
-        // session's text names Codex; another harness's stays as it said it (still typed).
+        // A Cloud sign-in explanation belongs to the machine's team model route. A custom
+        // provider's 401 keeps its original error and the route's own recovery.
         if let Err(e) = &mut result
             && session.read_meta(|m| m.harness.clone()).to_ascii_lowercase().contains("codex")
-            && let Some(text) = crate::codex_cloud_auth::explain_missing_key(&e.message)
-                .or_else(|| crate::codex_cloud_auth::explain_unauthorized(&e.message))
+            && let Some(text) =
+                crate::codex_cloud_auth::explain_missing_key(&e.message).or_else(|| {
+                    if !cloud_host || !crate::recovery::says_codex_unauthorized(&e.message) {
+                        return None;
+                    }
+                    let var =
+                        |key: &str| crate::login_env::var(key).or_else(|| std::env::var(key).ok());
+                    let root = self.vm_marker_root();
+                    let home = dirs::home_dir().unwrap_or_default();
+                    let inputs = crate::codex_cloud_auth::Inputs {
+                        root: &root,
+                        home: &home,
+                        var: &var,
+                        broker: false,
+                    };
+                    let team_origin = inputs.team_origin()?;
+                    crate::codex_cloud_auth::explain_unauthorized(&e.message, &team_origin)
+                })
         {
             tracing::warn!(session = %session.id, "Codex agent is not signed in");
             e.message = text;

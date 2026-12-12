@@ -282,15 +282,32 @@ fn the_named_coderouter_passes_the_egress_gate_and_nothing_else_does() {
 fn a_model_route_401_is_a_named_sign_in_failure() {
     let bare = "unexpected status 401 Unauthorized: api key required, url: \
                 https://coderouter.cmux.internal/v1/responses";
-    let text = explain_unauthorized(bare).unwrap();
+    let team_origin = "https://coderouter.cmux.internal";
+    let text = explain_unauthorized(bare, team_origin).unwrap();
     assert!(text.starts_with(NOT_SIGNED_IN), "{text}");
     assert!(text.contains("Sign in to Codex"), "{text}");
     assert!(text.contains("cmux cloud connect chatgpt"), "{text}");
     assert!(text.ends_with(&format!("(Codex said: {bare})")), "{text}");
-    assert_eq!(explain_unauthorized(&text), None);
-    assert_eq!(explain_unauthorized("unexpected status 500 Internal Server Error"), None);
-    assert_eq!(explain_unauthorized("stream disconnected before completion"), None);
+    assert_eq!(explain_unauthorized(&text, team_origin), None);
+    assert_eq!(
+        explain_unauthorized("unexpected status 500 Internal Server Error", team_origin),
+        None
+    );
+    assert_eq!(explain_unauthorized("stream disconnected before completion", team_origin), None);
     for message in [bare, text.as_str()] {
         assert_eq!(crate::recovery::auth_kind(message), Some("auth.signed_out"), "{message}");
+    }
+}
+
+#[test]
+fn a_custom_provider_401_keeps_its_own_auth_error() {
+    let team_origin = "https://coderouter.cmux.internal";
+    for message in [
+        "unexpected status 401 Unauthorized: API key required, url: http://127.0.0.1:8080/v1/responses",
+        "unexpected status 401 Unauthorized: invalid API key, url: https://provider.example/v1/responses",
+        "unexpected status 401 Unauthorized: API key required",
+    ] {
+        assert_eq!(explain_unauthorized(message, team_origin), None, "{message}");
+        assert!(crate::recovery::says_api_key(message), "{message}");
     }
 }
