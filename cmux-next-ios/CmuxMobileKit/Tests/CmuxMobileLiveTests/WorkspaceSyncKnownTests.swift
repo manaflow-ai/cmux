@@ -9,6 +9,61 @@ import Testing
 /// older daemon (whose Mac lane refuses a field it does not know) never gets it.
 @MainActor
 @Suite struct WorkspaceSyncKnownTests {
+    @Test func relayCatchUpKeepsAnUnchangedTreeAndAllowsTheNextList() async throws {
+        let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
+        defer { channel.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
+        _ = try await sync.listNow()
+        let start = try #require(await sync.catchUpStart())
+        #expect(start.known != nil)
+        let applied = await sync.applyCatchUp(Data(), unchanged: true,
+                                             coveredThrough: start.coveredThrough, line: start.line)
+        #expect(applied)
+        await sync.waitForUpdates()
+        #expect(sync.tree?.workspaces.count == 3)
+        let lists = channel.unchangedReplies
+        _ = try await sync.listNow()
+        #expect(channel.unchangedReplies == lists + 1)
+        await sync.unbind()
+    }
+
+    @Test func relayCatchUpFromAnOldLineCannotReplaceTheNewLinesTree() async throws {
+        let old = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
+        let current = KnownDaemonChannel(workspaces: 5, advertisesKnown: true)
+        defer { old.finish(); current.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(old, macID: "mac", owner: MockMacLink())
+        _ = try await sync.listNow()
+        let start = try #require(await sync.catchUpStart())
+        await sync.bind(current, macID: "mac", owner: MockMacLink())
+        _ = try await sync.listNow()
+        let applied = await sync.applyCatchUp(Data(#"{"workspaces":[]}"#.utf8), unchanged: false,
+                                             coveredThrough: UInt64.max, line: start.line)
+        #expect(!applied)
+        #expect(sync.tree?.workspaces.count == 5)
+        _ = try await sync.listNow()
+        #expect(sync.tree?.workspaces.count == 5)
+        await sync.unbind()
+    }
+
+    @Test func malformedRelayTreeLeavesTheHeldTreeAndRefreshAvailable() async throws {
+        let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: true)
+        defer { channel.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(channel, macID: "mac", owner: MockMacLink())
+        _ = try await sync.listNow()
+        let start = try #require(await sync.catchUpStart())
+        let applied = await sync.applyCatchUp(Data("invalid JSON".utf8), unchanged: false,
+                                             coveredThrough: start.coveredThrough, line: start.line)
+        #expect(!applied)
+        await sync.waitForUpdates()
+        #expect(sync.tree?.workspaces.count == 3)
+        _ = try await sync.listNow()
+        #expect(sync.tree?.workspaces.count == 3)
+        await sync.unbind()
+    }
+
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
     /// revision, each list of the same tree is answered `unchanged` and keeps it.
     @Test func aListOfTheHeldTreeIsAnsweredUnchanged() async throws {

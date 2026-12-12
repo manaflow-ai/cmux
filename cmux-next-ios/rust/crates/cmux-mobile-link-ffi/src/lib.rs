@@ -15,9 +15,12 @@ use cmux_mobile_link::{
 use tokio::runtime::Runtime;
 
 mod browser;
+mod catch_up;
 mod classic_leftovers;
 mod close_landing;
 mod link_side;
+mod relay_cache_route;
+mod relay_cold_open;
 mod send_outbox;
 mod terminal_chat;
 mod terminal_prediction;
@@ -25,9 +28,15 @@ mod vnc;
 mod workspaces_list;
 
 pub use browser::{BrowserFrame, BrowserObserver, BrowserStats, BrowserStream};
+pub use catch_up::{
+    CatchUpAnswer, CatchUpAsk, CatchUpChatAsk, CatchUpChatPage, CatchUpCut, CatchUpError, CatchUpTree,
+    PhoneCatchUp, catch_up_falls_back, catch_up_service,
+};
 pub use classic_leftovers::{ClassicCleanupPlan, KeychainDelete, KeychainLeftover};
 pub use close_landing::{ClosedTabPlace, close_landing_tab};
 pub use link_side::{LinkOpenSide, link_open_side};
+pub use relay_cache_route::{RelayCacheRoute, relay_cache_route};
+pub use relay_cold_open::{RelayColdOpen, RelayColdOpenCall};
 pub use send_outbox::{
     OutboxChange, OutboxPlan, OutboxRow, SendFailure, SendFailureKind, SendOutbox, WAIT_LIMIT_MS,
 };

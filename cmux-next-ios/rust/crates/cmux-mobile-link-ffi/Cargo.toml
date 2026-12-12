@@ -22,6 +22,10 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+cmux-mobile-core.workspace = true
+cmux-relay-snapshot.workspace = true
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+base64.workspace = true
 # The Mac's close-focus rule for a tab closed under the phone (src/close_landing.rs).
 cmux-focus-core.workspace = true
 cmux-mobile-link.workspace = true
@@ -43,6 +47,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+rand_core = { version = "0.6", features = ["getrandom"] }
 cmux-layout-reducer.workspace = true
 cmux-mobile-link = { workspace = true, features = ["testing"] }
 cmux-mobile-host = { path = "../cmux-mobile-host" }

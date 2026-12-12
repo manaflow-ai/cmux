@@ -1764,3 +1764,105 @@ enum HeldTreeTimer {
         RunLoop.main.add(bound, forMode: .common)
     }
 }
+
+extension WorkspaceSync {
+    /// What the phone's `daemon` line lists in `set-client-info`; a `catch-up` lists the same
+    /// for its own read, so its tree reads as this line's does.
+    nonisolated static let clientCapabilities = ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
+                                                omitEmptyCapability, slimRowsCapability]
+
+    /// Where a `catch-up` starts: the held tree's `known`, the line position its answer will
+    /// cover (taken before the channel opens, as ``refresh()`` takes it before its list), and
+    /// the line it starts on (`line`), whose answer it is. Nil while the line sets up or lists,
+    /// or on a daemon that does not take `known`: today's list answers then.
+    func catchUpStart() async -> (known: WorkspaceProjection.KnownTree?, coveredThrough: UInt64, line: Int)? {
+        guard let client, !initializing, refreshTask == nil, listsKnown else { return nil }
+        let line = connectionSerial
+        // The line's projection, named with it: a test that binds another line at `named` still
+        // reads this line's `known`.
+        let projection = projection
+        let known = await projection.known
+        return (known, await client.receivedPosition, line)
+    }
+
+    /// Applies a `catch-up` reply's tree (`data`, the daemon's `list-workspaces` answer) as
+    /// ``refresh()`` applies its own list's: `unchanged` keeps the tree and orders it again, a
+    /// whole tree replaces it. Only on the line the catch-up started on (`line`, from
+    /// ``catchUpStart()``): on a newer line (a redial while it read, which the foreground return
+    /// both catches up and does) its tree is older than that line's own list, and its
+    /// `coveredThrough` counts the old line's wire, so on the new line's count it would drop
+    /// the events below it. The line is checked as it starts and again after each await (`owns`;
+    /// a line that still owns the rows still has its client).
+    ///
+    /// False when it was not applied: the line changed, as it starts the line is setting up or a
+    /// list is running, or a whole tree failed to parse. A list that ran and ended since
+    /// ``catchUpStart()`` is not seen. The foreground caller then lists, on the line that holds the
+    /// rows; the relay's caller ignores it.
+    @discardableResult
+    func applyCatchUp(_ data: Data, unchanged: Bool, coveredThrough: UInt64, line: Int) async -> Bool {
+        guard owns(line), !initializing, refreshTask == nil else { return false }
+        let projection = projection
+        let task = Task { [weak self] () -> Bool in
+            guard let self else { return false }
+            await updateTask?.value
+            guard owns(line), !Task.isCancelled else { return false }
+            // As in `refresh()`: the tree this applies replaces what the frame gathered, which
+            // the next frame would otherwise publish over it.
+            if unchanged {
+                let next = await projection.rearrange(arrangement)
+                guard owns(line), !Task.isCancelled else { return false }
+                snapshotSequence = max(snapshotSequence, coveredThrough)
+                discardBeforeSnapshot()
+                lastError = nil
+                if let next {
+                    dropPendingPublication()
+                    tree = next
+                    onTree?(next)
+                } else {
+                    flushPublication()
+                }
+                return true
+            }
+            do {
+                let next = try await projection.reset(snapshot: data, macID: macID,
+                                                      previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [],
+                                                      agents: agents, activity: activity, arrangement: arrangement)
+                guard owns(line), !Task.isCancelled else { return false }
+                snapshotSequence = max(snapshotSequence, coveredThrough)
+                discardBeforeSnapshot()
+                dropPendingPublication()
+                tree = next
+                lastError = nil
+                onTree?(next)
+                return true
+            } catch {
+                log.error("catch-up tree: \(String(describing: error), privacy: .public)")
+                return false
+            }
+        }
+        let runs = ListRuns()
+        _ = runs.ask(joining: false)
+        runs.start()
+        refreshRuns = runs
+        refreshTask = Task { [weak self] in
+            _ = await task.value
+            runs.finish()
+            guard let self else { runs.end(); return }
+            if refreshRuns === runs {
+                refreshTask = nil
+                refreshRuns = nil
+                // Refresh callers that arrived during cache application share one following
+                // list and wait for it, using the current list-coalescing implementation.
+                if runs.wantsAnother, owns(line) {
+                    await refresh()
+                    runs.start()
+                    runs.finish()
+                } else {
+                    drain()
+                }
+            }
+            runs.end()
+        }
+        return await task.value
+    }
+}

@@ -197,6 +197,13 @@ public final class LiveCoordinator {
     public internal(set) var relayAvailable: Bool?
     /// The focused Mac's theme and wallpaper for the chrome (ask-87d30da8e5).
     @ObservationIgnored let appearance = MacAppearanceFeed()
+    #if canImport(CmuxMobileLinkFFI)
+    /// Each Mac's one-request catch-up cursors (`LiveCoordinator+CatchUp.swift`, off by default).
+    @ObservationIgnored let catchUps = MacCatchUps()
+    /// Per Mac, the relay first screens a cold open showed and where each stood (`relayColdOpen`).
+    @ObservationIgnored var relayColdOpened: [String: [String: (epoch: UInt64, seq: UInt64)]] = [:]
+    #endif
+
     /// The focused Mac's Feed source.
     public var feed: LiveFeed { focused.feed }
     /// The focused Mac's terminal agents' events in the Feed.
@@ -1155,6 +1162,9 @@ public final class LiveCoordinator {
         session.acpmux.onDown = { [weak self] in self?.keepAgentsConnected(macID: macID) }
         wire(session)
         sessions[mac.id] = session
+        #if canImport(CmuxMobileLinkFFI)
+        Task { [weak self] in await self?.relayColdOpen(session) }
+        #endif
         if let parked = parkedTerminals.removeValue(forKey: mac.id) {
             // Their state follows this session's link from its first phase change.
             session.terminals = parked.filter { $0.session != nil }
