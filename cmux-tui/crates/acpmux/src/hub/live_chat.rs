@@ -147,6 +147,7 @@ impl Hub {
     }
 }
 
+// Keep these tests in the generated hub shard.
 #[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
