@@ -72,5 +72,16 @@ class SignerGapTests(unittest.TestCase):
         self.assertEqual(nightly_signer_gaps.gaps([])["gaps"], [])
 
 
+
+    def test_mobile_core_agent_chat_and_claude_settings_do_not_rebuild(self):
+        mobile = live_apply.classify_paths([("M", "Packages/Shared/CMUXMobileCore/Sources/CMUXMobileCore/Replay.swift")])
+        self.assertEqual(mobile["verdict"], "ios-only")
+        chat = live_apply.classify_paths([("M", "agent-chat/adapters/transcript.ts")])
+        self.assertEqual(chat["verdict"], "no-app")
+        self.assertTrue(chat["hot_apply_only"])
+        claude = live_apply.classify_paths([("M", ".claude/settings.json")])
+        self.assertEqual(claude["verdict"], "no-app")
+        self.assertTrue(claude["hot_apply_only"])
+
 if __name__ == "__main__":
     unittest.main()
