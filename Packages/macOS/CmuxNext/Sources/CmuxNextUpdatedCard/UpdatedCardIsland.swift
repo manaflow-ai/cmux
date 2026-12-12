@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextDesignTokens
 public import CmuxNextSidebar
 public import CmuxNextUpdater
 import CmuxNextWakeups
@@ -26,10 +27,14 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
     public var onHeightChange: (() -> Void)?
     public var onAction: (() -> Void)?
     public var onDismiss: (() -> Void)?
-    public var onDrag: ((SidebarCardDrag) -> Void)? {
-        get { card.onDrag }
-        set { card.onDrag = newValue }
-    }
+    public var onDrag: ((SidebarCardDrag) -> Void)?
+    private let previewsInCard = UpdatedCardPreviewMode.tunable.value == .above
+    private let hover = DemandTimer(owner: "sidebar.updated-card.preview")
+    private var pointerInside = false
+    private var wantsPreview = false
+    private var dragging = false
+    public var previewHeight: CGFloat { card.previewHeight }
+    public var overlayHeight: CGFloat { previewHeight > 0 ? contentHeight + previewHeight : 0 }
     private var task: Task<Void, Never>?
     private let span = UpdateSpanNotes()
     private var highlights: UpdateHighlights?
@@ -54,6 +59,17 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
         self.updater = updater
         self.relaunchedBehind = relaunchedBehind
         card.onResize = { [weak self] in self?.onHeightChange?() }
+        card.onDrag = { [weak self] drag in
+            guard let self else { return }
+            dragging = drag.drop == nil
+            endPreview()
+            onDrag?(drag)
+        }
+        card.onOpen = { [weak self] title in
+            guard let self else { return }
+            endPreview()
+            _ = self.updater?.openWhatsNewForLastUpdate(focus: ChangelogFocus(area: nil, entry: title))
+        }
         if let initial = updater?.surfaceHighlights(updated: true) {
             highlights = initial
             load(initial)
@@ -83,10 +99,32 @@ public final class UpdatedCardIsland: SidebarSurfaceIsland {
     private func render() {
         card.loading = highlights != nil && !span.loaded && !loadingOver
         card.text = highlights.map { UpdatedCardText($0, background: relaunchedBehind(), span: span.notes, spanLoaded: span.loaded) }
+        if wantsPreview { card.showPreview(true) }
         onHeightChange?()
     }
 
+    public func setPointerInside(_ inside: Bool) {
+        guard previewsInCard, inside != pointerInside else { return }
+        pointerInside = inside
+        hover.cancel()
+        guard !dragging, inside != wantsPreview else { return }
+        let delay = inside ? DesignSettings.shared.hoverCardDelay : HoverIntentTiming.current.cardGrace
+        hover.schedule(after: delay) { @MainActor [weak self] in
+            guard let self, pointerInside == inside, !dragging else { return }
+            wantsPreview = inside && DesignSettings.shared.showsHoverCards
+            card.showPreview(wantsPreview)
+        }
+    }
+
+    private func endPreview() {
+        hover.cancel()
+        pointerInside = false
+        wantsPreview = false
+        card.showPreview(false)
+    }
+
     public func close() {
+        endPreview()
         task?.cancel()
         span.cancel()
         loadingEnds.cancel()

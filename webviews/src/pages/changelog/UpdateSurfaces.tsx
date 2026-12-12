@@ -252,8 +252,7 @@ export function UpdatedCard({
       draws its x on the card's title line, wherever this layout puts it (SidebarUpdatedCardHost). */
   previewLayout?: PreviewLayout;
   /** Where the card shows the update's changes (updatedPreviewMode.ts); undefined reads the theme's
-      (the shipped `beside`: the native host opens them beside the sidebar, the card never grows).
-      Only `above` opens the hover preview in the card itself. */
+      shipped `above` look. Only `above` opens the hover preview in the card itself. */
   previewMode?: UpdatedPreviewMode;
   /** Holds the hover preview open or closed (gallery stills); undefined: the pointer decides. */
   previewOpen?: boolean;

@@ -3,10 +3,8 @@
 // over the sidebar's rows: "i dont like how it expands upwards, also it looks very bad who keeps on
 // making this bad ? show me variations that it looks better".
 //
-// The shipped card stays still: resting on it opens no list in the card and asks the host for no
-// room above it (the native host opens the changes beside the sidebar instead, in the hover card
-// window). That popover's page reads whole: what the app updated to, the full version, What's New,
-// and every change's title, never cut.
+// The shipped card keeps its quick-access list in the card: resting on it opens a scrollable preview
+// over the sidebar's rows, with the full update context available before opening What's New.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
@@ -94,12 +92,11 @@ describe("the Updated card's changes", () => {
     return host;
   }
 
-  test("the shipped card stays still: resting on it opens no list in it and asks for no room above it", async () => {
+  test("the shipped card opens an in-place scrollable preview with the full update context", async () => {
     const { UpdatedCard } = await import("../src/pages/changelog/UpdateSurfaces");
     const { createStrings } = await import("../src/pages/shared/i18n");
     const table = (await import("../src/pages/changelog/generated/strings.json")).default;
-    const sizes: number[] = [];
-    // Held open, as a full rest on the card would hold it: the shipped look still opens nothing.
+    // Held open, as a full rest on the card would hold it: the shipped look keeps the list in place.
     const host = await mount(
       <UpdatedCard
         data={data}
@@ -109,12 +106,18 @@ describe("the Updated card's changes", () => {
         decoration={null}
         hostPointer={true}
         previewOpen={true}
-        onPreviewSize={(height: number) => sizes.push(height)}
       />,
     );
-    expect(host.querySelector(".wn-card")?.getAttribute("data-preview")).toBe("closed");
-    expect(host.querySelector(".wn-preview")).toBeNull();
-    expect(sizes.filter((height) => height > 0)).toEqual([]);
+    expect(host.querySelector(".wn-card")?.getAttribute("data-preview")).toBe("open");
+    expect(host.querySelector(".wn-preview")).not.toBeNull();
+    expect(host.querySelector(".wn-preview-list")?.hasAttribute("data-cmux-card-scroll")).toBe(true);
+    expect([...host.querySelectorAll(".wn-preview-title")].map((node) => node.textContent)).toEqual([
+      "Computer Use in agent chats",
+      longTitle,
+      "Tabs keep their scroll position",
+    ]);
+    expect(host.querySelector(".wn-preview-detail")?.textContent).toBe("Agents can drive apps on your Mac.");
+    expect(host.querySelector(".wn-card")?.getAttribute("style")).toContain("--wn-preview-h: 120px");
   });
 
   test("the popover shows the short build and copies the full version", async () => {

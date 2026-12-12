@@ -3,10 +3,9 @@ public import CmuxNextDesignTokens
 /// Where the "cmux Updated!" card shows the update's changes (Debug Settings
 /// `sidebar.updatedCard.preview`).
 ///
-/// Lawrence 2026-11-07, on the list that grew up out of the bottom card over the sidebar: "i dont
-/// like how it expands upwards, also it looks very bad". The shipped look keeps the card still and
-/// opens the changes beside the sidebar, in the app's one hover card window, as the staged update
-/// card's popover does. The other looks are kept to compare.
+/// Leo 2026-12-11, on the What's New hover: the shipped look keeps the quick-access list in the
+/// card, where it can scroll through the full update without opening another surface. The beside
+/// popover and the other looks remain available to compare.
 public nonisolated enum UpdatedCardPreviewMode: String, Sendable, CaseIterable, Hashable, TunableChoice {
     /// Resting on the card opens its changes beside the sidebar, in the hover card window: the
     /// header (the full version, What's New), then each change's title and detail.
@@ -21,7 +20,7 @@ public nonisolated enum UpdatedCardPreviewMode: String, Sendable, CaseIterable, 
     case above
 
     /// The look that ships.
-    public static let shipped: UpdatedCardPreviewMode = .beside
+    public static let shipped: UpdatedCardPreviewMode = .above
 
     /// Whether the changes open in the hover card window beside the sidebar.
     public var opensBeside: Bool {
@@ -37,12 +36,12 @@ public nonisolated enum UpdatedCardPreviewMode: String, Sendable, CaseIterable, 
         case .besideTitles: "Beside the sidebar, titles only"
         case .version: "Full version on the card, popover beside"
         case .quiet: "No list: See What's New"
-        case .above: "List grows up over the sidebar (before)"
+        case .above: "Scrollable list in the card"
         }
     }
 
     public static let tunable = Tunable<UpdatedCardPreviewMode>.choice(
         "sidebar.updatedCard.preview", .sidebar, "Updated card changes",
-        help: "Where the \"cmux Updated!\" card shows the update's changes: in a popover beside the sidebar, with or without details, with the full version on the card, not at all, or in a list that grows up over the sidebar (the look before). Applies to the next card that shows.",
+        help: "Where the \"cmux Updated!\" card shows the update's changes: in a scrollable list in the card, in a popover beside the sidebar, with the full version on the card, or not at all. Applies to the next card that shows.",
         default: .shipped, code: "UpdatedCardPreviewMode.tunable")
 }

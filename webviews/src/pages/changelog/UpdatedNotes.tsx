@@ -1,5 +1,5 @@
-// The "cmux Updated!" card's changes beside the sidebar (`#/surface/updated-notes`, the shipped
-// look, updatedPreviewMode.ts): the native card host opens this page in the app's one hover card
+// The "cmux Updated!" card's changes beside the sidebar (`#/surface/updated-notes`, the debug
+// `beside` look, updatedPreviewMode.ts): the native card host opens this page in the app's one hover card
 // window, menu-wide, to the side of the sidebar, as the staged update card's highlights open. The
 // card itself never grows.
 //
