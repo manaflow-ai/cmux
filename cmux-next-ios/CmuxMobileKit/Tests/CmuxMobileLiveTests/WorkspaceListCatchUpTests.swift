@@ -1,0 +1,471 @@
+import CmuxMobileTransport
+import Foundation
+import Testing
+@testable import CmuxMobileLive
+
+/// After its first whole read, the phone's Workspaces list asks the Mac only what changed past the
+/// place it holds (`list-workspaces {since, limit}`), on a live channel and on a new one, and reads
+/// the whole list again only when the Mac cannot answer that place.
+///
+/// 2026-12-11, a phone on cellular: 40 whole reads of 1,500 workspaces (2.7 MB each) in 44
+/// foreground minutes. 34 were on a channel that never dropped (17 after a notification, 10 after an
+/// arrangement change, 7 others), 6 at a new channel. Each test below is one of those, and fails
+/// without the change: it counts the pages the Mac was asked for.
+@MainActor
+@Suite(.serialized) struct WorkspaceListCatchUpTests {
+    /// A list on a live channel after rows changed on the Mac (what a notification, an arrangement
+    /// change or a caller's own `listNow` asks): one catch-up with the changed rows, no page.
+    @Test func aListOnALiveChannelAsksOnlyWhatChanged() async throws {
+        let mac = CatchUpMac(workspaces: 300)
+        let channel = CatchUpChannel(mac)
+        defer { channel.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(channel, macID: "catch-up-live", owner: MockMacLink())
+        _ = try await sync.listNow()
+        #expect(sync.tree?.workspaces.count == 300)
+        let wholeReads = mac.snapshotsMade
+        #expect(wholeReads >= 1)
+        let pagesBefore = mac.pageRequests
+        let pageBytes = mac.pageBytes
+
+        // Three rows change, one closes, one opens: the Mac posts a notification, the phone lists.
+        mac.rename(7, "renamed seven")
+        mac.rename(150, "renamed one-fifty")
+        mac.rename(299, "renamed last")
+        mac.close(42)
+        let made = mac.add("made while listed")
+        await sync.waitForUpdates()
+        var trees = 0
+        sync.onTree = { _ in trees += 1 }
+        let bytesBefore = mac.catchUpBytes
+        let tree = try await sync.listNow()
+
+        #expect(mac.pageRequests == pagesBefore, "the list was read as pages again")
+        #expect(mac.snapshotsMade == wholeReads)
+        #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(7) }?.name == "renamed seven")
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(299) }?.name == "renamed last")
+        #expect(!tree.workspaces.contains { $0.id == CatchUpMac.key(42) })
+        #expect(tree.workspaces.contains { $0.id == CatchUpMac.key(made) })
+        #expect(trees == 1, "one publication for the merged list, as for a list read whole")
+        let catchUp = mac.catchUpBytes - bytesBefore
+        #expect(catchUp * 10 < pageBytes, "the catch-up took \(catchUp) bytes against \(pageBytes) for the pages")
+
+        // Nothing changed: five more lists read no page and publish nothing.
+        let quiet = mac.catchUpBytes
+        for _ in 0..<5 { _ = try await sync.listNow() }
+        #expect(mac.pageRequests == pagesBefore)
+        #expect(trees == 1, "a catch-up that changed nothing republished the list")
+        #expect(mac.catchUpBytes - quiet < 5 * 4_000)
+        print("CATCH-UP-LIVE workspaces=300 pages_bytes=\(pageBytes) catch_up_bytes=\(catchUp) quiet_bytes_each=\((mac.catchUpBytes - quiet) / 5)")
+        await sync.unbind()
+    }
+
+    /// A notification event on a live channel: the phone cannot apply it (unread markers live in the
+    /// list), so it lists. That list is a catch-up too.
+    @Test func aNotificationEventDoesNotReadTheListAgain() async throws {
+        let mac = CatchUpMac(workspaces: 200)
+        let channel = CatchUpChannel(mac)
+        defer { channel.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(channel, macID: "catch-up-notification", owner: MockMacLink())
+        _ = try await sync.listNow()
+        let pagesBefore = mac.pageRequests
+        let asksBefore = mac.sinceRequests
+
+        mac.rename(11, "agent finished")
+        channel.event(#"{"event":"notification","id":1,"surface":11,"source":"agent","title":"done","body":"finished"}"#)
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(20)
+        while sync.tree?.workspaces.first(where: { $0.id == CatchUpMac.key(11) })?.name != "agent finished", clock.now < deadline {
+            await sync.waitForUpdates()
+            try await Task.sleep(for: .milliseconds(2)) // test: polls for the event's list; the deadline above bounds it
+        }
+        #expect(sync.tree?.workspaces.first { $0.id == CatchUpMac.key(11) }?.name == "agent finished")
+        #expect(mac.sinceRequests > asksBefore)
+        #expect(mac.pageRequests == pagesBefore, "a notification read the whole list again")
+        await sync.unbind()
+    }
+
+    /// A new channel after the link dropped: its setup asks what changed since the rows the list
+    /// still shows, and the list is whole with no page read.
+    @Test func aNewChannelAfterALinkLossAsksOnlyWhatChanged() async throws {
+        let mac = CatchUpMac(workspaces: 300)
+        let first = CatchUpChannel(mac)
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let link = MockMacLink()
+        await sync.bind(first, macID: "catch-up-rebind", owner: link)
+        _ = try await sync.listNow()
+        let pagesBefore = mac.pageRequests
+        first.finish()
+
+        // The Mac goes on while the phone is away.
+        mac.rename(3, "renamed while away")
+        mac.close(200)
+        let made = mac.add("made while away")
+        mac.move(250, to: 0)
+
+        let second = CatchUpChannel(mac)
+        defer { second.finish() }
+        await sync.bind(second, macID: "catch-up-rebind", owner: link)
+        let tree = try await sync.listNow()
+        #expect(second.setupAskedSince, "the new channel's setup asked for the list, not for what changed")
+        #expect(mac.pageRequests == pagesBefore, "the reconnect read the list as pages again")
+        #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
+        #expect(tree.workspaces.first?.id == CatchUpMac.key(250))
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(3) }?.name == "renamed while away")
+        #expect(!tree.workspaces.contains { $0.id == CatchUpMac.key(200) })
+        #expect(tree.workspaces.contains { $0.id == CatchUpMac.key(made) })
+
+        // And the channel after that one, with nothing changed between.
+        second.finish()
+        let third = CatchUpChannel(mac)
+        defer { third.finish() }
+        await sync.bind(third, macID: "catch-up-rebind", owner: link)
+        let again = try await sync.listNow()
+        #expect(mac.pageRequests == pagesBefore)
+        #expect(again.workspaces.map(\.id) == mac.keysInOrder)
+        await sync.unbind()
+    }
+
+    /// A Mac that restarted (another daemon run) cannot answer the place the phone holds: it says so
+    /// in a few bytes, and the list is read whole, once. The lists after it are catch-ups again.
+    @Test func aMacThatRestartedIsReadWholeOnce() async throws {
+        let mac = CatchUpMac(workspaces: 120)
+        let first = CatchUpChannel(mac)
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        let link = MockMacLink()
+        await sync.bind(first, macID: "catch-up-restart", owner: link)
+        _ = try await sync.listNow()
+        first.finish()
+        let before = mac.snapshotsMade
+
+        mac.restart()
+        mac.rename(5, "after the restart")
+        let second = CatchUpChannel(mac)
+        defer { second.finish() }
+        await sync.bind(second, macID: "catch-up-restart", owner: link)
+        let tree = try await sync.listNow()
+        #expect(second.setupAskedSince)
+        #expect(mac.staleReplies == 1)
+        #expect(mac.snapshotsMade == before + 1, "a stale place is one whole read")
+        #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(5) }?.name == "after the restart")
+
+        let pages = mac.pageRequests
+        mac.rename(6, "later")
+        let later = try await sync.listNow()
+        #expect(mac.pageRequests == pages)
+        #expect(later.workspaces.first { $0.id == CatchUpMac.key(6) }?.name == "later")
+        await sync.unbind()
+    }
+
+    /// More changed than the Mac keeps (its ring moved past the place the phone holds): the list on a
+    /// live channel is read whole, never shown with a gap, and the next one is a catch-up again.
+    @Test func aPlaceOlderThanTheMacKeepsIsReadWhole() async throws {
+        let mac = CatchUpMac(workspaces: 120)
+        let channel = CatchUpChannel(mac)
+        defer { channel.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(channel, macID: "catch-up-ring", owner: MockMacLink())
+        _ = try await sync.listNow()
+        let before = mac.snapshotsMade
+
+        mac.rename(1, "one")
+        mac.rename(2, "two")
+        mac.dropRing()
+        let tree = try await sync.listNow()
+        #expect(mac.staleReplies == 1)
+        #expect(mac.snapshotsMade == before + 1)
+        #expect(tree.workspaces.count == 120)
+        #expect(tree.workspaces.first { $0.id == CatchUpMac.key(2) }?.name == "two")
+
+        let pages = mac.pageRequests
+        mac.rename(3, "three")
+        let next = try await sync.listNow()
+        #expect(mac.pageRequests == pages)
+        #expect(next.workspaces.first { $0.id == CatchUpMac.key(3) }?.name == "three")
+        await sync.unbind()
+    }
+
+    /// A catch-up whose rows do not add up to the Mac's (its order names a row the phone never
+    /// held) is not merged: the list is read whole instead of shown with a hole.
+    @Test func aCatchUpThatDoesNotAddUpIsNotMerged() async throws {
+        let mac = CatchUpMac(workspaces: 60)
+        let channel = CatchUpChannel(mac)
+        defer { channel.finish() }
+        let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
+        await sync.bind(channel, macID: "catch-up-hole", owner: MockMacLink())
+        _ = try await sync.listNow()
+        let before = mac.snapshotsMade
+
+        // A row the Mac made without noting it in its changes.
+        let hidden = mac.add("never said", noted: false)
+        mac.rename(9, "nine")
+        let tree = try await sync.listNow()
+        #expect(mac.snapshotsMade == before + 1, "a catch-up with a hole was shown")
+        #expect(tree.workspaces.map(\.id) == mac.keysInOrder)
+        #expect(tree.workspaces.contains { $0.id == CatchUpMac.key(hidden) })
+        await sync.unbind()
+    }
+}
+
+/// A Mac's daemon as the phone's list reads it: `list-workspaces` as the pages of one snapshot
+/// (`list-workspaces-snapshot-v1`) and `since` catch-ups from a ring of changed ids
+/// (`workspace-list-delta-v1`), as cmux-tui's `workspace_delta.rs` answers them: a delta of the
+/// changed rows with the list's order, or `since_stale` for a place it cannot answer.
+final class CatchUpMac: @unchecked Sendable {
+    static let perPage = 50
+    private let lock = NSLock()
+    private var order: [Int]
+    private var names: [Int: String] = [:]
+    private var nextID: Int
+    private var revision = 1
+    private var epoch = "run-1"
+    private var seq = 1
+    private var floor = 1
+    private var ring: [(seq: Int, id: Int)] = []
+    private var snapshots: [String: [Int]] = [:]
+    /// The places a snapshot gave, with the order its pages had.
+    private var paged: [Int: [Int]] = [:]
+    private var made = 0
+    private var pages = 0
+    private var pagesSize = 0
+    private var asks = 0
+    private var asksSize = 0
+    private var stale = 0
+
+    init(workspaces: Int) {
+        order = Array(0..<workspaces)
+        nextID = workspaces
+    }
+
+    static func key(_ id: Int) -> String { "cu-ws-\(id)" }
+
+    var keysInOrder: [String] { lock.withLock { order.map(Self.key) } }
+    var snapshotsMade: Int { lock.withLock { made } }
+    /// Requests for a page of the list (a snapshot's, or a live one).
+    var pageRequests: Int { lock.withLock { pages } }
+    var pageBytes: Int { lock.withLock { pagesSize } }
+    var sinceRequests: Int { lock.withLock { asks } }
+    var catchUpBytes: Int { lock.withLock { asksSize } }
+    var staleReplies: Int { lock.withLock { stale } }
+
+    private func changed(_ id: Int, noted: Bool = true) {
+        revision += 1
+        guard noted else { return }
+        seq += 1
+        ring.append((seq, id))
+    }
+
+    func rename(_ id: Int, _ name: String) {
+        lock.withLock {
+            names[id] = name
+            changed(id)
+        }
+    }
+
+    func close(_ id: Int) {
+        lock.withLock {
+            order.removeAll { $0 == id }
+            changed(id)
+        }
+    }
+
+    @discardableResult
+    func add(_ name: String, noted: Bool = true) -> Int {
+        lock.withLock {
+            let id = nextID
+            nextID += 1
+            order.append(id)
+            names[id] = name
+            changed(id, noted: noted)
+            return id
+        }
+    }
+
+    func move(_ id: Int, to index: Int) {
+        lock.withLock {
+            order.removeAll { $0 == id }
+            order.insert(id, at: index)
+            changed(id)
+        }
+    }
+
+    /// Another daemon run: every place given before is unknown to it.
+    func restart() {
+        lock.withLock {
+            epoch = "run-2"
+            seq = 1
+            floor = 1
+            ring = []
+            snapshots = [:]
+            paged = [:]
+            revision += 1
+        }
+    }
+
+    /// The ring moved on: no place given so far can be answered.
+    func dropRing() {
+        lock.withLock {
+            seq += 1
+            floor = seq
+            ring = []
+        }
+    }
+
+    private func row(_ id: Int) -> [String: Any] {
+        let tab: [String: Any] = ["surface": id, "kind": "pty", "title": "zsh \(id)", "cwd": "/Users/dev/projects/repo-\(id)",
+                                  "git_branch": "feature/a-branch-with-a-long-name-\(id)"]
+        return ["id": id, "key": Self.key(id), "name": names[id] ?? "Workspace \(id)",
+                "screens": [["id": id, "active": true, "panes": [["id": id, "tabs": [tab]]]]]]
+    }
+
+    /// `list-workspaces` with `params`: the reply's `data`.
+    func list(_ params: [String: Any]) -> [String: Any] {
+        lock.withLock {
+            var data: [String: Any] = ["registry_id": "cu-registry", "generation": "cu-gen", "workspace_revision": revision,
+                                       "pane_revision": 1, "terminal_revision": 1]
+            if let since = params["since"] as? [String: Any] {
+                asks += 1
+                let reply = catchUp(since, into: data)
+                asksSize += (try? JSONSerialization.data(withJSONObject: reply))?.count ?? 0
+                return reply
+            }
+            pages += 1
+            let after = params["after"] as? Int ?? 0
+            let limit = min(params["limit"] as? Int ?? Self.perPage, Self.perPage)
+            var rows = order
+            if params["snapshot"] as? Bool == true {
+                made += 1
+                let id = "cu-snapshot-\(made)"
+                snapshots = [id: order]
+                paged[seq] = order
+                data["snapshot"] = id
+                data["epoch"] = epoch
+                data["seq"] = seq
+            } else if let id = params["snapshot"] as? String {
+                guard let held = snapshots[id] else { return ["snapshot_expired": true, "workspaces": [] as [Any], "total": 0] }
+                rows = held
+                data["snapshot"] = id
+            }
+            let end = min(rows.count, after + limit)
+            data["workspaces"] = after < end ? rows[after..<end].map(row) : []
+            data["total"] = rows.count
+            data["page_tree_revision"] = "cu-\(revision)"
+            if end < rows.count { data["next"] = end }
+            pagesSize += (try? JSONSerialization.data(withJSONObject: data))?.count ?? 0
+            return data
+        }
+    }
+
+    private func catchUp(_ since: [String: Any], into data: [String: Any]) -> [String: Any] {
+        guard since["epoch"] as? String == epoch, let from = since["seq"] as? Int, from >= floor, from <= seq else {
+            stale += 1
+            return ["since_stale": true, "workspaces": [] as [Any], "epoch": epoch, "seq": seq]
+        }
+        var reply = data
+        let present = Set(order)
+        var seen: Set<Int> = []
+        var changed: [[String: Any]] = []
+        var removed: [Int] = []
+        for entry in ring where entry.seq > from && seen.insert(entry.id).inserted {
+            if present.contains(entry.id) { changed.append(row(entry.id)) } else { removed.append(entry.id) }
+        }
+        reply["delta"] = true
+        reply["epoch"] = epoch
+        reply["seq"] = seq
+        reply["changed"] = changed
+        reply["removed"] = removed
+        reply["workspaces"] = [] as [Any]
+        reply["tree_revision"] = "cu-\(revision)"
+        // The order goes out unless it is the one the pages that gave this place had.
+        if paged[from] != order { reply["order"] = order }
+        return reply
+    }
+}
+
+/// One `daemon` channel to a ``CatchUpMac``.
+final class CatchUpChannel: LinkChannel, @unchecked Sendable {
+    let id: UInt32 = 1
+    private let mac: CatchUpMac
+    private let lock = NSLock()
+    private var inbox: [Data] = []
+    private var waiter: CheckedContinuation<Data?, Never>?
+    private var closed = false
+    private var lists = 0
+    private var firstListSince = false
+
+    init(_ mac: CatchUpMac) { self.mac = mac }
+
+    /// The first `list-workspaces` on this channel (its setup's) asked `since`.
+    var setupAskedSince: Bool { lock.withLock { firstListSince } }
+
+    func send(_ data: Data) async throws {
+        for line in data.split(separator: 0x0A) {
+            guard let request = try JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
+                  let id = request["id"] as? String else { continue }
+            if request["operation"] != nil {
+                push(["id": id, "ok": true, "result": [String: Any]()])
+                continue
+            }
+            switch request["cmd"] as? String {
+            case "identify":
+                let capabilities = ["list-workspaces-known-v1", "list-workspaces-page-v1", "list-workspaces-snapshot-v1",
+                                    "workspace-list-delta-v1"]
+                push(["id": id, "ok": true, "data": ["app": "cmux-tui", "version": "test", "protocol": 12, "capabilities": capabilities]])
+            case "list-agents":
+                push(["id": id, "ok": true, "data": ["agents": [] as [Any]]])
+            case "list-workspaces":
+                lock.withLock {
+                    if lists == 0 { firstListSince = request["since"] != nil }
+                    lists += 1
+                }
+                push(["id": id, "ok": true, "data": mac.list(request)])
+            default:
+                push(["id": id, "ok": true, "data": [String: Any]()])
+            }
+        }
+    }
+
+    /// An event line from the Mac.
+    func event(_ json: String) { deliver(Data((json + "\n").utf8)) }
+
+    func receive() async throws -> Data? {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                if !inbox.isEmpty { continuation.resume(returning: inbox.removeFirst()) }
+                else if closed { continuation.resume(returning: nil) }
+                else { waiter = continuation }
+            }
+        }
+    }
+
+    func close(code: String, reason: String) async { finish() }
+
+    func finish() {
+        lock.withLock {
+            closed = true
+            waiter?.resume(returning: nil)
+            waiter = nil
+        }
+    }
+
+    private func push(_ object: [String: Any]) {
+        guard var bytes = try? JSONSerialization.data(withJSONObject: object) else { return }
+        bytes.append(0x0A)
+        deliver(bytes)
+    }
+
+    private func deliver(_ data: Data) {
+        lock.withLock {
+            guard !closed else { return }
+            if let waiter {
+                self.waiter = nil
+                waiter.resume(returning: data)
+            } else {
+                inbox.append(data)
+            }
+        }
+    }
+}
