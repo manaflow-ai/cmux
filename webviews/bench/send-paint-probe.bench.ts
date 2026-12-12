@@ -23,6 +23,8 @@ const HISTORY = Number(flag("--history") ?? 7);
 const ROUNDS = Number(flag("--rounds") ?? 10);
 const CPU = Number(flag("--cpu") ?? 1);
 const PROFILE = argv.includes("--profile");
+const ASSISTANT_DELAY_MS = Number(flag("--assistant-delay") ?? 40);
+const ASSISTANT_TOKEN = "FIRST_STREAMED_TOKEN";
 /// --offline: the page's network off before the Enter (DevTools Network.emulateNetworkConditions), as
 /// scripts/measure/snappy-bench.py's offline duress does.
 const OFFLINE = argv.includes("--offline");
@@ -95,17 +97,32 @@ type Probe = {
   keydownTs: number;
   mountAt: number;
   paintAt: number;
+  assistantPaintAt: number;
   paintFrameTs: number;
   frames: number[];
   loaf: { start: number; duration: number; blocking: number; scripts: { fn: string; src: string; dur: number }[] }[];
   evt: { name: string; start: number; procStart: number; procEnd: number; duration: number }[];
 };
-function arm(prompt: string) {
+function arm(args: [string, string]) {
+  const [prompt, assistantToken] = args;
   const w = window as unknown as { __p: Probe; __stopFrames?: () => void };
-  const p: Probe = { keydownTs: 0, mountAt: 0, paintAt: 0, paintFrameTs: 0, frames: [], loaf: [], evt: [] };
+  const p: Probe = {
+    keydownTs: 0,
+    mountAt: 0,
+    paintAt: 0,
+    assistantPaintAt: 0,
+    paintFrameTs: 0,
+    frames: [],
+    loaf: [],
+    evt: [],
+  };
   w.__p = p;
   const has = () =>
     [...document.querySelectorAll(".cv-user__bubble")].find((node) => node.textContent?.includes(prompt)) as
+      | HTMLElement
+      | undefined;
+  const hasAssistant = () =>
+    [...document.querySelectorAll(".acpmux-row .cv-md")].find((node) => node.textContent?.includes(assistantToken)) as
       | HTMLElement
       | undefined;
   new PerformanceObserver((list) => {
@@ -144,24 +161,28 @@ function arm(prompt: string) {
     { capture: true },
   );
   const mo = new MutationObserver(() => {
-    if (!p.mountAt && has()) {
-      p.mountAt = performance.now();
-      mo.disconnect();
-    }
+    if (!p.mountAt && has()) p.mountAt = performance.now();
+    if (p.mountAt && hasAssistant()) mo.disconnect();
   });
   mo.observe(document.body, { childList: true, subtree: true, characterData: true });
   const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
   window.cmuxAfterPaint((frame) => {
     if (!p.keydownTs) return;
     const bubble = has();
-    if (!bubble) return;
-    const b = bubble.getBoundingClientRect();
     const v = scroller.getBoundingClientRect();
-    if (b.height > 0 && b.bottom > v.top && b.top < v.bottom) {
-      p.paintAt = performance.now();
-      p.paintFrameTs = frame;
-      return false;
+    if (bubble && !p.paintAt) {
+      const b = bubble.getBoundingClientRect();
+      if (b.height > 0 && b.bottom > v.top && b.top < v.bottom) {
+        p.paintAt = performance.now();
+        p.paintFrameTs = frame;
+      }
     }
+    const assistant = hasAssistant();
+    if (assistant && !p.assistantPaintAt) {
+      const b = assistant.getBoundingClientRect();
+      if (b.height > 0 && b.bottom > v.top && b.top < v.bottom) p.assistantPaintAt = performance.now();
+    }
+    if (p.paintAt && p.assistantPaintAt) return false;
   });
   let on = true;
   const tick = (ts: number) => {
@@ -175,6 +196,7 @@ function arm(prompt: string) {
 type Round = {
   keyToMount: number;
   keyToPaint: number;
+  keyToFirstToken: number;
   mountToPaint: number;
   enterProcessing: number;
   enterQueue: number;
@@ -238,7 +260,7 @@ async function round(browser: Browser, url: string, profile: boolean, trace = fa
       });
       await page.waitForTimeout(1500);
     }
-    await page.evaluate(arm, PROMPT);
+    await page.evaluate(arm, [PROMPT, ASSISTANT_TOKEN]);
     await page.waitForTimeout(300);
     if (trace) {
       traceOut = [];
@@ -255,7 +277,7 @@ async function round(browser: Browser, url: string, profile: boolean, trace = fa
       await cdp.send("Profiler.start");
     }
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => (window as unknown as { __p: Probe }).__p.paintAt > 0, null, {
+    await page.waitForFunction(() => (window as unknown as { __p: Probe }).__p.assistantPaintAt > 0, null, {
       timeout: 30_000,
       polling: 50,
     });
@@ -286,6 +308,7 @@ async function round(browser: Browser, url: string, profile: boolean, trace = fa
     return {
       keyToMount: p.mountAt - from,
       keyToPaint: p.paintAt - from,
+      keyToFirstToken: p.assistantPaintAt - from,
       mountToPaint: p.paintAt - p.mountAt,
       enterProcessing: enter ? enter.procEnd - enter.procStart : Number.NaN,
       enterQueue: enter ? enter.procStart - enter.start : Number.NaN,
@@ -387,6 +410,15 @@ if (import.meta.main) {
               params: { sessionId: SESSION, session: summary(), kind: "status", seq: events.length },
             }),
           );
+          setTimeout(() => {
+            ws.send(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                method: "_acpmux/event",
+                params: record("in", "agent_message_chunk", chunk(ASSISTANT_TOKEN)),
+              }),
+            );
+          }, ASSISTANT_DELAY_MS);
           return;
         }
         if (message.id !== undefined)
@@ -495,6 +527,7 @@ if (import.meta.main) {
   const keys = [
     "keyToMount",
     "keyToPaint",
+    "keyToFirstToken",
     "mountToPaint",
     "enterProcessing",
     "enterQueue",
@@ -519,5 +552,16 @@ if (import.meta.main) {
   console.log("LoAF script attribution (summed over rounds, ms):");
   for (const [k, v] of [...fnTotals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10))
     console.log(`  ${(v / rounds.length).toFixed(1)} ms/round  ${k}`);
-  if (JSON_OUT) fs.writeFileSync(JSON_OUT, JSON.stringify({ HISTORY, CPU, rounds, summary: summaryRow }, null, 2));
+  if (JSON_OUT)
+    fs.writeFileSync(
+      JSON_OUT,
+      JSON.stringify({ HISTORY, CPU, ASSISTANT_DELAY_MS, rounds, summary: summaryRow }, null, 2),
+    );
+  const maxFirstTokenP50 = Number(process.env.CMUX_SEND_FIRST_TOKEN_MAX_P50_MS ?? Number.POSITIVE_INFINITY);
+  if (Number.isFinite(maxFirstTokenP50) && summaryRow.keyToFirstToken.p50 > maxFirstTokenP50) {
+    console.error(
+      `send-paint-probe: key->first-token p50 ${summaryRow.keyToFirstToken.p50.toFixed(1)} ms exceeds bound ${maxFirstTokenP50.toFixed(1)} ms`,
+    );
+    process.exitCode = 1;
+  }
 }
