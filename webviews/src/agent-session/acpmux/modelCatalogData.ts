@@ -171,6 +171,16 @@ type ConfigOptions = NonNullable<NonNullable<AcpmuxSnapshot["summary"]>["configO
 
 const providerHarnesses: CatalogHarness[] = [
   {
+    id: "muse",
+    // l10n-allow: a product's name
+    name: "Muse Code",
+    brand: "meta",
+    families: ["muse", "muse-code"],
+    modelSource: "probe",
+    docsUrl: "https://dev.meta.ai/docs/muse-code",
+    models: [],
+  },
+  {
     id: "grok",
     // l10n-allow: a product's name
     name: "Grok Build",
@@ -213,6 +223,13 @@ const providerHarnesses: CatalogHarness[] = [
 
 function withProviderHarnesses(harnesses: CatalogHarness[]): CatalogHarness[] {
   const byId = new Map(harnesses.map((harness) => [harness.id, harness]));
+  // The network feed can predate a newly supported CLI (for example Kiro).
+  // Preserve its install row without reviving models removed by the feed.
+  for (const bundled of (bundledCatalog as ModelCatalog).harnesses) {
+    if (bundled.modelSource === "probe" && !bundled.models.length && !byId.has(bundled.id)) {
+      byId.set(bundled.id, bundled);
+    }
+  }
   for (const fallback of providerHarnesses) {
     const harness = byId.get(fallback.id);
     if (!harness) byId.set(fallback.id, fallback);

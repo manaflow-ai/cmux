@@ -7,6 +7,7 @@
 // same progress however often the menu opens and closes; a new pick replaces it.
 import { useSyncExternalStore } from "react";
 import { type HarnessHealth, needsLogin } from "./harnessHealthNoticeModel";
+import { SETUP_COMMANDS } from "./harnesses/harnessRows";
 import { HostCommandFailed, runHostCommand } from "./harnesses/hostCommand";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -145,12 +146,26 @@ async function setUp(run: number, setup: SetupDeps, id: string, gesture: boolean
   // Signed out by this check, or by acpmux's last one when this one went unanswered (a harness
   // acpmux found signed out never starts a chat on no evidence). An unanswered check of a harness
   // with no such report is no evidence of a problem: the chat's own start says.
-  const signedOut = checked ? needsLogin(checked.auth) : !setup.install && setup.login !== undefined;
-  if (!signedOut) {
+  if (checked?.verdict === "missing") {
+    phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
+    return;
+  }
+  const signedOut = checked
+    ? checked.verdict === "installed-signed-out" || needsLogin(checked.auth)
+    : !setup.install && setup.login !== undefined;
+  // Several CLIs expose no auth probe. Offer their own onboarding after an
+  // explicit install, without declaring existing, working accounts signed out.
+  const firstRun = setup.install && SETUP_COMMANDS[id] && checked?.auth !== "signedIn" &&
+    (checked?.path || checked?.verdict === "ready" || checked?.verdict === "needs-update");
+  if (!signedOut && !firstRun) {
     phase(run, { kind: "ready" });
     return;
   }
-  login = checked?.login?.trim() || setup.login;
+  login = checked?.login?.trim() || setup.login || SETUP_COMMANDS[id];
+  if (!login) {
+    phase(run, { kind: "failed", reasonKey: "harnesses.stillCannotRun" });
+    return;
+  }
   if (gesture && login) await signIn(run, setup, id);
   else phase(run, { kind: "signIn" });
 }
@@ -170,7 +185,7 @@ async function signIn(run: number, setup: SetupDeps, id: string) {
     if (!alive(run)) return;
     // Only an answered check ends the wait: an unanswered one is no sign-in.
     const checked = await health(run, setup, id, false);
-    if (checked && !needsLogin(checked.auth)) {
+    if (checked && checked.verdict !== "missing" && checked.verdict !== "installed-signed-out" && !needsLogin(checked.auth)) {
       phase(run, { kind: "ready" });
       return;
     }

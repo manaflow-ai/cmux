@@ -8,9 +8,9 @@
 //!   SHA-256 checked), on macOS and Linux.
 //! - `antigravity`: Google's own Antigravity CLI installer, which puts `agy` in `~/.local/bin`.
 //! - `muse`: Meta's official installer, which puts `muse` in `~/.local/bin`.
-//! - `opencode`, `pi`: their npm packages with `npm install -g` where npm is on this machine;
-//!   without npm, OpenCode's own installer script. Pi is two packages: the `pi` CLI and the
-//!   `pi-acp` adapter its profile starts.
+//! - `opencode`, `pi`, `deepseek`, `openclaw`: their official npm packages with `npm install -g`
+//!   where npm is on this machine. Pi is two packages: the `pi` CLI and the `pi-acp` adapter its
+//!   profile starts.
 //!
 //! Each step is one JSON line on stdout with `--json` (`{"step", "state", "detail"}`), so a caller
 //! can draw progress; the last line is the result (`{"id", "installed", "path", "version"}`), or the
@@ -30,6 +30,8 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
     ("muse", "Muse Code", "https://dev.meta.ai/docs/muse-code"),
     ("opencode", "OpenCode", "https://opencode.ai/docs"),
     ("pi", "Pi", "https://github.com/earendil-works/pi"),
+    ("deepseek", "DeepSeek", "https://github.com/deepseek-ai/deepseek-harness"),
+    ("openclaw", "OpenClaw", "https://github.com/openclaw/openclaw"),
     ("kiro", "Kiro", "https://kiro.dev/docs/cli/acp/"),
 ];
 
@@ -39,7 +41,9 @@ pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
     match id {
         "opencode" => &[("opencode", "opencode-ai")],
         // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
-        "pi" => &[("pi", "@mariozechner/pi-coding-agent"), ("pi-acp", "pi-acp")],
+        "pi" => &[("pi", "@earendil-works/pi-coding-agent"), ("pi-acp", "pi-acp")],
+        "deepseek" => &[("dsh", "@deepseek-ai/dsh")],
+        "openclaw" => &[("openclaw", "openclaw")],
         _ => &[],
     }
 }
@@ -160,7 +164,7 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             step("install", "done", &path.display().to_string());
             result_line(id, &path)
         }
-        "opencode" | "pi" => {
+        "opencode" | "pi" | "deepseek" | "openclaw" => {
             let packages = npm_packages(id);
             let (program, _) = packages[packages.len() - 1];
             if packages.iter().all(|(bin, _)| local_bin_path(bin).is_some())

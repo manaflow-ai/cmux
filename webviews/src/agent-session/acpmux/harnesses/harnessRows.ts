@@ -21,6 +21,22 @@ const npmOrNative = (npmPackage: string, native: string, probe: string) =>
     { probeUrl: probe },
   );
 
+// These profiles are separate model routes on the same OpenCode installation.
+const openCodeInstall = npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai");
+
+// The CLI and its adapter must both be available to the login shell. npm's engine
+// check fails here, with the required Node version, instead of at the first chat.
+const npmAgent = (packages: string) =>
+  withNetworkRetry(
+    // Both CLIs need Node at runtime. Bootstrap it with Homebrew on a fresh Mac.
+    `if ! command -v npm >/dev/null 2>&1; then
+       if command -v brew >/dev/null 2>&1; then brew install node || exit $?;
+       else echo "Install Node.js with npm from https://nodejs.org and retry." >&2; exit 1; fi
+     fi
+     npm install -g --engine-strict ${packages}`,
+    { probeUrl: "https://registry.npmjs.org" },
+  );
+
 /// The command that installs a harness's CLI, run in place by Install (the rest open their setup
 /// page). Keyed by the acpmux harness id.
 export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
@@ -35,7 +51,21 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
     "https://chatgpt.com",
   ),
-  opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
+  muse: withNetworkRetry("curl -fsSL https://dev.meta.ai/install.sh | bash", { probeUrl: "https://dev.meta.ai" }),
+  opencode: openCodeInstall,
+  "github-copilot": openCodeInstall,
+  openrouter: openCodeInstall,
+  prime: withNetworkRetry("curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh", {
+    probeUrl: "https://app.primeintellect.ai",
+  }),
+  omp: withNetworkRetry("curl -fsSL https://omp.sh/install | sh", { probeUrl: "https://omp.sh" }),
+  pi: npmAgent("@earendil-works/pi-coding-agent pi-acp"),
+  deepseek: npmAgent("@deepseek-ai/dsh"),
+  cursor: withNetworkRetry("curl -fsSL https://cursor.com/install | bash", { probeUrl: "https://cursor.com" }),
+  hermes: withNetworkRetry(
+    "curl -fsSL https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh | bash -s -- --non-interactive",
+    { probeUrl: "https://raw.githubusercontent.com" },
+  ),
   gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
   // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
   antigravity: withNetworkRetry(
@@ -45,7 +75,7 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   ),
   openclaw: npmOrNative(
     "openclaw",
-    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
+    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --no-prompt --no-onboard",
     "https://openclaw.ai",
   ),
   grok: withNetworkRetry(
@@ -58,6 +88,24 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "curl -fsSL https://cli.kiro.dev/install | bash -s -- --force",
     { probeUrl: "https://cli.kiro.dev" },
   ),
+};
+
+// These CLIs can be installed before acpmux has a profile or a non-interactive
+// auth check. Keep their setup available even on hosts without a login field.
+export const SETUP_COMMANDS: Readonly<Record<string, string>> = {
+  muse: "muse login",
+  "muse-code": "muse login",
+  grok: "grok login",
+  prime: "prime-agent",
+  pi: "pi",
+  deepseek: "dsh web",
+  kiro: "kiro-cli login",
+  openclaw: "openclaw onboard",
+  cursor: "cursor-agent login",
+  hermes: "hermes model",
+  omp: "omp login",
+  "github-copilot": "opencode auth login",
+  openrouter: "opencode auth login",
 };
 
 export type HarnessRow = {
@@ -129,7 +177,9 @@ export function harnessRows(
       // Health carries the account-home-qualified command; catalog auth.login
       // is the unqualified fallback while health has not answered.
       const login =
-        checked?.login?.trim() || acpmux.find((candidate) => candidate.id === harness)?.auth?.login || undefined;
+        checked?.login?.trim() ||
+        acpmux.find((candidate) => candidate.id === harness)?.auth?.login ||
+        (!entry.endpoint ? SETUP_COMMANDS[harness] : undefined);
       const verdict = checked?.verdict;
       const status: HarnessStatus = verdict
         ? verdictStatus(verdict, entry.unavailable)

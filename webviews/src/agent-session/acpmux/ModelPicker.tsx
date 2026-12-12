@@ -60,6 +60,7 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
+import { openModelSettings } from "./links";
 import { type QuickFamily, type QuickModel, familyTabs, isAntigravityRoute, leadRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
@@ -801,7 +802,9 @@ export function ModelPicker(given: ModelPickerProps) {
   /// Install for a missing harness: the composer's in-place setup with no model (a pick of none).
   const installHere = useCallback(
     (owner: HarnessChoice) =>
-      pickerState(owner) === undefined && onSetUpPick
+      pickerState(owner) === undefined && owner.id === "vercel-ai-gateway"
+        ? openModelSettings
+        : pickerState(owner) === undefined && onSetUpPick
         ? () =>
             onSetUpPick({
               harness: owner.acpmuxHarness ?? owner.id,
@@ -1568,6 +1571,7 @@ export function ModelPicker(given: ModelPickerProps) {
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
         ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
+        ...(missing && entry.id === "vercel-ai-gateway" ? { setUpLabel: t("permission.external.openSettings") } : {}),
         // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
         // look again, sign in), with no model picked yet: the tab then lists its models
         // (cmux#68911: a started chat had no Install at all, only "Not installed").
@@ -1776,6 +1780,7 @@ export function ModelPicker(given: ModelPickerProps) {
       if (forkTargets.has(target)) fork?.hold(target, name);
     } else if (!harnessFixed) onHarness?.(target);
   };
+  const installSelected = selected && missingHere(selected) ? installHere(selected) ?? onAddAgent : undefined;
   const addHarness = () => {
     close();
     onAddAgent?.();
@@ -2617,14 +2622,19 @@ export function ModelPicker(given: ModelPickerProps) {
                 {selected && !searching && !starredView && missingHere(selected) ? (
                   <>
                     <div className={emptyNote}>{t("harnesses.notInstalledNamed", { agent: selected.name })}</div>
-                    {onAddAgent && (
+                    {installSelected && (
                       <Button
                         bare
                         type="button"
                         className={`acpmux-mp-row acpmux-mp-login ${modelRow} ${rowFill(false)}`}
-                        onClick={addHarness}
+                        onClick={() => {
+                          close();
+                          installSelected();
+                        }}
                       >
-                        <span className="acpmux-menu-label flex-1 truncate">{t("harnesses.install")}</span>
+                        <span className="acpmux-menu-label flex-1 truncate">
+                          {selected.id === "vercel-ai-gateway" ? t("permission.external.openSettings") : t("harnesses.install")}
+                        </span>
                       </Button>
                     )}
                   </>

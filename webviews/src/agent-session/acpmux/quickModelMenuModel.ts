@@ -204,6 +204,7 @@ export type QuickFamily = {
   logInLabel?: string;
   /// Sets up a harness this machine does not have (its Install… row).
   setUp?(): void;
+  setUpLabel?: string;
   /// True when the harness is not installed on this machine (hidden from "Other accounts" when
   /// another installed route already serves the tab).
   notInstalled?: boolean;

@@ -16,6 +16,7 @@ import {
 } from "../../pages/shared/signIn/accountSignIn";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
 import { autoSignIn } from "./cloudAgentLogin";
+import { SETUP_COMMANDS } from "./harnesses/harnessRows";
 
 /// The families this Mac's daemon adds an account of by signing it in (account_sign_in.rs `agent_of`).
 export const IN_PLACE_FAMILIES = ["claude", "codex"] as const;
@@ -105,7 +106,7 @@ export function localAccountSignIn({ client, openURL, onSignedIn }: Options): Ac
 
 /// The login command acpmux names for `key` (a harness id, or a family whose harness the catalog
 /// has: "antigravity" is `agy`'s), from its harness health rows (`login`: the account home's own
-/// when it has one). Undefined when acpmux names none.
+/// when it has one). A known CLI can also open while the first health check is pending.
 export function loginFor(
   rows: readonly unknown[],
   catalog: readonly { id: string; family?: string; auth?: { login?: string } }[],
@@ -124,5 +125,10 @@ export function loginFor(
   }
   // The picker can open before the first health snapshot arrives.
   if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
-  return undefined;
+  if (key === "antigravity" || key === "agy") return "agy acp --login";
+  if (key === "gemini") return "gemini";
+  if (key === "opencode") return "opencode auth login";
+  // Never turn a profile name into shell input. The health and profile commands above
+  // take precedence over these literal first-run commands.
+  return Object.hasOwn(SETUP_COMMANDS, key) ? SETUP_COMMANDS[key] : undefined;
 }

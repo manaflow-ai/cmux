@@ -221,6 +221,42 @@ describe("harnesses this machine does not have", () => {
     expect(added).toBe(1);
   });
 
+  test("the full picker installs the selected empty harness without an Add Agent callback", async () => {
+    const { createRoot } = await import("react-dom/client");
+    const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
+    const requests: unknown[] = [];
+    root = createRoot(host);
+    await act(async () =>
+      root!.render(
+        <ModelPicker
+          catalog={[claude, pi]}
+          harness="claude"
+          model="opus"
+          label="Opus 5.5"
+          efforts={[]}
+          recents={[]}
+          onLand={() => {}}
+          onCombo={() => {}}
+          onHarness={() => {}}
+          onEffort={() => {}}
+          onSetUpPick={(request) => requests.push(request)}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>(".acpmux-picker-button")!.click());
+    await settle();
+    const doc = dom.window.document;
+    const tab = [...doc.querySelectorAll<HTMLButtonElement>(".acpmux-mp-harness")].find(
+      (item) => item.textContent?.trim() === "Pi",
+    )!;
+    await act(async () => tab.click());
+    await settle();
+    const install = doc.querySelector<HTMLButtonElement>(".acpmux-mp-models .acpmux-mp-login")!;
+    expect(install.textContent).toContain("Install");
+    await act(async () => install.click());
+    expect(requests).toEqual([{ harness: "pi", name: "Pi", model: "", notInstalled: true }]);
+  });
+
   test("the compact menu lists no model of theirs, only the named note and an Install… row", async () => {
     const { createRoot } = await import("react-dom/client");
     const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
@@ -504,7 +540,7 @@ test("a harness whose models are still loading is no launch tab", async () => {
 
 // Lucas 2026-11-25: "the icon for account on gemini/antigravity should be gemini". The account
 // avatar's badge on a tab whose routes are other products draws the tab's brand.
-test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity route", async () => {
+test("the Gemini tab's Accounts panel wears the Gemini mark on its Antigravity route", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const geminiCli = {
@@ -541,7 +577,9 @@ test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity r
   );
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
-  const badge = dom.window.document.querySelector(".acpmux-cols-corner .acpmux-cols-avatar-badge [data-agent]");
+  const footer = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar")!;
+  await act(async () => footer.click());
+  const badge = dom.window.document.querySelector('[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]');
   expect(badge?.getAttribute("data-agent")).toBe("gemini");
 });
 
