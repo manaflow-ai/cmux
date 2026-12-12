@@ -78,8 +78,7 @@ final class ChromiumPageHost: PageChromiumHosting {
         tab.onRealDocumentLoaded = { [weak tab, firstPage] in if let tab { firstPage.ask(tab, script: LaunchFirstPage.script) { for mark in LaunchFirstPage.marks($0) { DebugTimings.markLaunch(mark.name, at: mark.at) } } } }
         let chromiumPage = CEFPageChromiumPage(tab: tab, pageID: page.id)
         tab.delegate = chromiumPage
-        tab.agentRelay.createBrowser()
-        guard await tab.agentRelay.browserCreated() else { tab.close(); throw Failure.browserNotCreated }
+        guard await tab.agentRelay.started() else { tab.close(); throw Failure.browserNotCreated }
         DebugTimings.markLaunch("chromium_page.browser_created")
         for mark in cef.launchMarks(now: DebugTimings.millisecondsSinceProcessStart() / 1_000) { DebugTimings.markLaunch(mark.name, at: Date(timeIntervalSinceNow: mark.offset)) }
         return chromiumPage

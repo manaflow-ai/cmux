@@ -55,13 +55,11 @@ extension CEFPaneHost {
         lastActivated = browser
         // Defer synchronous `CEFTab.load` calls while `thawDevToolsFreeze` is in flight so a load
         // never runs inside the still-frozen placeholder browser (including empty-URL `PageWebView.attachChromium`).
-        tab.placeholderThaw = (true, nil)
+        tab.placeholderThaw = (true, url, tab.navigation)
         runtime.register(tab, browser: browser)
         runtime.pageSpareWindow?.placeholdersAdopted += 1
         // No browser left, so this only leaves the host (`CEFTab.close`).
         blank.close()
-        // A load the user or an agent started meanwhile (`CEFTab.load`) is the page's own: the address never replaces it.
-        let navigation = tab.navigation
         let budget = adoptedCommitBudget
         // Frozen through DevTools as soon as it existed (`CEFTab.freezeNeverShownPage`). The address loads only
         // after Chromium answered the thaw: a load sent beside it ran in the still-frozen page and the New Tab
@@ -72,19 +70,12 @@ extension CEFPaneHost {
         // switch, an app hide or a resize (Debug Settings, 2026-12-02).
         runtime.thawDevToolsFreeze(browser) { [weak self, weak tab] _ in
             guard let tab else { return }
-            let deferredURL = tab.placeholderThaw.url
-            tab.placeholderThaw = (false, nil)
+            let pending = tab.placeholderThaw
+            tab.placeholderThaw = (false, nil, nil)
             // Still this tab's live browser: a thaw that failed because the browser closed meanwhile loads nothing.
             guard let self, self.runtime.tabsByBrowser[browser] === tab, tab.browserID == browser, !tab.isClosed else { return }
-            let targetURL: String
-            if let deferredURL, !deferredURL.isEmpty {
-                targetURL = deferredURL
-            } else if !url.isEmpty, tab.navigation == navigation {
-                targetURL = url
-            } else {
-                return
-            }
-            self.runtime.shim?.loadURL(browser, targetURL)
+            // Stop clears the address. A later load replaces it, even if it arrived inside register.
+            guard let targetURL = pending.url, !targetURL.isEmpty, tab.navigation == pending.navigation else { return }
             // The safety net: a first navigation that never committed loads once more, so the worst case is a slow
             // open, never an empty tab. Once only, never after a commit, never over another address the tab was
             // sent to meanwhile: no second load of a page that opened. A one-shot deadline the tab holds, which its
@@ -99,6 +90,8 @@ extension CEFPaneHost {
                 CEFPageFreeze.devTools.thaw(browser, runtime: self.runtime)
                 self.runtime.shim?.loadURL(browser, targetURL)
             }
+            // Arm first so a synchronous commit or Stop can cancel the retry.
+            self.runtime.shim?.loadURL(browser, targetURL)
         }
         // Never inside Chromium's creation stack (this may run inside OnAfterCreated, `windowCreated`).
         endOfTurn { [weak self] in self?.adoptParkedTabs() }
