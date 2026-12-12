@@ -3,8 +3,10 @@
   "sources_root": "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine",
   "output": "HomeRulesWire.generated.swift",
   "imports": [
-    "import CmuxNextHomeModel",
-    "import CmuxNextDaemon"
+    "import CmuxHomeCore",
+    "import CmuxNextDaemon",
+    "public import CmuxNextHomeModel",
+    "import Foundation"
   ],
   "types": {
     "chief_brain::heal::HandoffAction": {
@@ -158,6 +160,34 @@
       "swift": "HomeRules.WatchdogReply",
       "access": "internal"
     },
+    "cloud::archive::Account": {
+      "swift": "HomeRules.ArchiveAccount",
+      "access": "internal"
+    },
+    "cloud::archive::Reply": {
+      "swift": "HomeRules.ArchiveReply",
+      "access": "internal"
+    },
+    "cloud::archive::Step": {
+      "swift": "HomeRules.ArchiveStep",
+      "access": "internal"
+    },
+    "cloud::archive::Outcome": {
+      "swift": "HomeRules.ArchiveOutcome",
+      "access": "internal"
+    },
+    "cloud::archive::Sync": {
+      "swift": "HomeRules.ArchiveSync",
+      "access": "internal"
+    },
+    "cloud::archive::OutcomeReply": {
+      "swift": "HomeRules.ArchiveOutcomeReply",
+      "access": "internal"
+    },
+    "cloud::archive::SyncReply": {
+      "swift": "HomeRules.ArchiveSyncReply",
+      "access": "internal"
+    },
     "cloud::edit_echo::Hold": {
       "swift": "HomeRules.EchoHold",
       "access": "internal"
@@ -180,6 +210,158 @@
     },
     "cloud::edit_echo::StepReply": {
       "swift": "HomeRules.EchoStepReply",
+      "access": "internal"
+    },
+    "cloud::home_ops::ArchivePlanRequest": {
+      "swift": "HomeRules.ArchivePlanRequest",
+      "access": "internal",
+      "fields": {
+        "account": {
+          "type": "HomeRules.ArchiveAccount"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveAfterRequest": {
+      "swift": "HomeRules.ArchiveAfterRequest",
+      "access": "internal",
+      "fields": {
+        "reply": {
+          "type": "HomeRules.ArchiveReply"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveOutcomeRequest": {
+      "swift": "HomeRules.ArchiveOutcomeRequest",
+      "access": "internal",
+      "fields": {
+        "step": {
+          "type": "HomeRules.ArchiveStep"
+        }
+      }
+    },
+    "cloud::home_ops::ArchiveSyncRequest": {
+      "swift": "HomeRules.ArchiveSyncRequest",
+      "access": "internal",
+      "fields": {
+        "account": {
+          "type": "HomeRules.ArchiveAccount"
+        }
+      }
+    },
+    "cloud::requests::Reads": {
+      "swift": "HomeRules.RequestReads",
+      "access": "internal"
+    },
+    "cloud::requests::ReadEvent": {
+      "swift": "HomeRules.RequestReadEvent",
+      "access": "internal"
+    },
+    "cloud::requests::ReadStep": {
+      "swift": "HomeRules.RequestReadStep",
+      "access": "internal"
+    },
+    "cloud::requests::Taken": {
+      "swift": "HomeRules.RequestsTaken",
+      "access": "internal"
+    },
+    "cloud::requests::Items": {
+      "swift": "HomeRules.RequestItems",
+      "access": "internal"
+    },
+    "cloud::home_ops::ReadStepRequest": {
+      "swift": "HomeRules.RequestReadStepRequest",
+      "access": "internal",
+      "fields": {
+        "state": {
+          "type": "HomeRules.RequestReads"
+        },
+        "event": {
+          "type": "HomeRules.RequestReadEvent"
+        }
+      }
+    },
+    "cloud::home_ops::ListedRequest": {
+      "swift": "HomeRules.RequestsListedRequest",
+      "access": "internal",
+      "fields": {
+        "listed": {
+          "type": "[HomeMessageRequest]"
+        }
+      }
+    },
+    "cloud::home_ops::TakeRequest": {
+      "swift": "HomeRules.RequestsTakeRequest",
+      "access": "internal",
+      "fields": {
+        "items": {
+          "type": "[HomeMessageRequest]"
+        }
+      }
+    },
+    "cloud::home_ops::RestoreRequest": {
+      "swift": "HomeRules.RequestsRestoreRequest",
+      "access": "internal",
+      "fields": {
+        "items": {
+          "type": "[HomeMessageRequest]"
+        },
+        "request": {
+          "type": "HomeMessageRequest?"
+        }
+      }
+    },
+    "chief_settings::chief_names::Pending": {
+      "swift": "HomeRules.ChiefNamesPending",
+      "access": "internal",
+      "fields": {
+        "replaces": {
+          "type": "Set<String>"
+        }
+      }
+    },
+    "chief_settings::chief_names::Names": {
+      "swift": "HomeRules.ChiefNamesState",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::NamesEvent": {
+      "swift": "HomeRules.ChiefNamesEvent",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::StepRequest": {
+      "swift": "HomeRules.ChiefNamesStepRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::OfRequest": {
+      "swift": "HomeRules.ChiefNamesOfRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::AllRequest": {
+      "swift": "HomeRules.ChiefNamesAllRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::Row": {
+      "swift": "HomeRules.ChiefNamesRow",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::RowsRequest": {
+      "swift": "HomeRules.ChiefNamesRowsRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::CommandError": {
+      "swift": "HomeRules.ChiefRenameCommandError",
+      "access": "internal",
+      "fields": {
+        "details": {
+          "type": "CmuxNextDaemon.JSONValue?"
+        }
+      }
+    },
+    "chief_settings::chief_names::FailureRequest": {
+      "swift": "HomeRules.ChiefRenameFailureRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::RenameFailure": {
+      "swift": "HomeRules.ChiefRenameFailure",
       "access": "internal"
     },
     "cloud::subscriptions::Target": {
@@ -264,55 +446,6 @@
     },
     "dock::chief_tab_key::OpenRequest": {
       "swift": "HomeRules.ChiefTabKeyOpenRequest",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::Pending": {
-      "swift": "HomeRules.ChiefNamesPending",
-      "access": "internal",
-      "fields": {
-        "replaces": {
-          "type": "Set<String>"
-        }
-      }
-    },
-    "chief_settings::chief_names::Names": {
-      "swift": "HomeRules.ChiefNamesState",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::NamesEvent": {
-      "swift": "HomeRules.ChiefNamesEvent",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::StepRequest": {
-      "swift": "HomeRules.ChiefNamesStepRequest",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::OfRequest": {
-      "swift": "HomeRules.ChiefNamesOfRequest",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::AllRequest": {
-      "swift": "HomeRules.ChiefNamesAllRequest",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::Row": {
-      "swift": "HomeRules.ChiefNamesRow",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::RowsRequest": {
-      "swift": "HomeRules.ChiefNamesRowsRequest",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::CommandError": {
-      "swift": "HomeRules.ChiefRenameCommandError",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::FailureRequest": {
-      "swift": "HomeRules.ChiefRenameFailureRequest",
-      "access": "internal"
-    },
-    "chief_settings::chief_names::RenameFailure": {
-      "swift": "HomeRules.ChiefRenameFailure",
       "access": "internal"
     },
     "chief_settings::chief_names::Summary": {
@@ -411,17 +544,29 @@
       }
     }
   },
-  "names": {
-    "Workspace": "DockWorkspace",
-    "Strings": "HomeChiefRuleStrings",
-    "Value": "JSONValue"
-  },
   "codable": {
     "chief_home::records::Record": {
       "swift": "HomeChiefRecord"
     },
     "compose::directory_flow::Invited": {
       "swift": "HomeChannelCreation.Invited"
+    },
+    "cloud::requests::Request": {
+      "swift": "HomeMessageRequest",
+      "fields": {
+        "conversation": "ConversationID",
+        "created_at": "Date?"
+      }
     }
-  }
+  },
+  "names": {
+    "Record": "HomeChiefRecord",
+    "Request": "HomeMessageRequest",
+    "Workspace": "DockWorkspace",
+    "Strings": "HomeChiefRuleStrings",
+    "Value": "JSONValue"
+  },
+  "string_ids": [
+    "ConversationID"
+  ]
 }
