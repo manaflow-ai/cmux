@@ -631,16 +631,31 @@ pub async fn connect(
     {
         return Err(DialError::Transport(reason.into()));
     }
+    // Given up before it started: the Mac is sent nothing.
+    if options.cancel.is_cancelled() {
+        return Err(DialError::Cancelled);
+    }
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
     let dialer = kind.dialer();
     options.timeline.mark("dial_start");
     let dial = dialer.dial(signaling, mac, &session_id, events, options);
     // A WireGuard dial whose last way (the relay) failed too ends then, with
-    // why, instead of waiting out its timeout.
+    // why, instead of waiting out its timeout. A dial the caller gave up ends
+    // now: dropping `dial` tears down what it built (its tunnel or peer
+    // connection), and the `bye` below ends the Mac's answer, which would
+    // otherwise bring a link up for nobody ([`DialCancel`]).
     let result = tokio::select! {
+        biased;
+        () = options.cancel.cancelled() => Ok(Err(DialError::Cancelled)),
         result = tokio::time::timeout(options.timeout, dial) => result,
         () = options.diagnosis.given_up() => Ok(Err(options.diagnosis.blocked())),
+    };
+    // The dial finished in the same instant the caller gave it up: its transport is dropped
+    // here, which closes it on the Mac too.
+    let result = match result {
+        Ok(Ok(_)) if options.cancel.is_cancelled() => Ok(Err(DialError::Cancelled)),
+        other => other,
     };
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,
