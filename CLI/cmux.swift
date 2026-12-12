@@ -246,6 +246,9 @@ struct ClaudeHookSessionRecord: Codable {
     /// Last hook-observed `permission_mode`, re-applied on user-owned restore (#8066).
     var lastPermissionMode: String?
     var isRestorable: Bool?
+    /// True when the session was identified as an in-process subagent that must not
+    /// claim foreground pane ownership or resume bindings.
+    var isSubagent: Bool? = nil
     var agentLifecycle: AgentHibernationLifecycleState?
     /// True after a top-level prompt has ended and remains set through later
     /// helper notifications until the next accepted UserPromptSubmit.
@@ -1175,7 +1178,8 @@ final class ClaudeHookSessionStore {
         updateRuntimeStatus: Bool = false,
         updateLastSummary: Bool = false,
         autoNameMessages: [AutoNamingTranscriptMessage] = [],
-        rejectTerminalTurn: Bool = false
+        rejectTerminalTurn: Bool = false,
+        collapseRepeatedPromptWithoutTurnId: Bool = false
     ) throws -> (staleTerminalTurn: Bool, nested: Bool) {
         let normalized = normalizeSessionId(sessionId)
         guard !normalized.isEmpty else { return (staleTerminalTurn: false, nested: false) }
@@ -1267,6 +1271,11 @@ final class ClaudeHookSessionStore {
                 return (staleTerminalTurn: false, nested: totalDepth > 1)
             }
             let existingTurnStackDepth = activePromptTurnStack(from: record).count
+            if collapseRepeatedPromptWithoutTurnId {
+                record.activePromptDepth = 1
+                state.sessions[normalized] = record
+                return (staleTerminalTurn: false, nested: false)
+            }
             record.activePromptDepth = max(max(0, record.activePromptDepth ?? 0), existingTurnStackDepth) + 1
             state.sessions[normalized] = record
             return (staleTerminalTurn: false, nested: (record.activePromptDepth ?? 0) > 1)
@@ -1292,7 +1301,9 @@ final class ClaudeHookSessionStore {
         updateLastNotificationStatus: Bool = false,
         runtimeStatus: AgentHookRuntimeStatus? = nil,
         updateRuntimeStatus: Bool = false,
-        autoNameMessages: [AutoNamingTranscriptMessage] = []
+        autoNameMessages: [AutoNamingTranscriptMessage] = [],
+        resetDepthOnStop: Bool = false,
+        preserveActiveTurn: Bool = false
     ) throws -> Bool {
         let normalized = normalizeSessionId(sessionId)
         guard !normalized.isEmpty else { return false }
@@ -1306,7 +1317,24 @@ final class ClaudeHookSessionStore {
                 now: now
             )
             let depthBeforeStop = max(0, record.activePromptDepth ?? 0)
-            let depthAfterStop = max(0, depthBeforeStop - 1)
+            let normalizedTurnId = normalizeOptional(turnId)
+            // A Stop that names an older turn must not settle a newer turn that is still
+            // running, so the whole-stack reset only applies to an unattributed Stop or one
+            // naming the top of the active turn stack. Other identified Stops take the
+            // turn-ID path below, which removes just that turn and keeps the newer one active.
+            let resetAppliesToActiveTurn: Bool = {
+                guard resetDepthOnStop else { return false }
+                guard let normalizedTurnId else { return true }
+                return activePromptTurnStack(from: record).last == normalizedTurnId
+            }()
+            let depthAfterStop: Int
+            if preserveActiveTurn {
+                depthAfterStop = depthBeforeStop > 0 ? 1 : 0
+            } else if resetAppliesToActiveTurn {
+                depthAfterStop = 0
+            } else {
+                depthAfterStop = max(0, depthBeforeStop - 1)
+            }
             let settlesTurn = depthAfterStop == 0
             record.turnSettled = settlesTurn
             update(
@@ -1329,7 +1357,27 @@ final class ClaudeHookSessionStore {
                 now: now
             )
             appendAutoNameMessages(autoNameMessages, to: &record)
-            let normalizedTurnId = normalizeOptional(turnId)
+            if resetAppliesToActiveTurn {
+                if let normalizedTurnId {
+                    markPromptTurnTerminal(normalizedTurnId, on: &record)
+                }
+                record.activePromptDepth = nil
+                record.activePromptTurnId = nil
+                record.activePromptTurnIds = nil
+                state.sessions[normalized] = record
+                return false
+            }
+            if preserveActiveTurn {
+                if depthAfterStop == 0 {
+                    record.activePromptDepth = nil
+                    record.activePromptTurnId = nil
+                    record.activePromptTurnIds = nil
+                } else {
+                    record.activePromptDepth = depthAfterStop
+                }
+                state.sessions[normalized] = record
+                return false
+            }
             if let normalizedTurnId {
                 var turnStack = activePromptTurnStack(from: record)
                 var totalDepthBeforeStop = max(depthBeforeStop, turnStack.count)
@@ -1422,7 +1470,7 @@ final class ClaudeHookSessionStore {
                 }
             }
             state.sessions[normalized] = record
-            return depthBeforeStop > 1
+            return resetAppliesToActiveTurn ? false : depthBeforeStop > 1
         }
     }
 
@@ -1436,6 +1484,7 @@ final class ClaudeHookSessionStore {
         pid: Int? = nil,
         launchCommand: AgentHookLaunchCommandRecord? = nil,
         isRestorable: Bool? = nil,
+        isSubagent: Bool? = nil,
         agentLifecycle: AgentHibernationLifecycleState? = nil,
         turnSettled: Bool? = nil,
         hookEventName: String? = nil,
@@ -1497,6 +1546,7 @@ final class ClaudeHookSessionStore {
                 pid: pid,
                 launchCommand: launchCommand,
                 isRestorable: isRestorable,
+                isSubagent: isSubagent,
                 agentLifecycle: agentLifecycle,
                 turnSettled: turnSettled,
                 hookEventName: hookEventName,
@@ -2057,6 +2107,7 @@ final class ClaudeHookSessionStore {
         pid: Int?,
         launchCommand: AgentHookLaunchCommandRecord?,
         isRestorable: Bool?,
+        isSubagent: Bool? = nil,
         agentLifecycle: AgentHibernationLifecycleState?,
         turnSettled: Bool? = nil,
         hookEventName: String? = nil,
@@ -2160,6 +2211,12 @@ final class ClaudeHookSessionStore {
             // Preserve sticky true: a later isRestorable=false must not clear
             // record.isRestorable=true from a transcript-backed event.
             record.isRestorable = isRestorable || record.isRestorable == true
+        }
+        if let isSubagent {
+            record.isSubagent = isSubagent || record.isSubagent == true
+        }
+        if record.isSubagent == true {
+            record.isRestorable = false
         }
         if let agentLifecycle {
             record.agentLifecycle = agentLifecycle
@@ -2356,6 +2413,7 @@ final class ClaudeHookSessionStore {
                 guard var record = state.sessions[sessionId] else { continue }
                 guard normalizeOptional(record.workspaceId) == normalizedWorkspace,
                       record.sessionId != excluded,
+                      record.isSubagent != true,
                       record.runtimeStatus == .running else {
                     continue
                 }
@@ -2380,6 +2438,50 @@ final class ClaudeHookSessionStore {
             }
 
             return foundRunningSession
+        }
+    }
+
+    /// Returns true when another non-subagent foreground session on the exact same
+    /// `(workspaceId, surfaceId, pid)` is actively mid-turn (`agentLifecycle == .running`,
+    /// `activePromptDepth > 0`, `turnSettled != true`).
+    /// Used to detect in-process Antigravity subagents that share the parent's PID
+    /// and surface while having a distinct conversation ID.
+    func hasActiveSameProcessParentSession(
+        workspaceId: String,
+        surfaceId: String,
+        excludingSessionId: String,
+        pid: Int?
+    ) throws -> Bool {
+        guard let pid, pid > 1,
+              let normalizedWorkspace = normalizeOptional(workspaceId),
+              let normalizedSurface = normalizeOptional(surfaceId) else {
+            return false
+        }
+        let excluded = normalizeSessionId(excludingSessionId)
+        guard !excluded.isEmpty else { return false }
+        let incomingIdentity = processStartIdentity(pid: pid)
+        return try withLockedState(persist: false) { state in
+            for record in state.sessions.values {
+                guard record.sessionId != excluded,
+                      record.isSubagent != true,
+                      record.isRestorable != false,
+                      normalizeOptional(record.workspaceId) == normalizedWorkspace,
+                      normalizeOptional(record.surfaceId) == normalizedSurface,
+                      record.pid == pid,
+                      record.agentLifecycle == .running,
+                      (record.activePromptDepth ?? 0) > 0,
+                      record.turnSettled != true else {
+                    continue
+                }
+                if let incomingIdentity,
+                   let seconds = record.pidStartSeconds,
+                   let microseconds = record.pidStartMicroseconds,
+                   (seconds, microseconds) != (incomingIdentity.seconds, incomingIdentity.microseconds) {
+                    continue
+                }
+                return true
+            }
+            return false
         }
     }
 
@@ -38967,7 +39069,13 @@ export default {
         }
         func localAgentPID(mapped: ClaudeHookSessionRecord?) -> Int? {
             guard !relayOrigin else { return nil }
-            return mapped?.pid ?? inferredPID
+            return preferredAgentHookEventPID(
+                agentName: def.name,
+                mappedPID: mapped?.pid,
+                inferredPID: inferredPID,
+                observedPID: observedPID,
+                mappedIdentity: mapped?.storedProcessIdentity
+            )
         }
         func localTranscriptPath(mapped: ClaudeHookSessionRecord?) -> String? {
             relayOrigin ? nil : (hookTranscriptPath ?? mapped?.transcriptPath)
@@ -39462,6 +39570,75 @@ export default {
         func hasActiveAntigravityBackgroundWork() -> Bool {
             def.name == "antigravity" && (input.rawObject?["fullyIdle"] as? Bool) == false
         }
+        func antigravityTranscriptLooksLikeSubagent(transcriptPath: String?) -> Bool {
+            guard let rawPath = normalizedHookValue(transcriptPath) else { return false }
+            let expandedPath = (rawPath as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expandedPath)
+            var candidates: [URL] = [url]
+            if url.lastPathComponent == "transcript_full.jsonl" {
+                candidates.append(url.deletingLastPathComponent().appendingPathComponent("transcript.jsonl"))
+            }
+            let maxReadBytes = 65_536
+            for candidate in candidates {
+                guard let handle = try? FileHandle(forReadingFrom: candidate) else { continue }
+                defer { try? handle.close() }
+                guard let prefix = try? handle.read(upToCount: maxReadBytes), !prefix.isEmpty else {
+                    continue
+                }
+                let trimmed = prefix.drop(while: { $0 == 0x0A || $0 == 0x0D || $0 == 0x20 || $0 == 0x09 })
+                guard !trimmed.isEmpty else { continue }
+                let firstLineData: Data
+                if let newlineIdx = trimmed.firstIndex(of: 0x0A) {
+                    firstLineData = Data(trimmed[..<newlineIdx])
+                } else {
+                    firstLineData = Data(trimmed)
+                }
+                if let obj = try? JSONSerialization.jsonObject(with: firstLineData) as? [String: Any] {
+                    if (obj["source"] as? String) == "SYSTEM",
+                       (obj["type"] as? String) == "SYSTEM_MESSAGE" {
+                        return true
+                    }
+                    return false
+                }
+                // Step 0 can exceed maxReadBytes on very long subagent prompts; inspect
+                // only the header keys before "content" so user prompt text never matches.
+                if prefix.count == maxReadBytes {
+                    let header = String(decoding: trimmed.prefix(512), as: UTF8.self)
+                    let beforeContent = header.components(separatedBy: "\"content\"").first ?? header
+                    let isSystemSource = beforeContent.contains("\"source\":\"SYSTEM\"")
+                        || beforeContent.contains("\"source\": \"SYSTEM\"")
+                    let isSystemMessage = beforeContent.contains("\"type\":\"SYSTEM_MESSAGE\"")
+                        || beforeContent.contains("\"type\": \"SYSTEM_MESSAGE\"")
+                    if isSystemSource && isSystemMessage {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        func isAntigravityInProcessSubagent(
+            mapped: ClaudeHookSessionRecord?,
+            workspaceId: String,
+            surfaceId: String,
+            pid: Int?,
+            transcriptPath: String?
+        ) -> Bool {
+            guard def.name == "antigravity", !sessionId.isEmpty else { return false }
+            if mapped?.isSubagent == true { return true }
+            if antigravityTranscriptLooksLikeSubagent(transcriptPath: transcriptPath) {
+                return true
+            }
+            if mapped == nil,
+               (try? store.hasActiveSameProcessParentSession(
+                   workspaceId: workspaceId,
+                   surfaceId: surfaceId,
+                   excludingSessionId: sessionId,
+                   pid: pid
+               )) == true {
+                return true
+            }
+            return false
+        }
         func markNotificationSent(fingerprint: String?) {
             guard let fingerprint else { return }
             try? store.markNotificationEmitted(
@@ -39824,7 +40001,9 @@ export default {
             let pid = preferredAgentHookEventPID(
                 agentName: def.name,
                 mappedPID: mapped?.pid,
-                inferredPID: inferredPID
+                inferredPID: inferredPID,
+                observedPID: observedPID,
+                mappedIdentity: mapped?.storedProcessIdentity
             )
             let launchCommand = (def.name == "cursor" ? mapped?.launchCommand : nil)
                 ?? agentLaunchCommandFromEnvironment(
@@ -39840,8 +40019,16 @@ export default {
                 transcriptPath: input.transcriptPath ?? mapped?.transcriptPath,
                 currentPID: inferredPID
             )
-            let suppressVisibleMutations = shouldSuppressNestedAgentVisibleMutations(
+            let antigravitySubagent = isAntigravityInProcessSubagent(
+                mapped: mapped,
+                workspaceId: workspaceId,
+                surfaceId: surfaceId,
+                pid: pid,
+                transcriptPath: localTranscriptPath(mapped: mapped)
+            )
+            let suppressVisibleMutations = antigravitySubagent || shouldSuppressNestedAgentVisibleMutations(
                 currentAgentPID: liveAgentPID(pid),
+                transcriptSubagentSession: antigravitySubagent,
                 env: env
             )
             guard !suppressVisibleMutations else {
@@ -40252,8 +40439,16 @@ export default {
                     return
                 }
             }
-            let suppressVisibleMutations = shouldSuppressNestedAgentVisibleMutations(
+            let antigravitySubagent = isAntigravityInProcessSubagent(
+                mapped: mapped,
+                workspaceId: workspaceId,
+                surfaceId: surfaceId,
+                pid: pid,
+                transcriptPath: localTranscriptPath(mapped: mapped)
+            )
+            let suppressVisibleMutations = antigravitySubagent || shouldSuppressNestedAgentVisibleMutations(
                 currentAgentPID: liveAgentPID(pid),
+                transcriptSubagentSession: antigravitySubagent,
                 env: env
             )
             let launchCommand = agentLaunchCommandFromEnvironment(
@@ -40299,6 +40494,8 @@ export default {
                         transcriptPath: localTranscriptPath(mapped: mapped),
                         pid: pid,
                         launchCommand: resumeLaunchCommand,
+                        isRestorable: antigravitySubagent ? false : nil,
+                        isSubagent: antigravitySubagent ? true : nil,
                         agentLifecycle: .unknown,
                         hookEventName: persistedHookEventName,
                         runtimeStatus: suppressVisibleMutations ? nil : .running,
@@ -40482,7 +40679,7 @@ export default {
                     client: client
                 )
             }
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
             let launchCommand = agentLaunchCommandFromEnvironment(env, fallbackPID: pid, fallbackKind: def.name, cwd: hookCwd ?? mapped?.cwd)
             let transcriptPathForStore = localTranscriptPath(mapped: mapped)
             let resumeLaunchCommand = preferredAgentHookResumeLaunchCommand(
@@ -40600,9 +40797,32 @@ export default {
                 terminalActivePromptTurnIds = []
                 previousActivePromptTurnIsTerminal = false
             }
+            let antigravitySubagent = isAntigravityInProcessSubagent(
+                mapped: mapped,
+                workspaceId: workspaceId,
+                surfaceId: surfaceId,
+                pid: pid,
+                transcriptPath: transcriptPathForStore
+            )
             let nestedPromptSubmit: Bool
             if !sessionId.isEmpty {
-                if incomingCodexTurnIsTerminal {
+                if antigravitySubagent {
+                    _ = try? store.upsert(
+                        sessionId: sessionId,
+                        workspaceId: workspaceId,
+                        surfaceId: surfaceId,
+                        cwd: preferredAgentHookResumeWorkingDirectory(kind: def.name, current: launchCommand, currentCwd: hookCwd, mapped: mapped),
+                        transcriptPath: transcriptPathForStore,
+                        pid: pid,
+                        launchCommand: resumeLaunchCommand,
+                        isRestorable: false,
+                        isSubagent: true,
+                        hookEventName: persistedHookEventName,
+                        runtimeStatus: nil,
+                        updateRuntimeStatus: false
+                    )
+                    nestedPromptSubmit = false
+                } else if incomingCodexTurnIsTerminal {
                     nestedPromptSubmit = false
                 } else {
                     let recordResult = (try? store.recordPromptSubmit(
@@ -40625,7 +40845,8 @@ export default {
                             client: client,
                             workspaceId: workspaceId
                         ),
-                        rejectTerminalTurn: def.name == "codex"
+                        rejectTerminalTurn: def.name == "codex",
+                        collapseRepeatedPromptWithoutTurnId: def.name == "antigravity"
                     )) ?? (staleTerminalTurn: false, nested: false)
                     if recordResult.staleTerminalTurn {
                         stopStaleCodexPromptSubmit()
@@ -40636,9 +40857,10 @@ export default {
             } else {
                 nestedPromptSubmit = false
             }
-            let suppressVisibleMutations = shouldSuppressNestedAgentVisibleMutations(
+            let suppressVisibleMutations = antigravitySubagent || shouldSuppressNestedAgentVisibleMutations(
                 currentAgentPID: liveAgentPID(pid),
                 nestedPromptEvent: nestedPromptSubmit,
+                transcriptSubagentSession: antigravitySubagent,
                 env: env
             )
             if !relayOrigin, !suppressVisibleMutations, !incomingCodexTurnIsTerminal {
@@ -40654,8 +40876,10 @@ export default {
                     workspaceId: workspaceId,
                     surfaceId: surfaceId,
                     env: env,
-                    preserveExistingTurnBaseline: activePromptDepth > 0 &&
-                        (normalizedHookValue(input.turnId).map { $0 == activePromptTurnId } ?? false)
+                    preserveExistingTurnBaseline: activePromptDepth > 0 && (
+                        def.name == "antigravity"
+                        || (normalizedHookValue(input.turnId).map { $0 == activePromptTurnId } ?? false)
+                    )
                 )
             }
             if incomingCodexTurnIsTerminal || codexPromptTurnWentTerminal() {
@@ -40928,7 +41152,7 @@ export default {
             if def.name != "cursor" {
                 sendAgentFeedTelemetry(workspaceId: workspaceId, surfaceId: surfaceId)
             }
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
             let codexFailure: CodexHookFailureSummary?
             if def.name == "codex" {
                 codexFailure = summarizeCodexHookFailure(parsedInput: input, sessionId: sessionId, env: env)
@@ -41061,8 +41285,31 @@ export default {
             } else {
                 terminalActivePromptTurnIdsForStop = []
             }
+            let antigravitySubagent = isAntigravityInProcessSubagent(
+                mapped: mapped,
+                workspaceId: workspaceId,
+                surfaceId: surfaceId,
+                pid: pid,
+                transcriptPath: localTranscriptPath(mapped: mapped)
+            )
             let nestedPromptStop: Bool
-            if skipCodexLegacyPromptStop {
+            if antigravitySubagent {
+                _ = try? store.upsert(
+                    sessionId: sessionId,
+                    workspaceId: workspaceId,
+                    surfaceId: surfaceId,
+                    cwd: cwd,
+                    transcriptPath: localTranscriptPath(mapped: mapped),
+                    pid: pid,
+                    launchCommand: resumeLaunchCommand,
+                    isRestorable: false,
+                    isSubagent: true,
+                    hookEventName: persistedHookEventName,
+                    runtimeStatus: nil,
+                    updateRuntimeStatus: false
+                )
+                nestedPromptStop = false
+            } else if skipCodexLegacyPromptStop {
                 nestedPromptStop = false
             } else if def.name == "codex", codexLifecycle?.usesLegacyIdentity == false {
                 // Tokenized wrapper launches use CodexTurnLedger as the sole
@@ -41095,7 +41342,9 @@ export default {
                         parsedInput: input,
                         client: client,
                         workspaceId: workspaceId
-                    )
+                    ),
+                    resetDepthOnStop: def.name == "antigravity" && !hasActiveBackgroundWork,
+                    preserveActiveTurn: def.name == "antigravity" && hasActiveBackgroundWork
                 )) ?? false
             } else {
                 nestedPromptStop = false
@@ -41152,14 +41401,16 @@ export default {
                 isNestedAgentSession = nestedPromptStop
                 suppressVisibleMutations = nestedPromptStop || staleIdleStopHasNewerRunningSession
             } else {
-                isNestedAgentSession = nestedAgentSessionDetected(
+                isNestedAgentSession = antigravitySubagent || nestedAgentSessionDetected(
                     currentAgentPID: liveAgentPID(pid),
                     nestedPromptEvent: nestedPromptStop,
+                    transcriptSubagentSession: antigravitySubagent,
                     env: env
                 )
-                suppressVisibleMutations = shouldSuppressNestedAgentVisibleMutations(
+                suppressVisibleMutations = antigravitySubagent || shouldSuppressNestedAgentVisibleMutations(
                     currentAgentPID: liveAgentPID(pid),
                     nestedPromptEvent: nestedPromptStop,
+                    transcriptSubagentSession: antigravitySubagent,
                     precomputedNestedDetection: isNestedAgentSession,
                     env: env
                 ) || staleIdleStopHasNewerRunningSession
@@ -41501,7 +41752,7 @@ export default {
             let workspaceId = target.workspaceId
             let surfaceId = target.surfaceId
             sendAgentFeedTelemetryUnlessSuppressed(workspaceId: workspaceId, surfaceId: surfaceId)
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
             let launchCommand = agentLaunchCommandFromEnvironment(
                 env,
                 fallbackPID: pid,
@@ -41512,8 +41763,16 @@ export default {
                 kind: def.name, current: launchCommand, mapped: mapped,
                 transcriptPath: localTranscriptPath(mapped: mapped), currentPID: inferredPID
             )
-            let suppressVisibleMutations = shouldSuppressNestedAgentVisibleMutations(
+            let antigravitySubagent = isAntigravityInProcessSubagent(
+                mapped: mapped,
+                workspaceId: workspaceId,
+                surfaceId: surfaceId,
+                pid: pid,
+                transcriptPath: localTranscriptPath(mapped: mapped)
+            )
+            let suppressVisibleMutations = antigravitySubagent || shouldSuppressNestedAgentVisibleMutations(
                 currentAgentPID: liveAgentPID(pid),
+                transcriptSubagentSession: antigravitySubagent,
                 env: env
             )
             if !sessionId.isEmpty, !suppressVisibleMutations {
@@ -41599,6 +41858,47 @@ export default {
             }
             let workspaceId = target.workspaceId
             let surfaceId = target.surfaceId
+            let notificationPID = localAgentPID(mapped: mapped)
+            if isAntigravityInProcessSubagent(
+                mapped: mapped,
+                workspaceId: workspaceId,
+                surfaceId: surfaceId,
+                pid: notificationPID,
+                transcriptPath: localTranscriptPath(mapped: mapped)
+            ) {
+                if !sessionId.isEmpty {
+                    let launchCommand = agentLaunchCommandFromEnvironment(
+                        env,
+                        fallbackPID: notificationPID,
+                        fallbackKind: def.name,
+                        cwd: hookCwd ?? mapped?.cwd
+                    )
+                    _ = try? store.upsert(
+                        sessionId: sessionId,
+                        workspaceId: workspaceId,
+                        surfaceId: surfaceId,
+                        cwd: relayOrigin ? nil : (hookCwd ?? mapped?.cwd),
+                        transcriptPath: localTranscriptPath(mapped: mapped),
+                        pid: notificationPID,
+                        launchCommand: launchCommand,
+                        isRestorable: false,
+                        isSubagent: true,
+                        hookEventName: persistedHookEventName,
+                        runtimeStatus: nil,
+                        updateRuntimeStatus: false
+                    )
+                }
+                telemetry.breadcrumb("antigravity-hook.notification.subagent-suppressed")
+                emitJournal(
+                    .stateChanged,
+                    workspaceId: workspaceId,
+                    surfaceId: surfaceId,
+                    isSubagent: true,
+                    detail: "antigravity-subagent-notification"
+                )
+                print("{}")
+                return
+            }
 
             let notificationCwd = relayOrigin ? nil : (hookCwd ?? mapped?.cwd)
 #if DEBUG
@@ -41832,7 +42132,7 @@ export default {
             }
 
             if !sessionId.isEmpty, !idleReminderAfterSessionEnd {
-                let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+                let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID, mappedIdentity: mapped?.storedProcessIdentity)
                 let launchCommand = agentLaunchCommandFromEnvironment(
                     env,
                     fallbackPID: pid,
@@ -41880,7 +42180,9 @@ export default {
                             parsedInput: input,
                             client: client,
                             workspaceId: workspaceId
-                        )
+                        ),
+                        resetDepthOnStop: def.name == "antigravity" && lifecycle != .running,
+                        preserveActiveTurn: def.name == "antigravity" && lifecycle == .running
                     )
                 } else {
                     _ = try? store.upsert(
@@ -41947,7 +42249,9 @@ export default {
                 let notificationEventPID = preferredAgentHookEventPID(
                     agentName: def.name,
                     mappedPID: mapped?.pid,
-                    inferredPID: inferredPID
+                    inferredPID: inferredPID,
+                    observedPID: observedPID,
+                    mappedIdentity: mapped?.storedProcessIdentity
                 )
                 let isNestedAgentSession = nestedAgentSessionDetected(
                     currentAgentPID: liveAgentPID(notificationEventPID),
@@ -42081,6 +42385,14 @@ export default {
             }
             if def.sessionEndIsTurnBoundary {
                 if let mapped = sessionId.isEmpty ? nil : (try? store.lookup(sessionId: sessionId)) {
+                    let sessionEndPID = localAgentPID(mapped: mapped)
+                    let antigravitySubagent = isAntigravityInProcessSubagent(
+                        mapped: mapped,
+                        workspaceId: mapped.workspaceId,
+                        surfaceId: mapped.surfaceId ?? "",
+                        pid: sessionEndPID,
+                        transcriptPath: localTranscriptPath(mapped: mapped)
+                    )
                     // These providers use session-end as their per-turn
                     // boundary (the cmux-tui mapping table's antigravity /
                     // hermes special case), so it journals as a completed
@@ -42088,32 +42400,51 @@ export default {
                     emitJournal(
                         .turnCompleted,
                         workspaceId: mapped.workspaceId,
-                        surfaceId: mapped.surfaceId
+                        surfaceId: mapped.surfaceId,
+                        isSubagent: antigravitySubagent
                     )
                     sendAgentFeedTelemetry(workspaceId: mapped.workspaceId, surfaceId: mapped.surfaceId)
-                    _ = try? store.recordPromptStop(
-                        sessionId: sessionId,
-                        workspaceId: mapped.workspaceId,
-                        surfaceId: mapped.surfaceId,
-                        cwd: relayOrigin ? nil : (hookCwd ?? mapped.cwd),
-                        transcriptPath: localTranscriptPath(mapped: mapped),
-                        pid: localAgentPID(mapped: mapped),
-                        launchCommand: relayOrigin ? nil : mapped.launchCommand,
-                        agentLifecycle: .idle,
-                        hookEventName: "SessionEnd",
-                        lastSubtitle: nil,
-                        lastBody: nil,
-                        lastNotificationStatus: nil,
-                        updateLastNotificationStatus: true,
-                        runtimeStatus: .idle,
-                        updateRuntimeStatus: true,
-                        autoNameMessages: autoNamingMessages(
-                            for: def,
-                            parsedInput: input,
-                            client: client,
-                            workspaceId: mapped.workspaceId
+                    if antigravitySubagent {
+                        _ = try? store.upsert(
+                            sessionId: sessionId,
+                            workspaceId: mapped.workspaceId,
+                            surfaceId: mapped.surfaceId,
+                            cwd: relayOrigin ? nil : (hookCwd ?? mapped.cwd),
+                            transcriptPath: localTranscriptPath(mapped: mapped),
+                            pid: sessionEndPID,
+                            launchCommand: relayOrigin ? nil : mapped.launchCommand,
+                            isRestorable: false,
+                            isSubagent: true,
+                            hookEventName: "SessionEnd",
+                            runtimeStatus: nil,
+                            updateRuntimeStatus: false
                         )
-                    )
+                    } else {
+                        _ = try? store.recordPromptStop(
+                            sessionId: sessionId,
+                            workspaceId: mapped.workspaceId,
+                            surfaceId: mapped.surfaceId,
+                            cwd: relayOrigin ? nil : (hookCwd ?? mapped.cwd),
+                            transcriptPath: localTranscriptPath(mapped: mapped),
+                            pid: localAgentPID(mapped: mapped),
+                            launchCommand: relayOrigin ? nil : mapped.launchCommand,
+                            agentLifecycle: .idle,
+                            hookEventName: "SessionEnd",
+                            lastSubtitle: nil,
+                            lastBody: nil,
+                            lastNotificationStatus: nil,
+                            updateLastNotificationStatus: true,
+                            runtimeStatus: .idle,
+                            updateRuntimeStatus: true,
+                            autoNameMessages: autoNamingMessages(
+                                for: def,
+                                parsedInput: input,
+                                client: client,
+                                workspaceId: mapped.workspaceId
+                            ),
+                            resetDepthOnStop: def.name == "antigravity"
+                        )
+                    }
                 }
 #if DEBUG
                 agentHookDebugLog(
