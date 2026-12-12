@@ -14,6 +14,7 @@ import {
   CU_SERVER,
   gatewayProblems,
   LEGACY_CU_SERVER,
+  MCP_CLIENT_PY,
   parseRecordedLaunch,
   probeOptionsFromArgv,
   rdActivateCommand,
@@ -1142,6 +1143,51 @@ describe("refusedFirstUsePackages", () => {
     expect(refused).toContain("ffmpeg");
     expect(refused).toEqual(all.filter((name) => !(name in closures.browser) && !(name in closures["display-wm"])));
   });
+});
+
+test("the MCP probe stops on a permanent error and retries a pending tool", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-mcp-probe-"));
+  try {
+    const out = path.join(dir, "report.json");
+    const spec = path.join(dir, "spec.json");
+    const server = `
+import json, sys
+calls = {}
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    result = {}
+    if request["method"] == "tools/call":
+        name = request["params"]["name"]
+        calls[name] = calls.get(name, 0) + 1
+        if name == "refused":
+            result = {"isError": True, "content": [{"type": "text", "text": json.dumps({"error": {"code": "cloud.not_available", "retryable": False}})}]}
+        else:
+            text = "ready" if calls[name] > 1 else "waiting for the first window"
+            result = {"content": [{"type": "text", "text": text}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
+`;
+    writeFileSync(spec, JSON.stringify({
+      name: "test",
+      command: "python3",
+      args: ["-c", server],
+      stderr: path.join(dir, "stderr.log"),
+      out,
+      calls: ["refused", "pending"].map((name) => ({ name, arguments: {}, until: "ready", until_s: 3 })),
+    }));
+
+    const result = await runChild("python3", ["-c", MCP_CLIENT_PY, spec], { timeout: 8_000 });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+    const { calls } = JSON.parse(readFileSync(out, "utf8"));
+    expect(calls).toMatchObject([
+      { name: "refused", isError: true, attempts: 1 },
+      { name: "pending", isError: false, attempts: 2, text: "ready" },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 describe("browserStallDiagnosticsCommand", () => {

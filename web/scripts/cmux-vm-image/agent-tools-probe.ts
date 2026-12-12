@@ -233,11 +233,11 @@ export function parseRecordedLaunch(text: string): { servers: RecordedServer[]; 
  * MCP client over stdio (python3 on the image): starts one server from a spec file, initializes,
  * lists tools, runs `before_calls` (a shell command), makes `calls`, and writes a JSON report.
  * A call `{shell}` runs that shell command at its place instead. A call with `until` is repeated
- * every 2 s, for up to `until_s` seconds, until its text contains `until`; the report keeps each
- * attempt's duration (`ms`). A call's PNG (an image
+ * every 2 s, for up to `until_s` seconds, until its text contains `until` or the server returns a
+ * permanent error. The report keeps each attempt's duration (`ms`). A call's PNG (an image
  * content item, else a PNG path in its text) is written to `copy_png_to`.
  */
-const MCP_CLIENT_PY = String.raw`import base64, json, os, re, select, shutil, subprocess, sys, time
+export const MCP_CLIENT_PY = String.raw`import base64, json, os, re, select, shutil, subprocess, sys, time
 spec = json.load(open(sys.argv[1]))
 env = dict(os.environ); env.update(spec.get("env", {}))
 p = subprocess.Popen([spec["command"], *spec["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(spec["stderr"], "wb"), env=env)
@@ -258,6 +258,16 @@ def rpc(i, method, params, timeout=120):
             if not chunk: return {"error": "server closed"}
             buf += chunk
     return {"error": "timeout"}
+def permanent_tool_error(body, text):
+    if not body.get("isError"):
+        return False
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return False
+    error = payload.get("error") if isinstance(payload, dict) else None
+    return isinstance(error, dict) and error.get("retryable") is False
+
 report = {"server": spec["name"], "tools": [], "calls": []}
 init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "cmux-agent-tools-probe", "version": "1"}})
 report["initialize"] = "ok" if "result" in init else str(init.get("error"))[:300]
@@ -276,7 +286,8 @@ for n, call in enumerate(spec.get("calls", [])):
         body = res.get("result", {})
         text = " ".join(c.get("text", "") for c in body.get("content", []) if c.get("type") == "text")
         ms.append(int((time.time() - t0) * 1000))
-        if not call.get("until") or call["until"] in text or time.time() >= deadline: break
+        if not call.get("until") or call["until"] in text or permanent_tool_error(body, text) or time.time() >= deadline:
+            break
         time.sleep(2)
     entry = {"name": call["name"], "isError": bool(body.get("isError")) or "error" in res, "expect_error": bool(call.get("expect_error")), "attempts": len(ms), "ms": ms, "text": (text or str(res.get("error", "")))[:1500]}
     images = [c["data"] for c in body.get("content", []) if c.get("type") == "image" and c.get("data")]
