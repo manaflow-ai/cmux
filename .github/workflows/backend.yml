@@ -192,6 +192,7 @@ jobs:
             /.gitmodules
             /scripts/ci/backend_push_scope.py
             /scripts/ci/paths_tree_key.py
+            scripts/ci/ci_process_tree.py
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

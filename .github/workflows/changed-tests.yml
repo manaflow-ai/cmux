@@ -110,6 +110,7 @@ jobs:
             /scripts/cmux-next/**/*.py
             /tests/test-execution.d/
             /tests/**/*.py
+            /.gitmodules
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5

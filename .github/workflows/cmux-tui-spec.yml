@@ -2680,10 +2680,16 @@ jobs:
       # verdict. The fleet's clippy-changed step (feat-parity-check.sh) has read this seed since 2026-11-21; this job
       # never did. The seed's own path and CARGO_INCREMENTAL=0 (as it was built); cmux-tui/target stays for the frame
       # work contracts and the batch's R2 save. A miss leaves the clippy steps on cmux-tui/target as before.
+      # Every event, not only pull requests, and on a pool slot whose tree missed too (only a pool hit, a recorded
+      # tree, skips it): base runs (the post-merge batch, the spec inventory dispatch) land on fresh cmux-runner-pool
+      # slots, missed the slot tree ("warm target: miss (empty sticky disk); cold build"), skipped this seed, and
+      # clippy rechecked all 228 workspace crates (08:21-08:50Z) before the frame work contracts' cold test build ran
+      # past the 70-minute budget: clippy red on 11 of 12 spec inventory runs 2026-11-29..12-12 (job 150557965419 at
+      # 179cc826973e). The seed is the base's own clippy build (cmux-tui-clippy-seed.yml), so a base run reads it too.
       # Leo, 2026-11-21: "whatever we need to cut, we cut. whatever we can reuse, we reuse."
       - name: Seed the clippy target from the base's clippy build
         id: clippy-seed
-        if: ${{ github.event_name == 'pull_request' && steps.warm.outputs.linked != 'true' && steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         run: |

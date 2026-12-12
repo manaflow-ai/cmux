@@ -521,6 +521,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/ci_receipt.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/ci_scratch.py
             /scripts/ci/github_refusal.py
             /scripts/ci/gh_http.py

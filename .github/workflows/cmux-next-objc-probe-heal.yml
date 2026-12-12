@@ -58,6 +58,7 @@ jobs:
           sparse-checkout: |
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -99,6 +100,7 @@ jobs:
           sparse-checkout: |
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)

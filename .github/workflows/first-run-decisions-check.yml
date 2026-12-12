@@ -263,6 +263,7 @@ jobs:
             scripts/ci/pr_status.py
             .gitmodules
             scripts/ci/job_deadline.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 5
