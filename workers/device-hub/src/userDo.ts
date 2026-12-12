@@ -15,6 +15,7 @@ import {
 import { ApiError, badRequest, errorResponse, json, notFound } from "./errors";
 import { internalCall, why } from "./internalCall";
 import { REATTACH_TTL_S, TICKET_TTL_S, type Scope, mintTicket } from "./tickets";
+import { parseRemoteCommand, remoteCommandDetail } from "./remoteCommands";
 import { type IceServer, mintTurn, ICE_TTL_S, selfTurn } from "./turn";
 
 /** Who is calling: the hub user, the public origin, and the Stack token for the billing lookup (never stored). */
@@ -794,6 +795,7 @@ export class UserDO extends DurableObject<Env> {
       if (n === 2 && m === "DELETE") return this.deleteRelay(b!);
     }
     if (a === "audit" && n === 1 && m === "GET") return this.listAudit(url.searchParams);
+    if (a === "audit" && b === "remote-commands" && n === 2 && m === "POST") return this.recordRemoteCommand(me, this.parse(raw));
     if (a === "settings" && n === 1) {
       if (m === "GET") return json({ settings: this.accountSettings() });
       if (m === "PUT") return this.putSettings(me, this.parse(raw));
@@ -1661,6 +1663,24 @@ export class UserDO extends DurableObject<Env> {
 
   // ---- audit ----
 
+  /**
+   * `POST /v1/audit/remote-commands`: the caller opened a terminal for another of the account's
+   * machines (remoteCommands.ts). The caller is the entry's host; the asking machine is its
+   * viewer when exactly one other listed device has the name the host's book gave.
+   */
+  private recordRemoteCommand(me: DeviceRow, body: Record<string, unknown>): Response {
+    const entry = parseRemoteCommand(body);
+    let viewerId: string | null = null;
+    if (entry.viewerMachine !== null) {
+      const named = this.sql
+        .exec("SELECT id FROM devices WHERE removed_at IS NULL AND name = ? AND id != ? LIMIT 2", entry.viewerMachine, me.id)
+        .toArray();
+      if (named.length === 1) viewerId = named[0]!.id as string;
+    }
+    this.audit("remote_command", { hostId: me.id, viewerId, scope: "full", detail: remoteCommandDetail(entry) });
+    return json({ ok: true });
+  }
+
   private listAudit(q: URLSearchParams): Response {
     const limit = Math.min(Math.max(Number(q.get("limit") ?? 50) || 50, 1), 200);
     const before = q.get("before");
@@ -1812,6 +1832,8 @@ export class UserDO extends DurableObject<Env> {
     }
     // Its own screen sharing status: what it can serve, read where it runs.
     if (a === "devices" && n === 3 && d === "screen-share" && m === "PUT" && b === me.id) return true;
+    // Its own record of a terminal it opened for another machine (the entry's host is the caller).
+    if (a === "audit" && b === "remote-commands" && n === 2 && m === "POST") return true;
     if (a === "devices" && n === 3 && d === "mac-screen" && m === "PUT" && b === me.id) {
       try {
         return (JSON.parse(new TextDecoder().decode(raw)) as { shared?: unknown }).shared === false;

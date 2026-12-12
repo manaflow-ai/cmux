@@ -553,6 +553,9 @@ pub mod sender_program;
 pub mod sender_token;
 pub mod sent_by;
 pub mod server;
+/// The hub's record of each terminal another machine opens here (`session_audit.rs`).
+#[cfg(feature = "hub-carrier")]
+pub mod session_audit;
 mod session_budget;
 mod session_disk;
 pub mod session_env;

@@ -222,6 +222,10 @@ impl Incoming {
             // A session circuit reaches the cmux-tui session socket; the acpmux listener's
             // connection closes unused.
             drop(listener);
+            let audit = match (self.carrier.session_gate(), from.as_deref()) {
+                (Some(gate), Some(from)) => gate.audit(from),
+                _ => None,
+            };
             let admitted = self.admit_session(from).await;
             let local = match admitted {
                 Ok(socket) => connect_session(&socket).await.map_err(|e| {
@@ -246,7 +250,13 @@ impl Incoming {
                 return;
             }
             self.carrier.stats.accepted.fetch_add(1, Ordering::Relaxed);
-            pump(Box::new(link), local, &self.carrier.stats).await;
+            match audit {
+                Some(sink) => {
+                    let local = crate::session_audit::Tapped::new(local, sink);
+                    pump(Box::new(link), local, &self.carrier.stats).await;
+                }
+                None => pump(Box::new(link), local, &self.carrier.stats).await,
+            }
             return;
         }
         if named_service(&first) == Some(Ok(CircuitService::Echo)) {

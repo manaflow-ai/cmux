@@ -258,6 +258,15 @@ impl SessionGate for ConfiguredSessionGate {
         .await
         .unwrap_or_else(|_| Err(ServiceRefusal::new(CONSENT_REQUIRED, "consent unreadable")))
     }
+
+    /// Every terminal an admitted circuit opens goes to the hub's audit log, named for the
+    /// asking machine as this machine's hub book lists it (`session_audit.rs`).
+    #[cfg(unix)]
+    fn audit(&self, from: &str) -> Option<crate::session_audit::Sink> {
+        let hub = self.hub.upgrade()?;
+        let by = hub.mesh_book_machine(from).unwrap_or_else(|| "another machine".to_owned());
+        Some(crate::session_audit::hub_sink(by))
+    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]
