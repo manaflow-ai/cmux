@@ -7,7 +7,7 @@ import UIKit
 extension MessageCell {
     func applyScaledFonts() {
         let t = ConversationTheme.self
-        senderLabel.font = t.senderNameFont
+        senderLabelIfLoaded?.font = t.senderNameFont
         quoteIfLoaded?.label.font = t.quoteFont
         footerLabel.font = t.footerFont
         editedLabelIfLoaded?.font = t.editedFont

@@ -85,9 +85,9 @@ final class MessageCellAccessibility {
             elements.append(quote)
         }
         elements.append(bubble)
-        if !model.reactionKinds.isEmpty, !cell.reactionBadge.isHidden {
+        if !model.reactionKinds.isEmpty, let badge = cell.reactionBadgeIfLoaded, !badge.isHidden {
             reactions.accessibilityValue = model.reactionKinds.map(ConversationAccessibilityText.tapbackName).joined(separator: ", ")
-            reactions.frameProvider = { [unowned cell] in cell.shiftable.convert(cell.reactionBadge.frame, to: cell.contentView) }
+            reactions.frameProvider = { [unowned cell, unowned badge] in cell.shiftable.convert(badge.frame, to: cell.contentView) }
             elements.append(reactions)
         }
         if let edited = cell.editedLabelIfLoaded, !edited.isHidden { elements.append(edited) }

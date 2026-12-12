@@ -997,17 +997,17 @@ extension ConversationViewController {
     @discardableResult
     func presentActions(for model: MessageRowModel, cell: MessageCell, mode: MessageActionOverlay.Mode, pressing: Bool = false) -> MessageActionOverlay? {
         // A tapped badge becomes the tapback capsule, so that preview leaves it out.
-        let detail = mode == .reactionDetail && !cell.reactionBadge.isHidden
+        let detail = mode == .reactionDetail && cell.reactionBadgeIfLoaded?.isHidden == false
         let contentFrame = detail ? (cell.cellLayout?.contentFrame ?? cell.liftedContentFrame) : cell.liftedContentFrame
         let snapshot: UIView?
         if detail {
             // Render the current model state (badge hidden) synchronously; a
             // screen-update snapshot would capture the cell after it hides.
-            cell.reactionBadge.isHidden = true
+            cell.reactionBadgeIfLoaded?.isHidden = true
             let image = UIGraphicsImageRenderer(bounds: contentFrame).image { context in
                 cell.shiftable.layer.render(in: context.cgContext)
             }
-            cell.reactionBadge.isHidden = false
+            cell.reactionBadgeIfLoaded?.isHidden = false
             snapshot = UIImageView(image: image)
         } else {
             snapshot = cell.shiftable.resizableSnapshotView(from: contentFrame, afterScreenUpdates: false, withCapInsets: .zero)
@@ -1118,8 +1118,7 @@ extension ConversationViewController {
     func landReactionBadge(rowID: String) {
         guard let indexPath = indexPath(for: rowID),
               let cell = collectionView.cellForItem(at: indexPath) as? MessageCell,
-              !cell.reactionBadge.isHidden else { return }
-        let badge = cell.reactionBadge
+              let badge = cell.reactionBadgeIfLoaded, !badge.isHidden else { return }
         let bounds = badge.bounds
         // Grow out of the corner the badge's dots point to.
         let pivot = CGPoint(x: badge.pointsLeft ? 0 : bounds.width, y: bounds.height)

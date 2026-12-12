@@ -112,7 +112,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }
             .sorted { $0.frame.minY < $1.frame.minY }
         let badges: [CGRect?] = cells.map { cell in
-            cell.reactionBadge.isHidden ? nil : cell.reactionBadge.convert(cell.reactionBadge.bounds, to: collectionView)
+            cell.reactionBadgeIfLoaded.flatMap { $0.isHidden ? nil : $0.convert($0.bounds, to: collectionView) }
         }
         return ConversationTapbackGeometry.badgeOwner(at: point, badges: badges).map { cells[$0] }
     }

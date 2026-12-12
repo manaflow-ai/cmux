@@ -11,7 +11,8 @@ final class MessageCell: UICollectionViewCell {
     /// One reuse queue per ConversationReuseClass.
     static func reuseID(class reuseClass: Int) -> String { "message.\(reuseClass)" }
 
-    let senderLabel = UILabel()
+    /// The sender's name over a row of a group conversation.
+    private(set) var senderLabelIfLoaded: UILabel?
     /// A reply's quote: its outline, its one line and the "N Replies" under
     /// it, made for the first reply this cell shows.
     private(set) var quoteIfLoaded: (bubble: BubbleBackgroundView, label: UILabel, replies: UILabel)?
@@ -28,14 +29,15 @@ final class MessageCell: UICollectionViewCell {
     /// rows have none, and every view in a cell costs on each reuse.
     private(set) lazy var linkCard: ConversationLinkPreviewView = {
         let card = ConversationLinkPreviewView()
-        shiftable.insertSubview(card, belowSubview: reactionBadge)
+        insertBehindBadge(card)
         return card
     }()
     private var hasLinkCard = false
     /// The sender's avatar beside a row of a group conversation, made for
     /// the first such row this cell shows.
     private(set) var avatarIfLoaded: ConversationAvatarView?
-    let reactionBadge = ReactionBadgeView()
+    /// The tapbacks on the bubble's corner, made for the first row with one.
+    private(set) var reactionBadgeIfLoaded: ReactionBadgeView?
     let footerLabel = UILabel()
     /// "Edited", "N Replies" and a translation's caption under the bubble.
     private(set) var editedLabelIfLoaded: UILabel?
@@ -124,8 +126,6 @@ final class MessageCell: UICollectionViewCell {
         threadLine.fillColor = nil
         threadLine.lineWidth = ConversationReplyThread.lineWidth
         threadLine.lineCap = .round
-        senderLabel.font = ConversationTheme.senderNameFont
-        senderLabel.textColor = ConversationTheme.secondaryText
         textLabel.numberOfLines = 0
         // A row scrolled on before its effect glyphs were rendered ahead
         // shows them when ready instead of typesetting them in the frame.
@@ -139,12 +139,11 @@ final class MessageCell: UICollectionViewCell {
         footerLabel.font = ConversationTheme.footerFont
         footerLabel.textColor = ConversationTheme.timestampText
         footerLabel.textAlignment = .right
-        // The quote and the avatar join `replyPinned` when a row first needs
-        // them (`quote`, `avatar`), above the sender's name as before.
-        replyPinned.addSubview(senderLabel)
-        // The large emoji and the lines under the bubble join in front of
-        // the text when a row first shows them (`makeLabelOverText`).
-        for view in [bubble, textLabel, reactionBadge] as [UIView] {
+        // A row of plain text is the bubble and its text. The sender's name,
+        // the quote and the avatar join `replyPinned`, and the large emoji,
+        // the lines under the bubble and the tapback badge join `shiftable`,
+        // when a row first shows them (below).
+        for view in [bubble, textLabel] as [UIView] {
             shiftable.addSubview(view)
         }
         // The not-delivered badge and the swipe's time go in front of the
@@ -160,8 +159,53 @@ final class MessageCell: UICollectionViewCell {
     // the views below were three fifths of a cell's construction (stack
     // samples of the bench, 2026-12-12: the reply arrow 88 ms, the badge's
     // symbol 76 ms, the poll's button 56 ms of 430 ms in `init`), paid by
-    // every cell and shown by few. Each is made hidden, in front of and
-    // behind the same siblings as when `init` added them all.
+    // every cell and shown by few. And a cell's cost on every reuse grows
+    // with its views: UIKit walks them all when the cell joins the
+    // transcript and when it is prepared for reuse (150 ms and 142 ms of
+    // 14 s sampled). Each is made hidden, in front of and behind the same
+    // siblings as when `init` added them all.
+
+    var senderLabel: UILabel {
+        if let senderLabelIfLoaded { return senderLabelIfLoaded }
+        let made = UILabel()
+        made.font = ConversationTheme.senderNameFont
+        made.textColor = ConversationTheme.secondaryText
+        made.isHidden = true
+        // Behind the quote and the avatar.
+        replyPinned.insertSubview(made, at: 0)
+        senderLabelIfLoaded = made
+        return made
+    }
+
+    /// The views of `shiftable` that go in front of the tapback badge (added
+    /// after it): "Replay", and a poll's "Add Choice" and its failure line.
+    private var lowestViewOverBadge: UIView? {
+        let over: [UIView?] = [replayButtonIfLoaded, hasPollViews ? addChoiceButton : nil, hasPollViews ? pollFailedLabel : nil]
+        let subviews = shiftable.subviews
+        return over.compactMap { $0 }.compactMap { view in subviews.firstIndex(of: view).map { (view, $0) } }.min { $0.1 < $1.1 }?.0
+    }
+
+    /// Adds `view` just behind the tapback badge, or where that would be
+    /// while this cell has no badge yet: in front of everything but the
+    /// views that go over the badge.
+    func insertBehindBadge(_ view: UIView) {
+        if let badge = reactionBadgeIfLoaded {
+            shiftable.insertSubview(view, belowSubview: badge)
+        } else if let over = lowestViewOverBadge {
+            shiftable.insertSubview(view, belowSubview: over)
+        } else {
+            shiftable.addSubview(view)
+        }
+    }
+
+    var reactionBadge: ReactionBadgeView {
+        if let reactionBadgeIfLoaded { return reactionBadgeIfLoaded }
+        let made = ReactionBadgeView()
+        made.isHidden = true
+        insertBehindBadge(made)
+        reactionBadgeIfLoaded = made
+        return made
+    }
 
     /// A label of `shiftable` that `init` used to add after the text: the
     /// large emoji, then "Edited", "N Replies" and the translation, in that
@@ -231,11 +275,12 @@ final class MessageCell: UICollectionViewCell {
         made.label.font = ConversationTheme.quoteFont
         made.replies.font = ConversationTheme.quoteRepliesFont
         made.replies.textColor = .systemBlue
-        // Bottom to top: the outline, its line, "N Replies"; all above the
-        // sender's name and below the avatar.
+        // Back to front: the outline, its line, "N Replies"; all in front
+        // of the sender's name and behind the avatar.
+        let index = senderLabelIfLoaded == nil ? 0 : 1
         for view in [made.replies, made.label, made.bubble] as [UIView] {
             view.isHidden = true
-            replyPinned.insertSubview(view, aboveSubview: senderLabel)
+            replyPinned.insertSubview(view, at: index)
         }
         quoteIfLoaded = made
         return made
@@ -307,7 +352,7 @@ final class MessageCell: UICollectionViewCell {
                 configureContents(model: model, layout: layout, text: text)
                 layoutIfNeeded()
             }
-            for view in [bubble, quoteIfLoaded?.bubble, textLabel, emojiLabelIfLoaded, avatarIfLoaded, reactionBadge] as [UIView?] {
+            for view in [bubble, quoteIfLoaded?.bubble, textLabel, emojiLabelIfLoaded, avatarIfLoaded, reactionBadgeIfLoaded] as [UIView?] {
                 view?.layer.removeAllAnimations()
             }
             return
@@ -323,10 +368,14 @@ final class MessageCell: UICollectionViewCell {
         placeShiftable()
         applyScaledFonts()
 
-        senderLabel.isHidden = layout.senderNameFrame == nil
-        senderLabel.font = ConversationTheme.senderNameFont
-        senderLabel.text = model.senderName
-        if let frame = layout.senderNameFrame { senderLabel.frame = frame }
+        if let frame = layout.senderNameFrame {
+            senderLabel.isHidden = false
+            senderLabel.font = ConversationTheme.senderNameFont
+            senderLabel.text = model.senderName
+            senderLabel.frame = frame
+        } else {
+            senderLabelIfLoaded?.isHidden = true
+        }
 
         if let quote = model.replyQuote, let quoteFrame = layout.quoteFrame, let quoteTextFrame = layout.quoteTextFrame {
             quoteBubble.isHidden = false
@@ -421,7 +470,7 @@ final class MessageCell: UICollectionViewCell {
             let platter = ConversationTapbackGeometry.platterFrame(forBody: corner, onTrailingCorner: !model.isOutgoing)
             reactionBadge.frame = ReactionBadgeView.frame(count: kinds.count, platter: platter, pointsLeft: model.isOutgoing)
         } else {
-            reactionBadge.isHidden = true
+            reactionBadgeIfLoaded?.isHidden = true
         }
 
         // Status transitions measured on iOS 26 Messages.
@@ -549,7 +598,7 @@ final class MessageCell: UICollectionViewCell {
     /// Keeps outgoing bubbles' screen-anchored gradient in step with scrolling.
     func updateScreenGradients() {
         bubble.updateScreenGradient()
-        if !reactionBadge.isHidden { reactionBadge.updateScreenGradient() }
+        if let badge = reactionBadgeIfLoaded, !badge.isHidden { badge.updateScreenGradient() }
     }
 
     override func layoutSubviews() {
@@ -578,7 +627,7 @@ final class MessageCell: UICollectionViewCell {
     private func configureFiles(model: MessageRowModel, layout: MessageCellLayout) {
         while fileViews.count < layout.fileFrames.count {
             let view = ConversationFileBubbleView()
-            shiftable.insertSubview(view, belowSubview: reactionBadge)
+            insertBehindBadge(view)
             fileViews.append(view)
         }
         let files = model.message.fileAttachments
@@ -606,7 +655,7 @@ final class MessageCell: UICollectionViewCell {
             view.layer.cornerRadius = ConversationTheme.bubbleCornerRadius
             view.layer.cornerCurve = .continuous
             view.backgroundColor = UIColor.secondarySystemFill
-            shiftable.insertSubview(view, belowSubview: reactionBadge)
+            insertBehindBadge(view)
             imageViews.append(view)
         }
         for (index, view) in imageViews.enumerated() {
@@ -659,7 +708,7 @@ final class MessageCell: UICollectionViewCell {
     /// sender name and avatar stay put, so nothing pops in when it lands.
     func setLiftedContentHidden(_ hidden: Bool) {
         let lifted = liftedContentFrame
-        for view in shiftable.subviews + replyPinned.subviews where view !== avatarIfLoaded && view !== senderLabel && view !== replyPinned {
+        for view in shiftable.subviews + replyPinned.subviews where view !== avatarIfLoaded && view !== senderLabelIfLoaded && view !== replyPinned {
             if hidden {
                 if view.frame.intersects(lifted) { view.alpha = 0 }
             } else {
@@ -672,8 +721,8 @@ final class MessageCell: UICollectionViewCell {
     /// bubble; cutting it at the bubble bounds left a stray fragment.
     var liftedContentFrame: CGRect {
         guard let content = cellLayout?.contentFrame else { return contentView.bounds }
-        guard !reactionBadge.isHidden, reactionBadge.frame.width > 0 else { return content }
-        return content.union(reactionBadge.frame).intersection(contentView.bounds.insetBy(dx: 0, dy: -20))
+        guard let badge = reactionBadgeIfLoaded, !badge.isHidden, badge.frame.width > 0 else { return content }
+        return content.union(badge.frame).intersection(contentView.bounds.insetBy(dx: 0, dy: -20))
     }
 
     /// Sizes the shiftable container without touching its transform: setting

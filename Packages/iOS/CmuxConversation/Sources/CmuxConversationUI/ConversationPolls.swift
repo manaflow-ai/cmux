@@ -368,7 +368,7 @@ extension MessageCell {
         }
         if !hasPollViews {
             hasPollViews = true
-            shiftable.insertSubview(pollCard, belowSubview: reactionBadge)
+            insertBehindBadge(pollCard)
             addChoiceButton.titleLabel?.font = PollStyle.stampFont
             addChoiceButton.setTitleColor(PollStyle.accent, for: .normal)
             addChoiceButton.setImage(UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .bold)), for: .normal)
