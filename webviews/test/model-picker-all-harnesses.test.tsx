@@ -502,9 +502,9 @@ test("a harness whose models are still loading is no launch tab", async () => {
   expect(doc.querySelector('.acpmux-cols [role="listbox"]')?.textContent).toContain("No models yet");
 });
 
-// The account avatar's badge on a tab whose routes are other products draws the tab's mark,
-// which for the Antigravity family tab is Antigravity's own mark.
-test("the Antigravity tab's account avatar wears the Antigravity mark on its Antigravity route", async () => {
+// Lucas 2026-11-25: "the icon for account on gemini/antigravity should be gemini". The account
+// avatar's badge on a tab whose routes are other products draws the tab's brand.
+test("the Gemini tab's Accounts panel wears the Gemini mark on its Antigravity route", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const geminiCli = {
@@ -541,8 +541,10 @@ test("the Antigravity tab's account avatar wears the Antigravity mark on its Ant
   );
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
-  const badge = dom.window.document.querySelector(".acpmux-cols-corner .acpmux-cols-avatar-badge [data-agent]");
-  expect(badge?.getAttribute("data-agent")).toBe("antigravity");
+  const footer = dom.window.document.querySelector<HTMLButtonElement>("button.acpmux-cols-profile-bar")!;
+  await act(async () => footer.click());
+  const badge = dom.window.document.querySelector('[data-testid="picker-accounts-panel"] .acpmux-cols-subhead-mark [data-agent]');
+  expect(badge?.getAttribute("data-agent")).toBe("gemini");
 });
 
 // Lucas 2026-11-25: "resizing seems to move the anchor ... ensure the anchor of the menu is always the

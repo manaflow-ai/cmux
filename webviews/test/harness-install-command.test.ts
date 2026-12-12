@@ -44,7 +44,8 @@ function run(
   stub("curl", `${probe}; echo "curl $*" >> "${log}"; ${dropped}; ${curlScript}`);
   // The wait between network checks takes no time here.
   stub("sleep", "exit 0");
-  stub("brew", `echo "brew $*" >> "${log}"`);
+  stub("brew", `echo "brew $*" >> "${log}"
+if [ "$*" = "install node" ]; then /bin/mv "${dir}/pending-npm" "${dir}/npm"; fi`);
   stub("cargo", `echo "cargo $*" >> "${log}"`);
   // Only builtins: PATH holds nothing but these stubs.
   stub("bash", `IFS= read -r script; echo "bash <$script>" >> "${log}"`);
@@ -59,6 +60,8 @@ function run(
     mkdirSync(join(dir, "bin"));
     for (const name of ["claude", "codex", "opencode", "gemini", "openclaw", "pi", "pi-acp"])
       stub(`bin/${name}`, `[ "$1" = --version ] || exit 2; exit ${broken ? 126 : 0}`);
+  } else {
+    stub("pending-npm", `echo "npm $*" >> "${log}"`);
   }
   const result = Bun.spawnSync(["/bin/sh", "-c", command], { env: { PATH: dir, HOME: dir } });
   return {
@@ -128,6 +131,22 @@ test("without npm, a download the network dropped waits for the network, then in
 });
 
 const vendorScripts = ["claude", "codex", "opencode", "antigravity", "openclaw", "grok", "kiro", "cursor"] as const;
+
+test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capable dsh", () => {
+  for (const [id, packages] of [
+    ["pi", "@earendil-works/pi-coding-agent pi-acp"],
+    ["deepseek", "@deepseek-ai/dsh"],
+  ] as const) {
+    expect(run(INSTALL_COMMANDS[id]!, true)).toEqual({
+      code: 0,
+      log: [`npm install -g --engine-strict ${packages}`],
+    });
+    expect(run(INSTALL_COMMANDS[id]!, false)).toEqual({
+      code: 0,
+      log: ["brew install node", `npm install -g --engine-strict ${packages}`],
+    });
+  }
+});
 
 for (const harness of vendorScripts) {
   test(`${harness} never starts an installer from a partial download`, () => {
