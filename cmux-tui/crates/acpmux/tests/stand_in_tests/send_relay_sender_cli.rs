@@ -18,24 +18,28 @@ use std::time::Duration;
 fn scratch() -> daemon_env::Scratch {
     // Short: the socket path must stay under the macOS limit.
     let dir = daemon_env::Scratch::new("amx-rly-s");
-    fs::create_dir_all(dir.join("p")).unwrap();
-    // The daemon refuses a state folder others may write to.
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    // The daemon rejects a session rooted inside its own state folder.
+    let state = dir.join("amx");
+    fs::create_dir(&state).unwrap();
+    fs::create_dir(dir.join("p")).unwrap();
+    // The daemon refuses a state folder others may write to.
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     fs::write(
-        dir.join("config.json"),
+        state.join("config.json"),
         json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
                "permissionPolicy": "approve-all"})
         .to_string(),
     )
     .unwrap();
-    fs::set_permissions(dir.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(state.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
     dir
 }
 
 fn command(dir: &Path) -> Command {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.env("ACPMUX_HOME", dir).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
+    cmd.env("ACPMUX_HOME", dir.join("amx")).env("ACPMUX_LOGIN_ENV", "0").current_dir(dir.join("p"));
     cmd
 }
 

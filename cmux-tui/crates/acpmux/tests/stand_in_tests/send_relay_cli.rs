@@ -23,8 +23,12 @@ use wait_timeout::ChildExt;
 fn scratch(tag: &str) -> daemon_env::Scratch {
     // Short: the socket path must stay under the macOS limit.
     let dir = daemon_env::Scratch::new(&format!("amx-rly-{tag}"));
-    fs::create_dir_all(dir.join("p")).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    // The daemon rejects a session rooted inside its own state folder.
+    let state = dir.join("amx");
+    fs::create_dir(&state).unwrap();
+    fs::create_dir(dir.join("p")).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
     let relay = dir.join("relay");
     fs::write(
         &relay,
@@ -45,20 +49,20 @@ fn scratch(tag: &str) -> daemon_env::Scratch {
     fs::set_permissions(&relay, fs::Permissions::from_mode(0o755)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     fs::write(
-        dir.join("config.json"),
+        state.join("config.json"),
         json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
                "permissionPolicy": "approve-all",
                "sendRelay": {"argv": [relay.display().to_string(), "send"]}})
         .to_string(),
     )
     .unwrap();
-    fs::set_permissions(dir.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(state.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
     dir
 }
 
 fn command(dir: &Path) -> Command {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.env("ACPMUX_HOME", dir)
+    cmd.env("ACPMUX_HOME", dir.join("amx"))
         .env("ACPMUX_LOGIN_ENV", "0")
         .env("ACPMUX_SEND_CLASS", "stale-inherited-class")
         .env_remove("ACPMUX_FROM")
@@ -189,7 +193,7 @@ fn a_stalled_relay_is_killed_at_the_send_deadline_with_its_process_group() {
     fs::write(&relay, script).unwrap();
     fs::set_permissions(&relay, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(
-        dir.join("config.json"),
+        dir.join("amx").join("config.json"),
         json!({"harnesses": {}, "sendRelay": {"argv": [relay.display().to_string()]}}).to_string(),
     )
     .unwrap();
@@ -197,7 +201,7 @@ fn a_stalled_relay_is_killed_at_the_send_deadline_with_its_process_group() {
     let mut command = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
     command
         .args(["send", "--timeout", "1", "far/coordinator", "hello"])
-        .env("ACPMUX_HOME", dir.path())
+        .env("ACPMUX_HOME", dir.join("amx"))
         .env("ACPMUX_LOGIN_ENV", "0")
         .current_dir(dir.join("p"))
         .stdin(Stdio::null())
@@ -244,7 +248,7 @@ fn w5s_a_subagents_relayed_send_names_the_subagent_as_a_label() {
     let as_agent_from = |subagent: Option<&str>, from: Option<&str>| {
         let mut cmd = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
         cmd.args(["send", "--no-wait", "far/coordinator", "from the lane"])
-            .env("ACPMUX_HOME", dir.path())
+            .env("ACPMUX_HOME", dir.join("amx"))
             .env("ACPMUX_LOGIN_ENV", "0")
             .env_remove("ACPMUX_FROM")
             .env_remove("ACPMUX_CALLER_SUBAGENT")
@@ -361,10 +365,11 @@ fn a_row_the_relay_lists_is_reached_through_the_relay() {
     fs::write(&listing, format!("#!/bin/sh\ncat {}\n", dir.join("relay-ls.json").display()))
         .unwrap();
     fs::set_permissions(&listing, fs::Permissions::from_mode(0o755)).unwrap();
+    let config_path = dir.join("amx").join("config.json");
     let mut config: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
     config["sendRelay"]["lsArgv"] = json!([listing.display().to_string()]);
-    fs::write(dir.join("config.json"), config.to_string()).unwrap();
+    fs::write(config_path, config.to_string()).unwrap();
 
     // `info` by HOST/NAME and by the bare id the list printed: the relay's row, marked.
     for key in ["far/rd-peer-flap", "far/01far-flap", "01far-flap"] {
@@ -416,10 +421,11 @@ fn a_stalled_relay_listing_never_holds_or_fails_ls() {
     let listing = dir.join("relay-ls");
     fs::write(&listing, "#!/bin/sh\nsleep 30\n").unwrap();
     fs::set_permissions(&listing, fs::Permissions::from_mode(0o755)).unwrap();
+    let config_path = dir.join("amx").join("config.json");
     let mut config: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
     config["sendRelay"]["lsArgv"] = json!([listing.display().to_string()]);
-    fs::write(dir.join("config.json"), config.to_string()).unwrap();
+    fs::write(config_path, config.to_string()).unwrap();
 
     // `ACPMUX_LS_STALL_REPORT=1` prints the numbers without asserting: the same harness on the
     // base build, for a PR's before/after.
