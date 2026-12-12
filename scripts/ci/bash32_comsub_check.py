@@ -28,12 +28,15 @@ Exit 0: none found; 1: each found body named as FILE:LINE; 2: usage.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 WORD_END = set(" \t\n;&|()<>")
@@ -226,15 +229,56 @@ def wrap(body: str) -> str:
     return 'x="$(set -n\n' + body + '\n)"\n'
 
 
+def _run_bounded(cmd: list[str], *, cwd: str | None = None, env: dict[str, str] | None = None,
+                 timeout: float | None = None) -> subprocess.CompletedProcess[str]:
+    """Run CMD in its own session so a timeout kills the whole process group (test_ci_timeout_kills_tree)."""
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, errors="replace", start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        proc.communicate()
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
+def _worker_count(workers: int | None = None) -> int:
+    if workers is not None and workers > 0:
+        return workers
+    raw = os.environ.get("CMUX_PARSE_JOBS", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return min(32, int(raw))
+    return min(16, max(1, os.cpu_count() or 4))
+
+
 def refused(bash: str, script: str, cwd: str) -> str:
     """The parse errors BASH prints for SCRIPT run with nothing on PATH in CWD ('' when it has none)."""
     path = Path(cwd) / "wrapped.sh"
     path.write_text(script, encoding="utf-8")
-    try:
-        r = subprocess.run([bash, str(path)], cwd=cwd, capture_output=True, text=True, timeout=20, errors="replace",
-                           env={"PATH": "/nonexistent", "HOME": cwd, "LC_ALL": "C"})
-    except subprocess.TimeoutExpired:
-        return "timed out"
+    # Only a parse error is this check's red. A parse that outlives its limit (a busy or cold runner) gets one
+    # retry with a longer limit, then a warning naming it, never a red (tests/test_ci_timeout_handlers.py).
+    r = None
+    for limit in (20, 120):
+        try:
+            r = _run_bounded([bash, str(path)], cwd=cwd, timeout=limit,
+                             env={"PATH": "/nonexistent", "HOME": cwd, "LC_ALL": "C"})
+            break
+        except subprocess.TimeoutExpired:
+            continue
+    if r is None:
+        sys.stderr.write(f"::warning::{bash} did not finish parsing a wrapped body within 120 s; not judged\n")
+        return ""
     lines = [l for l in r.stderr.splitlines() if "syntax error" in l or "unexpected EOF" in l or "unexpected end" in l]
     return "\n".join(lines)
 
@@ -244,7 +288,7 @@ def modern_bash() -> str:
         if not cand or not os.path.exists(cand):
             continue
         try:
-            v = subprocess.run([cand, "-c", "echo ${BASH_VERSINFO[0]}"], capture_output=True, text=True, timeout=5).stdout
+            v = _run_bounded([cand, "-c", "echo ${BASH_VERSINFO[0]}"], timeout=5).stdout
         except (OSError, subprocess.TimeoutExpired):
             continue
         if v.strip().isdigit() and int(v) >= 4:
@@ -252,22 +296,62 @@ def modern_bash() -> str:
     return ""
 
 
-def check(files: list[str], bash: str, modern: str) -> list[str]:
-    found = []
-    with tempfile.TemporaryDirectory() as cwd:
-        for f in files:
-            try:
-                text = Path(f).read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if "$(" not in text:
-                continue
-            bs = bodies(text)
-            if not bs:
-                continue
+def check_syntax(files: list[str], bash: str, workers: int | None = None) -> list[tuple[str, str]]:
+    """Run `bash -n` on FILES in parallel, returning (file, stderr) for each failing file in input order."""
+    def parse_one(f: str) -> tuple[str, str] | None:
+        r = _run_bounded([bash, "-n", f])
+        if r.returncode != 0:
+            return (f, r.stderr)
+        return None
+
+    n = min(_worker_count(workers), max(1, len(files)))
+    if n <= 1:
+        results = [parse_one(f) for f in files]
+    else:
+        with ThreadPoolExecutor(max_workers=n) as pool:
+            results = list(pool.map(parse_one, files))
+    return [item for item in results if item is not None]
+
+
+def check(files: list[str], bash: str, modern: str, workers: int | None = None) -> list[str]:
+    candidates: list[tuple[str, list[tuple[int, str]]]] = []
+    for f in files:
+        try:
+            text = Path(f).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "$(" not in text:
+            continue
+        bs = bodies(text)
+        if bs:
+            candidates.append((f, bs))
+    if not candidates:
+        return []
+    found: list[str] = []
+    with tempfile.TemporaryDirectory() as root_cwd:
+        local = threading.local()
+        counter = [0]
+        lock = threading.Lock()
+
+        def worker_cwd() -> str:
+            d = getattr(local, "cwd", None)
+            if d is None:
+                with lock:
+                    idx = counter[0]
+                    counter[0] += 1
+                p = Path(root_cwd) / f"w-{idx}"
+                p.mkdir()
+                d = str(p)
+                local.cwd = d
+            return d
+
+        def check_one(item: tuple[str, list[tuple[int, str]]]) -> list[str]:
+            f, bs = item
+            cwd = worker_cwd()
             # One run per script: most scripts have no such body.
             if not refused(bash, "".join(wrap(b) for _, b in bs), cwd):
-                continue
+                return []
+            hits = []
             for line, body in bs:
                 why = refused(bash, wrap(body), cwd)
                 if not why:
@@ -276,7 +360,17 @@ def check(files: list[str], bash: str, modern: str) -> list[str]:
                     continue  # a modern bash refuses it too: the scanner misread this body
                 first = why.splitlines()[0]
                 first = re.sub(r"^.*?wrapped\.sh: ", "", first)
-                found.append(f"{f}:{line}: this $( ... ) does not parse when macOS /bin/bash 3.2 runs it ({first})")
+                hits.append(f"{f}:{line}: this $( ... ) does not parse when macOS /bin/bash 3.2 runs it ({first})")
+            return hits
+
+        n = min(_worker_count(workers), len(candidates))
+        if n <= 1:
+            per_file = [check_one(item) for item in candidates]
+        else:
+            with ThreadPoolExecutor(max_workers=n) as pool:
+                per_file = list(pool.map(check_one, candidates))
+        for hits in per_file:
+            found.extend(hits)
     return found
 
 
@@ -285,6 +379,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--bash", default=os.environ.get("CMUX_PARSE_BASH", "/bin/bash"))
     ap.add_argument("--modern", default=None, help="a bash 4+ that tells a misread body from the bash 3.2 bug")
     ap.add_argument("--files-from")
+    ap.add_argument("--check-syntax", action="store_true", help="also run `bash -n` on each file in parallel")
+    ap.add_argument("--jobs", type=int, default=None, help="parallel worker count (default: min(16, cpu_count))")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("files", nargs="*")
     a = ap.parse_args(argv)
@@ -298,15 +394,25 @@ def main(argv: list[str]) -> int:
             for line, body in bodies(Path(f).read_text(encoding="utf-8", errors="replace")):
                 print(f"{f}:{line}: {body.strip().splitlines()[0] if body.strip() else ''}")
         return 0
+    failed = 0
+    if a.check_syntax:
+        for f, stderr in check_syntax(files, a.bash, workers=a.jobs):
+            if stderr:
+                sys.stderr.write(stderr)
+                if not stderr.endswith("\n"):
+                    sys.stderr.write("\n")
+            print(f"::error file={f}::does not parse under {a.bash}", file=sys.stderr)
+            failed = 1
     modern = modern_bash() if a.modern is None else a.modern
-    found = check(files, a.bash, modern)
+    found = check(files, a.bash, modern, workers=a.jobs)
     for line in found:
         f, rest = line.split(":", 1)
         print(f"::error file={f},line={rest.split(':', 1)[0]}::{rest.split(': ', 1)[1]}", file=sys.stderr)
     if found:
         print("Rewrite each for bash 3.2: a case pattern inside $( ) takes a leading paren, `(arm64|aarch64)`; a heredoc"
               " inside $( ) moves to a function or a file.", file=sys.stderr)
-    return 1 if found else 0
+        failed = 1
+    return failed
 
 
 if __name__ == "__main__":

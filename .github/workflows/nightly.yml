@@ -218,7 +218,7 @@ jobs:
       vm_host_3: ${{ steps.census.outputs.vm_host_3 }}
       vm_host_4: ${{ steps.census.outputs.vm_host_4 }}
       vm_host_5: ${{ steps.census.outputs.vm_host_5 }}
-    if: &nightly-decision inputs.verify_xcode_27_2 || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == '')
+    if: &nightly-decision (!cancelled() && (needs.nightly-handoff-gate.result == 'success' || needs.nightly-handoff-gate.result == 'skipped')) && (inputs.verify_xcode_27_2 || github.event_name != 'workflow_dispatch' || ((inputs.probe_mode || 'off') == 'off' && inputs.promote_nightly_next_sha == '' && inputs.nightly_next_post_publish == '' && inputs.nightly_next_restore_notes == ''))
     runs-on: &nightly-jit-runs-on ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}
     timeout-minutes: ${{ 10 }}
     steps:
@@ -384,6 +384,7 @@ jobs:
         run: python3 scripts/ci/nightly_runner_preflight.py
 
   nightly-handoff-gate:
+    if: github.ref == 'refs/heads/main'
     permissions: {}
     # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md
     uses: ./.github/workflows/nightly-classic-handoff.yml
@@ -2022,6 +2023,8 @@ jobs:
         if: *shared-if-2
         env:
           RESTORED: ${{ steps.app-web-r2.outputs.cache-hit }}
+          WEB_BUNDLE_KEY: ${{ steps.app-web-key.outputs.key }}
+          COLD_CACHE: ${{ needs.decide.outputs.cold_cache }}
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
         run: bash scripts/ci/nightly-steps/app-build-web-bundles.sh
 
@@ -2568,6 +2571,8 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ needs.decide.outputs.head_sha }}
+          sparse: ${{ needs.decide.outputs.one_job == 'true' && format('.github{0}scripts', fromJSON('"\n"')) || '' }}
+          keep-git: true
       - name: Checkout build ref
         id: checkout
         if: steps.mirror.outputs.served != 'true'
@@ -3421,8 +3426,7 @@ jobs:
 
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-2.md
-      - &x55
-        name: Parse signing and notarize scripts with /bin/bash 3.2
+      - name: Parse signing and notarize scripts with /bin/bash 3.2
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
         run: |
@@ -7581,13 +7585,29 @@ jobs:
           GH_TOKEN_SPARES: *pool-spares-5
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *one-paths
-      - *x55
+      - name: Start the bash 3.2 parse of the signing and notarize scripts
+        if: ${{ !env.LEFT_SLOT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          checker=scripts/ci/check-bash32-parse.sh
+          workflow="$PWD/.github/workflows/nightly.yml"
+          if [ -d .nightly-signing-control ]; then
+            checker=.nightly-signing-control/$checker
+            workflow="$PWD/.nightly-signing-control/.github/workflows/nightly.yml"
+          fi
+          CMUX_PARSE_ROOT="$PWD" python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse -- "$checker" "$workflow"
       - *x10
       - *select-xcode-sdk-unless-resumed
       - *x11
       - *x13
-      - *x1
       - *x2
+      - name: Reuse the validated on-host Ghostty CLI helper
+        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/helper-build.sh" --cache-only
+      - *x1
       - *one-zig-kept
       # Why: docs/ci/nightly-workflow-notes/2026-12-03-prebuild-zig-packages.md
       - name: Cache Zig packages
@@ -7597,7 +7617,7 @@ jobs:
       - *one-helper-key
       - name: Cache the Ghostty CLI helper
         id: helper-cache
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-35
         uses: *a-cache-restore
         with: *helper-cache
       - *one-helper-build
@@ -7648,6 +7668,9 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/x37.md
       - *x37
       - *pb5
+      - name: Parse signing and notarize scripts with /bin/bash 3.2
+        if: ${{ !env.LEFT_SLOT }}
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
       - *x38
       - *x39
       - *x40
