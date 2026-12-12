@@ -82,8 +82,6 @@ def _registry(read) -> dict[str, dict]:
 
 def _route(path: str, kind: str, read):
     """Route tests owned by the Python registry, webview CI, and the PR pipeline."""
-    if path == "tests/test_ci_workflow_growth_warn.py":
-        return ("routed", "ci-guards.yml runs it beside the ci-stable workflow-growth script")
     if kind == "py" and path.startswith("tests/"):
         entry = _registry(read).get(path)
         lane = (entry or {}).get("lane", "")
