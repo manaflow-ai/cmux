@@ -42,6 +42,16 @@ nonisolated final class TerminalPresents: Sendable {
 
     private let lastPresent = Mutex<Present?>(nil)
     private let presented = Atomic<UInt64>(0)
+    private let rendered = Atomic<Bool>(false)
+    /// Frames the renderer drew that reached the layer.
+    private let rendererFrames = Atomic<UInt64>(0)
+    /// The first contents (a replay, a snapshot or output) were queued on the surface's lane (``TerminalFirstFrame``).
+    private let contentsQueued = Atomic<Bool>(false)
+    /// Once those contents were parsed: the renderer frame after which one holds them; `.max` before.
+    private let contentsFrom = Atomic<UInt64>(.max)
+    /// Frames shown when those contents were parsed; `.max` before.
+    private let presentedAtContents = Atomic<UInt64>(.max)
+    private let contentsShown = Atomic<Bool>(false)
     private let onPresent = Mutex(PresentObserver())
 
     init(prediction: TerminalEchoPrediction?) {
@@ -56,6 +66,31 @@ nonisolated final class TerminalPresents: Sendable {
     /// Frames Ghostty showed on the layer so far.
     var count: UInt64 { presented.load(ordering: .relaxed) }
 
+    /// A frame the renderer drew (``Present/sequence`` above 0) has been the layer's contents. A frame a display pass
+    /// draws on the main thread does not count: the renderer builds its cells only while the terminal is shown, so the
+    /// first such frame of a terminal never shown is its ground with no text and no cursor (``TerminalFirstFrame``).
+    var hasShownRendererFrame: Bool { rendered.load(ordering: .relaxed) }
+
+    /// A frame the renderer drew after the surface's first contents were parsed has been the layer's contents: the
+    /// terminal shows its screen, not an empty one with a cursor (``TerminalFirstFrame``).
+    var hasShownContents: Bool { contentsShown.load(ordering: .relaxed) }
+
+    /// A frame of any thread reached the layer after the surface's first contents were parsed.
+    var presentedSinceContents: Bool {
+        let at = presentedAtContents.load(ordering: .relaxed)
+        return at != .max && count > at
+    }
+
+    /// The surface's first contents are queued on its lane now; false when they were before.
+    func queueFirstContents() -> Bool { !contentsQueued.exchange(true, ordering: .relaxed) }
+
+    /// The surface's first contents are parsed (on its lane). `inFlight`: renderer frames that may have been built
+    /// before the parse and still reach the layer after it; they do not count.
+    func contentsParsed(inFlight: UInt64) {
+        presentedAtContents.store(count, ordering: .relaxed)
+        contentsFrom.store(rendererFrames.load(ordering: .relaxed) + inFlight, ordering: .relaxed)
+    }
+
     /// Asks `surface` to report its frames here; `layer` is the surface view's layer, the source the typing probe and
     /// the trace name. `userdata` is the surface's bridge, which owns this feed and outlives `ghostty_surface_free`.
     @MainActor func install(on surface: ghostty_surface_t, layer: ObjectIdentifier?, userdata: UnsafeMutableRawPointer) {
@@ -67,6 +102,10 @@ nonisolated final class TerminalPresents: Sendable {
     func record(_ present: Present) {
         lastPresent.withLock { $0 = present }
         presented.add(1, ordering: .relaxed)
+        if present.sequence > 0 {
+            rendered.store(true, ordering: .relaxed)
+            if rendererFrames.add(1, ordering: .relaxed).newValue > contentsFrom.load(ordering: .relaxed) { contentsShown.store(true, ordering: .relaxed) }
+        }
         onPresent.withLock { $0.handler }?()
         prediction?.presentedFrame()
         let layer = self.layer.withLock { $0 }

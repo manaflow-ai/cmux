@@ -41,6 +41,12 @@ struct TerminalFrameOwnership {
     var resizeGeneration: UInt64 = 0
     /// What waits for the frame drawn at the size a reveal gave it (``TerminalSurfaceView/whenRedrawn(_:)``).
     var revealWaiters: [() -> Void] = []
+    /// A reveal waits for this terminal's first frame (``TerminalFirstFrame``): what waits in ``revealWaiters`` goes on
+    /// once a frame of it shows.
+    var firstFrameWaits = false
+    /// The commit that showed a frame of this terminal was reported (``TerminalSurfaceView/hostFrameCommitted()``): it
+    /// shows a frame, whichever thread drew it.
+    var firstFrameReported = false
     /// The grid that last went to the program from this view (``TerminalSurfaceView/gridGoes(_:)``).
     var sentGrid: TerminalGridSize?
     /// A zoom moves this terminal's pane, its grid went to a program that cleared its primary screen at the grid
@@ -232,7 +238,7 @@ extension TerminalSurfaceView {
     }
 
     /// The commit that changed the shown size is done: frames at that size go to the screen off the main thread again.
-    func hostFrameCommitted() { if let surface, frameOwnership.embedderPresents { ghostty_surface_host_frame_committed(surface) } }
+    func hostFrameCommitted() { if let surface, frameOwnership.embedderPresents { ghostty_surface_host_frame_committed(surface) }; TerminalFirstFrame.commitReported(self) }
 
     /// A window change: a size that waits takes its bounds now, through the usual path, and a held
     /// scale goes to the layer.

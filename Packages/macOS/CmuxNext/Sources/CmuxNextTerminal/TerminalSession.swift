@@ -529,14 +529,14 @@ public final class TerminalSession {
             if surfaceHasContent || renderedLaunchErrorPayload != nil { swapSurface() }
             surfaceView.lane?.processOutput(data, replacesScreen: true)
             surfaceHasContent = true
-            frameHold.contentQueued()
+            frameHold.contentQueued(); TerminalFirstFrame.contentsQueued(on: surfaceView)
             TerminalTimings.contentApplied()
         case .kittyReplay(let replay):
             // GhosttyNextKit restores Kitty graphics via GHOSTSNP snapshots; replay VT here.
             if surfaceHasContent || renderedLaunchErrorPayload != nil { swapSurface() }
             surfaceView.lane?.processOutput(replay.vt, replacesScreen: true)
             surfaceHasContent = true
-            frameHold.contentQueued()
+            frameHold.contentQueued(); TerminalFirstFrame.contentsQueued(on: surfaceView)
             TerminalTimings.contentApplied()
         case .snapshot(let data, let phase):
             if phase.isReady, renderedLaunchErrorPayload != nil { swapSurface() }
@@ -544,7 +544,7 @@ public final class TerminalSession {
             guard restored, phase.isReady else { return }
             restoredSnapshots += 1
             surfaceHasContent = true
-            frameHold.contentQueued()
+            frameHold.contentQueued(); TerminalFirstFrame.contentsQueued(on: surfaceView)
             TerminalTimings.contentApplied()
         case .output(let data):
             TypingLatencyProbe.shared.mark(.outputReceived, source: io.typingProbeSource,
@@ -556,7 +556,7 @@ public final class TerminalSession {
             // The surface may have been swapped while waiting (a replay).
             surfaceView.lane?.processOutput(data)
             surfaceHasContent = true
-            frameHold.contentQueued()
+            frameHold.contentQueued(); TerminalFirstFrame.contentsQueued(on: surfaceView)
             TerminalTimings.contentApplied()
         case .resize(let columns, let rows):
             guard columns > 0, rows > 0 else { return }
