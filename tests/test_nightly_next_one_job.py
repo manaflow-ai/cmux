@@ -135,7 +135,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         for track in ("rc", "nightly-next"):
             self.assertIn(f"needs.decide.outputs.track == '{track}'", source["if"])
 
-        for name in ("build-nightly-app", JOB, "nightly-next-prebuild", "nightly-next-hedge"):
+        for name in (
+            "build-nightly-app", JOB, "nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge",
+        ):
             with self.subTest(job=name):
                 steps = self.jobs[name]["steps"]
                 by_id = {step["id"]: step for step in steps if "id" in step}
