@@ -35,6 +35,8 @@ type Link = {
   lastRx?: number;
   /** Close the socket (a link gone silent). */
   close?(): void;
+  /** Machine agent supports `op: "workload"` probes before idle pause. */
+  workload?: boolean;
 };
 
 /**
@@ -91,6 +93,8 @@ export type ControlOpts = {
   linkProbeMs?: number;
   /** What one terminal may hold of typed input while its machine wakes (default 256 KiB); the rest is dropped. */
   termQueueBytes?: number;
+  /** How long an on-demand workload check before idle pause waits for the machine's answer (default 2 s). */
+  workloadProbeMs?: number;
   /** One line per machine lifecycle event (link up and down, create failures). */
   log?: (line: string) => void;
   /** `FeatureCtx.routeTag`: how a stateless front finds this control plane from a token it issued. Default: nothing. */
@@ -721,6 +725,7 @@ export class Control {
     // Whoever waits for this machine's agent to dial in (a thread being placed on it) waits for nothing now.
     for (const w of this.linkWaiters.get(id) ?? []) w.rej(new Refused(MACHINE_DELETED, "the machine was deleted before its agent connected", undefined, 410));
     this.linkWaiters.delete(id);
+    this.clearWorkloadWaiters(id);
     this.links.delete(id);
     this.linkSeq.delete(id);
     this.lastHarnesses.delete(id);
@@ -955,14 +960,86 @@ export class Control {
     return !!m && quiet && m.state !== "paused" && m.state !== "pausing" && m.state !== "creating";
   }
 
+  private idleChecking = new Set<string>();
+  private shuttingDown = false;
+  private workloadWaiters = new Map<
+    string,
+    { machineId: string; finish: (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => void; timer: ReturnType<typeof setTimeout> }
+  >();
+
+  private clearWorkloadWaiters(machineId?: string) {
+    for (const [reqId, w] of [...this.workloadWaiters]) {
+      if (machineId !== undefined && w.machineId !== machineId) continue;
+      clearTimeout(w.timer);
+      w.finish(null);
+    }
+  }
+
+  private machineBusyLocally(machineId: string): boolean {
+    if ([...this.threads.values()].some((t) => t.machineId === machineId && t.status === "working")) return true;
+    for (const f of this.features) if (f.hasActivity?.(machineId, this.ctx)) return true;
+    return false;
+  }
+
+  /** Asks the machine once right before idle pause whether a dev server / listening port or viewed active process runs. */
+  private probeWorkload(
+    machineId: string,
+    link: Link,
+  ): Promise<{ busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null> {
+    if (!link.workload) return Promise.resolve(null);
+    const reqId = newId("wl");
+    return new Promise((res) => {
+      const finish = (r: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null) => {
+        const w = this.workloadWaiters.get(reqId);
+        if (!w) return;
+        this.workloadWaiters.delete(reqId);
+        clearTimeout(w.timer);
+        res(r);
+      };
+      const timer = setTimeout(() => finish("timeout"), this.o.workloadProbeMs ?? 2_000);
+      (timer as { unref?: () => void }).unref?.();
+      this.workloadWaiters.set(reqId, { machineId, finish, timer });
+      try {
+        link.send({ op: "workload", reqId });
+      } catch {
+        finish(null);
+      }
+    });
+  }
+
   private async pauseIdle() {
     const now = Date.now();
     for (const m of this.machines.values()) {
+      if (this.shuttingDown) return;
       if (m.pooled || m.keep || m.state !== "ready") continue;
+      if (this.idleChecking.has(m.id)) continue;
       const limit = m.idlePauseMs ?? this.o.idlePauseMs;
       if (!limit) continue;
-      const busy = [...this.threads.values()].some((t) => t.machineId === m.id && t.status === "working");
-      if (!busy && now - m.lastActiveAt > limit) await this.pauseMachine(m.id);
+      if (this.machineBusyLocally(m.id)) continue;
+      if (now - m.lastActiveAt <= limit) continue;
+      const link = this.links.get(m.id);
+      if (link?.workload) {
+        this.idleChecking.add(m.id);
+        let w: { busy: boolean; ports?: number[]; processes?: string[] } | "timeout" | null;
+        try {
+          w = await this.probeWorkload(m.id, link);
+        } finally {
+          this.idleChecking.delete(m.id);
+        }
+        if (this.shuttingDown) return;
+        // Fail-safe on timeout while still linked: a busy machine slow to answer is retried on the next sweep rather than paused mid-work.
+        if (w === "timeout" && this.links.get(m.id) === link) continue;
+        if (w && w !== "timeout" && w.busy) {
+          m.lastActiveAt = Date.now();
+          this.o.store.putMachine(m);
+          continue;
+        }
+        // Re-check after awaiting the probe: a prompt, tunnel, or keep flag may have arrived meanwhile.
+        if (m.pooled || m.keep || m.state !== "ready") continue;
+        if (this.machineBusyLocally(m.id)) continue;
+        if (Date.now() - m.lastActiveAt <= limit) continue;
+      }
+      await this.pauseMachine(m.id);
     }
   }
 
@@ -1007,6 +1084,7 @@ export class Control {
     switch (msg.op) {
       case "hello": {
         link.warm = msg.warm;
+        link.workload = msg.workload === true;
         if (msg.harnesses) this.heardHarnesses(machineId, link, msg.harnesses);
         this.log(`machine ${machineId} link up${msg.bootMs !== undefined ? ` (agent up ${msg.bootMs} ms)` : ""}`);
         this.links.set(machineId, link);
@@ -1068,6 +1146,7 @@ export class Control {
       case "term.exit": {
         const owner = this.termOwners.get(msg.termId);
         if (owner?.open) owner.open = undefined;
+        if (owner && msg.op === "term.data") m.lastActiveAt = Date.now();
         owner?.sub.send(msg);
         if (msg.op === "term.exit") this.termOwners.delete(msg.termId);
         return;
@@ -1081,6 +1160,11 @@ export class Control {
         this.execWaiters.get(msg.reqId)?.(msg);
         this.execWaiters.delete(msg.reqId);
         return;
+      case "workload.result": {
+        const w = this.workloadWaiters.get(msg.reqId);
+        if (w && w.machineId === machineId) w.finish(msg);
+        return;
+      }
       case "pong": {
         const waiting = this.pongWaiters.get(machineId);
         this.pongWaiters.delete(machineId);
@@ -1147,6 +1231,7 @@ export class Control {
   onMachineClose(machineId: string, link: Link) {
     if (this.links.get(machineId) === link) {
       this.links.delete(machineId);
+      this.clearWorkloadWaiters(machineId);
       this.unlinkedSince.set(machineId, Date.now());
       this.log(`machine ${machineId} link down after ${Math.round((Date.now() - link.connectedAt) / 1000)} s`);
     }
@@ -1155,8 +1240,9 @@ export class Control {
   // ---------- re-attach after a memory drop (edge hibernation keeps the sockets) ----------
 
   /** A machine socket that had said hello before memory was dropped: its link, without a new hello. */
-  adoptLink(machineId: string, link: Link, warm: Link["warm"]) {
+  adoptLink(machineId: string, link: Link, warm: Link["warm"], opts?: { workload?: boolean }) {
     link.warm = warm;
+    if (opts?.workload) link.workload = true;
     if (this.machines.has(machineId)) this.links.set(machineId, link);
   }
 
@@ -1954,6 +2040,8 @@ export class Control {
   }
 
   shutdown() {
+    this.shuttingDown = true;
+    this.clearWorkloadWaiters();
     this.idleTimer?.();
     this.pingTimer?.();
     this.startSweep?.();

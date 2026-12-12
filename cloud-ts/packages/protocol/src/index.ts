@@ -170,6 +170,7 @@ export type ToMachine =
   | { op: "term.resize"; termId: string; cols: number; rows: number }
   | { op: "term.close"; termId: string }
   | { op: "exec"; reqId: string; cmd: string[]; cwd?: string; timeoutMs?: number }
+  | { op: "workload"; reqId: string }
   | { op: "ping"; at: number }
   /** After a hello: the last numbered session message the control plane has from this machine. */
   | { op: "link.seq"; seq: LinkSeq | null }
@@ -185,7 +186,7 @@ export type LinkSeq = [epoch: string, n: number];
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
-  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[] }
+  | { op: "hello"; machineId: string; version: number; warm: Partial<Record<AgentKind, number>>; bootMs?: number; harnesses?: HarnessInfo[]; workload?: boolean }
   | { op: "warm"; warm: Partial<Record<AgentKind, number>>; harnesses?: HarnessInfo[] }
   // `cwd`: the folder the session works in on the machine (a chat with no folder gets one of its own).
   | { op: "session.ready"; sessionId: string; warmHit: boolean; ms: number; acpSessionId?: string; cwd?: string; options?: SessionOptions; resumed?: boolean; seq?: LinkSeq }
@@ -195,6 +196,7 @@ export type FromMachine =
   // The terminals still running a while after a link came up: the control plane closes those nobody holds.
   | { op: "term.have"; termIds: string[] }
   | { op: "exec.result"; reqId: string; code: number | null; stdout: string; stderr: string }
+  | { op: "workload.result"; reqId: string; busy: boolean; ports?: number[]; processes?: string[] }
   | { op: "pong"; at: number }
   | Ext;
 

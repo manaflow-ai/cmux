@@ -24,6 +24,8 @@ const WAKE_FRESH_MS = 5 * 60_000;
 const DROP_RESPONSE = new Set(["content-encoding", "content-length", "transfer-encoding", "connection"]);
 
 export type ModelProxy = {
+  /** Loopback port the relay listens on (excluded from user workload listening ports). */
+  readonly port: number;
   /** Takes a route value (base URL or token) out of the env path. False when `key` is not one of the route's. */
   take(key: string, value: string): boolean;
   /**
@@ -106,6 +108,7 @@ function start(env: Record<string, string | undefined>): ModelProxy {
     env[f.token] = "cloud-ts-model-route"; // a placeholder: the relay puts the real route token on each request
   }
   return {
+    port: server.port!,
     take(key, value) {
       if (!(MODEL_ROUTE_ENV_KEYS as readonly string[]).includes(key)) return false;
       route.set(key as RouteKey, value.replace(/\/+$/, ""));

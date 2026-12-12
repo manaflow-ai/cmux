@@ -415,6 +415,7 @@ impl Hub {
             evict_tried_at: AtomicU64::new(0),
             start_for: std::sync::atomic::AtomicU8::new(0),
             hibernated_at: AtomicU64::new(hibernated_at),
+            cloud_wake_at: AtomicU64::new(0),
             idle_rhythm: StdMutex::new(idle_rhythm),
             wake_cause: StdMutex::new(None),
             policy_refusal: Default::default(),

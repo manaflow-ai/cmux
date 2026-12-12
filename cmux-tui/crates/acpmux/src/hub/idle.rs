@@ -76,6 +76,9 @@ const IDLE_EXITS_AT_ONCE: usize = 16;
 /// before the idle pass ends it. While it is at work each pass that finds it busy starts the
 /// period again, so a marked agent costs at most one gate check (and census) per period.
 const QUIET_RESPAWN: std::time::Duration = std::time::Duration::from_secs(30);
+const CLOUD_V2_WAKE_EVERY_NS: u64 = 30 * 1_000_000_000;
+// timeout: cloud wake is best-effort; a slow bridge must not hold the local focus or typing path.
+const CLOUD_V2_WAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// [`QUIET_RESPAWN`]; debug builds read `ACPMUX_TEST_QUIET_RESPAWN_MS` (the integration tests'
 /// seam). Release builds have no seam.
@@ -748,6 +751,10 @@ impl Hub {
         session.start_for.store(super::host_level::FOR_A_PERSON, Ordering::SeqCst);
         // The person asked for it: what a daemon start held in its protected folder goes on.
         self.release_protected_hold(session);
+        if session.read_meta(|m| m.harness == crate::config::CLOUD_V2_PROFILE) {
+            self.wake_cloud_v2(session, web, cause);
+            return;
+        }
         let stops = session.stops.load(Ordering::SeqCst);
         if session.hibernated_at.load(Ordering::SeqCst) == 0
             || session.status() == SessionStatus::Closed
@@ -771,6 +778,100 @@ impl Hub {
             }
             hub.wake_cause(&session, cause);
             let _ = hub.child_for_since(&session, stops).await;
+        });
+    }
+
+    /// Wakes a `cloud-v2` chat's bridge (if hibernated) and sends `cloud_wake` so its remote Cloud
+    /// machine starts waking as soon as the person focuses, opens or types into the chat, before
+    /// the next prompt. Runs directly from the daemon on `_acpmux/attach`, `_acpmux/view`
+    /// (attending) and `_acpmux/typing`, so focusing a workspace needs no pane gesture ticket.
+    fn wake_cloud_v2(self: &Arc<Self>, session: &Arc<Session>, web: bool, cause: &'static str) {
+        if session.status() == SessionStatus::Closed
+            || self.stopping.load(Ordering::SeqCst)
+            || session.moving().is_some()
+            || session.read_meta(|m| m.watching.is_some() || m.agent_session_id.is_none())
+        {
+            return;
+        }
+        let hibernated = session.hibernated_at.load(Ordering::SeqCst) != 0;
+        let now = self.clock_now();
+        let prev = session.cloud_wake_at.load(Ordering::SeqCst);
+        let in_cooldown = prev != 0 && now.saturating_sub(prev - 1) < CLOUD_V2_WAKE_EVERY_NS;
+        if !hibernated && in_cooldown {
+            return;
+        }
+        let stops = session.stops.load(Ordering::SeqCst);
+        let hub = self.clone();
+        let session = session.clone();
+        self.scope.spawn_until_cancelled("wake-cloud-v2", async move {
+            if !hub.folder_trusted(&session, web).await
+                || session.stops.load(Ordering::SeqCst) != stops
+                || session.status() == SessionStatus::Closed
+                || session.moving().is_some()
+            {
+                return;
+            }
+            if session.hibernated_at.load(Ordering::SeqCst) != 0 {
+                hub.wake_cause(&session, cause);
+            }
+            let child = match hub.child_for_since(&session, stops).await {
+                Ok(child) => child,
+                Err(e) => {
+                    tracing::debug!(
+                        session = %session.id,
+                        cause,
+                        "cloud-v2 wake: bridge unavailable: {}",
+                        e.message
+                    );
+                    return;
+                }
+            };
+            if session.stops.load(Ordering::SeqCst) != stops
+                || session.status() == SessionStatus::Closed
+                || session.moving().is_some()
+            {
+                return;
+            }
+            let Some(agent_sid) = session.read_meta(|m| m.agent_session_id.clone()) else {
+                return;
+            };
+            let _use = session.harness_use.read().await;
+            let attached =
+                session.child.lock().await.as_ref().is_some_and(|c| Arc::ptr_eq(c, &child));
+            if !attached {
+                return;
+            }
+            let at = hub.clock_now();
+            let mut last = session.cloud_wake_at.load(Ordering::SeqCst);
+            loop {
+                if last != 0 && at.saturating_sub(last - 1) < CLOUD_V2_WAKE_EVERY_NS {
+                    return;
+                }
+                match session.cloud_wake_at.compare_exchange_weak(
+                    last,
+                    at.saturating_add(1),
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    Ok(_) => break,
+                    Err(actual) => last = actual,
+                }
+            }
+            let params = json!({
+                "sessionId": agent_sid,
+                "configId": "cloud_wake",
+                "value": cause,
+            });
+            match child
+                .request_within(method::SESSION_SET_CONFIG_OPTION, params, CLOUD_V2_WAKE_TIMEOUT)
+                .await
+            {
+                Some(Ok(_)) => {}
+                Some(Err(e)) => {
+                    tracing::debug!(session = %session.id, cause, "cloud-v2 wake: {}", e.message)
+                }
+                None => tracing::debug!(session = %session.id, cause, "cloud-v2 wake timed out"),
+            }
         });
     }
 

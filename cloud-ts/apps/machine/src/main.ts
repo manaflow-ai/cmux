@@ -20,6 +20,10 @@ import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
 import { resolveTermCwd } from "./term-cwd.ts";
+import { sshdPort } from "./ext/net.ts";
+import { projectionPorts } from "./ext/projection.ts";
+import { viewedTermPids } from "./ext/term.ts";
+import { probeMachineWorkload } from "./workload.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -336,6 +340,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
           version: PROTOCOL_VERSION,
           warm: warmCounts(),
           harnesses: harnesses(),
+          workload: true,
           bootMs: Math.round(Date.now() - bootT0),
         } satisfies FromMachine),
       );
@@ -595,6 +600,29 @@ async function handle(m: ToMachine) {
     case "harness.probe":
       hosts[m.agent]?.probe?.();
       return sendWarm();
+    case "workload": {
+      const ownPorts = new Set<number>(projectionPorts());
+      if (modelProxy?.port) ownPorts.add(modelProxy.port);
+      const directPort = modelDirect.port();
+      if (directPort) ownPorts.add(directPort);
+      const ssh = sshdPort();
+      if (ssh) ownPorts.add(ssh);
+
+      const viewedShellPids = [
+        ...viewedTermPids(),
+        ...[...terms.values()]
+          .filter((t) => !t.closing && t.proc?.pid > 0)
+          .map((t) => t.proc!.pid),
+      ];
+
+      const result = await probeMachineWorkload({
+        ownPid: process.pid,
+        ownPorts,
+        viewedShellPids,
+        localHome: process.env.CLOUD_TS_LOCAL ? home : undefined,
+      });
+      return send({ op: "workload.result", reqId: m.reqId, ...result });
+    }
     case "term.open": {
       // Asked twice (the control plane asks again when the link dropped before the first bytes, and a client
       // whose socket closed asks for its terminal again): one shell.
