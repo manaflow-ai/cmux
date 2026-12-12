@@ -5,7 +5,7 @@
 # zig-packages GitHub release), also kept in the CI cache bucket (r2-cache.sh), so a build whose
 # release downloads GitHub refuses still gets every package without leaving hosts we control.
 #
-# Why: nightly run 45776501690 (job 139764481921, Mac cmux15 with a cold ~/.cache/zig) failed at
+# Why: nightly run 45776501690 (job 139764481921, the signer Mac with a cold ~/.cache/zig) failed at
 # "Build the cmux-next source archive": every one of the 40 mirror downloads failed while the run's
 # GitHub token had 0 of its 5000 REST calls left and setup-bun's github.com download got a 403, and
 # mirror-only Zig then refused each package (no ship without the Ghostty license tree).

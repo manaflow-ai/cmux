@@ -288,6 +288,16 @@ impl Swap {
         fs::rename(&self.staged, &self.aside).map_err(|e| format!("{}: {e}", self.staged.display()))
     }
 
+    /// Whether the staged helper was built before the installed one: the executables' mtimes,
+    /// which a DMG, ditto and the zip all carry over from the build. `None` when either can't be
+    /// read (the caller then goes on as before).
+    pub(super) fn staged_is_older(&self) -> Option<bool> {
+        let built = |bundle: &Path| {
+            fs::metadata(bundle.join("Contents/MacOS").join(EXECUTABLE)).and_then(|m| m.modified()).ok()
+        };
+        Some(built(&self.staged)? < built(&self.installed)?)
+    }
+
     /// Puts the installed bundle from before the swap back (a later check failed).
     pub(super) fn put_back(&self) -> Result<(), String> {
         // One exchange as in `swap`: `aside` then holds the rejected bundle, removed with the staging.

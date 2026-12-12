@@ -84,10 +84,9 @@ fn run(m: &str, params: &Value) -> Result<Value, RpcError> {
             )
             .map_err(RpcError::invalid_params)?;
             made.name = name;
-            crate::machine_files::with_store(|store, _| {
-                store.grants.push(made.clone());
-                json!({"grant": made})
-            })
+            crate::machine_files::with_store(
+                |store, now| json!({"grant": store.add_grant(made, now)}),
+            )
             .map_err(store_error)
         }
         method::MUX_READ_GRANT_ANSWER => {

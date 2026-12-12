@@ -139,14 +139,14 @@ class Decide(unittest.TestCase):
         out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/same_tree_reuse.py"), "decide",
                               "--keys", json.dumps({"kit-tests": self.key}), "--hits", "kit-tests=true",
                               "--receipts", str(self.receipts), "--audit-percent", "0"],
-                             capture_output=True, text=True, check=True, env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin"})).stdout
+                             capture_output=True, text=True, check=True, env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin"}), stdin=subprocess.DEVNULL).stdout
         self.assertTrue(out.startswith("same_tree="), out)
         self.assertTrue(json.loads(out.split("=", 1)[1])["kit-tests"]["reuse"])
 
     def test_cli_receipt_refuses_another_jobs_key(self):
         result = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/same_tree_reuse.py"), "receipt",
                                  "--job", "other", "--key", self.key, "--out", str(self.receipts / "x")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 1)
 
 
@@ -216,12 +216,34 @@ class Repository(unittest.TestCase):
         config = json.loads(s.CONFIG.read_text())
         self.assertEqual(s.check(ROOT, config), [])
 
-    def test_the_deny_list_has_reasons_and_the_wired_list_is_not_empty(self):
+    def test_the_deny_list_has_reasons(self):
+        # The wired list may be empty: cmux-next-ios-kit.yml, its one entry, became push/dispatch only, and the
+        # wiring rules stay held by Rules.test_wiring_is_checked.
         config = json.loads(s.CONFIG.read_text())
-        self.assertTrue(config["wired"])
         for name, entries in config["deny"].items():
             for job, reason in entries.items():
                 self.assertGreater(len(reason), 10, f"{name}: {job}")
+
+    def test_write_brings_a_stale_list_up_to_the_workflows_and_keeps_written_reasons(self):
+        """`check --write` (synced): a gone workflow or job is dropped, a new job is denied with its first blocker or
+        as eligible, a reason a person wrote stays, a wired entry stays while its job runs on pull requests."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github" / "workflows").mkdir(parents=True)
+            (root / ".github" / "workflows" / "w.yml").write_text(json.dumps(WORKFLOW))
+            (root / ".github" / "workflows" / "push.yml").write_text('{"on": {"push": {}}, "jobs": {"a": {}}}')
+            stale = {"_doc": "d", "wired": {"w.yml": {"host": "host", "jobs": ["pure", "gone"]},
+                                            "push.yml": {"host": "h", "jobs": ["a"]}},
+                     "deny": {"w.yml": {"secret": "a reason a person wrote", "gone": "x" * 20},
+                              "push.yml": {"a": "x" * 20}}}
+            out = s.synced(root, stale)
+            self.assertEqual(out["wired"], {"w.yml": {"host": "host", "jobs": ["pure"]}})
+            self.assertEqual(set(out["deny"]), {"w.yml"})
+            self.assertEqual(out["deny"]["w.yml"]["secret"], "a reason a person wrote")
+            self.assertNotIn("gone", out["deny"]["w.yml"])
+            self.assertEqual(out["deny"]["w.yml"]["legs"], "matrix: a job-level skip cannot see one leg's receipt")
+            self.assertEqual(s.synced(root, out), out)
+            self.assertEqual([e for e in s.check(root, out) if "neither" in e or "remove" in e], [])
 
     def test_an_unlisted_job_is_named(self):
         config = json.loads(s.CONFIG.read_text())

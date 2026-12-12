@@ -55,6 +55,20 @@ pub(crate) fn app_token(team: &str) -> Result<AppToken, String> {
 /// [`app_token`] for `team`, or for the app's current team when `None` (`cmux spill`'s Cloud
 /// machine whose row names no team).
 pub(crate) fn app_token_in(team: Option<&str>) -> Result<AppToken, String> {
+    let value = app_token_answer(team)?;
+    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+    let token = text("access_token").filter(|token| !token.trim().is_empty());
+    match (token, text("team"), text("api_origin")) {
+        (Some(token), Some(team), Some(api_origin)) => {
+            Ok(AppToken { token: zeroize::Zeroizing::new(token), team, api_origin })
+        }
+        _ => Err("the app's auth.token answer is incomplete".to_owned()),
+    }
+}
+
+/// The app's whole `auth.token` answer for `team` (the app's current team when `None`): what
+/// `cmux --json auth token` prints, expiry included. `Err` as [`app_token_in`].
+pub(crate) fn app_token_answer(team: Option<&str>) -> Result<Value, String> {
     let global = GlobalArgs::default();
     let mut stream = super::app::connect_command(&global).map_err(|error| {
         error.get("code").and_then(Value::as_str).unwrap_or("app.unreachable").to_owned()
@@ -65,17 +79,8 @@ pub(crate) fn app_token_in(team: Option<&str>) -> Result<AppToken, String> {
         Value::Object(request(team)),
         AUTH_TOKEN_TIMEOUT,
     )?;
-    let value = answer.map_err(|error| {
-        error.get("code").and_then(Value::as_str).unwrap_or("refused").to_owned()
-    })?;
-    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-    let token = text("access_token").filter(|token| !token.trim().is_empty());
-    match (token, text("team"), text("api_origin")) {
-        (Some(token), Some(team), Some(api_origin)) => {
-            Ok(AppToken { token: zeroize::Zeroizing::new(token), team, api_origin })
-        }
-        _ => Err("the app's auth.token answer is incomplete".to_owned()),
-    }
+    answer
+        .map_err(|error| error.get("code").and_then(Value::as_str).unwrap_or("refused").to_owned())
 }
 
 /// `cmux auth …`. `None` for any other command.

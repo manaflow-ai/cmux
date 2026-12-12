@@ -236,7 +236,7 @@ class FetchScriptMirrorOnly(unittest.TestCase):
             env = {"PATH": f"{t / 'bin'}:/usr/bin:/bin", "HOME": tmp, "FAKE_ZIG_LOG": str(log),
                    "CMUX_ZIG_SEED": "0", "ZIG_GLOBAL_CACHE_DIR": str(t / "cache"), **env_extra}
             subprocess.run(["bash", str(ROOT / "scripts/ci/fetch-ghostty-zig-packages.sh"), str(t / "src")],
-                           env=env, check=True, capture_output=True)
+                           env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
             return log.read_text()
 
     def test_ci_runs_zig_with_no_route_out(self):

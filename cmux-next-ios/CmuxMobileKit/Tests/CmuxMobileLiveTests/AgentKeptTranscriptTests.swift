@@ -47,8 +47,11 @@ import Testing
         let key = try #require(AgentTranscriptCache.key(accountID: "acct", macID: "mac1", tabID: "s7"))
         let text = String(repeating: "A dash \u{2014} a quote \u{201C}here\u{201D}, an emoji \u{1F600}, a slash / and a \\\\ backslash.\\n", count: 40)
         var records: [JSONValue] = []
+        // Each prompt carries its `msg`, as acpmux's records do: `AgentTranscriptCache.isPrompt` starts a turn only at a
+        // `user_message` with one, and a head with no prompt in it is not written (kit run 48238525992: no head file).
         for turn in 0 ..< 60 {
             records.append(.object(["seq": .number(Double(turn * 3 + 1)), "kind": .string("user_message"), "at": .number(1_796_600_000_123.5),
+                                    "msg": .object(["turnId": .string("t\(turn)")]),
                                     "text": .string("prompt \(turn)"), "flags": .array([.bool(true), .bool(false), .null])]))
             records.append(.object(["seq": .number(Double(turn * 3 + 2)), "kind": .string("agent_message"),
                                     "msg": .object(["params": .object(["update": .object(["sessionUpdate": .string("agent_message_chunk"),
@@ -148,7 +151,9 @@ import Testing
         #expect(store.turns.map(\.id) == ["t0", "t1", "t2", "t3", "t4", "t5", "t6"])
         let attach = try #require(requests.all.first { $0.method == "_acpmux/attach" })
         #expect((attach.params["afterSeq"] as? NSNumber)?.intValue == 25)
-        #expect(attach.params["maxBytes"] == nil)
+        // Tail-first and capped as an open is: a kept copy too far behind then opens on this page.
+        #expect(attach.params["beforeSeq"] != nil)
+        #expect(attach.params["maxBytes"] != nil)
     }
 
     /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load

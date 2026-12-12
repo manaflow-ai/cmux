@@ -43,6 +43,7 @@ fn seed(machine: Option<&str>) -> Record {
         filling: None,
         hop: None,
         snapshot: None,
+        promoted: None,
     }
 }
 

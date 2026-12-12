@@ -120,13 +120,13 @@ nonisolated enum PageBackground {
             }
             break;
           }
-          const sampleTop = () => {
+          const sampleRow = (y) => {
             const w = window.innerWidth || 0;
             if (w < 60 || !document.elementsFromPoint) return null;
-            const xs = [12, Math.floor(w * 0.15), Math.floor(w * 0.5), Math.floor(w * 0.85), Math.max(12, w - 12)];
+            const xs = [12, Math.floor(w * 0.2), Math.floor(w * 0.5), Math.floor(w * 0.8), Math.max(12, w - 12)];
             const samples = [];
             for (const x of xs) {
-              const els = document.elementsFromPoint(x, 1);
+              const els = document.elementsFromPoint(x, y);
               let rgb = docRGB.slice();
               let blocked = false;
               for (let i = els.length - 1; i >= 0; i--) {
@@ -153,12 +153,13 @@ nonisolated enum PageBackground {
               }
               samples.push(blocked ? null : rgb);
             }
-            const left = samples[0], right = samples[4];
-            if (!left || !right) return null;
-            const near = (a, b) => a && b && Math.abs(a[0] - b[0]) <= 6 && Math.abs(a[1] - b[1]) <= 6 && Math.abs(a[2] - b[2]) <= 6;
-            if (!near(left, right)) return null;
-            const matching = samples.filter((s) => near(s, left)).length;
-            return matching >= 4 ? left : null;
+            const valid = samples.filter(Boolean);
+            if (valid.length < 4) return null;
+            const near = (a, b) => a && b && Math.abs(a[0] - b[0]) <= 3 && Math.abs(a[1] - b[1]) <= 3 && Math.abs(a[2] - b[2]) <= 3;
+            const anchor = samples[2] || samples[3] || samples[1];
+            if (!anchor) return null;
+            const matching = valid.filter((s) => near(s, anchor)).length;
+            return matching >= 4 ? anchor : null;
           };
           const metaTheme = () => {
             for (const m of document.querySelectorAll('meta[name="theme-color" i]')) {
@@ -169,8 +170,9 @@ nonisolated enum PageBackground {
             }
             return null;
           };
-          const chrome = sampleTop() || metaTheme() || docRGB;
-          const hasViewport = (window.innerWidth || 0) >= 60;
+          const bodyEmpty = !document.body || (document.body.childElementCount === 0 && (document.body.textContent || '').trim().length === 0);
+          const chrome = bodyEmpty ? null : (sampleRow(1) || sampleRow(4) || metaTheme() || docRGB);
+          const hasViewport = !bodyEmpty && (window.innerWidth || 0) >= 60;
           return [bg, chrome, hasViewport];
         })()
         """
@@ -195,12 +197,14 @@ nonisolated enum PageBackground {
     }
 
     /// Parses `[bg, chrome, hasViewport]`, `[bg, chrome]` from `appearanceScript`, or a legacy `backdropScript` answer.
+    /// A legacy `[r, g, b]` is three numbers, which the tuple shape never is (its `bg` is an array, a string or null), so
+    /// it reads as the color, not as a tuple whose `bg` is the number `r` (base red: a navy page settled white).
     static func parseAppearance(from value: BrowserJSValue, darkCanvasARGB: UInt32) -> ParsedAppearance {
-        if case .array(let pair) = value, pair.count >= 2 {
+        if case .array(let pair) = value, pair.count >= 2, rgbARGB(from: value) == nil {
             let bgVal = pair[0]
             let bg = rgbARGB(from: bgVal)
             let dark = canvasDark(from: bgVal)
-            let chrome = rgbARGB(from: pair[1]) ?? bg ?? dark.map { $0 ? darkCanvasARGB : engineDefaultARGB }
+            let chrome = pair[1] == .null ? nil : (rgbARGB(from: pair[1]) ?? bg ?? dark.map { $0 ? darkCanvasARGB : engineDefaultARGB })
             let hasViewport: Bool
             if pair.count >= 3, case .bool(let flag) = pair[2] { hasViewport = flag } else { hasViewport = true }
             return ParsedAppearance(backdrop: bg, canvasDark: dark, chrome: chrome, isNullBackdrop: bgVal == .null, hasViewport: hasViewport)

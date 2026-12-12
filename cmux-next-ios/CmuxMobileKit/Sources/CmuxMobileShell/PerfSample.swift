@@ -1,5 +1,5 @@
 // DEBUG and Demo builds only: the performance monitor's readings (Settings > Developer > Performance).
-#if DEBUG
+#if os(iOS) && DEBUG
 import Darwin
 import Foundation
 import os

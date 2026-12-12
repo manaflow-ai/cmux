@@ -29,7 +29,7 @@ extension ControlSocketServer {
     /// `acceptQueue`, the queue of the old listener's accept handler, so the
     /// swap never races an accept pausing on descriptor exhaustion.
     func restoreSocket() -> Bool {
-        guard isRunning else { return true }
+        guard let restoring = state.withLock({ $0.listenerHandle }) else { return true }
         let path = configuration.path
         var info = stat()
         if lstat(path, &info) == 0 {
@@ -59,7 +59,7 @@ extension ControlSocketServer {
         let (source, identity, handle) = made
         let watch = makeAcceptWatch(handle)
         let old: (old: any DispatchSourceRead, watch: (any DispatchSourceRead)?)? = state.withLock { state in
-            guard let old = state.listener else { return nil }  // stopped meanwhile
+            guard state.listenerHandle === restoring, let old = state.listener else { return nil }
             if state.acceptSuspended { old.resume() }  // a suspended source never runs its cancel handler
             if state.acceptWatchSuspended { state.acceptWatch?.resume() }
             state.acceptSuspended = false

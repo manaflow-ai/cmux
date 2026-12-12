@@ -70,8 +70,8 @@ struct MoveTabToNewSplitKeyTurnTests {
         }
     }
 
-    /// The app with one window showing the pane, on a daemon that advertises `capabilities` and never answers.
-    private static func shown(capabilities: [String] = served) async throws -> Shown {
+    /// The app with one window showing the pane (or `showing`'s panes), on a daemon that advertises `capabilities` and never answers.
+    private static func shown(capabilities: [String] = served, showing: DaemonTree = tree()) async throws -> Shown {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
@@ -85,12 +85,13 @@ struct MoveTabToNewSplitKeyTurnTests {
         try #require(services.daemon.connection != nil, "the service never took the connection")
         let store = services.daemon.store
         store.connectionState = .connected(identity)
-        store.apply(snapshot: tree())
+        store.apply(snapshot: showing)
+        let count = showing.workspaces.flatMap(\.screens).flatMap(\.panes).count
         let controller = try #require(services.windows.openWindow(workspaces: [workspace], frame: CGRect(x: 200, y: 200, width: 1600, height: 900)))
         // test-wait: the window shows the workspace's pane once its content controller builds it.
-        for _ in 0..<200 where controller.workspaceContent?.panes.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<200 where controller.workspaceContent?.panes.count != count { try await Task.sleep(for: .milliseconds(10)) }
         let content = try #require(controller.workspaceContent)
-        try #require(content.panes.count == 1, "the window never showed the workspace's pane")
+        try #require(content.panes.count == count, "the window never showed the workspace's pane")
         content.contentView.layoutSubtreeIfNeeded()
         let source = try #require(content.panes.values.first { $0.pane.handle == pane })
         PaneHandlers.focus(source.layoutPaneID, in: content)
@@ -218,5 +219,111 @@ struct MoveTabToNewSplitKeyTurnTests {
         #expect(shown.paneCount == 1 && shown.standIns.isEmpty, "a stand-in showed for a daemon that cannot take its id")
         #expect(shown.pendingSplits == 0)
         #expect(shown.store.pane(Self.pane)?.tabs.map(\.surface) == [Self.stays, Self.moves])
+    }
+}
+
+/// A drag's drop on a pane's edge zone is the same move (`TabDragSession.executeTab`, `.newSplit`: `roomDecided`), and it
+/// shows in the drop's turn as the key's does. Before, a drop always waited for the daemon's reply: the pane the tab
+/// was dragged out of kept its whole room until the reply, and the new pane came only then. A drop the daemon cannot
+/// make as shown (a pane's only tab, which closes its pane) still waits.
+extension MoveTabToNewSplitKeyTurnTests {
+    /// What a drag's settle heard, in order.
+    @MainActor private final class Settles { var values: [Bool] = [] }
+
+    private static let other = DaemonPaneID(rawValue: 2), third = SurfaceID(rawValue: 3)
+
+    /// Two panes side by side: the pane with two tabs, and one more with a tab of its own.
+    private static func twoPanes() -> DaemonTree {
+        let split = LayoutNode.split(id: CmuxNextDaemon.SplitID(rawValue: 10), resourceID: ResourceID(rawValue: "split_" + String(repeating: "a", count: 32)),
+                                     direction: .right, ratio: 0.5, a: .leaf(pane), b: .leaf(other))
+        let panes = [PaneSnapshot(id: pane, tabs: [stays, moves].map { TabSnapshot(surface: $0, title: "~") }),
+                     PaneSnapshot(id: other, tabs: [TabSnapshot(surface: third, title: "~")])]
+        var tree = DaemonTree(registryID: "s-local", workspaces: [
+            WorkspaceSnapshot(id: WorkspaceHandle(rawValue: 1), key: WorkspaceKey(rawValue: workspace), name: "move tab",
+                              screens: [ScreenSnapshot(id: screen, active: true, activePane: pane, layout: split, panes: panes)]),
+        ])
+        tree.personal = PersonalState(workspaces: [PersonalWorkspace(sessionID: "s-local", workspaceKey: WorkspaceKey(rawValue: workspace), index: 0)])
+        return tree
+    }
+
+    /// The drop of tab `surface` on `edge` of pane `target`, as a tab drag's commit makes it.
+    private static func drop(_ shown: Shown, _ surface: SurfaceID = moves, on target: DaemonPaneID = pane, edge: PaneEdge,
+                             settle: @escaping @MainActor (Bool) -> Void = { _ in }) throws {
+        let tab = try #require(shown.store.tab(surface: surface), "the store has no tab to drop")
+        let onto = try #require(shown.store.pane(target), "the store has no pane to drop on")
+        TabMoves.toNewSplit(tab, pane: onto, edge: edge, services: shown.services, roomDecided: true, completion: settle)
+    }
+
+    /// Each edge zone of the tab's own pane: when the drop's turn ends the window shows the new pane on that edge,
+    /// and it holds the dropped tab.
+    @Test(arguments: [PaneEdge.left, .right, .top, .bottom])
+    func aDropOnAnEdgeOfItsOwnPaneShowsTheNewPaneInTheDropsTurn(edge: PaneEdge) async throws {
+        let shown = try await Self.shown()
+        defer { shown.close() }
+        try #require(shown.paneCount == 1 && shown.standIns.isEmpty)
+
+        // One main-actor turn, no await: the daemon cannot have answered.
+        try Self.drop(shown, edge: edge)
+        #expect(shown.paneCount == 2, "the window shows no new pane when the drop's turn ends: \(shown.paneCount) pane(s)")
+        let standIn = try #require(shown.standIns.first, "the store holds no new pane when the drop's turn ends")
+        #expect(standIn.tabs.map(\.surface) == [Self.moves], "the new pane does not hold the dropped tab: \(standIn.tabs.map(\.surface))")
+        #expect(shown.store.pane(Self.pane)?.tabs.map(\.surface) == [Self.stays], "the dropped tab is still in its old pane")
+        let first = edge == .left || edge == .top
+        #expect(shown.order == (first ? [standIn.handle, Self.pane] : [Self.pane, standIn.handle]), "the new pane is not on the \(edge.rawValue) edge: \(shown.order)")
+        #expect(shown.pendingSplits == 1, "the drop is not a pending intent: \(shown.store.pendingIntents)")
+    }
+
+    /// A tab dropped on the edge of another pane: the new pane shows beside that pane in the drop's turn, and the
+    /// tab's own pane keeps its other tab.
+    @Test(arguments: [PaneEdge.left, .right, .top, .bottom])
+    func aDropOnAnEdgeOfAnotherPaneShowsTheNewPaneInTheDropsTurn(edge: PaneEdge) async throws {
+        let shown = try await Self.shown(showing: Self.twoPanes())
+        defer { shown.close() }
+        try #require(shown.paneCount == 2 && shown.standIns.isEmpty)
+
+        try Self.drop(shown, on: Self.other, edge: edge)
+        #expect(shown.paneCount == 3, "the window shows no new pane when the drop's turn ends: \(shown.paneCount) pane(s)")
+        let standIn = try #require(shown.standIns.first, "the store holds no new pane when the drop's turn ends")
+        #expect(standIn.tabs.map(\.surface) == [Self.moves])
+        #expect(shown.store.pane(Self.pane)?.tabs.map(\.surface) == [Self.stays] && shown.store.pane(Self.other)?.tabs.map(\.surface) == [Self.third])
+        let first = edge == .left || edge == .top
+        #expect(shown.order == (first ? [Self.pane, standIn.handle, Self.other] : [Self.pane, Self.other, standIn.handle]),
+                "the new pane is not on the \(edge.rawValue) edge of the pane it was dropped on: \(shown.order)")
+    }
+
+    /// A refused drop: the new pane goes, the tab is back in its pane at its place, and the drag hears one refusal,
+    /// which is what restores its source strip (`TabDragLifecycle.settle`).
+    @Test func aRefusedDropTakesThePaneOutAndPutsTheTabBack() async throws {
+        let shown = try await Self.shown(showing: Self.twoPanes())
+        defer { shown.close() }
+        let heard = Settles()
+        var dropped = false
+        let work = shown.services.registry.capturingWork {
+            dropped = (try? Self.drop(shown, on: Self.other, edge: .bottom) { heard.values.append($0) }) != nil
+        }
+        #expect(dropped)
+        try #require(shown.paneCount == 3 && shown.standIns.count == 1, "the pane does not show before the daemon's answer, so there is nothing to take back")
+        for task in work { _ = await task.value }
+
+        #expect(heard.values == [false], "the drag did not hear one refusal: \(heard.values)")
+        let back = await Self.eventually { shown.paneCount == 2 }
+        #expect(back, "the window still shows the new pane after the daemon refused the drop: \(shown.paneCount) pane(s)")
+        #expect(shown.standIns.isEmpty, "the store still holds the stand-in pane")
+        #expect(shown.store.pane(Self.pane)?.tabs.map(\.surface) == [Self.stays, Self.moves], "the tab is not back where it was")
+        #expect(shown.order == [Self.pane, Self.other], "the layout still shows the refused split: \(shown.order)")
+        #expect(shown.store.pendingIntents.isEmpty, "the refused drop is still pending")
+        let moved = try #require(shown.store.tab(surface: Self.moves))
+        #expect(!shown.source.stripModel.departures.contains(StripTabID(moved.id)), "the refused drop left the tab marked as leaving its strip")
+    }
+
+    /// A pane's only tab dropped on another pane's edge closes its pane: the daemon's layout says what that leaves, so
+    /// nothing shows before its reply.
+    @Test func aDropOfAPanesOnlyTabStillWaitsForTheDaemon() async throws {
+        let shown = try await Self.shown(showing: Self.twoPanes())
+        defer { shown.close() }
+        try Self.drop(shown, Self.third, on: Self.pane, edge: .bottom)
+        #expect(shown.paneCount == 2 && shown.standIns.isEmpty, "a stand-in showed for a drop that closes a pane")
+        #expect(shown.pendingSplits == 0)
+        #expect(shown.store.pane(Self.other)?.tabs.map(\.surface) == [Self.third])
     }
 }

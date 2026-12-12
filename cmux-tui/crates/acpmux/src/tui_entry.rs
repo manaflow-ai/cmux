@@ -42,7 +42,7 @@ pub async fn run(client: Arc<Client>, session: Option<String>) -> Result<()> {
                 "acpmux: this acpmux is headless (no terminal UI) and no `cmux` with acpmux was found: \
                  streaming the session as `acpmux attach --plain`"
             );
-            crate::cli::output::plain_attach(client, &id).await
+            crate::output::plain_attach(client, &id).await
         }
         None => Err(anyhow::anyhow!(
             "this acpmux is headless (no terminal UI) and no `cmux` with acpmux was found: list sessions with \

@@ -73,7 +73,7 @@
 
   // Flat panes behind one-pixel lines; the title area in the sidebar's tone; the focused pane is
   // marked by its tab and a one-pixel ring.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "oneColor",
   "appearance.focusIndicator": "both",

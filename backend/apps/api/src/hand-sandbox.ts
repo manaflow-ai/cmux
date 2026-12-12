@@ -72,7 +72,7 @@ export const createSandbox = async (env: Env, caller: HandCaller, name: string, 
   }
   const live = (await indexStub(env, caller.user).listHands()).filter((h) => h.sandbox && h.revoked_at === null).length
   if (live >= maxSandboxes(env)) return { ok: false, error: { code: "hand.sandbox_limit", message: `you have ${live} sandboxes (the most is ${maxSandboxes(env)}); remove one first` } }
-  const minted = await mintPairCode(env, caller, name, origin)
+  const minted = await mintPairCode(env, caller, name, origin, "sandbox", team)
   if (!minted.ok) return minted
   const { hand, code } = minted.value
   const stub = handStub(env, hand)

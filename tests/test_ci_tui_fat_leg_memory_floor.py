@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 import sys
 import tempfile
 import unittest
@@ -37,7 +38,8 @@ def guard() -> dict:
     raise AssertionError(f"no '{STEP}' step in the build job of cmux-tui-build-package.yml")
 
 
-def run_guard(mem_total_gib: int, chain: dict[str, str], rel: str) -> subprocess.CompletedProcess:
+def run_guard(mem_total_gib: int, chain: dict[str, str], rel: str, wait: str = "0",
+              grow: tuple[str, str] | None = None) -> subprocess.CompletedProcess:
     """The step's script against a fake /proc and cgroup tree: CHAIN maps a cgroup path to its memory.max."""
     with tempfile.TemporaryDirectory() as tmp:
         proc, cg = Path(tmp, "proc"), Path(tmp, "cgroup")
@@ -51,8 +53,17 @@ def run_guard(mem_total_gib: int, chain: dict[str, str], rel: str) -> subprocess
             (d / "memory.max").write_text(value + "\n")
         step = guard()
         env = {**os.environ, **step["env"], "PROC_ROOT": str(proc), "CGROUP_ROOT": str(cg),
-               "FAT_LEG_TARGET": "x86_64-unknown-linux-musl", "RUNNER_NAME": "slot-1"}
-        return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+               "FAT_LEG_TARGET": "x86_64-unknown-linux-musl", "RUNNER_NAME": "slot-1",
+               "FAT_LEG_RESIZE_WAIT_S": wait}
+        if grow is None:
+            return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+        # the controller resizes the unit while the check waits
+        proc_ = subprocess.Popen(["bash", "-c", step["run"]], env=env, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True)
+        time.sleep(1)
+        (cg / grow[0].lstrip("/") / "memory.max").write_text(grow[1])
+        out, err = proc_.communicate(timeout=60)
+        return subprocess.CompletedProcess(proc_.args, proc_.returncode, out, err)
 
 
 class FatLegMemoryFloor(unittest.TestCase):
@@ -88,6 +99,18 @@ class FatLegMemoryFloor(unittest.TestCase):
 
     def test_an_uncapped_small_machine_fails(self) -> None:
         self.assertEqual(run_guard(16, {"/": "max"}, "/").returncode, 1)
+
+    def test_a_warm_elastic_unit_resized_while_the_check_waits_passes(self) -> None:
+        unit = "/cmux.slice/cmux-ci.slice/cmux-el-host-el-0a1b2c3d.service"
+        out = run_guard(125, {unit: str(8 * GIB)}, unit, wait="30", grow=(unit, str(56 * GIB)))
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("56.0 GiB for this job", out.stdout)
+
+    def test_a_small_cap_that_is_not_an_elastic_units_fails_without_waiting(self) -> None:
+        started = time.monotonic()
+        out = run_guard(125, {"/oer.slice": str(12 * GIB)}, "/oer.slice", wait="30")
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_its_failure_is_a_setup_failure_the_run_retries(self) -> None:
         job = {"conclusion": "failure", "runner_name": "slot-1",

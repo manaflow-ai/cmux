@@ -11,6 +11,8 @@ final class PaletteActionsMenuView: NSView {
     var onRun: ((Int) -> Void)?
     /// The pointer moved onto the row at this index: the selection follows it.
     var onHover: ((Int) -> Void)?
+    /// A press off the rows (the filter's row, the title): typing goes on into the filter.
+    var onFocusFilter: (() -> Void)?
 
     /// The panel's material: glass, or opaque under Reduce Transparency.
     let glass = Glass.makeMenuPanel(cornerRadius: PaletteLayout.actionsMenuCornerRadius)
@@ -20,6 +22,11 @@ final class PaletteActionsMenuView: NSView {
     /// Shown in the one row a filter that matches nothing keeps, instead of a blank row.
     private let empty = PaletteText.label(PaletteLayout.rowFont, tone: .secondary)
     private let separator = NSView()
+    /// The filter's caret: the system's insertion point, so it blinks as a text field's does. It stands after the
+    /// typed text, or before the placeholder when nothing is typed. Typing reaches the filter through the palette's
+    /// keys (`PaletteKeyMap`), so the panel draws the caret the search field would.
+    private let caret = NSTextInsertionIndicator()
+    private var filterText = ""
     private var rowViews: [PaletteMenuRow] = []
     /// The lines between a destructive run and the rows around it, each under the row index it follows.
     private var groupLines: [(after: Int, view: NSView)] = []
@@ -31,7 +38,8 @@ final class PaletteActionsMenuView: NSView {
         glass.contentView.addSubview(content)
         separator.wantsLayer = true
         empty.stringValue = PaletteStrings.noActions
-        [title, separator, filter, empty].forEach(content.addSubview)
+        caret.displayMode = .automatic
+        [title, separator, filter, empty, caret].forEach(content.addSubview)
         addSubview(glass)
     }
 
@@ -72,6 +80,7 @@ final class PaletteActionsMenuView: NSView {
         title.stringValue = state.itemTitle
         filter.stringValue = state.filter.isEmpty ? PaletteStrings.searchActionsPlaceholder : state.filter
         filter.tone = state.filter.isEmpty ? .tertiary : .primary
+        filterText = state.filter
         rowViews.forEach { $0.removeFromSuperview() }
         groupLines.forEach { $0.view.removeFromSuperview() }
         let commands = state.visibleCommands
@@ -138,6 +147,15 @@ final class PaletteActionsMenuView: NSView {
         let filterInset = PaletteText.textInset(filter)
         filter.frame = content.pixelAligned(NSRect(x: padding - filterInset, y: y + (PaletteLayout.actionsMenuSearchHeight - filterHeight) / 2,
                                                    width: bounds.width - 2 * padding + filterInset * 2, height: filterHeight))
+        let font = filter.font ?? PaletteLayout.rowFont
+        let typed = filterText.isEmpty ? 0 : ceil((filterText as NSString).size(withAttributes: [.font: font]).width)
+        let caretHeight = ceil(font.ascender - font.descender)
+        caret.frame = content.pixelAligned(NSRect(x: padding + typed - 1, y: filter.frame.midY - caretHeight / 2,
+                                                  width: 2, height: caretHeight))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onFocusFilter?()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -161,6 +179,7 @@ final class PaletteActionsMenuView: NSView {
             glass.applyTheme()
             // Yab's seam (ink 0.08): the theme's separator.
             separator.layer?.backgroundColor = Palette.separator.cgColor
+            caret.color = Palette.caret
             groupLines.forEach { $0.view.layer?.backgroundColor = Palette.separator.cgColor }
         }
     }
@@ -177,11 +196,15 @@ final class PaletteMenuRow: NSView {
     private let keys = PaletteKeycapsView()
     private let isSelected: Bool
     private let isDestructive: Bool
+    private let cornerRadius: CGFloat?
 
-    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool) {
+    init(command: PaletteCommand, keycaps: [String]?, isSelected: Bool, cornerRadius: CGFloat? = nil) {
         self.isSelected = isSelected
         isDestructive = command.isDestructive
+        self.cornerRadius = cornerRadius
         super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
         icon.image = PaletteText.symbol(command.symbol ?? "command", size: PaletteLayout.menuSymbolPointSize)
         icon.imageScaling = .scaleProportionallyDown
         label.stringValue = command.title
@@ -214,13 +237,7 @@ final class PaletteMenuRow: NSView {
         onHover?()
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard isSelected else { return }
-        performWithTheme {
-            Palette.selectionFill.setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: PaletteLayout.rowCornerRadius, yRadius: PaletteLayout.rowCornerRadius).fill()
-        }
-    }
+    override func draw(_ dirtyRect: NSRect) {}
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -238,11 +255,14 @@ final class PaletteMenuRow: NSView {
             let ink = isDestructive ? Palette.danger : Palette.textPrimary
             icon.contentTintColor = ink
             label.textColor = ink
+            layer?.backgroundColor = isSelected ? Palette.selectionFill.cgColor : nil
         }
     }
 
     override func layout() {
         super.layout()
+        let maxRadius = min(bounds.width, bounds.height) / 2
+        layer?.cornerRadius = min(cornerRadius ?? PaletteLayout.actionsMenuRowCornerRadius, maxRadius)
         let padding = PaletteLayout.listInset
         let glyph = PaletteLayout.actionsMenuGlyph
         icon.frame = pixelAligned(NSRect(x: padding, y: (bounds.height - glyph) / 2, width: glyph, height: glyph))

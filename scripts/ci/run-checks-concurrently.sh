@@ -102,7 +102,7 @@ run_one() {
   if [ -n "$deadline" ]; then
     limit=$(( deadline - start ))
     [ "$limit" -ge 1 ] || limit=1
-    bash "$CHECK_POOL_TIMEOUT" --kill-after=10 "$limit" bash -c "$(cat "$work/$index.cmd")" \
+    bash "$CHECK_POOL_TIMEOUT" --kill-after=10 "$limit" bash -c "$(<"$work/$index.cmd")" \
       > "$work/$index.log" 2>&1 < /dev/null || status=$?
     # 124: the deadline's TERM ended it; 137: the KILL after it. A command's own 124 ends before the deadline.
     if { [ "$status" = 124 ] || [ "$status" = 137 ]; } && [ "$(date +%s)" -ge "$deadline" ]; then
@@ -110,7 +110,7 @@ run_one() {
       : > "$work/$index.timedout"
     fi
   else
-    bash -c "$(cat "$work/$index.cmd")" > "$work/$index.log" 2>&1 < /dev/null || status=$?
+    bash -c "$(<"$work/$index.cmd")" > "$work/$index.log" 2>&1 < /dev/null || status=$?
   fi
   if [ -n "$had_git" ] && [ ! -e "$GITHUB_WORKSPACE/.git" ]; then
     echo "check-pool: $GITHUB_WORKSPACE/.git was deleted while this command ran: it, or a command running alongside it, removed the checkout's repository (a test must point GITHUB_WORKSPACE at its own scratch directory)" >> "$work/$index.log"
@@ -119,7 +119,33 @@ run_one() {
   printf '%s %s\n' "$status" "$(( $(date +%s) - start ))" > "$work/$index.rc.tmp"
   mv "$work/$index.rc.tmp" "$work/$index.rc"
 }
-export -f run_one
+
+# Keep the worker pool in this shell. xargs starts a new shell just to invoke run_one for every command,
+# which adds a process pair to each check. Backgrounding the function directly keeps one worker shell per
+# command while preserving the same bounded parallelism and result files.
+run_pool() {
+  local work="$1" index pid active=0
+  local -a pids=()
+  while IFS= read -r index; do
+    run_one "$work" "$index" &
+    pids+=("$!")
+    active=$((active + 1))
+    if [ "$active" -ge "$jobs" ]; then
+      wait "${pids[0]}" || true
+      if [ "${#pids[@]}" -gt 1 ]; then
+        pids=("${pids[@]:1}")
+      else
+        pids=()
+      fi
+      active=$((active - 1))
+    fi
+  done < "$work/run"
+  if [ "$active" -gt 0 ]; then
+    for pid in "${pids[@]}"; do
+      wait "$pid" || true
+    done
+  fi
+}
 
 # Prints a passing command's log with each `::error` line inert: the line prints as text between
 # ::stop-commands:: and its resume token, so the runner makes no `##[error]` annotation of it. A passing
@@ -135,7 +161,7 @@ report() {
   local work="$1"; shift
   local failed=() skipped=0 index command status seconds verdict
   for index in "$@"; do
-    command="$(cat "$work/$index.cmd")"
+    command="$(<"$work/$index.cmd")"
     read -r status seconds < "$work/$index.rc" 2>/dev/null || { status=1; seconds=0; }
     verdict=ok
     if [ -e "$work/$index.skipped" ]; then
@@ -158,7 +184,7 @@ report() {
   echo "$# checks, $jobs at a time: $(( $# - skipped - ${#failed[@]} )) passed, ${#failed[@]} failed$skipped_note"
   [ "${#failed[@]}" -eq 0 ] && exit 0
   for index in "${failed[@]}"; do
-    command="$(cat "$work/$index.cmd")"
+    command="$(<"$work/$index.cmd")"
     echo "::error title=check failed::$command"
     echo "----- $command"
     cat "$work/$index.log" 2>/dev/null || true
@@ -191,7 +217,7 @@ if [ "$mode" = wait ]; then
         told="$now"
         for other in "${indices[@]}"; do
           [ ! -e "$dir/$other.rc" ] && [ -s "$dir/$other.started" ] || continue
-          echo "$name: still running after $(( now - $(cat "$dir/$other.started") ))s: $(cat "$dir/$other.cmd")"
+          echo "$name: still running after $(( now - $(<"$dir/$other.started") ))s: $(<"$dir/$other.cmd")"
         done
       fi
       sleep 0.2
@@ -254,7 +280,7 @@ if [ "$mode" = start ]; then
   echo "$jobs" > "$work/jobs"
   # Detached from this step: the job's later steps read the results; the runner ends the pool with the job.
   (
-    xargs -P "$jobs" -I{} bash -c 'run_one "$1" "$2"' _ "$work" {} < "$work/run" || true
+    run_pool "$work"
     touch "$work/pool.done"
   ) < /dev/null > "$work/pool.log" 2>&1 &
   echo "$!" > "$work/pool.pid"
@@ -265,6 +291,6 @@ if [ "$mode" = start ]; then
   exit 0
 fi
 
-# A killed xargs still leaves the logs it has to print; a missing result counts as failed.
-xargs -P "$jobs" -I{} bash -c 'run_one "$1" "$2"' _ "$work" {} < "$work/run" || true
+# A killed pool still leaves the logs it has to print; a missing result counts as failed.
+run_pool "$work"
 report "$work" $(seq 1 "$count")

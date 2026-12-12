@@ -31,7 +31,7 @@ import Testing
         "SidebarBridge+PinnedItems.swift": ["locateTabOnAnyMachine(ref)": 1],
         "TabSearch/AppServices+RevealTab.swift": ["locateTabOnAnyMachine(id)": 1],
         "TerminalHooks.swift": ["locateTabOnAnyMachine(key)": 1],
-        "Usage/AppResourceSource.swift": ["locateTabOnAnyMachine(id)": 1],
+        "Usage/AppResourceSource.swift": ["locateTabOnAnyMachine(id)": 1, "locateTabOnAnyMachine(key)": 1],
         "Usage/ResourceControl.swift": ["locateTabOnAnyMachine(tab)": 1],
         "Vault/AgentHistorySource.swift": ["locateTabOnAnyMachine(tab)": 1],
     ]

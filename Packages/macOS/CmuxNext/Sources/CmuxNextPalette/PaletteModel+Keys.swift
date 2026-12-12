@@ -47,9 +47,11 @@ extension PaletteModel {
             _ = openActionsMenu()
         case .openActions:
             // Tab: a tree page enters the selected row; a keyword, a scope
-            // row or a drill enters a scope; otherwise the Actions menu opens.
+            // row or a drill enters a scope; otherwise nothing. Tab never opens
+            // the Actions panel: that is Cmd-K and the foot's Actions (Lucas
+            // 2026-12-08: "pressing tab doesn't trigger cmd k").
             if enterSelectedRow() { return true }
-            if usesScopeShortcuts { send(.tab) } else { _ = openActionsMenu() }
+            if usesScopeShortcuts { send(.tab) }
         case .closeActions:
             send(.shiftTab)
         case .escape where currentPageIsHierarchical && !query.isEmpty:

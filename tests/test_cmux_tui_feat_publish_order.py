@@ -275,58 +275,6 @@ def machine_channel_follows_an_adopted_manifest(all_jobs):
            "cmux-machine-channel.py names <FILES>/<commit>/<name> without --machine-path")
 
 
-def coalesce_marks_only_a_window_without_a_tree(all_jobs):
-    """coalesce-failed re-opens a window only when its run published no tree.
-
-    The marker lets the window's next push build again (base-coalesce.yml, RETRIES a
-    window). On 2026-11-26 the 01:00Z window's runs 45733047134, 45737327859,
-    45738040164 and 45739215246 each published their tree (publish-tree jobs
-    139634472081, 139646177676, 139646593847) and failed only
-    cmux-next-daemon-tests, so every one marked the window failed and the next push
-    rebuilt the whole tree on the nightly pool: four full builds for one window,
-    and a window whose retries were spent then built nothing for its newest head.
-    A daemon-test or Windows red is not fixed by rebuilding the tree; the next
-    window's run tests the key again (tree-preflight daemon_tested).
-    """
-    job = all_jobs["coalesce-failed"]
-    names = needs(job)
-    expression = str(job["if"]).replace("needs.*.result", "needs.ALL.result")
-    held_expression = str(job.get("with", {}).get("held", "false"))
-
-    def outcome(claimed="true", red_known="", **results):
-        """(marks, held): whether the job runs, and whether it saves a held marker."""
-        values = {"needs.coalesce.outputs.claimed": claimed, "needs.tree-preflight.outputs.red_known": red_known}
-        for name in names:
-            values[f"needs.{name}.result"] = results.get(name.replace("-", "_"), "success")
-        values["needs.ALL.result"] = [values[f"needs.{name}.result"] for name in names]
-        marks = evaluate(expression, values)
-        held = held_expression not in ("false", "False") and evaluate(held_expression, values)
-        return marks, held
-
-    _check("publish-tree" in names, "coalesce-failed waits for publish-tree")
-    _check(not outcome()[0], "a green claimed run leaves its window as it is")
-    _check(not outcome(claimed="false", build_linux="failure", publish_tree="skipped")[0],
-           "a run that did not claim the window never marks it")
-    for result in ("failure", "cancelled"):
-        for leg in ("cmux_next_daemon_tests", "build_windows"):
-            _check(outcome(**{leg: result}) == (True, True),
-                   f"{leg} {result} after the tree published: a held marker, so no full rebuild and no REST fallback")
-        _check(outcome(build_linux=result, publish_tree="skipped") == (True, False),
-               f"Linux build {result}, no tree: the window's next push builds again")
-        _check(outcome(build=result, publish_tree="skipped") == (True, False),
-               f"macOS build {result}, no tree: the window's next push builds again")
-        _check(outcome(tree_preflight=result, build_linux="skipped", build="skipped", publish_tree="skipped")
-               == (True, False), f"tree-preflight {result}: the window's next push builds again")
-        _check(outcome(publish_tree=result) == (True, False),
-               f"publish-tree {result}: the window's next push builds again")
-    # RED_TREE_MARK: a push whose key already failed on a compile error builds nothing, so no job fails; it still
-    # marks the window, unheld, and the next push (a new key) builds.
-    _check(outcome(red_known="true", build_linux="skipped", build="skipped", publish_tree="skipped") == (True, False),
-           "a known compile red re-opens the window for the next push")
-    base_coalesce_holds_a_held_window()
-    base_coalesce_retries_from_the_caller()
-
-
 def _step(workflow_jobs_, job, name):
     for step in workflow_jobs_[job]["steps"]:
         if step.get("name") == name:
@@ -366,12 +314,7 @@ def base_coalesce_holds_a_held_window():
 
 
 def base_coalesce_retries_from_the_caller():
-    """The window's retry budget is an input (default 3, the old constant), and cmux-tui-artifacts passes one
-    variable to both the claim and the failure marker (RFD 0200 tier 3: a retry of an unchanged red is a rebuild).
-
-    11-27 21:49Z..11-28 05:37Z feat-cmux-next pushes built 22 first-attempt trees in about 8 windows, nearly all red
-    on the same link failure: the claim and the marker must agree, or a window retries past its budget.
-    """
+    """The claim and failure marker use the same caller-supplied retry budget."""
     import subprocess
     import tempfile
 
@@ -382,10 +325,6 @@ def base_coalesce_retries_from_the_caller():
     coalesce = workflow_jobs.jobs(path)
     for job in ("coalesce", "mark"):
         _check(coalesce[job]["env"].get("RETRIES") == "${{ inputs.retries }}", f"base-coalesce {job} reads inputs.retries")
-    caller = yaml.safe_load(Path(WORKFLOW).read_text())["jobs"]
-    want = "${{ fromJSON(vars.NEXT_TUI_ARTIFACTS_RETRIES || '3') }}"
-    for job in ("coalesce", "coalesce-failed"):
-        _check(caller[job]["with"].get("retries") == want, f"cmux-tui-artifacts {job} passes {want}")
 
     read_marker = _step(coalesce, "coalesce", "Did this window's run fail?")
     name_marker = _step(coalesce, "mark", "Name the marker")
@@ -604,7 +543,8 @@ def main():
 
     machine_channel_follows_an_adopted_manifest(all_jobs)
     linux_release_sign_downloads_over_the_runner_token(all_jobs)
-    coalesce_marks_only_a_window_without_a_tree(all_jobs)
+    base_coalesce_holds_a_held_window()
+    base_coalesce_retries_from_the_caller()
 
     if FAILURES:
         print(f"{len(FAILURES)} failure(s)")

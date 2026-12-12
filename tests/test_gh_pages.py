@@ -80,6 +80,45 @@ class PageTests(unittest.TestCase):
             gh_pages.items(fetch, "x")
         self.assertEqual(len(calls), gh_pages.MAX_PAGES)
 
+    def test_workers_read_the_counted_pages_side_by_side_with_the_same_answer(self):
+        import threading
+        import time
+        fetch, calls = fake(25 * 30 + 7, wrapped="jobs")
+        live, peak, lock = [0], [0], threading.Lock()
+
+        def slow(url):
+            with lock:
+                live[0] += 1
+                peak[0] = max(peak[0], live[0])
+            time.sleep(0.05)
+            with lock:
+                live[0] -= 1
+            return fetch(url)
+        started = time.monotonic()
+        got = gh_pages.pages(slow, "repos/o/r/actions/runs/1/jobs?filter=all", per_page=30, workers=8)
+        took = time.monotonic() - started
+        self.assertEqual([len(p["jobs"]) for p in got], [30] * 25 + [7])
+        self.assertEqual([j["n"] for p in got for j in p["jobs"]], list(range(25 * 30 + 7)))
+        self.assertEqual(sorted(calls), sorted(f"repos/o/r/actions/runs/1/jobs?filter=all&per_page=30&page={n}"
+                                               for n in range(1, 27)))
+        self.assertGreater(peak[0], 1)
+        self.assertLess(took, 26 * 0.05 / 2)  # one after another took 26 x 50 ms
+
+    def test_workers_read_on_past_a_count_the_list_outgrew(self):
+        fetch, calls = fake(100, wrapped="jobs")
+
+        def stale_count(url):
+            page = fetch(url)
+            return {**page, "total_count": 60} if url.endswith("page=1") else page
+        got = gh_pages.pages(stale_count, "x", per_page=30, workers=4)
+        self.assertEqual(sum(len(p["jobs"]) for p in got), 100)
+
+    def test_workers_fail_closed_on_a_count_past_the_cap(self):
+        fetch, calls = fake(10**6, wrapped="jobs")
+        with self.assertRaisesRegex(gh_pages.PageCapError, "more than 30 pages"):
+            gh_pages.pages(fetch, "x", workers=8)
+        self.assertEqual(len(calls), 1)
+
     def test_an_unexpected_page_shape_raises(self):
         with self.assertRaises(TypeError):
             gh_pages.items(lambda url: {"a": [], "b": []}, "x")

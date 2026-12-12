@@ -75,6 +75,7 @@ echo "$TMP/shim"
 STUB
   chmod +x "$TMP/scripts/"*.sh
   printf 'precomputed cache\n' > "$fw/Resources/gpu_shader_cache.bin"
+  printf 'webui code cache\n' > "$fw/Resources/webui_code_cache.arm64.pak"
   for swiftshader in libvk_swiftshader.dylib vk_swiftshader_icd.json libvulkan.dylib libvulkan.1.dylib; do
     printf 'swiftshader\n' > "$fw/Libraries/$swiftshader"
   done
@@ -88,6 +89,7 @@ STUB
     echo 'embedded resources.pak still has the intro sound, or lost the other resource' >&2; exit 1
   fi
   [[ ! -e "$shader_cache" ]] || { echo 'embedded CEF still carries gpu_shader_cache.bin' >&2; exit 1; }
+  [[ ! -e "$(dirname "$shader_cache")/webui_code_cache.arm64.pak" ]] || { echo 'embedded CEF still carries webui_code_cache.arm64.pak' >&2; exit 1; }
   for swiftshader in libvk_swiftshader.dylib vk_swiftshader_icd.json libvulkan.dylib libvulkan.1.dylib; do
     [[ ! -e "$(dirname "$lib")/$swiftshader" ]] || { echo "embedded CEF still carries $swiftshader" >&2; exit 1; }
   done

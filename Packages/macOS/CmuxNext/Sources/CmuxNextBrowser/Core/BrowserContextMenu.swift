@@ -112,16 +112,19 @@ public nonisolated struct BrowserContextMenuTarget: Hashable, Sendable {
     /// The right-clicked image's address; nil for other media.
     public var imageURL: URL?
     public var pageURL: URL?
+    /// The right-clicked subframe's address, when Chromium reports one (`GetFrameUrl`).
+    public var frameURL: URL?
     public var selection: String
     public var isEditable: Bool
 
     public init(linkURL: URL? = nil, linkText: String = "", sourceURL: URL? = nil, imageURL: URL? = nil, pageURL: URL? = nil,
-                selection: String = "", isEditable: Bool = false) {
+                frameURL: URL? = nil, selection: String = "", isEditable: Bool = false) {
         self.linkURL = linkURL
         self.linkText = linkText
         self.sourceURL = sourceURL
         self.imageURL = imageURL
         self.pageURL = pageURL
+        self.frameURL = frameURL
         self.selection = selection
         self.isEditable = isEditable
     }
@@ -141,13 +144,15 @@ public nonisolated struct BrowserContextMenuTarget: Hashable, Sendable {
         let source = url(wire.source_url)
         // CEF's CM_MEDIATYPE_IMAGE.
         return BrowserContextMenuTarget(linkURL: url(wire.link_url), sourceURL: source, imageURL: wire.media_type == 1 ? source : nil,
-                                        pageURL: url(wire.page_url), selection: wire.selection ?? "", isEditable: wire.editable ?? false)
+                                        pageURL: url(wire.page_url), frameURL: url(wire.frame_url),
+                                        selection: wire.selection ?? "", isEditable: wire.editable ?? false)
     }
 
     private struct Wire: Decodable {
         var link_url: String?
         var source_url: String?
         var page_url: String?
+        var frame_url: String?
         var selection: String?
         var editable: Bool?
         var media_type: Int?

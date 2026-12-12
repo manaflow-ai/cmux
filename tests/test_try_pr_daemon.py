@@ -252,7 +252,7 @@ class TryPrDaemonTests(unittest.TestCase):
 
     def test_a_try_started_beside_another_reads_its_own_pr_head(self):
         # Several PRs tried at once in one checkout: each fetch rewrites FETCH_HEAD, so the head is read from a ref
-        # of the PR's own (2026-12-08, cmux35: #77011's try read #77041's head and queued its build).
+        # of the PR's own (2026-12-08: #77011's try read #77041's head and queued its build).
         self.push_pr(RUST)
         mine = git(self.work, "rev-parse", "HEAD")
         (self.work / WEB).write_text("// another PR\n")
@@ -276,6 +276,53 @@ exit $code
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn(f"#1 at {mine}:", out.stdout)
         self.assertNotIn(other, out.stdout)
+
+    def warm_loop(self, push_exit=0):
+        # A stand-in scripts/cmux-next/loop: `push` answers for the PR head on this host, `status` names the app.
+        app = self.tmp / "slot" / "cmux warm-a.app"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_text("plist")
+        head = git(self.work, "rev-parse", "HEAD")
+        host = subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
+        loop = self.tmp / "loop"
+        loop.write_text(f'''#!/bin/sh
+echo "loop $*" >> "$CALLS"
+case "$1" in
+  push) echo '{{"ok": true, "host": "{host}", "slot": "a", "sha": "{head}", "rung": "rebuild", "total_s": 42}}'; exit {push_exit} ;;
+  status) echo '{{"slots": [{{"host": "{host}", "slot": "a", "built_sha": "{head}", "app_path": "{app}"}}]}}' ;;
+esac
+''')
+        loop.chmod(0o755)
+        subprocess.run(["git", "-C", str(self.work), "push", "-q", str(self.origin), "HEAD:refs/heads/lane/the-pr"],
+                       check=True, capture_output=True)
+        self.env["CMUX_TRY_PR_LOOP"] = str(loop)
+
+    def test_a_pr_that_needs_a_build_takes_the_warm_slot_not_the_fleet(self):
+        # Leo, 2026-12-08: "we replace the commands that you run. It should just be routed directly over."
+        self.push_pr(RUST)
+        self.write_plan(parts=(), left={"Rust the app links (FFI)": [RUST]})
+        self.stub_side_instance()
+        self.warm_loop()
+        out = self.try_pr()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("loop push lane/the-pr --json", self.calls_of("loop"))
+        self.assertIn("fast path: warm slot on", out.stdout)
+        self.assertEqual(self.calls_of("cmux-ci"), [], "no fleet build")
+        make = [c for c in self.calls_of("side-instance.sh") if c.startswith("side-instance.sh make pr-1")]
+        self.assertTrue(make and "-warm/cmux warm-a.app" in make[0], self.calls.read_text())
+
+    def test_a_failed_warm_slot_takes_the_fleet_build_and_cold_skips_the_slot(self):
+        self.push_pr(RUST)
+        self.write_plan(parts=(), left={"Rust the app links (FFI)": [RUST]})
+        self.stub_side_instance()
+        self.warm_loop(push_exit=1)
+        out = self.try_pr()
+        self.assertIn("no warm slot took #1 (loop exit 1): the fleet build", out.stdout)
+        self.assertTrue([c for c in self.calls_of("cmux-ci") if c.startswith("cmux-ci build cmux")])
+        self.calls.write_text("")
+        self.try_pr("--cold")
+        self.assertEqual(self.calls_of("loop"), [])
+        self.assertTrue([c for c in self.calls_of("cmux-ci") if c.startswith("cmux-ci build cmux")])
 
     def stub_side_instance(self):
         side = self.checkout / "scripts/cmux-next/side-instance.sh"

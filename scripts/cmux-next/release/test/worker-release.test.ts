@@ -222,8 +222,9 @@ describe("gitFetchRetrying (advance's fetch; run 45740936781 died on one \"Opera
 describe("backend deployment lock wiring", () => {
   const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/backend.yml", import.meta.url), "utf8")) as any
   it("separates trusted NEXT push runs while preserving complete environment locks", () => {
-    // One group for every feat-cmux-next push (#57227 coalesced them); the deploy jobs' own queues keep order.
-    expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && '-push' || ''")
+    // Each feat-cmux-next push runs in its own group, so a stalled run never holds a later deploy (#77690);
+    // the deploy jobs' own queues keep order.
+    expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && format('-push-{0}', github.run_id) || ''")
     // Only a pull request run cancels (CI cut 2026-11-24); a push run never does.
     expect(workflow.concurrency["cancel-in-progress"]).toStartWith("${{ github.event_name == 'pull_request' && ")
     expect(workflow.jobs["vitess-development"].concurrency).toEqual({ group: "cmux-next-vitess-development", queue: "max", "cancel-in-progress": false })

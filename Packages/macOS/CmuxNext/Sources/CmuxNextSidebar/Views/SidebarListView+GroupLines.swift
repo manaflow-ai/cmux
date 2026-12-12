@@ -25,8 +25,8 @@ struct SidebarGroupLine: Equatable {
         return SidebarGroupLine(group: group, frame: rail, color: color, background: background, level: level)
     }
 
-    /// The line draws over its rows' fills: a rail, inside their pill edge. A block or card goes under them, and a
-    /// tree's guide (`SidebarGroupBackgroundStyle.tree`) stays among them.
+    /// The line draws above the rows: a rail, in its lane beside them (`SidebarStyle.groupRailOffset`). A block or card
+    /// goes under them, and a tree's guide (`SidebarGroupBackgroundStyle.tree`) stays among them.
     var drawsOverRows: Bool { !isBlock && background != .tree }
 
     /// How much of its color a rail at `level` draws: 1 at the top, then less per level.
@@ -34,7 +34,7 @@ struct SidebarGroupLine: Equatable {
 }
 
 // The members' line (the Chrome tab group line): ONE view per open group
-// (SidebarGroupLineViews), over its rows' fills, from under the header bar to the
+// (SidebarGroupLineViews), in its lane beside its rows, from under the header bar to the
 // end of the last member row. Per-row pieces left gaps at the row spacing and
 // under the header (cx-qno.17 proof), so the line is drawn per group.
 extension SidebarListViewComponents {
@@ -141,8 +141,8 @@ extension SidebarGroupLine {
     /// Every open group in `rows` with shown members: its line from its header to the last member row's bottom,
     /// Chrome's shape (Leo 2026-10-19): 2 pt (`SidebarStyle.groupBarWidth`), the katana on top and a round cap below (`SidebarGroupLineShape`), a cut
     /// (`SidebarStyle.groupLineCut`, never past the top of the row under the header) below the bar, or out of the bar's square corner when `joined` under the solid
-    /// band (`joinsBar`); inside the members' pill edge, which is the header's (`SidebarStyle.groupRailOffset`), drawn over
-    /// their fills (`SidebarGroupLineViews.place`), so none covers it (cx-q5jw: straight and unbroken). `frame` places a row.
+    /// band (`joinsBar`); in its lane left of the members' pill edge, which is the header's (`SidebarStyle.groupRailOffset`,
+    /// ``railX(_:_:)``), so no row's fill is under it or covers it (cx-q5jw: straight and unbroken). `frame` places a row.
     /// With `nested` off, the rails before the nested-groups prototype: one per group, ending at its own
     /// last member, at full strength (the "before" capture).
     /// A group with no color (`blocks`, unless `sidebar.noColorGroup` is plain) draws its block instead: from its header's
@@ -220,7 +220,7 @@ extension SidebarGroupLine {
         }
         let soleLines = soles.map { id, row in
             let head = frame(row), tail = frame(last[id] ?? row)
-            let rail = CGRect(x: head.minX + SidebarStyle.groupRailOffset(layout), y: head.minY, width: width, height: tail.maxY - head.minY)
+            let rail = CGRect(x: railX(head, layout), y: head.minY, width: width, height: tail.maxY - head.minY)
             if cards || (blocks && tint(id, last[id] ?? row).isNone) {
                 return block(id, head, frame(lastAny[id] ?? last[id] ?? row), level: nested ? max(0, row.depth - 1) : 0, rail: rail,
                              color: cards ? tint(id, last[id] ?? row) : .none)
@@ -234,7 +234,7 @@ extension SidebarGroupLine {
         while let id = enrolled, reached.insert(id).inserted { enrolled = nested ? colors[id]?.parent : nil }
         func reach(_ id: GroupID) -> CGFloat? { reached.contains(id) ? enrolling?.bottom : nil }
         // An open group's members' rail, one rule for every group (colored or not): from under its header to its last
-        // member's bottom (or the enrolling slot's), at the header bar's left edge. Nil when it has nothing to run along.
+        // member's bottom (or the enrolling slot's), in the lane beside its rows. Nil when it has nothing to run along.
         func railFrame(_ id: GroupID, _ header: SidebarRow) -> CGRect? {
             guard !header.isCollapsed else { return nil }
             let end = last[id].flatMap { $0.y > header.y ? $0 : nil }
@@ -258,10 +258,9 @@ extension SidebarGroupLine {
             let top = layout == .joined && joinsBar ? head.maxY : min(head.maxY + SidebarStyle.groupLineCut, cutTop)
             let bottom = tail.maxY
             guard bottom > top else { return nil }
-            // Inside the header bar's left edge, its members' own (`SidebarListView.frame(for:)`; not the subtree's
-            // last row, which may sit deeper): one x for the bar, the rail and every member's pill.
-            let x = head.minX + SidebarStyle.groupRailOffset(layout)
-            return CGRect(x: x, y: top, width: width, height: bottom - top)
+            // From the header bar's left edge, its members' own (`SidebarListView.frame(for:)`; not the subtree's
+            // last row, which may sit deeper): one x for the bar and every member's pill, and the rail's lane beside it.
+            return CGRect(x: railX(head, layout), y: top, width: width, height: bottom - top)
         }
         return soleLines + headers.compactMap { id, header in
             if cards || (blocks && tint(id, last[id] ?? header).isNone) {
@@ -276,6 +275,15 @@ extension SidebarGroupLine {
             return SidebarGroupLine(group: id, frame: rail,
                                     color: colors[id]?.tint ?? (end ?? header).groupColor.map(GroupTint.palette) ?? .none, level: nested ? header.depth : 0)
         }
+    }
+}
+
+extension SidebarGroupLine {
+    /// A rail's left edge beside the rows whose pill starts at `head`'s left edge (`SidebarStyle.groupRailOffset`),
+    /// never off the list: a row inset smaller than the lane (`appearance.metrics.sidebarRowInset`) leaves the rail
+    /// at the sidebar's edge.
+    static func railX(_ head: CGRect, _ layout: SidebarGroupLineLayout = SidebarStyle.groupLineLayout) -> CGFloat {
+        max(0, head.minX + SidebarStyle.groupRailOffset(layout))
     }
 }
 

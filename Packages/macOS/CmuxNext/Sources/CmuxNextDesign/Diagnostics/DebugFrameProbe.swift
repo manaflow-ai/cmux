@@ -167,22 +167,22 @@ public final class DebugFrameProbe {
         var stats: [String: Any] = [
             "running": client.isActive,
             "frames": sorted.count,
-            "refresh_ms": expected * 1_000,
+            "refresh_ms": expected * 1_000 as Double,
             "p50_ms": sorted.sortedPercentile(0.5),
             "p95_ms": sorted.sortedPercentile(0.95),
             "p99_ms": sorted.sortedPercentile(0.99),
-            "max_ms": sorted.last ?? 0,
-            "over_16_7_ms": sorted.filter { $0 > budget }.count,
+            "max_ms": (sorted.last ?? 0) as Double,
+            "over_16_7_ms": sorted.filter { (ms: Double) -> Bool in ms > budget }.count as Int,
             // Missed vsyncs: intervals longer than 1.5 refresh periods.
-            "missed": expected > 0 ? sorted.filter { $0 > expected * 1_500 }.count : 0,
+            "missed": (expected > 0 ? sorted.filter { (ms: Double) -> Bool in ms > expected * 1_500 }.count : 0) as Int,
             // When the missed vsyncs happened: ms from the first frame to the end of each (at most 16).
-            "missed_at_ms": missedOffsets.prefix(16).map { $0.rounded() },
+            "missed_at_ms": missedOffsets.prefix(16).map { (ms: Double) -> Double in ms.rounded() } as [Double],
             // The main thread's busy ms per frame; over 8.33 ms misses a 120 Hz vsync.
             "main_p50_ms": work.sortedPercentile(0.5),
             "main_p95_ms": work.sortedPercentile(0.95),
-            "main_max_ms": work.last ?? 0,
-            "main_total_ms": busy.reduce(0, +),
-            "main_over_8_3_ms": work.filter { $0 > 1_000.0 / 120.0 }.count,
+            "main_max_ms": (work.last ?? 0) as Double,
+            "main_total_ms": busy.reduce(0, +) as Double,
+            "main_over_8_3_ms": work.filter { (ms: Double) -> Bool in ms > 1_000.0 / 120.0 }.count as Int,
         ].merging(layouts.report(raw: raw)) { $1 }.merging(split.report) { $1 }
         if raw {
             stats["intervals_ms"] = intervals.map { ($0 * 100).rounded() / 100 }

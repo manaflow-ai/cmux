@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Accumulates latency samples into mergeable histograms, one per key, and sends one
 /// `latency_window` record per key per window (docs/OBSERVABILITY.md, "LatencyRecorder").
@@ -33,6 +35,8 @@ public final class LatencyRecorder: Sendable {
         case streamStart = "stream_start"
         case streamFrameAge = "stream_frame_age"
         case streamQuality = "stream_quality"
+        /// Counters only: what a link to a Mac measured about itself (``LinkQuality``).
+        case linkQuality = "link_quality"
         case upload
         case download
         case pushOpen = "push_open"
@@ -87,10 +91,88 @@ public final class LatencyRecorder: Sendable {
         public static let none = Context()
     }
 
+    /// What a link to a Mac counted about itself (surface `link_quality`; the catalog's `probe_*`,
+    /// `repair_*`, `held_*`, `peak_*` and `drop_*` keys; docs/OBSERVABILITY.md, "What the link lane
+    /// feeds it"). Windows add every count and keep the largest peak; a count of zero is not sent.
+    public struct LinkQuality: Sendable, Equatable {
+        /// The app's probes: begun, late enough to ask on the input lane too, answered there while
+        /// the main stream was silent.
+        public var probeCount: Double
+        public var probeLateCount: Double
+        public var probeLaneCount: Double
+        /// Loss repair on the tunnel: times it turned on, datagrams it rebuilt.
+        public var repairOnCount: Double
+        public var repairRebuiltCount: Double
+        /// Time the link's main stream wrote with a backlog behind it, and the bytes it took then.
+        public var heldMs: Double
+        public var heldBytes: Double
+        /// The best single second each way, in bytes.
+        public var peakUpBytes: Double
+        public var peakDownBytes: Double
+        /// Links that dropped; those with a transfer in flight; those within 5 s of a failed probe.
+        public var dropCount: Double
+        public var dropBusyCount: Double
+        public var dropProbeCount: Double
+
+        public init(probeCount: Double = 0, probeLateCount: Double = 0, probeLaneCount: Double = 0,
+                    repairOnCount: Double = 0, repairRebuiltCount: Double = 0, heldMs: Double = 0, heldBytes: Double = 0,
+                    peakUpBytes: Double = 0, peakDownBytes: Double = 0, dropCount: Double = 0, dropBusyCount: Double = 0,
+                    dropProbeCount: Double = 0) {
+            self.probeCount = probeCount
+            self.probeLateCount = probeLateCount
+            self.probeLaneCount = probeLaneCount
+            self.repairOnCount = repairOnCount
+            self.repairRebuiltCount = repairRebuiltCount
+            self.heldMs = heldMs
+            self.heldBytes = heldBytes
+            self.peakUpBytes = peakUpBytes
+            self.peakDownBytes = peakDownBytes
+            self.dropCount = dropCount
+            self.dropBusyCount = dropBusyCount
+            self.dropProbeCount = dropProbeCount
+        }
+
+        /// Whether there is nothing to send.
+        public var isEmpty: Bool { self == LinkQuality() }
+
+        mutating func merge(_ other: LinkQuality) {
+            probeCount += other.probeCount
+            probeLateCount += other.probeLateCount
+            probeLaneCount += other.probeLaneCount
+            repairOnCount += other.repairOnCount
+            repairRebuiltCount += other.repairRebuiltCount
+            heldMs += other.heldMs
+            heldBytes += other.heldBytes
+            peakUpBytes = max(peakUpBytes, other.peakUpBytes)
+            peakDownBytes = max(peakDownBytes, other.peakDownBytes)
+            dropCount += other.dropCount
+            dropBusyCount += other.dropBusyCount
+            dropProbeCount += other.dropProbeCount
+        }
+
+        /// The catalog's `max` for a count, a duration and a byte amount: a value above it is sent
+        /// at it, since the service refuses a whole record for one number out of range.
+        static let maxCount: Double = 1_000_000
+        static let maxMs: Double = 86_400_000
+        static let maxBytes: Double = 1_000_000_000_000
+
+        /// The catalog's key for each count, in a fixed order, each within its `max`.
+        var fields: [(String, Double)] {
+            func count(_ value: Double) -> Double { min(max(value, 0), Self.maxCount) }
+            func bytes(_ value: Double) -> Double { min(max(value, 0), Self.maxBytes) }
+            return [("probe_count", count(probeCount)), ("probe_late_count", count(probeLateCount)), ("probe_lane_count", count(probeLaneCount)),
+                    ("repair_on_count", count(repairOnCount)), ("repair_rebuilt_count", count(repairRebuiltCount)),
+                    ("held_ms", min(max(heldMs, 0), Self.maxMs)), ("held_bytes", bytes(heldBytes)),
+                    ("peak_up_bytes", bytes(peakUpBytes)), ("peak_down_bytes", bytes(peakDownBytes)),
+                    ("drop_count", count(dropCount)), ("drop_busy_count", count(dropBusyCount)), ("drop_probe_count", count(dropProbeCount))]
+        }
+    }
+
     /// What a surface adds to its window beside the histogram: bytes moved, a stream's quality, the
     /// terminal's input and output counts (the catalog's `bytes`, `freeze_*`, `dropped_frames`,
     /// `decoded_fps_p50`, `bitrate_kbps_p50`, `input_count`, `output_count`, `dropped_bytes` and
-    /// `max_queue_bytes`). Windows add the counts, keep the newest p50 and the largest maximum.
+    /// `max_queue_bytes`), and a link's own counts (``LinkQuality``). Windows add the counts, keep the
+    /// newest p50 and the largest maximum.
     public struct Counters: Sendable, Equatable {
         public var bytes: Double?
         /// Operations that timed out with no duration to record (a key that never got output); added to `timeout_count`.
@@ -104,11 +186,13 @@ public final class LatencyRecorder: Sendable {
         public var outputCount: Double?
         public var droppedBytes: Double?
         public var maxQueueBytes: Double?
+        /// A link's own counts (surface `link_quality`).
+        public var link: LinkQuality?
 
         public init(bytes: Double? = nil, timeoutCount: Double? = nil, freezeCount: Double? = nil, freezeMs: Double? = nil,
                     droppedFrames: Double? = nil, decodedFpsP50: Double? = nil, bitrateKbpsP50: Double? = nil,
                     inputCount: Double? = nil, outputCount: Double? = nil, droppedBytes: Double? = nil,
-                    maxQueueBytes: Double? = nil) {
+                    maxQueueBytes: Double? = nil, link: LinkQuality? = nil) {
             self.bytes = bytes
             self.timeoutCount = timeoutCount
             self.freezeCount = freezeCount
@@ -120,6 +204,7 @@ public final class LatencyRecorder: Sendable {
             self.outputCount = outputCount
             self.droppedBytes = droppedBytes
             self.maxQueueBytes = maxQueueBytes
+            self.link = link
         }
 
         /// Whether any counter is set (a timeout count of 0 is not).
@@ -137,6 +222,11 @@ public final class LatencyRecorder: Sendable {
             if let value = other.decodedFpsP50 { decodedFpsP50 = value }
             if let value = other.bitrateKbpsP50 { bitrateKbpsP50 = value }
             if let value = other.maxQueueBytes { maxQueueBytes = max(maxQueueBytes ?? 0, value) }
+            if let value = other.link {
+                var merged = link ?? LinkQuality()
+                merged.merge(value)
+                link = merged
+            }
         }
     }
 
@@ -299,6 +389,7 @@ public final class LatencyRecorder: Sendable {
         put("output_count", bucket.counters.outputCount)
         put("dropped_bytes", bucket.counters.droppedBytes)
         put("max_queue_bytes", bucket.counters.maxQueueBytes)
+        for (key, value) in bucket.counters.link?.fields ?? [] where value > 0 { fields[key] = .number(value) }
         if let value = key.context.transport { fields["transport"] = .code(value.rawValue) }
         if let value = key.context.path { fields["path"] = .code(value.rawValue) }
         if let value = key.context.network { fields["network"] = .code(value.rawValue) }

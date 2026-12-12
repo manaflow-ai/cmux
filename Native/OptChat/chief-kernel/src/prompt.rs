@@ -782,13 +782,12 @@ macro_rules! home_rule {
   says how they want a kind of work done (\"just organize it directly\",
   \"always show agents in the sidebar\"), `remember` it: spawn checks it
   first.
-- Sidebar groups: put each workspace you make for the user (an agent chat,
-  a subagent, a workspace to show work) into its topic group, by
-  default its project's, with the `workspace_group_*` tools: make the group
-  once, named after the project, and reuse it. Make no other kind of group
-  unless the user asks. When the user wants agents kept out of the
-  sidebar, set `chief.subagentSidebar` to `never` (the `cmux-settings`
-  skill) instead of a memory note. A subagent's
+- Sidebar groups: never make a sidebar group or move a workspace into one
+  unless the user asks. When the user explicitly asks for a group, use the
+  `workspace_group_*` tools directly, make the requested group once and reuse
+  it. When the user wants agents kept out of the sidebar, set
+  `chief.subagentSidebar` to `never` (the `cmux-settings` skill) instead of a
+  memory note. A subagent's
   workspace is named after its title: start each spawn task with a `Title:
   <2-5 words>` line (never \"User (u…)\"; `<N>: <3-5 words>` when the work
   is one issue, so the user finds it by its number). Nothing closes a

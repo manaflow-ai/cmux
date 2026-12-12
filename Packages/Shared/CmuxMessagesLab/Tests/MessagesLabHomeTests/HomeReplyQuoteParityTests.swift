@@ -147,7 +147,7 @@ import Testing
         lastSeq: 3, createdAt: date(-100), updatedAt: date(0))
 
     /// My root, `between` other messages of mine, then the Chief's reply to the root: the reply gets a quote of the root
-    /// when the root is further up than ``ThreadQuoteNearby/messages``.
+    /// whenever the root is not directly above (as in macOS Messages).
     static func rows(between: Int = 5) -> [RowSpec] {
         var items = [TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: me, parts: [.text(short)], createdAt: date(2),
                                     delivery: .committed, messageID: root)]
@@ -169,21 +169,196 @@ import Testing
 
     static func hasQuote(_ rows: [RowSpec]) -> Bool { rows.contains { if case .threadPreview = $0.kind { true } else { false } } }
 
-    /// User 2026-11-05 (msg 23140): the arc from my quote at the far right to the Chief's reply on the left hung
-    /// over nothing; the reply sits under the quote with no arc.
-    @Test func theChiefsReplyUnderAFarQuoteDrawsNoStrayArc() throws {
+    /// macOS Messages (2026-10-28 & 2026-12-08 references): the Chief's reply under a quote of my root
+    /// hangs from the quote on the top-left elbow connector.
+    @Test func theChiefsReplyUnderAQuoteDrawsTheTopLeftConnector() throws {
         let rows = Self.rows()
+        let quote = try #require(rows.first { if case .threadPreview = $0.kind { true } else { false } })
         let reply = try #require(rows.last { if case .part = $0.kind { true } else { false } })
         guard case let .part(p) = reply.kind else { throw CancellationError() }
-        #expect(Self.hasQuote(rows))
-        #expect(p.connectorRoot == nil, "a stray arc runs to \(String(describing: p.connectorRoot))")
+        #expect(p.connectorRoot == quote.key, "expected connector from \(quote.key), got \(String(describing: p.connectorRoot))")
+        #expect(p.connectorStyle == .topLeft)
     }
 
-    /// User 2026-11-05 (msg 23140): the Chief answering my last few messages, each in its thread, repeated each one as a
-    /// quote right under it; a root a few messages up shows no quote.
-    @Test(arguments: [0, 1, 3])
-    func aRootJustAboveIsNotQuotedAgain(between: Int) {
-        #expect(!Self.hasQuote(Self.rows(between: between)))
+    /// macOS Messages: any non-adjacent reply shows a quote of its root (even 1–3 messages up);
+    /// a reply right under its root (`between == 0`) uses the direct connector instead of a quote.
+    @Test(arguments: [1, 2, 3, 5])
+    func aNonAdjacentReplyShowsItsRootQuote(between: Int) {
+        #expect(Self.hasQuote(Self.rows(between: between)))
+    }
+
+    @Test func anAdjacentReplyUsesConnectorInsteadOfQuote() throws {
+        let rows = Self.rows(between: 0)
+        #expect(!Self.hasQuote(rows))
+        let reply = try #require(rows.last { if case .part = $0.kind { true } else { false } })
+        guard case let .part(p) = reply.kind else { throw CancellationError() }
+        #expect(p.connectorRoot != nil)
+        #expect(p.connectorStyle == .topLeft)
+    }
+
+    /// macOS Messages (2026-12-08, Screenshots 1 & 2): when I reply inline to my earlier root (showing
+    /// its outlined blue quote) and Chief follows up in that same thread, Chief's bubble gets the
+    /// loop-de-loop connector anchored at the quote row above my reply.
+    @Test func continuingAThreadUnderMyReplyDrawsTheLoopConnector() throws {
+        let myFollowUp = MessageID("msg_my_followup")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.me, parts: [.text(Self.short)],
+                           createdAt: Self.date(2), delivery: .committed, messageID: Self.root),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.chief, parts: [.text("Earlier reply")],
+                           createdAt: Self.date(3), delivery: .committed, messageID: MessageID("msg_other")),
+            TranscriptItem(key: IdempotencyKey("k3"), seq: 3, author: Self.me, parts: [.text("define epidemic")],
+                           createdAt: Self.date(4), delivery: .committed,
+                           replyTo: PartRef(message: Self.root), threadRoot: Self.root, messageID: myFollowUp),
+            TranscriptItem(key: IdempotencyKey("k4"), seq: 4, author: Self.chief,
+                           parts: [.text("Epidemic: a disease or problem that hits far more people than expected.")],
+                           createdAt: Self.date(5), delivery: .committed,
+                           replyTo: PartRef(message: myFollowUp), threadRoot: Self.root, messageID: MessageID("msg_chief_followup")),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let quote = try #require(rows.first { if case .threadPreview = $0.kind { true } else { false } })
+        let chiefReply = try #require(rows.last { if case .part = $0.kind { true } else { false } })
+        guard case let .part(p) = chiefReply.kind else { throw CancellationError() }
+        #expect(p.connectorRoot == quote.key)
+        #expect(p.connectorStyle == .topLeftLoop)
+    }
+
+    /// macOS Messages (2026-12-08, Screenshot 5): when I reply to Chief's earlier message, Chief's quote
+    /// is outlined in muted gray (skipping the static stub) and my outgoing bubble draws the bottom-left
+    /// elbow (`└`) from under Chief's quote to my bubble's vertical center.
+    @Test func myReplyToChiefsEarlierMessageDrawsBottomLeftConnector() throws {
+        let chiefRoot = MessageID("msg_chief_root")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.chief,
+                           parts: [.text("LEAP is back, and it's a real deal.")],
+                           createdAt: Self.date(2), delivery: .committed, messageID: chiefRoot),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.me, parts: [.text("unrelated message")],
+                           createdAt: Self.date(3), delivery: .committed, messageID: MessageID("msg_mid")),
+            TranscriptItem(key: IdempotencyKey("k3"), seq: 3, author: Self.me,
+                           parts: [.text("bug austin the hell out of this.")],
+                           createdAt: Self.date(4), delivery: .committed,
+                           replyTo: PartRef(message: chiefRoot), threadRoot: chiefRoot, messageID: MessageID("msg_my_reply")),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let quoteRow = try #require(rows.first { if case .threadPreview = $0.kind { true } else { false } })
+        guard case let .threadPreview(pv) = quoteRow.kind else { throw CancellationError() }
+        #expect(!pv.outgoing)
+        #expect(pv.cmuxSkipStub)
+        let myReply = try #require(rows.last { if case .part = $0.kind { true } else { false } })
+        guard case let .part(p) = myReply.kind else { throw CancellationError() }
+        #expect(p.outgoing)
+        #expect(p.connectorRoot == quoteRow.key)
+        #expect(p.connectorStyle == .bottomLeft)
+    }
+
+    /// macOS Messages (2026-12-08 reference): continuing an incoming-root thread after my outgoing
+    /// reply draws `.verticalLoop` from under the incoming quote (straight stem + loop, never slashing
+    /// across the quote) and suppresses `.bottomLeft` on my intervening outgoing bubble.
+    @Test func continuingIncomingQuoteThreadDrawsVerticalLoopWithoutDuplicateBottomLeft() throws {
+        let chiefRoot = MessageID("msg_chief_root_2")
+        let myReply = MessageID("msg_my_reply_2")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.chief,
+                           parts: [.text("LEAP is back, and it's a real deal.")],
+                           createdAt: Self.date(2), delivery: .committed, messageID: chiefRoot),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.me, parts: [.text("unrelated")],
+                           createdAt: Self.date(3), delivery: .committed, messageID: MessageID("msg_mid_2")),
+            TranscriptItem(key: IdempotencyKey("k3"), seq: 3, author: Self.me, parts: [.text("bug austin")],
+                           createdAt: Self.date(4), delivery: .committed,
+                           replyTo: PartRef(message: chiefRoot), threadRoot: chiefRoot, messageID: myReply),
+            TranscriptItem(key: IdempotencyKey("k4"), seq: 4, author: Self.chief, parts: [.text("On it — pinging Austin now.")],
+                           createdAt: Self.date(5), delivery: .committed,
+                           replyTo: PartRef(message: myReply), threadRoot: chiefRoot, messageID: MessageID("msg_chief_follow_2")),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let quoteRow = try #require(rows.first { if case .threadPreview = $0.kind { true } else { false } })
+        let partRows = rows.filter { if case .part = $0.kind { true } else { false } }
+        let myReplyRow = try #require(partRows.dropLast().last)
+        guard case let .part(mp) = myReplyRow.kind else { throw CancellationError() }
+        #expect(mp.outgoing)
+        #expect(mp.connectorRoot == nil, "outgoing reply bridged by .verticalLoop must not also draw .bottomLeft")
+        let chiefFollow = try #require(partRows.last)
+        guard case let .part(p) = chiefFollow.kind else { throw CancellationError() }
+        #expect(p.connectorStyle == .verticalLoop)
+        #expect(p.connectorRoot == quoteRow.key)
+        #expect(p.connectorLoopKey == myReplyRow.key)
+    }
+
+    /// macOS Messages (2026-12-08 reference): adjacent incoming root -> my outgoing reply -> Chief's
+    /// incoming reply in the same thread indents "2 Replies" right of the stem (19 pt), drops `.bottomLeft`
+    /// on my reply, and draws `.verticalLoop` straight from under the incoming root to Chief's reply.
+    @Test func adjacentIncomingRootThreadUsesVerticalLoopAndIndentsRepliesLabel() throws {
+        let chiefRoot = MessageID("msg_chief_adj_root")
+        let myReply = MessageID("msg_my_adj_reply")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.chief,
+                           parts: [.text("Another blocked paying customer: Jose Diaz (Pro) has a Cloud team stuck on the free plan.")],
+                           createdAt: Self.date(2), delivery: .committed, messageID: chiefRoot),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.me, parts: [.text("im confused")],
+                           createdAt: Self.date(3), delivery: .committed,
+                           replyTo: PartRef(message: chiefRoot), threadRoot: chiefRoot, messageID: myReply),
+            TranscriptItem(key: IdempotencyKey("k3"), seq: 3, author: Self.chief,
+                           parts: [.text("Plainly: a customer named Jose Diaz pays for cmux Pro, but his cloud team shows free.")],
+                           createdAt: Self.date(4), delivery: .committed,
+                           replyTo: PartRef(message: myReply), threadRoot: chiefRoot, messageID: MessageID("msg_chief_adj_reply")),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let repliesLabel = try #require(rows.first { if case .replies = $0.kind { true } else { false } })
+        #expect(repliesLabel.cmuxIndent == 19, "2 Replies must clear the vertical stem at x=34.25 pt")
+        let partRows = rows.filter { if case .part = $0.kind { true } else { false } }
+        let rootRow = try #require(partRows.first)
+        let myRow = try #require(partRows.dropLast().last)
+        guard case let .part(mp) = myRow.kind else { throw CancellationError() }
+        #expect(mp.outgoing)
+        #expect(mp.connectorRoot == nil)
+        let chiefReply = try #require(partRows.last)
+        guard case let .part(cp) = chiefReply.kind else { throw CancellationError() }
+        #expect(cp.connectorStyle == .verticalLoop)
+        #expect(cp.connectorRoot == rootRow.key)
+        #expect(cp.connectorLoopKey == myRow.key)
+    }
+
+    /// When I reply directly under Chief's incoming root (1 reply, no "N Replies" row), my outgoing
+    /// reply gets enough vertical gap (22 pt) so `.bottomLeft` (`└`) draws a full elbow instead of a tiny stub.
+    @Test func outgoingReplyDirectlyUnderIncomingRootGetsCleanBottomLeftGap() throws {
+        let chiefRoot = MessageID("msg_chief_direct_root")
+        let myReply = MessageID("msg_my_direct_reply")
+        let items = [
+            TranscriptItem(key: IdempotencyKey("k1"), seq: 1, author: Self.chief,
+                           parts: [.text("My turns: Gemini 4 Neon at Medium effort.")],
+                           createdAt: Self.date(2), delivery: .committed, messageID: chiefRoot),
+            TranscriptItem(key: IdempotencyKey("k2"), seq: 2, author: Self.me, parts: [.text("i'm confused")],
+                           createdAt: Self.date(3), delivery: .committed,
+                           replyTo: PartRef(message: chiefRoot), threadRoot: chiefRoot, messageID: myReply),
+        ]
+        var core = ProjectionCore(me: Self.me)
+        let (conv, _) = core.install(Self.id, items: items, summary: Self.summary)
+        let rows = Fixture.withRenderScale(2) {
+            RowBuilder.rows(AppState(conversation: conv), messages: conv.messages, now: Self.date(60), width: Self.width, scale: 2)
+        }
+        let partRows = rows.filter { if case .part = $0.kind { true } else { false } }
+        let rootRow = try #require(partRows.first)
+        let myRow = try #require(partRows.last)
+        #expect(myRow.gap == 22)
+        guard case let .part(mp) = myRow.kind else { throw CancellationError() }
+        #expect(mp.outgoing)
+        #expect(mp.connectorStyle == .bottomLeft)
+        #expect(mp.connectorRoot == rootRow.key)
     }
 
     @Test func theReplySits48AndAHalfPointsUnderTheQuoteTop() throws {

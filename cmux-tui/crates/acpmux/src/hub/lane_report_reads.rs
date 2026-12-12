@@ -334,21 +334,45 @@ impl Hub {
         lane: &str,
         events: &[EventRecord],
     ) {
+        self.lane_report_read_events(caller, lane, events, |e| Some((e.seq, &e.kind, &e.msg)));
+    }
+
+    /// An unchanged cached page contains the same records as a fresh read. Check the current
+    /// caller and current lane link just as on a fresh read.
+    pub(crate) fn lane_report_event_page_read(
+        self: &Arc<Self>,
+        caller: Option<&str>,
+        lane: &str,
+        page: &Value,
+    ) {
+        if let Some(events) = page.get("events").and_then(Value::as_array) {
+            self.lane_report_read_events(caller, lane, events, |e| {
+                Some((e.get("seq")?.as_u64()?, e.get("kind")?.as_str()?, e.get("msg")?))
+            });
+        }
+    }
+
+    fn lane_report_read_events<E>(
+        self: &Arc<Self>,
+        caller: Option<&str>,
+        lane: &str,
+        events: &[E],
+        fields: impl Fn(&E) -> Option<(u64, &str, &Value)>,
+    ) {
         self.lane_report_read_where(caller, lane, |r| {
-            events.iter().any(|e| {
-                r.start_seq > 0
-                    && e.kind == "turn_result"
-                    && e.msg.get("turnId").and_then(Value::as_str) == Some(r.turn_id.as_str())
-                    && events.iter().any(|reply| {
-                        reply.seq > r.start_seq
-                            && reply.seq < e.seq
-                            && reply
-                                .msg
-                                .pointer("/params/update/sessionUpdate")
-                                .and_then(Value::as_str)
-                                == Some("agent_message_chunk")
-                    })
-            })
+            r.start_seq > 0
+                && events.iter().filter_map(&fields).any(|(end, kind, msg)| {
+                    kind == "turn_result"
+                        && msg.get("turnId").and_then(Value::as_str) == Some(r.turn_id.as_str())
+                        && events.iter().filter_map(&fields).any(|(seq, _, msg)| {
+                            seq > r.start_seq
+                                && seq < end
+                                && msg
+                                    .pointer("/params/update/sessionUpdate")
+                                    .and_then(Value::as_str)
+                                    == Some("agent_message_chunk")
+                        })
+                })
         });
     }
 

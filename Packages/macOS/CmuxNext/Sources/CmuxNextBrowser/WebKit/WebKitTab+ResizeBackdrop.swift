@@ -47,37 +47,23 @@ extension WebKitTab {
     }
 
     public func seedPageChromeARGB(_ argb: UInt32) {
+        pageChromeSampling.origin = PageBackground.originKey(for: webView.url ?? state.url)
         if pageChromeARGB != argb { pageChromeARGB = argb }
     }
 
     func applySampledPageChrome(_ chrome: UInt32?, hasViewport: Bool) {
-        let url = webView.url ?? state.url
-        let dark = resolvedChromeIsDark
-        if hasViewport {
-            if let chrome {
-                if pageChromeARGB != chrome { pageChromeARGB = chrome }
-                if let url { siteChromeColors?.record(chrome, for: url, profile: profileID, dark: dark) }
-                pageChromeSampledWhileVisible = true
-            }
-        } else if pageChromeARGB == nil {
-            let fallback = url.flatMap { siteChromeColors?.color(for: $0, profile: profileID, dark: dark) } ?? chrome
-            if let fallback { pageChromeARGB = fallback }
+        let next = pageChromeSampling.apply(chrome, hasViewport: hasViewport, url: webView.url ?? state.url, current: pageChromeARGB) {
+            siteChromeColors?.record($0, for: $1, profile: profileID, dark: resolvedChromeIsDark)
         }
+        if pageChromeARGB != next { pageChromeARGB = next }
     }
 
-    /// A new document committed: its color is unknown until it loads, so WebKit's default applies again (a page must
-    /// never show the previous page's color).
+    /// A new document committed: same-origin navigations keep the live tab's header color; cross-origin clears it.
     func resetPageBackdrop() {
         pageBackdropDocument += 1
         pageCanvasDark = false
-        pageChromeSampledWhileVisible = false
-        if PageBackground.isBlank(webView.url) {
-            if pageChromeARGB != nil { pageChromeARGB = nil }
-        } else if let url = webView.url,
-                  let cached = siteChromeColors?.color(for: url, profile: profileID, dark: resolvedChromeIsDark),
-                  cached != pageChromeARGB {
-            pageChromeARGB = cached
-        }
+        let nextChrome = pageChromeSampling.reset(for: webView.url, clears: PageBackground.isBlank(webView.url), current: pageChromeARGB)
+        if pageChromeARGB != nextChrome { pageChromeARGB = nextChrome }
         applyPageBackdrop(nil)
     }
 

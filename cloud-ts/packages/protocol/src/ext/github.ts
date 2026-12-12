@@ -1,4 +1,5 @@
-// GitHub: App connect, repo listing, and short-lived repo credentials on the machine.
+// GitHub: App connect, repo listing, and zero-token access on the machine
+// (transparent network-boundary egress / PlatformEdge, or opt-in repo-scoped Mac reverse proxy).
 //
 // Three surfaces share this file: the HTTP routes under /v1/github, the Ext messages between
 // the control plane and the machine agent (ns "github"), and the env contract a session gets.
@@ -10,20 +11,17 @@ export const GITHUB_NS = "github";
 //
 //   GET    /v1/github/status[?refresh=1]     -> GithubStatus
 //   POST   /v1/github/connect  {returnTo?}   -> GithubConnectResponse (open `url` in a browser)
-//   GET    /v1/github/callback?installation_id&setup_action&state[&code]   (public; GitHub
+//   GET    /v1/github/callback?installation_id&setup_action&state&code   (public; GitHub
 //          redirects the browser here. Redirects to returnTo, or answers JSON with
-//          `Accept: application/json`.)
+//          `Accept: application/json`. Fails closed without OAuth verification.)
 //   DELETE /v1/github/installations/:id      -> { ok: true } (forgets it; does not uninstall)
 //   GET    /v1/github/repos[?q=&installation_id=] -> GithubReposResponse
 //   GET    /v1/github/repos/:owner/:name/status -> GithubRepoStatus (what one repo still needs)
 //   GET    /v1/github/threads/:id            -> GithubThreadStatus
-//   PUT    /v1/github/threads/:id/login {token?, accounts?} -> GithubThreadStatus (carry the
-//          login, or every gh account of the person's computer, later or again)
-//   DELETE /v1/github/threads/:id/login      -> GithubThreadStatus (forget it; the machine
-//          deletes the synced gh accounts)
-//   POST   /v1/github/device {threadId?}     -> GithubDeviceStart (GitHub's device sign-in, relayed)
-//   GET    /v1/github/device/:pollId         -> GithubDevicePoll (done: the login is carried
-//          for the thread named at the start)
+//   PUT    /v1/github/threads/:id/login {proxy?, identity?} -> GithubThreadStatus (enable
+//          opt-in repo-scoped Mac reverse proxy and/or git identity; raw tokens are rejected 400)
+//   DELETE /v1/github/threads/:id/login      -> GithubThreadStatus (disable Mac reverse proxy
+//          for the thread and notify the machine to clear proxy state)
 // ---------------------------------------------------------------------------------------
 
 export type GithubInstallation = {
@@ -73,9 +71,6 @@ export type GithubRepoStatus = {
   url: string | null;
 };
 
-export type GithubDeviceStart = { userCode: string; verificationUri: string; expiresIn: number; interval: number; pollId: string };
-export type GithubDevicePoll = { state: "pending" | "done" | "expired" | "denied"; user?: string | null };
-
 export type GithubRepo = {
   owner: string;
   name: string;
@@ -92,17 +87,12 @@ export type GithubReposResponse = { repos: GithubRepo[]; truncated: boolean };
  * metadata (`proxy: { proxy: true, user, host }`). ZERO GitHub tokens ever leave the Mac
  * or enter the control plane / Cloud VM.
  *
- * Legacy fields (`token`, `accounts`) remain typed for backwards compatibility with older
- * callers and direct tests, but new bridge clients only send `proxy`.
- *
  * `login` says why no login came, so the page can offer the right step:
  * "none": the computer has no GitHub login; "not_carried": the person's setting is off.
  */
 export type GithubProxyMode = { proxy: true; user: string; host: string };
 export type GithubThreadOptions = {
   github?: {
-    token?: string;
-    accounts?: GithubAccount[];
     proxy?: GithubProxyMode;
     login?: "none" | "not_carried";
     identity?: GitIdentity;
@@ -135,14 +125,11 @@ export function cleanGitIdentity(x: unknown): GitIdentity | undefined {
 }
 
 /**
- * One gh account of the person's computer (`gh auth status`: every host, every user, and the
- * active one per host). With `accounts`, the machine's gh has the same accounts (`gh auth
- * status` there lists them) in the machine user's own gh config, deleted when the login is
- * forgotten and before a snapshot. `token` may be absent when `token` above is the active
- * github.com one. The active github.com account is the session's login for git.
+ * Local-only Mac `gh` account record used strictly on the user's Mac (picker / local Mac reverse proxy).
+ * NEVER sent to the control plane or to Cloud VMs.
  */
 export type GithubAccount = { host: string; user: string; token: string; active: boolean };
-/** An account as status answers show it: never its token. */
+/** Non-secret account metadata (never includes a token). */
 export type GithubAccountInfo = Omit<GithubAccount, "token">;
 
 export type GithubLoginState = "carried" | "none" | "not_carried";
@@ -168,19 +155,17 @@ export type GithubThreadStatus = {
 // ---------------------------------------------------------------------------------------
 // Ext messages, machine agent <-> control plane <-> client (Mac reverse proxy)
 //
-//   machine -> control  "token"          GithubTokenRequest   (id set)
-//   control -> machine  "token.result"   GithubTokenResult | GithubTokenError (same id)
+//   machine -> control  "token"          (removed; always refused with GithubTokenError no_access)
 //   machine -> control  "proxy.request"  GithubProxyRequest   (id set; relayed to Mac client)
 //   control -> client   "proxy.request"  GithubProxyRequest   (id set)
 //   client  -> control  "proxy.response" GithubProxyResponse  (same id; relayed to machine)
 //   control -> machine  "proxy.response" GithubProxyResponse  (same id)
 //   client  -> control  "proxy.register" GithubProxyRegister  (standing registration on live socket)
 //   control -> machine  "proxy.session"  GithubProxySession   (enable/disable local loopback proxy)
-//   control -> machine  "forget"         GithubForget         (drop cached credentials & proxy state)
-//   control -> machine  "accounts"       GithubAccountsSync   (deprecated; never writes tokens to disk)
+//   control -> machine  "forget"         GithubForget         (clear proxy state)
 //   control -> machine  "identity"       GitIdentitySync      (the person's git name and email)
 //   control -> machine  "seal"           (id set) -> "seal.result" {}: before a snapshot, clear all
-//                                        cached tokens, proxy state, and any legacy synced files
+//                                        proxy state and any legacy synced files
 //   control -> machine  "status"         (id set) -> "status.result" GithubMachineStatus
 // ---------------------------------------------------------------------------------------
 
@@ -244,9 +229,7 @@ export type GithubTokenResult = {
 export type GithubAccessDetail = "owner_not_installed" | "repo_not_granted" | "policy_denied";
 export type GithubTokenError = { error: string; code: GithubErrorCode; detail?: GithubAccessDetail; repo?: string | null };
 
-/** `keepAccounts`: drop cached tokens only; the session's synced accounts stay (new ones follow). */
 export type GithubForget = { sessionId?: string; repo?: string; keepAccounts?: boolean };
-export type GithubAccountsSync = { sessionId: string; accounts: GithubAccount[] };
 /** control -> machine "identity": the person's git identity, for the machine user's global git config. */
 export type GitIdentitySync = GitIdentity;
 export type GithubMachineStatus = {
@@ -263,49 +246,37 @@ export type GithubMachineStatus = {
 };
 
 // ---------------------------------------------------------------------------------------
-// What a machine has, and the env contract
+// What a machine has, and the env contract (ZERO raw GitHub tokens ever enter the VM)
 //
 // Machine-wide (set in the machine agent's own environment, so every harness, terminal and
-// exec inherits it; nothing is written to a git config file, and no token to disk except the
-// synced gh accounts in GH_CONFIG_DIR below):
+// exec inherits it; NO GitHub token is ever written to disk or injected into the VM):
 //
-//   PATH                      starts with a folder holding a `gh` wrapper. Each run asks for a
-//                             fresh token and passes it to the real gh as GH_TOKEN, for that
-//                             one process. A GH_TOKEN/GITHUB_TOKEN or gh login the person set
-//                             up on the machine wins instead.
-//   GIT_CONFIG_COUNT/KEY/VALUE  add `credential.https://github.com.helper` (the cloud-ts
-//                             helper, after any helper the machine already has) and
-//                             `credential.https://github.com.useHttpPath=true` (so the helper
-//                             learns which repo is asked for). A plain
-//                             `git clone https://github.com/owner/name` therefore works with
-//                             no token passed at all, and so does a push an hour later.
-//   CLOUD_TS_GITHUB_SOCK      the unix socket the helper and wrapper ask (the machine agent
-//                             answers from memory, or asks the control plane over its link).
-//   GH_CONFIG_DIR             the machine user's own gh folder (<home>/.config/gh). The person's
-//                             synced gh accounts are written there (hosts.yml, 0600), so the
-//                             real gh sees them and the wrapper hands over to it; nothing else
-//                             holds them on disk. A local machine gets its own folder, never
-//                             this computer's.
-//   credential.helper         also the helper with `--hosts`: a git host other than github.com
-//                             (GitHub Enterprise) gets the synced account for that host.
+//   PATH                      starts with a folder holding a `gh` wrapper. Each run either
+//                             passes the non-secret sentinel GH_TOKEN=cmux-egress-proxy under
+//                             transparent egress (Freestyle TLS -> PlatformEdge) or routes
+//                             through the local zero-token loopback proxy (Mac reverse proxy /
+//                             PlatformEdge). A real GH_TOKEN/GITHUB_TOKEN or manual gh login
+//                             the person explicitly set up on the machine still wins.
+//   GIT_CONFIG_COUNT/KEY/VALUE  wire `include.path` to the machine's dynamic gitconfig (used
+//                             for Mac reverse proxy / PlatformEdge loopback `insteadOf` rules)
+//                             and the helper socket. `git credential get` NEVER pulls raw
+//                             GitHub tokens into the VM.
+//   CLOUD_TS_GITHUB_SOCK      the unix socket the helper and gh wrapper ask (returns only
+//                             `transparent=1`, `proxy=http://127.0.0.1:<port>`, or empty).
+//   GH_CONFIG_DIR             the machine user's own gh folder (<home>/.config/gh); `hosts.yml`
+//                             is never written by cloud-ts.
+//   CLOUD_TS_GITHUB_TRANSPARENT_EGRESS  "1" when Freestyle Outbound TLS injects App auth at the
+//                             network boundary.
+//   CLOUD_TS_GITHUB_EDGE_URL  PlatformEdge loopback proxy base URL when used instead of TLS rules.
 //
-// Per session, in the `beforeSessionStart` env result, only for a thread that names a repo
-// and only when a credential serves that repo:
+// Per session, in `beforeSessionStart` (non-secret metadata only; GIT_TOKEN is NEVER set):
 //
-//   GIT_TOKEN                 a token for the thread's repo, valid now. For one-shot use at
-//                             start (a clone). It is NOT refreshed in the env: anything that
-//                             runs later must go through git or gh, which ask again.
-//   GIT_TOKEN_USER            always "x-access-token" (the https username to pair it with).
-//   GIT_TOKEN_HOST            always "github.com".
-//   GIT_TOKEN_SOURCE          "app" (installation token for that one repo, at most 1 hour)
-//                             or "login" (the person's own token, carried for this session).
-//   GIT_TOKEN_EXPIRES_AT      ms epoch; absent for "login".
-//   CLOUD_TS_GITHUB_SESSION   the session id, so the helper can tell which session asks.
-//                             Without it the helper matches the working folder against the
-//                             machine's session folders.
-//
-// GH_TOKEN and GITHUB_TOKEN are deliberately never set: gh would keep using a stale one.
-// Control-plane features can also call `github.credentialFor(...)` in-process.
+//   GIT_TOKEN_USER            "x-access-token" (for App-covered repos).
+//   GIT_TOKEN_HOST            "github.com".
+//   GIT_TOKEN_SOURCE          "app" (cmux GitHub App) or "login" (Mac reverse proxy).
+//   GIT_TOKEN_EXPIRES_AT      ms epoch (for App-covered repos).
+//   CLOUD_TS_GITHUB_PROXY     "1" when served by the repo-scoped Mac reverse proxy.
+//   CLOUD_TS_GITHUB_SESSION   the session id, so the machine maps requests to the session.
 // ---------------------------------------------------------------------------------------
 
 export const GITHUB_ENV = {

@@ -3,10 +3,10 @@
 //! prints the draft first message and its coverage; `--handoff ID` edits,
 //! starts or discards it.
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::{Context, Result};
 use clap::Args;

@@ -129,10 +129,7 @@ pub(in crate::hub) fn dead_scratch(name: &str, changed: Option<std::time::System
 
 #[cfg(unix)]
 fn process_runs(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else { return false };
-    // SAFETY: signal 0 only checks that the pid exists.
-    let signalled = unsafe { libc::kill(pid, 0) == 0 };
-    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 #[cfg(not(unix))]
@@ -420,17 +417,16 @@ impl Hub {
                 let socket = to.and_then(|to| to.get("socket")).and_then(Value::as_str);
                 let ssh = to.and_then(|to| to.get("ssh")).and_then(Value::as_str);
                 if let Some(host) = ssh
-                    && (crate::cli::hosts::checked_host(host).is_err()
-                        || !socket.is_some_and(|s| {
-                            s.starts_with('/') && crate::cli::hosts::plain_path(s)
-                        }))
+                    && (crate::hosts::checked_host(host).is_err()
+                        || !socket
+                            .is_some_and(|s| s.starts_with('/') && crate::hosts::plain_path(s)))
                 {
                     return Err(RpcError::invalid_params(
                         "transfer: `to.ssh` needs a plain ssh host and an absolute `to.socket`",
                     ));
                 }
                 let host = to.and_then(|to| to.get("host")).and_then(Value::as_str);
-                let host = host.filter(|h| crate::cli::hosts::checked_host(h).is_ok());
+                let host = host.filter(|h| crate::hosts::checked_host(h).is_ok());
                 // A machine only the team hub reaches: its hub `daemonId`, which alone may pull
                 // the move's pages (`transfer_pull.rs`).
                 let hub = to.and_then(|to| to.get("hub")).and_then(Value::as_str);
@@ -802,6 +798,7 @@ impl Hub {
             } else {
                 super::auto_resume::Cut::Move
             };
+            self.note_stop_cause(session, super::stop_cause::StopCause::Moved);
             carried = self.cut_turn_to_move(session, &running, how).await;
         }
         let carried = carried.as_deref();

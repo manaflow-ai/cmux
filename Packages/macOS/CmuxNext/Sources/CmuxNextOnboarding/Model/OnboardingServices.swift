@@ -1,7 +1,9 @@
 public import CmuxNextAgentIntegrations
 public import AppKit
 public import CmuxNextBrowserImport
+public import CmuxNextDaemon
 public import Foundation
+import LocalAuthentication
 
 /// What the tool window (Import from Browser, Computer Use setup) needs
 /// from the app. The App implements it over the importer and the helper
@@ -19,6 +21,11 @@ public protocol OnboardingServices: AnyObject {
     func authorizePasswordRead(reason: String) async -> Bool
     /// Opens a URL with the system (System Settings panes), in front.
     func openExternal(_ url: URL)
+    /// Sign in to cmux (the onboarding Cloud screens): cmux.com's sign-in page in the browser.
+    func signInToCmux()
+    /// A cmux NEXT plan's checkout (`next_plus`, `next_pro`, `next_max`), or with nil the billing page,
+    /// on cmux.com in the browser (the Pricing Wall and the Cloud screens).
+    func openBilling(plan: String?)
     /// Import from Another Browser… (cx-d0d.65): the browser's export steps,
     /// then the files it exported, into `profile` (nil: the default profile).
     /// Reads no browser's own data, so it works where detection finds nothing.
@@ -65,12 +72,61 @@ public extension OnboardingServices {
     var introWalkSplit: (any IntroWalkSplitSource)? { IntroWalkSplitLog() }
     func canImportPasswords() async -> Bool { false }
     func importFromFiles(into profile: String?) {}
+    func signInToCmux() {}
+    func openBilling(plan: String?) {}
     func browsersAwaitingAccess() async -> [ImportBrowser] { [] }
     func requestFolderAccess(for browser: ImportBrowser) async -> Bool { false }
     func accessFolder(for browser: ImportBrowser) -> URL? { nil }
     func importPasswordsFromCSV(into profile: String?) {}
     func importTargets() async -> [ImportTargetChoice] { [] }
     func earlierImportTargets() async -> [String: String] { [:] }
+    /// Touch ID, or the Mac's password where there is none. Only a Mac with no login password at all goes on without it;
+    /// any other failure stops the import, since an "Always Allow" on the Keychain prompt means no prompt follows.
+    func authorizePasswordRead(reason: String) async -> Bool {
+        let context = LAContext()
+        var unavailable: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &unavailable) else {
+            return unavailable?.domain == LAErrorDomain && unavailable?.code == LAError.Code.passcodeNotSet.rawValue
+        }
+        // keychain-prompt: consent
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+    }
+}
+
+/// Deduplicated local project folders discovered at launch or accepted from cmux Classic migration.
+@MainActor
+public struct ClassicProjectFolders {
+    private static let classicFoldersKey = "classicImportedProjectFolders"
+    public var defaults: UserDefaults?
+    public private(set) var folders: [String] = []
+
+    public init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+    }
+
+    public mutating func addScanned(_ scanned: [String]) {
+        add(scanned + (defaults?.stringArray(forKey: Self.classicFoldersKey) ?? []))
+    }
+
+    public mutating func remember(in plan: ClassicMigrationPlan) {
+        let paths = plan.workspaces.filter { $0.remote == nil && $0.cloudVM == nil }.flatMap { workspace in
+            [workspace.workingDirectory] + workspace.layout.tabs.compactMap(\.workingDirectory)
+        }
+        guard !paths.isEmpty else { return }
+        var seen = Set<String>()
+        let saved = defaults?.stringArray(forKey: Self.classicFoldersKey) ?? []
+        let combined = (saved + paths).filter { seen.insert($0).inserted }
+        defaults?.set(combined, forKey: Self.classicFoldersKey)
+        add(combined)
+    }
+
+    public mutating func add(_ paths: [String]) {
+        var seen = Set(folders)
+        folders += paths.compactMap { path in
+            let normalized = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
+            return seen.insert(normalized).inserted ? normalized : nil
+        }
+    }
 }
 
 /// A cmux browser profile an import row can go into.

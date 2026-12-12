@@ -463,6 +463,9 @@ final class HomeProjection: @preconcurrency ChatIntents {
     @discardableResult
     func send() -> String? { send(thread: nil) }
 
+    /// cmux: a typed message the host answers itself instead of sending (true: taken, the field clears).
+    var onTakeSend: ((String) -> Bool)?
+
     /// `deferred`: the thread (root, parent) a held send was made in (`refresh`); nil reads the open view.
     private func send(thread deferred: (root: MessageID?, parent: MessageID?)?) -> String? {
         guard let store = controller.store else { return noteSend("refused: transcript_not_ready") }
@@ -479,6 +482,11 @@ final class HomeProjection: @preconcurrency ChatIntents {
         // MessagesLab d0017ba: the reducer's own rule first (Return with nothing to send does nothing:
         // no .send, no flash, no jump, nothing to HomeStore); then a chip whose attachment is not prepared.
         guard Reducer.canSend(draft), !typed.isEmpty || !attachments.isEmpty else { return noteSend("refused: empty_draft") }
+        // The host takes a typed answer itself (Meet Chief's steps): it is not sent, and the field clears.
+        if deferred == nil, attachments.isEmpty, !typed.isEmpty, let take = onTakeSend, take(typed) {
+            controller.dispatch(.setDraft(""))
+            return noteSend("taken: the host answered it")
+        }
         // The open thread or reply view: the send is a reply in that thread (HomeStore's root id).
         let threadRoot: MessageID?, parent: MessageID?
         if let deferred {

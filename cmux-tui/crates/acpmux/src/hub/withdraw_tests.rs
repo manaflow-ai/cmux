@@ -3,7 +3,7 @@ use super::*;
 /// A hub (store in memory, the queue path before the inbox) with one chat whose turn `t-1`
 /// runs another agent's message `m-1`; its agent does not steer, so a retraction queues.
 fn chat_running_a_message() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: crate::config::Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = crate::config::StoreMode::Memory;

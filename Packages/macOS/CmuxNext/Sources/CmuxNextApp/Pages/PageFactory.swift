@@ -171,7 +171,7 @@ struct PageFactory {
             updateState: { [weak services] in services?.agentHarnesses.updates?.state ?? .array([]) },
             refreshUpdates: { [weak services] in await services?.agentHarnesses.updates?.refresh() },
             unsupported: { AgentHarnessStrings.unsupported },
-            openSignInPage: { [weak services, weak native] url, hosts in services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) })
+            openSignInPage: { [weak services, weak native] url, hosts in DefaultBrowserSignIn.open(url) { services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) } })
         (provider.accountsState, provider.accountsRun) = services.accounts.github.accountsPage(services.accounts.model, agentKeys: services.accounts.agentKeys, signIn: harnesses)
         provider.harnessesState = { harnesses.state }
         provider.harnessesRun = { params, context in try await harnesses.run(params, context: context) }
@@ -190,13 +190,11 @@ struct PageFactory {
             settings: settings, activeTeam: { [weak services] in services?.accounts.activeTeam },
             agentKeys: services.accounts.agentKeys, policy: services.accounts.modelsPolicy, cloudClaudeApproval: services.accounts.cloudClaudeApproval,
             openSignInPage: { [weak services] url, owner in
-                guard let services else { return false }
-                opened(owner, services.linkOpener.openSignInPage(url, beside: anchor()))
-                return true
+                guard let services, let back = DefaultBrowserSignIn.open(url, inCmux: { services.linkOpener.openSignInPage(url, beside: anchor()) }) else { return false }
+                opened(owner, back); return true
             },
             openClaudeCallback: { [weak services] url, owner, scope in
-                await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane,
-                                                        callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true
+                await DefaultBrowserSignIn.openCallback(url, scope: scope, opened: { opened(owner, $0) }) { await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane, callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true }
             },
             closeSignInPage: { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }
         )
@@ -231,6 +229,7 @@ struct PageFactory {
         provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) }
         let devices = services.deviceHub.settingsModel
+        devices.cloudHubDeviceIDs = { [weak services] in services?.devices.listing?.cloudHubDeviceIDs ?? [] }
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
         devices.shareThisMac = { [weak services] in _ = services?.registry.perform("macScreen.shareThisMac", invocation: ActionInvocation(origin: .page)) }
         provider.devicesState = { (try? JSONValue.parse(JSONEncoder().encode(devices.state))) ?? .null }
@@ -318,7 +317,7 @@ struct PageFactory {
                       // Agents > Chiefs: the same Chief editor routes as Home (ChiefProfilePageRelay, AgentHarnessCenter).
                       PageRoute(prefix: ChiefProfilePageRoute.prefix, provider: ChiefProfilePageRoute(owner: services.home.chief)),
                       PageRoute(prefix: ChiefBackendPageRoute.prefix, provider: services.agentHarnesses.chiefBackendPage),
-                      PageRoute(prefix: WorktreeSetupPageRoute.prefix, provider: WorktreeSetupPageRoute { [weak services] in services?.machines.local.connection }),
+                      PageRoute(prefix: WorktreeSetupPageRoute.prefix, provider: WorktreeSetupPageRoute(connection: { [weak services] in services?.machines.local.connection }, pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }, gitHubRepos: { [picker = CloudGitHubPicker(auth: services.cloud.auth, identity: services.cloud.installIdentity)] in await picker.repos(query: $0) })),
                       PageRoute(prefix: ExtensionSettingsPageRoute.prefix, provider: ExtensionSettingsPageRoute(apps: services.apps.client) { [weak services] in services?.machines.local.connection }),
                       PageRoute(prefix: "cmux.settings.mobile.", provider: MobilePageProvider(host: services.iphone)),
                       PageRoute(prefix: ChannelsPageProvider.prefix,
@@ -334,8 +333,6 @@ struct PageFactory {
                                 })),
                       PageRoute(prefix: WebUpdatesPageProvider.prefix, provider: WebUpdatesPageProvider()),
                       PageRoute(prefix: AppUpdatePageProvider.prefix, provider: AppUpdatePageProvider(updater: services.updater)), PageRoute(prefix: AppLanguageRelaunchRoute.prefix, provider: AppLanguageRelaunchRoute(updater: services.updater, app: Bundle.main.bundleURL)),
-                      // Chief > Voice input: the home.voiceInput tunable (DEV and NIGHTLY).
-                      PageRoute(prefix: ChiefVoiceInputPageRoute.prefix, provider: ChiefVoiceInputPageRoute()),
                       // Settings > Menus: right-click menu arrangements (cmux.json contextMenus).
                       PageRoute(prefix: ContextMenusPageProvider.prefix, provider: services.settingsWindow.contextMenusRoute),
                       // Settings > Server > This Mac on Your Tailnet: sign in and out on the app's person connection to acpmux.
@@ -363,7 +360,7 @@ struct PageFactory {
         page.onOpenExternal = { [weak services, weak page] url in
             guard let page else { return }
             if SettingsModelKeyPages.contains(url), let services {
-                _ = services.linkOpener.openSignInPage(url, beside: page)
+                _ = DefaultBrowserSignIn.open(url) { services.linkOpener.openSignInPage(url, beside: page) }
             } else {
                 LinkRouter.shared.open(url, otherTarget: LinkRouter.isOtherTarget(page.externalLinkModifiers), from: page)
             }

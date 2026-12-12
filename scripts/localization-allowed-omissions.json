@@ -252,6 +252,18 @@
     "class": "brand",
     "source": "Codex"
   },
+  "home.chiefOnboarding.harness.antigravity.title": {
+    "class": "brand",
+    "source": "Antigravity"
+  },
+  "home.chiefOnboarding.harness.particle.title": {
+    "class": "brand",
+    "source": "Particle-1"
+  },
+  "home.chiefOnboarding.harness.particle.model": {
+    "class": "technical",
+    "source": "Non-ZDR"
+  },
   "cloud.welcome.title.eyebrow": {
     "class": "brand",
     "source": "cmux cloud"
@@ -3254,14 +3266,6 @@
     "identityLocales": {
       "de": "Reviewed native UI spelling, established developer terminology, or the named macOS Dock component; an explicit translated entry remains required."
     }
-  },
-  "sidebar.remoteMachines.cpu": {
-    "class": "technical",
-    "source": "CPU %1$lld/%2$lld"
-  },
-  "sidebar.remoteMachines.resourcesLabel": {
-    "class": "format",
-    "source": "%1$@: %2$@"
   },
   "sidebar.status.compactLabel": {
     "source": "Status: %@",
@@ -8727,5 +8731,41 @@
   "pageTab.title.disambiguated": {
     "class": "format",
     "source": "%1$@ — %2$@"
+  },
+  "windowDock.dockWorkspaceName": {
+    "source": "Dock",
+    "identityLocales": {
+      "ar": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "bs": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "da": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "de": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "es": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "fr": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "it": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "ja": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "km": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "ko": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "nb": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "pl": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "pt-BR": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "ru": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "th": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "tr": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "uk": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "vi": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "zh-Hans": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660).",
+      "zh-Hant": "Dock is the cmux right-sidebar feature name (classic's Dock), not the macOS Dock; it keeps the English product name in every locale (cmux#74660)."
+    }
+  },
+  "menu.browserMore.closedTabsCount": {
+    "source": "%lld Tabs",
+    "identityLocales": {
+      "de": {
+        "reason": "Tabs is the standard German plural noun for browser tabs.",
+        "values": [
+          "%lld Tabs"
+        ]
+      }
+    }
   }
 }

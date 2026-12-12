@@ -30,13 +30,13 @@ fn state(text: &str, managed: ManagedPreferences) -> State {
 #[test]
 fn setting_the_default_removes_the_key() {
     let key = "appearance.chromeStyle";
-    let default = Schema::embedded()
-        .rows
-        .iter()
-        .find(|row| row.key == key)
-        .and_then(|row| row.default.clone());
-    let default = default.expect("appearance.chromeStyle has a default");
-    let other = if default == json!("flat") { json!("flat-sidebar-line") } else { json!("flat") };
+    let row = Schema::embedded().rows.iter().find(|row| row.key == key);
+    let row = row.expect("appearance.chromeStyle is a row");
+    let default = row.default.clone().expect("appearance.chromeStyle has a default");
+    // Another value the schema accepts today: a hardcoded one breaks when a style is
+    // removed (flat-sidebar-line went in #76969 and failed base autofix on 2026-12-09).
+    let other = row.accepts.iter().find(|value| **value != default).cloned();
+    let other = other.expect("appearance.chromeStyle accepts a value besides its default");
 
     let stored = state(
         &format!(r#"{{"appearance": {{"chromeStyle": {other}}}, "layout": {{"panePadding": 4}}}}"#),

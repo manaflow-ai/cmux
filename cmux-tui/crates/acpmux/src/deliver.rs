@@ -5,8 +5,8 @@
 //! also looked up in the session's log).
 
 use crate::attach::Say;
-use crate::cli::output::{PromptId, queue_prompt};
 use crate::client::Client;
+use crate::output::{PromptId, queue_prompt};
 use crate::rpc::method;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};

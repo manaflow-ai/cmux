@@ -77,6 +77,12 @@ struct TelemetryOutbox: Sendable, Equatable {
         notBefore = nil
     }
 
+    /// Drops every record of one kind (the session timeline turned off: nothing of it stays to be sent).
+    mutating func remove(kind: TelemetryRecord.Kind) {
+        entries.removeAll { $0.record.kind == kind }
+        bytes = entries.reduce(0) { $0 + $1.size }
+    }
+
     /// Drops the entries with these ids (a sent or refused batch), wherever they now are.
     mutating func remove(ids: Set<UUID>) {
         entries.removeAll { ids.contains($0.record.id) }

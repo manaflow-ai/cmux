@@ -37,13 +37,50 @@
       ]
     },
     {
+      "name": "pointAtElement",
+      "section": "advanced",
+      "group": {
+        "key": "settings.group.pointAtElement",
+        "text": "UI Inspection"
+      },
+      "note": "Settings > Developer > UI Inspection (Leo 2026-12-10: \"we should prob just flag the point at element in context menus as a dev feature and have it normally off. you can toggle it in settings/command palette; the settings thing we've updated recently with the developer section should fit that pretty well.\").",
+      "rows": [
+        {
+          "key": "developerTools.pointAtElement",
+          "note": "Off (the default): no right-click menu offers Point at Element… (the agent chat's own menu, and the native tab, pane, workspace row and sidebar item menus the action catalog places it in). On: they offer it while Debug Settings' UI pointer inspector (agent.pointerInspector) is on too. The palette, the keyboard shortcut and `cmux agent toggle-ui-pointer` keep Point at Element either way.",
+          "title": {
+            "key": "settings.developerTools.pointAtElement",
+            "text": "Point at Element in Menus"
+          },
+          "help": {
+            "key": "settings.developerTools.pointAtElement.help",
+            "text": "Adds Point at Element… to right-click menus."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "point at element",
+            "pointer",
+            "inspect",
+            "inspect element",
+            "ui inspector",
+            "context menu",
+            "right click",
+            "developer",
+            "debug"
+          ],
+          "swift_owner": "PointAtElementMenusSetting"
+        }
+      ]
+    },
+    {
       "name": "internalDeveloperMode",
       "section": "development",
       "group": {
         "key": "settings.group.internalDeveloperMode",
         "text": "Internal Developer Mode"
       },
-      "note": "Settings > Development (DEV and NIGHTLY only) > Internal Developer Mode (Lawrence 2026-11-09: \"move all debug things to cmd shift p that is only visible when cmux internal developer mode is toggled on\").",
+      "note": "Settings > Developer > Developer Tools (DEV and NIGHTLY only; the Development page it lived on is cut, Leo 2026-12-08) > Internal Developer Mode (Lawrence 2026-11-09: \"move all debug things to cmd shift p that is only visible when cmux internal developer mode is toggled on\").",
       "rows": [
         {
           "key": "app.internalDeveloperMode",

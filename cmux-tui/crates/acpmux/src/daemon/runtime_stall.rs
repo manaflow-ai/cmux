@@ -368,12 +368,19 @@ pub(crate) fn drive(
 
 /// Pages this process read back from disk since it started (`ru_majflt`: on macOS the faults
 /// that waited on a page-in, swap included). None where it cannot be read.
+#[cfg(unix)]
 pub(crate) fn page_ins() -> Option<u64> {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: getrusage fills the struct it is given; RUSAGE_SELF is always valid.
     let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0;
     // SAFETY: zeroed is a valid rusage, and getrusage filled it on success.
     ok.then(|| u64::try_from(unsafe { usage.assume_init() }.ru_majflt).unwrap_or(0))
+}
+
+/// Windows has no getrusage: page-ins are unknown there.
+#[cfg(not(unix))]
+pub(crate) fn page_ins() -> Option<u64> {
+    None
 }
 
 /// The page-ins at the last check that found the runtime running: a stall's page-ins are the

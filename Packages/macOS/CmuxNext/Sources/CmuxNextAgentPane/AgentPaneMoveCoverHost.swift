@@ -6,8 +6,15 @@ public protocol AgentPaneMoveCoverHost: NSView {
     var launchImageView: NSView? { get }
     var launchImageInvokesResizeCallback: Bool { get set }
     var onLaunchImageCleared: (() -> Void)? { get set }
-    func showLaunchImage(_ image: NSImage, limit: Duration)
+    /// Draws `image` under the content until the live page paints. `place` is where its pixels go in the content
+    /// area (``AgentPagePicture/page``: points, origin top-left, y down); nil draws it top-left over the whole area.
+    func showLaunchImage(_ image: NSImage, at place: CGRect?, limit: Duration)
     func clearLaunchImage(ifShowing image: NSView)
+}
+
+extension AgentPaneMoveCoverHost {
+    /// A picture of the whole content area.
+    public func showLaunchImage(_ image: NSImage, limit: Duration) { showLaunchImage(image, at: nil, limit: limit) }
 }
 
 extension AgentPaneView {
@@ -15,7 +22,7 @@ extension AgentPaneView {
     public func coverMove(in host: any AgentPaneMoveCoverHost, size: CGSize, limit: Duration, mark: @escaping (String) -> Void) {
         let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         let own = redraw.takeRememberedFrame(size: size, appearance: appearance)
-        let image = size == .zero || host.launchImageView != nil ? nil : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance)
+        let image = size == .zero || host.launchImageView != nil ? nil : own ?? AgentPaneNewTabFrame.shared.image(size: size, appearance: appearance, screen: model.newTab)
         mark(image == nil ? "newTab.cover.none \(size) \(String(describing: appearance))" : own != nil ? "newTab.cover.own" : "newTab.cover")
         if let image {
             host.showLaunchImage(image, limit: limit)
@@ -27,8 +34,12 @@ extension AgentPaneView {
             mark("newTab.cover.cleared")
             if let imageView { host?.clearLaunchImage(ifShowing: imageView) }
         }
+        // The page took another screen's context and has not drawn it: the frame it keeps is the screen before.
+        let owed = owesNewTabFrame
+        if owed { mark("newTab.cover.owed") }
         if pageDrawsOverCovers {
-            placeMovedChromiumPage()
+            // Such a page draws over any cover, in its own window: it stays out of the pane until its frame.
+            placeMovedChromiumPage(requiringFrame: owed)
             _ = whenMovedPageShows(clear)
         } else {
             hideMovedPage(overPicture: image != nil, until: clear)

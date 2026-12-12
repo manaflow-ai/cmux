@@ -333,6 +333,23 @@ def package_launcher(version: str, out_dir: Path, include_windows: bool) -> None
         )
 
 
+def publish_modes(package_dir: Path) -> None:
+    """Give every packed path the mode npm publishes, whatever the umask.
+
+    npm pack keeps each file's mode. A builder running under umask 027 wrote
+    package.json 0640, and the package contract refused it (packed mode 640
+    != 644). Directories get 0755, executables 0755, every other file 0644.
+    """
+
+    for path in (package_dir, *package_dir.rglob("*")):
+        if path.is_symlink():
+            continue
+        if path.is_dir():
+            path.chmod(0o755)
+        elif path.is_file():
+            path.chmod(0o755 if path.stat().st_mode & stat.S_IXUSR else 0o644)
+
+
 def main() -> None:
     args = parse_args()
     if not VERSION_RE.fullmatch(args.version):
@@ -355,6 +372,10 @@ def main() -> None:
         args.notices_dir.resolve(),
     )
     package_launcher(args.version, out_dir, args.include_windows)
+    targets = TARGETS if args.include_windows else [t for t in TARGETS if t["os"] != "win32"]
+    relay_targets = RELAY_TARGETS if args.include_windows else [t for t in RELAY_TARGETS if t["os"] != "win32"]
+    for name in ("cmux", "cmux-relay", *(t["package"] for t in (*targets, *relay_targets))):
+        publish_modes(out_dir / name)
 
 
 if __name__ == "__main__":

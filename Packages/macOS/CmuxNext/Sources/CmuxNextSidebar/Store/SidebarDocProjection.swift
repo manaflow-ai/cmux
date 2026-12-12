@@ -104,6 +104,9 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     public var unplaced: [SidebarDocWorkspaceRef]
     /// The groups of Pinned and custom sections, in document order, with their members.
     public var bandGroups: [Group]
+    /// Each band section's top-level items and groups together, in document order, by document section id: where
+    /// its groups sit among its items (`SidebarBandRuns`). No entry: the section's items all come before its groups.
+    public var bandOrder: [String: [String]] = [:]
     /// The machine sections made remote groups (remote-groups-DESIGN.md slice 4), by document section id.
     public var hostGroups: Set<String> = []
     /// The items whose rows draw archived: archived, or under an archived group (archiving-DESIGN.md).
@@ -125,6 +128,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// The projection the mirror made in Rust (`SidebarMirror.project`), as the list's own models.
     init(wire: SidebarDocWire.Projection, revision: UInt64) {
         var sections: [LayoutSection] = []
+        var orders: [String: [String]] = [:]
         for projected in wire.sections {
             guard let record = projected.section?.record else {
                 // The workspace list stands for the machine sections: it shows the first one's alignment and spacing
@@ -145,8 +149,10 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
                 return item
             }
             sections.append(section)
+            if let order = projected.order, !order.isEmpty { orders[section.id.rawValue] = order }
         }
         layout = SidebarLayoutDocument(revision: revision, sections: sections)
+        bandOrder = orders
         machines = wire.machines.mapValues { $0.map(Self.node) }
         items = Dictionary(wire.items.map { ($0.ref, $0.item) }, uniquingKeysWith: { _, last in last })
         placedBySession = Self.placedBySession(items)

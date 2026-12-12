@@ -44,6 +44,8 @@ public final class SettingsModels {
     private(set) var read = false
     private(set) var chatgptAttempt: String?
     private(set) var chatgptError: String?
+    private(set) var chatgptTarget: String?
+    private(set) var chatgptWrongAccount: (actual: String, expected: String)?
     var chatgptDevice = ChatGPTDeviceState.idle
     var deviceProvider = ModelDeviceProvider.chatgpt
     var deviceRegion: String?
@@ -169,6 +171,15 @@ public final class SettingsModels {
         let offline = cloudOfflineMachines.intersection(cloudUnlinkedMachines?() ?? [])
         let endpoints = cloudHarnesses?(false, offline)
         let subscriptions = cloudHarnesses?(true, offline)
+        var chatgptState: [String: JSONValue] = [
+            "attempt": chatgptAttempt.map(JSONValue.string) ?? .null,
+            "error": chatgptError.map(JSONValue.string) ?? .null,
+        ]
+        if let chatgptTarget { chatgptState["target"] = .string(chatgptTarget) }
+        if let wrong = chatgptWrongAccount {
+            chatgptState["actual"] = .string(wrong.actual)
+            chatgptState["expected"] = .string(wrong.expected)
+        }
         return [
             "connectionTools": .bool(true),
             "cloudHarnesses": .array((endpoints?.confirmed ?? []).sorted().map(JSONValue.string)),
@@ -189,7 +200,7 @@ public final class SettingsModels {
             "cloudGeminiLogin": googleLoginState("gemini").pageState,
             "cloudClaudeApprovalBusy": .bool(cloudClaudeApproval.isBusy(for: cloudClaudeApprovalOwner)),
             "claudeCodeAvailable": claudeCodeAvailable.map(JSONValue.bool) ?? .null,
-            "chatgpt": ["attempt": chatgptAttempt.map(JSONValue.string) ?? .null, "error": chatgptError.map(JSONValue.string) ?? .null],
+            "chatgpt": .object(chatgptState),
             "chatgptDevice": chatgptDevice.pageState,
             "deviceProvider": .string(deviceProvider.rawValue),
             "deviceRegion": deviceRegion.map(JSONValue.string) ?? .null,
@@ -250,7 +261,7 @@ public final class SettingsModels {
 
     /// An acpmux `ConnectionsState`: its connections as the page draws them, and its spread.
     func apply(_ reply: JSONValue, preserveNativeSignIns: Bool = false) {
-        var updated = (reply["connections"]?.arrayValue ?? []).compactMap(Self.connection)
+        var updated = Self.pageConnections(reply)
         if preserveNativeSignIns {
             let ids = Set(updated.compactMap { $0["id"]?.stringValue })
             updated.append(contentsOf: connections.filter {
@@ -266,6 +277,11 @@ public final class SettingsModels {
 
     /// One acpmux `Connection` as the page's `ModelConnection` (camelCase). `servesCloud`: whether it can
     /// serve a Cloud chat (Revision 2: the Mac CLI logins do not).
+    /// An acpmux `ConnectionsState`'s connections as the page draws them (``connection(_:)``).
+    public nonisolated static func pageConnections(_ reply: JSONValue) -> [JSONValue] {
+        (reply["connections"]?.arrayValue ?? []).compactMap(connection)
+    }
+
     nonisolated static func connection(_ value: JSONValue) -> JSONValue? {
         guard let id = value["id"]?.stringValue, !id.isEmpty, let kind = value["kind"]?.stringValue, kinds.contains(kind) else { return nil }
         let strings = { (key: String, camel: String) -> JSONValue in
@@ -437,9 +453,14 @@ public final class SettingsModels {
         case "rename":
             guard let id = listedID(params), id != "claude-login",
                   let name = params["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !name.isEmpty, name.count <= 128 else { throw PageError.invalidParams("rename needs a listed route and a name") }
-            guard let instance = params["instance"], instance.stringValue != nil || (id == "codex-login" && instance == .null),
-                  connections.contains(where: { $0["id"]?.stringValue == id && $0["credentialInstance"] == instance }) else {
+                  !name.isEmpty, name.count <= 128,
+                  let listed = connections.first(where: { $0["id"]?.stringValue == id }) else {
+                throw PageError.invalidParams("rename needs a listed route and a name")
+            }
+            let allowsNullInstance = id == "codex-login" || listed["kind"]?.stringValue == "subscription"
+            let instance: JSONValue? = params["instance"] ?? (allowsNullInstance ? JSONValue.null : nil)
+            let validInstance = instance?.stringValue.map { !$0.isEmpty } == true || (allowsNullInstance && instance == .null)
+            guard let instance, validInstance, (listed["credentialInstance"] ?? JSONValue.null) == instance else {
                 throw PageError.invalidParams("rename needs the listed connection instance")
             }
             let expected = instance.stringValue.map { $0 as any Sendable } ?? NSNull()
@@ -447,13 +468,24 @@ public final class SettingsModels {
         case "checkAccess":
             return try await checkAccess(params)
         case "remove":
-            guard let id = listedID(params), let instance = params["instance"]?.stringValue,
-                  connections.contains(where: { $0["id"]?.stringValue == id && $0["credentialInstance"]?.stringValue == instance }) else {
+            guard let id = listedID(params), let listed = connections.first(where: { $0["id"]?.stringValue == id }) else {
                 throw PageError.invalidParams("remove needs the listed connection instance")
             }
-            try await mutate(.connectionsRemove, ["id": id, "instance": instance])
+            if let instance = params["instance"]?.stringValue, !instance.isEmpty {
+                guard listed["credentialInstance"]?.stringValue == instance else {
+                    throw PageError.invalidParams("remove needs the listed connection instance")
+                }
+                try await mutate(.connectionsRemove, ["id": id, "instance": instance])
+            } else {
+                guard listed["kind"]?.stringValue == "subscription",
+                      params["instance"] == nil || params["instance"] == .null,
+                      (listed["credentialInstance"] ?? JSONValue.null) == .null else {
+                    throw PageError.invalidParams("remove needs the listed connection instance")
+                }
+                try await mutate(.routeRemove, ["id": id])
+            }
         case "connectChatGPT":
-            return try await connectChatGPT(id: params["id"]?.stringValue)
+            return try await connectChatGPT(id: params["id"]?.stringValue, servesCloud: params["servesCloud"]?.boolValue)
         case "cancelChatGPT":
             await cancelChatGPT()
         case "connectChatGPTDevice":
@@ -461,7 +493,7 @@ public final class SettingsModels {
             let name = params["provider"]?.stringValue ?? "chatgpt"
             guard let provider = ModelDeviceProvider(rawValue: name),
                   id == nil || connections.contains(where: {
-                      $0["id"]?.stringValue == id && $0["kind"]?.stringValue == provider.connectionKind
+                      $0["id"]?.stringValue == id && provider.matches($0)
                   }) else { throw PageError.invalidParams("sign-in needs a matching subscription") }
             if case .showingChallenge(let challenge) = chatgptDevice,
                Double(challenge.expiresAt) <= Date.now.timeIntervalSince1970 {
@@ -643,9 +675,16 @@ public final class SettingsModels {
     func requireDaemonEnvironment() async throws -> AcpmuxEnvironment { try await requireDaemon() }
 
     // The +Live extension's reach into this object's state (its own file cannot see the private members).
-    func setChatGPT(attempt: String?, error: String?) {
+    func setChatGPT(
+        attempt: String?,
+        error: String?,
+        target: String? = nil,
+        wrongAccount: (actual: String, expected: String)? = nil
+    ) {
         chatgptAttempt = attempt
         chatgptError = error
+        chatgptTarget = target
+        chatgptWrongAccount = wrongAccount
     }
 
     func openSignIn(_ url: URL, owner: String) async throws {

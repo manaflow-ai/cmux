@@ -144,6 +144,37 @@ pub(crate) fn read_kept_tabs(
     Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
 }
 
+/// [`read_kept_tabs`] of `tab_ids` only: the kept row of each one that is a live tab. A commit
+/// that wrote these rows brings the presentation cache up to date from them
+/// (`Mux::commit_kept_tabs`), where a read of the whole table costs every kept tab of the session.
+pub(crate) fn read_kept_tabs_of(
+    connection: &Connection,
+    tab_ids: &[String],
+) -> anyhow::Result<HashMap<String, KeptTabRecord>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT k.cwd, t.name, k.title, k.on_show FROM kept_tabs AS k
+         JOIN resource_tabs AS t ON t.public_id = k.tab_id
+         WHERE k.tab_id = ?1 AND t.deleted_revision IS NULL",
+    )?;
+    let mut rows = HashMap::new();
+    for tab_id in tab_ids {
+        let record = statement
+            .query_row([tab_id], |row| {
+                Ok(KeptTabRecord {
+                    cwd: row.get(0)?,
+                    name: row.get(1)?,
+                    title: row.get(2)?,
+                    on_show: row.get::<_, i64>(3)? != 0,
+                })
+            })
+            .optional()?;
+        if let Some(record) = record {
+            rows.insert(tab_id.clone(), record);
+        }
+    }
+    Ok(rows)
+}
+
 /// The `extra.relaunch` of one tab: `{cwd}` for a kept tab (with
 /// `on_show: true` for a parked one), else null.
 pub(crate) fn relaunch_value(connection: &Connection, tab_id: &str) -> anyhow::Result<Value> {
@@ -204,6 +235,12 @@ pub(crate) fn write_kept_tabs(
     transaction: &Transaction<'_>,
     tabs: &[KeptTab],
 ) -> anyhow::Result<()> {
+    #[cfg(test)]
+    crate::walk_counters::kept_tab_sweep_rows(
+        transaction
+            .query_row("SELECT COUNT(*) FROM kept_tabs", [], |row| row.get::<_, i64>(0))
+            .map_or(0, |rows| usize::try_from(rows).unwrap_or(0)),
+    );
     transaction.execute(
         "DELETE FROM kept_tabs WHERE tab_id NOT IN (
            SELECT public_id FROM resource_tabs WHERE deleted_revision IS NULL
@@ -304,6 +341,14 @@ impl WorkspaceRegistry {
         let mut statement = db.prepare("SELECT tab_id FROM kept_tabs")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         Ok(rows.collect::<Result<HashSet<_>, _>>()?)
+    }
+
+    /// The kept rows of `tab_ids` ([`read_kept_tabs_of`]).
+    pub(crate) fn kept_tab_records_of(
+        &self,
+        tab_ids: &[String],
+    ) -> anyhow::Result<HashMap<String, KeptTabRecord>> {
+        read_kept_tabs_of(&self.connection.get(), tab_ids)
     }
 
     /// Whether any of `tab_ids` is a kept tab.

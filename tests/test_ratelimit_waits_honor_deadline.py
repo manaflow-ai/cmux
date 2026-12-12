@@ -34,7 +34,6 @@ KNOWN_DEBT: dict[str, str] = {
     ".github/workflows/cmux-rd-release.yml": "tag job waits: #67174 bounds them by its own deadline",
     "scripts/ci/guard_attribution.py": "false match: reset is a report flag, the sleep is not a rate-limit wait",
     "scripts/ci/nightly-steps/report-nightly-failure.cjs": "own bound; not on JOB_END_EPOCH yet",
-    "scripts/ci/queue_janitor.py": "false match: the reset is only displayed",
     "scripts/cmux-next/claude_login_cache.py": "false match: the Anthropic reset is only displayed; the sleep is the 90 s no-daemon connect retry",
     "scripts/cmux-next/claude-login-pool.ts": "own bound; not on JOB_END_EPOCH yet",
     "scripts/cmux-next/cloud-journey-fake.ts": "own bound; not on JOB_END_EPOCH yet",
@@ -140,7 +139,7 @@ class SharedDeadline(unittest.TestCase):
         env = dict(os.environ, JOB_END_EPOCH=str(int(time.time()) + 200), RUNNER_TEMP="/nonexistent")
         env.pop("GH_HTTP_DEADLINE_AT", None)
         run = lambda want: subprocess.run(["bash", "-c", f'source scripts/ci/job_deadline.sh; job_deadline_fits {want} "gh api z"'],
-                                          cwd=ROOT, env=env, capture_output=True, text=True)
+                                          cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(run(10).returncode, 0)
         bad = run(500)
         self.assertEqual(bad.returncode, 1)

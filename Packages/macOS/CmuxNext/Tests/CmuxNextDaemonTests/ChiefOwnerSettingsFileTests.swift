@@ -15,6 +15,16 @@ struct ChiefOwnerSettingsFileTests {
         #expect(environment == ["HOME": "/h", "CMUX_NEXT_CONFIG_FILE": "/h/.config/cmux/cmux-next-cu-fresh.json"])
     }
 
+    /// T45: no acpmux of the app's environment reaches the Chief owner, so it runs a phone's agent verbs on its own
+    /// build's acpmux (cmux-tui `acp::daemon_socket_path`), the app's, where the phone records are; hostd marks the
+    /// phone's Chief lane by the socket the owner says it dials (cmux-mobile-host `lane_mark.rs`).
+    @Test func noAcpmuxOfTheAppsEnvironmentReachesTheChiefOwner() {
+        let environment = DaemonLauncher.chiefEnvironment([
+            "HOME": "/h", "ACPMUX_HOME": "/h/.cmux/chief/default/acpmux", "ACPMUX_SOCKET": "/tmp/acpmux-501/x.sock",
+        ])
+        #expect(environment == ["HOME": "/h"])
+    }
+
     @Test func anAppOnTheSharedFileSetsNone() {
         #expect(DaemonLauncher.chiefEnvironment(["HOME": "/h"])["CMUX_NEXT_CONFIG_FILE"] == nil)
     }

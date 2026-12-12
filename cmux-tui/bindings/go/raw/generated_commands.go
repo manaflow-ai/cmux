@@ -17208,10 +17208,11 @@ type ListWorkspaceGroupsResult = JSONValue
 
 // ListWorkspacesRequest is the exact list-workspaces wire payload.
 type ListWorkspacesRequest struct {
-	After Presence[uint64]              `json:"-"`
-	Known Presence[ListWorkspacesKnown] `json:"-"`
-	Limit Presence[uint64]              `json:"-"`
-	Since Presence[ListWorkspacesSince] `json:"-"`
+	After    Presence[uint64]                 `json:"-"`
+	Known    Presence[ListWorkspacesKnown]    `json:"-"`
+	Limit    Presence[uint64]                 `json:"-"`
+	Since    Presence[ListWorkspacesSince]    `json:"-"`
+	Snapshot Presence[ListWorkspacesSnapshot] `json:"-"`
 }
 
 func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
@@ -17272,6 +17273,18 @@ func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["since"] = encodedField
 	}
+	if value.Snapshot.IsAbsent() {
+		delete(object, "snapshot")
+	} else if value.Snapshot.IsNull() {
+		object["snapshot"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Snapshot.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListWorkspacesRequest.Snapshot: %w", err)
+		}
+		object["snapshot"] = encodedField
+	}
 	return json.Marshal(object)
 }
 
@@ -17280,10 +17293,11 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ListWorkspacesRequest: expected object")
 	}
 	var fields struct {
-		After Presence[uint64]              `json:"after"`
-		Known Presence[ListWorkspacesKnown] `json:"known"`
-		Limit Presence[uint64]              `json:"limit"`
-		Since Presence[ListWorkspacesSince] `json:"since"`
+		After    Presence[uint64]                 `json:"after"`
+		Known    Presence[ListWorkspacesKnown]    `json:"known"`
+		Limit    Presence[uint64]                 `json:"limit"`
+		Since    Presence[ListWorkspacesSince]    `json:"since"`
+		Snapshot Presence[ListWorkspacesSnapshot] `json:"snapshot"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ListWorkspacesRequest: %w", err)
@@ -17294,6 +17308,7 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 	decoded.Known = fields.Known
 	decoded.Limit = fields.Limit
 	decoded.Since = fields.Since
+	decoded.Snapshot = fields.Snapshot
 	*value = ListWorkspacesRequest(decoded)
 	return nil
 }

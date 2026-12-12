@@ -9,7 +9,6 @@ import {
   ACCENT_KEY,
   APP_THEME_KEY,
   BACKDROP_ROWS,
-  CHIEF_PET_ROWS,
   CHIEFS_ROWS,
   CLOUD_SECTION_ROWS,
   COMPUTER_USE_ROWS,
@@ -32,6 +31,8 @@ import { PHASE1_CARDS } from "../phase1Overhaul";
 import { Card } from "./cardModules";
 import { LinkMissing } from "./LinkLanding";
 import { useLinkLanding } from "./linkLandingModel";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
+import { releasedCard } from "../releaseCards";
 
 /** One category: its title, the cards before its groups, the groups, the cards after, actions. */
 export function SectionView({
@@ -62,8 +63,12 @@ export function SectionView({
   const unmatched = missing ?? (absent && target ? linkName(target) : null);
   const category = categoryById(section);
   const phase1Cards = PHASE1_CARDS[category.id];
-  const lead = phase1Cards ? phase1Cards.lead : category.lead;
-  const trail = phase1Cards ? phase1Cards.trail : category.trail;
+  // Cards behind a release flag (pricing's Billing, cmux Cloud's cards) are left out while it is off.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const released = (card: CategoryCard) => releasedCard(card, { cloudOn, pricingOn });
+  const lead = (phase1Cards ? phase1Cards.lead : category.lead).filter(released);
+  const trail = (phase1Cards ? phase1Cards.trail : category.trail).filter(released);
   const actions = phase1Cards ? phase1Cards.actions : category.actions;
   // The theme studio draws appearance.mode, appearance.theme, appearance.appTheme, appearance.accent,
   // appearance.selection, appearance.highlightColor, appearance.rotateFavoriteThemes,
@@ -87,8 +92,6 @@ export function SectionView({
   );
   // The background picker draws appearance.background and its Opacity while it shows.
   const picker = useBackdropsShown() && [...lead, ...trail].includes("backdrops");
-  // The Chief Pet card draws home.chiefPetEnabled and home.chiefPetMascot.
-  const pet = lead.includes("chiefPet");
   // The Chiefs card draws its Engine row (home.chiefEngine).
   const chiefsCard = [...lead, ...trail].includes("chiefs");
   // The density card draws appearance.density, the custom density keys and Text Size.
@@ -112,7 +115,6 @@ export function SectionView({
           row.key !== FAVORITE_THEMES_KEY &&
           !drawn.has(row.key) &&
           !(picker && BACKDROP_ROWS.has(row.key)) &&
-          !(pet && CHIEF_PET_ROWS.has(row.key)) &&
           !(chiefsCard && CHIEFS_ROWS.has(row.key)) &&
           !(machinesCard && row.key === MACHINE_COLORS_KEY) &&
           !(!severalSpaces && SPACE_ROWS.has(row.key)) &&

@@ -73,20 +73,18 @@ import Testing
     static let long = "Reply-to-conversation UI is very bad. It does not match my message at all. The threads don't look very good and it's not rounded properly at all."
 
     @Test(arguments: [(true, false), (false, false), (true, true), (false, true)])
-    func quoteIsFilledWithItsSourceBubbleColour(outgoing: Bool, light: Bool) {
+    func quoteIsOutlinedWithItsSourceBubbleColour(outgoing: Bool, light: Bool) {
         let saved = Fixture.lightAppearance
         Fixture.lightAppearance = light
         defer { Fixture.lightAppearance = saved }
         let pv = preview(Self.short, outgoing: outgoing, width: 628)
         let (bmp, box) = render(pv, width: 628)
         let bg = srgb(Fixture.background)
-        // My root is an outline (2026-10-27/28 references): inside it is the background. The Chief's keeps its faded fill.
-        let fill = outgoing ? bg : blend(srgb(Fixture.incoming), over: bg, alpha: Double(ThreadPreview.quoteOpacity))
-        // Inside the left end, clear of the text: the bubble's own fill, faded.
+        // Text quotes on either side are outlined 1 pt (macOS Messages, 2026-10-28 & 2026-12-08 references): inside is background.
         let inside = bmp.rgb(CGPoint(x: box.minX + 4, y: box.midY))
-        #expect(distance(inside, fill) <= 10, "quote body \(inside) should be its source fill \(fill)")
-        // The text: Messages' quote blue for mine, the bubble's ink (faded) for the Chief's.
-        let ink = outgoing ? srgb(Fixture.quoteText) : blend(srgb(Fixture.incomingText), over: bg, alpha: Double(ThreadPreview.quoteOpacity))
+        #expect(distance(inside, bg) <= 10, "quote interior \(inside) should match background \(bg)")
+        // The text: Messages' quote blue for mine, muted incoming ink at half opacity for the Chief's.
+        let ink = outgoing ? srgb(Fixture.quoteText) : blend(srgb(Fixture.incomingText), over: bg, alpha: Double(ThreadPreview.cmuxGroupOpacity))
         var best = Double.infinity
         var y = box.minY + 4
         while y < box.maxY - 4 {
@@ -104,14 +102,14 @@ import Testing
                 let pv = preview(text, outgoing: outgoing, width: width)
                 let (bmp, box) = render(pv, width: width)
                 let bg = srgb(Fixture.background)
-                // Rounded: the box's corner pixel is background, the middle of each end is filled.
+                // Rounded: the box's corner pixel is background, the middle of each end is stroked.
                 for corner in [CGPoint(x: box.minX + 1, y: box.minY + 1), CGPoint(x: box.maxX - 1, y: box.minY + 1),
                                CGPoint(x: box.minX + 1, y: box.maxY - 1), CGPoint(x: box.maxX - 1, y: box.maxY - 1)] {
                     #expect(distance(bmp.rgb(corner), bg) <= 3, "corner \(corner) of \(box) is not rounded (w \(width), out \(outgoing))")
                 }
-                let inset: CGFloat = outgoing ? 0.5 : 1.5 // my root's 1 pt outline, the Chief's fill
+                let inset: CGFloat = 0.5 // 1 pt outline on both sides
                 for end in [CGPoint(x: box.minX + inset, y: box.midY), CGPoint(x: box.maxX - inset, y: box.midY)] {
-                    #expect(distance(bmp.rgb(end), bg) > 6, "end \(end) of \(box) is not filled (w \(width), out \(outgoing))")
+                    #expect(distance(bmp.rgb(end), bg) > 6, "end \(end) of \(box) is not stroked (w \(width), out \(outgoing))")
                 }
                 // Its small tail hangs under the body (HomeReplyQuoteParityTests); nothing is drawn past the body's end.
                 let tail = outgoing ? CGPoint(x: box.maxX + 3, y: box.maxY - 1.5) : CGPoint(x: box.minX - 3, y: box.maxY - 1.5)

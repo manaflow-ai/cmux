@@ -82,7 +82,6 @@ export const chromeDeveloperMenu: readonly ChromeMenuRow[] = [
   row("instructions", "Edit AGENTS.md", "text"),
   row("setAvatar", "Set Chat Avatar…", "agent", { separatorBefore: true }),
   row("removeAvatar", "Remove Chat Avatar", "agent"),
-  row("showInMini", "Show in Mini", "agent"),
 ];
 
 // Every action in the old top-level menu remains reachable, including state-dependent actions.

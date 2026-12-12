@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "المشاريع والإعداد"
+            "value" : "البيئات"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekti i postavljanje"
+            "value" : "Okruženja"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekter og opsætning"
+            "value" : "Miljøer"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekte & Einrichtung"
+            "value" : "Umgebungen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projects & Setup"
+            "value" : "Environments"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Proyectos y configuración"
+            "value" : "Entornos"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projets et configuration"
+            "value" : "Environnements"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Progetti e configurazione"
+            "value" : "Ambienti"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プロジェクトとセットアップ"
+            "value" : "環境"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "គម្រោង និងការរៀបចំ"
+            "value" : "បរិស្ថាន"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "프로젝트 및 설정"
+            "value" : "환경"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prosjekter og oppsett"
+            "value" : "Miljøer"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projekty i konfiguracja"
+            "value" : "Środowiska"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projetos e configuração"
+            "value" : "Ambientes"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Проекты и настройка"
+            "value" : "Среды"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "โปรเจกต์และการตั้งค่า"
+            "value" : "สภาพแวดล้อม"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Projeler ve Kurulum"
+            "value" : "Ortamlar"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Проєкти й налаштування"
+            "value" : "Середовища"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dự án và thiết lập"
+            "value" : "Môi trường"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "项目与设置"
+            "value" : "环境"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "專案與設定"
+            "value" : "環境"
           }
         }
       }

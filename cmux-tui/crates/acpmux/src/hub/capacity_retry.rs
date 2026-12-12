@@ -79,6 +79,7 @@ impl Hub {
         );
         let session = session.clone();
         let turn_id = turn.turn_id;
+        let cut = super::cut_cause::api_error(cause);
         self.scope.spawn_until_cancelled("capacity-retry-end", async move {
             let ours = |s: &Session| {
                 s.stalled_gen.load(Ordering::SeqCst) == generation
@@ -96,6 +97,7 @@ impl Hub {
                 {
                     // Publish the typed failure before the agent can acknowledge cancellation.
                     session.steer_end.send_replace(Some((turn_id.clone(), answer.clone())));
+                    super::cut_cause::set(&session, cut.clone());
                     let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                 }
             })

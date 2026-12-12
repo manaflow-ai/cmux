@@ -97,7 +97,9 @@ CLEAR_FRACTION = 0.5
 # A published verdict whose routing has not changed is rewritten once it is this old (the picker trusts 30 minutes).
 REFRESH = dt.timedelta(minutes=15)
 MAX_RECORD_PAGES = 3
-DEFAULT_CONTROLLER = "http://100.89.225.106:18765"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_config  # noqa: E402
+DEFAULT_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 # The hourly runner-minute budget per workflow (observe-only; see workflow_budget()). Unset: nothing is judged.
 BUDGET_VAR = "CI_WORKFLOW_HOUR_BUDGET"
 

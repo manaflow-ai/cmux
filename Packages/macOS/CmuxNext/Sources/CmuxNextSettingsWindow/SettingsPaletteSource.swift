@@ -66,6 +66,18 @@ package final class SettingsPaletteSource: PaletteSettingsSource {
     /// theme and font lists): about 8 ms of the main thread, read after each Cmd-Shift-P's first
     /// frame. Built again only when an input changed, not on every open.
     package var rows: [PaletteSettingRow] {
+        // Cloud's settings (`cloud.*`, Auto Cloud, the Cloud experiments, Start New Chats In) stay out while the
+        // Cloud release gate is closed, as their Settings pages do.
+        guard !DesignSettings.shared.releaseGate("cloudRelease") else { return allRows }
+        return allRows.filter { !Self.isCloudSetting($0.id) }
+    }
+
+    /// Whether setting `id` (`cloud.defaultMachineSize`) belongs to Cloud.
+    package static func isCloudSetting(_ id: String) -> Bool {
+        id.lowercased().contains("cloud") || id == "agentPane.newChatsIn"
+    }
+
+    private var allRows: [PaletteSettingRow] {
         let colors = themeColors()
         let developerTools = DevTools.isEnabled
         let inputs = RowsInputs(loads: settings.appliedCount, pending: pendingRevision, colors: colors, themes: themes?.revision,
@@ -83,6 +95,7 @@ package final class SettingsPaletteSource: PaletteSettingsSource {
     }
 
     package var navigationItems: [PaletteItem] {
+        guard DesignSettings.shared.releaseGate("cloudRelease") else { return [] } // Settings > Cloud is hidden while its gate is closed
         let key = "card.cloudModels"
         let title = SettingsDeepLink.cloudModelsTitle
         var item = PaletteItem(

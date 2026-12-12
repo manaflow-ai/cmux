@@ -97,7 +97,7 @@ def test_the_bench_result_file_summarizes() -> None:
         # bench.sh writes each measured fling as {"fling":<fling_stats>,"perf":<perf_stats>}.
         (out / "1-1.json").write_text('{"fling":%s,"perf":%s}\n' % (fling.stdout.strip(), perf.stdout.strip()))
         assert json.loads((out / "1-1.json").read_text())["fling"]["frames"] == 360
-        summary = subprocess.run([sys.executable, str(SUMMARIZE), str(out)], capture_output=True, text=True, check=True)
+        summary = subprocess.run([sys.executable, str(SUMMARIZE), str(out)], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         assert "360" in summary.stdout, summary.stdout
 
 

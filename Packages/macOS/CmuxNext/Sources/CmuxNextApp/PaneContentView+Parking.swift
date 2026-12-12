@@ -87,7 +87,7 @@ extension PaneContentView {
         // The keyboard never stays in a view that does not show: the window
         // takes it, and the focus model re-applies its target (the content
         // shown now), as when a view leaves the window.
-        view.handKeyboardToWindow()
+        NewTabPage.dismissOmnibarEditing(in: view); view.handKeyboardToWindow()
         (view as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
         if !AgentPageDrawnParking.park(content: view) { view.isHidden = true } // a Chromium chat or internal page waits drawn
         // A hidden agent or internal page stays sized with the pane, so showing it again needs no redraw at a new
@@ -115,7 +115,7 @@ extension PaneContentView {
             guard live?(view) ?? true else {
                 (view as? AgentPaneView)?.onNativeToolOwnerChange = nil
                 (view as? AgentPaneView)?.onNativeToolMenuRequested = nil
-                if keeps?(view) != true { view.removeFromSuperview() } // kept: its owner moved it inside the window
+                if keeps?(view) != true { view.removeFromSuperview() } // kept: its owner has it inside the window (moved, or still here and hidden until its turn at rest)
                 refreshNativeToolOwner()
                 return true
             }
@@ -149,13 +149,14 @@ extension PaneContentView {
     func dropClosedParked(liveContent: () -> [TabContent]) {
         guard !parked.isEmpty else { return }
         let live = Set(liveContent().map { if case .browser = $0, let chrome = browserChrome.chrome { ObjectIdentifier(chrome) } else { ObjectIdentifier($0.view) } })
-        prunePark(live: { live.contains(ObjectIdentifier($0)) }, keeps: keepsClosedPage) // only a closed tab's page is kept
+        prunePark(live: { live.contains(ObjectIdentifier($0)) }, keeps: keepsClosedPage.map { keep in { keep($0, false) } }) // only a closed tab's page is kept: where it is, hidden, until the pool's turn at rest
     }
 
     /// Takes every parked view out of the pane (the pane goes away). When `keepsClosed` is true,
     /// untouched New Tab pages stay in the window's spare parking so the pool can recycle them.
     func dropParked(keepsClosed: Bool = false) {
-        prunePark(live: { _ in false }, keeps: keepsClosed ? keepsClosedPage : nil)
+        prunePark(live: { _ in false }, keeps: keepsClosed ? keepsClosedPage.map { keep in { keep($0, true) } } : nil)
+        if keepsClosed { for page in contentHost.subviews where page.isHidden && page is AgentPaneView { _ = keepsClosedPage?(page, true) } } // a closed page that waited here for the pool's turn moves with the others
     }
 }
 

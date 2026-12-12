@@ -1341,3 +1341,98 @@ fn antigravity_sign_in_lists_antigravity_not_gemini_cli() {
     assert_eq!(ids(superseded_gemini(vec![row("gemini-login")])), ["gemini-login"]);
     assert_eq!(NATIVE_SIGN_INS[0], (Agent::Antigravity, "antigravity-login", "Antigravity"));
 }
+
+#[tokio::test]
+async fn connections_remove_handles_optional_subscription_instance_and_api_key_cleanup() {
+    let d = dirs();
+    let mut config: config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    config.path = Some(d.home.join("config.json"));
+    config.profile_sources = ProfileSources::none();
+    config.profile_sources.cmux_json = Some(d.routes.with_file_name("cmux.json"));
+    let store = crate::store::open(&config.store, &d.home).unwrap();
+    let hub = Hub::new(config, store);
+    let dir = Some(d.routes.as_path());
+
+    // DirectSubscription route without credential_instance removes cleanly without `instance`
+    // and without `list()` mutating its file first.
+    let sub_home = d._root.path().join("claude-sub-home");
+    std::fs::create_dir_all(&sub_home).unwrap();
+    let sub_file = routes::file_from_json(&json!({
+        "kind": "direct-subscription",
+        "families": ["claude"],
+        "accountHome": sub_home.display().to_string(),
+    }))
+    .unwrap();
+    // A file an older build wrote: `routes::add` gives every new DirectSubscription an instance
+    // (`write_route` -> `assign_credential_instance`), so the legacy shape is written as-is.
+    std::fs::write(d.routes.join("claude-sub.toml"), toml::to_string_pretty(&sub_file).unwrap())
+        .unwrap();
+    assert!(routes::find(dir, "claude-sub").unwrap().file.credential_instance.is_none());
+
+    let reply =
+        handle(&hub, Origin::Local, method::MUX_CONNECTIONS_REMOVE, &json!({"id": "claude-sub"}))
+            .await
+            .unwrap();
+    assert!(routes::find(dir, "claude-sub").is_err());
+    assert!(reply.get("connections").is_some());
+
+    // DirectApiKey removal returns `replaced_secret` for its Keychain item and promotes the next
+    // fallback route when it was the family default.
+    let keychain_ref = "keychain:cmux-model-key/anthropic-fixture-delete";
+    let (key_id, key_state) = add_key(
+        dir,
+        &d.home,
+        "anthropic",
+        keychain_ref,
+        Some("Work Key"),
+        &ProfileSources::none(),
+        None,
+    )
+    .unwrap();
+    let key_instance =
+        find(&key_state, &key_id)["credential_instance"].as_str().unwrap().to_owned();
+    let fallback_home = d._root.path().join("claude-fallback-home");
+    std::fs::create_dir_all(&fallback_home).unwrap();
+    std::fs::write(
+        fallback_home.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"fallback@cmux.dev"}}"#,
+    )
+    .unwrap();
+    let fallback_file = routes::file_from_json(&json!({
+        "kind": "direct-subscription",
+        "families": ["claude"],
+        "accountHome": fallback_home.display().to_string(),
+    }))
+    .unwrap();
+    routes::add(dir, "claude-fallback", &fallback_file, false).unwrap();
+    routes::update_bindings(&d.home, |b| {
+        b.disabled_connections.insert(CLAUDE_LOGIN_ID.to_owned());
+        b.families.insert("claude".into(), key_id.clone());
+    })
+    .unwrap();
+
+    let removed = handle(
+        &hub,
+        Origin::Local,
+        method::MUX_CONNECTIONS_REMOVE,
+        &json!({"id": key_id, "instance": key_instance}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(removed["replaced_secret"], keychain_ref);
+    assert_eq!(
+        routes::bindings(&d.home).families.get("claude").map(String::as_str),
+        Some("claude-fallback")
+    );
+
+    // Built-in CLI logins are refused cleanly without requiring an instance.
+    for builtin in [routes::CODEX_LOGIN_ROUTE_ID, CLAUDE_LOGIN_ID] {
+        assert!(
+            handle(&hub, Origin::Local, method::MUX_CONNECTIONS_REMOVE, &json!({"id": builtin}))
+                .await
+                .is_err(),
+            "{builtin}"
+        );
+    }
+}

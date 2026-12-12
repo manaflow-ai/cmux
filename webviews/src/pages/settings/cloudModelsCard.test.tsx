@@ -23,7 +23,6 @@ afterEach(() => {
 const render = async (models: ModelsState, path = "/settings/cloud", modelsRetry?: ModelsRetry) => {
   page = await renderPage({
     path,
-    closedMore: true,
     modelsRetry,
     setup: (provider) => {
       provider.models = structuredClone({
@@ -55,12 +54,13 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup", async () => {
+test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup and legacy Environment vault removed", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
+  expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
   expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
   expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
@@ -90,7 +90,7 @@ test("an empty Cloud Models card offers one Connect entry point", async () => {
   expect(card(rendered).textContent).toContain("No connections yet");
   const controls = card(rendered).querySelectorAll("button");
   expect(controls).toHaveLength(1);
-  expect(controls[0]?.textContent).toBe("Connect");
+  expect(controls[0]?.textContent).toBe("Connect providers");
   await pick(rendered, "anthropic");
   expect(panel()?.dataset.modelsDialog).toBe("anthropic");
 });
@@ -102,7 +102,6 @@ test.each([
   const fixture = modelsGallery.variants[name]!;
   const rendered = (page = await renderPage({
     path: "/settings/cloud",
-    closedMore: true,
     mock: fixture.options,
     setup: (provider) => {
       provider.models = structuredClone(fixture.models ?? null);
@@ -310,9 +309,9 @@ test("Claude and Codex picker links open their Cloud forms and a new open value 
   expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
 });
 
-test("the Codex held-send setup link opens the OpenAI key dialog", async () => {
+test("the Codex held-send setup link opens ChatGPT sign-in", async () => {
   await render(mockModels.empty, "/settings/models?provider=codex&open=from-card&fromSend=1");
-  expect(panel()?.dataset.modelsDialog).toBe("openai");
+  expect(panel()?.dataset.modelsDialog).toBe("chatgpt");
   expect(document.querySelector("[data-models-catalog]")).toBeNull();
 });
 
@@ -704,7 +703,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     await act(async () => rendered.history.push("/settings/models"));
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);
-    expect(local.textContent).toContain("API key");
+    expect(local.querySelector(".models-row-detail")).toBeNull();
     expect(document.querySelector('[data-value="setCloud"]')).toBeNull();
   },
 );
@@ -763,7 +762,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
     "copilot",
     "deepseek",
     "google",
-    "grok",
     "kimi-code",
     "openai",
     "openrouter",
@@ -774,12 +772,13 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   }
   // Antigravity covers the Google models: no Gemini plan here either (listedInConnectPicker).
   expect(all).not.toContain("gemini");
+  expect(all).not.toContain("grok");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [
     ["OpenRouter", "openrouter"],
     ["DeepSeek", "deepseek"],
-    ["SuperGrok", "grok"],
+    ["SuperGrok", "xai"],
   ] as const) {
     await changeValue(search, query);
     expect(choices()).toContain(expected);
@@ -1025,7 +1024,7 @@ test.each(["claude", "chatgpt", "openai"])("an explicit Models add focus opens %
 });
 
 test.each(["deepseek", "openrouter"])("Cloud Add links open the Cloud %s form", async (provider) => {
-  const rendered = await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
+  await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 
@@ -1035,15 +1034,15 @@ test("a named Cloud connection link opens its provider dialog", async () => {
   expect(rendered.container.querySelector(".link-missing")).toBeNull();
 });
 
-test("a signed-out Cloud ChatGPT plan opens device sign-in for that plan", async () => {
+test("a signed-out Cloud ChatGPT plan opens browser sign-in for that plan", async () => {
   const rendered = await render(mockModels.chatgptSignedOut);
   await click(card(rendered).querySelector('[data-menu="connection-chatgpt"]')!);
   await click(document.querySelector('[role="menuitem"][data-value="signInAgain"]')!);
-  await click(panel()!.querySelector('[data-models-action="connectChatGPTDevice"]')!);
+  await click(panel()!.querySelector('[data-models-action="connectChatGPT"]')!);
   expect(rendered.provider.modelRuns.at(-1)).toEqual({
-    action: "connectChatGPTDevice",
+    action: "connectChatGPT",
     id: "chatgpt",
-    openBrowser: true,
+    servesCloud: true,
   });
 });
 

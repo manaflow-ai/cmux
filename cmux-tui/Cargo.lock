@@ -12,6 +12,7 @@ dependencies = [
  "acpmux-core",
  "acpmux-hot",
  "acpmux-list-types",
+ "acpmux-sandbox",
  "aho-corasick",
  "anyhow",
  "arc-swap",
@@ -234,6 +235,21 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "acpmux-sandbox"
+version = "2.0.0"
+dependencies = [
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid",
+ "wait-timeout",
 ]
 
 [[package]]
@@ -1396,6 +1412,8 @@ name = "cmux-action-catalog"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "tempfile",
+ "wait-timeout",
 ]
 
 [[package]]
@@ -1747,6 +1765,7 @@ dependencies = [
 name = "cmux-chat-index"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1860,6 +1879,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "cmux-cloud-environment",
+ "cmux-deadline",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2354,6 +2374,10 @@ dependencies = [
  "tokio",
  "tokio-util",
 ]
+
+[[package]]
+name = "cmux-github-refs"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-health-core"
@@ -4011,7 +4035,6 @@ name = "cmux-tui-lib"
 version = "2.0.0"
 dependencies = [
  "acpmux",
- "acpmux-build-id",
  "acpmux-tui",
  "anyhow",
  "async-trait",
@@ -4054,6 +4077,7 @@ dependencies = [
  "cmux-customize-recipes",
  "cmux-daemon-conn-core",
  "cmux-daemon-launch-core",
+ "cmux-deadline",
  "cmux-device-kind",
  "cmux-egress",
  "cmux-fault",
@@ -4385,6 +4409,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "cmux-voice"
+version = "0.1.0"
 
 [[package]]
 name = "cmux-wallpaper"

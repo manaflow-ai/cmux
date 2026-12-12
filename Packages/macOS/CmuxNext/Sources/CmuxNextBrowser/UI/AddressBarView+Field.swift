@@ -32,6 +32,7 @@ extension AddressBarView: OmnibarPopupSurface {
     }
 
     func showRows(_ rows: [BrowserSuggestion], highlighted: Int?) {
+        keptCard.end() // the rows are this tab's own
         guard let window else { return }
         panel.show(rows, highlighted: highlighted, at: self, upward: toolbarOpensUpward, pane: cardPane(in: window), in: window)
     }
@@ -58,7 +59,8 @@ extension AddressBarView: OmnibarPopupSurface {
 
     func highlightRow(_ row: Int?) { panel.highlight(row) }
 
-    func dismissRows() { panel.dismiss() }
+    /// A card kept over its tab's close stays where it is (`OmnibarKeptCard`); any other goes at once.
+    func dismissRows() { if keptCard.isKept, panel.isVisible { panel.keep() } else { panel.dismiss() } }
 }
 
 extension AddressBarView: OmnibarFieldEditorSink {

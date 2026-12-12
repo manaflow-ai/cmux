@@ -56,6 +56,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `command` in `cwd` (``AgentPaneShell``); answers `{id}`. Only with a
     /// real gesture in the pane.
     case shellRun(command: String, cwd: String?)
+    /// An action requested by an isolated offline generative UI frame (`renderAction.runCommand`,
+    /// `renderAction.openUrl`), gated by provenance, strict validation, and a native confirmation sheet.
+    case renderAction(AgentPaneRenderActionRequest)
     /// `harness.update {id}`: the chat card's Update (cx-1mbnu): this Mac's acpmux runs that agent
     /// CLI's own update now and answers `{ok, version?, error?}`. `harness.update {ids}`: the model
     /// menus' Update all (Harness updates available): one click runs every listed agent's update in
@@ -163,12 +166,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case setAgentAvatar(String)
     /// `agent.avatar.remove {sessionId}`: Remove Avatar: the session's harness mark again.
     case removeAgentAvatar(String)
-    /// `agent.mini {}`: the agent session the floating mini (the Chief pet) stands for, as
-    /// `sessionId`; null while it is the Chief's. The chat menu's Show in Mini row reads it.
-    case miniSubject
-    /// `agent.mini.show {sessionId}`: Show in Mini for agent session `sessionId`; null gives the
-    /// mini back to the Chief.
-    case showInMini(String?)
     /// `chief.face {chief}`: the name and avatar Chief `chief` (a participant id, `agent_mux` or
     /// `agent_…`) shows in the sidebar and Home, for a message it sent this chat (acpmux
     /// `fromChief`, manaflow-ai/cmux#27914): `name`, and `src` (a small data URL) or `text`.
@@ -292,6 +289,8 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case newTabToolbarMenu(button: AgentPaneNewTabToolbarButton, x: Double, y: Double, width: Double, height: Double)
     /// `pane.tabRowTools.openMenu {id, menuItemId?}`: opens a native page menu for palette expansion.
     case tabRowToolsOpenMenu(id: String, menuItemID: String?)
+    /// `pane.tabRowTools.popupClosed {id, reason}`: the page closed what a native button opened (AgentPaneTabRowPopups).
+    case tabRowToolsPopupClosed(id: String, reason: String)
     /// `/btw <question>` asks acpmux for one bounded inline side answer.
     case btwInline(question: String, sessionId: String)
     /// New side chat: open the fork `sessionId` the page just made beside this chat.

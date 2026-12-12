@@ -64,9 +64,9 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
 
     /// cmux stopped being the active app. Mid hand-off the stack is already aside; reordering it now
     /// would raise it over System Settings and the alert again. With no hand-off, Permissions, Import,
-    /// Pricing Wall and Cloud still drop to `.normal` (Keychain sheets, browser checkout, a click on another display).
+    /// Pricing Wall still drops to `.normal` (Keychain sheets, browser checkout, a click on another display).
     func appResigned() {
-        guard state.isIdle, let stage = controller?.state.stage, [.permissions, .importData, .pricingWall, .cloud].contains(stage) else { return }
+        guard state.isIdle, let stage = controller?.state.stage, [.permissions, .importData, .pricingWall].contains(stage) else { return }
         controller?.syncPresentationOptions(for: stage)
         yieldLevels(appWindowToo: true)
     }
@@ -114,6 +114,7 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
                                           screenFrame: controller.lockedStageScreenFrame)
         }
         controller.syncPresentationOptions(for: controller.state.stage)
+        controller.syncOnboardingActionLock(active: false)
         for window in stageWindows where window.level != .normal { window.level = .normal }
         if appWindowToo, let app = controller.featuredAppWindow, controller.state.stage != .splash {
             let resting = controller.savedAppWindowLevel ?? .normal
@@ -157,11 +158,13 @@ final class ImmersiveStageHandoff: OnboardingHandoffPresenter {
         }
         guard let saved = snapshot else {
             controller.syncPresentationOptions(for: controller.state.stage)
+            controller.syncOnboardingActionLock(active: true)
             return true
         }
         snapshot = nil
         guard saved.isCurrent(stage: controller.state.stage, screenFrame: controller.resolveLockedStageScreen()?.frame) else { return false }
         controller.syncPresentationOptions(for: controller.state.stage)
+        controller.syncOnboardingActionLock(active: true)
         saved.restore()
         return true
     }

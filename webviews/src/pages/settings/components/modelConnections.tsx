@@ -44,20 +44,42 @@ export function modelEndpointBackend(
 }
 
 /** The brand mark a connection shows (agentBrands.generated.ts names). */
-export function markOf(connection: Pick<ModelConnection, "kind" | "provider">): string {
+export function markOf(
+  connection: Pick<ModelConnection, "kind" | "provider"> & Partial<Pick<ModelConnection, "id" | "label" | "families">>,
+): string {
   if (connection.kind === "claude-login" || connection.kind === "claude-token") return "claude";
   if (connection.kind === "codex-login" || connection.kind === "chatgpt-plan") return "openai";
+  // Older daemons fell back to provider="openai" for unrecognized native-login rows (e.g. Antigravity).
+  if (connection.kind === "native-login") {
+    const family = connection.families?.[0]?.toLowerCase();
+    const hint = `${connection.id ?? ""} ${connection.label ?? ""}`.toLowerCase();
+    if (family === "antigravity" || hint.includes("antigravity")) return "antigravity";
+    if (family === "gemini" || hint.includes("gemini")) return "gemini";
+    if (family === "grok" || hint.includes("grok")) return "grok";
+    if (family === "cursor" || hint.includes("cursor")) return "cursor";
+  }
   const mark = providerById(connection.provider)?.mark;
   return mark && "agent" in mark ? mark.agent : connection.provider;
 }
 
 /** A ChatGPT sign-in's failure code in plain words. */
-export function chatgptErrorText(code: string): string {
-  if (code === "access_denied") return t("settingsWindow.models.chatgpt.errorDenied");
-  if (code === "expired_token") return t("settingsWindow.models.chatgpt.deviceExpired");
-  if (code === "network") return t("settingsWindow.models.chatgpt.deviceNetwork");
-  if (code === "already_signed_in") return t("settingsWindow.models.chatgpt.deviceAlreadySignedIn");
-  if (code === "no_chatgpt_account") return t("settingsWindow.models.chatgpt.errorNoPlan");
+export function chatgptErrorText(code: string, wrongAccount?: { actual?: string; expected?: string }): string {
+  const normalized = code.startsWith("chatgpt.") ? code.slice("chatgpt.".length) : code;
+  if (normalized === "access_denied") return t("settingsWindow.models.chatgpt.errorDenied");
+  if (normalized === "expired_token" || normalized === "timed_out" || normalized === "timeout")
+    return t("settingsWindow.models.chatgpt.deviceExpired");
+  if (normalized === "network" || normalized === "unreachable") return t("settingsWindow.models.chatgpt.deviceNetwork");
+  if (normalized === "already_signed_in") return t("settingsWindow.models.chatgpt.deviceAlreadySignedIn");
+  if (normalized === "no_chatgpt_account" || normalized === "no_plan_scope")
+    return t("settingsWindow.models.chatgpt.errorNoPlan");
+  if (normalized === "port_busy") return t("settingsWindow.models.device.portBusy");
+  if (normalized === "keychain_locked") return t("settingsWindow.models.keychainLocked", "ChatGPT");
+  if (normalized === "keychain_other_build") return t("settingsWindow.models.keychainOtherBuild");
+  if (normalized === "different_account") {
+    if (wrongAccount?.actual && wrongAccount?.expected)
+      return t("settingsWindow.models.device.wrongAccount", wrongAccount.actual, wrongAccount.expected);
+    return t("settingsWindow.models.device.differentAccount");
+  }
   return t("settingsWindow.models.chatgpt.errorOther");
 }
 

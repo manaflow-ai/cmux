@@ -39,6 +39,16 @@ fn first_wait(budget: Duration) -> Duration {
     (budget / 9).clamp(Duration::from_millis(100), Duration::from_secs(30))
 }
 
+/// A wait stretched by the host's load: past one runnable task per core, each retry's start only
+/// adds to the load that made the last one miss its deadline, so the wait grows with the load, up
+/// to four times.
+fn backed_off(wait: Duration, per_core: Option<f64>) -> Duration {
+    match per_core {
+        Some(r) if r > 1.0 => wait.mul_f64(r.min(4.0)),
+        _ => wait,
+    }
+}
+
 /// Whether `e` is `agent_start`'s missed deadline (`RpcError::deadline_exceeded`), or a start
 /// whose agent came up without its models (`held_mode::agent_unready`): both are pending, not
 /// failed.
@@ -164,7 +174,8 @@ impl Hub {
                 return Err(gave_up(e, attempt + 1));
             }
             attempt += 1;
-            let delay_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+            let nap = backed_off(wait, crate::gauges::host_load_per_core());
+            let delay_ms = u64::try_from(nap.as_millis()).unwrap_or(u64::MAX);
             tracing::warn!(session = %session.id, attempt, delay_ms, "agent start missed its deadline; trying again: {}", e.message);
             self.append(
                 session,
@@ -175,7 +186,7 @@ impl Hub {
             {
                 let _waiting = Waiting::begin(session, &self.events);
                 tokio::select! {
-                    () = tokio::time::sleep(wait) => {}
+                    () = tokio::time::sleep(nap) => {}
                     () = woken => {}
                 }
             }

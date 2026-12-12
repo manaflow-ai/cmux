@@ -4,24 +4,6 @@
 import { useSettingsSelector } from "./context";
 import { DARK_KEY, DYNAMIC_KEY, LIGHT_KEY, LOCATION_KEY, SCHEDULE_KEY } from "./wallpaperSwitch";
 
-export const CHIEF_PET_ENABLED = "home.chiefPetEnabled";
-export const CHIEF_PET_MASCOT = "home.chiefPetMascot";
-export const CHIEF_BUBBLE_STYLE = "home.chiefBubbleStyle";
-/** The bubble colors every chat starts with (`HomeBubbleColorsSetting`), in the schema's order. */
-export const CHIEF_BUBBLE_COLORS: readonly string[] = ["sent", "sentText", "received", "receivedText"].map(
-  (role) => `home.bubbleColors.${role}`,
-);
-/** Whether the main Chief's chat shows the Feed's notices (`HomeFeedRowsSetting`). */
-export const CHIEF_FEED_IN_CHIEF = "home.feedInChief";
-/** The rows the Chief Pet card draws in place of their group. */
-export const CHIEF_PET_ROWS: ReadonlySet<string> = new Set([
-  CHIEF_PET_ENABLED,
-  CHIEF_PET_MASCOT,
-  CHIEF_BUBBLE_STYLE,
-  ...CHIEF_BUBBLE_COLORS,
-  CHIEF_FEED_IN_CHIEF,
-]);
-
 export const CHIEF_ENGINE = "home.chiefEngine";
 /** The rows the Chiefs card draws in place of their group. */
 export const CHIEFS_ROWS: ReadonlySet<string> = new Set([CHIEF_ENGINE]);
