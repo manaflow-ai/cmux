@@ -93,6 +93,9 @@ nonisolated enum AcpmuxPathPolicy {
         public var inheritedCwds: [String] = []
         /// Adopted terminal agent metadata (`_meta.acpmux.endsTerminal`).
         public var endsTerminal: AgentPaneAdopt?
+        /// False inside the pane's back-off window for starts no workspace holds
+        /// (``AgentPaneUnheldStartBackoff``): the start is refused the same, without its log line.
+        public var logsStartRefusal = true
 
         public init(roots: [String], gestureRoots: [String] = [], fillCwd: String? = nil, agentHome: AgentHomeFill? = nil,
                     home: String? = nil, granted: [String] = [], confirmedExactFolders: [String] = [],
@@ -249,7 +252,7 @@ nonisolated enum AcpmuxPathPolicy {
                         agentHomeText = agentHome.workspace + " not made: " + unmade.why
                         detail = "agent-home not made: " + unmade.why
                     }
-                    logger.error("agent pane start refused: \(reason, privacy: .public), workspace folder \(workspaceFolder, privacy: .public), agent-home \(agentHomeText, privacy: .public)")
+                    if scope.logsStartRefusal { logger.error("agent pane start refused: \(reason, privacy: .public), workspace folder \(workspaceFolder, privacy: .public), agent-home \(agentHomeText, privacy: .public)") }
                     return .failure(Refusal(error: .pathInvalid, requestID: id, method: method, reason: reason, detail: detail))
                 }
                 context.changed = true
