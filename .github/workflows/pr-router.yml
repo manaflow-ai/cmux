@@ -209,6 +209,15 @@ jobs:
             scripts/ci/install-actionlint.sh
             .gitmodules
             scripts/ci/github_refusal.py
+            scripts/ci/app_ffi_pin.py
+            scripts/ci/cargo_affected.py
+            scripts/ci/cmux_next_route.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
+            scripts/ci/ui_shot_check.py
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
@@ -639,13 +648,17 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-statuses: write
+      # github.token is tried last on both status posts and the advisory dispatch: its hour is every workflow's,
+      # NIGHTLY's attest included, and trying it first spent it (or took a 403 once it was dry) on every router
+      # run. The pool tokens and the cmux-bot App each hold their own hour (RFD 0006, RFD 0265). Leo: "we need to
+      # route our tokens better."
       - name: Post the iOS fast verdict status
         working-directory: .ci-sparse/pr-router-route
         if: ${{ steps.route.outputs.ios_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
+          TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }} ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -661,7 +674,7 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
+          TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }} ${{ github.token }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -689,10 +702,10 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         env:
-          # Each its own API hour, tried in order: github.token, then the CI pool tokens (CI_POOL_TOKEN_1/2), as the
+          # Each its own API hour, tried in order: the CI pool tokens (CI_POOL_TOKEN_1/2), then github.token last, as the
           # status posts above; a missing one drops out. tests/test_ci_pr_dispatch_pool.py refuses a pull request's
           # dispatch on github.token alone: that hour is every workflow's, and a spent one dropped the report.
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ github.token }}
           # This step hands a spent identity to the next itself, one POST each. The gh shim's pace
           # (scripts/ci/api_call_log/gh) would first sleep up to 120 s on a spent github.token, past this 2-minute
           # step, so no pool token would ever be tried.
@@ -734,7 +747,7 @@ jobs:
     name: land tier status post
     needs: [route]
     if: ${{ needs.route.outputs.land_status_unposted == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16' }}  # the route's gate label for same-repo PRs
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}  # owned-only: holds a secret that must not reach a vendor runner (cmux#79871); the route's gate label for same-repo PRs
     timeout-minutes: 14
     permissions:
       statuses: write
@@ -1236,7 +1249,7 @@ jobs:
     # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
     # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
     if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16' }}  # the route's gate label: land waits on it
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}  # owned-only: holds a secret that must not reach a vendor runner (cmux#79871); the route's gate label: land waits on it
     # Long enough to wait out an hourly budget window: a post refused for every token's rate limit waits for the
     # soonest reset (scripts/ci/ios_fast_verdict.py post_status) instead of going red at 240 s while the reset is
     # 5-25 min out (8 false reds in the 24 h to 2026-11-30 11Z; jobs 141764218409, 141701361944, 141697724686).
@@ -1279,6 +1292,13 @@ jobs:
             scripts/**/*.bash
             .github/workflows/ci-guards.yml
             .gitmodules
+            scripts/ci/app_ffi_pin.py
+            scripts/ci/cargo_affected.py
+            scripts/ci/cmux_next_route.py
+            scripts/ci/gh_expressions.py
+            scripts/ci/run_python_test_lane.py
+            scripts/ci/select_package_tests.py
+            scripts/ci/test_execution_registry.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # The cmux-bot App's own REST budget, as the land tier and fast-gates statuses post with: the job's
@@ -1370,7 +1390,7 @@ jobs:
     name: ui proof status
     needs: route
     if: ${{ !cancelled() && needs.route.outputs.ui_status == 'pending' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}  # the route's gate label: land waits on it
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}  # owned-only: holds a secret that must not reach a vendor runner (cmux#79871); the route's gate label: land waits on it
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -1393,6 +1413,9 @@ jobs:
             .gitmodules
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
+            scripts/ci/ui_shot_check.py
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # Two more installation hours beside github.token and the key home's pool tokens: on 2026-12-01 2 of the 3

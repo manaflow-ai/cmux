@@ -5,7 +5,9 @@ import {
   chatDisplayValues,
   chatDisplayVariables,
   chatMetrics,
+  DEFAULT_CHAT_DISPLAY,
   resolveChatDisplay,
+  sessionInfoPlacementOf,
   setChatDisplay,
 } from "./chatDisplay";
 import { readingLook, readingLookValues } from "./readingLook.experiment";
@@ -73,5 +75,16 @@ describe("reading layout experiment", () => {
     setChatDisplay(saved);
     expect(chatDisplay()).toEqual(resolveChatDisplay(saved));
     expect(chatDisplayValues()).toEqual(saved);
+  });
+});
+
+describe("Session Info placement", () => {
+  test("defaults to overlay while preserving explicit placements", () => {
+    expect(DEFAULT_CHAT_DISPLAY.sessionInfo).toBe("overlay");
+    expect(sessionInfoPlacementOf(undefined)).toBe("overlay");
+    expect(sessionInfoPlacementOf("stale-value")).toBe("overlay");
+    expect(sessionInfoPlacementOf("inline")).toBe("inline");
+    expect(sessionInfoPlacementOf("overlay")).toBe("overlay");
+    expect(sessionInfoPlacementOf("push")).toBe("push");
   });
 });

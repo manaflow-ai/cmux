@@ -643,6 +643,9 @@ async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
 /// whose stream starts with `early`, sent with the request so the daemon puts them behind the
 /// stream's OPEN.
 pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Result<UnixStream> {
+    if let Some(path) = direct_owner(owner) {
+        return open_direct(path, early).await;
+    }
     // bounded: every caller wraps this local daemon connect in HEALTH_BOUND or OPEN_BOUND.
     let mut stream = UnixStream::connect(daemon)
         .await
@@ -667,6 +670,29 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
         let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
         let reason = error.pointer("/data/reason").and_then(Value::as_str).unwrap_or("");
         return Err(anyhow!("{owner}'s lane-gh broker: {message} ({reason})").context(Unsent));
+    }
+    Ok(stream)
+}
+
+/// An owner named by an absolute socket path: a socket on this machine that reaches the broker
+/// itself, such as the home broker's `ssh -R` forward. Leo, 2026-12-10: "if ssh is up then ok they
+/// can communicate" and "we shouldnt need tailnet policiy for these". A Mac whose tailnet port to
+/// its home broker is closed by policy still takes the broker's inbound ssh, so the broker's
+/// `ssh -R` socket is one more owner here, checked, ranked by round trip and failed over like the
+/// carrier's; over ssh the round trip measured below the relay's on every Mac tried.
+pub(crate) fn direct_owner(owner: &str) -> Option<&Path> {
+    owner.starts_with('/').then(|| Path::new(owner))
+}
+
+/// A direct owner's stream, its `early` bytes sent. Nothing listening (the ssh session ended) is
+/// [`Unsent`]: no byte reached a broker, so the next owner gets the call.
+async fn open_direct(path: &Path, early: &[u8]) -> Result<UnixStream> {
+    let mut stream = UnixStream::connect(path)
+        .await
+        .with_context(|| format!("the direct broker socket {}", path.display()))
+        .context(Unsent)?;
+    if !early.is_empty() {
+        stream.write_all(early).await?;
     }
     Ok(stream)
 }
