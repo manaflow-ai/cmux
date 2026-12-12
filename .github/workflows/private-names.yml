@@ -29,8 +29,8 @@ permissions: {}
 # decides, whatever order the runs finish in. The cost is one ~10 s run per event instead of the last one only.
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   check:
@@ -197,8 +197,8 @@ jobs:
           wrapper="$RUNNER_TEMP/private_names_local.py"
           if [ -n "${HEAD_SHA:-}" ] && [ -n "${BASE_SHA:-}" ] \
               && git -C "$gitdir" -c "http.https://github.com/.extraheader=$auth" fetch --no-recurse-submodules --quiet --no-tags --depth=1 \
-                --filter=blob:none pr-head "$HEAD_SHA" "$BASE_SHA" \
-              && git -C "$gitdir" cat-file blob "$BASE_SHA:scripts/ci/private_names_local.py" > "$wrapper" 2>/dev/null; then
+                --filter=blob:none pr-head "$HEAD_SHA" "$BASE_SHA" "+refs/heads/ci-infra/stable:refs/ci-infra-stable" \
+              && git -C "$gitdir" cat-file blob "refs/ci-infra-stable:scripts/ci/private_names_local.py" > "$wrapper" 2>/dev/null; then
             python3 -I "$wrapper" "$checker" "$gitdir" "$HEAD_SHA" "$GITHUB_REPOSITORY" "$PR_NUMBER"
           else
             echo "::notice::no git read of the head commit (the fetch failed or the base has no wrapper yet); each file is read through the API"

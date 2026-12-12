@@ -1,0 +1,52 @@
+name: Lay ci-infra/stable scripts/ci (public)
+description: >-
+  RFD 0284 step 3. cmux carries no scripts/ci; this lays cmux's public ci-infra/stable branch's scripts/ci (cmux-infra's
+  cmux/scripts/ci at ci-stable, written there by its publish_stable.py) over a checkout, with no token. It is for the
+  jobs that cannot need the ci-infra-overlay job: a job that must have no needs (cmux-tui-artifacts keep-feat-channel)
+  and the workflows whose jobs hold no secret on that path (nightly-sign, app-ffi-release). Everything else lays the
+  run's ci-infra-overlay artifact ("Lay ci-stable scripts/ci (RFD 0284)"). Guard: tests/test_ci_scripts_from_overlay.py.
+inputs:
+  path:
+    description: The checkout to lay scripts/ci in (workspace-relative); "." for the workspace root.
+    default: "."
+  pin:
+    description: A full commit sha of manaflow-ai/cmux to take instead of ci-infra/stable (pass vars.CI_INFRA_PIN).
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+      shell: bash
+      env:
+        DEST: ${{ inputs.path }}
+        PIN: ${{ inputs.pin }}
+        GIT_TERMINAL_PROMPT: "0"
+        GIT_CONFIG_COUNT: "0"
+      run: |
+        set -uo pipefail
+        ref=ci-infra/stable
+        if [[ "${PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$PIN; fi
+        dest="$GITHUB_WORKSPACE/${DEST:-.}/scripts/ci"
+        t=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-stable.XXXXXXXX")
+        trap 'rm -rf "$t"' EXIT
+        got=
+        for try in 1 2 3; do
+          rm -rf "$t/tree" && git init -q "$t/tree" \
+            && git -C "$t/tree" remote add origin https://github.com/manaflow-ai/cmux.git \
+            && git -C "$t/tree" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha \
+            && timeout 60 git -C "$t/tree" -c http.extraheader= fetch -q --depth 1 --filter=blob:none origin "$ref" \
+            && timeout 60 git -C "$t/tree" checkout -q FETCH_HEAD && { got=git; break; }
+          echo "ci-infra/stable fetch try $try failed"; sleep $((try * 5))
+        done
+        if [ -z "$got" ]; then
+          # One more route: codeload's tarball of the same ref.
+          if curl -fsSL --max-time 90 -o "$t/stable.tgz" "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref" \
+            && mkdir -p "$t/tree" && tar -xzf "$t/stable.tgz" -C "$t/tree" --strip-components=1; then got=codeload; fi
+        fi
+        if [ -z "$got" ] || [ ! -d "$t/tree/scripts/ci" ]; then
+          echo "::error::could not read manaflow-ai/cmux $ref scripts/ci (git 3 times, then codeload); this job has no CI scripts (RFD 0284)"
+          exit 1
+        fi
+        mkdir -p "$dest" && cp -R "$t/tree/scripts/ci/." "$dest/"
+        sha=$(cat "$t/tree/.cmux-infra-sha" 2>/dev/null | head -c 40)
+        echo "cmux-infra scripts/ci ${sha:0:12} ($ref, via $got) laid at ${DEST:-.}/scripts/ci: $(find "$dest" -type f | wc -l | tr -d ' ') files"

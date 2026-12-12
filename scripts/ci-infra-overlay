@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Lay cmux-infra's scripts/ci (cmux's public ci-infra/stable branch, which cmux-infra's publish_stable.py writes from
+# ci-stable) into this checkout's scripts/ci, as CI's "Lay ci-stable scripts/ci (RFD 0284)" step does. cmux tracks no
+# scripts/ci since RFD 0284 step 3 (only scripts/ci/language_boundaries.py); a local run of a test or a script under
+# scripts/ci needs this first. Usage: scripts/ci-infra-overlay [REF] (default ci-infra/stable; a full sha pins).
+set -euo pipefail
+ref="${1:-ci-infra/stable}"
+root="$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)"
+t="$(mktemp -d "${TMPDIR:-/tmp}/ci-infra-overlay.XXXXXXXX")"
+trap 'rm -rf "$t"' EXIT
+git init -q "$t"
+git -C "$t" remote add origin https://github.com/manaflow-ai/cmux.git
+git -C "$t" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha
+git -C "$t" fetch -q --depth 1 --filter=blob:none origin "$ref"
+git -C "$t" checkout -q FETCH_HEAD
+mkdir -p "$root/scripts/ci"
+cp -R "$t/scripts/ci/." "$root/scripts/ci/"
+echo "scripts/ci: cmux-infra $(head -c 12 "$t/.cmux-infra-sha" 2>/dev/null) ($ref $(git -C "$t" rev-parse --short=12 HEAD)), $(find "$t/scripts/ci" -type f | wc -l | tr -d ' ') files"

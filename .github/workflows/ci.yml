@@ -124,8 +124,8 @@ env:
   # Exact trusted head repositories may use the owned minis. Keep this as one
   # list so adding another team account changes one value and nothing else.
   CI_OWNED_HEAD_REPOS: '["manaflow-ai/cmux", "teamleaderleo/cmux"]'
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
   # Adding dev-build gets its own group, so a later label event cannot replace
@@ -319,11 +319,17 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # pr-red-checks (below) runs on a label event only when the web checks went red here or the status comment's
       # checks line already names a red to recompute: a green call with no red line changed nothing (2026-11-25:
       # ~800 comment jobs an hour, most "own checks green, no red line; action=none"). One GraphQL read; any
@@ -348,6 +354,17 @@ jobs:
               out.write(f"red_line={'true' if red else 'false'}\n")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The facts head_tier.py reads about a fixed commit (its runs, check runs, statuses and land status, once settled)
       # are kept per head between jobs: a rerun, the next workflow's `changes` job and the next head of this pull
       # request (restore-keys takes the newest folder of the pull request, which holds the earlier heads' facts) read
@@ -463,14 +480,15 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -uo pipefail
-          # The selector and the HTTP transport it imports (deadline_http.py), from the base revision.
+          # The selector and the HTTP transport it imports (deadline_http.py), from the laid ci-stable scripts/ci
+          # (RFD 0284): like the base revision it once came from, out of a pull request's reach.
           mkdir -p "$RUNNER_TEMP/delta-selector"
           selector="$RUNNER_TEMP/delta-selector/delta_since_green.py"
-          if ! git show HEAD^1:scripts/ci/delta_since_green.py > "$selector" 2>/dev/null; then
-            echo "The base revision has no delta selector; routing the pull request diff."
+          if ! cp scripts/ci/delta_since_green.py "$selector" 2>/dev/null; then
+            echo "No delta selector in the laid scripts/ci; routing the pull request diff."
             exit 0
           fi
-          git show HEAD^1:scripts/ci/deadline_http.py > "$RUNNER_TEMP/delta-selector/deadline_http.py" 2>/dev/null || true
+          cp scripts/ci/deadline_http.py "$RUNNER_TEMP/delta-selector/deadline_http.py" 2>/dev/null || true
           python3 -I "$selector" --repository "$GITHUB_REPOSITORY" \
             --merge-sha "$MERGE_SHA" --head-sha "$HEAD_SHA" \
             --pull-request "$PR_NUMBER" --base-ref "$BASE_REF" \
@@ -529,7 +547,12 @@ jobs:
             # Keep both sides of renames visible to path-based guard routing.
             # A guarded file moved into docs/ must still run its owning checks.
             rm -f ${RUNNER_TEMP}/cmux-ci-base-workflow.yml
-            if ! git diff --no-renames --name-only "$BASE_SHA" "$MERGE_SHA" > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
+            # A scripts/ci file the change deletes is cmux-infra's (RFD 0284 step 3): the overlay lays its ci-stable copy
+            # back, so it routes nothing here. #80161 deleted 1,700 of them, and walking each as an unowned helper ran
+            # past this job's 5 minutes (313 s, then fail-open).
+            if ! { git diff --no-renames --name-only --diff-filter=d "$BASE_SHA" "$MERGE_SHA" \
+                   && git diff --no-renames --name-only --diff-filter=D "$BASE_SHA" "$MERGE_SHA" -- . ':!scripts/ci/**'; } \
+                   > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
               # Absence means unavailable; an existing empty file means a known empty diff.
               rm -f ${RUNNER_TEMP}/cmux-ci-changed-files.txt
               echo "Could not compute PR diff; running all CI areas." >&2
@@ -684,6 +707,11 @@ jobs:
                 .github/workflows/ci-macos.yml
               do
                 mkdir -p "$trusted_root/$(dirname "$trusted_path")"
+                # scripts/ci is the laid ci-stable overlay, never the change's (RFD 0284 step 3: no commit carries it).
+                if [[ "$trusted_path" == scripts/ci/* ]]; then
+                  cp "$GITHUB_WORKSPACE/$trusted_path" "$trusted_root/$trusted_path" || { trusted_ok=false; break; }
+                  continue
+                fi
                 if [ -z "$trusted_base" ] || ! git show "$trusted_base:$trusted_path" > "$trusted_root/$trusted_path"; then
                   trusted_ok=false
                   break
@@ -1350,11 +1378,16 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
         id: line
@@ -1395,11 +1428,16 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Which line this pull request is on
         # The if above misses a stacked cmux NEXT pull request (scripts/ci/next_line.sh).
         id: line
@@ -1751,6 +1789,17 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -2002,11 +2051,16 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Write the timing readout
         env:
           GH_TOKEN: ${{ github.token }}

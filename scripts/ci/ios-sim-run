@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-# ios-sim-run: a cmux-next-ios-sim.sh step on a warm ios-live slot first, else the fleet (scripts/ci/ios_sim_run.py).
-exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/ios_sim_run.py" "$@"

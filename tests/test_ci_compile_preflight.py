@@ -456,9 +456,10 @@ class NeverWebCheck(unittest.TestCase):
     def test_an_ignored_web_input_is_named(self) -> None:
         ignored = cp.router_ignores(ROOT)
         self.assertTrue(ignored("cmuxd/src/main.rs"))
-        problems = cp.never_web_problems(ROOT, ["scripts/ci/compile_preflight.py", "webviews"],
+        # scripts/ci/language_boundaries.py: the one file cmux tracks under scripts/ci (RFD 0284 step 3).
+        problems = cp.never_web_problems(ROOT, ["scripts/ci/language_boundaries.py", "webviews"],
                                          lambda path: path.endswith((".py", ".rs")))
-        self.assertIn("scripts/ci/compile_preflight.py", problems)
+        self.assertIn("scripts/ci/language_boundaries.py", problems)
         self.assertIn("webviews/probe.rs", problems)
 
 
@@ -525,7 +526,9 @@ class SharedWebArtifact(unittest.TestCase):
         self.assertLess(merge_at, lay_at)
         self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
         self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
-        self.assertIn("steps.touched-early.outputs.web != 'false'", lay["if"])
+        # RFD 0284 step 3: the root lay after the reset is unconditional (no commit carries scripts/ci, and every
+        # later step that runs one needs it); before it, the early check reads the staged copy.
+        self.assertNotIn("if", lay)
 
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml

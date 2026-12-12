@@ -1922,3 +1922,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_scripts_from_overlay.py"
+lane = "linux-guard"

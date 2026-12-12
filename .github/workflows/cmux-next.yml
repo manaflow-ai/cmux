@@ -873,7 +873,7 @@ env:
   # Why: note-357
   CMUX_NEXT_SIDE_ROUTE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
   # Why: note-468
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 concurrency:
   # Why: note-367
@@ -1169,7 +1169,8 @@ jobs:
             echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
           done
           git config core.sparseCheckout true
-          { printf '%s\n' "$SPARSE"; git show "$SHA:scripts/ci/path-route-sparse-checkout.txt" 2>/dev/null || true; } > .git/info/sparse-checkout
+          # The commit carries no scripts/ci (RFD 0284 step 3): "Widen the sparse checkout" reads the laid list.
+          printf '%s\n' "$SPARSE" > .git/info/sparse-checkout
           git checkout -q -f --detach "$SHA"
           # Why: 2026-11-29-sparse-may-be-empty.md
           if [[ $reuse == reused ]]; then if [[ -n "${SPARSE//[[:space:]]/}" ]]; then git sparse-checkout reapply; else git sparse-checkout disable; fi; fi
@@ -1177,11 +1178,20 @@ jobs:
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: needs.ci-infra-overlay.result != 'skipped'
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.ci-infra-overlay.result == 'skipped'"
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: 2026-12-11-overlay-inline.md
       - name: Lay ci-infra/stable scripts/ci here (pull request)
         id: ovl
@@ -1202,6 +1212,14 @@ jobs:
             fi; sleep $((t * 3))
           done
           echo "::warning::ci-infra/stable fetch failed: this commit's own scripts/ci runs (RFD 0284)"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.ovl.outputs.ref != ''"
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Upload it for this run's jobs
         if: steps.ovl.outputs.ref != ''
         continue-on-error: true
@@ -1212,13 +1230,20 @@ jobs:
           path: ${{ runner.temp }}/ci-infra/scripts/ci
           retention-days: 1  # retention-class: handoff
           include-hidden-files: true
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         continue-on-error: true
-        run: if [ -x scripts/ci/reset-stale-submodules.sh ]; then scripts/ci/reset-stale-submodules.sh; fi
+        run: if [ -f scripts/ci/reset-stale-submodules.sh ]; then bash scripts/ci/reset-stale-submodules.sh; fi
       # Why: note-470
       - name: Fetch the base copies of the changed files
         if: github.event_name == 'pull_request'
@@ -1441,6 +1466,13 @@ jobs:
           persist-credentials: false
           # Why: 2026-11-27-dev-daily-older-tree.md
           fetch-depth: 401
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Wait for this commit's cmux-tui tree
         id: wait
         env:
@@ -1469,6 +1501,7 @@ jobs:
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - &lay-ci-stable-scripts-ci-rfd-0284-step
         name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1643,13 +1676,7 @@ jobs:
           permission-actions: read
           permission-pull-requests: read
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Take a CI pool token over the routing App (snapshot-read-token)
         id: snapshot-read-token-pool
         if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
@@ -1688,6 +1715,7 @@ jobs:
           key: cmux-pool-snapshot-newest
           restore-keys: |
             cmux-pool-snapshot-
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-21
       - name: Place the macOS jobs
         id: place
@@ -1756,6 +1784,7 @@ jobs:
           # Why: note-394
           FRESH_JOBS: ${{ (github.run_attempt == 1 || contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'release-compile' || github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && 'cmux-scheme-compile') || '' }}
         run: bash -e scripts/ci/cmux-next-steps/macos-placement-place-the-macos-jobs.sh
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-427
       - name: Scheduler grants for named Mac jobs
         id: grant
@@ -1780,6 +1809,7 @@ jobs:
           path: ${{ runner.temp }}/cmux-pool-snapshot
           key: cmux-pool-snapshot-${{ steps.pool-snapshot-fetched.outputs.fetched }}
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: 2026-11-24-macos-placement-4.md, note-124
       - name: Mark a run on the minis
         id: marker
@@ -1820,9 +1850,13 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # Why: note-133
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       # Why: note-473
       - name: Previous checked tip
@@ -2429,7 +2463,7 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-173
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       - name: Source key of the web bundles
         id: web-bundle-key
@@ -2650,13 +2684,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "(inputs.same_tree_sha != '' && inputs.same_tree_state || needs.path_route.outputs.tree_state) == 'failed'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-177 (a re-run reads the tree's publish record)
       - name: Report the unavailable same-tree cmux-tui
         id: unavailable
@@ -2901,7 +2929,7 @@ jobs:
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       # Why: 2026-11-25-fleet-fallback.md
       - name: Say why this runs on a Mac (fleet fallback)
@@ -3005,7 +3033,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      - run: scripts/ci/reset-stale-submodules.sh
+      - run: bash scripts/ci/reset-stale-submodules.sh
       - continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/fleet-client
@@ -3117,18 +3145,13 @@ jobs:
           clean: false
           fetch-depth: 2
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "env.CMUX_FAST_TIER_FLEET != 'report'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-202
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         if: env.CMUX_FAST_TIER_FLEET != 'report'
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-fast-tier-current-base
       - name: Build on the base's current tip
         if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && github.event_name == 'pull_request' && (vars.CI_FAST_TIER_CURRENT_BASE || '1') != '0' }}
@@ -3145,6 +3168,7 @@ jobs:
         if: env.CMUX_FAST_TIER_FLEET != 'report'
         run: ./scripts/select-ci-xcode.sh
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-40
       - name: Fingerprint this job's inputs
         id: reuse-key
@@ -3161,6 +3185,7 @@ jobs:
             --extra "pool=${{ contains(runner.name, '-glaeda') && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
             --extra "image=${ImageOS:-}${ImageVersion:+-$ImageVersion}" >> "$GITHUB_OUTPUT"
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Look for a pass on the same inputs
         id: reuse
         if: ${{ steps.reuse-key.outputs.key != '' && inputs.no_reuse != true }}
@@ -3170,6 +3195,7 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
         run: python3 -I scripts/ci/job_reuse.py lookup --key "$KEY" >> "$GITHUB_OUTPUT"
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Reuse that pass
         if: ${{ steps.reuse.outputs.hit == 'true' }}
         env:
@@ -3177,6 +3203,7 @@ jobs:
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-reuse-that-pass.sh
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: 2026-11-24-fast-tier-4.md, note-41, note-385
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
@@ -3195,6 +3222,7 @@ jobs:
           python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
           python3 scripts/ci/github_fetch_auth.py || true
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-401
       - name: Compute fast-tier cache keys
         id: fast-cache-key
@@ -3204,6 +3232,7 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: owned_spm_scratch.py SEED_KEPT_MARKER (a kept build of this prefix skips the seed download)
       - name: Build on the seed root's kept seed
         id: seed-kept
@@ -3215,6 +3244,7 @@ jobs:
           ROOT: ${{ steps.spm-root.outputs.root }}
         run: python3 scripts/ci/owned_spm_scratch.py seed-kept "$ROOT" "$PREFIX"
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Restore the CmuxNext build
         id: fast-cache-restore
         if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true') }}
@@ -3230,6 +3260,7 @@ jobs:
           key: ${{ steps.fast-cache-key.outputs.swift-key }}
           restore-keys: ${{ steps.fast-cache-key.outputs.swift-restore-keys }}
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Name the restored seed
         id: fast-cache-seed
         if: ${{ (steps.fast-cache-restore.outputs.cache-matched-key != '') && steps.reuse.outputs.hit != 'true' }}
@@ -3239,6 +3270,7 @@ jobs:
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
           ROOT: ${{ steps.spm-root.outputs.root }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-name-the-restored-seed.sh
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Restore the CmuxHomeRender build of that seed
         if: ${{ (steps.fast-cache-seed.outputs.commit != '') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
@@ -3260,6 +3292,7 @@ jobs:
           ROOT: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: python3 -I scripts/ci/e2e_warm_derived_data.py replay "$ROOT" "$ROOT/Packages/macOS/CmuxNext/.build/cmux-fast-tier-input-mtimes.json"
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Run the fast tier
         id: fast-tier-run
         if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && (steps.reuse.outputs.hit != 'true') }}
@@ -3358,17 +3391,12 @@ jobs:
           submodules: false
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "startsWith(runner.name, 'fsr-')"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Stop on a Freestyle runner whose link cannot finish this job
         if: ${{ startsWith(runner.name, 'fsr-') }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-stop-on-a-freestyle-runner-whose-link-cannot-finish-this-job.sh
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: 2026-11-29-at-land-2.md
       - name: Merge the head onto the live base
         if: ${{ github.event_name == 'pull_request' }}
@@ -3378,10 +3406,12 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-merge-the-head-onto-the-live-base.sh
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: List the changed paths
         if: ${{ env.FAST_TIER_PR_SCOPE == '1' }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-list-the-changed-paths.sh
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-208
       - name: Install Linux build dependencies
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-install-linux-build-dependencies.sh
@@ -3562,7 +3592,7 @@ jobs:
           MATCHED: ${{ steps.r2-cargo-target.outputs.cache-matched-key }}
           TARGET_PREFIX: ${{ steps.r2-cargo-key.outputs.target-prefix }}
           WS_BASE: ${{ steps.r2-cargo-key.outputs.ws-base }}
-        run: scripts/ci/cargo-delta-prefix.sh "$MATCHED" "$TARGET_PREFIX" "$WS_BASE" >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/cargo-delta-prefix.sh "$MATCHED" "$TARGET_PREFIX" "$WS_BASE" >> "$GITHUB_OUTPUT"
 
       # Why: 2026-11-26-fast-tier-cargo-reuse.md
       - name: Restore source mtimes for the R2 cargo build
@@ -3783,7 +3813,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      - run: scripts/ci/reset-stale-submodules.sh
+      - run: bash scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
         timeout-minutes: 3
@@ -3905,7 +3935,7 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-221
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       # Why: note-48
       - &require-the-gui-session-on-a-mini-step
@@ -4191,6 +4221,14 @@ jobs:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "1"
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-package-tests.sh
 
+      - &lay-ci-stable-scripts-ci-cmuxnext
+        name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "Packages/macOS/CmuxNext/scripts/ci"
       # Why: note-376
       - name: Run package test shards the broad pass spilled
         if: ${{ (!cancelled() && (steps.broad-tests.outcome == 'success' || steps.broad-tests.outcome == 'failure')) && steps.reuse.outputs.hit != 'true' }}
@@ -4204,6 +4242,7 @@ jobs:
           python3 ../../../scripts/cmux-next/swift-test-shards.py spilled --from "$RUNNER_TEMP/cmux-next-spilled-shards.json" \
             --wrapper ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --deadline "$deadline"
 
+      - *lay-ci-stable-scripts-ci-cmuxnext
       # Why: 2026-11-24-swift-test-10.md, note-233
       - name: Run the commit-boundary audit in its own process
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
@@ -4230,6 +4269,7 @@ jobs:
           MAIN_THREAD_HOLDERS: 'CmuxNextControlTests\.(MainThreadWatchdogPolicyTests|MainThreadWatchdogTests|MainThreadWatchdogTaskWakeTests|MainTaskBoardSpanTests|ActionBudgetSpanTests|ControlLaneTests|MainFrameBudgetTests|MainActorWorkQueueTests|HangEpisode[A-Za-z]*Tests|ActionBatchTests|ActionRunCreatedTests|TerminalStartDeadlineTests)\b'
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-run-control-package-tests-and-callback-regressions.sh
 
+      - *lay-ci-stable-scripts-ci-cmuxnext
       # Why: 2026-11-24-swift-test-12.md, note-234
       - name: Run CLI parity tests
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
@@ -4239,6 +4279,7 @@ jobs:
           CMUX_NEXT_TEST_HANG_SECONDS: "480"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter CLISurfaceParityTests
 
+      - *lay-ci-stable-scripts-ci-cmuxnext
       # Why: note-235
       - name: Run state-resource regressions
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextDaemonTests'))) && steps.reuse.outputs.hit != 'true' }}
@@ -4342,7 +4383,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      - run: scripts/ci/reset-stale-submodules.sh
+      - run: bash scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
         timeout-minutes: 3
@@ -4446,7 +4487,7 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-250
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       # Why: note-56
       - *require-the-gui-session-on-a-mini-step
@@ -4621,16 +4662,26 @@ jobs:
 
       - *fail-when-the-built-web-bundles-could-no-step
 
+      - &lay-ci-stable-scripts-ci-spm-root
+        name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci"
       - name: Install the restored web bundles
         if: *web-bundle-restore-present
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
+      - *lay-ci-stable-scripts-ci-spm-root
       - name: Build the web bundles
         if: *web-bundle-build-on-miss
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
+      - *lay-ci-stable-scripts-ci-spm-root
       - name: Build package and tests
         if: ${{ steps.reuse.outputs.hit != 'true' }}
         id: build-tests
@@ -4673,6 +4724,7 @@ jobs:
           CMUX_NEXT_JOB_BUILT: plain
         run: ../../../scripts/cmux-next/judge-action-exports.sh "$PWD"
 
+      - *lay-ci-stable-scripts-ci-spm-root
       - name: Check the settings exports
         id: settings
         if: ${{ env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
@@ -4747,6 +4799,14 @@ jobs:
         timeout-minutes: 2
         run: scripts/cmux-next/check-daemon-capabilities.sh
 
+      - &lay-ci-stable-scripts-ci-spm-cmuxnext
+        name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext/scripts/ci"
       - name: Run the live-daemon suites
         if: ${{ steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 20
@@ -4756,6 +4816,7 @@ jobs:
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "6"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --filter '^(CmuxNextDaemonTests|CmuxNextMobileTests)\.|FirstLaunchTests|MarkdownPageFindTests|FileSourceSwitchTests|ClassicImportTests|ClassicMigrationTests|ClassicUpgradeSimulationTests' --skip BranchStateResourcesTests
 
+      - *lay-ci-stable-scripts-ci-spm-cmuxnext
       - name: Run state-resource regressions
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 10
@@ -4764,6 +4825,7 @@ jobs:
           CMUX_NEXT_TEST_HANG_SECONDS: "480"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter BranchStateResourcesTests
 
+      - *lay-ci-stable-scripts-ci-spm-root
       # Why: note-58
       - name: Regenerate stale files
         id: regenerate
@@ -4849,13 +4911,7 @@ jobs:
           # Why: 2026-11-24-generated-files-base-red-1.md
           path: .base-red-src
           sparse-checkout: scripts/ci
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .base-red-src/scripts/ci
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -4884,6 +4940,13 @@ jobs:
           POOL: ${{ steps.base-red-token-pool.outputs.token }}
           MINT: ${{ steps.base-red-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: ".base-red-src/scripts/ci"
       - name: Red on the base right now?
         id: decide
         env:
@@ -5122,7 +5185,7 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-269
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       # Why: test_ci_repo_scripts_after_checkout.py
       - name: Log the Mac fallback
@@ -5252,6 +5315,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with: *bun-with
 
+      - *lay-ci-stable-scripts-ci-spm-root
       # Why: note-273
       - name: Give this job its own bun
         if: ${{ steps.reuse.outputs.hit != 'true' }}
@@ -5301,16 +5365,19 @@ jobs:
 
       - *fail-when-the-built-web-bundles-could-no-step
 
+      - *lay-ci-stable-scripts-ci-spm-root
       - name: Install the restored web bundles
         if: *web-bundle-restore-present
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
+      - *lay-ci-stable-scripts-ci-spm-root
       - name: Build the web bundles
         if: *web-bundle-build-on-miss
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
+      - *lay-ci-stable-scripts-ci-spm-root
       - name: Build package and tests
         if: ${{ steps.reuse.outputs.hit != 'true' }}
         working-directory: ${{ format('{0}/Packages/macOS/CmuxNext', steps.spm-root.outputs.root || github.workspace) }}
@@ -5369,6 +5436,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: *base-exports-up
 
+      - *lay-ci-stable-scripts-ci-spm-root
       # Why: note-516
       - name: Pack the exports for the PR autofix
         id: pr-exports
@@ -5387,6 +5455,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: *pr-exports-up
 
+      - *lay-ci-stable-scripts-ci-spm-root
       # Why: note-277
       - name: Regenerate stale files
         id: regenerate
@@ -5557,6 +5626,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 1
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Request nightly-next promotion after this gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -5587,7 +5657,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      - run: scripts/ci/reset-stale-submodules.sh
+      - run: bash scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
         timeout-minutes: 3
@@ -5689,7 +5759,7 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-288
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       # Why: 2026-11-25-fleet-fallback.md
       - name: Say why this runs on a Mac (fleet fallback)
@@ -5836,6 +5906,7 @@ jobs:
         with:
           persist-credentials: false
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Source key of the Swift exports
         id: key
         run: echo "key=$(python3 scripts/cmux-next/swift-exports-key.py . --source)" >> "$GITHUB_OUTPUT"
@@ -5878,7 +5949,7 @@ jobs:
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: note-293
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       - name: Request nightly-next promotion on main
         env:
@@ -5986,6 +6057,7 @@ jobs:
             scripts/cmux-next
           persist-credentials: false
 
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       # Why: 2026-11-24-cmux-scheme-compile-fleet-1.md
       - name: Read the build fleet's app build
         id: read
@@ -6018,7 +6090,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      - run: scripts/ci/reset-stale-submodules.sh
+      - run: bash scripts/ci/reset-stale-submodules.sh
       - id: fleet
         continue-on-error: true
         timeout-minutes: 3
@@ -6162,7 +6234,7 @@ jobs:
         run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
       # Why: note-304
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
 
       # Why: 2026-11-25-fleet-fallback.md
       - name: Say why this runs on a Mac (fleet fallback)
@@ -6748,6 +6820,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Probe the same-tree cmux-tui
         id: tree
         env:
@@ -6831,7 +6904,7 @@ jobs:
           submodules: false
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
-        run: scripts/ci/reset-stale-submodules.sh
+        run: bash scripts/ci/reset-stale-submodules.sh
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       # Why: note-331
@@ -7049,8 +7122,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cmux-next-dev-handoff"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > "$RUNNER_TEMP/cmux-next-dev-handoff/run.json"
-          # The job has no checkout: read the receipt script at this run's commit.
-          gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/scripts/ci/cmux-next-dev-handoff-receipt.py?ref=$GITHUB_SHA" > "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py"
+          # The job has no checkout: read the receipt script on ci-infra/stable (no commit carries scripts/ci).
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/scripts/ci/cmux-next-dev-handoff-receipt.py?ref=ci-infra/stable" > "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py"
           python3 -I "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py" "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json" "$RUNNER_TEMP/cmux-next-dev-handoff/run.json" "$RUN_ID" "$SOURCE_SHA" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.json"
       - name: Upload queue-delay receipt
         if: steps.receipt.outcome == 'success'
@@ -7087,8 +7160,9 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           path: .ci-pool-mint
-          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          # cmux-infra's ci-stable copy (RFD 0284 step 3: no cmux commit carries scripts/ci); a branch never runs its own
+          # edit of the mint with the pool keys.
+          ref: ci-infra/stable
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py

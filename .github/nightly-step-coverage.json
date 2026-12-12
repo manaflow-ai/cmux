@@ -54,6 +54,10 @@
         "Clear the half-made checkout before the retry": {
           "plumbing": true
         },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        },
         "Install Linux build dependencies": {
           "plumbing": true
         },
@@ -80,6 +84,10 @@
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "nightly-next-pkg": {
@@ -377,6 +385,10 @@
         "Checkout build ref (warm nightly-next builder)": {
           "plumbing": true
         },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        },
         "Select Xcode": {
           "plumbing": true
         },
@@ -447,6 +459,9 @@
         },
         "Install Zig for fast cmux-tui client": {
           "plumbing": true
+        },
+        "Build fast arm64 cmux-tui client": {
+          "nightly_only": "cargo build --release of cmux-tui and acpmux for aarch64-apple-darwin needs the macOS SDK; cmux-tui-build-package.yml, which builds it natively, runs only from release, nightly and dispatch workflows, never a pull request"
         },
         "Cache Swift packages": {
           "plumbing": true,
@@ -554,6 +569,10 @@
         "Finish building fast arm64 cmux-tui client": {
           "plumbing": true,
           "note": "joins the fast cmux-tui build before its local client is bundled; a failed cargo build still fails the nightly"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         },
         "Mint dispatch token": {
           "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
@@ -795,6 +814,10 @@
           "plumbing": true,
           "note": "only runs when the build tree predates the step scripts it calls"
         },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
         },
@@ -847,6 +870,10 @@
         },
         "Require the cmux-tui client build-nightly-app bundled": {
           "nightly_only": "compares the cmux-tui.version build-nightly-app wrote with the commit resolve-nightly-cmux-tui-client chose; only the nightly installs a resolved client into a Release app"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "prepare-nightly-variant": {
@@ -863,6 +890,10 @@
           "plumbing": true,
           "note": "only runs when the build tree predates the step scripts it calls"
         },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        },
         "Wait through GitHub API rate limits in this job's gh calls": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
         },
@@ -915,6 +946,10 @@
         },
         "Require the cmux-tui client build-nightly-app bundled": {
           "nightly_only": "compares the cmux-tui.version build-nightly-app wrote with the commit resolve-nightly-cmux-tui-client chose; only the nightly installs a resolved client into a Release app"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "build-sign-notarize-nightly": {
@@ -1254,6 +1289,10 @@
         "Report where the leg stood": {
           "plumbing": true,
           "note": "writes a hung leg's cannot-run verdict for the aggregate; continue-on-error"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "macos-matrix-dmg": {
@@ -1328,6 +1367,10 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
         },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        },
         "Download nightly variant artifacts (parallel)": {
           "plumbing": true,
           "note": "a ranged, digest-checked download (download-run-artifact.py, tests/test_download_run_artifact_modes.py); download-artifact stays the fallback"
@@ -1337,6 +1380,12 @@
         },
         "Release the nightly-next publish lease": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next feed writers' R2 lease"
+        },
+        "Hold the whole Mac before any credential": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
+        },
+        "Claim the whole Mac for signing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         },
         "Read the live nightly-next feed before the write": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate the published feed read-back and the shipped app's channels"
@@ -1437,6 +1486,10 @@
         },
         "Wipe this job's credentials and files from the owned Mac": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         },
         "Choose variants that passed this run": {
           "nightly_only": "chooses which of this run's variants passed their jobs and may publish (publish-choose-variants.sh); a pull request publishes no variant"
@@ -1920,12 +1973,6 @@
         }
       },
       "nightly-next-hedge": {
-        "Resolve the iPhone host build identity": {
-          "plumbing": true
-        },
-        "Restore the published iPhone host": {
-          "plumbing": true
-        },
         "Restore pinned Node from the CI cache bucket": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
@@ -1933,6 +1980,9 @@
         "Read the build tree's Node pin (cmux-next web bundles)": {
           "plumbing": true,
           "note": "Reads .node-version from the build tree, or the pre-pin Node web-bundle-key.py keys a tree without it"
+        },
+        "Hold the whole Mac before any credential": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         },
         "Claim the whole Mac for signing": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
@@ -1942,6 +1992,10 @@
         },
         "Checkout build ref (warm nightly-next builder)": {
           "plumbing": true
+        },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
         "Point the signing steps at the build products": {
           "plumbing": true
@@ -2065,6 +2119,16 @@
         },
         "Build nightly app (Release)": {
           "nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
+        },
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
         }
       },
       "nightly-next-build": {
@@ -2303,14 +2367,9 @@
         }
       },
       "nightly-next-prebuild": {
-        "Resolve the iPhone host build identity": {
-          "plumbing": true
-        },
-        "Restore the published iPhone host": {
-          "plumbing": true
-        },
-        "Publish the iPhone host for unchanged inputs": {
-          "plumbing": true
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); no check of its own"
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -2503,6 +2562,19 @@
         "Pack the prebuilt app": {
           "plumbing": true
         },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
+        },
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Publish the iPhone host for unchanged inputs": {
+          "plumbing": true
+        },
         "Mint dispatch token": {
           "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
         },
@@ -2555,15 +2627,6 @@
         }
       },
       "nightly-next-one": {
-        "Resolve the iPhone host build identity": {
-          "plumbing": true
-        },
-        "Restore the published iPhone host": {
-          "plumbing": true
-        },
-        "Publish the iPhone host for unchanged inputs": {
-          "plumbing": true
-        },
         "Claim the whole Mac for signing (before the publication tooling)": {
           "nightly_only": "claims the signing Mac before any secret-backed step of the job that signs and publishes; a pull request signs nothing (the claim gate and the publication-tooling claim are tested by ci-guards.yml:workflow-guard-tests)"
         },
@@ -2849,6 +2912,10 @@
           "plumbing": true,
           "note": "only runs when the build tree predates the step scripts it calls"
         },
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
+        },
         "Inject universal Ghostty CLI helper": {
           "plumbing": true
         },
@@ -3091,6 +3158,19 @@
         "Mint the release App token for the warm checkout": {
           "nightly_only": "mints the release App token from CMUX_RELEASE_APP_KEY for the self-hosted warm checkout; a pull request holds no release App secret"
         },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
+        },
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Publish the iPhone host for unchanged inputs": {
+          "plumbing": true
+        },
         "Mint dispatch token": {
           "nightly_only": "mints a GitHub App token with an App key; pull requests hold no App key"
         },
@@ -3164,6 +3244,10 @@
         },
         "Build the deltas without the key": {
           "nightly_only": "diffs the published DMG against earlier releases' DMGs with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         },
         "Yield the signer Mac to the nightly-next build loop": {
           "nightly_only": "waits on the live nightly-next feed and refs between two builds (logic tested by tests/test_nightly_deltas_yield.py)"
@@ -3430,6 +3514,14 @@
       "report-nightly-shelf-red": {
         "Open or update the App Store shelf issue": {
           "nightly_only": "opens or updates the NIGHTLY App Store shelf issue with an issues: write token after the nightly shelf check fails; a pull request files no issue"
+        }
+      }
+    },
+    "ci-infra-overlay.yml": {
+      "fetch": {
+        "Fetch cmux-infra's cmux/scripts/ci at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+          "plumbing": true,
+          "note": "fetches the overlay tree once per run for the jobs' overlay step; fail-soft, no check of its own"
         }
       }
     },
