@@ -10,8 +10,9 @@ import Testing
 /// where a row draws (the Pinned band's leading pin), never of the workspace: a grouped row (`WorkspaceRowView`) had no pin
 /// mark at all, and the band's rows lost theirs when they had a favicon (https://github.com/manaflow-ai/cmux/issues/42431,
 /// `PinnedRowsShareHomeColumnTests`). The contract here: the document's in-group pin reaches the row
-/// (`SidebarWorkspace.isPinnedInGroup`), survives a row patch and clears on unpin; and the row draws its pin mark at every
-/// density, with or without its own icon or status, beside them, never over them; an unpinned sibling draws none.
+/// (`SidebarWorkspace.isPinnedInGroup`), survives a row patch and clears on unpin; and the row leads with its pin at every
+/// density, as a loose pinned row does: the pin in the icon column, the row's own icon and title one column in, never
+/// over its icon or status; an unpinned sibling draws none.
 @MainActor @Suite(.serialized, .closesItsWindows) struct GroupedPinnedRowShowsPinTests {
     static let session = "s-local"
     static let machine = "sec_m_s-local"
@@ -91,7 +92,7 @@ import Testing
     static let pinnedID = WorkspaceID("pin-mark-pinned"), iconID = WorkspaceID("pin-mark-icon"), siblingID = WorkspaceID("pin-mark-sibling")
 
     /// A group of a pinned text-only row, a pinned row with a favicon and the working spinner, and an unpinned sibling.
-    static func sidebar(width: CGFloat) -> (SidebarView, NSWindow) {
+    static func sidebar(width: CGFloat, setPinned: ((WorkspaceID, Bool) -> Void)? = nil) -> (SidebarView, NSWindow) {
         _ = NSApplication.shared
         var pinned = SidebarWorkspace(id: pinnedID, title: "Cloud startup time to first token")
         pinned.isPinnedInGroup = true
@@ -102,6 +103,7 @@ import Testing
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
             .group(SidebarGroup(id: GroupID("g-pin-mark"), name: "cmux next cloud", workspaces: [pinned, icon, sibling])),
         ])], activeWorkspaceID: siblingID)
+        model.workspaceSetPinned = setPinned
         let sidebar = SidebarView(model: model, design: DesignSettings())
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: width, height: 400), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -124,7 +126,7 @@ import Testing
 
     /// nil is the narrowest sidebar (``Metrics/sidebarMinWidth``, main-actor, so read in the body).
     @Test(arguments: DensityPreset.allCases, [nil, 260] as [CGFloat?])
-    func aPinnedGroupMemberDrawsItsPinBesideItsIconAndStatus(_ preset: DensityPreset, width: CGFloat?) throws {
+    func aPinnedGroupMemberLeadsWithItsPin(_ preset: DensityPreset, width: CGFloat?) throws {
         let width = width ?? Metrics.sidebarMinWidth
         try autoreleasepool {
             Motion.reduceMotionOverride = true
@@ -149,10 +151,50 @@ import Testing
                 #expect(!icon.activity.isHidden && icon.activity.alphaValue > 0.5, "\(what): the pinned row lost its status spinner")
                 #expect(!icon.activity.frame.intersects(icon.pinMark.frame.insetBy(dx: 0.5, dy: 0.5)),
                         "\(what): the pin \(icon.pinMark.frame) meets the spinner \(icon.activity.frame)")
-                #expect(icon.pinMark.frame.minX >= icon.titleFrame.minX, "\(what): the pin sits before the title")
                 let sibling = try Self.row(sidebar, Self.siblingID)
                 #expect(sibling.pinMark.isHidden, "\(what): the unpinned sibling draws a pin")
+                // The pin leads, as a loose pinned row's does: its ink starts on the icon column, where the sibling's
+                // icon starts, and ends before the title and the favicon.
+                let pinInk = try #require(icon.pinInkFrame, "\(what): the pinned favicon row draws no pin ink")
+                #expect(pinInk.minX >= sibling.icon.frame.minX - 0.5 && pinInk.maxX <= icon.icon.frame.minX,
+                        "\(what): the pin ink \(pinInk) is not in the icon column before the favicon \(icon.icon.frame)")
+                // The favicon and title move one icon column in, both by the same step.
+                let shift = icon.icon.frame.minX - sibling.icon.frame.minX
+                #expect(shift > 0, "\(what): the favicon did not move in after the pin")
+                #expect(abs(icon.titleFrame.minX - sibling.titleFrame.minX - shift) < 0.5,
+                        "\(what): the title moved \(icon.titleFrame.minX - sibling.titleFrame.minX), the favicon \(shift)")
+                // A text-only pinned row's title takes the icon's place after its pin: where an iconed sibling's title starts.
+                let bare = try Self.row(sidebar, Self.pinnedID)
+                let bareInk = try #require(bare.pinInkFrame, "\(what): the text-only pinned row draws no pin ink")
+                #expect(bareInk.maxX <= bare.titleFrame.minX, "\(what): the pin \(bareInk) meets the title \(bare.titleFrame)")
+                #expect(abs(bare.titleFrame.minX - sibling.titleFrame.minX) < 0.5,
+                        "\(what): the text-only pinned title starts at \(bare.titleFrame.minX), an iconed one at \(sibling.titleFrame.minX)")
             }
+        }
+    }
+
+    /// The leading pin is its own Unpin, as a loose pinned row's is: a click there reaches the toggle (the row's hit test
+    /// returns only its interactive subviews, so a toggle missing from them let the click select the row), and its
+    /// press unpins that workspace, never toggles it. The row offers no second Unpin beside its menu button on hover.
+    @Test func theLeadingPinUnpinsOnClick() throws {
+        try autoreleasepool {
+            Motion.reduceMotionOverride = true
+            defer { Motion.reduceMotionOverride = nil }
+            var calls: [(WorkspaceID, Bool)] = []
+            let (sidebar, window) = Self.sidebar(width: 260, setPinned: { calls.append(($0, $1)) })
+            defer { window.close() }
+            let row = try Self.row(sidebar, Self.pinnedID)
+            let button = try #require(row.pinToggle?.button, "the pinned row's pin offers no Unpin")
+            #expect(!button.isHidden, "the pinned row's Unpin is hidden")
+            let center = NSPoint(x: row.pinMark.frame.midX, y: row.pinMark.frame.midY)
+            let hit = row.hitTest(row.convert(center, to: row.superview))
+            #expect(hit.map { $0 === button || $0.isDescendant(of: button) } == true,
+                    "a click on the pin hits \(String(describing: hit)), not its Unpin")
+            button.onPress?()
+            #expect(calls.count == 1 && calls.first?.0 == Self.pinnedID && calls.first?.1 == false,
+                    "the pin's press sent \(calls), not one Unpin of \(Self.pinnedID.rawValue)")
+            let sibling = try Self.row(sidebar, Self.siblingID)
+            #expect(sibling.pinToggle?.button.isHidden != false, "the unpinned sibling offers an Unpin pin")
         }
     }
 }

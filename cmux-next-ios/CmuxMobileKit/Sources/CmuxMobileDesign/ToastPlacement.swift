@@ -78,7 +78,19 @@ struct TopBannerMark: UIViewRepresentable {
     func updateUIView(_ uiView: TopBannerMarkView, context: Context) {}
 }
 
-final class TopBannerMarkView: UIView {}
+/// The mark itself. A UIKit screen whose own header hangs below its navigation bar (the Chief
+/// conversation's name under the avatar) puts one behind that header, so the top toast starts
+/// under the header instead of over it. It draws nothing and takes no touches.
+public final class TopBannerMarkView: UIView {
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
 
 /// Measures ``ToastTopEdge`` for each new toast (`toastID`), once it is laid out, and hands the
 /// inset back with the toast's id; the toast shows only once its own inset is in. A toast that stays
