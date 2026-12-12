@@ -199,7 +199,6 @@ public final class ImportSuggestionsCenter {
     static let agentApps = [
         "agents.claudeCode": "com.anthropic.claudefordesktop", "agents.codex": "com.openai.codex",
         "terminal.iterm2": "com.googlecode.iterm2", "terminal.ghostty": "com.mitchellh.ghostty", "cmux.classic": "com.cmuxterm.app",
-        "agents.conductor": "com.conductor.app",
     ]
 
     /// The cards Settings › Import lists now; empty while the cards are off.
@@ -260,6 +259,7 @@ public final class ImportSuggestionsCenter {
                 put(job)
                 runMoveToAutoCloud(id)
             case .claudeCode, .codex, .ghostty: finish(job)
+            case .conductor: ledger.remove(id)
             }
         case .dismiss:
             if state.requests.contains(where: { $0.id == id }) {
@@ -398,6 +398,9 @@ public final class ImportSuggestionsCenter {
             run(id, writingTheme: ImportJob(finding: finding, now: now()))
         case .ghostty:
             open(id, caller: caller)
+        case .conductor:
+            ledger.remove(id)
+            saveLedger()
         }
     }
 

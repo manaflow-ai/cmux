@@ -234,7 +234,6 @@ public nonisolated struct ImportScanner: Sendable {
         guard checkouts > 0 else { return nil }
         return ImportFinding(id: "cloud.moveThisMac", kind: .autoCloud, name: ImportSuggestionStrings.moveToAutoCloud, count: min(checkouts, Self.listingLimit))
     }
-
     /// Ghostty's config: cmux terminals read it as it is, so it is listed as already in use.
     func ghostty() -> ImportFinding? {
         let config = folder("XDG_CONFIG_HOME", default: ".config").appending(path: "ghostty", directoryHint: .isDirectory)

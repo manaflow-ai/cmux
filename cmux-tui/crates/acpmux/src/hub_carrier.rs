@@ -1874,3 +1874,7 @@ mod kept_fallback_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_by_name_tests.rs"]
 mod by_name_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_pause_quiet_tests.rs"]
+mod pause_quiet_tests;
