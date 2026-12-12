@@ -453,12 +453,15 @@ class CmuxNextGuardsRouteTests(unittest.TestCase):
              "true"),
         ]
         spec_checks = (ROOT / "scripts/ci/spec_checks.py").read_text()
+        # spec_checks.py imports its sibling ci_process_tree (run_bounded); without it the route step fails open.
+        process_tree = (ROOT / "scripts/ci/ci_process_tree.py").read_text()
         for event, changed, want in cases:
             with self.subTest(event=event, changed=changed), tempfile.TemporaryDirectory() as tmp:
                 git = ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
                 subprocess.run(["git", "init", "-q", tmp], check=True)
                 Path(tmp, "scripts/ci").mkdir(parents=True)
                 Path(tmp, "scripts/ci/spec_checks.py").write_text(spec_checks)
+                Path(tmp, "scripts/ci/ci_process_tree.py").write_text(process_tree)
                 moved = changed.split(":")[1:] if changed.startswith("rename:") else None
                 body = "".join(f"fn f{i}() {{}}\n" for i in range(40))
                 if moved:
