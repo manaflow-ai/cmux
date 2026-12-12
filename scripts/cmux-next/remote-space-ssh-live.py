@@ -69,11 +69,11 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             scripts/cmux-next/remote-host-matrix.py (`--reboot`, a disposable host), not this script: this script never
             reboots the shared test host, where another tag's proof may run at the same time.
             R16 a window in the Space of a host the person removed never waits with no end. A Forget removes the host's
-            record and the Space's follow of it, and also the GUI Mac's peers that reach the host, so the run makes the
-            same state without one: it binds the host's Space to a session no record names (`room update
-            --default-session`, `room follow`). With the window waiting in that Space (the host offline after R13), the
-            window leaves for a Space that shows a workspace within 30 s, with the app running and again after a relaunch
-            (the bind made while the app is down).
+            record with its pins and follows, and also the GUI Mac's peers that reach the host, so the run makes the
+            same state without one: a new Space bound to the host by its default session only, entered with the host
+            offline (the window waits), then bound to a session no record names (`room update --default-session`). The
+            window leaves for a Space that shows a workspace within 30 s, with the app running and again after a
+            relaunch (the bind made while the app is down).
             `--lanes reconnect` runs only the setup (T1-T4) and R1-R16, for repeat runs of the reconnect checks. R14 and
             R15 run after R3 (the host connected again) and before R13, which ends with the host disconnected; R16 last.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
@@ -2053,110 +2053,77 @@ def relaunch_connected():
     check("reconnect", "R14", not bad, **evidence)
 
 
-def room_binding():
-    """The host's Space's default session and follow set (`room list --json`), as R16 found them; None when not read."""
-    code, out, _ = cli(["room", "list", "--json"])
-    try:
-        rows = json.loads(out) if code == 0 else []
-    except ValueError:
-        return None
-    rows = (rows.get("rooms") or rows.get("profiles") or []) if isinstance(rows, dict) else rows
-    row = next((r for r in rows if isinstance(r, dict) and r.get("id") == S["space"]), None)
-    if row is None:
-        return None
-    follows = row.get("follows") if isinstance(row.get("follows"), list) else row.get("follow_sessions") or []
-    return row.get("default_session_id") or row.get("default_session"), [str(f) for f in follows]
-
-
-def bind_space(session, follows=None):
-    """The host's Space bound to `session` with the follow set `follows` (default: `session` alone), as the Create a
-    Space page binds it. `room follow --sessions` writes the complete follow set."""
-    return cli(["room", S["space"], "update", "--default-session", session])[0] == 0 \
-        and cli(["room", S["space"], "follow", "--sessions", ",".join(follows if follows is not None else [session])])[0] == 0
-
-
-def left_space(windows, seconds):
-    """Samples `windows` until each is out of the host's Space and selects a workspace (`seconds` at most): the samples,
-    and whether the last sample of each window is so."""
+def left_space(space, windows, seconds):
+    """Samples `windows` until each is out of `space` and selects a workspace (`seconds` at most): the samples, and
+    whether the last sample of each window is so."""
     def gone(samples):
         last = {x["window"]: x for x in samples}
-        return all(w in last and last[w]["space"] != S["space"] and last[w]["selected"] for w in windows)
-    samples = drawn_samples(S["space"], seconds, windows=windows, until=gone, tail=1.0)
+        return all(w in last and last[w]["space"] != space and last[w]["selected"] for w in windows)
+    samples = drawn_samples(space, seconds, windows=windows, until=gone, tail=1.0)
     return samples, gone(samples)
 
 
 @owns("R16")
 def removed_host():
     """R16, the reviewer's case: a window in the Space of a host that was removed waits with no end (no connect can come).
-    The state a Forget leaves (no record of the host's session, no follow of it), made by binding the host's Space to a
-    session no record names; a Forget is not used, as it also removes the GUI Mac's peers that reach the host. First
-    with the app running and the window waiting in the Space (the host offline after R13), then at a launch: the Space
-    bound to its host again, the window waiting in it, the app quits keeping its sessions, the bind to the unknown
-    session is made while the app is down (its daemon keeps running), the app launches. Each time every window in the
-    Space leaves it for a Space that shows a workspace within 30 s. A window that stays and still shows a host workspace
-    (one the Space pins: the bind changes only its follows) is UNVERIFIED: the Space was not empty. Ends with the Space's default session and follow set as R16 found them.
-
-    The CLI's credential is a local terminal's (capture_cli_env): an earlier step's relaunch or close can end that
-    terminal (`credential_closed`), so R16 takes a new one first, with the window in the Default Space (rs-int-16: made
-    while the window was in the host's Space, that This Mac workspace then showed there after the bind)."""
+    A Forget removes the host's record with its pins and follows; the Space keeps its default session. R16 makes that
+    state without a Forget (which also removes the GUI Mac's peers that reach the host): a new Space bound to the host
+    by its default session only (no follow, no pin: it shows nothing, as R5-R9's Spaces), entered with the host offline
+    (the window waits there), then bound to a session no record names. First with the app running, then at a launch: a
+    second such Space, entered, the app quits keeping its sessions, the bind to the unknown session is made while the
+    app is down (its daemon keeps running), the app launches. Each time the window leaves the Space for one that shows a
+    workspace within 30 s. The CLI's credential is a local terminal's: an earlier step's relaunch can end that terminal
+    (`credential_closed`), so R16 takes a new one first, in the Default Space."""
     act("space.switch", {"space": "default"})
     capture_cli_env()
     real = S.get("host_session_id") or (machine() or {}).get("session_id")
-    found = room_binding()
     unknown = str(uuid.uuid4())
-    if not real or not found or not found[0]:
-        return record("reconnect", "R16", "UNVERIFIED", why="the host's session or the Space's binding is not known", found=found)
+    if not real:
+        return record("reconnect", "R16", "UNVERIFIED", why="the host's session id is not known")
     if linked():
         act("remote.disconnect", target={"kind": "machine", "id": (machine() or {}).get("id")})
         wait(lambda: not linked(), "offline before R16", 30)
-    space_keys = host_keys()
+    window = S.get("main_window") or next((w.get("id") for w in rpc("debug.focus").get("windows") or [] if w.get("is_key")), None)
 
-    def waiting_windows():
-        """The windows in the host's Space (offline, it still shows the host workspaces the Space follows); else []."""
-        act("space.switch", {"space": S["space"]})
-        return wait(lambda: [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == S["space"]] or None,
-                    "a window in the host's Space", 30) or []
+    def waiting_in_new_space(label):
+        """A new Space bound to the host by its default session, entered by the run's window; (space, None) once the
+        window waits there (in it, nothing selected or the waiting view), else (space, why)."""
+        name = f"rs-proof-removed-{label} {opts.tag} {RUN}"
+        cli(["room", "create", "--name", name])
+        space = wait(lambda: find_space(name), f"the R16 {label} space", 20)
+        if not space or cli(["room", space, "update", "--default-session", real])[0] != 0:
+            return space, "the Space could not be made or bound to the host"
+        act("space.switch", {"space": space}, target={"kind": "window", "id": window} if window else None)
+        def waits():
+            shows = {w.get("id"): w.get("shows") for w in rpc("debug.daemon").get("windows") or []}
+            row = next((w for w in rpc("debug.windows").get("windows") or [] if w.get("id") == window), {})
+            return row.get("space") == space and (not row.get("selected") or shows.get(window) == "connecting")
+        return space, None if wait(waits, f"the window waiting in the R16 {label} space", 30) else "the window did not wait in the new Space"
 
-    def pinned_left(samples):
-        """A window that stayed in the Space and shows a workspace there (content, not the waiting view): one the Space
-        still shows (a pin; the bind changed only its follows), so the Space was not left empty and the rule had nothing
-        to do. The bug is the other case: the waiting view, or nothing selected, with no end."""
-        last = {x["window"]: x for x in samples}
-        return [x for x in last.values() if x["space"] == S["space"] and x["selected"] and x["shows"] == "content"]
-
-    evidence = {"unknown_session": unknown, "found": found}
-    try:
-        windows = waiting_windows()
-        if not windows:
-            return record("reconnect", "R16", "UNVERIFIED", why="no window entered the host's Space", **evidence)
-        if not bind_space(unknown):
-            return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to an unknown session", **evidence)
-        samples, ok = left_space(windows, 30.0)
-        evidence.update(running_ok=ok, running_first=samples[:3], running_last=samples[-3:])
-        if not ok and pinned_left(samples):
-            return record("reconnect", "R16", "UNVERIFIED", why="a host workspace pinned to the Space still shows there", pinned=pinned_left(samples), **evidence)
-        if not bind_space(*found):
-            return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to its host again", **evidence)
-        windows = waiting_windows()
-        if not windows:
-            return record("reconnect", "R16", "UNVERIFIED", why="no window entered the host's Space again", **evidence)
-        bound = []
-        why = relaunch("app-relaunch-removed.log", windows, between=lambda: bound.append(bind_space(unknown)))
-        if why or not all(bound):
-            return record("reconnect", "R16", "UNVERIFIED", why=why or "the bind while the app was down failed", **evidence)
-        samples, launch_ok = left_space(windows, 30.0)
-        if not launch_ok and pinned_left(samples):
-            return record("reconnect", "R16", "UNVERIFIED", why="at the launch, a pinned host workspace still shows", pinned=pinned_left(samples), **evidence)
-        seen_here = any(x["space"] == S["space"] for x in samples) or any(
-            "space-wait" in l and any(f"window {w} " in l for w in windows) for l in app_log_lines("app-relaunch-removed.log"))
-        evidence.update(launch_ok=launch_ok, launch_seen_in_space=seen_here, launch_first=samples[:3], launch_last=samples[-3:],
-                        waiting=sum(1 for x in samples if x["shows"] == "connecting"))
-        # The window was in the host's Space at the quit (waiting_windows), and a window keeps its Space over a relaunch: the
-        # old rule holds it there with no end, so a window out of it with a workspace discriminates even when no sample saw
-        # it in the Space first (a fast fallback); `launch_seen_in_space` says which.
-        check("reconnect", "R16", ok and launch_ok, **evidence)
-    finally:
-        bind_space(*found)
+    evidence = {"unknown_session": unknown, "window": window}
+    if not window:
+        return record("reconnect", "R16", "UNVERIFIED", why="the run's window is not known", **evidence)
+    space, why = waiting_in_new_space("running")
+    evidence["running_space"] = space
+    if why:
+        return record("reconnect", "R16", "UNVERIFIED", why=why, **evidence)
+    if cli(["room", space, "update", "--default-session", unknown])[0] != 0:
+        return record("reconnect", "R16", "UNVERIFIED", why="the Space could not be bound to an unknown session", **evidence)
+    samples, ok = left_space(space, [window], 30.0)
+    evidence.update(running_ok=ok, running_first=samples[:3], running_last=samples[-3:])
+    space, why = waiting_in_new_space("launch")
+    evidence["launch_space"] = space
+    if why:
+        return record("reconnect", "R16", "UNVERIFIED", why=why, **evidence)
+    bound = []
+    why = relaunch("app-relaunch-removed.log", [window],
+                   between=lambda: bound.append(cli(["room", space, "update", "--default-session", unknown])[0] == 0))
+    if why or not all(bound):
+        return record("reconnect", "R16", "UNVERIFIED", why=why or "the bind while the app was down failed", **evidence)
+    samples, launch_ok = left_space(space, [window], 30.0)
+    evidence.update(launch_ok=launch_ok, launch_seen_in_space=any(x["space"] == space for x in samples),
+                    launch_first=samples[:3], launch_last=samples[-3:], waiting=sum(1 for x in samples if x["shows"] == "connecting"))
+    check("reconnect", "R16", ok and launch_ok, **evidence)
 
 
 R15_AFTER = 10  # the numbered lines the program prints once the link is back
