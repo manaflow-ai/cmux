@@ -28,7 +28,7 @@
 # bucket has; a 4-hour window left pull requests 686-887 changed files behind, 28-40 min compiles, 2026-11-28), and a restore reads the newest save under the environment's prefix. r2_cache_prune.py keeps one day.
 #
 # Disk: a restore needs CMUX_TUI_TEST_TARGET_MIN_FREE_GIB (30) free, else it builds cold. A save drops incremental state
-# first, and a target over CMUX_TUI_TEST_TARGET_MAX_GIB (14) keeps only third-party output (scripts/ci/cargo_target_strip.py).
+# first, and a target over CMUX_TUI_TEST_TARGET_MAX_GIB (28) keeps only third-party output (scripts/ci/cargo_target_strip.py).
 # A restore that fails or is cut removes the half-unpacked target. A target that already holds a workspace build is kept
 # as is; one with third-party output only (a rust-cache restore) gives way to a hit and comes back on a miss.
 #
@@ -51,7 +51,10 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 target="$repo/cmux-tui/target"
 manifest="$target/.cmux-testbox-source-mtimes.tsv"
 min_free_gib="${CMUX_TUI_TEST_TARGET_MIN_FREE_GIB:-30}"
-max_gib="${CMUX_TUI_TEST_TARGET_MAX_GIB:-14}"
+# 28, not 14: the daemon tests' target is 21 GiB (runs 49007340549, 48995595726, 2026-12-12), so a 14 cap saved third-party
+# output only (2.7 GB, no source manifest) and every restore rebuilt the workspace's crates: 27 of the job's 31 minutes
+# (runs 49030791731, 49030682258). A kept workspace build restores in seconds with unchanged sources at their mtimes.
+max_gib="${CMUX_TUI_TEST_TARGET_MAX_GIB:-28}"
 build_floor_gib="${CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB:-25}"
 hard_floor_gib="${CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB:-12}"
 export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
