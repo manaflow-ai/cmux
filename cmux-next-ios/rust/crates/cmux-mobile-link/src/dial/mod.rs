@@ -209,6 +209,9 @@ pub struct DialOptions {
     /// Offer and accept the Workspaces list's stream (PROTOCOL.md "Lanes",
     /// `list`). Off only to measure or test the behavior of older peers.
     pub list_lane: bool,
+    /// Offer and accept the terminal's stream (PROTOCOL.md "Lanes",
+    /// `terminal`). Off only to measure or test the behavior of older peers.
+    pub terminal_lane: bool,
     /// Offer (phone) or accept (Mac) the media lane: browser video as RTP
     /// (verify/browser-video-track.md). On WebRTC it is a video track on the
     /// link's peer connection; on WireGuard it is RTP on overlay UDP inside
@@ -308,6 +311,7 @@ impl Default for DialOptions {
             chat_lane: true,
             body_lane: true,
             list_lane: true,
+            terminal_lane: true,
             video_lane: false,
             webrtc_media: false,
             video_drop_permille: 0,
@@ -482,9 +486,14 @@ pub(crate) fn offered_side_lanes(options: &DialOptions) -> Vec<String> {
 
 fn side_lanes_enabled(options: &DialOptions) -> impl Iterator<Item = crate::link::Lane> {
     use crate::link::Lane;
-    [(Lane::Chat, options.chat_lane), (Lane::Body, options.body_lane), (Lane::List, options.list_lane)]
-        .into_iter()
-        .filter_map(|(lane, on)| on.then_some(lane))
+    [
+        (Lane::Chat, options.chat_lane),
+        (Lane::Body, options.body_lane),
+        (Lane::List, options.list_lane),
+        (Lane::Terminal, options.terminal_lane),
+    ]
+    .into_iter()
+    .filter_map(|(lane, on)| on.then_some(lane))
 }
 
 /// The chat and body lanes both sides support.
