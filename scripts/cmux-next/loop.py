@@ -565,7 +565,7 @@ def snapshot_commit(repo: Path) -> str:
     return run(["git", "-C", str(repo), "commit-tree", tree, "-p", head, "-m", "loop: working tree"]).stdout.strip()
 
 
-# The client's push to a slot. cosmic-gray 2026-12-12 16:20Z: `loop push lane/... --host cmux20 --slot a` ran
+# The client's push to a slot. An agent Mac, 2026-12-12: `loop push lane/... --host H --slot a` ran
 # `git push --force` from a blob:none worktree with no bound at 3.7 GB RSS after 11 min, and the `timeout 1800` an agent
 # put above it kills only this python, leaving git at ppid 1. Leo: "please dont make things hang".
 PUSH_TIMEOUT_S = int(os.environ.get("LOOP_PUSH_TIMEOUT_S") or 600)
@@ -1343,8 +1343,8 @@ def ensure_checkout(p, branch: str | None) -> None:
                  "--config", "http.version=HTTP/1.1", "--branch", "feat-cmux-next", ORIGIN, str(co)], timeout=3600)
         git(p, "config", "receive.denyCurrentBranch", "ignore")
     # A push to the slot is offered only HEAD, its branch and refs/loop/*: the 52,594 refs/remotes and 1,399 tags a
-    # clone of the fleet mirror carries made every client `git push` walk them all as haves (cmux20 slot-a,
-    # 2026-12-12: 3.7 GB RSS after 11 min on cosmic-gray; 0.1 s and 21 MB once hidden). Existing slots get it too.
+    # clone of the fleet mirror carries made every client `git push` walk them all as haves (a warm slot,
+    # 2026-12-12: 3.7 GB RSS after 11 min; 0.1 s and 21 MB once hidden). Existing slots get it too.
     if git(p, "config", "--get-all", "receive.hideRefs", check=False).split() != ["refs/remotes/", "refs/tags/"]:
         git(p, "config", "--unset-all", "receive.hideRefs", check=False)
         git(p, "config", "--add", "receive.hideRefs", "refs/remotes/")

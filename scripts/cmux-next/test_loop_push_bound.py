@@ -2,7 +2,7 @@
 """loop.py push: the git push to a slot runs in its own process group, ended whole on timeout; a push with no common
 history (a whole-repo pack) is counted first and never built.
 
-cosmic-gray 2026-12-12 16:20Z: `loop push ... --host cmux20 --slot a` held `git push --force` at 3.7 GB RSS after 11 min,
+An agent Mac, 2026-12-12: `loop push ... --host H --slot a` held `git push --force` at 3.7 GB RSS after 11 min,
 no bound, from a blob:none worktree.
 Run: python3 scripts/cmux-next/test_loop_push_bound.py
 """
