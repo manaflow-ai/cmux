@@ -139,6 +139,8 @@ OWNED_SECRET_JOBS = {
                              "its GH_TOKEN_SPARES gh steps only",
     'sign-live-code-variant': "signs, notarizes and publishes nightly-next-one's live code variant on the same signer label",
     'decide': 'reads the routing App key (ci-routing-agent) to place early controls; a credentialed control',
+    # #80293: the failure report files and closes its issue as the cmux bot App, on the tail control route.
+    'report-nightly-failure': "mints the cmux bot App token (CMUX_BOT_APP_KEY) for the nightly failure issue; no signing secret",
     'pick-nightly-build-runner': 'reads the routing App key (ci-routing-agent) to pick the build mini; a credentialed control',
     'find-nightly-next-recovery': 'reads the routing App key (ci-routing-agent) to pick the recovery signer; a credentialed control',
     'route-visual-gate-nightly': 'reads the routing App key (ci-routing-agent) to pick the visual gate mini; a credentialed control',
@@ -691,6 +693,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS or name == 'decide'
+                                   else {CMUX_LINUX} if name in RESERVED_LINUX_CONTROLS
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
@@ -1329,6 +1332,15 @@ CONTROL_ROUTE_EXEMPT = {
                             '(test_no_signing_job_reads_an_owned_runner_variable pins it)',
     'promote-nightly-next-acked': 'retired (if: false) twin of promote-nightly-next, same route',
 }
+# Credentialed Linux controls whose every manaflow-ai route is the nightly's reserved Linux label (RESERVED_LINUX), which
+# no pull request job may name (tests/test_ci_nightly_labels_reserved.py): checked as the nightly-only pool is, every
+# attempt and every RUNNER_POOLS value, forks on hosted Ubuntu. job -> why.
+RESERVED_LINUX_CONTROLS: dict[str, str] = {
+    # republish-nightly-deltas moved to HOSTED_SECRET_JOBS (#76134 lists it in HOSTED_TAIL_JOBS): every attempt
+    # resolves to RESERVED_LINUX there (hosted_route).
+    # #80259: retry-nightly-next mints the release App token on the reserved Linux control route, never a shared mini.
+    'retry-nightly-next': 'dispatches the nightly-next retry with CMUX_RELEASE_APP_ID/KEY on the reserved Linux control pool',
+}
 CONTROL_SCOPES = {
     'attest-nightly-remote-daemon': ('permissions', {'contents': 'read', 'attestations': 'write', 'id-token': 'write'}),
     'route-visual-gate-nightly': ('environment', {'name': 'ci-routing-agent', 'deployment': False}),
@@ -1368,7 +1380,7 @@ def control_route_failures(doc):
             refs = ('refs/heads/nightly-next', 'refs/heads/main', 'refs/heads/rc') if job == 'decide' else ('refs/heads/nightly-next',)
             for ref in refs:
                 reserved = job == 'decide' and ref == 'refs/heads/nightly-next'
-                expected = RESERVED_LINUX if reserved else NIGHTLY_ONLY
+                expected = (RESERVED_LINUX if reserved else CMUX_LINUX if job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY)
                 for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                     for attempt in (1, 2, 3):
                         for variable in ('', NIGHTLY_ONLY):

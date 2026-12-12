@@ -480,6 +480,7 @@ jobs:
         id: stored-key
         continue-on-error: true
         env:
+          BUILD_RESULT_JOB: ${{ github.job }}
           BUILD_RESULT_WORKFLOW_SHA: ${{ github.workflow_sha }}
           BUILD_RESULT_INPUTS: ${{ toJSON(inputs) }}
           BUILD_RESULT_MATRIX: ${{ toJSON(matrix) }}
@@ -1083,6 +1084,27 @@ jobs:
       # path. The newest commit's workspace delta goes on top; sources whose bytes are unchanged get
       # its build's mtimes back, so only what this commit changed rebuilds.
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-cargo-target-delta.md
+      # The delta is one R2 object of several GB that unpacks to ~3x its size beside the restored target. Run
+      # 48855745452 (2026-12-11): a thin leg's declared 20 GiB passed with a warning on ~17 GiB free, the restore
+      # fetched a 5.36 GB delta and the job died "No space left on device", read as a red build. Measure the need
+      # from the object itself; a VM still short after its in-line clean ends the job now as the VM's failure
+      # (pool-disk-short, rerun on another VM), never as the commit's. Exit 2 is a scripts/ci without --r2: pass.
+      - name: Check this VM has room for the workspace delta
+        if: ${{ (runner.os == 'Linux' && runner.environment == 'self-hosted') && (steps.r2-cargo-key.outputs.ws-key != '') && steps.stored.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          HEADROOM_GIB: ${{ inputs.lto == 'thin' && '4' || '10' }}
+          WS_KEY: ${{ steps.r2-cargo-key.outputs.ws-key }}
+          WS_BASE_PREFIX: ${{ steps.r2-cargo-ws-base.outputs.prefix }}
+          WS_PREFIX: ${{ steps.r2-cargo-key.outputs.ws-prefix }}
+        shell: bash
+        run: |
+          rc=0
+          bash scripts/ci/pool-disk-need.sh --r2 "$HEADROOM_GIB" "$WS_KEY" $WS_BASE_PREFIX $WS_PREFIX || rc=$?
+          if [[ $rc == 2 ]]; then exit 0; fi
+          exit $rc
+
       - name: Restore the workspace delta from R2
         id: r2-cargo-ws
         if: ${{ (steps.r2-cargo-key.outputs.ws-key != '') && steps.stored.outputs.hit != 'true' }}
@@ -1912,7 +1934,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
       - name: Remove the temporary Cargo dependency snapshot
-        if: ${{ always() && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
+        if: ${{ always() && steps.stored.outputs.hit != 'true' && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
         continue-on-error: true
         timeout-minutes: 2
         env:
@@ -2061,13 +2083,61 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # The same stored result as the build job's (scripts/ci/build_result.py): a green run of the same commit,
+      # workflow, inputs and runner kind already cross-built these exact bytes. A verified hit skips every build
+      # step; the upload steps publish the restored bytes. Any miss builds as before. It passes no tree key, so the
+      # commit keys it (build_result.py): these binaries ship with no stored-commit check.
+      - name: Key the stored build result
+        id: stored-key
+        continue-on-error: true
+        env:
+          BUILD_RESULT_JOB: ${{ github.job }}
+          BUILD_RESULT_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          BUILD_RESULT_INPUTS: ${{ toJSON(inputs) }}
+          BUILD_RESULT_VARS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
+        shell: bash
+        run: |
+          BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py key >> "$GITHUB_OUTPUT"
+
+      - name: Restore the stored build result
+        id: stored-restore
+        if: ${{ steps.stored-key.outputs.key != '' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-restore
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v2-${{ steps.stored-key.outputs.key }}
+
+      - name: Check the stored build result
+        id: stored
+        if: ${{ steps.stored-restore.outputs.cache-hit == 'true' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+        shell: bash
+        run: BUILD_RESULT_COMMIT="$(git rev-parse HEAD)" python3 scripts/ci/build_result.py unpack --dir "$RESULT_DIR" --key "$RESULT_KEY" --root .
+
+      # Runs only on a verified hit, so its success is the hit count (the reuse hit rate counts this step by name).
+      - name: Reuse the stored build result
+        if: ${{ steps.stored.outputs.hit == 'true' }}
+        shell: bash
+        run: ls -la dist dist-tests
+
       - name: Init ghostty submodule
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         run: bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install clang, lld, llvm and 7-Zip
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev lld llvm pkg-config p7zip-full
 
       - name: Resolve Ghostty Zig version
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         id: ghostty-zig-version
         shell: bash
         # An assignment, not echo's argument: a failed version helper fails the step instead of writing an empty version.
@@ -2076,25 +2146,31 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install zig
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/zig-global-cache
 
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/ghostty-zig-packages
 
       - name: Set up pinned Rust
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Install Rust target
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         run: rustup target add x86_64-pc-windows-gnu
 
       # Published binaries must not read GitHub's PR-writable cache scope.
       # Only trusted branch pushes save this toolchain in the R2 store below.
       - name: Restore the reviewed MinGW-Builds sysroot
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         uses: ./.github/actions/cache-restore
         env:
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
@@ -2107,6 +2183,7 @@ jobs:
       # 15.2.0's runtime (package_notices.py check-windows-sysroot), and every binary may name
       # no GCC build but the reviewed one (check-windows-binary); the script runs both.
       - name: Build libghostty-vt + cmux-tui (Windows GNU, on Linux)
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
@@ -2122,7 +2199,7 @@ jobs:
           bash scripts/ci/windows-gnu-cross-build.sh build dist
 
       - name: Save the reviewed MinGW-Builds sysroot from trusted pushes
-        if: ${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' }}
+        if: ${{ steps.stored.outputs.hit != 'true' && (success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push') }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -2138,6 +2215,7 @@ jobs:
 
       # The cmux-tui-core unit tests that must run on Windows, built here, run by build-windows.
       - name: Build the Windows long-path test binary
+        if: ${{ steps.stored.outputs.hit != 'true' }}
         env:
           # Release optimization without fat LTO in one codegen unit (13 of 33 min, run 38259768770).
           CARGO_PROFILE_RELEASE_LTO: "off"
@@ -2180,6 +2258,40 @@ jobs:
             dist-tests/cmux-tui-core-tests.exe
             dist-tests/cmux-tui-platform-tests.exe
           if-no-files-found: error
+
+      # A green run on feat-cmux-next stores what it uploaded, keyed as above, for the next run with the same key.
+      - name: Pack the build result for the store
+        id: stored-pack
+        if: ${{ success() && steps.stored-key.outputs.key != '' && steps.stored.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        env:
+          RESULT_DIR: ${{ runner.temp }}/build-result
+          RESULT_KEY: ${{ steps.stored-key.outputs.key }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_RESULT_COMMIT="$(git rev-parse HEAD)"
+          export BUILD_RESULT_COMMIT
+          python3 scripts/ci/build_result.py pack --dir "$RESULT_DIR" --key "$RESULT_KEY" \
+            dist/cmux-tui-x86_64-pc-windows-gnu.exe dist/cmux-tui-hook-x86_64-pc-windows-gnu.exe \
+            dist/cmux-tui-host-x86_64-pc-windows-gnu.exe dist/cmux-relay-x86_64-pc-windows-gnu.exe \
+            dist/chatmux-relay-x86_64-pc-windows-gnu.exe \
+            dist-tests/cmux-tui-core-tests.exe dist-tests/cmux-tui-platform-tests.exe
+
+      - name: Save the build result to the store
+        if: ${{ success() && steps.stored-pack.outcome == 'success' }}
+        timeout-minutes: 6
+        continue-on-error: true
+        uses: ./.github/actions/cache-save
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        with:
+          backend: r2
+          path: ${{ runner.temp }}/build-result
+          key: cmux-tui-build-result-v2-${{ steps.stored-key.outputs.key }}
 
   # The same binaries under Wine on Linux, one job per binary (scripts/ci/wine-smoke.sh;
   # docs/windows-wine-smoke.md says what Wine can and cannot verify). It adds to build-windows
