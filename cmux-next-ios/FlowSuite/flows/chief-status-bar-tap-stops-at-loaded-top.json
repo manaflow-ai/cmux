@@ -1,0 +1,28 @@
+{
+  "id": "chief-status-bar-tap-stops-at-loaded-top",
+  "title": "A status-bar tap in a long Chief conversation scrolls to the top of what is loaded and stops: the page above replaces the spinner without the transcript scrolling on into it",
+  "source": [
+    "regression:chief-status-bar-tap-stops-at-loaded-top"
+  ],
+  "kit": [],
+  "ui": [
+    "ChiefBenchTopTapUITests"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxConversation",
+      "filter": "ConversationScrollToTopTests"
+    },
+    {
+      "package": "Packages/iOS/CmuxConversation",
+      "filter": "ConversationPageLandingTests"
+    }
+  ],
+  "paths": [
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationScrollToTop.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationGeometry/ConversationPageLanding.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/Bench/**",
+    "cmux-next-ios/UITests/ChiefBenchUITests.swift"
+  ]
+}
