@@ -293,7 +293,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The link from this Mac to %@ stopped. Send a message in the chat to start it again, then reload."
+            "value": "The link from this Mac to %@ stopped. Send a message in the chat to start it again; this page loads again by itself."
           }
         },
         "es": {
@@ -948,7 +948,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux is not connected to %@. It reconnects by itself; reload when the machine is back."
+            "value": "cmux is not connected to %@. It reconnects by itself, and this page loads again when the machine is back."
           }
         },
         "es": {

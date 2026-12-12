@@ -161,11 +161,25 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         return unread.isEmpty && workspace.hasUnread ? surfaces : unread
     }
 
+    /// Places a workspace on the Mac's order and pins, reading them again once when the copy this phone holds does
+    /// not list its place yet (a list that has not caught up with a change), so the person never has to ask again.
+    private func placeOnFreshArrangement<Place>(_ place: (SidebarArrangement, String) -> Place?) async -> Place? {
+        if let arrangement = sync.arrangement, let registry = sync.tree?.registryID, let found = place(arrangement, registry) {
+            return found
+        }
+        sync.invalidateArrangement()
+        _ = try? await sync.listNow()
+        guard let arrangement = sync.arrangement, let registry = sync.tree?.registryID else { return nil }
+        return place(arrangement, registry)
+    }
+
     public func move(_ workspace: Workspace, by offset: Int, among visible: [Workspace]) async throws {
         let client = try daemonClient(workspace.macID)
         if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
-            guard let index = arrangement.personalIndex(moving: workspace, by: offset, among: visible, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+            guard let index = await placeOnFreshArrangement({
+                $0.personalIndex(moving: workspace, by: offset, among: visible, registryID: $1)
+            }) else {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
             }
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])
         } else {
@@ -190,14 +204,17 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         if anchor.isPinned {
             // T45 (Aziz: "Everything should be allowed by default."): a phone orders the Pinned
             // section as the Mac's sidebar does.
-            guard let arrangement = sync.arrangement, let registry = sync.tree?.registryID,
-                  let move = Self.pinMove(workspace, next: anchor, after: after, in: arrangement, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+            guard let move = await placeOnFreshArrangement({
+                Self.pinMove(workspace, next: anchor, after: after, in: $0, registryID: $1)
+            }) else {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
             }
             try await resource(client, move.operation, move.params, key: "cmux-next-ios-pin-move")
         } else if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
-            guard let index = arrangement.personalIndex(placing: workspace, next: anchor, after: after, registryID: registry) else {
-                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+            guard let index = await placeOnFreshArrangement({
+                $0.personalIndex(placing: workspace, next: anchor, after: after, registryID: $1)
+            }) else {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place.", isForPerson: true)
             }
             // The next step of a sort reads the order this move made (the list below reads it again).
             try await run(client, "set-personal-workspace", ["session_id": registry, "workspace_key": workspace.id, "index": index])

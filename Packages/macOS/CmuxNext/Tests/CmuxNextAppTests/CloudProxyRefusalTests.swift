@@ -43,6 +43,17 @@ nonisolated struct CloudProxyRefusalTests {
         #expect(!linkDown.isEmpty)
     }
 
+    /// The app retries by itself: a page for a machine that comes back reloads on its own, so the person never has to.
+    @Test func aPageForAMachineThatComesBackReloadsByItself() {
+        let html = { (failure: LoopbackTunnelFailure) in
+            String(decoding: ProxyErrorPage(host: "localhost", port: 3000, machine: "Cloud", failure: failure).response(), as: UTF8.self)
+        }
+        #expect(html(.unavailable("x")).contains("http-equiv=\"refresh\""))
+        #expect(html(.linkDown).contains("http-equiv=\"refresh\""))
+        #expect(!html(.refused).contains("http-equiv=\"refresh\""), "a refusal stays until the person changes something")
+        #expect(!ProxyErrorPage(host: "localhost", port: 3000, machine: "Cloud", failure: .unavailable("x")).detail.lowercased().contains("; reload"))
+    }
+
     @Test func aProxyThatIsNotRunningIsLinkDownNotAMachineThatIsGone() async {
         // Port 1 on loopback: nothing listens, as after the bridge's proxy process ended.
         let opener = CloudProxyLoopbackOpener(proxyPort: 1, credential: ProxyCredential(username: "v2.m_1", password: "s"))
