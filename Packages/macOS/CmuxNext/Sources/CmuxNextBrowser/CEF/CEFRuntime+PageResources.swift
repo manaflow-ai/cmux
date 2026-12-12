@@ -24,7 +24,7 @@ extension CEFRuntime {
         // Chromium's request and its bytes.
         if !bundledShared, let shim, let read = tab?.detachedPageResource?(parsed, range) {
             // task-owner: one off-main read per request; a request the page cancelled is answered into nothing
-            Task.detached { Self.respond(shim: shim, token: token, with: await read()) }
+            Task.detached(priority: .high) { Self.respond(shim: shim, token: token, with: await read()) }
             return
         }
         // task-owner: one generated file per request; a request the page cancelled is answered into nothing
