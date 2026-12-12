@@ -596,6 +596,7 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.gitmodules
             /scripts/ci
             /scripts/cmux-next/web-ota-pointer.py
             /Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json

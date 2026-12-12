@@ -23,6 +23,7 @@ on:
       - "plans/cmux-next/rust-panic-free.md"
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/cargo_test_verdict.py"
+      - "scripts/ci/gh_expressions.py"
       - "scripts/ci/cmux_tui_lib_changed_tests.py"
       - "tests/test_ci_tui_lib_changed_tests.py"
       - "scripts/ci/git_tree.py"

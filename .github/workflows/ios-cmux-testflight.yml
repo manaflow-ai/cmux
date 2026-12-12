@@ -111,6 +111,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             scripts/ci
           sparse-checkout-cone-mode: false
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
@@ -133,6 +134,7 @@ jobs:
           path: built
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             cmux-next-ios/project.yml
           sparse-checkout-cone-mode: false
 

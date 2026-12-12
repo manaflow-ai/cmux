@@ -48,6 +48,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
           sparse-checkout-cone-mode: false
@@ -82,6 +83,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next
           sparse-checkout-cone-mode: false

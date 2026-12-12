@@ -1488,6 +1488,7 @@ jobs:
           persist-credentials: false
           submodules: false
           sparse-checkout: |
+            /.gitmodules
             Packages/macOS/CmuxNext/Sources
             scripts/cmux-next/check-objc-selectors.py
             scripts/cmux-next/objc-selector-table.json

@@ -198,6 +198,7 @@ on:
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/**"
       - "scripts/ci/apt-retry.sh"
   workflow_dispatch:
