@@ -52,14 +52,14 @@ DEFAULT_RESTORE_LEASE_SECONDS = 2 * 60 * 60
 MAX_RECEIPT_BYTES = 1024 * 1024
 MAX_TAR_MEMBERS = 250_000
 MAX_WAITERS_PER_FILL = 64
-# glaeda names ordinary runners `<mini>-glaeda` and `<mini>-glaeda-<n>`, while nightly
-# roles append `-nightly-only-*` or `-host-*`. The CI v2 scheduler uses the cv2 form
-# on the same persistent Macs, so all of these runners share the node store.
+# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`; the CI v2 scheduler's asker (hq
+# build-fleet/mini-ops/sched-mac-asker.py runner_name) names its one-job runners `<mac>-cv2-<yymmddHHMMSS>-<hex>`,
+# on the same persistent Macs as the same user. Without the cv2 form, every scheduler-placed consumer kept no
+# store and pulled the 572 MB product from GitHub (360-523 s per CLI regressions shard, run 48455294839),
+# even on the Mac whose admission had just built it.
 OWNED_RUNNER = re.compile(
-    r"[A-Za-z0-9][A-Za-z0-9.-]*-(?:"
-    r"glaeda(?:-[0-9]+|-(?:nightly-only|host)-[A-Za-z0-9.-]+)?"
-    r"|cv2-[0-9]{12}-[0-9a-f]{4}"
-    r")"
+    r"[A-Za-z0-9][A-Za-z0-9.-]*-(?:glaeda(?:-[0-9]+|-(?:nightly-only|host)-[A-Za-z0-9.-]+)?|"
+    r"cv2-[0-9]{12}-[0-9a-f]{4})"
 )
 OWNED_DEFAULT_ROOT = "/Users/Shared/cmux-build-fleet/node-products"
 _HEX64 = re.compile(r"[a-f0-9]{64}")
@@ -946,6 +946,15 @@ def _verify_archive(archive: Path, identity: Identity) -> int:
 
 
 def _copy_verified(source: Path, target: Path, expected_digest: str) -> int:
+    # A private APFS clone avoids rewriting a large producer archive just to
+    # make it available to the node/LAN cache. Verify the actual staged bytes,
+    # never just the original pathname; the original may change concurrently.
+    if not source.is_symlink() and source.is_file() and _clonefile(source, target):
+        if (target.is_symlink() or not target.is_file() or target.stat().st_nlink != 1
+                or _sha256(target) != expected_digest):
+            raise ValueError("compiled product changed while publishing")
+        _fsync_file(target)
+        return target.stat().st_size
     digest = hashlib.sha256()
     size = 0
     with source.open("rb") as incoming, target.open("xb") as output:
@@ -977,9 +986,13 @@ def _publish_locked(
     if validate_receipts:
         verified_size = _verify_archive(archive, identity)
     else:
+        # Raw release handoffs have no compiled-product receipts to parse.
+        # _copy_verified hashes every byte while copying into private staging;
+        # require that digest and the original size before atomic publication.
+        # A separate source hash would read the whole archive twice.
         verified_size = archive.stat().st_size
-        if verified_size <= 0 or _sha256(archive) != identity.archive_digest:
-            raise ValueError("nightly archive digest mismatch")
+        if verified_size <= 0:
+            raise ValueError("empty nightly archive")
     parent = store.entry(key).parent
     _mkdir(parent)
     staging = Path(tempfile.mkdtemp(prefix=f"{key}.", dir=store.root / "staging"))
@@ -1148,22 +1161,48 @@ def seed(
         return {"status": "cache-error", "error": type(error).__name__}
 
 
+def materialize_nightly(store: Store | None, identity: Identity, destination: Path) -> bool:
+    """Read an exact Nightly object without claiming a fill or waiting for a peer.
+
+    Keep the existing per-key lock through verification and the independent
+    clone/copy. Reclaim cannot remove the entry while this copy is in progress.
+    No lease is needed after materialization: the destination is independent.
+    """
+    if store is None:
+        return False
+    try:
+        with store.lock(identity.key(), blocking=False):
+            validated = _validate_entry_locked(store, identity)
+            if validated is None:
+                return False
+            _, obj = validated
+            _materialize(obj, destination)
+            _state_update_locked(store, identity.key(), consumer_hit_count=1)
+            return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def seed_nightly(
     store: Store | None,
     identity: Identity,
     archive: Path,
     *,
     budget: int = DEFAULT_BUDGET_BYTES,
+    source_class: str = "producer-local",
 ) -> dict:
     """Publish a nightly handoff archive for the LAN helper.
 
     Nightly's archive is a signed-app handoff, not the app-host product format,
     so it has no app-host receipts for ``seed`` to validate. The producer still
     records the exact SHA-256 in the handoff manifest, and the signer verifies
-    that manifest after the LAN fetch.
+    that manifest after the LAN fetch. The node store remains immutable and
+    content-addressed, which is the only data the LAN helper serves.
     """
     if store is None:
         return {"status": "disabled"}
+    if source_class not in SOURCE_CLASSES:
+        return {"status": "cache-error", "error": "invalid-source"}
     key = identity.key()
     try:
         with store.lock(key):
@@ -1171,7 +1210,7 @@ def seed_nightly(
                 store,
                 identity,
                 archive,
-                "producer-local",
+                source_class,
                 None,
                 validate_receipts=False,
             )
