@@ -49,7 +49,10 @@ export const HELD_RISE_QUIET_MS = 1200;
 
 /// The list as the stack's motion needs it: whether the view follows the latest row, and the reader's
 /// move of `delta` px made for them (listEngine.ts `moveBy`), which returns how far the view went.
-export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number };
+/// `slack`: the empty room the list keeps under its latest turn that a change of the stack eats before
+/// any row moves (TanStackTranscript.tsx `sendTopRoom`: the sent turn owns a view of height). Over it
+/// the composer grows into empty room and no row moves at all.
+export type DockMotionView = { follows: () => boolean; moveBy: (delta: number) => number; slack?: () => number };
 
 /// The stack's motion as the measure reads it. `resized`: the stack's observer heard of a resize.
 /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink), 0 once it rests.
@@ -299,6 +302,11 @@ export function watchDockMotion(
   /// inside the view. Else the room is taken at once (the rows' move read off the render).
   const riseFirst = (rise: number) => {
     if (!list?.follows() || Math.abs(rise) < 0.5) return false;
+    // Room under the latest turn eats the change first, so the room taken moves the rows by less than
+    // the field grows, or not at all: a rise of the whole growth drew the rows up with the field and
+    // then glided them back down, two motions for one edit (Leo, 2026-12-12: "the layout moves as one,
+    // not multiple motions"). The room is taken now instead, and the rows move only by what it moved.
+    if ((list.slack?.() ?? 0) > 0.5) return false;
     if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
     if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
     const stack = dock.getBoundingClientRect();

@@ -471,6 +471,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     room: 0,
   });
   const sendTopRoom = !canLoadNewer && sendTopState.session === sessionId ? sendTopState.room : 0;
+  // Read by the stack's motion (listDockMotion.ts `slack`): a growth over this room moves no row.
+  const sendTopRoomRef = useRef(sendTopRoom);
+  useLayoutEffect(() => {
+    sendTopRoomRef.current = sendTopRoom;
+  }, [sendTopRoom]);
   if (sendTopState.session !== sessionId) {
     setSendTopState({ session: sessionId, promptId: undefined, room: 0 });
   }
@@ -581,6 +586,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const [riseView] = useState(() => ({
     follows: () => followingRef.current,
+    slack: () => sendTopRoomRef.current,
     moveBy: (delta: number) => {
       const node = scroller.current;
       if (!node || !delta) return 0;
