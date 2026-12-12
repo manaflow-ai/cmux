@@ -98,7 +98,7 @@ fn another_epoch_or_a_seq_never_given_gets_none() {
 }
 
 /// A held list snapshot pins the cursor its first page gave: a change bigger than the ring, and
-/// many after it, stay answerable from that cursor; with no pin they leave the ring as before.
+/// many after it, stay answerable from that cursor; with no pin the big change stays only while it is the newest batch.
 #[test]
 fn a_pinned_cursor_stays_answerable_past_the_rings_capacity() {
     let tree = |round: u64| (1..=20u64).map(|id| (id, round)).collect::<Vec<_>>();
@@ -125,10 +125,15 @@ fn a_pinned_cursor_stays_answerable_past_the_rings_capacity() {
     assert_eq!(ring.since(&cursor(&ring, base)), None);
     assert_eq!(ids(&ring.since(&cursor(&ring, ring.seq() - 1)).unwrap()), vec![2]);
 
-    // The same changes with no pin at all: the big change leaves at once, as before.
+    // The same changes with no pin at all: the big change is the newest batch, so it stays for
+    // the cursor just before it; the change after it pushes it out.
     let mut unpinned = WorkspaceDeltaRing::new("e".into(), 4).with_pinned_capacity(100);
     let base = unpinned.record(&tree(0), 0);
     unpinned.record(&tree(1), 0);
+    assert_eq!(unpinned.since(&cursor(&unpinned, base)).map(|delta| delta.ids.len()), Some(20));
+    let mut rows = tree(1);
+    rows[0].1 = 2;
+    unpinned.record(&rows, 0);
     assert_eq!(unpinned.since(&cursor(&unpinned, base)), None);
 }
 
