@@ -20,9 +20,10 @@ Kinds: terminal, chromium, webkit, markdown, file (code editor page), chat (New 
 Usage: tab-switch-matrix.py --tag <tag> --app PATH [--kinds terminal,chromium,...] [--counts 2,10,30,60]
        [--switches 60] [--interval 0.12] [--idle 5] [--json PATH] [--out DIR] [--budget-ms 16.7]
 """
-import argparse, glob, json, os, re, signal, socket, statistics, subprocess, sys, tempfile, threading, time
+import argparse, glob, json, os, re, signal, statistics, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_debug_rpc import debug_rpc  # noqa: E402
 from bench_idle import classify, usage  # noqa: E402
 from bench_launch import launch_app, bundle_id  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -66,22 +67,7 @@ def run(*args, timeout=30):
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def action(name, args=None, timeout=60, origin="script"):  # the socket refuses "user" (ControlOrigin)
@@ -311,12 +297,20 @@ def time_switches(label, step, count, profile=None):
             values = [r[stage + "_ms"] for r in rows if stage + "_ms" in r]
             if values:
                 line[stage] = {"p50": round(pct(values, 0.5), 3), "p90": round(pct(values, 0.9), 3), "p95": round(pct(values, 0.95), 3), "max": round(max(values), 3)}
+        # A cold switch (its content was not alive: an evicted or never-made surface) is timed to the frame its content
+        # shows and filed under that kind with `cold_ms` (cmux#24569): the row's p50/p95 hold both, as a person feels them.
+        for temp, part in (("warm", [r for r in rows if not r.get("cold_ms")]), ("cold", [r for r in rows if r.get("cold_ms")])):
+            values = [r["e2e_ms"] for r in part if "e2e_ms" in r]
+            line[temp] = {"n": len(part), **({"e2e": {"p50": round(pct(values, 0.5), 3), "p95": round(pct(values, 0.95), 3),
+                                                      "max": round(max(values), 3)}} if values else {})}
         late = [r.get("late_vsyncs", 0) for r in rows]
         line["late_switches"] = sum(1 for v in late if v > 0)
         line["late_max"] = max(late) if late else 0
         table[kind] = line
         cells = " ".join(f"{st}={line[st]['p50']}/{line[st]['p90']}/{line[st]['p95']}" for st in ("input", "apply", "commit", "e2e") if st in line)
         safe_print(f"  {label:<14} {kind:<10} n={len(rows):<3} p50/p90/p95 ms: {cells} late={line['late_switches']}/{len(rows)} max={line['late_max']}", flush=True)
+        temps = " ".join(f"{t}: n={line[t]['n']}" + (f" e2e={line[t]['e2e']['p50']}/{line[t]['e2e']['p95']}" if "e2e" in line[t] else "") for t in ("warm", "cold"))
+        safe_print(f"  {label:<14} {kind:<10} {temps}", flush=True)
     stalls = {"count": hangs.get("count"), "max_ms": hangs.get("max_ms")}
     for record in (hangs.get("records") or [])[-3:]:
         frames = [f for f in record.get("frames", []) if "CmuxNext" in f or "Ghostty" in f][:8]

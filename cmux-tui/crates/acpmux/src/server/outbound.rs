@@ -178,6 +178,9 @@ pub(super) enum Row {
     /// Any other line.
     #[default]
     None,
+    /// A row or patch for a chat this connection attached: kept in order and never suppressed
+    /// when other chats' list updates are paused for a hidden page.
+    Attached,
     /// The whole row of the chat it names (its key: the id, qualified for a peer's): it replaces
     /// that chat's row still queued.
     Latest(Arc<str>),
@@ -215,6 +218,9 @@ pub(super) const STALLED_SHARE: usize = 256 << 10;
 pub(super) const READER_STALL: Duration = Duration::from_secs(10);
 /// The bytes every live queue holds now (the sum of their [`State::held`]).
 pub(crate) static TOTAL_HELD: AtomicUsize = AtomicUsize::new(0);
+
+#[path = "outbound_hidden.rs"]
+mod hidden;
 
 /// The start of a list notice's line ([`crate::rpc::Message::to_line`] writes its keys sorted):
 /// what a lagging reader that reads the list may be spared ([module docs](self)).
@@ -311,6 +317,12 @@ struct State {
     ended: bool,
     /// Its list notices may be left out past the bound ([module docs](self)).
     sheds: bool,
+    /// The reader is a hidden page: other chats' list notices are suppressed here rather than
+    /// queued (never growing the queue or tripping `shed_list_notices`), and counted so one
+    /// catch-up `_acpmux/lagged` is sent when the page shows.
+    list_paused: bool,
+    /// Other chats' list notices suppressed while `list_paused` was true.
+    list_paused_dropped: u64,
     /// It reads over the network ([`Outbound::set_network`]): never cut by the stall rule.
     network: bool,
     /// Who reads it, for the log: origin, client name, connection id.
@@ -462,6 +474,10 @@ impl Shared {
         if state.overrun.is_some() || state.ended {
             return false;
         }
+        if state.list_paused && lane == Lane::Bulk && hidden::is_other_list_notice(&line) {
+            state.list_paused_dropped += line.lag_marker.max(1);
+            return true;
+        }
         // Read after the raise for this line (its caller raised first, `Conn::raise_gate`).
         line.needs = Needs {
             durable: self.raised.durable.load(Ordering::SeqCst),
@@ -474,7 +490,7 @@ impl Shared {
             Row::Latest(key) if state.held >= COALESCE_FROM => state.drop_row(key),
             Row::Latest(key) => state.forget_row(key),
             Row::After(key) => state.forget_row(key),
-            Row::None => {}
+            Row::None | Row::Attached => {}
         }
         let over_rows = matches!(row, Row::Latest(_)) && state.row_bytes + size > self.row_bound;
         // A reader with nothing left to take is not behind.
@@ -586,50 +602,6 @@ impl Shared {
                 state.queue.push_back(line);
             }
         }
-    }
-
-    /// Leaves the bulk lane's list notices out, and a lag marker from an earlier pass the reader
-    /// has not taken yet, and queues one marker for all of them: true when that frees a quarter
-    /// of `limit` (the queue's own bound, or the rows') and the marker and a line of `size` then
-    /// fit both. Else changes nothing.
-    fn shed_list_notices(&self, state: &mut State, size: usize, limit: usize) -> bool {
-        let shed = |line: &Line| line.lag_marker > 0 || line.text.starts_with(LIST_NOTICE_PREFIX);
-        let (mut freed, mut dropped) = (0usize, 0u64);
-        for line in state.queue.iter().filter(|l| shed(l)) {
-            freed += line.text.len();
-            // A marker from an earlier pass stands for the notices it counted.
-            dropped += line.lag_marker.max(1);
-        }
-        let marker = lag_marker(dropped);
-        if freed < limit / 4 || state.held - freed + marker.len() + size > self.bound {
-            return false;
-        }
-        // A shed row is no longer queued ([`State::unrow`]); the rest keep their order.
-        for line in std::mem::take(&mut state.queue) {
-            if shed(&line) {
-                state.unrow(&line);
-            } else {
-                state.queue.push_back(line);
-            }
-        }
-        LIST_SHEDS.fetch_add(1, Ordering::Relaxed);
-        tracing::warn!(
-            who = %state.who,
-            held = state.held,
-            freed,
-            dropped,
-            bound = limit,
-            "a connection's reader fell past its byte bound: its list notices are left out and it reads the list again"
-        );
-        let held = state.held - freed + marker.len();
-        state.set_held(held);
-        let needs = Needs {
-            durable: self.raised.durable.load(Ordering::SeqCst),
-            written: self.raised.written.load(Ordering::SeqCst),
-        };
-        let marker = Line { text: marker, needs, lag_marker: dropped, ..Line::default() };
-        Self::queue_line(state, marker, Lane::Bulk);
-        true
     }
 }
 
@@ -1034,6 +1006,8 @@ fn start_with(
             overrun: None,
             ended: false,
             sheds: false,
+            list_paused: false,
+            list_paused_dropped: 0,
             network: false,
             who: String::new(),
             window: BULK_WINDOW,

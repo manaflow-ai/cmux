@@ -4,8 +4,9 @@ import Testing
 
 /// u5402 (Oct 20): "Make sure we can send messages in the iMessage UI via right clicking." The
 /// right-click on a workspace, a tab and an agent chat offers Send Message… (the Chief's chat,
-/// about it); selected text in a terminal or a page offers Send to Chief and Send To…; the
-/// palette and `cmux chat send` (and so MCP) offer Send Message To…. Each row runs its catalog
+/// about it); selected text in a terminal or a page offers Send To… (Send to Chief is gone,
+/// Lawrence 2026-12-01: Send To… reaches Chief too); the palette and `cmux chat send` (and so
+/// MCP) offer Send Message To…. Each row runs its catalog
 /// action through the registry, with the right-clicked object as its target.
 @MainActor
 struct HomeSendMessageMenuTests {
@@ -19,36 +20,39 @@ struct HomeSendMessageMenuTests {
 
     private func menu(_ context: ActionMenuContext, _ target: ActionTargetRef?, arguments: [String: ActionValue] = [:]) -> NSMenu {
         let registry = ActionRegistry.standard()
-        for id: ActionID in ["home.messageAbout", "home.sendSelectionToChief", "home.sendSelectionTo"] { registry.bind(id, invoke: { _ in }) }
+        for id: ActionID in ["home.messageAbout", "home.sendSelectionTo"] { registry.bind(id, invoke: { _ in }) }
         registry.context = ActionContext(rawValue: .max)
         return registry.makeContextMenu(for: context, target: target, entries: ContextMenuCatalog.shared.entries(for: context),
                                         implied: [], arguments: arguments)
     }
 
-    @Test(arguments: [(ActionMenuContext.workspaceRow, ActionTargetKind.workspace, "ws_1"),
-                      (.tab, .tab, "tab_1"), (.agentChat, .tab, "tab_agent")])
-    func anObjectsMenuOffersSendMessage(context: ActionMenuContext, kind: ActionTargetKind, id: String) throws {
-        let target = ActionTargetRef(kind: kind, id: id)
-        let run = try #require(allActions(menu(context, target)).first { $0.id == "home.messageAbout" }, "\(context) has no Send Message…")
-        #expect(run.target == target)
+    /// The Menu Redesign (#76346, a6787f360cb) trims Send Message… from the agent chat menu too
+    /// (cmux-action-catalog menu_redesign_guardrail.rs lists it gone from agentChat).
+    @Test func anAgentChatMenuOmitsSendMessage() {
+        let target = ActionTargetRef(kind: .tab, id: "tab_agent")
+        #expect(!allActions(menu(.agentChat, target)).map(\.id).contains("home.messageAbout"))
     }
 
-    /// The workspace menu keeps it at the top level, not under More (it is a frequent row).
-    @Test func theWorkspaceMenuShowsSendMessageOnTop() {
-        let top = menu(.workspaceRow, ActionTargetRef(kind: .workspace, id: "ws_1")).items.compactMap { ActionRegistry.menuRun(of: $0)?.id }
-        #expect(top.contains("home.messageAbout"))
+    /// Workspace and tab right-click menus omit Send Message… after the Menu Redesign; the palette
+    /// and CLI offer Send Message To….
+    @Test func workspaceAndTabMenusOmitSendMessage() {
+        let ws = allActions(menu(.workspaceRow, ActionTargetRef(kind: .workspace, id: "ws_1"))).map(\.id)
+        let tab = allActions(menu(.tab, ActionTargetRef(kind: .tab, id: "tab_1"))).map(\.id)
+        #expect(!ws.contains("home.messageAbout"))
+        #expect(!tab.contains("home.messageAbout"))
     }
 
-    @Test(arguments: [ActionMenuContext.terminalSelection, .browserSelection])
-    func selectedTextOffersSendToChiefAndSendTo(context: ActionMenuContext) {
-        let arguments: [String: ActionValue] = context == .browserSelection ? ["text": .string("hello")] : [:]
-        let runs = allActions(menu(context, ActionTargetRef(kind: .tab, id: "tab_1"), arguments: arguments))
-        let ids = runs.map(\.id)
-        #expect(ids.contains("home.sendSelectionToChief"))
-        #expect(ids.contains("home.sendSelectionTo"))
-        if context == .browserSelection {
-            #expect(runs.first { $0.id == "home.sendSelectionToChief" }?.arguments["text"] == .string("hello"))
-        }
+    @Test func selectedPageTextOffersSendTo() {
+        let runs = allActions(menu(.browserSelection, ActionTargetRef(kind: .tab, id: "tab_1"), arguments: ["text": .string("hello")]))
+        #expect(runs.first { $0.id == "home.sendSelectionTo" }?.arguments["text"] == .string("hello"))
+    }
+
+    /// #76346 (a6787f360cb) moved Send To… off the terminal selection menu: its placement there is
+    /// gone, and the terminal's own Send Selection to Chat stays.
+    @Test func selectedTerminalTextOffersSendToChatNotSendTo() {
+        let ids = allActions(menu(.terminalSelection, ActionTargetRef(kind: .tab, id: "tab_1"))).map(\.id)
+        #expect(!ids.contains("home.sendSelectionTo"))
+        #expect(ContextMenuCatalog.shared.referencedIDs(ContextMenuCatalog.shared.entries(for: .terminalSelection)).contains("terminal.sendSelectionToChat"))
     }
 
     /// Cmd+Shift+P lists Send Message To…; the CLI verb is `cmux chat send` (MCP follows the CLI).

@@ -877,12 +877,11 @@ export default componentEntry<Props>({
       },
     },
     "chief-backend": {
-      note: "Edit Chief's Backend: the installed acpmux harnesses, a model and its effort from the harness's capabilities, and History with Undo.",
+      note: "Edit Chief's Backend: the installed acpmux harnesses, a model and its effort from the harness's capabilities.",
       props: { select: "c-chief", route: { kind: "editChief", chief: "agent_chief" }, hostGrants: true },
       checks: { longFrameFailMs: openFrame },
       play: async (ctx) => {
         await ctx.waitFor(() => ctx.document.querySelectorAll(".chief-editor [data-chief-backend] option").length > 3);
-        await ctx.waitFor(() => ctx.document.querySelector(".chief-editor [data-chief-history] .ce-history-row"));
       },
     },
     "chief-bring-your-own": {

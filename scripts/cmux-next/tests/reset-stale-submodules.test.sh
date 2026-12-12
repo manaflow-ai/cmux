@@ -31,7 +31,7 @@ git_q init "$ws"
 mkdir -p "$ws/cmux-tui" "$ws/scripts/cmux-next"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ws/scripts/cmux-next/"
 mkdir -p "$ws/scripts/ci"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ws/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$ws/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$ws/scripts/cmux-next/"
 echo reducer > "$ws/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$ws"
@@ -63,7 +63,7 @@ fetch() { # -> "<status> <output>"
 
 [[ "$(dirty)" == " M ghostty-next" ]] || fail "setup: stale ghostty-next is not reported as ' M ghostty-next':" "$(dirty)"
 out=$(fetch)
-grep -q 'uncommitted cmux-tui source changes' <<<"$out" || fail "setup: the stale workspace was not refused:" "$out"
+grep -q 'uncommitted cmux-tui source changes' < <(printf '%s\n' "$out") || fail "setup: the stale workspace was not refused:" "$out"
 
 # The fast tier only needs ghostty-next. Reuse mode must clean a previous
 # job's source edit and reconcile the checkout to the superproject gitlink
@@ -82,8 +82,8 @@ echo stale > "$ws/ghostty-next/generated-source"
 "$RESET" "$ws" || fail "reset-stale-submodules.sh failed on a stale workspace"
 [[ -z "$(dirty)" ]] || fail "the reset left the workspace dirty:" "$(dirty)"
 out=$(fetch)
-if grep -q 'uncommitted cmux-tui source changes' <<<"$out"; then fail "pin-cmux-tui still refused the reset workspace:" "$out"; fi
-grep -q 'is not published' <<<"$out" || fail "fetch did not reach the published-tree check:" "$out"
+if grep -q 'uncommitted cmux-tui source changes' < <(printf '%s\n' "$out"); then fail "pin-cmux-tui still refused the reset workspace:" "$out"; fi
+grep -q 'is not published' < <(printf '%s\n' "$out") || fail "fetch did not reach the published-tree check:" "$out"
 
 # Idempotent on a workspace with no initialized submodule (a fresh checkout).
 "$RESET" "$ws" || fail "a second reset failed"
@@ -98,7 +98,7 @@ git_q -C "$ws" submodule update --init ghostty-next || fail "re-init after the r
 "$RESET" "$ws"
 echo dirty > "$ws/cmux-tui/a"
 out=$(fetch)
-[[ "$out" == "1 "* ]] && grep -q 'uncommitted cmux-tui source changes' <<<"$out" \
+[[ "$out" == "1 "* ]] && grep -q 'uncommitted cmux-tui source changes' < <(printf '%s\n' "$out") \
   || fail "a real cmux-tui edit was not refused after the reset:" "$out"
 
 # A workspace that lost .git/modules (2026-10-28, the warm nightly-next
@@ -110,7 +110,7 @@ git_q -C "$ws" submodule update --init ghostty-next || fail "setup: init before 
 rm -rf "$ws/.git/modules"
 git -C "$ws" submodule status >/dev/null 2>&1 && fail "setup: submodule status passed on a dangling checkout"
 out=$("$RESET" "$ws" 2>&1) || fail "reset failed on a dangling submodule checkout:" "$out"
-grep -q 'ghostty-next: its .git names' <<<"$out" || fail "the reset did not say it dropped the dangling checkout:" "$out"
+grep -q 'ghostty-next: its .git names' < <(printf '%s\n' "$out") || fail "the reset did not say it dropped the dangling checkout:" "$out"
 [[ -d "$ws/ghostty-next" && -z "$(ls -A "$ws/ghostty-next")" ]] || fail "the dangling checkout was not emptied"
 git_q -C "$ws" submodule update --init ghostty-next || fail "re-init after dropping the dangling checkout failed"
 [[ "$(git -C "$ws/ghostty-next" rev-parse HEAD)" == "$commit_b" ]] || fail "re-init did not check out the gitlink"

@@ -214,13 +214,14 @@ function measure(scroller: HTMLElement, thread: HTMLElement): GutterGeometry | u
   };
 }
 
-/// Installs gutter drag-to-select on the transcript's scroller. `thread` holds the rows; selection ends always lie inside it. `onReaderScroll` is told each drag scroll step so the transcript treats it as the reader's scroll (stops following the latest message). `hold` keeps rows mounted that virtualization would unmount (a selection loses an unmounted end): the start row from the first move, both end rows once the button lifts, until the selection clears or leaves. Called at drag start, end and selection release, never per move. Returns `release` (ends any drag and frees rows; called on chat change) and `remove`, the uninstaller.
+/// Installs gutter drag-to-select on the transcript's scroller. `thread` holds the rows; selection ends always lie inside it. `onReaderScroll` is told each drag scroll step so the transcript treats it as the reader's scroll (stops following the latest message). `hold` keeps rows mounted that virtualization would unmount (a selection loses an unmounted end): the start row from the first move, both end rows once the button lifts, until the selection clears or leaves. Called at drag start, end and selection release, never per move. `scrollBy` moves the view for an edge scroll step instead of a write to the scroller, for a list whose scroller only its engine writes (list/listEngine.ts). Returns `release` (ends any drag and frees rows; called on chat change) and `remove`, the uninstaller.
 export function installGutterSelect(
   scroller: HTMLElement,
   thread: HTMLElement,
   onReaderScroll: () => void = () => {},
   hold: (rows: HeldRow[] | undefined) => void = () => {},
   surface: HTMLElement | null = null,
+  scrollBy?: (delta: number) => void,
 ): { release(): void; remove(): void } {
   const doc = scroller.ownerDocument;
   const win = doc.defaultView ?? window;
@@ -262,7 +263,8 @@ export function installGutterSelect(
     const before = scroller.scrollTop;
     if (step !== 0) {
       onReaderScroll();
-      scroller.scrollTop = before + step;
+      if (scrollBy) scrollBy(step);
+      else scroller.scrollTop = before + step;
     }
     if (!extend(current)) {
       stop();

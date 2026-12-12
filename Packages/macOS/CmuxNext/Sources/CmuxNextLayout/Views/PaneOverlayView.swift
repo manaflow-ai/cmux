@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import Observation
 import QuartzCore
@@ -109,7 +110,7 @@ final class PaneOverlayView: NSView {
     /// The ring's strength (`AttentionHighlightLook`, Debug Settings; cx-epgo).
     private var attentionLook = AttentionHighlightLook.tunable.defaultValue
     /// One observation of the look is registered at a time.
-    private var observesAttentionLook = false
+    private var attentionLookRegistration: CancellableTracking.Held? // the Debug attention look's tracking; ends with the view
     private var borderStyle = Border(shows: false)
     private var dimFill = DimFill.pane
     private var excluded: [CGRect] = []
@@ -156,7 +157,7 @@ final class PaneOverlayView: NSView {
     /// Whether the hairline border is showing (for `debug.layers`).
     var showsBorder: Bool { showsContentFrame && border.opacity > 0 }
 
-    private var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    private var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     /// The layers follow the frame in the same call. The root sets this
     /// view's frame from the layout pass (or animation frame) that places
@@ -326,20 +327,7 @@ final class PaneOverlayView: NSView {
         excluded = rects
         excludedBounds = bounds
         guard let layer else { return }
-        guard !rects.isEmpty else {
-            layer.mask = nil
-            return
-        }
-        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
-        // Subtracted, not even-odd: a docked column and a pane in front can overlap.
-        let path = rects.reduce(CGPath(rect: bounds, transform: nil)) { $0.subtracting(CGPath(rect: $1, transform: nil)) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.fillRule = .nonZero
-        mask.frame = bounds
-        mask.path = path
-        CATransaction.commit()
-        if layer.mask !== mask { layer.mask = mask }
+        applyExclusionMask(rects, on: layer)
     }
 
     func update(showsRing: Bool, dim: CGFloat, dimFill: DimFill = .pane, focusRing: FocusRingSettings,
@@ -409,17 +397,16 @@ final class PaneOverlayView: NSView {
     /// Reads the highlight look and applies a Debug Settings change once,
     /// without replaying the ring's animation (no polling).
     private func observedAttentionLook() -> AttentionHighlightLook {
-        guard !observesAttentionLook else { return attentionLook }
-        observesAttentionLook = true
-        return withObservationTracking {
-            AttentionHighlightLook.tunable.value
-        } onChange: { [weak self] in
+        guard attentionLookRegistration == nil else { return attentionLook }
+        let (look, registration) = CancellableTracking.track { AttentionHighlightLook.tunable.value } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.attentionLookChanged() }
         }
+        attentionLookRegistration = registration.held
+        return look
     }
 
     private func attentionLookChanged() {
-        observesAttentionLook = false
+        attentionLookRegistration = nil
         attentionLook = observedAttentionLook()
         if attentionMark != nil, attentionSettings.drawsRing {
             Motion.feedback.transaction(.focus) { attention.opacity = Motion.attentionRestingOpacity(attentionSettings, look: attentionLook) }
@@ -437,39 +424,31 @@ final class PaneOverlayView: NSView {
         attentionLook = observedAttentionLook()
         guard let mark, attentionSettings.drawsRing else {
             attentionRingShown = false
+            let shownOpacity = (Motion.presentationValue(attention, "opacity") as? NSNumber)?.floatValue ?? attention.opacity
             attention.removeAnimation(forKey: "attention")
             // The look turned off (none) mid-flash: the flash and its glow go with it.
-            if !attentionSettings.drawsRing {
-                attention.removeAnimation(forKey: "attention-dismiss")
-                attention.removeAnimation(forKey: "attention-dismiss-glow")
-            }
-            if previous != nil, readByEntry, animated,
-               let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
+            if !attentionSettings.drawsRing { attention.removeAnimation(forKey: "attention-dismiss"); attention.removeAnimation(forKey: "attention-dismiss-glow") }
+            if previous != nil, readByEntry, let flash = Motion.indicators.attentionDismissAnimation(attentionSettings, look: attentionLook) {
                 dismissingColor = previous?.color
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                attention.opacity = 0
-                attention.add(flash, forKey: "attention-dismiss")
-                addFlashGlow(for: flash)
-                CATransaction.commit()
-                return
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                attention.removeAnimation(forKey: "opacity"); attention.opacity = 0; attention.add(flash, forKey: "attention-dismiss"); addFlashGlow(for: flash)
+                CATransaction.commit(); return
             }
-            Motion.feedback.transaction(animated ? .focus : nil) { attention.opacity = 0 }
+            if animated, shownOpacity > 0 { Motion.feedback.set(attention, "opacity", to: Float(0), fade: .focus, from: shownOpacity) }
+            else { Motion.feedback.transaction(nil) { attention.removeAnimation(forKey: "opacity"); attention.opacity = 0 } }
             return
         }
-        attention.removeAnimation(forKey: "attention-dismiss")
-        attention.removeAnimation(forKey: "attention-dismiss-glow")
+        attention.removeAnimation(forKey: "attention-dismiss"); attention.removeAnimation(forKey: "attention-dismiss-glow")
         dismissingColor = nil
         // Attention is on or off, not a queue (https://github.com/manaflow-ai/cmux/issues/25662): a
         // further event on a ring that already shows leaves it as it is, so it never comes back.
         guard !attentionRingShown else { return }
         attentionRingShown = true
         // Off to on: run the style's animation from the start and rest at its final opacity.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         refreshAttentionShadowPath() // the glow's outline at the current size (none was kept while no mark showed)
+        attention.removeAnimation(forKey: "opacity"); attention.removeAnimation(forKey: "attention")
         attention.opacity = Motion.attentionRestingOpacity(attentionSettings, look: attentionLook)
-        attention.removeAnimation(forKey: "attention")
         if !mark.quiet, let animation = Motion.indicators.attentionAnimation(attentionSettings, look: attentionLook) {
             attention.add(animation, forKey: "attention")
         }

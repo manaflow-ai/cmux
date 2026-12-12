@@ -20,6 +20,7 @@ class AppSceneNodeNSView: NSView {
     private(set) var hasDrawnChildren = false
     /// The node left its parent and its `transition` moves it out.
     var isLeaving = false
+    var transitionGeneration = 0
     /// The app bundle's folder (an `Image` node's `src` is inside it), set by the reconciler.
     var bundleDirectory: URL?
     /// The node draws in a widget tile (``AppSceneNativeView/fillsBounds``). Only there do spacers
@@ -67,6 +68,7 @@ class AppSceneNodeNSView: NSView {
     /// The parent's child host while the node plays its exit transition, removed from the scene.
     weak var exitHost: NSView?
     var exitToken = 0
+    var blurGeneration = 0
     /// Distinct keys for additive animations, which run side by side.
     var additiveSerial = 0
     /// The container the children sit in while the node is `clipped` (AppSceneNodeNSView+Clip.swift).

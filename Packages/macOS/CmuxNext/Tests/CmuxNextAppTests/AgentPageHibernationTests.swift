@@ -115,7 +115,7 @@ struct AgentPageHibernationTests {
         // `browser.hibernation` off is about browser tabs: an idle hidden chat still gives its page back.
         rig.hibernation.update(setting: BrowserHibernationSetting(mode: .off), pressure: .normal)
         _ = try rig.hiddenChat("tab_off", session: "s-off")
-        rig.advance(minutes: 2)
+        rig.advance(minutes: HiddenChatPages<AgentPageHibernation>.idleRelease / 60)
         await rig.settle { rig.tabs.existingView("tab_off") == nil }
         #expect(rig.tabs.existingView("tab_off") == nil, "hibernation off kept an idle hidden chat's page")
 

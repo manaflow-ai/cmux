@@ -121,7 +121,7 @@ test("plain height follows width and font changes without stale placement", () =
   expect(estimate(1400)).toBe(larger);
 });
 
-// Leo, 2026-11-22: "THE FUCSKING COLLAPSING OF THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG". A
+// Leo, 2026-11-22: "The fucsking collapsing of the composer / it takes too long". A
 // prompt sent from a draft of thousands of lines is shut on its fold: its estimate is the fold's,
 // read from its head, never a lex and layout of every line in the send's own task.
 test("a long prompt shut on its fold lexes and measures only its head, at the fold's height", () => {

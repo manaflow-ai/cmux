@@ -8,7 +8,7 @@ import Foundation
 /// page) open in the app's own sign-in panel over the window the person clicked in, not a browser tab or another app.
 /// GitHub's return to the App's Setup URL (the console's `/integrations/callback`) is stopped before it loads, and the
 /// app finishes the connect itself with its own sign-in: the only page left is GitHub's own. Leo, 2026-11-25: "it also
-/// said "this app wants to reopen in" but you're already in the app. so it shouldnt say shit" and "like cant we own
+/// said "this app wants to reopen in" but you're already in the app. so it shouldnt say stuff" and "like cant we own
 /// more of this end of the flow?" The rules are ``CloudGitHubCompletion``'s (`opensInApp`, `endsInApp`, `nextInApp`).
 @MainActor
 package struct GitHubInstallSheet {

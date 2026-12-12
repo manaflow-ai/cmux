@@ -207,25 +207,9 @@ where
     None
 }
 
-/// The longest `host_resolves` waits for the resolver: a hang breaker only. A resolver still
-/// coming up on a fresh machine answers in its own time (its own retries and timeouts), so a slow
-/// answer is waited for rather than read as unreachable, which would switch Codex to own mode.
-const RESOLVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
-
 /// The `host:port` a lookup of `host` (an https origin's host, port optional) asks for.
 pub(crate) fn lookup_target(host: String) -> String {
     if host.contains(':') { host } else { format!("{host}:443") }
-}
-
-/// Whether `host` resolves (`agent-auth.sh` treats curl's exit 6 as unreachable); a resolver that
-/// gives no answer by `RESOLVE_DEADLINE` counts as unreachable.
-pub async fn host_resolves(host: String) -> bool {
-    let lookup =
-        tokio::time::timeout(RESOLVE_DEADLINE, tokio::net::lookup_host(lookup_target(host)));
-    match lookup.await {
-        Ok(Ok(mut addrs)) => addrs.next().is_some(),
-        _ => false,
-    }
 }
 
 /// Own mode for one codex launch (module docs): the provider override right after the subcommand, and
@@ -307,6 +291,23 @@ pub fn explain_missing_key(message: &str) -> Option<String> {
     Some(format!(
         "{NOT_SIGNED_IN}: it has no ChatGPT sign-in here and no team model plane to use instead. \
          Sign in to Codex, then send the message again. (Codex said: {})",
+        message.trim()
+    ))
+}
+
+/// The named failure for codex's "unexpected status 401 Unauthorized: …" (its model provider
+/// refused the credential; on a Cloud machine in team mode, the Cloud model route has no ChatGPT
+/// account or model plane for this person). None for any other text, or one already explained.
+/// Codex's own words stay at the end, so the text is still typed `auth.signed_out`
+/// (`recovery::says_codex_unauthorized`).
+pub fn explain_unauthorized(message: &str) -> Option<String> {
+    if !crate::recovery::says_codex_unauthorized(message) || message.starts_with(NOT_SIGNED_IN) {
+        return None;
+    }
+    Some(format!(
+        "{NOT_SIGNED_IN}: its model route refused the sign-in (401), so this account has no \
+         ChatGPT sign-in or team model plane for Codex here. Sign in to Codex (or connect ChatGPT \
+         for Cloud: `cmux cloud connect chatgpt`), then send the message again. (Codex said: {})",
         message.trim()
     ))
 }

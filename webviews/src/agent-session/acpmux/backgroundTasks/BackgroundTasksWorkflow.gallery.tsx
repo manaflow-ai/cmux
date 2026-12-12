@@ -83,7 +83,7 @@ export default componentEntry<Props>({
       props: { drill: false, loads: true, parallel: true },
     },
     loading: {
-      note: "A workflow agent opened before acpmux answered: the transcript's Loading line, never a blank pane.",
+      note: 'A workflow agent opened before acpmux answered: its transcript mounts at once and says nothing while the first page is read (#62227, Leo 2026-11-27: "unnecesssary message").',
       props: { drill: true, loads: false },
     },
     transcript: {

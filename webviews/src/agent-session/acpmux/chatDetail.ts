@@ -6,7 +6,7 @@
 //   Messages  text bubbles, questions, permission asks; a subagent report is one line.
 //   Normal    adds the tool rows and groups, folded.
 //   Thinking  adds the thoughts, opened.
-//   Verbose   adds every tool group opened, with its raw output.
+//   Verbose   adds every tool group opened, with its raw output, and each hook run (conversation/hookRun.ts).
 //
 // A pending question or permission ask shows at every level (messagesRows keeps them).
 //
@@ -14,6 +14,8 @@
 // `agentPane.display.transcriptView` (Normal | Thinking | Verbose). Both still read
 // (detailFromLegacy): Messages wins, else the old view carries over. New choices go to DETAIL_KEY.
 import type { AcpmuxRow } from "./model";
+import { agentBrand } from "../shared/agentBrand";
+import { providerMark } from "./chipFace";
 import { messagesRows } from "./conversation/messagesRows";
 
 export type ChatDetail = "messages" | "normal" | "thinking" | "verbose";
@@ -45,6 +47,8 @@ export interface DetailParts {
   thoughts: boolean;
   thoughtsOpen: boolean;
   toolsOpen: boolean;
+  /// The hooks' runs draw (acpmux `hook_run`): what they added to the context, printed, decided.
+  hooks: boolean;
 }
 
 export function detailParts(detail: ChatDetail): DetailParts {
@@ -53,6 +57,7 @@ export function detailParts(detail: ChatDetail): DetailParts {
     thoughts: detail === "thinking" || detail === "verbose",
     thoughtsOpen: detail === "thinking" || detail === "verbose",
     toolsOpen: detail === "verbose",
+    hooks: detail === "verbose",
   };
 }
 
@@ -74,8 +79,31 @@ export function defaultDetailOf(raw: Readonly<Record<string, unknown>>): ChatDet
   return detailFromLegacy(raw[PRESENTATION_KEY], raw[TRANSCRIPT_VIEW_KEY]) ?? "normal";
 }
 
-/// Whether a chat at this level draws the model's thoughts (`detailParts`).
-export const showsThoughts = (detail: ChatDetail): boolean => detailParts(detail).thoughts;
+/// Whether a chat at this level draws its hooks' runs (`detailParts`).
+export const showsHooks = (detail: ChatDetail): boolean => detailParts(detail).hooks;
+
+/// Session identity read by `showsThoughts` so Gemini / Antigravity thinking stays visible in
+/// Normal mode instead of getting removed as tool calls arrive.
+export interface ThoughtSession {
+  family?: string;
+  harness?: string;
+  model?: string;
+}
+
+/// Whether `session` runs a Gemini model (or a Gemini / Antigravity harness whose model is not
+/// another provider's).
+export function isGeminiThoughtSession(session?: ThoughtSession): boolean {
+  if (!session) return false;
+  const mark = providerMark(session.model);
+  if (mark !== undefined) return mark === "gemini";
+  return agentBrand(session.family) === "gemini" || agentBrand(session.harness) === "gemini";
+}
+
+/// Whether a chat at this level draws the model's thoughts (`detailParts`). Normal keeps thoughts
+/// for Gemini / Antigravity sessions so streaming thinking is not repeatedly removed as tool calls
+/// arrive; Messages still hides tools and thoughts.
+export const showsThoughts = (detail: ChatDetail, session?: ThoughtSession): boolean =>
+  detailParts(detail).thoughts || (detail === "normal" && isGeminiThoughtSession(session));
 
 /// The level as the old two knobs the rows still draw by (PresentationContext, the disclosure view).
 export const presentationOfDetail = (detail: ChatDetail): Presentation =>

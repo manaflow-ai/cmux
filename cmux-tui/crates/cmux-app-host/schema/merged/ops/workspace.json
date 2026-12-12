@@ -49,7 +49,7 @@
     "workspace.list": {
       "source": "local",
       "class": "read",
-      "digest": "536c8c44ed3070c4"
+      "digest": "f8295eb70fd425c1"
     },
     "workspace.move": {
       "source": "local",
@@ -84,7 +84,7 @@
     "workspace.update": {
       "source": "local",
       "class": "mutation",
-      "digest": "e78eb634fc9e8ffc"
+      "digest": "e49e15e7e8ed9ffb"
     }
   }
 }

@@ -87,9 +87,9 @@ import Testing
         #expect(AppFeature.Category.allCases.allSatisfy { !AppsStrings.featureCategory($0).isEmpty })
     }
 
-    /// The Chief Pet card's Settings… link opens Settings > Chief Pet (Settings on its key's rows);
-    /// a card whose feature names no rows, or an app that cannot show Settings, has no link.
-    @Test func theChiefPetCardLinksToItsSettings() throws {
+    /// A card's Settings… link opens Settings on its key's rows; a card whose feature names no rows,
+    /// or an app that cannot show Settings, has no link.
+    @Test func aCardWithASettingsLinkOpensItsSettings() throws {
         for feature in AppFeature.catalog {
             guard let key = feature.settingsLink else { continue }
             // The anchor Settings scrolls to (`SettingsWindowService.show(setting:)`), not just a schema key.
@@ -97,32 +97,33 @@ import Testing
         }
         var shown: [String] = []
         let bridge = SettingsAppFeatures(settings: { nil }, showSettings: { shown.append($0) })
-        let pet = try Self.feature("chief.pet")
-        #expect(bridge.hasSettings(pet))
-        bridge.openSettings(pet)
-        #expect(shown == ["home.chiefPetEnabled"])
+        var linked = try Self.feature("chief.channels")
+        linked.settingsLink = "home.channelsEnabled"
+        #expect(bridge.hasSettings(linked))
+        bridge.openSettings(linked)
+        #expect(shown == ["home.channelsEnabled"])
 
         let perPane = try Self.feature("backgrounds.perPane")
         #expect(!bridge.hasSettings(perPane))
         bridge.openSettings(perPane)
-        #expect(shown == ["home.chiefPetEnabled"], "a feature with no settings rows opened Settings")
-        #expect(!SettingsAppFeatures(settings: { nil }).hasSettings(pet), "a link that cannot open Settings is shown")
+        #expect(shown == ["home.channelsEnabled"], "a feature with no settings rows opened Settings")
+        #expect(!SettingsAppFeatures(settings: { nil }).hasSettings(linked), "a link that cannot open Settings is shown")
     }
 
     @Test func getWritesTheOnValueAndRemoveTurnsItOff() async throws {
         let (settings, home) = try await Self.make()
         defer { try? FileManager.default.removeItem(at: home) }
         let bridge = SettingsAppFeatures(settings: { settings })
-        let pet = try Self.feature("chief.pet")
-        #expect(bridge.isAvailable(pet))
-        #expect(!bridge.isOn(pet))
+        let channels = try Self.feature("chief.channels")
+        #expect(bridge.isAvailable(channels))
+        #expect(!bridge.isOn(channels))
 
-        try await bridge.set(pet, on: true)
-        #expect(settings.snapshot.homeChiefPetEnabled)
-        #expect(bridge.isOn(pet))
-        try await bridge.set(pet, on: false)
-        #expect(!settings.snapshot.homeChiefPetEnabled)
-        #expect(settings.fileRoot.value(at: pet.path) == nil, "off is the default, so the key leaves the file")
+        try await bridge.set(channels, on: true)
+        #expect(settings.snapshot.homeChannelsEnabled)
+        #expect(bridge.isOn(channels))
+        try await bridge.set(channels, on: false)
+        #expect(!settings.snapshot.homeChannelsEnabled)
+        #expect(settings.fileRoot.value(at: channels.path) == nil, "off is the default, so the key leaves the file")
 
         // A choice: Get picks it, Remove clears the key so the default (no background) applies.
         let paintings = try Self.feature("backgrounds.shufflePaintings")
@@ -229,18 +230,18 @@ import Testing
     /// A value under the file (an MDM recommended value, or a team default) that disagrees with the
     /// press: clearing the key would let it apply, so the card writes the value the press asked for.
     @Test func aPressWinsOverARecommendedValueUnderTheFile() async throws {
-        let (settings, home) = try await Self.make(recommended: ["sidebar.hoverCards.enabled": .bool(false), "home.chiefPetEnabled": .bool(true)])
+        let (settings, home) = try await Self.make(recommended: ["sidebar.hoverCards.enabled": .bool(false), "home.channelsEnabled": .bool(true)])
         defer { try? FileManager.default.removeItem(at: home) }
         let bridge = SettingsAppFeatures(settings: { settings })
-        let hoverCards = try Self.feature("sidebar.hoverCards"), pet = try Self.feature("chief.pet")
-        #expect(!bridge.isOn(hoverCards) && bridge.isOn(pet), "the recommended values apply")
+        let hoverCards = try Self.feature("sidebar.hoverCards"), channels = try Self.feature("chief.channels")
+        #expect(!bridge.isOn(hoverCards) && bridge.isOn(channels), "the recommended values apply")
 
         try await bridge.set(hoverCards, on: true)
         #expect(bridge.isOn(hoverCards), "Get left the recommended off in effect")
         #expect(settings.fileRoot.value(at: hoverCards.path) == .bool(true))
-        try await bridge.set(pet, on: false)
-        #expect(!bridge.isOn(pet), "Remove left the recommended on in effect")
-        #expect(settings.fileRoot.value(at: pet.path) == .bool(false))
+        try await bridge.set(channels, on: false)
+        #expect(!bridge.isOn(channels), "Remove left the recommended on in effect")
+        #expect(settings.fileRoot.value(at: channels.path) == .bool(false))
     }
 
     /// Glass Window's key has no default to write back, so a recommended "glass" under the file
@@ -267,9 +268,10 @@ import Testing
     }
 
     /// Leo (2026-10-21): view toggles such as Expanded need no palette. Each density is a card
-    /// whose Get picks it and whose Remove goes back to Compact, and the sidebar's own menu
-    /// keeps every density visible (the row's ⋮ menu is trimmed, Leo 2026-10-23).
-    @Test func theSidebarDensityCardsPickADensityAndTheSidebarMenuOffersThem() async throws {
+    /// whose Get picks it and whose Remove goes back to Compact. The cards are the one way: the
+    /// sidebar's background menu dropped its settings toggles with #50116 (Leo 2026-11-22: pick one
+    /// option).
+    @Test func theSidebarDensityCardsPickADensityAndAreItsOneWay() async throws {
         let (settings, home) = try await Self.make()
         defer { try? FileManager.default.removeItem(at: home) }
         let bridge = SettingsAppFeatures(settings: { settings })
@@ -287,8 +289,8 @@ import Testing
 
         let catalog = ContextMenuCatalog.shared
         let ids = Set(catalog.referencedIDs(catalog.entries(for: .sidebarBackground)).map(\.rawValue))
-        #expect(ids.isSuperset(of: ["sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]),
-                "the sidebar's menu offers the sidebar densities")
+        #expect(ids.isDisjoint(with: ["sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]),
+                "the sidebar's background menu leaves the densities to their cards (#50116)")
     }
 
     /// Every sidebar item the tab lists is one the sidebar's side offers (the list comes from the

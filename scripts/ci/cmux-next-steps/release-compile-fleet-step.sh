@@ -13,11 +13,15 @@
 set -uo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || exit 1
-work="$(mktemp -d "${TMPDIR:-/tmp}/release-compile-step.XXXXXX")"
+# On the work volume, not in a fleet step's small TMPDIR image (lib/build-scratch.sh).
+# shellcheck source=scripts/cmux-next/lib/build-scratch.sh
+source scripts/cmux-next/lib/build-scratch.sh
+work="$(cmux_next_build_scratch_dir release-compile-step)" || exit 1
 export RUNNER_TEMP="$work" GITHUB_ENV="$work/github-env" GITHUB_OUTPUT="$work/github-output"
 export GITHUB_STEP_SUMMARY="$work/summary.md"
 : >"$GITHUB_ENV"; : >"$GITHUB_OUTPUT"
-export CMUX_NEXT_RELEASE_DERIVED_DATA="$work/DerivedData"
+# Named like the RUNNER_TEMP lanes (cmux-next-*), so the stale-module retry may clear it now that it is not under /tmp.
+export CMUX_NEXT_RELEASE_DERIVED_DATA="$work/cmux-next-release-compile"
 trap 'rm -rf -- "$work"' EXIT
 results=()
 failed=0
@@ -37,8 +41,17 @@ step() {  # NAME CMD...: run CMD, record its exit, go on
   fi
   return "$status"
 }
+# On an owned Mac wired to the fleet compiler cache (its reader node socket exists) compile through the cache, as the
+# runner job does (release-compile-fleet-cas.sh, mode read; it builds without the cache if the node does not answer).
+# Anywhere else, or with CMUX_NEXT_RELEASE_FLEET_CAS=off, as before. The controller places this step on such Macs first.
+compile=(scripts/cmux-next/check-release-compile.sh)
+if [[ -x scripts/cmux-next/release-compile-fleet-cas.sh && "${CMUX_NEXT_RELEASE_FLEET_CAS:-read}" != off &&
+  -S "${FLEET_CAS_ROOT:-/Users/Shared/cmux-build-fleet/xcode}/fleet-cas.sock" ]]; then
+  export CMUX_NEXT_RELEASE_FLEET_CAS=read
+  compile=(scripts/cmux-next/release-compile-fleet-cas.sh)
+fi
 if step "Select Xcode" ./scripts/select-ci-xcode.sh &&
-  step "Release compile" scripts/cmux-next/check-release-compile.sh "$CMUX_NEXT_RELEASE_DERIVED_DATA"; then
+  step "Release compile" "${compile[@]}" "$CMUX_NEXT_RELEASE_DERIVED_DATA"; then
   bash -e scripts/ci/cmux-next-steps/release-compile-warn-on-missing-release-bundle-notices.sh || true
   if cef="$(env -u GH_TOKEN -u GITHUB_TOKEN scripts/cmux-next/ensure-cef.sh --optional)" && [[ -n "$cef" ]]; then
     step "Compile the CEF shim against the pinned engine" \

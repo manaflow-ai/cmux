@@ -1,7 +1,7 @@
 //! sr2 person priority: a chat a person started asks the sr2 gateway for the
 //! last usable Claude accounts, so agent lanes that drain the pool never lock
 //! the person out of their own chats (Leo, 2026-11-23: "man i cant even
-//! fucking talk to the gui chats rn cuz of alleged "overload@"). The pool's
+//! talk to the gui chats rn cuz of alleged "overload@"). The pool's
 //! "no non-exhausted claude accounts" 503 is what Claude Code shows as
 //! "529 Overloaded".
 //!
@@ -74,9 +74,10 @@ pub fn custom_headers(
         |l: &str| l.split(':').next().unwrap_or("").trim().eq_ignore_ascii_case(HEADER);
     // acpmux's own class for this session (subrouter_priority.rs), which a
     // login's line must not replace and this pass must not drop.
-    let own = get(crate::subrouter_priority::ENV)
-        .map(|v| v.trim().to_ascii_lowercase())
-        .filter(|v| crate::subrouter_priority::is_known(v));
+    let own =
+        get(crate::subrouter_priority::ENV).map(|v| v.trim().to_ascii_lowercase()).filter(|v| {
+            crate::subrouter_priority::is_known(v) && !crate::subrouter_priority::is_background(v)
+        });
     let want = if person { Some("person".to_owned()) } else { own };
     let mut lines: Vec<String> = existing
         .lines()

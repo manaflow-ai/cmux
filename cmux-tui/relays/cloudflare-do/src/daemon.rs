@@ -242,6 +242,20 @@ pub(crate) fn record_ping(
     PingHandover { unjoined: resumed, parked: true }
 }
 
+/// A registered daemon socket's idle deadline after a Ping at `now_ms`: 45 s
+/// past it (`DAEMON_CONTROL_IDLE_TIMEOUT_MS`), or for a Ping that says its VM
+/// pauses (`RelayControl::Ping::pausing`), the ticket's expiry. The paused daemon
+/// sends nothing until it resumes, and the 45 s close was itself a packet that
+/// resumed the VM (census `resume_to_echo.wake_sockets`,
+/// `close_wait:443:cmux:relay`). Never past the ticket's expiry.
+pub(crate) fn registered_idle_deadline_ms(now_ms: u64, expires_at_unix: u64, pausing: bool) -> u64 {
+    let expiry_ms = expires_at_unix.saturating_mul(1_000);
+    if pausing {
+        return expiry_ms;
+    }
+    now_ms.saturating_add(crate::abuse::DAEMON_CONTROL_IDLE_TIMEOUT_MS).min(expiry_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use cmux_remote_protocol::{LaneToken, RelaySocketAttachment};
@@ -626,5 +640,20 @@ mod tests {
         // Handed over once: the heartbeat after that is a plain heartbeat.
         let next = record_ping(&mut survivor, true, heartbeat_ms + 10_000);
         assert_eq!(next, PingHandover { unjoined: false, parked: true });
+    }
+
+    #[test]
+    fn a_pausing_ping_keeps_the_registration_until_its_ticket_expires() {
+        let now_ms = 1_000_000;
+        let expires_at_unix = 4_600;
+        // A plain heartbeat: the 45 s idle close.
+        assert_eq!(
+            registered_idle_deadline_ms(now_ms, expires_at_unix, false),
+            now_ms + DAEMON_CONTROL_IDLE_TIMEOUT_MS
+        );
+        // The VM pauses: no close (a packet that resumes it) before the ticket's expiry.
+        assert_eq!(registered_idle_deadline_ms(now_ms, expires_at_unix, true), 4_600_000);
+        // Either way, never past the expiry.
+        assert_eq!(registered_idle_deadline_ms(now_ms, 1_010, false), 1_010_000);
     }
 }

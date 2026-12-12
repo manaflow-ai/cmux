@@ -245,7 +245,7 @@ function linkFinds(text: string, finds: SourceFind[] = []): SourceFind[] {
 /// What a finished call gives Sources: the links in its title, command, input and output, a fetch
 /// without one by its title, the files it read and its MCP tool. Read once per call: Session Info
 /// made the summary again on every call's start and end, and read every finished call's whole
-/// output for links each time (Leo, a chat of 28,408 background shells: "dam this is slow as shit on
+/// output for links each time (Leo, a chat of 28,408 background shells: "dam this is really slow on
 /// the sesion info"). A call is never edited in place (direct.ts `mergeToolItem` makes a new one).
 function toolSourceFinds(item: Tool): readonly SourceFind[] {
   if (item.status !== "completed" || (item.exitCode ?? 0) !== 0) return NONE;

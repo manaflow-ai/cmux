@@ -131,11 +131,10 @@ public final class ChromiumWarmup {
     /// A spare was due while no web tab was open or likely: it is made at the next idle moment once one is.
     private var spareDeferred = false
     private var stopped = false
-    private var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
 
     /// - Parameter memoryPressure: the app's memory pressure events (`AppServices.memoryPressure`): a
-    ///   warning or critical level closes the spare Chromium page and makes none until normal again
-    ///   (`CEFEngine.holdSparePages`). Nil (tests): no such hold.
+    ///   warning or critical level closes the spare Chromium page and none is made until a reading is normal
+    ///   again (`CEFEngine.followMemoryPressure`). Nil (tests): no such hold.
     public convenience init(
         engine: CEFEngine,
         policy: Policy = Policy(),
@@ -158,11 +157,7 @@ public final class ChromiumWarmup {
         isTrackingMenu: @escaping @MainActor () -> Bool = { RunLoop.main.currentMode == .eventTracking },
         memoryPressure: MemoryPressureEvents? = nil
     ) {
-        pressureObservation = memoryPressure?.observe { [weak engine] level in
-            engine?.holdSparePages(level != .normal)
-        }
-        // The kernel never reports the level the app is already under; read it once now.
-        memoryPressure?.refresh()
+        if let memoryPressure { engine.followMemoryPressure(memoryPressure) }
         self.engine = engine
         self.loading = loading
         self.policy = policy

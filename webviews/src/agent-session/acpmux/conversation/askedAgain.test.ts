@@ -53,7 +53,7 @@ function drawn(rows: AcpmuxRow[], dismissed: ReadonlySet<string> = new Set()) {
   return [...stack.map((row) => row.nextStep!.ask.question), ...inHat.map((question) => question.prompt)];
 }
 
-test("the same question asked at the end of five turns draws once, in the hat", () => {
+test("the same question asked at the end of five turns waits once in the transcript, with nothing duplicated over the composer", () => {
   const rows = askedAgain(5);
   // Every asking stays a card in the transcript; the newest waits on the person and stands for the
   // older ones, which fold under it (Leo, 2026-11-29: why is this card still showing).
@@ -61,7 +61,7 @@ test("the same question asked at the end of five turns draws once, in the hat", 
   expect(askings).toHaveLength(5);
   expect(askings.map((row) => row.nextStep?.superseded === true)).toEqual([true, true, true, true, false]);
   expect(pinned(rows)).toEqual([]);
-  expect(drawn(rows)).toEqual([QUESTION]);
+  expect(drawn(rows)).toEqual([]);
 });
 
 test("once another turn followed the newest asking, the one pinned card is it", () => {
@@ -80,11 +80,14 @@ test("Dismiss on the one card clears every asking", () => {
   expect(drawn(rows, dismissed)).toEqual([]);
 });
 
-test("putting the hat's copy away clears every asking", () => {
+test("dismissing the newest asking clears it even after a later turn follows", () => {
   const rows = askedAgain(5);
-  const [question] = hat(rows);
-  expect(question?.answerKey).toBeDefined();
-  expect(drawn(rows, dismissAsk("chat", question!.answerKey!))).toEqual([]);
+  const newest = turnView(rows, new Set())
+    .filter((row) => row.nextStep?.ask.question === QUESTION)
+    .at(-1)!;
+  const dismissed = dismissAsk("chat", askKey(newest));
+  const later = [...rows, peer("m6", "Pushed 6."), line("a6", "assistant", { text: "Noted." })];
+  expect(drawn(later, dismissed)).toEqual([]);
 });
 
 test("an asking that differs only in case or spacing is the same question", () => {
@@ -92,7 +95,11 @@ test("an asking that differs only in case or spacing is the same question", () =
   const louder = ASK.replace(QUESTION, `  ${QUESTION.toUpperCase().replace(/ /g, "  ")}`);
   const mixed = [...rows, peer("m4", "Pushed 4."), line("a4", "assistant", { text: louder })];
   mixed.push(line("s4", "turnSummary", { status: "completed" }));
-  expect(drawn(mixed)).toHaveLength(1);
+  const later = [...mixed, peer("m5", "Pushed 5."), line("a5", "assistant", { text: "Noted." })];
+  expect(drawn(later)).toHaveLength(1);
+  // The louder asking settles the three before it: normalization reads them as one question.
+  const askings = turnView(later, new Set()).filter((row) => row.nextStep?.ask.question);
+  expect(askings.map((row) => row.nextStep?.superseded === true)).toEqual([true, true, true, false]);
 });
 
 test("answering the newest asking clears the older askings too", () => {
@@ -123,8 +130,8 @@ test("a reworded or different newer question takes the older's place: one card, 
     line("a3", "assistant", { text: ASK }),
     line("s3", "turnSummary", { status: "completed" }),
   ];
-  // The newest question is the hat's; the older one stays answerable in the transcript, unpinned.
-  expect(drawn(rows)).toEqual([QUESTION]);
+  // The newest question is the chat's last word in the transcript: nothing duplicates over the composer.
+  expect(drawn(rows)).toEqual([]);
   // Once another turn follows, the newest pins alone.
   const later = [...rows, peer("m4", "Pushed 4."), line("a4", "assistant", { text: "Noted." })];
   expect(drawn(later)).toEqual([QUESTION]);
@@ -147,9 +154,9 @@ test("six reworded askings of one merge decision pin as one card, the newest", (
     rows.push(line(`s${index}`, "turnSummary", { status: "completed" }));
   });
   const newest = "Should I retry the dev build once the build fleet answers again, or skip it?";
-  // The chat's last word: the hat holds it, nothing pins.
+  // The chat's last word: the transcript card holds it, nothing pins or duplicates in the hat.
   expect(pinned(rows)).toEqual([]);
-  expect(drawn(rows)).toEqual([newest]);
+  expect(drawn(rows)).toEqual([]);
   // Another turn later: it pins, alone; its Dismiss clears the stack.
   const later = [...rows, peer("m9", "Background task finished."), line("a9", "assistant", { text: "Waiting." })];
   const stack = pinned(later);
@@ -164,7 +171,7 @@ test("recap-only wrap-ups after a question never unpin it", () => {
   const recap = (id: string, superseded?: boolean): AcpmuxRow => ({
     ...line(id, "nextStep"),
     nextStep: {
-      ask: { tag: "wrap_up", recap: "Waiting on CI.", question: "", options: [], rest: "" },
+      ask: { tag: "wrap_up", question: "", options: [], rest: "" },
       ...(superseded && { superseded }),
     },
   });

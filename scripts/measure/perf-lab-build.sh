@@ -166,8 +166,8 @@ if [[ -n "$build_log" && -f "$build_log" ]]; then
 fi
 verdict="$("${builds[@]}" outcome --config "$config" --rc "$rc" --log "$out/reload.log" --log "$out/build.log")" \
   || infra "cannot read how reload.sh ended ($rc)"
-kind="$(sed -n 1p <<< "$verdict")"
-reason="$(sed -n 2p <<< "$verdict")"
+kind="$(sed -n 1p < <(printf '%s\n' "$verdict"))"
+reason="$(sed -n 2p < <(printf '%s\n' "$verdict"))"
 case "$kind" in
   ok) ;;
   commit) record_failed "$seconds" "$reason" ;;
@@ -188,7 +188,7 @@ digest="$("${builds[@]}" digest "$out/app.zip")"
 cp "$out/app.zip" "$zips/$digest.zip.tmp"
 mv "$zips/$digest.zip.tmp" "$zips/$digest.zip"
 defines=() names=()
-read -r -a names <<< "$(sed -n 3p <<< "$verdict")" || true
+read -r -a names < <(printf '%s\n' "$(sed -n 3p < <(printf '%s\n' "$verdict"))") || true
 for define in ${names[@]+"${names[@]}"}; do defines+=(--define "$define"); done
 "${builds[@]}" record --ledger "$ledger" --sha "$build_sha" --config "$config" --status ok --seconds "$seconds" \
   --digest "$digest" --app "$name" --job "${CMUX_CI_STEP_KEY:-}" ${defines[@]+"${defines[@]}"} > /dev/null

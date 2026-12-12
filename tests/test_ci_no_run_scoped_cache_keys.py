@@ -15,6 +15,11 @@ from feat-cmux-next pushes, and restore it everywhere else (.github/actions/zig-
 - a cache save (actions/cache, actions/cache/save, WarpBuilds/cache/save or
   ./.github/actions/cache-save) whose key names the run or the commit, and
 - a mlugg/setup-zig step that keeps its own per-run cache (it needs `use-cache: false`), and
+- a Swatinem/rust-cache step that can save under its environment hash. That hash covers every
+  toolchain `rustup toolchain list` shows, and pool runners keep different leftovers, so the key
+  changes with the runner: on 2026-12-05 cloud-journey-prod saved a new 667 MB entry every run
+  and no run restored one. It needs `add-rust-environment-hash-key: false` and a `shared-key` or
+  `key` built from its inputs (`hashFiles(...)` of the toolchain file and lockfile), and
 - a new cache save (those, or rust-cache) that a lane branch or pull request can run: its
   entry is read only by that ref again. tests/ci_per_ref_cache_saves_baseline.txt holds the
   ones from before this rule.
@@ -45,6 +50,7 @@ SAVES = (
     "./.github/actions/cache-save",
 )
 SETUP_ZIG = "mlugg/setup-zig@"
+RUST_CACHE = "Swatinem/rust-cache@"
 
 # Workflows whose schedule runs main's copy: a change here reaches production only through a
 # twin PR against main, so they keep setup-zig's cache until that lands.
@@ -99,6 +105,21 @@ def _label(path: Path) -> str:
     return path.name if path.parent == WORKFLOWS else f"{path.parent.name}/{path.name}"
 
 
+def _rust_cache_key_violations(where: str, inputs: dict) -> list[str]:
+    """A rust-cache step that can save must key on its inputs, not on the runner's toolchains."""
+    if str(inputs.get("save-if", "true")).strip().lower() == "false":
+        return []
+    if str(inputs.get("add-rust-environment-hash-key", "true")).strip().lower() != "false":
+        return [
+            f"{where}: rust-cache keys on the runner's toolchains; set `add-rust-environment-hash-key: false` "
+            "and a `shared-key` with hashFiles of the toolchain file and lockfile"
+        ]
+    named = f"{inputs.get('shared-key', '')} {inputs.get('key', '')}"
+    if "${{" not in named:
+        return [f"{where}: rust-cache without its environment hash needs a `shared-key` or `key` from its inputs"]
+    return []
+
+
 def findings() -> tuple[list[str], set[str]]:
     """Returns (violations, allowed entries that matched a step)."""
     violations: list[str] = []
@@ -118,6 +139,9 @@ def findings() -> tuple[list[str], set[str]]:
                         f"{where}: setup-zig keeps its own per-run cache; set `use-cache: false` "
                         "and add ./.github/actions/zig-global-cache after it"
                     )
+                continue
+            if uses.startswith(RUST_CACHE):
+                violations.extend(_rust_cache_key_violations(where, inputs))
                 continue
             if not uses.startswith(SAVES):
                 continue
@@ -147,6 +171,13 @@ class NoRunScopedCacheKeys(unittest.TestCase):
         self.assertFalse(RUN_SCOPED.search("x-${{ github.event.pull_request.base.sha_short }}"))
         self.assertFalse(RUN_SCOPED.search("x-${{ hashFiles('Cargo.lock') }}"))
 
+    def test_rust_cache_detector(self) -> None:
+        self.assertTrue(_rust_cache_key_violations("w", {"workspaces": "cmux-tui"}))
+        self.assertTrue(_rust_cache_key_violations("w", {"add-rust-environment-hash-key": False}))
+        self.assertFalse(_rust_cache_key_violations("w", {"save-if": False}))
+        self.assertFalse(_rust_cache_key_violations(
+            "w", {"add-rust-environment-hash-key": False, "shared-key": "x-${{ hashFiles('Cargo.lock') }}"}))
+
 
 
 # --- Per-ref saves -------------------------------------------------------------------------
@@ -158,8 +189,9 @@ class NoRunScopedCacheKeys(unittest.TestCase):
 # workflow's triggers), or be a rust-cache with a `save-if` that is. PER_REF_BASELINE lists the
 # saves that predate this rule. Shrink it; a new save never joins it.
 
+# nightly-next is a base ref here too: BASE_BRANCHES below says why (one long-lived ref, read by its own next push).
 BASE_REF = re.compile(
-    r"refs/heads/(feat-cmux-next|main)\b|ref_name\s*==\s*'(feat-cmux-next|main)'|default_branch"
+    r"refs/heads/(feat-cmux-next|main|nightly-next)\b|ref_name\s*==\s*'(feat-cmux-next|main|nightly-next)'|default_branch"
 )
 PR_REF = re.compile(r"github\.(base_ref|head_ref)\s*==")
 PER_REF_SAVERS = SAVES + ("Swatinem/rust-cache@",)
@@ -246,7 +278,7 @@ def per_ref_saves() -> list[str]:
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
                 # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key
-                # names the parked pull request head; cmux-next-ios-verify-requeue.yml lists the keys and never restores
+                # names the parked pull request head; cmux-next-ios-verify-auto.yml#requeue lists the keys and never restores
                 # the contents, so a per-pull-request copy holds no bytes in the 10 GB store.
                 if str(inputs.get("path", "")) == "${{ runner.temp }}/ios-verify-parked":
                     continue
@@ -292,6 +324,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 
     def test_detector_sees_both_shapes(self) -> None:
         self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/feat-cmux-next'"))
+        self.assertTrue(BASE_REF.search("github.ref == 'refs/heads/nightly-next'"))
+        self.assertFalse(BASE_REF.search("github.ref == 'refs/heads/lane/x'"))
         self.assertFalse(BASE_REF.search("github.event_name == 'push'"))
         self.assertTrue(_workflow_base_only({"on": {"push": {"branches": ["feat-cmux-next"]}, "schedule": []}}))
         self.assertFalse(_workflow_base_only({"on": {"push": {"branches": ["**"]}}}))
@@ -309,8 +343,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 # A UTC day bucket (`steps.rust-day.outputs.day`, from `date -u +%Y%m%d`) moves the key too, at most once a day:
 # cmux-tui/Cargo.lock changed 24 times in the 24 h to 2026-11-28 02:30Z, and each change saved another 1.75 GB
 # headless-debug entry into the 10 GB GitHub cache, evicting pull requests' web-bundle entries within ~25 min.
-# The two iOS ones get theirs in #55162; cloud-journey-prod runs main's copy on its schedule and needs a main twin PR. Drop the entries once they land.
-LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml", "cloud-journey-prod.yml"}
+# The two iOS ones get theirs in #55162. Drop the entries once they land.
+LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml"}
 
 
 def rust_cache_keys_without_lockfile() -> list[str]:

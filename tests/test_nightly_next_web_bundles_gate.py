@@ -22,6 +22,14 @@ import sys
 import tempfile
 import threading
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/request-nightly-next.sh"
@@ -77,10 +85,13 @@ class Fleet(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
+def git_env() -> dict[str, str]:
+    return {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
 def git(cwd: Path, *args: str) -> str:
-    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-           "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True,
+    return subprocess.run(["git", *args], cwd=cwd, env=git_env(), check=True, capture_output=True,
                           text=True).stdout.strip()
 
 
@@ -124,7 +135,7 @@ def scenario(green_sources: list[str], store_status: int | None = None,
             "C": commit(work, "import { v } from './v'\nimport { v } from './v'\n", "C"),
         }
         origin = tmp / "origin.git"
-        git(tmp, "init", "-q", "--bare", str(origin))
+        git_fixture_env.init_repo(origin, "--bare", cwd=tmp, env=git_env())
         git(work, "remote", "add", "origin", str(origin))
         git(work, "push", "-q", "origin", f"{shas['C']}:refs/heads/feat-cmux-next",
             f"{shas['A']}:refs/heads/nightly-next")

@@ -7,33 +7,30 @@ public import Observation
 /// value notifies nobody. A reader that needs every entry (`keys`,
 /// `entries`) observes `keysRevision` and the entries it reads.
 ///
-/// The slot of a key is made on its first read or write (an unobserved
-/// write), so a reader that looks before the key has a value still hears
-/// the first one. Slots of removed keys are kept until `compact()` (or a
-/// rewrite of the key), so readers of a removed key hear it come back.
-/// A `sparse` map makes no slot on a read (see `init(sparse:)`).
+/// One registrar serves every key: a key is observed through its own key path
+/// (`\.[observed: key]`), never through an object per key. An object per key made
+/// a sidebar row's tracking hold one access-list entry, one registrar and one
+/// lock per key it read; the row map then spent its time in the allocator, and
+/// with Chromium's allocator as the process's malloc zone, waiting on its lock
+/// on a loaded Mac (hang-watch 9d86377841, cmuxterm-hq).
+///
+/// A reader that looks before the key has a value still hears the first one,
+/// and a reader of a removed key hears it come back: observing a key path
+/// needs no value for its key. A key's first read makes its key path once (no
+/// object, registrar or lock); `removeSlot` and `compact` drop it with the key.
+/// A `sparse` map makes not even that on a read of an absent key (see `init(sparse:)`).
 @MainActor @Observable
 public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
-    @MainActor @Observable
-    final class Slot {
-        var value: Value?
-        init() {}
-        // A main-actor generic class needs a nonisolated deinit while the package targets macOS 14: the
-        // implicit isolated deinit crashes swift-frontend 6.3.3's Release inliner (EarlyPerfInliner,
-        // isCallerAndCalleeLayoutConstraintsCompatible) on its deallocating deinit. This one touches nothing.
-        nonisolated deinit {}
-    }
-
-    @ObservationIgnored private var slots: [Key: Slot] = [:]
-    /// The keys with a value, unobserved (`keys` observes `keysRevision` instead).
-    @ObservationIgnored private var present: Set<Key> = []
+    @ObservationIgnored private var values: [Key: Value] = [:]
+    /// Each key's key path, made once: a read then allocates nothing. Dropped with the key (`removeSlot`, `compact`).
+    @ObservationIgnored private var paths: [Key: KeyPath<ObservedMap, Value?>] = [:]
     /// Bumped when a key gets its first value or loses it.
     public private(set) var keysRevision: UInt64 = 0
 
-    /// A sparse map (few keys of many read ones ever have a value): a read of a key with no slot
-    /// observes `keysRevision` and makes no slot, so readers of thousands of absent keys (every tab's
-    /// title asking for a subagent name) cost one observation entry, not one slot and entry each;
-    /// they all re-run when some key gets its first value or loses it.
+    /// A sparse map (few keys of many read ones ever have a value): a read of a key with no value and no
+    /// key path observes `keysRevision` and makes nothing, so readers of thousands of absent keys (every tab's
+    /// title asking for a subagent name) cost one observation entry, not one each; they all re-run when some
+    /// key gets its first value or loses it.
     /// Leo's NIGHTLY a4a8e83, 2026-11-30: 152 ms in `_AccessList.addAccess` from `SubagentTabTitles.title(ofTab:)`.
     private let sparse: Bool
 
@@ -44,37 +41,36 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
     // isCallerAndCalleeLayoutConstraintsCompatible) on its deallocating deinit. This one touches nothing.
     nonisolated deinit {}
 
-    /// The value of `key` for a reader: its slot's, or for a sparse map's key with none, nil observing the key set.
-    private func read(_ key: Key) -> Value? {
-        if let slot = slots[key] { return slot.value }
-        if sparse { _ = keysRevision; return nil }
-        return slot(key).value
+    /// The key path a reader of `key` observes and a write of `key` notifies.
+    private subscript(observed key: Key) -> Value? { values[key] }
+
+    private func path(_ key: Key) -> KeyPath<ObservedMap, Value?> {
+        if let path = paths[key] { return path }
+        let path = \ObservedMap.[observed: key]
+        paths[key] = path
+        return path
     }
 
-    /// How many keys have a slot (tests).
-    var slotCount: Int { slots.count }
+    private func read(_ key: Key) -> Value? {
+        if sparse, paths[key] == nil, values[key] == nil { _ = keysRevision; return nil }
+        access(keyPath: path(key))
+        return values[key]
+    }
 
-    private func slot(_ key: Key) -> Slot {
-        if let slot = slots[key] { return slot }
-        let slot = Slot()
-        slots[key] = slot
-        return slot
+    private func write(_ key: Key, _ newValue: Value?) {
+        let old = values[key]
+        guard old != newValue else { return }
+        let presence = (old == nil) != (newValue == nil)
+        withMutation(keyPath: path(key)) {
+            if let newValue { values[key] = newValue } else { values.removeValue(forKey: key) }
+        }
+        if presence { keysRevision &+= 1 }
     }
 
     /// The value of `key`; observes `key` only.
     public subscript(key: Key) -> Value? {
         get { read(key) }
-        set {
-            // A removal of a key nobody read or wrote makes no slot.
-            guard newValue != nil || slots[key] != nil else { return }
-            let slot = slot(key)
-            guard slot.value != newValue else { return }
-            if (slot.value == nil) != (newValue == nil) {
-                keysRevision &+= 1
-                if newValue == nil { present.remove(key) } else { present.insert(key) }
-            }
-            slot.value = newValue
-        }
+        set { write(key, newValue) }
     }
 
     /// The value of `key` (the subscript as a call); observes `key` only.
@@ -83,50 +79,55 @@ public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
     /// The value of `key`, or `fallback` when it has none; observes `key` only.
     public subscript(key: Key, default fallback: @autoclosure () -> Value) -> Value {
         get { read(key) ?? fallback() }
-        set { self[key] = newValue }
+        set { write(key, newValue) }
     }
 
     /// The keys with a value (observes the key set, not the values).
     public var keys: [Key] {
         _ = keysRevision
-        return Array(present)
+        return Array(values.keys)
     }
 
     /// Every key with its value (observes the key set and every value).
     public var entries: [(key: Key, value: Value)] {
         _ = keysRevision
-        return slots.compactMap { key, slot in slot.value.map { (key, $0) } }
+        return values.map { key, value in
+            access(keyPath: path(key))
+            return (key, value)
+        }
     }
 
     /// Removes and returns the value of `key`.
     @discardableResult
     public func removeValue(forKey key: Key) -> Value? {
-        let old = slots[key]?.value
-        self[key] = nil
+        let old = values[key]
+        write(key, nil)
         return old
     }
 
-    /// Removes the slot for a key that is gone for good. A reader of the slot
-    /// is invalidated once before the slot itself is released.
+    /// The keys stored, unobserved (tests: a read stores nothing; an owner that bounds its map).
+    package var storedKeyCount: Int { values.count }
+    /// The keys with a made key path (tests: a sparse read makes none; removal and compaction drop them).
+    var slotCount: Int { paths.count }
+
+    /// Removes a key that is gone for good; a reader of it is invalidated once.
     func removeSlot(forKey key: Key) {
-        guard let slot = slots.removeValue(forKey: key) else { return }
-        if slot.value != nil {
-            keysRevision &+= 1
-            present.remove(key)
-            slot.value = nil
-        }
+        write(key, nil)
+        paths.removeValue(forKey: key)
     }
 
-    /// Drops the slots of keys without a value that nobody can be waiting on
-    /// for `keep` false (a pane or tab that is gone).
+    /// Drops the keys for `keep` false (a pane or tab that is gone); a reader of
+    /// one that had a value is invalidated once.
     public func compact(keeping keep: (Key) -> Bool) {
-        for (key, slot) in slots where !keep(key) {
-            if slot.value != nil {
-                keysRevision &+= 1
-                present.remove(key)
-                slot.value = nil
-            }
-            slots[key] = nil
-        }
+        for key in values.keys where !keep(key) { write(key, nil) }
+        for key in paths.keys where !keep(key) { paths.removeValue(forKey: key) }
+    }
+
+    /// Drops the keys for `keep` false WITHOUT notifying their readers: for a map of change counts whose dropped key's
+    /// reader must not re-run (an icon that left a cache: waking its readers would fetch it again). A reader of a dropped
+    /// key still hears that key's next write (its key path is the same value), and reads nil until then.
+    package func discard(keeping keep: (Key) -> Bool) {
+        for key in values.keys where !keep(key) { values.removeValue(forKey: key) }
+        for key in paths.keys where !keep(key) { paths.removeValue(forKey: key) }
     }
 }

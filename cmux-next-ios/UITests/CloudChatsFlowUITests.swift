@@ -1,13 +1,20 @@
 import XCTest
 
 /// "Open a running Cloud chat from iPhone", walked on the real screens with
-/// the app's mock data (CMUX_MOBILE_MOCK_AUTH, no live Mac link): Home's
-/// Cloud chats button, the sheet's first state, its recovery action, and the
+/// the app's mock data (CMUX_MOBILE_MOCK_AUTH, no live Mac link): the old Home's
+/// Cloud chats button (Home became the Chief tab, 2026-12-06; this walk comes back with Cloud), the sheet's first state, its recovery action, and the
 /// Cloud machine's connect states as `-cmux-mobile-recovery-gallery cloud`
 /// draws them. Each step prints one `ERGO` line (kind, what is on screen,
 /// whether it names a reason and an ETA, seconds since the tap) for the
 /// ergonomics count; the fleet step records the screen as it runs.
 final class CloudChatsFlowUITests: XCTestCase {
+    /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03: "also remove everything cloud related
+    /// on iOS. we will reimplement it at a much later time."): the Chief tab has no Cloud chats button. Kept for when Cloud comes back;
+    /// `NoCloudUITests` checks the app as it ships.
+    override func setUpWithError() throws {
+        throw XCTSkip("Cloud is removed from the iPhone app (CloudGate)")
+    }
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -40,11 +47,10 @@ final class CloudChatsFlowUITests: XCTestCase {
     func testCloudChatsFromHomeWithoutAMacLink() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
         app.launch()
         defer { app.terminate() }
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
         shot(app, "01-home")
 
@@ -102,18 +108,19 @@ final class CloudChatsFlowUITests: XCTestCase {
         app.launch()
         defer { app.terminate() }
         started = Date()
-        let failed = app.descendants(matching: .any)["cloudChats.connectFailed"].firstMatch
-        guard failed.waitForExistence(timeout: 30) else {
+        let wait = app.descendants(matching: .any)["cloudChats.connecting"].firstMatch
+        guard wait.waitForExistence(timeout: 30) else {
+            // Before: the gallery has no Cloud scene; the screen reads "Connecting…" alone.
+            ergo("wait", "Connecting… (CloudMachineChatsScreen)", reason: false, eta: false)
             shot(app, "04-no-cloud-gallery")
             throw XCTSkip("this build's gallery has no Cloud connect scene")
         }
         shot(app, "04-cloud-connect-gallery")
-        // The wait draws no words: no "Connecting to <machine> through <Mac>…", no seconds (Leo,
-        // 2026-11-24: "all the connecting... indicators ... nah let's not do that").
-        let words = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Connecting to atlas-dev through'"))
-        ergo("wait", "nothing drawn", reason: true, eta: true)
-        XCTAssertEqual(words.count, 0, "the Cloud wait still says it is connecting\n\(app.debugDescription)")
+        // The wait reads as one element: what it waits on, then its bound.
+        ergo("wait", wait.label, reason: wait.label.contains("through"), eta: wait.label.contains("up to"))
+        XCTAssertTrue(wait.label.contains("through") && wait.label.contains("up to"), "reason and ETA: \(wait.label)")
+        let failed = app.descendants(matching: .any)["cloudChats.connectFailed"].firstMatch
         XCTAssertTrue(failed.exists, "the timeout state\n\(app.debugDescription)")
-        ergo("state", "Couldn't connect, with its cause and no Retry (it reconnects on its own)", reason: true)
+        ergo("state", "Couldn't connect, with its cause and Retry", reason: true)
     }
 }

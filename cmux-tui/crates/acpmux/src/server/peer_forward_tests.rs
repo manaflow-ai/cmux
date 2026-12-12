@@ -47,6 +47,35 @@ async fn a_moved_chat_wakes_its_parked_destination_through_its_original_id() {
     crate::peer::test_dial::clear();
 }
 
+#[tokio::test]
+async fn moved_folder_trust_reads_follow_the_chat_and_writes_require_the_selected_owner() {
+    let dir = cmux_unix_socket::short_test_dir("acpmux-moved-trust");
+    let hub = Hub::started_lazily_for_test(dir.path(), 2).await;
+    let id = "moved-chat";
+    let meta = json!({
+        "schema": crate::store::META_SCHEMA, "id": id, "name": "moved", "harness": "fake",
+        "cwd": "/work", "status": "closed", "createdAt": 1, "updatedAt": 1,
+        "movedTo": {"host": "m0", "sessionId": id}
+    });
+    hub.insert_test_session(serde_json::from_value(meta).unwrap());
+
+    let params = json!({"sessionId": id});
+    let (peer, owner_id, _, moved) = demand_target(&hub, method::ACP_TRUST_GET, &params).unwrap();
+    assert!(moved);
+    assert_eq!(owner_id, id);
+    assert!(moved_trust_session(&hub, &params));
+    assert!(demand_target(&hub, method::ACP_TRUST_SET, &params).is_none());
+    assert!(Arc::ptr_eq(&peer, &explicit_trust_target(&hub, "m0", &params).unwrap()));
+    let stale = explicit_trust_target(&hub, "m1", &params).err().unwrap();
+    assert_eq!(stale.data.unwrap()["reason"], "trust.route_changed");
+
+    let at_limit = json!({
+        "sessionId": id, "_meta": {"acpmux": {"movedHops": crate::hub::MAX_MOVES_FOLLOWED}}
+    });
+    assert!(demand_target(&hub, method::ACP_TRUST_GET, &at_limit).is_none());
+    hub.begin_shutdown();
+}
+
 /// A saved prompt's `name` is never a session's: no peer gets the library's requests.
 #[test]
 fn saved_prompts_stay_on_this_daemon() {

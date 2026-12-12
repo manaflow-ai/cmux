@@ -48,11 +48,25 @@ pub struct Store {
     pub reexec_binary: String,
 }
 
-/// One manifest to apply.
+/// One manifest to apply (legacy detached Ed25519 signature).
 pub struct ApplyRequest<'a> {
     pub manifest: &'a [u8],
     pub signature: &'a [u8],
     pub keys: &'a [TrustedKey],
+    /// The machine's `server.channel`.
+    pub channel: &'a str,
+    /// The running `cmux` version.
+    pub running_cmux: &'a str,
+    /// The machine's roles; packages for other roles are skipped.
+    pub roles: &'a [&'a str],
+    pub now_ms: u64,
+}
+
+/// One hybrid `cmux-signed-envelope` manifest to apply.
+pub struct ApplyEnvelopeRequest<'a> {
+    pub envelope: &'a [u8],
+    pub keys: &'a [TrustedKey],
+    pub partners: &'a [cmux_signed_envelope::hybrid::Partner],
     /// The machine's `server.channel`.
     pub channel: &'a str,
     /// The running `cmux` version.
@@ -145,6 +159,73 @@ pub fn manifest_error(e: ManifestError) -> Error {
     }
 }
 
+/// Verifies a hybrid `cmux-signed-envelope` server manifest (`purpose == ENVELOPE_PURPOSE`),
+/// enforcing ML-DSA-87 partners and the persistent PQ ratchet, then parses and checks all
+/// manifest fields, channel, expiry, rollback, and sequence reuse rules.
+pub fn verify_envelope(
+    envelope: &[u8],
+    ctx: &VerifyContext<'_>,
+    partners: &[cmux_signed_envelope::hybrid::Partner],
+    ratchet_path: Option<&Path>,
+) -> std::result::Result<(manifest::Verified, Vec<u8>), ManifestError> {
+    let env_keys: Vec<cmux_signed_envelope::Key> = ctx
+        .keys
+        .iter()
+        .map(|k| (cmux_signed_envelope::key_id(&k.public_key), k.public_key))
+        .collect();
+    let payload = cmux_signed_envelope::open_with_partners_and_ratchet(
+        envelope,
+        &env_keys,
+        partners,
+        ratchet_path,
+    )
+    .map_err(|_| ManifestError::BadSignature)?;
+    let raw_doc: serde_json::Value =
+        serde_json::from_slice(&payload).map_err(|e| ManifestError::Parse(e.to_string()))?;
+    if raw_doc.get("purpose").and_then(serde_json::Value::as_str)
+        != Some(manifest::ENVELOPE_PURPOSE)
+    {
+        return Err(ManifestError::Invalid(format!(
+            "manifest envelope purpose must be {:?}",
+            manifest::ENVELOPE_PURPOSE
+        )));
+    }
+    let key_id = matched_envelope_key_id(envelope, &payload, ctx.keys)
+        .ok_or(ManifestError::BadSignature)?;
+    let verified = manifest::verify_payload_bytes(&payload, key_id, ctx)?;
+    Ok((verified, payload))
+}
+
+fn matched_envelope_key_id(envelope: &[u8], payload: &[u8], keys: &[TrustedKey]) -> Option<String> {
+    use base64::Engine as _;
+    #[derive(serde::Deserialize)]
+    struct EnvSig {
+        key_id: String,
+        #[serde(default)]
+        alg: Option<String>,
+        sig: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Env {
+        signatures: Vec<EnvSig>,
+    }
+    let env: Env = serde_json::from_slice(envelope).ok()?;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    for sig in env.signatures {
+        if sig.alg.is_some() {
+            continue;
+        }
+        let Ok(sig_bytes) = b64.decode(&sig.sig) else { continue };
+        if let Some(found) = keys.iter().find(|k| {
+            cmux_signed_envelope::ct_eq(&cmux_signed_envelope::key_id(&k.public_key), &sig.key_id)
+                && manifest::verify_ed25519_key(&k.public_key, payload, &sig_bytes)
+        }) {
+            return Some(found.id.clone());
+        }
+    }
+    None
+}
+
 impl Store {
     pub fn new(layout: &Layout) -> Store {
         Store {
@@ -167,6 +248,16 @@ impl Store {
 
     pub fn last_applied(&self) -> Result<Option<Applied>> {
         state::load_applied(&self.record)
+    }
+
+    /// Persistent one-way ML-DSA-87 PQ ratchet beside `updater.json` in `<state>/`.
+    pub fn pq_ratchet_path(&self) -> PathBuf {
+        self.record.with_file_name("pq-ratchet.json")
+    }
+
+    /// Persistent one-way upgrade ratchet from detached `.sig` to signed envelopes in `<state>/`.
+    pub fn manifest_ratchet_path(&self) -> PathBuf {
+        self.record.with_file_name("manifest-envelope-ratchet.json")
     }
 
     /// The packages of the current profile.
@@ -201,6 +292,21 @@ impl Store {
         }
     }
 
+    /// Refuses legacy detached-signature fallback if this channel's envelope upgrade ratchet is
+    /// armed or unreadable.
+    pub fn require_legacy_allowed(&self, channel: &str) -> Result<()> {
+        let scope = format!("server-manifest:{channel}");
+        let armed =
+            cmux_signed_envelope::upgrade_ratchet::is_armed(&self.manifest_ratchet_path(), &scope)
+                .map_err(Error::verification)?;
+        if armed {
+            return Err(Error::verification(format!(
+                "channel {channel} has already verified a signed envelope; refusing legacy detached signature downgrade"
+            )));
+        }
+        Ok(())
+    }
+
     /// Like [`Store::apply`], but a manifest that needs a newer `cmux` is
     /// an outcome: its verified `cmux` package is staged in the store and
     /// returned, so the caller can re-exec into it (decision SV-R2).
@@ -210,6 +316,7 @@ impl Store {
         fetcher: &dyn Fetch,
     ) -> Result<ApplyOutcome> {
         let _lock = StoreLock::acquire(&self.root)?;
+        self.require_legacy_allowed(req.channel)?;
         let last = self.last_applied()?;
         let ctx = VerifyContext {
             keys: req.keys,
@@ -220,10 +327,50 @@ impl Store {
         };
         let verified =
             manifest::verify(req.manifest, req.signature, &ctx).map_err(manifest_error)?;
-        let packages: Vec<&Package> = verified.manifest.packages_for(req.roles).collect();
+        self.apply_verified(verified, req.manifest, req.signature, req.roles, fetcher)
+    }
+
+    /// Verifies and applies a hybrid `cmux-signed-envelope` manifest, arming both the persistent
+    /// PQ ratchet and the one-way envelope upgrade ratchet so later runs refuse legacy `.sig`
+    /// downgrades.
+    pub fn apply_envelope_outcome(
+        &self,
+        req: &ApplyEnvelopeRequest<'_>,
+        fetcher: &dyn Fetch,
+    ) -> Result<ApplyOutcome> {
+        let _lock = StoreLock::acquire(&self.root)?;
+        let scope = format!("server-manifest:{}", req.channel);
+        let ratchet = self.manifest_ratchet_path();
+        let _ = cmux_signed_envelope::upgrade_ratchet::is_armed(&ratchet, &scope)
+            .map_err(Error::verification)?;
+        let last = self.last_applied()?;
+        let ctx = VerifyContext {
+            keys: req.keys,
+            now_ms: req.now_ms,
+            expected_channel: req.channel,
+            last_applied: last,
+            running_cmux: req.running_cmux,
+        };
+        let (verified, payload) =
+            verify_envelope(req.envelope, &ctx, req.partners, Some(&self.pq_ratchet_path()))
+                .map_err(manifest_error)?;
+        cmux_signed_envelope::upgrade_ratchet::arm(&ratchet, &scope)
+            .map_err(Error::verification)?;
+        self.apply_verified(verified, &payload, req.envelope, req.roles, fetcher)
+    }
+
+    fn apply_verified(
+        &self,
+        verified: manifest::Verified,
+        manifest_bytes: &[u8],
+        signature_bytes: &[u8],
+        roles: &[&str],
+        fetcher: &dyn Fetch,
+    ) -> Result<ApplyOutcome> {
+        let packages: Vec<&Package> = verified.manifest.packages_for(roles).collect();
         if verified.needs_newer_cmux {
             return self
-                .stage_newer_cmux(&verified, req.roles, fetcher)
+                .stage_newer_cmux(&verified, roles, fetcher)
                 .map(ApplyOutcome::NeedsNewerCmux);
         }
         fsx::ensure_dir(&self.store, 0o755)?;
@@ -255,8 +402,8 @@ impl Store {
         let input = profile::ProfileInput {
             generation: report.to,
             entries: &entries,
-            manifest: req.manifest,
-            signature: req.signature,
+            manifest: manifest_bytes,
+            signature: signature_bytes,
             manifest_sha256: &manifest_sha256,
         };
         profile::build(&self.store, &self.profiles, &input)?;

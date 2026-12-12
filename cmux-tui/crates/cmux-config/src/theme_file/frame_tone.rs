@@ -2,7 +2,7 @@
 //! the content card (the sidebar, the titlebar and the tab row under
 //! `appearance.titleAreaTone` Subtle Tone) mixes into the content's surface.
 //! Leo, 2026-11-23: "proper contrast that is only as contrasty as necessary and
-//! probably not much more to not fuck up themes and bgs".
+//! probably not much more to not mess up themes and bgs".
 //!
 //! The design system's ink ladder (hq `docs/design/design-system-decisions.md`,
 //! Fills) counts every tone as the share of ink in the result: frame 4, hover

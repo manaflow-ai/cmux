@@ -38,6 +38,7 @@ impl HubCarrier {
         // The first answer names the relay and the slot; each later authentication asks again,
         // which also refreshes the keys let in (a revoked machine is out by the next one).
         let answer = loop {
+            crate::pause_quiet::awake().await;
             if !self.key_current() {
                 tracing::warn!(
                     "hub carrier off: the node key is no longer this machine's; not registering"
@@ -45,7 +46,11 @@ impl HubCarrier {
                 return;
             }
             attempts += 1;
-            match self.tickets.register().await {
+            let got = tokio::select! {
+                res = self.tickets.register() => res,
+                () = crate::pause_quiet::entered() => continue,
+            };
+            match got {
                 Ok(answer) => break answer,
                 Err(e) => {
                     self.set_serve_reason(Some(OfflineReason::CredentialUnavailable));
@@ -69,7 +74,10 @@ impl HubCarrier {
                     } else {
                         tracing::debug!("hub carrier: no register ticket yet: {e}");
                     }
-                    tokio::time::sleep(wait).await;
+                    tokio::select! {
+                        () = tokio::time::sleep(wait) => {}
+                        () = crate::pause_quiet::entered() => continue,
+                    }
                     wait = (wait * 2).min(REGISTER_WAIT_MAX);
                 }
             }
@@ -94,16 +102,14 @@ impl HubCarrier {
                 self.ticket_cache.clone().premint_until(Arc::downgrade(&self.alive)),
             );
         }
+        crate::pause_quiet::awake().await;
         // Beside it, the nearest placed relay, held as long as this registration lives
         // (`hub_carrier_placed.rs`); none placed, none measured reachable: nothing more.
-        let _placed = match self.nearest.nearest(&answer.placed).await {
-            Some(_) => Some(self.clone().hold_placed(
-                websocket,
-                self.nearest.ranked(&answer.placed),
-                answer.clone(),
-            )),
-            None => None,
-        };
+        // One placed but none reachable yet: the hold measures again until one is.
+        self.nearest.nearest(&answer.placed).await;
+        let _placed = (!answer.placed.is_empty()).then(|| {
+            self.clone().hold_placed(websocket, self.nearest.ranked(&answer.placed), answer.clone())
+        });
         let mut first = Some(Zeroizing::new(answer.ticket.clone()));
         let mut full = rehome::Full::default();
         loop {
@@ -152,102 +158,141 @@ impl HubCarrier {
             }
         };
         let first = Arc::new(Mutex::new(first));
-        let credentials = {
-            let tickets = self.tickets.clone();
-            let allowed = allowed.clone();
-            let services = self.peer_services.clone();
-            RelayCredentialSource::callback(move || {
-                let first = first.lock().unwrap_or_else(|e| e.into_inner()).take();
-                let tickets = tickets.clone();
-                let allowed = allowed.clone();
-                let services = services.clone();
-                async move {
-                    if let Some(ticket) = first {
-                        return Ok(ticket.to_string());
-                    }
-                    let answer = tickets
-                        .register()
-                        .await
-                        .inspect_err(|e| log_ticket_renewal_failure("Register", e))?;
-                    set_allowed(&allowed, &answer.peers);
-                    set_peer_services(&services, &answer);
-                    Ok::<_, String>(answer.ticket)
-                }
-            })
-        };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         // Direct circuits are admitted as this registration's relay circuits are.
         self.direct.set_incoming(&incoming);
-        let registration = spawn_relay_daemon_registration(
-            incoming,
-            RelayDaemonConfig {
-                endpoint,
-                slot: slot.to_owned(),
-                ticket: String::new(),
-                maximum_frame_bytes: MAX_FRAME_BYTES,
-                control_timeout: self.timings.control,
-            },
-            credentials,
-            "acpmux hub carrier",
-        );
-        let registration: RelayDaemonRegistration = match registration {
-            Ok(registration) => registration,
-            Err(e) => {
-                tracing::warn!("hub carrier off: {e}");
-                return Served::Stop;
-            }
-        };
-        tracing::info!("hub carrier: serving on the relay as {}", self.identity().fingerprint());
-        // Held until this task is aborted ([`HubServe`]'s drop) or the key is replaced, which
-        // drops it and unregisters.
-        let mut state = registration.state();
-        let _registration = registration;
-        let mut every = tokio::time::interval(self.timings.key_check);
-        every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // False once the registration's task ended (only at shutdown, which the drop does).
-        let mut reporting = true;
-        // Since when the relay has not held the registration (a refusal, no answer, or the first
-        // attempt still running); a missing ticket is the platform's, never the relay's.
-        let mut down_since = Some(tokio::time::Instant::now());
-        loop {
-            let now = state.borrow_and_update().clone();
-            self.set_serve_reason(now.reason().map(|_| OfflineReason::CredentialUnavailable));
-            match now {
-                RegistrationState::Registered => {
-                    down_since = None;
-                    *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) =
-                        Some(relay.to_owned());
+        'serve: loop {
+            if crate::pause_quiet::quiet() {
+                tokio::select! {
+                    () = crate::pause_quiet::awake() => {}
+                    () = self.rekeyed.notified() => {}
                 }
-                RegistrationState::CredentialUnavailable { .. } => down_since = None,
-                // Busy (503, 429) is full, not down: with another relay to go to, go there now.
-                RegistrationState::RelayBusy { retry_after, .. } if relays > 1 => {
-                    *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) = None;
-                    return Served::Full(retry_after);
+                if self.generation.load(Ordering::SeqCst) != generation {
+                    return Served::Stop;
                 }
-                RegistrationState::Registering
-                | RegistrationState::RelayUnavailable { .. }
-                | RegistrationState::RelayBusy { .. } => {
-                    *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) = None;
-                    down_since.get_or_insert_with(tokio::time::Instant::now);
+                if !self.key_current() {
+                    tracing::warn!("hub carrier: the node key was replaced; unregistering");
+                    return Served::Stop;
                 }
+                continue;
             }
-            let rehome_at =
-                down_since.filter(|_| relays > 1).map(|since| since + self.timings.rehome_after);
-            tokio::select! {
-                () = sleep_until_some(rehome_at), if rehome_at.is_some() => return Served::Rehome,
-                _ = every.tick() => {}
-                () = self.rekeyed.notified() => {}
-                changed = state.changed(), if reporting => {
-                    reporting = changed.is_ok();
-                    continue;
+            let credentials = {
+                let first = first.clone();
+                let tickets = self.tickets.clone();
+                let allowed = allowed.clone();
+                let services = self.peer_services.clone();
+                RelayCredentialSource::callback(move || {
+                    let first = first.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    let tickets = tickets.clone();
+                    let allowed = allowed.clone();
+                    let services = services.clone();
+                    async move {
+                        if let Some(ticket) = first {
+                            return Ok(ticket.to_string());
+                        }
+                        let answer = tickets
+                            .register()
+                            .await
+                            .inspect_err(|e| log_ticket_renewal_failure("Register", e))?;
+                        set_allowed(&allowed, &answer.peers);
+                        set_peer_services(&services, &answer);
+                        Ok::<_, String>(answer.ticket)
+                    }
+                })
+            };
+            let registration = spawn_relay_daemon_registration(
+                incoming.clone(),
+                RelayDaemonConfig {
+                    endpoint: endpoint.clone(),
+                    slot: slot.to_owned(),
+                    ticket: String::new(),
+                    maximum_frame_bytes: MAX_FRAME_BYTES,
+                    control_timeout: self.timings.control,
+                },
+                credentials,
+                "acpmux hub carrier",
+            );
+            let registration: RelayDaemonRegistration = match registration {
+                Ok(registration) => registration,
+                Err(e) => {
+                    tracing::warn!("hub carrier off: {e}");
+                    return Served::Stop;
                 }
-            }
-            if self.generation.load(Ordering::SeqCst) != generation {
-                return Served::Stop;
-            }
-            if !self.key_current() {
-                tracing::warn!("hub carrier: the node key was replaced; unregistering");
-                return Served::Stop;
+            };
+            tracing::info!(
+                "hub carrier: serving on the relay as {}",
+                self.identity().fingerprint()
+            );
+            // Held until this task is aborted ([`HubServe`]'s drop), the machine pauses
+            // (`pause_quiet.rs`), or the key is replaced, which closes the relay sockets cleanly.
+            let mut state = registration.state();
+            let mut every = tokio::time::interval(self.timings.key_check);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            // False once the registration's task ended (only at shutdown, which the drop does).
+            let mut reporting = true;
+            // Since when the relay has not held the registration (a refusal, no answer, or the first
+            // attempt still running); a missing ticket is the platform's, never the relay's.
+            let mut down_since = Some(tokio::time::Instant::now());
+            loop {
+                let now = state.borrow_and_update().clone();
+                self.set_serve_reason(now.reason().map(|_| OfflineReason::CredentialUnavailable));
+                match now {
+                    RegistrationState::Registered => {
+                        down_since = None;
+                        *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) =
+                            Some(relay.to_owned());
+                    }
+                    RegistrationState::CredentialUnavailable { .. } => down_since = None,
+                    // Busy (503, 429) is full, not down: with another relay to go to, go there now.
+                    RegistrationState::RelayBusy { retry_after, .. } if relays > 1 => {
+                        *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) = None;
+                        return Served::Full(retry_after);
+                    }
+                    RegistrationState::Registering
+                    | RegistrationState::RelayUnavailable { .. }
+                    | RegistrationState::RelayBusy { .. } => {
+                        *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) = None;
+                        down_since.get_or_insert_with(tokio::time::Instant::now);
+                    }
+                }
+                // Handing over (`hub_carrier_handover.rs`): the relay dropped this registration, as it
+                // does when the next daemon's registers the slot. Registering again would take the
+                // slot back from it, so this carrier stops here.
+                if self.handover.on() && !matches!(now, RegistrationState::Registered) {
+                    tracing::info!("hub carrier: the next daemon's registration replaced this one");
+                    self.handover.end();
+                    return Served::Stop;
+                }
+                let rehome_at = down_since
+                    .filter(|_| relays > 1)
+                    .map(|since| since + self.timings.rehome_after);
+                tokio::select! {
+                    () = crate::pause_quiet::entered() => {
+                        *self.serving_on.write().unwrap_or_else(|e| e.into_inner()) = None;
+                        tracing::info!("hub carrier: closing relay registration while machine pauses");
+                        let _ = tokio::time::timeout(
+                            // timeout: best-effort close of a registration the pause already abandons; it re-registers on wake, so a slow close is cut at 300 ms
+                            Duration::from_millis(300),
+                            registration.shutdown(),
+                        )
+                        .await;
+                        continue 'serve;
+                    }
+                    () = sleep_until_some(rehome_at), if rehome_at.is_some() => return Served::Rehome,
+                    _ = every.tick() => {}
+                    () = self.rekeyed.notified() => {}
+                    changed = state.changed(), if reporting => {
+                        reporting = changed.is_ok();
+                        continue;
+                    }
+                }
+                if self.generation.load(Ordering::SeqCst) != generation {
+                    return Served::Stop;
+                }
+                if !self.key_current() {
+                    tracing::warn!("hub carrier: the node key was replaced; unregistering");
+                    return Served::Stop;
+                }
             }
         }
     }
@@ -295,7 +340,7 @@ impl HubCarrier {
                 }
             })
         };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         match spawn_relay_daemon_registration(
             incoming,
             RelayDaemonConfig {

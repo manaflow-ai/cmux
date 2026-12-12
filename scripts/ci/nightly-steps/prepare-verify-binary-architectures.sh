@@ -23,8 +23,8 @@ do
     [ "$archs" = "$NIGHTLY_VARIANT" ]
   fi
 done
-# The cmux-next nightly carries the OptChat Chief with the app's slices.
-if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" ]]; then
+# The cmux-next nightly and RC carry the OptChat Chief with the app's slices.
+if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" || "$CHANNEL_RELEASE_TAG" == "rc" ]]; then
   for helper in optchat-chief cmux-mobile-host; do
     binary="$APP/Contents/Resources/bin/$helper"
     # The iPhone host is a stale part, not a hold (app-bundle-chief-and-mobile-host.sh noted it), unless
@@ -42,6 +42,18 @@ if [[ "$CHANNEL_RELEASE_TAG" == "nightly-next" ]]; then
       [ "$archs" = "$NIGHTLY_VARIANT" ]
     fi
   done
+  # Cloud v2 bridge (bun --compile, universal on RC/release, arm64 on nightly-next).
+  bridge="$APP/Contents/Resources/bin/cmux-cloud-v2-bridge"
+  if [ -e "$bridge" ]; then
+    [ -x "$bridge" ] || { echo "$CHANNEL_RELEASE_TAG bin/cmux-cloud-v2-bridge is not executable" >&2; exit 1; }
+    archs="$(lipo -archs "$bridge")"
+    echo "$bridge: $archs"
+    if [ "$NIGHTLY_VARIANT" = "universal" ]; then
+      [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
+    else
+      [ "$archs" = "$NIGHTLY_VARIANT" ]
+    fi
+  fi
   # And the Screen Sharing helper (plans/cmux-next/screen-sharing-helper.md), named per channel.
   # A helper that failed to build is a stale part (app-bundle-chief-and-mobile-host.sh noted it), not a hold,
   # unless vars.NIGHTLY_COMPONENT_GATES is block.

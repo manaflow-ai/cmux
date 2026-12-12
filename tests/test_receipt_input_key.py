@@ -142,8 +142,10 @@ class StepReceiptTest(unittest.TestCase):
     def test_the_key_command_is_the_step_the_workflow_runs(self):
         # The workflow file is not a row of a step's list (an edit to another step must not change this step's
         # key), so the command in the key has to be the step's own, held equal here.
-        node = next(step["with"]["node-version"] for step in self.steps
-                    if str(step.get("uses", "")).startswith("actions/setup-node@"))
+        # #44131: every setup-node reads the one Node pin file, so the key's Node is that file's version.
+        setup = next(step for step in self.steps if str(step.get("uses", "")).startswith("actions/setup-node@"))
+        self.assertEqual(setup["with"].get("node-version-file"), ".node-version")
+        node = (HERE.parent / ".node-version").read_text().strip()
         for step_id, check in self.checks.items():
             step = self.steps[self.ids.index(step_id)]
             spec = rik.CHECKS[check]

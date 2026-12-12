@@ -281,7 +281,8 @@ fn reveal_a_column_wider_than_the_view_aligns_its_left_edge_or_keeps_the_pane_vi
     }
     let mut state = settled_never(&strip, "0");
     focus_key(&mut state, "a");
-    assert_eq!(state.spring.target, wide.min_x());
+    // pa 416...1112: least scroll that reveals pa instead of snapping to wide.min_x() (416).
+    assert_eq!(state.spring.target, left.max_x() + 8. - 1000.);
     run_to_rest(&mut state);
     focus_key(&mut state, "b");
     // pb 1120...1816: least scroll that shows it.
@@ -290,7 +291,155 @@ fn reveal_a_column_wider_than_the_view_aligns_its_left_edge_or_keeps_the_pane_vi
     focus_key(&mut state, "b");
     assert_eq!(state.spring.target, right.max_x() + 8. - 1000.);
     focus_key(&mut state, "a");
-    assert_eq!(state.spring.target, wide.min_x());
+    // Scrolling back aligns pa's leading edge with padding (408).
+    assert_eq!(state.spring.target, left.min_x() - 8.);
+}
+
+#[test]
+fn reveal_already_visible_pane_in_partially_clipped_column_does_not_scroll() {
+    // c0: 8..408, c1: 416..1216 (800 pt, NOT wide in 1000 pt viewport), split into pa (416..696),
+    // pb (704..996, within the 8 pt padding margin of the right edge), pc (1004..1216).
+    let mut strip = ColumnStrip::new(1000., 1224., 8.);
+    let c0 = Rect::new(8., 0., 400., 600.);
+    let c1 = Rect::new(416., 0., 800., 600.);
+    let pa = Rect::new(416., 0., 280., 600.);
+    let pb = Rect::new(704., 0., 292., 600.);
+    let pc = Rect::new(1004., 0., 212., 600.);
+    strip.push_framed(c("0"), c0, &[(p("0"), c0)]);
+    strip.push_framed(c("1"), c1, &[(p("a"), pa), (p("b"), pb), (p("c"), pc)]);
+
+    for mode in [CenterFocusedColumn::Never, CenterFocusedColumn::OnOverflow] {
+        let mut state = settled(&strip, "0", mode);
+        assert_eq!(state.spring.target, 0.);
+        // Entering c1 on already-visible pa keeps 0 px scroll even though c1 clips at 1000.
+        focus_key(&mut state, "a");
+        assert_eq!(state.spring.target, 0., "mode {mode:?}");
+        // Switching inside the same partially clipped column to already-visible pb (max_x = 996)
+        // also keeps 0 px scroll.
+        focus_key(&mut state, "b");
+        assert_eq!(state.spring.target, 0., "mode {mode:?}");
+    }
+
+    // Explicit Center still centers the whole column when asked directly.
+    let mut centered = settled_never(&strip, "a");
+    centered.reduce(ColumnScrollEvent::Center { pane: p("a"), animated: false });
+    assert_eq!(centered.spring.target, strip.clamp(c1.mid_x() - 500.));
+
+    // Same-column pane switch under Always keeps an uncentered (clicked) column in place.
+    let mut always = settled(&strip, "0", CenterFocusedColumn::Always);
+    focus(&mut always, "a", ColumnFocusSource::Pointer, false);
+    assert_eq!(always.spring.target, 0.);
+    focus_key(&mut always, "b");
+    assert_eq!(always.spring.target, 0.);
+}
+
+#[test]
+fn reveal_already_visible_pane_respects_leading_and_trailing_covers() {
+    // 1000 pt viewport with 200 pt leading cover and 100 pt trailing cover -> 700 pt uncovered.
+    let mut strip = ColumnStrip::new(1000., 1800., 8.);
+    strip.leading_cover = 200.;
+    strip.trailing_cover = 100.;
+    let c0 = Rect::new(208., 0., 900., 600.);
+    let pa = Rect::new(208., 0., 300., 600.);
+    let pb = Rect::new(516., 0., 380., 600.); // max_x = 896 <= 900 (uncovered end at offset 0)
+    let pc = Rect::new(904., 0., 204., 600.); // overflows trailing cover at offset 0
+    strip.push_framed(c("0"), c0, &[(p("a"), pa), (p("b"), pb), (p("c"), pc)]);
+    let mut state = settled_never(&strip, "a");
+    assert_eq!(state.spring.target, 0.);
+    focus_key(&mut state, "b");
+    assert_eq!(state.spring.target, 0.);
+    focus_key(&mut state, "c");
+    // Uncovered window end must reach pc.max_x + 8 = 1116 -> offset = 1116 - 700 - 200 = 216.
+    assert_eq!(state.spring.target, 216.);
+    run_to_rest(&mut state);
+    // Focus back to pa (min_x = 208 < uncovered start 216 + 200 = 416) -> 208 - 8 - 200 = 0.
+    focus_key(&mut state, "a");
+    assert_eq!(state.spring.target, 0.);
+}
+
+#[test]
+fn reveal_off_right_and_off_left_panes_in_split_column_scroll_minimally() {
+    // c0: 8..408, c1: 416..1316 (900 pt, NOT wide in 1000 pt viewport),
+    // split into pa (416..700), pb (708..1050), pc (1058..1316), c2: 1324..1824.
+    let mut strip = ColumnStrip::new(1000., 1832., 8.);
+    let c0 = Rect::new(8., 0., 400., 600.);
+    let c1 = Rect::new(416., 0., 900., 600.);
+    let pa = Rect::new(416., 0., 284., 600.);
+    let pb = Rect::new(708., 0., 342., 600.);
+    let pc = Rect::new(1058., 0., 258., 600.);
+    let c2 = Rect::new(1324., 0., 500., 600.);
+    strip.push_framed(c("0"), c0, &[(p("0"), c0)]);
+    strip.push_framed(c("1"), c1, &[(p("a"), pa), (p("b"), pb), (p("c"), pc)]);
+    strip.push_framed(c("2"), c2, &[(p("2"), c2)]);
+
+    // Off-right pane pb: scrolls only until pb.max_x + 8 fits (58), not c1.max_x + 8 (324).
+    let mut state = settled_never(&strip, "0");
+    focus_key(&mut state, "b");
+    assert_eq!(state.spring.target, pb.max_x() + 8. - 1000.);
+    assert!(state.spring.target < c1.max_x() + 8. - 1000.);
+
+    // Reveal event also uses minimal pane-rect fit.
+    let mut revealed = settled_never(&strip, "0");
+    revealed.reduce(ColumnScrollEvent::Reveal { pane: p("b"), animated: false });
+    assert_eq!(revealed.spring.target, pb.max_x() + 8. - 1000.);
+
+    // Off-left pane pb from scrolled-right c2 (offset = 832):
+    // focusing already-visible pc stays at 832; focusing pb scrolls only to pb.min_x - 8 (700),
+    // not c1.min_x - 8 (408).
+    let mut right = settled_never(&strip, "2");
+    assert_eq!(right.spring.target, 832.);
+    focus_key(&mut right, "c");
+    assert_eq!(right.spring.target, 832.);
+    focus_key(&mut right, "b");
+    assert_eq!(right.spring.target, pb.min_x() - 8.);
+    assert!(right.spring.target > c1.min_x() - 8.);
+}
+
+#[test]
+fn reveal_wide_column_and_wider_than_viewport_pane_shift_minimally() {
+    // Wide column c1 (416..1816) with side-by-side pa (416..950) and pb (958..1816).
+    let mut strip = ColumnStrip::new(1000., 2232., 8.);
+    let c0 = Rect::new(8., 0., 400., 600.);
+    let c1 = Rect::new(416., 0., 1400., 600.);
+    let pa = Rect::new(416., 0., 534., 600.);
+    let pb = Rect::new(958., 0., 858., 600.);
+    let c2 = Rect::new(1824., 0., 400., 600.);
+    strip.push_framed(c("0"), c0, &[(p("0"), c0)]);
+    strip.push_framed(c("1"), c1, &[(p("a"), pa), (p("b"), pb)]);
+    strip.push_framed(c("2"), c2, &[(p("2"), c2)]);
+
+    let mut state = settled_never(&strip, "0");
+    // pa fits at offset 0 -> 0 px scroll (never snaps to c1.min_x = 416).
+    focus_key(&mut state, "a");
+    assert_eq!(state.spring.target, 0.);
+    // Focusing pb from 0 shifts minimally to pb.max_x + 8 - 1000 = 824.
+    focus_key(&mut state, "b");
+    assert_eq!(state.spring.target, pb.max_x() + 8. - 1000.);
+
+    // A pane wider than the viewport stays put when it already covers the viewport,
+    // and left-aligns only when it does not.
+    let mut huge = ColumnStrip::new(1000., 2000., 8.);
+    let wide_col = Rect::new(200., 0., 1400., 600.);
+    huge.push_framed(c("1"), wide_col, &[(p("a"), wide_col)]);
+    let huge_state = settled_never(&huge, "a");
+    assert_eq!(huge_state.spring.target, 200.);
+    // Manually parked inside the huge pane (covering 400..1400): sync leaves it at 400.
+    assert_eq!(target(0, Some(p("a")), 400., CenterFocusedColumn::Never, None, &huge), 400.);
+    // Parked past the huge pane's start (covering 0..1000, missing 0..200): left-aligns to 200.
+    assert_eq!(target(0, Some(p("a")), 0., CenterFocusedColumn::Never, None, &huge), 200.);
+}
+
+#[test]
+fn reveal_zero_width_clipped_pane_frame_falls_back_to_column_frame() {
+    let mut strip = ColumnStrip::new(1000., 1640., 8.);
+    let c0 = Rect::new(8., 0., 400., 600.);
+    let c1 = Rect::new(416., 0., 800., 600.);
+    let sentinel = Rect::new(416., 0., 0., 600.);
+    strip.push_framed(c("0"), c0, &[(p("0"), c0)]);
+    strip.push_framed(c("1"), c1, &[(p("1"), sentinel)]);
+    let mut state = settled_never(&strip, "0");
+    focus_key(&mut state, "1");
+    assert_eq!(state.spring.target, c1.max_x() + 8. - 1000.);
 }
 
 #[test]
@@ -1022,6 +1171,51 @@ fn rows_a_close_clamps_the_vertical_camera() {
     });
     assert_eq!(scroll.state.spring.value, 208.);
     assert_eq!(scroll.state.spring.target, 208.);
+}
+
+#[test]
+fn rows_vertical_focus_scrolls_minimally_to_focused_pane_not_whole_row() {
+    // 600 pt tall column at y = 100 with two 500 pt rows (gap 8, content 1008):
+    // r1 (100..600) split vertically into p1 (100..346) and p2 (354..600);
+    // r2 (608..1108) split vertically into p3 (608..854) and p4 (862..1108).
+    let make_rows = || {
+        let mut raw = ColumnStrip::new(600., 1008., 8.);
+        raw.push_framed(
+            1,
+            Rect::new(0., 100., 500., 500.),
+            &[(20_001, Rect::new(0., 100., 500., 246.)), (20_002, Rect::new(0., 354., 500., 246.))],
+        );
+        raw.push_framed(
+            2,
+            Rect::new(0., 608., 500., 500.),
+            &[(20_003, Rect::new(0., 608., 500., 246.)), (20_004, Rect::new(0., 862., 500., 246.))],
+        );
+        raw
+    };
+    let mut scroll = RowScroll::new();
+    let sync_row = |scroll: &mut RowScroll, pane: PaneId| {
+        let strip = scroll.strip(make_rows(), 100.);
+        scroll.state.reduce(ColumnScrollEvent::Sync {
+            strip,
+            focused: Some(pane),
+            source: ColumnFocusSource::Keyboard,
+            animated: false,
+            reveals: true,
+            anchor: None,
+            keeps_view: false,
+        });
+    };
+    sync_row(&mut scroll, 20_001);
+    assert_eq!(scroll.state.spring.target, 0.);
+    // Focus p3 (transposed 508..754): scrolls only until p3 + 8 fits (162), not whole r2 (408).
+    sync_row(&mut scroll, 20_003);
+    assert_eq!(scroll.state.spring.target, 162.);
+    // Focus p2 inside partially clipped r1 (transposed 254..500, already inside 162..762): 0 px.
+    sync_row(&mut scroll, 20_002);
+    assert_eq!(scroll.state.spring.target, 162.);
+    // Focus p1 (transposed 0..246, overflows top): scrolls back to 0.
+    sync_row(&mut scroll, 20_001);
+    assert_eq!(scroll.state.spring.target, 0.);
 }
 
 /// A key press's trade (`keeps_view`, Swift `keptColumn`): the anchor stays where it shows and nothing

@@ -22,7 +22,7 @@ windows.
 - Gallery: `browser-chrome.toolbar`, `browser-chrome.suggestions`,
   `browser-chrome.page-info.site-settings`, `.site-data`, `.certificate` (area Browser chrome,
   Experimental until the React chrome ships). Each has a Look option.
-- The Import Cookies card (its own section below): gallery `browser-chrome.cookie-import`, same area, with a Look option.
+- The Import Cookies card (its own section below): native AppKit, no gallery entry.
 
 The native sources these match: `UI/OmnibarStyle.swift`, `OmnibarMetrics.swift`,
 `BrowserToolbarLayout.swift`, `BrowserToolbarButton.swift`, `BrowserToolbarPolicy.swift`,
@@ -183,39 +183,43 @@ window's site), `exportCertificate {index}`, `close`. Escape closes every window
 ## Import Cookies card
 
 The card at the bottom of a browser page that offers to bring cookies over from the most used
-browser on this Mac (`webviews/src/browser-chrome/cookie-import/CookieImportCard.tsx`, page
-`pages/cookie-import`, host `CmuxNextBrowser/UI/BrowserCookieImportCard.swift`, gallery
-`browser-chrome.cookie-import`). Leo, 2026-11-07: "this looks kind of ugly, to be honest. Like
+browser on this Mac (`CmuxNextBrowser/UI/BrowserCookieImportCard.swift`). Native AppKit since
+2026-12-01: it floats on the window's overlay host above every pane, and overlays on native
+surfaces are drawn natively (Lawrence, 2026-12-01: "is this a webview? if so we need to make it
+native swift"; `WebviewOverlayCallSiteTests` lists the web overlays left). Until then its line and answers
+were a transparent WebKit page (`pages/cookie-import`) inside the native glass. Leo, 2026-11-07: "this looks kind of ugly, to be honest. Like
 this isn't styled well." The native card drew two labels and buttons of two different kinds,
 with Don't Show Again as loose gray text at another height.
 Leo, 2026-11-08: "i dont like this. 1. looks bad. 2. not glass. 3. talks about too much
-irrelevant shit". It is a toast now, with one line, drawn on the glass the window's toasts use
+irrelevant stuff". It is a toast now, with one line, drawn on the glass the window's toasts use
 (cmux-design-references `claude/live/sidebar-mobile-promo-banner`: an icon, one line, a link and
 a close button; `cursor/live/import-nudge-dismiss-on-hover`: a quiet nudge with a close button,
 not a banner).
 
-- **Surface.** The native card is the toast surface's glass (`SurfaceRole.toast`: the neutral
-  glass, the theme-tinted veil and rim, radius 9, opaque under Reduce Transparency). This is the
-  material the window's toasts draw on the same overlay host, with the popups' elevation-2
-  shadow. The page draws only the line and the answers on it. Width: the pane's, at most 7/8 of
-  the palette width (560 at Standard), so the English line and its answers fit on one row.
-- **Layout (Standard density).** One row, padding 8, 12 at the leading edge. The browser's app
-  icon is 20 and sits 8 before the line. The line is in the body step (13), and wraps to a second
-  line before it cuts a word. The answers follow at the trailing edge as one group. In a narrow
-  pane, or with longer labels, the group wraps under the line, still at the trailing edge.
-- **Answers.** These use the toast's grammar (toasts.css): clear text with the hover fill only
-  under the pointer. Never for Chrome is in the secondary ink, Import… is bold in the ink, and
-  one Not now button dismisses it for 30 days. No key hints: the card never takes focus,
-  so Return and Escape stay the page's.
+- **Surface.** The native card is the surface the window's toasts draw on the same overlay host,
+  made by the same code (`Glass.makeSurface(toastOf:)`): the shared hover surface
+  (`HoverSurfaceLook`, the solid popup surface with its hairline by default, as the terminal's
+  selection hint), else the toast glass a toast style or Debug Settings picks (`SurfaceRole.toast`,
+  radius 9, opaque under Reduce Transparency), with the popups' elevation-2 shadow. The line's
+  color fits that ground. Until 2026-12-02 the shared helper missed the hover surface, and the
+  card drew clear glass beside the dark selection hint. The line and the answers are native views on it. Width: the pane's, at most 7/8 of
+  the palette width (560 at Standard).
+- **Layout (Standard density).** Padding 12 on every side. The browser's app icon is 32 and sits
+  12 before the line. The line is `Typography.cardTitle` (the title's weight) and wraps to a
+  second line, then ends with an ellipsis. The answers sit on their own row under the line, at
+  the trailing edge, 8 apart, so the line never squeezes beside three buttons.
+- **Answers.** The window toasts' own buttons (`CmuxToastButton`): Never for Chrome is quiet text in
+  the secondary ink, Not now quiet text on a faint fill, and Import… filled with the accent. Each
+  takes the first click (the card's window is never key) and lights under the pointer. When the
+  row does not fit (a narrow pane, longer labels), the answers stack at the trailing edge. No key
+  hints: the card never takes focus, so Return and Escape stay the page's.
 - **Copy.** The title is the only line: "Import sign-ins from Google Chrome" for Chrome. The detail ("Stay signed in to your sites. Nothing leaves
   this Mac.") and the Keep in sync checkbox are gone. Keep in sync is
   Settings > Browser > Import (`browser.import.cookieSync`, on by default), and Import uses
   that setting.
-- **States.** It shows once, and only after its page has reported the height of its line. It
-  fades in at that height, so there is no empty frame and no growth after it appears. Until
-  then every click goes to the page. After that it stays put (Leo, 2026-11-08: "the import
+- **States.** It shows once. It knows its height when made and fades in at that height, so
+  there is no empty frame and no growth after it appears. After that it stays put (Leo, 2026-11-08: "the import
   cookies from google chrome card flickers sometimes"):
-  - Its page measuring itself turns its clicks on where it is.
   - The keyboard leaving its tab hides it where it is, and the keyboard coming back shows it
     again.
   - The same offer shown again keeps the card.

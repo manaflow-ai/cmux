@@ -57,9 +57,13 @@ import Testing
         let first = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), transcripts: cache)
         try await waitUntil("the mock Chief to load") { first.store.hasLoadedNewest && !first.store.messages.isEmpty }
         let seen = first.store.messages.compactMap(\.seq)
-        // The store keeps its transcript on a later main-actor turn (`scheduleTranscriptSave`);
-        // keep it now, as leaving the foreground does, so the relaunch never races that turn.
-        first.store.saveTranscript()
+        // The store keeps its transcript a main-actor turn after the newest page (one save per
+        // turn), so the relaunch waits for the save, as an app relaunched later would find it. It
+        // read an empty cache when that turn came after this test's (T38, a loaded fleet Mac).
+        // "mock": the key DEBUG's mock Chief keeps its transcript under (ChiefSession.transcriptKey).
+        try await waitUntil("the first session to keep its transcript") {
+            cache.cached("mock")?.messages.compactMap(\.seq) == seen
+        }
 
         let relaunched = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), transcripts: cache)
         #expect(relaunched.store.messages.compactMap(\.seq) == seen)

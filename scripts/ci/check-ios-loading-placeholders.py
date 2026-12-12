@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail a pull request that adds a loading placeholder to the iPhone app.
 
-Leo, 2026-11-24: "holy shit this is a huge problem in ios... wer need to chase all
+Leo, 2026-11-24: "wow this is a huge problem in ios... wer need to chase all
 these placeholders doen and prevent them". A screen the phone has already seen
 should draw what it last had (cached rows, the last transcript, the last frame).
 It should not show a spinner, a "Loading…" line, a redacted skeleton or a

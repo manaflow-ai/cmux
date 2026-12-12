@@ -21,6 +21,11 @@ impl Hub {
         stored_only: bool,
         notify: bool,
     ) -> (EventRecord, bool) {
+        // A record that opens a turn while another is open ends that one first
+        // (`turn_terminal.rs`): every turn the log opens ends in one `turn_result`.
+        if dir == "mux" {
+            self.end_replaced_turn(session, kind, &msg, at, notify);
+        }
         let now = at.unwrap_or_else(now_ms);
         let mut keep = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner()).keep(
             dir,
@@ -46,6 +51,15 @@ impl Hub {
             self.store_late(session, again.before);
             keep.stored = again.stored;
         }
+        // Past its call's increment budget an update goes in without its increment
+        // (`Deferral::trim_delta`); a copy goes in as copied.
+        if at.is_none() && dir == "in" {
+            keep.stored = session
+                .log_deferral
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .trim_delta(kind, &msg, keep.stored.take());
+        }
         let kept = keep.stored.map_or(Kept::Sent, Kept::Stub);
         let (record, stored) = self.append_record_locked(
             session,
@@ -58,6 +72,9 @@ impl Hub {
             kept,
             notify,
         );
+        if stored && record.dir == "mux" {
+            self.note_turn_record(session, &record.kind, &record.msg, record.seq);
+        }
         let settled = {
             let mut deferral = session.log_deferral.lock().unwrap_or_else(|e| e.into_inner());
             if stored {

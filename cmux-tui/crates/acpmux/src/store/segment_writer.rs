@@ -8,6 +8,12 @@
 //! A close (eviction, rotation, compaction, a cold archive, `close_log`) runs under the writers'
 //! lock and takes the segment's lock, so it waits for a write in flight and every write after
 //! finds the segment closed and asks the writers' map again, which by then names the next one.
+//! An append's own closes (the eviction of the least recently written log, the rotation of a full
+//! segment) mark the segment closed under the lock but sync it after the lock goes ([`Closing`]):
+//! on a slow disk one such sync of a full segment can take seconds, and under the store-wide lock
+//! every chat's append, the deliveries' included, would queue behind it. The checkpoint still finds
+//! every closed log synced:
+//! `sync_log` and `close_sync_failed` wait for the closes under way ([`ClosesUnderWay`]).
 //! A holder of the writers' lock that reads or replaces a chat's files closes its writer first
 //! ([`LocalStore::close_writer_locked`]): no line lands meanwhile. Lock order: writers, then a
 //! segment; a write never takes the writers' lock while it holds its segment's.
@@ -18,13 +24,15 @@
 //! in or written before copies existed) had no copy of any segment, so its first log load read
 //! the whole history raw: a seeded 1 GB chat read 1.18 GB in 3.7 s at its first start.
 
+use super::turn_index::{TurnEntry, turn_opener_seq};
 use super::{LocalStore, Writers, cut_back, log_sync, open_private_append};
 use crate::no_panic::LockExt;
 use anyhow::Result;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// How many bytes of a chat's log [`super::Store::on_log_grown`]'s hook is called after: each time a
 /// segment's length passes a multiple of it. The session pack's segment (`cmux_session_pack::Params`'s
@@ -47,6 +55,27 @@ pub(super) struct OpenSegment {
     /// Held across each write; true once closed, and a write that finds it so goes back to the
     /// writers' map for the segment open now.
     closed: Mutex<bool>,
+    /// The turn-opening prompts written to it and where (`store/turn_index.rs`), noted as they
+    /// are appended so a filled segment's index needs no second read of it. They cover its bytes
+    /// from `turns_from` (its length when it was opened, 0 for a new one) on.
+    turns: Mutex<Vec<TurnEntry>>,
+    /// Where `turns` start: a segment opened part-written (a daemon restart mid-segment) knows
+    /// only what was appended since.
+    turns_from: u64,
+}
+
+impl OpenSegment {
+    /// Notes `line`, written at byte `at`, if it opens a turn. Called under `closed`'s lock, so
+    /// the notes are in file order. A line that is not a prompt costs two field peeks.
+    fn note_turn(&self, line: &[u8], at: u64) {
+        let Some(seq) = turn_opener_seq(line) else {
+            return;
+        };
+        let mut turns = self.turns.lock_or_recover();
+        if turns.last().is_none_or(|p| seq > p.seq && at > p.offset) {
+            turns.push(TurnEntry { seq, offset: at });
+        }
+    }
 }
 
 impl SegmentWriter {
@@ -56,6 +85,8 @@ impl SegmentWriter {
             file,
             written: AtomicU64::new(written),
             closed: Mutex::new(false),
+            turns: Mutex::new(Vec::new()),
+            turns_from: written,
         };
         Self { seg: Arc::new(seg), used }
     }
@@ -88,6 +119,77 @@ impl SegmentWriter {
     }
 }
 
+/// The closes whose sync runs after the writers' lock goes ([`Closing`]), by chat: counted
+/// under the writers' lock, in the same hold that took the writer out of the map, so a reader that
+/// finds no open writer under that lock and then waits here sees the log synced.
+#[derive(Default)]
+pub(super) struct ClosesUnderWay {
+    under_way: Mutex<HashMap<String, usize>>,
+    done: Condvar,
+}
+
+impl ClosesUnderWay {
+    fn start(&self, id: &str) {
+        *self.under_way.lock_or_recover().entry(id.to_owned()).or_default() += 1;
+    }
+
+    fn end(&self, id: &str) {
+        let mut under_way = self.under_way.lock_or_recover();
+        if let Some(n) = under_way.get_mut(id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                under_way.remove(id);
+            }
+        }
+        drop(under_way);
+        self.done.notify_all();
+    }
+
+    /// Waits until no close of chat `id` (None: of any chat) is under way.
+    pub(super) fn wait_for(&self, id: Option<&str>) {
+        let mut under_way = self.under_way.lock_or_recover();
+        while id.map_or(!under_way.is_empty(), |id| under_way.contains_key(id)) {
+            under_way = self.done.wait(under_way).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// An append's closes: each segment is closed (marked, after a write in flight to it) while the
+/// writers' lock is held, and synced when this drops, which is after that lock: a holder declares
+/// it before it takes the lock. So no other chat's append waits on this sync.
+pub(super) struct Closing<'a> {
+    store: &'a LocalStore,
+    segs: Vec<(String, Arc<OpenSegment>)>,
+}
+
+impl<'a> Closing<'a> {
+    pub(super) fn new(store: &'a LocalStore) -> Self {
+        Self { store, segs: Vec::new() }
+    }
+
+    /// Closes `writer` (chat `id`'s, already out of the writers' map). Call under the writers'
+    /// lock: it waits for a write in flight, and every write after finds the segment closed.
+    pub(super) fn add(&mut self, id: &str, writer: SegmentWriter) {
+        *writer.seg.closed.lock_or_recover() = true;
+        self.store.closes.start(id);
+        self.segs.push((id.to_owned(), writer.seg));
+    }
+}
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        for (id, seg) in self.segs.drain(..) {
+            #[cfg(test)]
+            log_sync::hold(&log_sync::HOLD_BEFORE_DEFERRED_CLOSE_SYNC);
+            if let Err(e) = log_sync::sync_segment(&seg.file, false) {
+                self.store.sync_failed.store(true, Ordering::SeqCst);
+                tracing::warn!(session = %id, "sync event log on close: {e}");
+            }
+            self.store.closes.end(&id);
+        }
+    }
+}
+
 impl LocalStore {
     /// Closes chat `id`'s open segment, if any, under the writers' lock: a write in flight to it
     /// finishes first and none lands after until the lock is let go.
@@ -104,8 +206,15 @@ impl LocalStore {
         let _open = self.writable()?;
         let (mut filled, mut grown) = (None, false);
         let wrote = self.append_to_open(id, line, &mut filled, &mut grown);
-        if let Some(index) = filled {
+        if let Some(old) = filled {
+            let index = old.index;
             self.copy_filled_segment(id, index);
+            // Its turn index comes from the openers its appends noted: reading the 8 MiB back
+            // cost every append about a byte read per byte written.
+            let turns = std::mem::take(&mut *old.turns.lock_or_recover());
+            let written = old.written.load(Ordering::Acquire);
+            self.seal_filled_segment_turns(id, index, old.turns_from, written, turns);
+            drop(old);
             // Segment `index` is sealed: a worker may move it cold (`store/cold_segments.rs`).
             self.note_sealed(id);
         }
@@ -123,7 +232,7 @@ impl LocalStore {
         &self,
         id: &str,
         line: &[u8],
-        filled: &mut Option<u32>,
+        filled: &mut Option<Arc<OpenSegment>>,
         grown: &mut bool,
     ) -> Result<()> {
         loop {
@@ -161,6 +270,7 @@ impl LocalStore {
                 return Err(e);
             }
             let before = seg.written.fetch_add(line.len() as u64, Ordering::AcqRel);
+            seg.note_turn(line, before);
             // Counted over the whole log, not this segment: the segments before this one each
             // hold about `segment_bytes`, so a store whose segments are smaller than a mark, or
             // no multiple of one, still passes every mark.
@@ -172,17 +282,20 @@ impl LocalStore {
 
     /// Chat `id`'s open segment, under one hold of the writers' lock from the eviction to the
     /// open: the least recently written log is closed before this one opens, so no more than
-    /// `open_logs` are ever open. Its sync runs under the lock, once per eviction: only while
-    /// more than `open_logs` sessions are written.
+    /// `open_logs` are ever open. Its sync, and a full segment's, runs after the lock
+    /// ([`Closing`]): only this append waits on it.
     /// Also the index of the full segment a rotation closed, if one did.
-    fn segment_for(&self, id: &str) -> Result<(Arc<OpenSegment>, Option<u32>)> {
+    fn segment_for(&self, id: &str) -> Result<(Arc<OpenSegment>, Option<Arc<OpenSegment>>)> {
+        // Declared before the lock, so it drops (and syncs) after it.
+        let mut closing = Closing::new(self);
         let mut writers = self.writers.lock_or_recover();
         if !writers.open.contains_key(id)
             && writers.open.len() >= self.open_logs
             && let Some(oldest) =
                 writers.open.iter().min_by_key(|(_, w)| w.used).map(|(k, _)| k.clone())
+            && let Some(w) = writers.open.remove(&oldest)
         {
-            self.close_writer_locked(&oldest, &mut writers);
+            closing.add(&oldest, w);
         }
         if !writers.open.contains_key(id) {
             // A cut left halfway is finished before anything is appended past it.
@@ -199,9 +312,9 @@ impl LocalStore {
         let mut rotated = None;
         if full && let Some(old) = writers.open.remove(id) {
             // The full segment closes before the next one opens (rare: once per segment).
-            rotated = Some(old.seg.index);
+            rotated = Some(Arc::clone(&old.seg));
             let index = old.seg.index + 1;
-            old.close(id, &self.sync_failed);
+            closing.add(id, old);
             let path = self.dir(id).join("events").join(format!("{index:06}.ndjson"));
             let file = open_private_append(&path)?;
             writers.open.insert(id.to_owned(), SegmentWriter::new(index, file, 0, clock));

@@ -61,6 +61,13 @@ pub(crate) const RETRY_DELAYS_SECS: &[u64] = &[2, 5, 10, 30, 60, 120, 300, 600, 
 /// shouldn't time out just bc of load").
 pub(crate) const RETRY_FOR_MS: u64 = KEEP_SETTLED_MS;
 
+/// The longest wait between two attempts of a message once [`RETRY_DELAYS_SECS`] run out: the
+/// wait doubles up to this and stays there. A message queued during an outage of the hub or a
+/// link that no gate or peer wake covers is tried again at most this long after the outage
+/// ends, not up to twice the outage later (a fleet host held 32 notices 27 to 329 minutes on
+/// 2026-11-28/29 behind 1, 2 and 4 hour waits).
+pub(crate) const RETRY_TAIL_CAP_SECS: u64 = 30 * 60;
+
 /// How long a delivery a peer took stays open for that peer's journal to show it
 /// (`Delivery::open_on_peer`), from when it was handed over: 30 days, past any machine that is
 /// off for a while. Past it the delivery fails, with [`OPEN_LAPSED`] as its error, so its sender
@@ -460,6 +467,9 @@ pub struct OutboxState {
     /// or hung disk does.
     #[cfg(test)]
     stall: StdMutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    /// Milliseconds every write waits, as a slow disk does (`outbox_tests.rs`).
+    #[cfg(test)]
+    slow_write_ms: std::sync::atomic::AtomicU64,
     /// Injected once, at the journal write, before the usual rollback.
     #[cfg(test)]
     pub(crate) next_write_error: StdMutex<Option<std::io::Error>>,
@@ -1080,6 +1090,10 @@ impl OutboxState {
                 // go on fails its own wait instead of hanging the worker.
                 let _ = go_on.recv_timeout(std::time::Duration::from_secs(30));
             }
+            #[cfg(test)]
+            std::thread::sleep(std::time::Duration::from_millis(
+                self.slow_write_ms.load(std::sync::atomic::Ordering::Relaxed),
+            ));
             #[cfg(test)]
             if let Some(error) =
                 self.next_write_error.lock().unwrap_or_else(|e| e.into_inner()).take()

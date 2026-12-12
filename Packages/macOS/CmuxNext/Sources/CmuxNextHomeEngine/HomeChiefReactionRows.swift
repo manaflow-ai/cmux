@@ -26,6 +26,8 @@ final class HomeChiefReactionRows: NSStackView {
     private var classifierRows: [NSView] = []
     /// What each field showed at the last `show`, so leaving it unchanged writes nothing.
     private var shown: [ObjectIdentifier: String] = [:]
+    /// Wake Chief's value that runs while this Chief sets none ("true", "false"); nil while it sets one.
+    private(set) var standingWake: String?
 
     init(width: CGFloat) {
         super.init(frame: .zero)
@@ -115,28 +117,29 @@ final class HomeChiefReactionRows: NSStackView {
         view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
 
-    /// Shows this Chief's own values over what the brain resolved (`effective`).
+    /// Shows this Chief's own values over what the brain resolved (`effective`). Wake Chief shows
+    /// On or Off, the value that runs, with no "Default" item; the fields' placeholders name what
+    /// runs while they are empty (Lucas 2026-12-08: "don't show default anywhere").
     func show(_ snapshot: HomeChiefSnapshot) {
         let resolved = snapshot.effective
-        let wakes = resolved?.reactionsCanWake ?? true
+        let own = snapshot.reactionsCanWake.flatMap { ["true", "false"].contains($0) ? $0 : nil }
+        standingWake = own == nil ? ((resolved?.reactionsCanWake ?? true) ? "true" : "false") : nil
         canWake.removeAllItems()
-        canWake.addItem(withTitle: String(format: HomeEngineStrings.defaultNamedFormat, wakes ? HomeEngineStrings.reactionsOn : HomeEngineStrings.reactionsOff))
-        canWake.lastItem?.representedObject = nil
         for (value, title) in [("true", HomeEngineStrings.reactionsOn), ("false", HomeEngineStrings.reactionsOff)] {
             canWake.addItem(withTitle: title)
             canWake.lastItem?.representedObject = value
         }
-        let own = snapshot.reactionsCanWake.flatMap { ["true", "false"].contains($0) ? $0 : nil }
-        canWake.selectItem(at: own.flatMap { value in canWake.itemArray.firstIndex { $0.representedObject as? String == value } } ?? 0)
-        fill(harness, own: snapshot.classifierHarness, placeholder: Self.named(resolved?.classifierHarness, else: HomeEngineStrings.reactionHarnessDefault))
-        fill(model, own: snapshot.classifierModel, placeholder: Self.named(resolved?.classifierModel, else: HomeEngineStrings.defaultValue))
+        let shownWake = own ?? standingWake
+        canWake.selectItem(at: canWake.itemArray.firstIndex { $0.representedObject as? String == shownWake } ?? 0)
+        fill(harness, own: snapshot.classifierHarness, placeholder: Self.named(resolved?.classifierHarness, else: HomeEngineStrings.reactionHarnessClaudeRoute))
+        fill(model, own: snapshot.classifierModel, placeholder: Self.named(resolved?.classifierModel, else: ""))
         fill(prompt, own: snapshot.classifierPrompt, placeholder: resolved?.classifierPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? HomeEngineStrings.reactionPromptBuiltIn)
     }
 
-    /// "Default (value)" for a resolved value, else `fallback`.
-    private static func named(_ value: String?, else fallback: String) -> String {
+    /// A resolved value as it runs, else `fallback`.
+    static func named(_ value: String?, else fallback: String) -> String {
         guard let value, !value.isEmpty, value != "default" else { return fallback }
-        return String(format: HomeEngineStrings.defaultNamedFormat, value)
+        return value
     }
 
     private func fill(_ field: NSTextField, own: String?, placeholder: String) {
@@ -147,7 +150,10 @@ final class HomeChiefReactionRows: NSStackView {
     }
 
     @objc func pickedWake(_ sender: NSPopUpButton) {
-        onPick(["reactions_can_wake": sender.selectedItem?.representedObject as? String])
+        let value = sender.selectedItem?.representedObject as? String
+        // The value that runs, picked while none is set, writes nothing: it keeps following cmux.json.
+        guard value != standingWake else { return }
+        onPick(["reactions_can_wake": value])
     }
 
     @objc func editedHarness(_ sender: NSTextField) { edited(sender, "classifier_harness") }

@@ -2,7 +2,7 @@
 // The agent calls it as the last step of a turn with `{recap, ask?, actions?}`. It arrives in the
 // transcript as an ordinary tool call; this reads it back out, so the turn draws it as the
 // next-step card (NextStepCard.tsx) under its answer, and drops the call's own row. Leo,
-// 2026-11-03, watching Claude Code Desktop's next-step box: "yo wtf i want this kind of feature in
+// 2026-11-03, watching Claude Code Desktop's next-step box: "yo i want this kind of feature in
 // cmux-next too". Reference: claude/web/october-recap-card (cmux-design-references).
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isCmuxExec, readAnswer } from "./cmuxExec";
@@ -59,9 +59,11 @@ export function execWrapUp(tool: Tool | undefined): { shown: Record<string, unkn
   return last?.shown ? { shown: last.shown, only: log.every((entry) => entry.name === FOLDED) } : undefined;
 }
 
-/// The call's card: its recap, and its question with one to four answers. A question without
-/// answers gets Yes and Not now, as a yes-or-no tagged ask does. Undefined when the call carries no
-/// recap and no question, or failed.
+/// The call's card: its question with one to four answers. A question without answers gets Yes and
+/// Not now, as a yes-or-no tagged ask does. The recap is not read: the agent writes it in its
+/// answer. A recap alone is a card with no question, which draws nothing but still takes back an
+/// earlier question and settles older cards (turns.ts `settleNextSteps`). Undefined when the call
+/// carries no recap and no question, or failed.
 export function wrapUpAsk(tool: Tool): NextStepAsk | undefined {
   if (tool.status === "failed") return undefined;
   const exec = execWrapUp(tool);
@@ -103,42 +105,37 @@ const field = (args: Record<string, unknown>, name: string): unknown =>
   [name, ...(ALIASES[name] ?? [])].map((key) => args[key]).find((value) => value != null);
 
 function askOf(args: Record<string, unknown>): NextStepAsk | undefined {
-  const recap = words(field(args, "recap"));
   // The question stays as asked: an answer quotes it (`answerPrompt`), and `answerOf` and `askKey`
   // match it whole. The card draws it without its tag (`shownQuestion`).
   const question = words(field(args, "ask"));
-  const label = question ? splitLeadingTag(question).label : undefined;
-  if (!recap && !question) return undefined;
-  let options: NextStepOption[] = [];
+  if (!question) return words(field(args, "recap")) ? { tag: WRAP_UP, question: "", options: [], rest: "" } : undefined;
+  const label = splitLeadingTag(question).label;
+  // An action is its label, or `{label, run}` (customizeRun.ts): a typed action keeps its run.
+  // A `run` the daemon would refuse is dropped, and the button stays an ordinary answer; a typed
+  // action with no label is named for its verb.
+  const VERB = { try: "Try it on", keep: "Keep", revert: "Revert" } as const; // l10n-allow: a prompt to the agent
   const actions = field(args, "actions");
-  if (question) {
-    // An action is its label, or `{label, run}` (customizeRun.ts): a typed action keeps its run.
-    // A `run` the daemon would refuse is dropped, and the button stays an ordinary answer; a typed
-    // action with no label is named for its verb.
-    const VERB = { try: "Try it on", keep: "Keep", revert: "Revert" } as const; // l10n-allow: a prompt to the agent
-    const picked: NextStepOption[] = [];
-    for (const action of Array.isArray(actions) ? actions : []) {
-      const object = record(action);
-      const run = object ? readRun(object.run) : undefined;
-      const label = words(typeof action === "string" ? action : object?.label) ?? (run && VERB[run.customize]);
-      if (label === undefined || label.length > MAX_LABEL || picked.some((option) => option.label === label)) continue;
-      picked.push(run ? { label, run } : { label });
-    }
-    const unique = picked.slice(0, MAX_ACTIONS);
-    options = unique.length
-      ? unique
-      : [
-          { label: "Yes", key: "recap.yes" }, // l10n-allow: a prompt to the agent, not UI
-          { label: "Not now", key: "recap.notNow" }, // l10n-allow: a prompt to the agent, not UI
-        ];
+  const picked: NextStepOption[] = [];
+  for (const action of Array.isArray(actions) ? actions : []) {
+    const object = record(action);
+    const run = object ? readRun(object.run) : undefined;
+    const label = words(typeof action === "string" ? action : object?.label) ?? (run && VERB[run.customize]);
+    if (label === undefined || label.length > MAX_LABEL || picked.some((option) => option.label === label)) continue;
+    picked.push(run ? { label, run } : { label });
   }
+  const unique = picked.slice(0, MAX_ACTIONS);
+  const options: NextStepOption[] = unique.length
+    ? unique
+    : [
+        { label: "Yes", key: "recap.yes" }, // l10n-allow: a prompt to the agent, not UI
+        { label: "Not now", key: "recap.notNow" }, // l10n-allow: a prompt to the agent, not UI
+      ];
   return {
     tag: WRAP_UP,
     ...(label && { label }),
-    question: question ?? "",
+    question,
     options,
     rest: "",
-    ...(recap && { recap }),
   };
 }
 
@@ -159,7 +156,7 @@ export function lastWrapUp(rows: readonly AcpmuxRow[]): NextStepAsk | undefined 
   return undefined;
 }
 
-/// The turn's rows without the wrap-up calls, which the card draws instead (and a script that did
+/// The turn's rows without the wrap-up calls, which the card stands in for (and a script that did
 /// nothing else): an activity row loses those items, and goes when they were all it held.
 export function withoutWrapUp(rows: readonly AcpmuxRow[]): AcpmuxRow[] {
   // Only a call the card stands in for goes: a failed or unfinished one keeps its row.

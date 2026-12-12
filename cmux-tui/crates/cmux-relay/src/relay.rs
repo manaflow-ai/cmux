@@ -29,6 +29,8 @@ use crate::ticket::{TicketAuthority, TicketExpectation, tickets_equal};
 
 #[path = "relay_inline.rs"]
 mod inline;
+#[path = "relay_wake.rs"]
+mod wake;
 
 #[path = "relay_mux.rs"]
 mod mux;
@@ -70,6 +72,10 @@ struct RelayInner {
     state: Mutex<RelayState>,
     next_connection_id: AtomicU64,
     active_connections: AtomicUsize,
+    /// Asks the platform to resume a paused machine (`CMUX_RELAY_WAKE_URL`); None: never.
+    waker: Option<Arc<dyn wake::Waker>>,
+    /// Woken each time a daemon registers, for Connects waiting on a wake.
+    registered: tokio::sync::Notify,
     /// Mux sockets open now, and the streams they carry (`relay_mux.rs`), for `/healthz`.
     mux_sockets: AtomicUsize,
     mux_streams: AtomicUsize,
@@ -99,8 +105,22 @@ struct RelayState {
     /// registers again or [`LAPSE_REMEMBERED`] passes, so a Connect to the slot says why it is
     /// offline instead of a bare `slot-offline` (design `remote-cloud-durability.md`, F2).
     lapsed: HashMap<String, Instant>,
+    /// Slots whose registration ended while not lapsed (the machine may be paused), and when.
+    /// Recorded only when wake is on; a Connect with `wake` may ask the platform to resume them.
+    gone: HashMap<String, Instant>,
+    /// When the relay last asked to wake each slot, so concurrent Connects send one request.
+    wake_sent: HashMap<String, Instant>,
+    /// Daemon control and standby sockets whose lease or ticket ran out while silent (for example,
+    /// a paused VM): detached from `controls`/`standbys` so Connects see the slot offline, but kept
+    /// open without sending a close/error frame that would wake a paused VM. Bounded FIFO; drained
+    /// when the slot registers again or when the peer speaks/closes.
+    silent_peers: VecDeque<(String, Peer)>,
 }
 
+/// How long a daemon control socket stays open after a Ping that says its VM pauses
+/// (`RelayControl::Ping::pausing`): its daemon sends nothing until the resume, and an idle
+/// close is a packet that resumes the VM.
+pub(crate) const PAUSED_CONTROL_IDLE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// How long a slot's lapsed registration is remembered (see [`RelayState::lapsed`]).
 const LAPSE_REMEMBERED: Duration = Duration::from_secs(60 * 60);
 
@@ -215,6 +235,7 @@ struct Peer {
     id: ConnectionId,
     outbound: OutboundSender,
     shutdown: watch::Sender<Option<CloseNotice>>,
+    silent_expiry: watch::Sender<bool>,
 }
 
 #[derive(Clone)]
@@ -316,6 +337,14 @@ pub struct HealthSnapshot {
 impl Relay {
     pub fn new(config: RelayConfig) -> anyhow::Result<Self> {
         config.validate()?;
+        let waker = wake::build(&config)?;
+        Self::with_waker(config, waker)
+    }
+
+    fn with_waker(
+        config: RelayConfig,
+        waker: Option<Arc<dyn wake::Waker>>,
+    ) -> anyhow::Result<Self> {
         let tickets = TicketAuthority::from_optional_secret(
             config.ticket_secret.clone(),
             config.ticket_issuer.clone(),
@@ -327,6 +356,8 @@ impl Relay {
                 state: Mutex::new(RelayState::default()),
                 next_connection_id: AtomicU64::new(1),
                 active_connections: AtomicUsize::new(0),
+                waker,
+                registered: tokio::sync::Notify::new(),
                 mux_sockets: AtomicUsize::new(0),
                 mux_streams: AtomicUsize::new(0),
             }),
@@ -442,6 +473,7 @@ impl Relay {
         let (outbound_sender, outbound_receiver) =
             mpsc::channel(self.inner.config.max_queue_frames);
         let (shutdown_sender, shutdown_receiver) = watch::channel(None);
+        let (silent_expiry, _) = watch::channel(false);
         let peer = Peer {
             id: peer_id,
             outbound: OutboundSender {
@@ -450,6 +482,7 @@ impl Relay {
                 maximum_queue_bytes: self.inner.config.max_queue_bytes,
             },
             shutdown: shutdown_sender,
+            silent_expiry,
         };
         let mut writer =
             tokio::spawn(Self::write_socket(socket_writer, outbound_receiver, shutdown_receiver));
@@ -493,9 +526,18 @@ impl Relay {
             RelayControl::Standby { protocol, slot, ticket } => {
                 self.hold_standby(reader, peer, protocol, slot, ticket).await
             }
-            RelayControl::Connect { protocol, slot, ticket, lane, generation, inline, .. } => {
+            RelayControl::Connect {
+                protocol,
+                slot,
+                ticket,
+                lane,
+                generation,
+                inline,
+                wake,
+                ..
+            } => {
                 let allocation = self
-                    .allocate(peer, protocol, slot.clone(), ticket, lane, generation, inline)
+                    .allocate(peer, protocol, slot.clone(), ticket, lane, generation, inline, wake)
                     .await
                     .map_err(ConnectionEnd::Failed)?;
                 match allocation {
@@ -520,7 +562,7 @@ impl Relay {
                 .map_err(ConnectionEnd::Failed)?;
                 self.run_circuit(reader, peer, circuit).await
             }
-            RelayControl::Ping { nonce } => {
+            RelayControl::Ping { nonce, .. } => {
                 peer.send_control(RelayControl::Pong { nonce }).map_err(ConnectionEnd::Failed)?;
                 Err(ConnectionEnd::Failed(RelayError::protocol(
                     "missing-attachment",
@@ -540,9 +582,42 @@ impl Relay {
         peer: &Peer,
         slot: &str,
     ) -> ConnectionResult {
+        let mut silent = peer.silent_expiry.subscribe();
+        // After a Ping that says its VM pauses, the daemon sends nothing until it resumes: the
+        // next read waits `PAUSED_CONTROL_IDLE_TIMEOUT`, so no idle close resumes the VM.
+        let mut idle = self.inner.config.control_idle_timeout;
         loop {
-            match self.read_authenticated_control(reader, peer).await? {
-                RelayControl::Ping { nonce } => {
+            if *silent.borrow() {
+                return self
+                    .park_silent_daemon(reader, peer, "daemon registration lease expired")
+                    .await;
+            }
+            let control = tokio::select! {
+                biased;
+                changed = silent.changed() => {
+                    if changed.is_ok() && *silent.borrow() {
+                        return self
+                            .park_silent_daemon(reader, peer, "daemon registration lease expired")
+                            .await;
+                    }
+                    continue;
+                }
+                control = self.read_authenticated_control_within(reader, peer, idle) => control?,
+            };
+            match control {
+                RelayControl::Ping { nonce, pausing } => {
+                    if peer.is_silently_expired() {
+                        return Err(ConnectionEnd::Failed(RelayError::policy(
+                            "lease-expired",
+                            "daemon registration lease expired",
+                            true,
+                        )));
+                    }
+                    idle = if pausing {
+                        PAUSED_CONTROL_IDLE_TIMEOUT.max(self.inner.config.control_idle_timeout)
+                    } else {
+                        self.inner.config.control_idle_timeout
+                    };
                     self.touch_control(peer.id, slot).await?;
                     peer.send_control(RelayControl::Pong { nonce })
                         .map_err(ConnectionEnd::Failed)?;
@@ -561,6 +636,21 @@ impl Relay {
         }
     }
 
+    /// Holds a silently-expired daemon socket open without sending any frame or close (so a paused
+    /// VM is not woken by an inbound packet). The moment the daemon wakes and sends any control
+    /// message, answers `lease-expired` and closes so it re-registers cleanly.
+    async fn park_silent_daemon(
+        &self,
+        reader: &mut impl SocketReader,
+        peer: &Peer,
+        reason: &'static str,
+    ) -> ConnectionResult {
+        match self.read_control_or_shutdown(reader, peer).await {
+            Ok(_) => Err(ConnectionEnd::Failed(RelayError::policy("lease-expired", reason, true))),
+            Err(end) => Err(end),
+        }
+    }
+
     async fn run_client_control(
         &self,
         reader: &mut impl SocketReader,
@@ -570,10 +660,18 @@ impl Relay {
         loop {
             match self.read_authenticated_control(reader, peer).await? {
                 RelayControl::Connect {
-                    protocol, slot, ticket, lane, generation, inline, ..
+                    protocol,
+                    slot,
+                    ticket,
+                    lane,
+                    generation,
+                    inline,
+                    wake,
+                    ..
                 } => {
                     let allocation = if slot == attached_slot {
-                        self.allocate(peer, protocol, slot, ticket, lane, generation, inline).await
+                        self.allocate(peer, protocol, slot, ticket, lane, generation, inline, wake)
+                            .await
                     } else {
                         Err(RelayError::policy(
                             "control-slot-mismatch",
@@ -591,7 +689,7 @@ impl Relay {
                         }
                     }
                 }
-                RelayControl::Ping { nonce } => {
+                RelayControl::Ping { nonce, .. } => {
                     peer.send_control(RelayControl::Pong { nonce })
                         .map_err(ConnectionEnd::Failed)?;
                 }
@@ -712,7 +810,7 @@ impl Relay {
                 ))
             })??;
             match control {
-                RelayControl::Ping { nonce } if Instant::now() < hold_until => {
+                RelayControl::Ping { nonce, .. } if Instant::now() < hold_until => {
                     peer.send_control(RelayControl::Pong { nonce })
                         .map_err(ConnectionEnd::Failed)?;
                 }
@@ -726,18 +824,25 @@ impl Relay {
         reader: &mut impl SocketReader,
         peer: &Peer,
     ) -> ConnectionResult<RelayControl> {
-        tokio::time::timeout(
-            self.inner.config.control_idle_timeout,
-            self.read_control_or_shutdown(reader, peer),
-        )
-        .await
-        .map_err(|_| {
-            ConnectionEnd::Failed(RelayError::policy(
-                "control-idle-timeout",
-                "authenticated relay control socket exceeded its idle deadline",
-                true,
-            ))
-        })?
+        self.read_authenticated_control_within(reader, peer, self.inner.config.control_idle_timeout)
+            .await
+    }
+
+    async fn read_authenticated_control_within(
+        &self,
+        reader: &mut impl SocketReader,
+        peer: &Peer,
+        idle: Duration,
+    ) -> ConnectionResult<RelayControl> {
+        tokio::time::timeout(idle, self.read_control_or_shutdown(reader, peer)).await.map_err(
+            |_| {
+                ConnectionEnd::Failed(RelayError::policy(
+                    "control-idle-timeout",
+                    "authenticated relay control socket exceeded its idle deadline",
+                    true,
+                ))
+            },
+        )?
     }
 
     async fn read_control(
@@ -829,6 +934,7 @@ impl Relay {
             });
 
         let mut replaced = None;
+        let mut stale_silent = Vec::new();
         {
             let mut state = self.inner.state.lock().await;
             if let Some((existing_ticket, existing_peer)) = state
@@ -861,6 +967,17 @@ impl Relay {
                 usage.control_sockets += 1;
             }
             state.lapsed.remove(&slot);
+            state.gone.remove(&slot);
+            state.wake_sent.remove(&slot);
+            let mut kept = VecDeque::with_capacity(state.silent_peers.len());
+            while let Some((s, p)) = state.silent_peers.pop_front() {
+                if s == slot {
+                    stale_silent.push(p);
+                } else {
+                    kept.push_back((s, p));
+                }
+            }
+            state.silent_peers = kept;
             state.controls.insert(
                 slot.clone(),
                 ControlRegistration {
@@ -874,8 +991,14 @@ impl Relay {
             state.attachments.insert(peer.id, Attachment::Control { slot: slot.clone() });
         }
 
+        if self.inner.waker.is_some() {
+            self.inner.registered.notify_waiters();
+        }
         if let Some(replaced) = replaced {
             replaced.shutdown(CloseNotice::normal("daemon registration replaced"));
+        }
+        for stale in stale_silent {
+            stale.shutdown(CloseNotice::normal("daemon registration replaced"));
         }
         let lease_seconds =
             deadline.saturating_duration_since(instant_now).as_secs().min(u64::from(u32::MAX))
@@ -885,6 +1008,43 @@ impl Relay {
             return Err(error);
         }
         Ok(())
+    }
+
+    /// For a Connect that asked for a wake: when its slot is gone (registered here before, now
+    /// not), ask the platform to resume the machine (once per `wake_wait` across Connects) and
+    /// wait up to `wake_wait` for the slot to register again. Returns at once when wake is off,
+    /// the slot is online, or it never registered here; the allocation that follows refuses an
+    /// offline slot as before.
+    async fn wake_and_wait(&self, slot: &str, ticket: &str) {
+        let Some(waker) = self.inner.waker.as_ref() else {
+            return;
+        };
+        let wait = self.inner.config.wake_wait;
+        let deadline = tokio::time::Instant::now() + wait;
+        let decision = {
+            let mut state = self.inner.state.lock().await;
+            wake::claim_wake(&mut state, slot, Instant::now(), wait)
+        };
+        match decision {
+            wake::WakeDecision::Online | wake::WakeDecision::NotWakeable => return,
+            wake::WakeDecision::Send => waker.wake(slot, ticket),
+            wake::WakeDecision::Waiting => {}
+        }
+        loop {
+            let notified = self.inner.registered.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let state = self.inner.state.lock().await;
+                let now = Instant::now();
+                if state.controls.get(slot).is_some_and(|control| control.deadline > now) {
+                    return;
+                }
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return;
+            }
+        }
     }
 
     async fn touch_control(&self, peer_id: ConnectionId, slot: &str) -> ConnectionResult {
@@ -911,6 +1071,7 @@ impl Relay {
         lane: LaneToken,
         generation: u64,
         inline: bool,
+        wake: bool,
     ) -> Result<Allocation, RelayError> {
         validate_protocol(protocol)?;
         validate_slot(&slot)?;
@@ -940,6 +1101,9 @@ impl Relay {
                 || RelayError::internal("ticket-expiry", "relay join ticket expiry overflowed"),
             )?;
         let client_expires_at_unix = provider_claims.as_ref().map(|claims| claims.expires_at_unix);
+        if wake {
+            self.wake_and_wait(&slot, &ticket).await;
+        }
 
         let (circuit, daemon, client_join_ticket, daemon_join_ticket) = {
             let mut state = self.inner.state.lock().await;
@@ -1368,6 +1532,7 @@ impl Relay {
     async fn disconnect(&self, peer_id: ConnectionId) {
         let peers = {
             let mut state = self.inner.state.lock().await;
+            state.silent_peers.retain(|(_, peer)| peer.id != peer_id);
             let Some(attachment) = state.attachments.remove(&peer_id) else {
                 return;
             };
@@ -1380,9 +1545,16 @@ impl Relay {
                             control.ends_with_its_ticket() && control.deadline <= Instant::now()
                         });
                         release_control_socket(&mut state, &slot);
+                        let max_slots = self.inner.config.max_slots;
                         if lapsed {
-                            let max_slots = self.inner.config.max_slots;
                             remember_lapse(&mut state, slot.clone(), Instant::now(), max_slots);
+                        } else if self.inner.waker.is_some() {
+                            wake::remember_gone(
+                                &mut state,
+                                slot.clone(),
+                                Instant::now(),
+                                max_slots,
+                            );
                         }
                     }
                     let pending = state
@@ -1428,9 +1600,9 @@ impl Relay {
     }
 
     async fn cleanup_expired(&self, now: Instant) {
-        let (expired_controls, expired_circuits, expired_standbys) = {
+        let max_silent = (self.inner.config.max_connections / 2).max(16);
+        let (expired_controls, expired_circuits, expired_standbys, evicted_silent) = {
             let mut state = self.inner.state.lock().await;
-            let expired_standbys = inline::expire_standbys(&mut state, now);
             let control_slots = state
                 .controls
                 .iter()
@@ -1438,17 +1610,51 @@ impl Relay {
                 .map(|(slot, _)| slot.clone())
                 .collect::<Vec<_>>();
             let mut expired_controls = Vec::new();
+            let mut evicted_silent = Vec::new();
             for slot in control_slots {
                 if let Some(control) = state.controls.remove(&slot) {
                     state.attachments.remove(&control.peer.id);
                     release_control_socket(&mut state, &slot);
                     if control.ends_with_its_ticket() {
                         remember_lapse(&mut state, slot, now, self.inner.config.max_slots);
+                        expired_controls.push(control.peer);
+                    } else {
+                        if self.inner.waker.is_some() {
+                            wake::remember_gone(
+                                &mut state,
+                                slot.clone(),
+                                now,
+                                self.inner.config.max_slots,
+                            );
+                        }
+                        // Daemon went silent (e.g. paused VM): park its control and standby sockets
+                        // without writing a close/error frame that would auto-wake a paused VM.
+                        park_silent_peer(
+                            &mut state,
+                            slot.clone(),
+                            control.peer,
+                            max_silent,
+                            &mut evicted_silent,
+                        );
+                        for standby in inline::detach_slot_standbys(&mut state, &slot) {
+                            park_silent_peer(
+                                &mut state,
+                                slot.clone(),
+                                standby,
+                                max_silent,
+                                &mut evicted_silent,
+                            );
+                        }
                     }
-                    expired_controls.push(control.peer);
                 }
             }
+            let (expired_standbys, silent_standbys) =
+                inline::expire_standbys(&mut state, now, self.inner.config.lease_duration);
+            for (slot, standby) in silent_standbys {
+                park_silent_peer(&mut state, slot, standby, max_silent, &mut evicted_silent);
+            }
             state.lapsed.retain(|_, at| now.saturating_duration_since(*at) < LAPSE_REMEMBERED);
+            wake::expire(&mut state, now, self.inner.config.wake_wait);
 
             let circuit_ids = state
                 .circuits
@@ -1469,11 +1675,18 @@ impl Relay {
                 .flat_map(|id| remove_circuit(&mut state, &id))
                 .collect::<Vec<_>>();
             prune_inactive_slot_usage(&mut state, now);
-            (expired_controls, expired_circuits, expired_standbys)
+            (expired_controls, expired_circuits, expired_standbys, evicted_silent)
         };
         inline::close_expired_standbys(expired_standbys);
 
         for peer in expired_controls {
+            peer.shutdown(CloseNotice::error(RelayError::policy(
+                "lease-expired",
+                "daemon registration lease expired",
+                true,
+            )));
+        }
+        for peer in evicted_silent {
             peer.shutdown(CloseNotice::error(RelayError::policy(
                 "lease-expired",
                 "daemon registration lease expired",
@@ -1577,6 +1790,31 @@ impl Peer {
     fn shutdown_if_open(&self, notice: CloseNotice) {
         if self.shutdown.borrow().is_none() {
             self.shutdown(notice);
+        }
+    }
+
+    pub(super) fn mark_silently_expired(&self) {
+        self.silent_expiry.send_replace(true);
+    }
+
+    pub(super) fn is_silently_expired(&self) -> bool {
+        *self.silent_expiry.borrow()
+    }
+}
+
+fn park_silent_peer(
+    state: &mut RelayState,
+    slot: String,
+    peer: Peer,
+    max_silent: usize,
+    evicted: &mut Vec<Peer>,
+) {
+    peer.mark_silently_expired();
+    state.silent_peers.retain(|(_, p)| p.shutdown.borrow().is_none());
+    state.silent_peers.push_back((slot, peer));
+    while state.silent_peers.len() > max_silent {
+        if let Some((_, oldest)) = state.silent_peers.pop_front() {
+            evicted.push(oldest);
         }
     }
 }

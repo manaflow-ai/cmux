@@ -60,6 +60,24 @@ class FakeGitHub:
 
 
 class RetryExhausted(unittest.TestCase):
+    def test_the_job_log_read_allows_the_logs_escape_sequences(self):
+        # gh exits 1 on a log with color escapes unless it is told to print them (2026-12-09).
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "\x1b[36;1mline\x1b[0m\n", "")
+
+        real, mod.subprocess.run = mod.subprocess.run, run
+        try:
+            lines = mod.GitHub("o/r").job_log(7)
+        finally:
+            mod.subprocess.run = real
+        self.assertEqual(lines, ["\x1b[36;1mline\x1b[0m\n"])
+        [cmd] = calls
+        self.assertIn("--allow-escape-sequences", cmd)
+        self.assertEqual(cmd[-1], "repos/o/r/actions/jobs/7/logs")
+
     def test_comments_on_the_open_feed_stale_issue_with_head_step_and_error(self):
         # A labelled pull request (lower number) is not the incident: the issues list returns both.
         gh = FakeGitHub([{"number": 812}, {"number": 500, "pull_request": {}}, {"number": 640}])
@@ -94,7 +112,7 @@ class RetryExhausted(unittest.TestCase):
             fake.chmod(0o755)
             env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="2", SHA=SHA, RUN_ID="7",
                        RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r")
-            subprocess.run(["bash", str(RETRY)], env=env, check=True, capture_output=True)
+            subprocess.run(["bash", str(RETRY)], env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
             called = (Path(tmp) / "called").read_text()
         self.assertIn("nightly_next_retry_exhausted.py", called)
         self.assertIn(f"--sha {SHA}", called)
@@ -108,13 +126,14 @@ class RetryExhausted(unittest.TestCase):
         fake.write_text(
             "#!/bin/sh\n"
             f"echo \"$*\" >> {tmp}/calls\n"
+            "case \"$2\" in */actions/workflows/nightly.yml/runs*) echo '{\"workflow_runs\": []}'; exit 0;; esac\n"
             f"case \"$1\" in api) echo {SHA}; exit 0;; esac\n"
             f"n=$(grep -c '^workflow run' {tmp}/calls)\n"
             f"if [ \"$n\" -le {dispatch_failures} ]; then echo 'could not create workflow dispatch event: HTTP 500' >&2; exit 1; fi\n")
         fake.chmod(0o755)
         env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}", RETRY="0", SHA=SHA, RUN_ID="7",
                    RUN_ATTEMPT="1", GITHUB_REPOSITORY="o/r", RETRY_BACKOFF_SECONDS=backoff)
-        return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", str(RETRY)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_failed_dispatch_backs_off_and_tries_again(self):
         # Run 45744507889: one HTTP 500 on the dispatch ended the retry loop. Now it backs off and dispatches again,
@@ -123,9 +142,11 @@ class RetryExhausted(unittest.TestCase):
             done = self._retry_with_fake_gh(tmp, dispatch_failures=1, backoff="0 0")
             calls = (Path(tmp) / "calls").read_text().splitlines()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        # The nightly-next head, the feat-cmux-next tip (still SHA, so no tick), the failed dispatch; after the
-        # backoff only the head is read again before the second dispatch.
-        self.assertEqual([c.split()[0] for c in calls], ["api", "api", "workflow", "api", "workflow"])
+        # Read the head, then ask the same-commit check (nightly_next_same_sha_run.py) and the retry guard, one runs
+        # read each, before each dispatch. Ask about the tip only once.
+        self.assertEqual([c.split()[0] for c in calls],
+                         ["api", "api", "api", "api", "workflow", "api", "api", "api", "workflow"])
+        self.assertTrue(all("/actions/workflows/nightly.yml/runs?" in calls[i] for i in (2, 3, 6, 7)), calls)
         self.assertIn("trying again in 0 s", done.stdout)
 
     def test_dispatch_failures_past_the_backoff_fail_the_job(self):
@@ -164,17 +185,23 @@ def retry_calls(next_head: str, tip: str | None, tick_ok: bool = True) -> tuple[
 class RetryBuildsTheTip(unittest.TestCase):
     """Leo, 2026-11-25: "why so long that they didnt publish either tho cuz it's been 5h". Run 45589863477 retried
     92c8d92d9 (its Cargo.toml broken, the tip already fixed) while 6c8931ce2 waited: a failed commit that
-    feat-cmux-next moved past is not retried; main's tick is asked to promote the newest buildable commit."""
+    feat-cmux-next moved past asks main's tick to promote the newest buildable commit. The retry is still dispatched
+    after the ask: its resolve step leaves to a promotion, or builds the commit when the tick promotes nothing (run
+    47119512554 of a036303e9, 2026-12-03: the ask alone stopped the loop for over 2 h)."""
 
     NEWER = "6c8931ce22be5d14b26f4b103b652d764f7ab4cc"
 
     def dispatched_retry(self, calls):
         return [c for c in calls if "nightly_next_loop_retry=" in c]
 
-    def test_moved_tip_asks_the_tick_and_does_not_retry_the_failed_commit(self):
+    def test_moved_tip_asks_the_tick_and_still_dispatches_the_retry(self):
         calls, out = retry_calls(SHA, self.NEWER)
-        self.assertEqual(self.dispatched_retry(calls), [])
-        self.assertTrue(any("nightly-next-tick.yml" in c and "--ref main" in c for c in calls), calls)
+        tick = [i for i, c in enumerate(calls) if "nightly-next-tick.yml" in c and "--ref main" in c]
+        retry = [i for i, c in enumerate(calls) if "nightly_next_loop_retry=1" in c]
+        self.assertEqual(len(tick), 1, calls)
+        self.assertEqual(len(self.dispatched_retry(calls)), 1, calls)
+        self.assertEqual(len(retry), 1, calls)
+        self.assertLess(tick[0], retry[0], calls)  # the tick is asked first, so its promotion can win the slot
         self.assertIn(self.NEWER, out)
 
     def test_failed_commit_still_the_tip_is_retried_as_itself(self):

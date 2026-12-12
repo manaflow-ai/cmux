@@ -86,7 +86,7 @@ fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
     v
 }
 
-/// The reasoning levels the agent's model list names (`known_efforts`) on each row that declares
+/// The reasoning levels the agent's model list names on each row that declares
 /// none: a profile's or the catalog's own `efforts` win.
 fn add_variant_efforts(
     models: &mut [Value],
@@ -113,11 +113,44 @@ fn push_or_fill(models: &mut Vec<Value>, entry: Value) {
     }
 }
 
-/// Whether `reported` lists `model`, by its id or one of its aliases.
+/// Whether `reported` lists `model`, by its id, one of its aliases, or a row labelled with its id
+/// ([`labelled`]).
 fn lists(reported: &[(String, String)], model: &HarnessModel) -> bool {
+    lists_by_id(reported, model) || labelled(reported, model).is_some()
+}
+
+fn lists_by_id(reported: &[(String, String)], model: &HarnessModel) -> bool {
     reported.iter().any(|(id, _)| {
         *id == model.id || model.aliases.as_ref().is_some_and(|aliases| aliases.contains(id))
     })
+}
+
+/// The id of the menu row that names `model` by its label alone: a CLI that runs a variant of a
+/// catalog model labels the row with that model's id (Gemini CLI 0.72 lists
+/// `gemini-3.1-pro-preview-customtools` as "gemini-3.1-pro-preview"). The row is that model,
+/// under the CLI's own id; None when the menu lists the model by id or alias (#74405).
+fn labelled<'a>(reported: &'a [(String, String)], model: &HarnessModel) -> Option<&'a str> {
+    if lists_by_id(reported, model) {
+        return None;
+    }
+    reported
+        .iter()
+        .find(|(id, name)| *name == model.id && *id != model.id)
+        .map(|(id, _)| id.as_str())
+}
+
+/// The catalog row of `model` for a harness: under the menu row's id when the menu names it by
+/// label ([`labelled`]), so picking it runs what the CLI runs, with the catalog id an alias (a
+/// saved `gemini-3.1-pro-preview` still finds the row).
+fn curated_row(model: &HarnessModel, catalog: &Catalog, reported: &[(String, String)]) -> Value {
+    let mut row = curated_json(model, catalog);
+    if let Some(id) = labelled(reported, model) {
+        let mut aliases = model.aliases.clone().unwrap_or_default();
+        aliases.push(model.id.clone());
+        row.set("id", json!(id));
+        row.set("aliases", json!(aliases));
+    }
+    row
 }
 
 /// Steps 2 and 3 of the module doc for one harness. `live`: `reported` is the
@@ -156,7 +189,7 @@ fn offered(
     let newer = if picks { newer_than_menu(curated, catalog, reported) } else { Vec::new() };
     for model in &curated.models {
         if !picks || lists(reported, model) || newer.contains(&model.id) {
-            out.push(curated_json(model, catalog));
+            out.push(curated_row(model, catalog, reported));
         }
     }
     // Claude Code's adapter reports its static aliases, which the curated list covers.
@@ -201,11 +234,15 @@ fn newer_than_menu(
     let released = |model: &HarnessModel| info(model).and_then(|i| i.release_date.clone());
     let family = |model: &HarnessModel| info(model).and_then(|i| i.family.clone());
     let listed = || curated.models.iter().filter(|m| lists(reported, m));
+    // A deprecated model never leads a menu: Gemini 4 Argon led Gemini CLI's ahead of its own
+    // choices (#74405). It still shows in the full list, under Legacy.
+    let current = |m: &&HarnessModel| m.status.as_deref() != Some("deprecated");
     if curated.runs_any_model == Some(true) {
         let Some(newest) = listed().filter_map(released).max() else { return Vec::new() };
         return curated
             .models
             .iter()
+            .filter(current)
             .filter(|m| !lists(reported, m) && released(m).is_some_and(|date| date > newest))
             .map(|m| m.id.clone())
             .collect();
@@ -222,7 +259,8 @@ fn newer_than_menu(
     curated
         .models
         .iter()
-        .filter(|m| m.status.as_deref() != Some("deprecated") && !lists(reported, m))
+        .filter(current)
+        .filter(|m| !lists(reported, m))
         .filter(|m| {
             let (Some(family), Some(date)) = (family(m), released(m)) else { return false };
             newest.get(&(family, release_line(&m.id))).is_some_and(|newest| date > *newest)
@@ -295,7 +333,6 @@ impl Hub {
         // Someone reads the lists: kept lists' deferred probes may start (`wait_kept_list_probe`).
         self.open_kept_list_probes();
         let cfg = self.config.read().await;
-        let efforts = self.known_efforts.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let refused = self.refused_models.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let probe_errors = self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let catalog = self.catalog.current();
@@ -313,12 +350,18 @@ impl Hub {
                 .collect();
             let curated = curated_for(&self.catalog, name, profile);
             let live = self.live_models_for(name).filter(|l| !l.is_empty());
-            let reported: Vec<(String, String)> = match &live {
-                Some(live) => live.iter().map(|m| (m.id.clone(), m.name.clone())).collect(),
-                None => self.model_lists.acp(name).unwrap_or_default(),
+            let acp = self.model_lists.acp_list(name);
+            let live_reported;
+            let reported = match &live {
+                Some(live) => {
+                    live_reported =
+                        live.iter().map(|m| (m.id.clone(), m.name.clone())).collect::<Vec<_>>();
+                    live_reported.as_slice()
+                }
+                None => acp.as_ref().map(|list| list.models.as_slice()).unwrap_or_default(),
             };
             for entry in
-                offered(&profile.kind, curated.as_ref(), &catalog, &reported, live.is_some())
+                offered(&profile.kind, curated.as_ref(), &catalog, reported, live.is_some())
             {
                 push_or_fill(&mut models, entry);
             }
@@ -348,8 +391,11 @@ impl Hub {
                     }
                 }
             }
-            if let Some(levels) = efforts.get(name) {
-                add_variant_efforts(&mut models, levels);
+            if let Some(acp) = &acp {
+                add_variant_efforts(&mut models, &acp.efforts);
+            }
+            if super::muse_effort::native(&profile.argv) {
+                super::muse_effort::catalog(&mut models);
             }
             let disabled: &[String] = curated.as_ref().map_or(&[], |c| &c.disabled);
             drop_disabled(&mut models, disabled);
@@ -359,10 +405,10 @@ impl Hub {
             super::model_availability::mark_unavailable(&mut models, name, &refused);
             let top =
                 if live.is_some() || (profile.kind == HarnessKind::Acp && !reported.is_empty()) {
-                    let menu = picker_models(&current(&reported, live.as_deref()), &models);
+                    let menu = picker_models(&current(reported, live.as_deref()), &models);
                     let mut top: Vec<String> = curated
                         .as_ref()
-                        .map(|c| newer_than_menu(c, &catalog, &reported))
+                        .map(|c| newer_than_menu(c, &catalog, reported))
                         .unwrap_or_default();
                     top.retain(|id| !menu.contains(id));
                     top.extend(added);

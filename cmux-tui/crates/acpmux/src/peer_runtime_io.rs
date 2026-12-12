@@ -398,6 +398,10 @@ impl Peer {
         // What a quiet link rests past `ping_every` (`Peer::quiet_rest`): off every silence below.
         let mut resting = Duration::ZERO;
         let mut rested_in_gap = Duration::ZERO;
+        // A frame went out since the last timed ping: a pong to that ping (or to an older one)
+        // answers from before the frame, so it starts no rest and keeps back no ping the frame
+        // asked for (`quiet_rest`).
+        let mut sent_since_ping = false;
         let mut last_frame = tokio::time::Instant::now();
         // When the silence budget runs out if nothing comes before then, set by a ping tick that
         // finds less than a ping interval of it left. Checked then, not on the next tick: a dead
@@ -913,6 +917,7 @@ impl Peer {
                     match write_within(sink.send(Frame::Ping(stamp.into())), budget, wake_probe, wrote).await.ok_or(()) {
                         Ok(Ok(())) => {
                             ping_out.get_or_insert_with(tokio::time::Instant::now);
+                            sent_since_ping = false;
                         }
                         Ok(Err(e)) => break Err(e.to_string()),
                         Err(_) => break Err(self.deadline_passed(write_late(budget, wake_probe))),
@@ -986,7 +991,11 @@ impl Peer {
                                 replacing_since = None;
                                 silence_due = None;
                             }
-                            let settled = pinged.is_empty() && replacing.is_none() && wake_probe.is_none();
+                            // A pong in flight as a frame went out (a quiet ping's, the frame sent
+                            // as it came back) starts no rest: the rest would hold the frame's ping
+                            // back a whole quiet interval, and a link that died then was dropped
+                            // 3.5 s after the frame, not 2 s.
+                            let settled = pinged.is_empty() && !sent_since_ping && replacing.is_none() && wake_probe.is_none();
                             if let Some(rest) = self.quiet_rest(rtt, settled) {
                                 ping.reset_after(timings.ping_every + rest);
                                 (resting, rested_in_gap) = (rest, rested_in_gap.max(rest));
@@ -1145,7 +1154,7 @@ impl Peer {
                             }
                             let notice = if m == method::MUX_SESSION_CHANGED {
                                 // Taken, not copied: nothing below reads it from `p`.
-                                let session = p.get_mut("session").map(Value::take).unwrap_or(Value::Null);
+                                let session = held_rows.session(&mut p);
                                 // Remote session_changed notifications carry the
                                 // peer name at the top level; older summaries
                                 // also carry it inside `session`.
@@ -1222,6 +1231,7 @@ impl Peer {
                         ping.reset_immediately();
                         resting = resting.min(last_frame.elapsed());
                     }
+                    sent_since_ping = true;
                     // Read before the write: a large frame's write is not the peer's silence.
                     let silent = heard.as_ref().map_or(last_frame.elapsed(), |h| h.silent().min(last_frame.elapsed())).min(reader.reading());
                     let silent = silent.saturating_sub(resting);

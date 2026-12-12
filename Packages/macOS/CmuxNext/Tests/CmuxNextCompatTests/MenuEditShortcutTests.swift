@@ -12,8 +12,23 @@ import Testing
                                       characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))
     }
 
+    /// A window the test holds and closes. AppKit must not release it on close too: a second release
+    /// crashed the suite (signal 11) when the test let it go.
+    private static func window(_ frame: NSRect) -> NSWindow {
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        return window
+    }
+
+    /// A text view that reports `item` as its menu item. Only the open menu's own window keeps a view's
+    /// `enclosingMenuItem`; a test window takes the view out of its item (measured on macOS 26.7 and 27.0).
+    private class MenuItemEditor: NSTextView {
+        var item: NSMenuItem?
+        override var enclosingMenuItem: NSMenuItem? { item ?? super.enclosingMenuItem }
+    }
+
     /// Records the edit actions it gets, so no test writes the person's clipboard.
-    private final class RecordingEditor: NSTextView {
+    private final class RecordingEditor: MenuItemEditor {
         var ran: [String] = []
         override func copy(_ sender: Any?) { ran.append("copy") }
         override func paste(_ sender: Any?) { ran.append("paste") }
@@ -22,17 +37,16 @@ import Testing
     }
 
     /// A field editor inside a menu item's view, first responder of a window, as the open menu has it.
-    private func menuEditor() -> (RecordingEditor, NSWindow, NSMenuItem) {
+    private func menuEditor() -> (RecordingEditor, NSWindow) {
         let editor = RecordingEditor(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
         editor.isFieldEditor = true
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 30))
         container.addSubview(editor)
-        let item = NSMenuItem()
-        item.view = container
-        let window = NSWindow(contentRect: container.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = Self.window(container.frame)
         window.contentView = container
         window.makeFirstResponder(editor)
-        return (editor, window, item)
+        editor.item = NSMenuItem()
+        return (editor, window)
     }
 
     @Test func theStandardEditKeysMapToTheirActions() throws {
@@ -54,9 +68,8 @@ import Testing
     }
 
     @Test func aMenuFieldRunsEachEditKeyInItsOwnEditor() throws {
-        let (editor, window, item) = menuEditor()
+        let (editor, window) = menuEditor()
         defer { window.close() }
-        #expect(item.view != nil)
         for character in ["a", "c", "v", "x"] {
             #expect(window.performMenuEditShortcut(try Self.key(character)), "⌘\(character) did nothing in the menu's field")
         }
@@ -65,12 +78,11 @@ import Testing
     }
 
     @Test func undoAndRedoRunInTheMenuFieldsUndoManager() throws {
-        let editor = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
+        let editor = MenuItemEditor(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
         editor.isFieldEditor = true
         editor.allowsUndo = true
-        let item = NSMenuItem()
-        item.view = editor
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        editor.item = NSMenuItem()
+        let window = Self.window(editor.frame)
         defer { window.close() }
         window.contentView = editor
         window.makeFirstResponder(editor)
@@ -84,7 +96,7 @@ import Testing
 
     @Test func aFieldOutsideAMenuIsLeftToTheMainMenu() throws {
         let editor = RecordingEditor(frame: NSRect(x: 0, y: 0, width: 200, height: 22))
-        let window = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: true)
+        let window = Self.window(editor.frame)
         defer { window.close() }
         window.contentView = editor
         window.makeFirstResponder(editor)
@@ -99,10 +111,8 @@ import Testing
         var replayed: [String] = []
         let hold = MenuPickKeyHold(tracking: MenuTracking(center: center), replay: { replayed.append($0.characters ?? "") },
                                    afterMenuAction: { $0() })
-        // The item owns the field's view: kept for the whole test, so `enclosingMenuItem` still finds it.
-        let (editor, window, item) = menuEditor()
+        let (editor, window) = menuEditor()
         defer { window.close() }
-        #expect(item.view != nil)
         center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
         #expect(hold.capture(try Self.key("a"), in: window))
         #expect(editor.ran == ["selectAll"], "⌘A was held, not run in the field")
@@ -118,9 +128,8 @@ import Testing
         var replayed: [String] = []
         let hold = MenuPickKeyHold(tracking: MenuTracking(center: center), replay: { replayed.append($0.characters ?? "") },
                                    afterMenuAction: { $0() })
-        let (editor, window, item) = menuEditor()
+        let (editor, window) = menuEditor()
         defer { window.close() }
-        #expect(item.view != nil)
         center.post(name: NSMenu.didBeginTrackingNotification, object: menu)
         #expect(hold.capture(try Self.key("h", []), in: window))
         #expect(hold.capture(try Self.key("v"), in: window))

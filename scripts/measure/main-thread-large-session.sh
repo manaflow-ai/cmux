@@ -58,7 +58,7 @@ if [[ "$mode" == "test" ]]; then
   exit "$status"
 fi
 reports=()
-IFS=',' read -r -a session_list <<<"$sessions"
+IFS=',' read -r -a session_list < <(printf '%s\n' "$sessions")
 for session in "${session_list[@]}"; do
   case "$session" in
     light) extra=(--session light --workspaces 1 --groups 1) ;;

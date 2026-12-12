@@ -102,4 +102,54 @@ await requireBrowserLane("session-info-runs-on-popup-browser.test.ts", async () 
       await page.close();
     }
   });
+
+  // The machine row's icon shares every Session Info row's icon box, its glyph centered in it, so the laptop lines up
+  // with Share screen's monitor and the folder under it (Leo, 2026-12-05: "that icon is still misaligned tho"). Before,
+  // its slot took the 20 x 14 glyph's own width: its center sat 2 px right and its name 4 px right of the others.
+  test("the machine row's icon lines up with the rows under it: one box, one center, one name start", async () => {
+    const port = (vite!.httpServer!.address() as { port: number }).port;
+    const page = await browser!.newPage({ viewport: { width: 420, height: 300 }, deviceScaleFactor: 2 });
+    try {
+      await page.goto(`http://127.0.0.1:${port}${galleryFrame(entry, { variant: "machine-chooser-this-mac" })}`);
+      await page.locator('[data-menu="Machine"]').waitFor();
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-section="environment"] .acpmux-session-info-row')].flatMap(
+          (row) => {
+            const slot = row.querySelector(".acpmux-machine-chip-icon") ?? row.querySelector(":scope > svg");
+            const svg = row.querySelector("svg");
+            const name = row.querySelector(".acpmux-session-info-row__name");
+            if (!slot || !svg || !name) return [];
+            const r = row.getBoundingClientRect();
+            const box = slot.getBoundingClientRect();
+            const glyph = svg.getBoundingClientRect();
+            return [
+              {
+                machine: row.querySelector('[data-menu="Machine"]') !== null,
+                w: box.width,
+                h: box.height,
+                cx: box.left + box.width / 2,
+                cy: box.top + box.height / 2 - (r.top + r.height / 2),
+                glyphCx: glyph.left + glyph.width / 2,
+                nameX: name.getBoundingClientRect().left,
+              },
+            ];
+          },
+        ),
+      );
+      const machine = rows.find((row) => row.machine)!;
+      const others = rows.filter((row) => !row.machine);
+      expect(machine).toBeDefined();
+      expect(others.length).toBeGreaterThan(1);
+      for (const other of others) {
+        expect(Math.abs(machine.w - other.w)).toBeLessThan(0.5);
+        expect(Math.abs(machine.h - other.h)).toBeLessThan(0.5);
+        expect(Math.abs(machine.cx - other.cx)).toBeLessThan(0.5);
+        expect(Math.abs(machine.cy - other.cy)).toBeLessThan(0.5);
+        expect(Math.abs(machine.nameX - other.nameX)).toBeLessThan(0.5);
+      }
+      expect(Math.abs(machine.glyphCx - machine.cx)).toBeLessThan(0.5);
+    } finally {
+      await page.close();
+    }
+  });
 });

@@ -71,6 +71,9 @@ impl Hub {
             let family = crate::web_modes::family_of(&meta);
             super::start_mode::standin_wire_mode(&family, &meta, asked).map(str::to_owned)
         });
+        let _synthetic_guard = (wire_mode.is_some()
+            && asked_mode.as_deref() == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID))
+        .then(|| session.begin_synthetic_full_access());
         if let Some(wire) = &wire_mode {
             params["modeId"] = Value::String(wire.clone());
         }
@@ -100,7 +103,7 @@ impl Hub {
                 Err(super::forward_wait::no_answer(m, bound))
             }
         };
-        let res = match answer {
+        let mut res = match answer {
             Ok(v) => v,
             Err(mut e) => {
                 // A process that died on this request: quote its last stderr
@@ -119,6 +122,9 @@ impl Hub {
                 return Err(e);
             }
         };
+        if let Some(opts) = res.get_mut("configOptions") {
+            session.read_meta(|meta| super::muse_effort::options(meta, opts));
+        }
         match m {
             method::SESSION_SET_MODE => {
                 // The mode first, then the mark, under the lock, only while the chat runs it:
@@ -140,12 +146,11 @@ impl Hub {
                 if let Some(mode) = effective {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
+                if let Some(asked) = asked_mode {
+                    writes.push(ModeWrite::MarkSetByCmux(asked));
+                }
                 if !writes.is_empty() {
                     self.write_mode_state(session, writes);
-                }
-                let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                if asked_mode.is_some() && crate::web_modes::mode_of(&meta) == asked_mode {
-                    meta.mode_set_by_cmux = asked_mode;
                 }
             }
             method::SESSION_SET_CONFIG_OPTION => {
@@ -161,22 +166,17 @@ impl Hub {
                 {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
-                if !writes.is_empty() {
-                    self.write_mode_state(session, writes);
-                }
                 // A mode picked through its option is cmux's as a `set_mode` one is, once the
                 // harness runs it (`trust_wait.rs` `full_access_by_cmux`).
                 if let Some(mode) = &asked_option_mode {
-                    let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                    if crate::web_modes::mode_of(&meta).as_deref() == Some(mode.as_str()) {
-                        meta.mode_set_by_cmux = Some(mode.clone());
-                    }
+                    writes.push(ModeWrite::MarkSetByCmux(mode.clone()));
+                }
+                if !writes.is_empty() {
+                    self.write_mode_state(session, writes);
                 }
             }
             method::SESSION_SET_MODEL => {
-                if let Some(models) = res.get("models") {
-                    session.meta.lock().unwrap().models = Some(models.clone());
-                }
+                self.absorb_session_response(session, &res);
             }
             _ => {}
         }
@@ -248,6 +248,37 @@ impl Hub {
         Ok(r)
     }
 
+    pub(in crate::hub) async fn apply_spawn_change(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) -> &'static str {
+        // A switch never stops a running turn or cuts an open permission prompt (Leo
+        // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
+        // things"): the agent restarts on the new model when the turn ends, as a route
+        // switch does (`route_switch.rs`), so the next prompt runs on it. Between turns
+        // the process ends now, under the turn lock, and the next prompt starts it.
+        let idle = || {
+            if session.turn().is_none() && session.pending_permissions().is_empty() {
+                session.turn_lock.try_lock().ok()
+            } else {
+                None
+            }
+        };
+        let mut turn = idle();
+        if turn.is_none() {
+            session.route_switch.store(true, std::sync::atomic::Ordering::SeqCst);
+            // The turn may have ended before the flag was seen: then now.
+            turn = idle()
+                .filter(|_| session.route_switch.swap(false, std::sync::atomic::Ordering::SeqCst));
+        }
+        if let Some(_turn) = turn {
+            self.detach_child(session).await;
+            "now"
+        } else {
+            "afterTurn"
+        }
+    }
+
     pub async fn set_config(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -279,14 +310,19 @@ impl Hub {
             }
             _ => value,
         };
-        let r = self
-            .forward_as(
+        let r = if config_id == "effort"
+            && let Some(answer) = self.set_muse_effort(session, &value).await?
+        {
+            answer
+        } else {
+            self.forward_as(
                 session,
                 method::SESSION_SET_CONFIG_OPTION,
                 json!({"configId": config_id, "value": value}),
                 granted,
             )
-            .await?;
+            .await?
+        };
         self.append(session, "mux", "config", json!({"configId": config_id, "value": value}));
         // A harness that reports its model both ways (Codex: a `model` option and ACP `models`)
         // runs the one this option set: the report says so too. Left behind, it stayed on the
@@ -383,32 +419,7 @@ impl Hub {
                 super::start_defaults::model_applied(session, model_id);
                 return Ok(json!({"applied": "whenQuiet"}));
             }
-            // A switch never stops a running turn or cuts an open permission prompt (Leo
-            // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
-            // things"): the agent restarts on the new model when the turn ends, as a route
-            // switch does (`route_switch.rs`), so the next prompt runs on it. Between turns
-            // the process ends now, under the turn lock, and the next prompt starts it.
-            let idle = || {
-                if session.turn().is_none() && session.pending_permissions().is_empty() {
-                    session.turn_lock.try_lock().ok()
-                } else {
-                    None
-                }
-            };
-            let mut turn = idle();
-            if turn.is_none() {
-                session.route_switch.store(true, std::sync::atomic::Ordering::SeqCst);
-                // The turn may have ended before the flag was seen: then now.
-                turn = idle().filter(|_| {
-                    session.route_switch.swap(false, std::sync::atomic::Ordering::SeqCst)
-                });
-            }
-            let applied = if let Some(_turn) = turn {
-                self.detach_child(session).await;
-                "now"
-            } else {
-                "afterTurn"
-            };
+            let applied = self.apply_spawn_change(session).await;
             self.append(
                 session,
                 "mux",

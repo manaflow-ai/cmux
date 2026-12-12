@@ -8,7 +8,7 @@ import Foundation
 import Testing
 @testable import CmuxNextAgentPane
 
-/// Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that compLETELY
+/// Leo, 2026-11-22 06:44Z: "also wow idk why there was some sort of situation just now that compLETELY
 /// blanked out this agent chat + the update notes"; 06:47Z: "i just saw the entire thing flash and then re-render
 /// and then shift as it loaded in". A chat that drew keeps its last frame on screen through every later document,
 /// whatever replaced it (a host reload, app health's reload or renderer restart, a web content process that
@@ -53,9 +53,10 @@ struct AgentPaneDocumentCoverTests {
         _ = await view.model.respond(to: AgentPaneRequest(body: ["method": "pane.painted"]))
     }
 
-    /// An opaque picture of the page's size, standing in for its snapshot.
+    /// An opaque picture of the page's web contents, at their size, standing in for its snapshot (a Chromium page's
+    /// view is a point taller than its web contents, and its picture is of the contents).
     private static func picture(of view: AgentPaneView) -> NSImage {
-        let size = view.topBar.pageFrame(in: view.bounds).size
+        let size = view.topBar.contentFrame(in: view.bounds).size
         let image = NSImage(size: size)
         image.lockFocus()
         NSColor.systemTeal.setFill()
@@ -78,7 +79,9 @@ struct AgentPaneDocumentCoverTests {
         if !withoutCover, cover.isShown, cover.view.superview === view, !cover.view.isHidden {
             return cover.showsPicture && cover.view.layer?.contents != nil ? .picture : .loading
         }
-        if view.loadingView.superview === view, !view.loadingView.isHidden { return .loading }
+        // A loading state that fades out shows the page through it (the page is opaque under it): only one that
+        // stays is the loading state. On a Mac with a display its 120 ms fade outlived the tests' next look.
+        if view.loadingView.superview === view, !view.loadingView.isHidden, !view.loadingView.isLeaving { return .loading }
         // The cover's own hiding of the page does not count in the before.
         let hiddenByCover = withoutCover && cover.isShown
         let pageVisible = hiddenByCover || (view.pageContent.alphaValue > 0 && !view.holdsPageAway)
@@ -111,8 +114,21 @@ struct AgentPaneDocumentCoverTests {
     }
 
     /// A painted chat with its last frame remembered.
-    private static func paintedWithPicture(chromium: Bool = false) async throws -> (AgentPaneView, NSWindow) {
+    /// `loaded`: the page's first document loaded before its paint report, as a real chat's does. A test that
+    /// covers the page and waits on its next commit needs it: the test page's first load ran on its own clock, so on
+    /// a busy fleet Mac its commit came after the test's cover went up (read as that cover's new document: no reload
+    /// left to wait on, and both uncommitted-reload tests sat out their 30 s settle) or never came (the page then
+    /// shows nothing once the cover goes).
+    /// `fading`: the loading state leaves in its fade, as on a Mac with a display (a headless one shows the page at once,
+    /// ``AgentPaneView/pageFades(hasNewTab:isVisible:fromKeptTail:settled:)`` with no window on screen).
+    private static func paintedWithPicture(chromium: Bool = false, loaded: Bool = false, fading: Bool = false) async throws -> (AgentPaneView, NSWindow) {
         let (view, window) = try await pane(chromium: chromium)
+        if fading { view.loadingView.leave(over: view.pageContent, fades: true) }
+        if loaded {
+            let page = try #require(view.page)
+            try await settle(.seconds(40)) { page.loaded }
+            try #require(page.loaded, "the test page's first document never loaded")
+        }
         await paintReport(view)
         #expect(view.model.hasPainted)
         let image = picture(of: view)
@@ -183,6 +199,44 @@ struct AgentPaneDocumentCoverTests {
         #expect(view.documentCover.recoveries.last?.cause == .reload)
     }
 
+    /// 2026-12-07: a page's picture is drawn off the main thread, so a reload's fresh picture of the old document
+    /// arrives some turns after the reload (the engine's capture, then the draw). In every turn before it arrives
+    /// the pane shows the last picture it remembered: never its loading state, never nothing.
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func aReloadShowsTheLastPictureInEveryTurnBeforeItsFreshOneArrives(chromium: Bool) async throws {
+        let (view, window) = try await Self.paintedWithPicture(chromium: chromium)
+        let page = try #require(view.page)
+        defer { page.close(); window.close() }
+        let last = try #require(view.documentCover.frame?.image)
+        // The fresh picture goes the page's own way (`pageImage(for:)`), and its capture is held until the test lets it go.
+        let fresh = Self.picture(of: view)
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        view.documentCover.takePicture = nil
+        view.snapshotPage = {
+            for await _ in held { break }
+            return fresh
+        }
+        let sampler = Sampler()
+        sampler.start(view)
+
+        page.reload()
+        #expect(Self.shown(view) == .picture, "the reload showed no picture in its own turn")
+        try #require(view.documentCover.capturing, "setup: the reload asked for no fresh picture")
+        for _ in 0..<50 {
+            await Task.yield()
+            #expect(Self.shown(view) == .picture, "the pane lost its picture while the fresh one was not ready")
+        }
+        #expect(view.documentCover.frame?.image === last, "the last picture went before the fresh one arrived")
+
+        release.yield()
+        try await Self.settle { !view.documentCover.capturing }
+        try #require(!view.documentCover.capturing, "setup: the fresh picture's capture never ended")
+        #expect(Self.shown(view) == .picture, "the pane lost its picture as the fresh one arrived")
+        #expect(view.pictureCounts.drawnOnMain == 0, "the fresh picture was drawn on the main thread")
+        let frames = sampler.stop()
+        #expect(!frames.contains(.blank) && !frames.contains(.loading), "a frame without the picture: \(frames)")
+    }
+
     /// Leo, 2026-11-22: "the agent pane just blanked out entirely yet again. i dont know what that was, some sort of
     /// ultra hard reload?" A render error the page's last boundary caught (webviews PaneBoundary.tsx) took the whole app
     /// down: the page drew nothing for the boundary's retry wait (a second, longer on each failure in a row), then
@@ -218,7 +272,7 @@ struct AgentPaneDocumentCoverTests {
     /// and the page shows its own "Still loading the agent pane…" line instead of a stale picture for good.
     @Test(.timeLimit(.minutes(1)))
     func aRenderFailureWhoseReloadNeverComesEndsItsCover() async throws {
-        let (view, window) = try await Self.paintedWithPicture()
+        let (view, window) = try await Self.paintedWithPicture(loaded: true)
         let page = try #require(view.page)
         defer { page.close(); window.close() }
         view.documentCover.uncommittedLimit = .milliseconds(50)
@@ -253,7 +307,7 @@ struct AgentPaneDocumentCoverTests {
     /// for good before (review of cmux#51960).
     @Test(.timeLimit(.minutes(1)))
     func aReloadThatNeverCommitsEndsItsCover() async throws {
-        let (view, window) = try await Self.paintedWithPicture()
+        let (view, window) = try await Self.paintedWithPicture(loaded: true)
         let page = try #require(view.page)
         defer { page.close(); window.close() }
         view.documentCover.uncommittedLimit = .milliseconds(50)
@@ -263,6 +317,24 @@ struct AgentPaneDocumentCoverTests {
         #expect(Self.shown(view) == .page, "the old document stayed hidden after its reload never committed")
         #expect(view.documentCover.uncommittedEnds == 1)
         #expect(view.documentCover.recoveries.isEmpty, "an uncommitted reload counted as a recovery")
+    }
+
+    /// A new document while the loading state still fades out over the first one (its ``MotionFade/fadeIn``, which
+    /// ``AgentPaneLoadingView/leave(over:fades:)`` runs after the first paint report) is covered as any later one: the
+    /// cover skipped it while the fading loading view was still in the pane, the fade then removed that view, and the
+    /// pane showed the empty new document (theCoverPassesClicksToThePage on aws-m4pro-2, 2026-12-01:
+    /// `loadingUp=true painted=true`, no cover, `cause=nil`).
+    @Test(.timeLimit(.minutes(1)))
+    func aNewDocumentDuringTheLoadingFadeIsCovered() async throws {
+        let (view, window) = try await Self.paintedWithPicture(fading: true)
+        let page = try #require(view.page)
+        defer { page.close(); window.close() }
+        try #require(view.loadingView.superview === view && view.loadingView.isLeaving, "the loading state's fade already ended")
+        page.reload()
+        #expect(view.documentCover.isShown, "a reload during the loading state's fade got no cover")
+        try await Self.settle(.seconds(5)) { view.loadingView.superview !== view }
+        #expect(view.loadingView.superview !== view, "the loading state's fade never ended")
+        #expect(Self.shown(view) == .picture, "the cover went with the loading state's fade")
     }
 
     /// Clicks over the picture go to the page under it: the composer takes them before the new document painted.
@@ -363,6 +435,7 @@ struct AgentPaneDocumentCoverTests {
             let sampler = Sampler()
             sampler.start(view)
             let start = ContinuousClock.now
+            let pidBefore = PageTermination.webContentPid(of: page.webView)
             if cause == "kill" {
                 try #require(page.killWebContentProcess(), "this WebKit has no _killWebContentProcess")
                 try await Self.settle { view.documentCover.isShown }
@@ -376,7 +449,7 @@ struct AgentPaneDocumentCoverTests {
             await Self.paintReport(view)
             let frames = sampler.stop()
             let before = sampler.before.filter { $0 == .blank }.count
-            let recovery = try #require(view.documentCover.recoveries.last, "round \(round): the cover never ended")
+            let recovery = try #require(view.documentCover.recoveries.last, "round \(round): the cover never ended (shown=\(view.documentCover.isShown) cause=\(String(describing: view.documentCover.cause)) docsSince=\(view.documentCover.documentsSince) loaded=\(page.loaded) crashNotice=\(view.crashNotice != nil) realPicture=\(realPicture) loadingUp=\(view.loadingView.superview === view) leaving=\(view.loadingView.isLeaving) covered_ms=\(covered.milliseconds) pid_before=\(pidBefore) pid_now=\(PageTermination.webContentPid(of: page.webView)) before_alive=\(pidBefore > 0 && kill(pidBefore, 0) == 0) termination=\(String(describing: page.lastTermination)))")
             print("reload-cover: round=\(round) cause=\(cause) engine=webkit cover_ms=\(covered.milliseconds) new_document_loaded_ms=\(loaded.milliseconds) first_paint_report_ms=\(recovery.milliseconds) picture=\(recovery.picture) real_picture=\(realPicture) frames=\(frames.count) blank_before=\(before) blank=\(frames.filter { $0 == .blank }.count) picture_frames=\(frames.filter { $0 == .picture }.count) loading_frames=\(frames.filter { $0 == .loading }.count)")
             #expect(!frames.contains(.blank), "round \(round) (\(cause)): \(frames.filter { $0 == .blank }.count) of \(frames.count) sampled frames showed nothing")
             #expect(recovery.milliseconds < 10_000, "round \(round) (\(cause)): the new document took \(recovery.milliseconds) ms to paint")

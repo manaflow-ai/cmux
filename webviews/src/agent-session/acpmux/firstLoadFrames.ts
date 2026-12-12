@@ -7,8 +7,10 @@
 
 /// A transcript row in view in a painted frame: its id (`data-row-id`) and its top edge, in CSS
 /// pixels from the viewport's top.
-/// `text`: the row's words, when the reader took them.
-export type FrameRow = { id: string; top: number; text?: string };
+/// `text`: the row's words, when the reader took them. `key`: a digest of what the row shows (its
+/// words), when the reader took it: the row's identity on screen, which an id renamed in place (the same
+/// row drawn under another id) keeps, and another row under the same id does not (``sameRowIn``).
+export type FrameRow = { id: string; top: number; text?: string; key?: string };
 
 /// What one painted frame showed, read from the layer on top: the chat's drawn copy while it shows
 /// (chatSnapshot/paint.ts), else the live page.
@@ -102,6 +104,17 @@ export function bottomRow(rows: FrameRow[]): FrameRow | undefined {
   return bottom;
 }
 
+/// The row in `rows` that shows what `held` showed: by its id; else the row whose `key` is `held`'s (the
+/// same row renamed in place, which the eye sees as nothing). Across the takeover from the copy (`swap`),
+/// a row under the same id whose `key` differs is another row (the live page drew other words there),
+/// while within one layer a row's words grow under its id as a reply streams. Undefined when none shows it.
+export function sameRowIn(rows: readonly FrameRow[], held: FrameRow, swap = false): FrameRow | undefined {
+  const byId = rows.find((row) => row.id === held.id);
+  if (byId && (!swap || byId.key === undefined || held.key === undefined || byId.key === held.key)) return byId;
+  if (held.key === undefined) return undefined;
+  return rows.find((row) => row.key === held.key);
+}
+
 /// Why `next` shifted from `previous`, or undefined when nothing moved. A frame that swaps the copy
 /// for the live page is no shift when both draw the same boxes. `shown` is the last frame before
 /// `next` that had rows in view (`previous` itself when it had): rows that come back after a blank
@@ -122,20 +135,19 @@ export function shiftBetween(
     return after ? "composer appeared" : "composer went";
   const held = bottomRow(shown.rows);
   if (held && next.rows.length > 0) {
-    const same = next.rows.find((row) => row.id === held.id);
+    const swap = shown.copyShown !== next.copyShown;
+    const same = sameRowIn(next.rows, held, swap);
     if (!same) return `bottom row ${held.id} replaced by ${bottomRow(next.rows)!.id}`;
     if (moved(held.top, same.top)) return `bottom row ${held.id} top ${held.top.toFixed(1)} -> ${same.top.toFixed(1)}`;
     // Any other row in view in both that moved: rows settling above a bottom row that held still are
     // a shift the eye sees too (a code block or table drawn at another height than the copy's).
-    const before = new Map(shown.rows.map((row) => [row.id, row.top]));
-    for (const row of next.rows) {
-      const top = before.get(row.id);
-      if (top !== undefined && moved(top, row.top))
-        return `row ${row.id} top ${top.toFixed(1)} -> ${row.top.toFixed(1)}`;
+    for (const row of shown.rows) {
+      const now = sameRowIn(next.rows, row, swap);
+      if (now && moved(row.top, now.top)) return `row ${row.id} top ${row.top.toFixed(1)} -> ${now.top.toFixed(1)}`;
     }
     // A new row under the one held (the transcript grew at its end) replaces it as the bottom.
     const lowest = bottomRow(next.rows)!;
-    if (lowest.id !== held.id) return `bottom row ${held.id} replaced by ${lowest.id}`;
+    if (lowest !== same) return `bottom row ${held.id} replaced by ${lowest.id}`;
   }
   return undefined;
 }
@@ -147,7 +159,8 @@ export function sameState(a: FrameRecord, b: FrameRecord): boolean {
   for (let at = 0; at < a.rows.length; at += 1) {
     const one = a.rows[at]!;
     const other = b.rows[at]!;
-    if (one.id !== other.id || moved(one.top, other.top)) return false;
+    const same = one.id === other.id || (one.key !== undefined && one.key === other.key);
+    if (!same || moved(one.top, other.top)) return false;
   }
   if (!a.composer || !b.composer) return !a.composer && !b.composer;
   return !moved(a.composer.top, b.composer.top) && !moved(a.composer.height, b.composer.height);

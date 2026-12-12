@@ -85,5 +85,37 @@ class DaemonCallers(unittest.TestCase):
         server.close()
 
 
+class IdleReasks(unittest.TestCase):
+    """An idle app's client that reconnects or rereads on a timer fails the run (Leo, 2026-12-01: "but the
+    rendering shouldn't affect them"): hidden chat pages reconnected every few seconds while their chats waited."""
+
+    CALLERS = [{"pid": 20, "callers": {"callers": [
+        {"client": "cmux-react-agent-pane", "origin": "app", "methods": [
+            {"method": "_acpmux/events", "perMinute": 99.5}, {"method": "_acpmux/permission_groups", "perMinute": 3.2}]},
+        {"client": "cmux-next-person", "origin": "local", "methods": [
+            {"method": "initialize", "perMinute": 25.0}, {"method": "_acpmux/person_enroll", "perMinute": 12.5}]},
+        {"client": "cmux-tui-project-chats", "origin": "local", "methods": [
+            {"method": "_acpmux/chat_projects", "perMinute": 0.5}]},
+        {"client": "quiet", "origin": "local", "methods": [{"method": "initialize", "perMinute": 1.0}]},
+    ]}}]
+
+    def test_reconnects_and_rereads_above_the_budget_are_named_busiest_first(self):
+        got = idle_cpu.idle_reasks(self.CALLERS)
+        self.assertEqual([(r["client"], r["method"]) for r in got], [
+            ("cmux-react-agent-pane", "_acpmux/events"), ("cmux-next-person", "initialize"),
+            ("cmux-next-person", "_acpmux/person_enroll")])
+        self.assertEqual(got[0], {"pid": 20, "client": "cmux-react-agent-pane", "origin": "app",
+                                  "method": "_acpmux/events", "per_minute": 99.5})
+
+    def test_once_a_minute_and_other_methods_pass(self):
+        quiet = [{"pid": 20, "callers": {"callers": [{"client": "quiet", "methods": [
+            {"method": "initialize", "perMinute": 1.0}, {"method": "_acpmux/permission_groups", "perMinute": 30}]}]}}]
+        self.assertEqual(idle_cpu.idle_reasks(quiet), [])
+        self.assertEqual(idle_cpu.idle_reasks([{"pid": 20, "error": {"sockets": []}}]), [])
+
+    def test_the_budget_is_the_flag(self):
+        self.assertEqual(len(idle_cpu.idle_reasks(self.CALLERS, budget=50)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

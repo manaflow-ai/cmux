@@ -30,11 +30,11 @@ import Testing
         #expect(label == "Your message, Dinner?, You loved this, Bo laughed at this, 3:14 AM")
     }
 
-    @Test func photosAreNamedBeforeTheCaption() {
+    @Test func theCaptionIsNamedBeforeItsPhotos() {
         let one = ConversationAccessibilityText.messageLabel(message("", images: 1), isOutgoing: false, senderName: "Ana", reactorName: { _ in nil }, time: "1:00 PM")
         #expect(one == "Ana, Photo, 1:00 PM")
         let two = ConversationAccessibilityText.messageLabel(message("Look", images: 2), isOutgoing: false, senderName: "Ana", reactorName: { _ in nil }, time: "1:00 PM")
-        #expect(two == "Ana, 2 photos, Look, 1:00 PM")
+        #expect(two == "Ana, Look, 2 photos, 1:00 PM")
     }
 
     @Test func everyTapbackHasADistinctSpokenNameAndPhrase() {
@@ -47,5 +47,14 @@ import Testing
 
     @Test func arrivalAnnouncementNamesSenderAndText() {
         #expect(ConversationAccessibilityText.receivedAnnouncement(senderName: "Ana", text: "Hi") == "Message received: Ana, Hi")
+        // A message that arrives below a window away from the newest messages adds no row, and
+        // a row's arrival is what was spoken: nothing was said of it.
+        #expect(ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: 11, isMine: false))
+        // With the newest message in the window its row speaks; mine is never spoken; the same
+        // newest message (a trim, a read receipt) is not spoken again; nor the first one read.
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: true, newestSeq: 12, heardSeq: 11, isMine: false))
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: 11, isMine: true))
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: 12, isMine: false))
+        #expect(!ConversationAccessibilityText.speaksArrivalBelowWindow(isAtNewest: false, newestSeq: 12, heardSeq: nil, isMine: false))
     }
 }

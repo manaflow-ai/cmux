@@ -728,6 +728,8 @@ pub(super) const UNREAD: u64 = 0;
 /// coarse file clock gives a same-size save the old time. Files past
 /// `MAX_HASHED_BYTES` in all count by their modification time.
 pub(super) fn fingerprint(dir: &Path) -> u64 {
+    #[cfg(test)]
+    catalog::work::count(|w| w.folders_fingerprinted += 1);
     let mut files = Vec::new();
     collect(dir, &mut files);
     files.sort_by(|a, b| a.path.cmp(&b.path));

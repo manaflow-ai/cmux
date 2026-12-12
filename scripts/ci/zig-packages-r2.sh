@@ -5,7 +5,7 @@
 # zig-packages GitHub release), also kept in the CI cache bucket (r2-cache.sh), so a build whose
 # release downloads GitHub refuses still gets every package without leaving hosts we control.
 #
-# Why: nightly run 45776501690 (job 139764481921, Mac cmux15 with a cold ~/.cache/zig) failed at
+# Why: nightly run 45776501690 (job 139764481921, the signer Mac with a cold ~/.cache/zig) failed at
 # "Build the cmux-next source archive": every one of the 40 mirror downloads failed while the run's
 # GitHub token had 0 of its 5000 REST calls left and setup-bun's github.com download got a 403, and
 # mirror-only Zig then refused each package (no ship without the Ghostty license tree).
@@ -66,7 +66,7 @@ if [[ "$mode" == restore ]]; then
     mv -f "$copy" "$dir/p/.r2-$hash-$$" && mv -f "$dir/p/.r2-$hash-$$" "$dir/p/$hash.tar.gz" && put=$((put + 1))
   done < <(packages)
   if [[ ! -d "$work/copy" ]]; then
-    echo "zig-packages-r2: no cached $key ($(tail -1 <<<"$out")); $missing package(s) left to the mirror"
+    echo "zig-packages-r2: no cached $key ($(tail -1 < <(printf '%s\n' "$out"))); $missing package(s) left to the mirror"
   else
     echo "zig-packages-r2: put $put of $missing missing package(s) from $key in $((SECONDS - t0)) s (no github.com)"
   fi

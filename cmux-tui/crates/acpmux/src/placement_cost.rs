@@ -1,26 +1,20 @@
-//! Each host's placement cost (RFD 0182 B7, `cmux-place-cost`): rent for the expected run,
-//! cold start, prompt-cache refill and round trips, in dollars. `place` reports it on every
-//! host row as `cost`; the order does not read it yet, so the number can be checked against
-//! the picks it would change before it moves work.
+//! Each host's placement cost in dollars, the `cost` field `place` reports on every host row. The
+//! order does not read it. The cost itself comes from the `cmux-place-cost` program (from PATH,
+//! or `$CMUX_PLACE_COST_BIN`), which is not part of this repo; without it every row's `cost` is
+//! null.
 //!
-//! What this daemon can read today: rent from the registry's `lane_place.hourly_usd` by the
-//! host's `gcp.machine_type` (else `lanes.machine_type`), the table lane-place's `host_costs`
-//! prices ties with; zero for an owned machine (no provider); unknown for a provider host with
-//! no price. Round trip zero for this machine. Cold start and peers' round trips are unknown
-//! here and say so in `unknown`; new work has no cache, so no refill.
+//! What this daemon reads and hands it: rent from the registry's `lane_place.hourly_usd` by the
+//! host's `gcp.machine_type` (else `lanes.machine_type`); zero for an owned machine (no
+//! provider); unknown for a provider host with no price. Round trip zero for this machine.
 
-use cmux_place_cost::{Node, Prices, Work as Job, cost};
+use std::io::{Read, Write};
+use std::time::Duration;
+
+use cmux_process::{Command, Stdio};
+
 use serde_json::{Value, json};
 
 use super::{Work, canonical, machine_names, provider};
-
-/// A lane's planning run: two hours and 200 turns; a build's: twenty minutes, no turns.
-fn job(work: Work) -> Job {
-    match work {
-        Work::Agent => Job { expected_run_s: 7200.0, turns: 200, ..Job::default() },
-        Work::Build => Job { expected_run_s: 1200.0, turns: 0, ..Job::default() },
-    }
-}
 
 /// USD per hour for `name` (by name or alias): its machine type's price, `Some(0.0)` for an
 /// owned machine, `None` for a provider host with no price or a host the registry lacks.
@@ -42,23 +36,63 @@ pub(super) fn rent(registry: Option<&Value>, name: &str) -> Option<f64> {
     provider(key, m).is_none().then_some(0.0)
 }
 
-/// The `cost` field of one host row in `place`'s verdict.
-pub(super) fn host_cost(registry: Option<&Value>, name: &str, local: bool, work: Work) -> Value {
-    let node = Node {
-        name: name.to_owned(),
-        rent_usd_per_hour: rent(registry, name),
-        rtt_ms: local.then_some(0.0),
-        ..Node::default()
-    };
-    let prices = Prices::LANE;
-    let c = cost(&node, &job(work), &prices);
-    json!({
-        "totalUsd": c.total_usd(&prices),
-        "usd": c.usd(),
-        "seconds": c.seconds(),
-        "rentUsd": c.rent_usd,
-        "unknown": c.unknown,
-    })
+/// The `cost` field of each host row (`hosts`: name and whether it is this machine), in order:
+/// one run of the program for the whole verdict. Null for every row when it cannot answer.
+pub(super) fn host_costs<'a>(
+    registry: Option<&Value>,
+    hosts: impl Iterator<Item = (&'a str, bool)>,
+    work: Work,
+) -> Vec<Value> {
+    host_costs_with(registry, &hosts.collect::<Vec<_>>(), work, &run_program)
+}
+
+fn host_costs_with(
+    registry: Option<&Value>,
+    hosts: &[(&str, bool)],
+    work: Work,
+    program: &dyn Fn(&Value) -> Option<Value>,
+) -> Vec<Value> {
+    if hosts.is_empty() {
+        return Vec::new();
+    }
+    let nodes: Vec<Value> = hosts
+        .iter()
+        .map(|(name, local)| {
+            json!({
+                "name": name,
+                "rentUsdPerHour": rent(registry, name),
+                "rttMs": local.then_some(0.0),
+            })
+        })
+        .collect();
+    let costs = program(&json!({"work": work.as_str(), "nodes": nodes}))
+        .and_then(|reply| reply.get("costs").and_then(Value::as_array).cloned())
+        .filter(|costs| costs.len() == hosts.len());
+    costs.unwrap_or_else(|| vec![Value::Null; hosts.len()])
+}
+
+/// Runs `cmux-place-cost` with `request` on stdin, for at most two seconds; `None` when it is not
+/// installed, fails or says something other than JSON.
+fn run_program(request: &Value) -> Option<Value> {
+    let program = crate::tool_env::var("CMUX_PLACE_COST_BIN")
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "cmux-place-cost".to_owned());
+    let mut child = Command::new(program)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let wrote = child.stdin.take().map(|mut stdin| stdin.write_all(request.to_string().as_bytes()));
+    // A child still running past it ends with its handle (cmux_process::Child's drop).
+    // timeout: costs are advisory; past it placement goes on without them.
+    let status = child.wait_timeout(Duration::from_secs(2)).ok()??;
+    if !status.success() || !matches!(wrote, Some(Ok(()))) {
+        return None;
+    }
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    serde_json::from_str(&out).ok()
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

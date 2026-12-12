@@ -38,7 +38,7 @@
 //! An end acpmux writes after the fact says so, and says when the subagent really ended, so a
 //! client draws it where it ended and never as news of the moment it was written (Leo,
 //! 2026-11-22, after a relaunch wrote 105 such ends into his coordinator's current turn, a
-//! tooltip reading "Disconnected · 0s": "and more bullshit somehow happened here"). Each carries
+//! tooltip reading "Disconnected · 0s": "and more nonsense somehow happened here"). Each carries
 //! `recovered: true`, `endedAt` (epoch ms: the notification that ended it, else its last own
 //! event) and `startedAt` (its first event of the run, when the log has it). One whose
 //! notification was heard ends with that status (`completed`, mostly), on every rule, a harness

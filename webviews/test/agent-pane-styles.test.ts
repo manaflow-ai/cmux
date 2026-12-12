@@ -14,8 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import postcss from "postcss";
-import focusRingGate from "../scripts/postcss/focusRingGate.mjs";
-import splitHasLists from "../scripts/postcss/splitHasLists.mjs";
+import config from "../postcss.config.mjs";
 import { snapshotCss } from "../scripts/agent-pane/snapshotCss.mjs";
 import { withoutComments } from "../scripts/agent-pane/paneCssComments.mjs";
 
@@ -36,13 +35,11 @@ if (!built && process.env.CI) throw new Error(`agent-pane-styles: ${page} is not
 if (!built) console.warn("agent-pane-styles: skipping (run scripts/cmux-next/build-agent-pane-web.sh)");
 
 /** A source sheet as the page ships it: the build runs gate-css.mjs over the joined sheets (the
- * focus-ring gate, so each `:focus-visible` carries it, then splitHasLists, so a selector list with a
- * `:has(...)` ships as one rule per selector, #59968), then drops their comments
- * (scripts/agent-pane/paneCssComments.mjs). Same plugins, same order as gate-css.mjs. */
+ * focus-ring gate, so each `:focus-visible` carries it, the list-subject keys, then splitHasLists, so a
+ * selector list with a `:has(...)` ships as one rule per selector, #59968), then drops their comments
+ * (scripts/agent-pane/paneCssComments.mjs). The plugins are the config's, as in gate-css.mjs. */
 const shipped = (file: string) =>
-  withoutComments(
-    postcss([focusRingGate(), splitHasLists()]).process(fs.readFileSync(file, "utf8"), { from: undefined }).css,
-  );
+  withoutComments(postcss(config.plugins).process(fs.readFileSync(file, "utf8"), { from: undefined }).css);
 
 /** Trailing spaces are stripped from the page, and a sheet's own @import lines (the page inlines
  * the imported sheet before it), so compare without them. */
@@ -88,9 +85,12 @@ describe.skipIf(!built)("agent pane page", () => {
   // drawn copy parsed it once more: about 7 MB a chat page (bench/chat-pages-memory.bench.ts CSS=inline).
   // A linked file is parsed once a renderer and shared by every page that links it. The copy's own sheet
   // carries only the page's root rules, so it stays small (the size budget).
-  test("links its sheet and the copy's, inlining neither", () => {
+  test("links its sheet and the copy's, inlining only compact critical New Tab CSS", () => {
     const html = fs.readFileSync(page, "utf8");
-    expect(html).not.toMatch(/<style\b/);
+    const inlineStyles = [...html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/g)];
+    expect(inlineStyles.length).toBe(1);
+    expect(inlineStyles[0]![1]).toContain('id="cmux-nt-critical"');
+    expect(Buffer.byteLength(inlineStyles[0]![2]!)).toBeLessThan(3_000);
     expect(html).toMatch(/style-src 'self' 'unsafe-inline'/);
     // Each linked by its content, so the page host lets Chromium keep it (cmux_page_path.h).
     const hash = (file: string) =>
@@ -122,8 +122,13 @@ describe.skipIf(!built)("agent pane page", () => {
       .update(fs.readFileSync(path.join(path.dirname(page), "pane.js")))
       .digest("hex")
       .slice(0, 16);
+    const bootHash = createHash("sha256")
+      .update(fs.readFileSync(path.join(path.dirname(page), "nt-boot.js")))
+      .digest("hex")
+      .slice(0, 16);
     expect(html).toContain(`<link rel="preload" as="script" href="pane.js?h=${hash}" />`);
-    expect(html).toContain(`<script src="pane.js?h=${hash}"></script>`);
+    expect(html).toContain(`<script defer src="pane.js?h=${hash}"></script>`);
+    expect(html).toContain(`<script src="nt-boot.js?h=${bootHash}"></script>`);
     expect(html).not.toMatch(/["']pane\.js["']/);
   });
 

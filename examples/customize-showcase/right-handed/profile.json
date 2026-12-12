@@ -9,6 +9,6 @@
     "agentPane.display.environment.placement": "right",
     "agentPane.display.sessionInfo.placement": "push",
     "home.chiefDock.edge": "left",
-    "appearance.chromeStyle": "floating"
+    "appearance.chromeStyle": "shell"
   }
 }

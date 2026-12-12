@@ -170,6 +170,11 @@ fn attach(
     Ok((ready.attach(), page))
 }
 
+/// The longest a link send waits for each answer before its prompt (`identify`, `agent-session-attach`, a setting):
+/// the daemon answers those at once or with its own 5 s `agent_session.timeout`, and a NotSent costs only the exec
+/// route's send. The prompt's acceptance keeps the rest of the send's wait (up to 30 s on a just-started chat).
+pub(crate) const BEFORE_PROMPT_WAIT: Duration = Duration::from_secs(3); // timeout: give a just-started daemon a short pre-prompt reply window
+
 /// The longest prompt the daemon's `agent-session-prompt` takes (spec: 64 KiB).
 pub(crate) const PROMPT_BYTES: usize = 64 * 1024;
 
@@ -224,12 +229,18 @@ pub(crate) fn send(
     prompt: Option<(&str, &str)>,
     wait: Duration,
 ) -> Result<Value, SendFailure> {
-    let deadline = Instant::now() + wait;
+    let began = Instant::now();
+    let deadline = began + wait;
+    // Every step before the prompt only reads or sets, and one that does not answer is NotSent: the exec route
+    // takes over, so it waits at most [`BEFORE_PROMPT_WAIT`], never the prompt's whole wait (cmux#73990: an
+    // attach the machine's daemon never answered held two Cloud starts' sends 10 s before the exec route).
+    let before_prompt = began + wait.min(BEFORE_PROMPT_WAIT);
     let stream = UnixStream::connect(socket)
         .map_err(|error| SendFailure::NotSent(format!("connect: {error}")))?;
     let mut writer = stream.try_clone().map_err(|error| SendFailure::NotSent(error.to_string()))?;
     let mut lines = BufReader::new(stream);
     let mut ask = |request: Value, sent: bool| -> Result<Value, SendFailure> {
+        let deadline = if sent { deadline } else { before_prompt };
         let id = request.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         let fail = |reason: String| {
             if sent { SendFailure::Unsure(reason) } else { SendFailure::NotSent(reason) }

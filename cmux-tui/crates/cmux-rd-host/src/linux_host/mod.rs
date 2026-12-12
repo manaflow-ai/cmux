@@ -46,7 +46,9 @@
 // Consent is shared with `cmux-rd windows-host` (src/screen_host/).
 use crate::screen_host::consent;
 mod machine;
+mod pause_quiet;
 mod serving;
+use pause_quiet::{Link, PauseWatch};
 mod setup;
 pub(crate) use setup::agent_display_xauthority;
 pub(crate) mod stack_login;
@@ -1000,7 +1002,7 @@ fn stop_current(current: &Current) -> Option<String> {
 /// The hub does not replay a revocation, an end or sharing turned off that it pushed while
 /// the link was down, so a session must not outlive the link that would hear them (fail
 /// closed). The result of `hold` and the id of the session stopped.
-fn hold_link(current: &Current, hold: impl FnOnce() -> Res<()>) -> (Res<()>, Option<String>) {
+fn hold_link<T>(current: &Current, hold: impl FnOnce() -> Res<T>) -> (Res<T>, Option<String>) {
     let result = hold();
     (result, stop_current(current))
 }
@@ -1078,6 +1080,9 @@ fn run(args: &Args) -> Res<()> {
         stop_idle_display(display, current.clone());
     }
     let mut backoff = Duration::from_secs(1);
+    // The platform's pausing mark (pause_quiet.rs): a pause closes the hub socket until the resume.
+    let pausing = std::path::Path::new(pause_quiet::PAUSING_FILE);
+    let mut pause = PauseWatch::new(pausing);
     eprintln!(
         "linux-host: serving \"{}\" ({}){}",
         hub.device.name,
@@ -1087,7 +1092,16 @@ fn run(args: &Args) -> Res<()> {
     loop {
         let started = Instant::now();
         let (result, stopped) = hold_link(&current, || {
-            hold_socket(&hub, &dir, &runtime, &serve_args, &current, applies_input, &serving_as)
+            hold_socket(
+                &hub,
+                &dir,
+                &runtime,
+                &serve_args,
+                &current,
+                applies_input,
+                &serving_as,
+                &mut pause,
+            )
         });
         // The host keeps the identity invariant itself (serving.rs): a sign-in that changed or
         // went away, or a join that was replaced or left, ends the link, the session (above)
@@ -1100,7 +1114,13 @@ fn run(args: &Args) -> Res<()> {
             end_later(&hub, &id, "peer_offline");
         }
         match result {
-            Ok(()) => {}
+            Ok(Link::Paused) => {
+                // Closed for a VM pause: dial again as soon as the machine runs (pause_quiet.rs).
+                pause_quiet::sit_out();
+                backoff = Duration::from_secs(1);
+                continue;
+            }
+            Ok(Link::Ended) => {}
             Err(e) => {
                 if let Some(fatal) = Fatal::from_hub(&*e) {
                     return Err(fatal.into());
@@ -1174,6 +1194,7 @@ fn stop_idle_display(display: u32, current: Current) {
 }
 
 /// Holds one User DO socket until it closes; handles its pushes.
+#[allow(clippy::too_many_arguments)]
 fn hold_socket(
     hub: &Arc<Hub>,
     dir: &std::path::Path,
@@ -1182,8 +1203,10 @@ fn hold_socket(
     current: &Current,
     applies_input: bool,
     serving_as: &serving::Serving,
-) -> Res<()> {
+    pause: &mut PauseWatch,
+) -> Res<Link> {
     let mut ws = hub.user_socket()?;
+    let pausing = std::path::Path::new(pause_quiet::PAUSING_FILE);
     let mut last_ping = Instant::now();
     let mut last_consent = Instant::now();
     let mut last_identity = Instant::now();
@@ -1191,7 +1214,7 @@ fn hold_socket(
         if last_identity.elapsed() >= serving::WATCH_EVERY {
             // No longer this desktop's identity: `run` stops the session and exits.
             if serving_as.changed(dir).is_some() {
-                return Ok(());
+                return Ok(Link::Ended);
             }
             last_identity = Instant::now();
         }
@@ -1206,12 +1229,17 @@ fn hold_socket(
             }
             last_consent = Instant::now();
         }
+        // About to pause: close now, so the close is done before the guest freezes.
+        if pause.closes(pausing, current.lock().unwrap_or_else(|e| e.into_inner()).is_some()) {
+            ws.close();
+            return Ok(Link::Paused);
+        }
         if last_ping.elapsed() >= PING_EVERY {
             // Exactly these bytes: the hub's auto-response matches them.
             ws.send_text(r#"{"type":"ping"}"#)?;
             last_ping = Instant::now();
         }
-        match ws.recv(Duration::from_secs(1))? {
+        match ws.recv(pause_quiet::LOOK_EVERY)? {
             None => {}
             Some(Message::Closed(code, reason)) => {
                 return match code {
@@ -1320,7 +1348,7 @@ fn handle_push(
         Some("session.ticket") if push["role"].as_str() == Some("host") => {
             match on_ticket(push, |scope| admit(dir, scope, applies_input)) {
                 OnTicket::Serve(ticket, view_only) => {
-                    start_session(hub, ticket, view_only, serve_args, current);
+                    start_session(hub, ticket, view_only, serve_args, current, dir);
                 }
                 OnTicket::End(id, reason, why) => {
                     eprintln!("linux-host: {why}; ended");
@@ -1349,6 +1377,7 @@ fn start_session(
     view_only: bool,
     serve_args: &ServeCommand,
     current: &Current,
+    dir: &std::path::Path,
 ) {
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -1367,7 +1396,13 @@ fn start_session(
         });
     }
     let (hub, args, current) = (hub.clone(), serve_args.clone(), current.clone());
+    let dir = dir.to_owned();
     let spawned = std::thread::Builder::new().name("linux-host-session".into()).spawn(move || {
+        // Held for the share's life: the acpmux daemon does not restart this host for a new
+        // cmux-rd build while it is (review F1 of #49079).
+        let _sharing = cmux_hub_host::host_process::hold_share(&dir)
+            .map_err(|e| eprintln!("linux-host: the live share is not recorded: {e}"))
+            .ok();
         eprintln!(
             "linux-host: serving a {} session for {}",
             if view_only { "view" } else { "control" },

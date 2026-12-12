@@ -75,6 +75,17 @@ fn strip_antigravity_warning_parses_only_framed_warning_chunks() {
     assert_eq!(strip_antigravity_warning("Normal assistant reply.\n"), None);
 }
 
+/// Leo, 2026-12-03: "people have been getting banned... i dont wanna risk too much": acpmux
+/// never sends an Antigravity chat a continuation by itself; any other harness keeps its own.
+#[test]
+fn an_antigravity_chat_is_never_auto_resumed() {
+    let quota = "Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 4h25m5s.";
+    let (_hub, agy) = session_with("antigravity", Some("antigravity"), None);
+    assert_eq!(crate::hub::goal_watch::cut_plan(&agy, Some(quota)), (None, false));
+    let (_hub, claude) = session_with("claude", None, None);
+    assert_eq!(crate::hub::goal_watch::cut_plan(&claude, Some(quota)).0, Some("rate_limit"));
+}
+
 #[test]
 fn antigravity_sole_warning_chunk_promotes_to_harness_error_with_chunk_seq() {
     for (harness, family, agent_name) in [

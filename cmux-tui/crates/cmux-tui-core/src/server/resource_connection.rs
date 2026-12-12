@@ -183,7 +183,11 @@ pub(super) fn handle_resource_connection_message(
         | ResourceOperation::TerminalViewerRelease
         | ResourceOperation::BrowserViewerResize
         | ResourceOperation::BrowserViewerRelease => {
-            let result = handle_resource_connection_control(mux, client, &request);
+            let mut result = handle_resource_connection_control(mux, client, &request);
+            // A client's snapshot, to a remote device, leaves out incognito terminals (#31210).
+            if let Ok(reply) = &mut result {
+                super::incognito_remote::prune_reply(mux, client, reply);
+            }
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::ClientDetach => {
@@ -294,7 +298,12 @@ pub(super) fn handle_resource_connection_message(
         }
         ResourceOperation::SessionSnapshot => {
             super::incognito_orphans::close_orphaned(mux, client);
-            let result = resource_session_snapshot(mux, client, &request.selectors);
+            let mut result = resource_session_snapshot(mux, client, &request.selectors);
+            // To a remote device, without the incognito workspaces' rows (#31210), as the
+            // snapshot `session.events` opens with.
+            if let Ok(snapshot) = &mut result {
+                super::incognito_remote::prune_reply(mux, client, snapshot);
+            }
             send_resource_response(writer, id, operation, result)
         }
         ResourceOperation::TerminalWait | ResourceOperation::TerminalWaitExit => {
@@ -325,6 +334,8 @@ pub(super) fn handle_resource_connection_message(
             } else {
                 None
             };
+            // A person's v2 typing names its terminal by id (`terminal.input` for extensions).
+            let typed = activity::typed_terminal(operation, &request.selectors);
             let handled = crate::resource_router::handle_parsed_resource_request(mux, request);
             crate::debug_spans::mark("router.answered");
             match handled {
@@ -338,6 +349,7 @@ pub(super) fn handle_resource_connection_message(
                         mux, client, operation, ephemeral, &response,
                     );
                     activity::note_resource_input(mux, client, operation, &response);
+                    activity::note_resource_typing(mux, client, typed.as_deref(), &response);
                     // A remote device's reply leaves out incognito rows (#31210).
                     super::incognito_remote::prune_reply(mux, client, &mut response);
                     let code = response.get("error").and_then(|error| error.get("code"));

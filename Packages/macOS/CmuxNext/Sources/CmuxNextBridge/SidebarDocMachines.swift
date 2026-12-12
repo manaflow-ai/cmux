@@ -61,7 +61,7 @@ public struct SidebarDocMachines {
             case .pinned, .custom: SidebarDocStore.pinnedSection // SidebarDocDrag answers .custom itself
             case .machine(let machine): self.machine(machine.rawValue)?.registryID.flatMap { store.shown?.machineSections[$0] }
             }
-        }, begin: { store.acceptance(dragging: $0) }, drop: { store.move($0, to: $1, title: SidebarDocStore.moveTitle) }, adoptRef: { id in
+        }, begin: { store.acceptance(dragging: $0) }, drop: { store.drop($0, to: $1, title: SidebarDocStore.moveTitle) }, adoptRef: { id in
             guard let (workspace, daemon) = Self.workspace(id: id.rawValue, in: stores), let ref = SidebarDocSections.ref(of: workspace, session: daemon.registryID) else { return nil }
             return ["session_id": ref.sessionID, "workspace_id": ref.workspaceID, "workspace_key": workspace.key?.rawValue ?? workspace.id]
         })
@@ -69,9 +69,13 @@ public struct SidebarDocMachines {
 
     /// Sends a move intent as one document move. False: not a move, or the
     /// document is not active (the older path handles it).
-    public func handle(_ intent: SidebarIntent, model: SidebarModel, pinTitle: String, unpinTitle: String, undoable: Bool = true) -> Bool {
+    public func handle(_ intent: SidebarIntent, model: SidebarModel, pinTitle: String, unpinTitle: String, undoable: Bool = true,
+                       onShownPatched: (@MainActor () -> Void)? = nil) -> Bool {
         guard let store = document(), let drag = drag() else { return false }
-        return store.handle(intent, model: model, drag: drag, pinTitle: pinTitle, unpinTitle: unpinTitle, undoable: undoable)
+        let before = store.shownChanges
+        let handled = store.handle(intent, model: model, drag: drag, pinTitle: pinTitle, unpinTitle: unpinTitle, undoable: undoable)
+        if handled, store.shownChanges != before { onShownPatched?() }
+        return handled
     }
 
     /// Places ids at the list position in the document in the same turn as their create.
@@ -94,14 +98,14 @@ public struct SidebarDocMachines {
                        connectedRemotes: @escaping @MainActor () -> Set<String>, shown: @escaping @MainActor (SidebarLayoutDocument?) -> Void) {
         // task-owner: the app's services (live for the app); event-driven (Observation)
         Task { for await _ in ObservationStream({ (connected(), serves()) }) { store.refresh() } }
-        // task-owner: the app's services; one view call per document or live-set change
+        // task-owner: the app's services; one view call per document or live-set change, made off the main actor
         Task {
             // A trigger: a document change (`version`) with the same live set still redraws the bands.
             for await live in ObservationStream({ () -> ObservationTrigger<[SidebarDocWorkspaceRef]> in
                 _ = (store.version, store.isActive)
                 return ObservationTrigger(liveRefs())
             }) {
-                store.show(live: live.value, connectedRemotes: connectedRemotes())
+                await store.showOffMain(live: live.value, connectedRemotes: connectedRemotes())
                 shown(store.shown?.layout)
             }
         }

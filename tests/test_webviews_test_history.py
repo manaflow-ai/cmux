@@ -26,6 +26,13 @@ WORKFLOW = ROOT / ".github/workflows/ci-web.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import webviews_test_history as history  # noqa: E402
 import one_linux_label  # noqa: E402
+# Leo, 2026-12-06: Linux CI is owned first and overflows through vars.CI_OVERFLOW_LINUX (#75392, #76204). cmux-infra#3491
+# put the switch in CANONICAL; this repository's pinned copy follows at the next ci-infra pin bump, so the routed
+# form is built from the copy's own parts and holds before and after it.
+# ci-web.yml routes a fork's pull request to GitHub-hosted Ubuntu, not RFD 0272's pool pick (FORK_PR): its jobs
+# carry no secret and the fork asserts below read ubuntu-24.04.
+ROUTED_LINUX = (f"${{{{ {one_linux_label.OWNER_GUARD} || {one_linux_label.FORK_PR_TEST} && 'ubuntu-24.04' || "
+                f"{getattr(one_linux_label, 'OVERFLOW', 'vars.CI_OVERFLOW_LINUX')} || '{one_linux_label.LABEL}' }}}}")
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -101,8 +108,11 @@ class ShardSize(unittest.TestCase):
         for name in WEBVIEW_JOBS:
             runs_on = self.jobs[name]["runs-on"]
             self.assertNotIn("linux_16", runs_on, name)
-            # The React shards take the one label; a Freestyle react runner is the scheduler relabeling, not a variable.
-            self.assertEqual(runs_on, one_linux_label.CANONICAL, name)
+            # The React shards take the one label, behind the overflow switch (#75392); a Freestyle react runner is the
+            # scheduler relabeling, not a variable.
+            self.assertEqual(runs_on, ROUTED_LINUX, name)
+            overflow = dict(EVENTS["push"], **{"vars.CI_OVERFLOW_LINUX": "overflow-linux"})
+            self.assertEqual(evaluate(runs_on, overflow), "overflow-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["push"]), "cmux-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["same-repository pull request"]), "cmux-linux", name)
             self.assertEqual(evaluate(runs_on, EVENTS["fork pull request"]), "ubuntu-24.04", name)
@@ -1240,7 +1250,12 @@ class Workflow(unittest.TestCase):
         self.assertIn("base_bundle_same != 'true'", producer["if"])
         for red, same in ((False, False), (True, False), (True, True)):
             with self.subTest(red=red, same=same), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                # RUNNER_TEMP sits beside the checkout, as on a runner, not in it: a runner whose git keeps a state
+                # file in RUNNER_TEMP (.git-invocation-counts.json) had it committed by `git add .` and rewritten by
+                # the next git call, and the plan's `git checkout` of the base refused to overwrite it.
+                root = Path(tmp) / "checkout"
+                runner_temp = Path(tmp) / "runner-temp"
+                runner_temp.mkdir()
                 (root / "scripts/cmux-next").mkdir(parents=True)
                 (root / "scripts/ci").mkdir(parents=True)
                 (root / "scripts/ci/webviews_test_history.py").write_text(SCRIPT.read_text())
@@ -1248,7 +1263,8 @@ class Workflow(unittest.TestCase):
                 (root / "webviews/test").mkdir(parents=True)
                 (root / "webviews/test/one.test.ts").write_text("test")
                 (root / "input").write_text("base")
-                env = git_fixture_env.fixture_env(dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), REACT_APPS_CLASS="full"))
+                env = git_fixture_env.fixture_env(dict(os.environ, RUNNER_TEMP=str(runner_temp),
+                                                       GITHUB_OUTPUT=str(runner_temp / "output"), REACT_APPS_CLASS="full"))
                 def git(*args):
                     return subprocess.check_output(["git", *args], cwd=root, env=env, text=True).strip()
                 git("init", "-q")
@@ -1260,14 +1276,14 @@ class Workflow(unittest.TestCase):
                 git("add", ".")
                 git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "head")
                 head = git("rev-parse", "HEAD")
-                duration = root / "webviews-durations"
+                duration = runner_temp / "webviews-durations"
                 duration.mkdir()
                 (duration / "base-reds.json").write_text(json.dumps({"inputs": "fixture", "red": ["test/one.test.ts > test"] if red else []}))
                 (duration / "manifest.json").write_text("{}")
                 result = subprocess.run(["bash", "-e", "-c", plan], cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(git("rev-parse", "HEAD"), head, "planning restores the source checkout")
-                output = (root / "output").read_text() if (root / "output").exists() else ""
+                output = (runner_temp / "output").read_text() if (runner_temp / "output").exists() else ""
                 self.assertEqual("ref=" in output, red)
                 self.assertEqual("same=true" in output, red and same)
                 if red:
@@ -1588,7 +1604,7 @@ class Workflow(unittest.TestCase):
             self.assertEqual(run["env"][key], head["env"][key], key)
         self.assertEqual(steps["Pick this shard's base reds"]["env"]["SHARD_COUNT"], "${{ matrix.shard_count }}")
         self.assertIn('--shard-count "$SHARD_COUNT"', steps["Pick this shard's base reds"]["run"])
-        self.assertIn('env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES', run["run"])
+        self.assertIn('env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES', run["run"])
         self.assertIn('bash "$early/runner/run-webviews-tests.sh"', run["run"])
         pick = steps["Pick this shard's base reds"]["run"]
         # The head's runner, then the merge parent, as the base check does.
@@ -1660,7 +1676,7 @@ class Workflow(unittest.TestCase):
                 (runner / f"result-{i}.json").write_text(json.dumps(found), encoding="utf-8")
             (runner / "run-webviews-tests.sh").write_text(
                 'here="$(dirname "$0")"; n=$(( $(cat "$here/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$here/calls"\n'
-                'printf "%s\\n" "$CMUX_WEB_TEST_FILES" > "$here/files-$n"\n'
+                'if [ -n "${CMUX_WEB_TEST_FILES_FROM:-}" ]; then cat "$CMUX_WEB_TEST_FILES_FROM"; else printf "%s\\n" "${CMUX_WEB_TEST_FILES:-}"; fi > "$here/files-$n"\n'
                 'cp "$here/result-$n.json" "$CMUX_WEB_TEST_RESULTS" 2>/dev/null || echo "{}" > "$CMUX_WEB_TEST_RESULTS"\n',
                 encoding="utf-8")
             compare = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", self.step_script("Run base reds and compare")],

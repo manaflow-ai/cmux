@@ -19,6 +19,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-tree-request.yml"
@@ -91,7 +98,7 @@ class SameKeyNeighbour(unittest.TestCase):
             ["bash", "-c", script], cwd=self.repo, capture_output=True, text=True,
             env={**os.environ, "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}", "REPOSITORY": "o/r",
                  "COMMIT": self.commits[index], "TIP": self.commits[-1], "key": KEY_A, "RUNS": str(self.runs),
-                 "GH_CALLS": str(self.calls), **env})
+                 "GH_CALLS": str(self.calls), **env}, stdin=subprocess.DEVNULL)
 
     def looked_up(self) -> list[int]:
         return [self.commits.index(sha) for sha in self.calls.read_text(encoding="utf-8").split()]
@@ -147,7 +154,7 @@ class NewestSameKey(SameKeyNeighbour):
             ["bash", "-c", script], cwd=self.repo, capture_output=True, text=True,
             env={**os.environ, "PATH": f"{self.dir / 'bin'}:{os.environ['PATH']}", "REPOSITORY": "o/r",
                  "COMMIT": self.commits[index], "TIP": self.commits[-1], "key": KEY_A, "RUNS": str(self.runs),
-                 "GH_CALLS": str(self.calls), **env})
+                 "GH_CALLS": str(self.calls), **env}, stdin=subprocess.DEVNULL)
 
     def test_the_newest_same_key_commit_with_a_run_serves_the_request(self) -> None:
         self.history("baaaab")

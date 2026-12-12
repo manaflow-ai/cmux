@@ -133,6 +133,8 @@ pub(super) fn call(
             writer,
             id,
             refused(
+                // retry-prompt-ok: the call acts in the cmux app that shows the chat; someone opens
+                // it there first, and the same call is refused until then.
                 "host_call.no_app",
                 "no cmux app shows this chat now, so it cannot act there; open the chat in cmux and try again",
             ),

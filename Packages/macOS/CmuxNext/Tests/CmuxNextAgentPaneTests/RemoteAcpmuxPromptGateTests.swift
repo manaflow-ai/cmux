@@ -14,6 +14,7 @@ import Testing
     typealias Frames = RemoteAcpmuxObserverTests.Frames
 
     private nonisolated final class CountingClient: AgentSessionRemoteClient {
+        let isReadOnly = false
         let probes = Mutex<[String]>([])
         let hold: Task<Void, Never>?
 

@@ -57,7 +57,7 @@ shipped). You need no other checkout to use them.
    even look at sceenshots for those". A screen that changes more than the diff threshold fails the proof
    unless the body has `Visual-change: <screen>: <why>`.
 3. **Every iOS regression fix adds a flow, in the same PR.** Add a test that fails on the broken build
-   (a UI test that saves a frame of the bad state), a `flows.json` entry whose `source` is
+   (a UI test that saves a frame of the bad state), a `FlowSuite/flows/<id>.json` file whose `source` is
    `regression:N`, and a row in the FlowSuite table. `select_flows.py --check` (in `test_select_flows.py`)
    fails a row that has no flow, or a flow that names a suite that no longer exists. Each later PR that touches
    those paths then runs the flow with no extra step.
@@ -66,24 +66,35 @@ shipped). You need no other checkout to use them.
    ([TESTING-ON-YOUR-IPHONE.md](TESTING-ON-YOUR-IPHONE.md)). Report that build's number when you say a
    fix is out.
 
-## Try a PR on the person's phone: cmux Dev
+## An iPhone dev build to hand over: review.sh, only
 
-The person's own page for every way onto their phone, cmux INTERNAL and iPhone YOLO included: [TESTING-ON-YOUR-IPHONE.md](TESTING-ON-YOUR-IPHONE.md).
+When a task needs an iPhone build in the person's hands, the one command is the [hand-off](#hand-off-command),
+run from the task's worktree on the Mac the phone is attached to:
 
-`cmux-next-ios/scripts/try.sh <PR|branch|sha|.>`, from the Mac the phone is attached to, puts that commit on every
-connected iPhone as **cmux Dev** (`dev.cmux.mobile.dev`): the iPhone twin of `cmux app try PR`. One app that
-every try replaces in place, so its sign-in and its pairing with the person's NIGHTLY Mac stay; it has no dev tag,
-so it shows their real data (the Demo build's rule). A build step makes only the unsigned device app
-(`cmux-next-ios-sim.sh try`, keyed by the commit, cached on the Mac); the Mac signs, installs and launches it.
-`--sign-in` signs it in with the `personal` profile (first install), `--backend ORIGIN` points it at another
-Cloud backend, `try.sh status` lists the last tries and their times.
+```bash
+cmux-next-ios/scripts/review.sh --tag <task-slug>
+```
 
-Built ahead: every head of a same-repository iPhone PR into `feat-cmux-next` runs the `cmux Dev try build (ahead)`
-check (`.github/workflows/cmux-next-ios-try-ahead.yml`), the same fleet step under the same key try.sh asks for, so
-`try.sh N` then only downloads, signs and installs. In cmux Dev, Settings > Developer > Try a Pull Request lists the
-open iPhone PRs (`try.sh list`) with their build state and installs one through the Mac's hostd (`try-pr`,
-PROTOCOL.md). That Mac needs the script linked once: `ln -s <checkout>/cmux-next-ios/scripts/try.sh ~/.config/cmux/try.sh`
-(or `CMUX_MOBILE_TRY_SH`), with gh signed in and the cmux-ci client installed.
+It installs the task's own tagged app (`dev.cmux.mobile.<task-slug>`, "cmux <task-slug>") on every connected
+iPhone, signed in and paired with the same-tag Mac build. Never hand over a shared, untagged app instead: the
+old `try.sh` route that installed one ("cmux Dev", `dev.cmux.mobile.dev`) was removed on 2026-12-08, after an
+agent used it in place of a tagged build. `ios/scripts/reload.sh` builds the retired classic app, not this one.
+A Mac that refuses local builds (`sim-lease`) is no reason to look for another route: `review.sh` builds on the
+fleet. The person's own page for every way onto their phone, cmux INTERNAL and iPhone YOLO included:
+[TESTING-ON-YOUR-IPHONE.md](TESTING-ON-YOUR-IPHONE.md).
+
+## Developer switches: two variants in one build
+
+Where two lanes build the same thing differently, one DEBUG/Demo build carries both and a switch picks
+one at runtime. A switch is a String in `UserDefaults.standard` under `devswitch.<name>` (dotted, e.g.
+`tabs.history`); feature code reads it with `@AppStorage("devswitch.<name>")` and treats a missing or
+unknown value as its default. Adding one is its own file,
+`CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitch+<Name>.swift`, and one `.name,` line at the end of
+`DevSwitches/DevSwitchCatalog.swift` (that list merges with the repo's insertions driver, so two lanes that each append a line both keep theirs). Flip it from Settings > Developer > Switches,
+the link `cmux-dev://switch?name=NAME&value=VALUE` (`&reset=1`, or `?reset=1` for all), or the Mac:
+`scripts/switch.sh [--tag TAG] [--sim UDID | --device UDID] list | get NAME | set NAME VALUE | reset [NAME]`.
+It applies live, without navigating. Builds without the Developer page ignore the link and remove every
+stored switch at launch.
 
 ## Hand-off command
 
@@ -191,8 +202,9 @@ What it needs:
   `mobile.allowIPhoneConnections`). The setting lives in the shared `~/.config/cmux-next/cmux-next.json`
   that every build reads, so a fresh tag starts with the person's choice. Only the person turns it
   on; when it is off, `review.sh` reports that as the blocker.
-- The `personal` profile in `~/.secrets/cmuxterm-dev.env` and `~/.config/cmux-next/dev-account` naming
-  it, so the tagged Mac signs in to the same account as the phone (`scripts/setup-team-dev.sh`).
+- The `personal` profile in `~/.secrets/cmuxterm-dev.env` (`scripts/setup-team-dev.sh`). `review.sh` names
+  its account to the tagged Mac at launch (`CMUX_DEV_AUTH_ACCOUNT`), so the Mac signs in to the same
+  account as the phone; no `~/.config/cmux-next/dev-account` file is needed.
 - A development profile on this Mac for each bundle (the app and its two notification
   extensions) that names each phone; the team wildcard profile covers all three. A phone no
   profile names gets a `BLOCKED: signing failed` line: register it in the team first. The phone
@@ -207,11 +219,15 @@ receipt). Their Linux tests: `python3 ios/tests/test_cnx_review.py`.
 
 ## Terminal on iPhone
 
-- **Projection** ([#49901](https://github.com/manaflow-ai/cmux/pull/49901), the default): the
+- **What ships (2026-12-04):** the app was reset to its 2026-11-22 state (#73277), which has no
+  projecting session: the phone claims its grid for every terminal it shows (Fit to Phone, Leo's
+  2026-11-30 call, #69185), and the Mac pane takes the phone's grid while the page is on screen.
+  The projection below is not in the app; the crate and its harness stay.
+- **Projection** ([#49901](https://github.com/manaflow-ai/cmux/pull/49901), not shipped now): the
   phone re-wraps the Mac's terminal text at its own width, and the Mac pane keeps its grid. The phone
   claims a size only for the exception, a full-screen app on the alternate screen, and releases it
   when the app exits. Settings → Terminal → Fit to Phone (off by default) keeps the old resize, and the
-  terminal page's menu toggles it per program. It is the default because its cell-by-cell parity
+  terminal page's menu toggles it per program. It was the default because its cell-by-cell parity
   harness is green in CI ("cargo test (terminal projection parity)", `cmux-next-terminal.yml`). The logic
   is Rust (the `cmux-terminal-projection` crate); Swift is glue. Size claims:
   [PROTOCOL.md](PROTOCOL.md), "Terminal size claims".

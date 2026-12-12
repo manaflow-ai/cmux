@@ -184,7 +184,7 @@ export const SUBAGENT_NAMES_SESSION = "mock-subagent-names";
 export const SUBAGENT_NAMES_AGENT_ID = "a6ab68f9e2c41d07b";
 export const SUBAGENT_NAMES_TASK = "Watch CI for #33005";
 /// Four background agents in mixed states (Leo, 2026-11-03, watching Claude Code Desktop run agents in
-/// parallel: "yo wtf i want this kind of feature in cmux-next too", then "Tray only, richer").
+/// parallel: "yo i want this kind of feature in cmux-next too", then "Tray only, richer").
 export const PARALLEL_AGENTS_SESSION = "mock-parallel-agents";
 
 export const mockSessions: MockSession[] = [
@@ -442,43 +442,6 @@ export const mockSessions: MockSession[] = [
           created: false,
         },
       },
-    ],
-  },
-  {
-    // The person corrected the agent three times before moving on, and acpmux offered the prompt
-    // coach: the page asks the mock for the rewrite, and its card lands under the last turn
-    // (conversation/PromptCoachCard.tsx).
-    sessionId: "mock-session-coach",
-    title: "Add a dark mode toggle",
-    harness: "claude",
-    model: "claude-opus-5-5",
-    status: "idle",
-    cwd: CMUX,
-    ago: 9600,
-    host: LOCAL_HOST,
-    hostKind: "local",
-    reply: "Done: the toggle is in Settings > Appearance and follows the system until set.",
-    history: (at) => [
-      { ago: at + 240_000, mux: "user_message", msg: { text: "Add a dark mode toggle." } },
-      { ago: at + 240_000, mux: "turn_started" },
-      { ago: at + 230_000, update: text("Added a toggle to the header.") },
-      { ago: at + 230_000, mux: "turn_result", msg: { status: "completed" } },
-      { ago: at + 200_000, mux: "user_message", msg: { text: "No, put it in Settings > Appearance, not the header." } },
-      { ago: at + 200_000, mux: "turn_started" },
-      { ago: at + 190_000, update: text("Moved it to Settings > Appearance.") },
-      { ago: at + 190_000, mux: "turn_result", msg: { status: "completed" } },
-      { ago: at + 160_000, mux: "user_message", msg: { text: "It should follow the system until someone sets it." } },
-      { ago: at + 160_000, mux: "turn_started" },
-      { ago: at + 150_000, update: text("It now follows the system until set.") },
-      { ago: at + 150_000, mux: "turn_result", msg: { status: "completed" } },
-      { ago: at + 120_000, mux: "user_message", msg: { text: "And use the existing theme tokens, no new colours." } },
-      { ago: at + 120_000, mux: "turn_started" },
-      {
-        ago: at + 20_000,
-        update: text("Done: the toggle is in Settings > Appearance and follows the system until set."),
-      },
-      { ago: at + 20_000, mux: "turn_result", msg: { status: "completed" } },
-      { ago: at + 19_000, mux: "coach_offer", msg: { coachId: "mock-coach-1", corrections: 3 } },
     ],
   },
   {
@@ -1089,27 +1052,27 @@ export const mockSessions: MockSession[] = [
 /// `HOST/NAME` no daemon knows, and code that only looks like one.
 export const SESSION_LINKS_SESSION = "mock-session-links";
 export const SESSION_LINK_REFS = {
-  swarm: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
-  lane: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
-  name: "gcp-agent-lane-1/opus-session-info",
+  swarm: "https://cmux.com/deeplink/agent?host=box-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
+  lane: "https://cmux.com/deeplink/agent?host=box-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
+  name: "box-agent-lane-1/opus-session-info",
   notYours:
     "https://cmux.com/deeplink/agent?harness=claude&session=0cfd5322-0000-4e01-b71c-aaf0edfb4de8&host=elsewhere",
-  unknown: "gcp-agent-lane-9/nobody-here",
+  unknown: "box-agent-lane-9/nobody-here",
   path: "src/app",
 };
 /// What the mock `_acpmux/resolve` answers: each query that names a session this daemon lists,
 /// and that session (a fixture chat, so a click opens something). Any other query is not found.
 export const mockResolvable: Record<string, { sessionId: string; name: string; host: string }> = {
-  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "gcp-agent-lane-7" },
+  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "box-agent-lane-7" },
   "01a18a4b-0000-7950-b4c1-d1053077a7b7": {
     sessionId: "mock-ghostty-config",
     name: "lane-2",
-    host: "gcp-agent-lane-2",
+    host: "box-agent-lane-2",
   },
-  "gcp-agent-lane-1/opus-session-info": {
+  "box-agent-lane-1/opus-session-info": {
     sessionId: "mock-notice-mid-reply",
     name: "opus-session-info",
-    host: "gcp-agent-lane-1",
+    host: "box-agent-lane-1",
   },
   // A lane's shell-sent message names only its sender (SESSION_LINKS_SESSION's received lines).
   "review-box/session-info-lane": {

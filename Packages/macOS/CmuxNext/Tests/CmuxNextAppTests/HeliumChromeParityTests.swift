@@ -38,7 +38,7 @@ import Testing
             let row = Metrics.tabHeight
             #expect(OmnibarStyle.buttonSize == row, "\(preset): the buttons are \(OmnibarStyle.buttonSize), a tab is \(row)")
             // Drawn on the window's pixels: a 1x display draws whole points, and the button stays square
-            // (Spacious's 37.5 pt drew 38 x 37 there before the sizes snapped once, `OmnibarStyle.onPixels`).
+            // (a 37.5 pt button drew 38 x 37 there before the sizes snapped once, `OmnibarStyle.onPixels`).
             let drawn = ((row) * window.backingScaleFactor).rounded() / window.backingScaleFactor
             #expect(reload.width == drawn && reload.height == drawn, "\(preset): the reload button is \(reload.size), want \(drawn) (\(row) at \(window.backingScaleFactor)x)")
             // The hover corner is the buttons' one corner, a tab's (`Metrics.buttonCornerRadius`), and the glyph's ink a
@@ -46,8 +46,11 @@ import Testing
             // Lucas 2026-11-15: the tab's ratio on the button's own side, one shape at every density.
             #expect(chrome.reloadButton.layer?.cornerRadius == Metrics.buttonCornerRadius(proportionalTo: drawn),
                     "hover corner \(String(describing: chrome.reloadButton.layer?.cornerRadius))")
-            #expect(abs(OmnibarStyle.toolbarIconSize * DensityTokens.toolbarGlyphInkRatio
-                - Metrics.tokens.toolbarGlyphSize * DensityTokens.toolbarGlyphInkRatio) < 0.001)
+            let toolbarBoxes: [DensityPreset: CGFloat] = [
+                .ultraCompact: 18.5, .compact: 21.0, .cozy: 22.5, .comfortable: 24.0, .spacious: 26.5,
+            ]
+            #expect(OmnibarStyle.toolbarIconSize == toolbarBoxes[preset],
+                    "\(preset): toolbar icon box is \(OmnibarStyle.toolbarIconSize), want \(String(describing: toolbarBoxes[preset]))")
         }
     }
 
@@ -61,7 +64,7 @@ import Testing
             let back = chrome.backButton.convert(chrome.backButton.bounds, to: nil)
             let forward = chrome.forwardButton.convert(chrome.forwardButton.bounds, to: nil)
             let reload = chrome.reloadButton.convert(chrome.reloadButton.bounds, to: nil)
-            #expect(!chrome.forwardButton.isHidden)
+            #expect(!chrome.forwardButton.isHiddenOrHasHiddenAncestor, "a browser tab shows the buttons")
             let gap = (3 * CGFloat(preset.omnibarScaleFactor) * 2).rounded() / 2
             #expect(OmnibarStyle.buttonSpacing == gap)
             // One gap between each pair, on the window's pixels (a 1x display drew 2.5 as 2 and 3 pt before).
@@ -72,14 +75,14 @@ import Testing
     }
 
     /// layout-constants.patch: `kLocationBarTrailingIconSize` 18 (Chrome 20),
-    /// `kLocationBarMargin` 6 (twice the base padding). The bar is the chrome row (in place of
-    /// `kLocationBarHeight` 28), with the chip's corner proportional to its own side.
+    /// `kLocationBarMargin` 6 (twice the base padding). The bar is a tab tall (in place of
+    /// `kLocationBarHeight` 28; Lucas 2026-12-04), with the chip's corner proportional to its own side.
     @Test func omnibarKeepsHeliumsLocationBarMetrics() {
         DensityTokens.$scoped.withValue(DensityPreset.cozy.tokens) {
             // 18 pt, or what a short bar leaves (Compact's 20 pt bar: 14).
             #expect(OmnibarStyle.trailingIconSize == Metrics.densityToken("omnibarTrailingIconSize"))
-            // Helium's `kLocationBarHeight` (28 at Default; Lucas 2026-11-14), else a tab's height.
-            #expect(OmnibarStyle.barHeight == (Metrics.densityToken("omnibarHeight") ?? Metrics.tabHeight))
+            // A tab's height in both address bar layouts, not the density's `omnibarHeight` (Chrome's 34 pt at Default).
+            #expect(OmnibarStyle.barHeight == Metrics.tabHeight && OmnibarStyle.barHeight != Metrics.densityToken("omnibarHeight"))
             #expect(OmnibarStyle.chipButtonCornerRadius == (OmnibarStyle.chipSize * 8 / 28 * 2).rounded() / 2)
             #expect(OmnibarStyle.barMargin == 2 * OmnibarStyle.buttonSpacing)
             #expect(OmnibarStyle.buttonSpacing == 2.5, "Compact's 3 pt times 0.9: Default's omnibar is Compact's")
@@ -98,13 +101,12 @@ import Testing
         }
     }
 
-    /// tabs.patch (tab_close_button.cc): the x's hover is a rounded rect, not Chrome's circle: Helium's 14 pt square with
-    /// a 4 pt corner at Default (`HeliumTabCloseButtonTests` checks every density).
-    @Test func tabCloseHoverIsHeliumsRoundedSquare() {
+    /// The x's hover is a proportional rounded square matching workspace row controls (20 pt at Default).
+    @Test func tabCloseHoverIsWorkspaceRowRoundedSquare() {
         DensityTokens.$scoped.withValue(DensityPreset.cozy.tokens) {
             let metrics = TabStripMetrics.standard
-            // tab_close_button.cc: a 4 pt rounded square, the 14 pt visible square itself on a tab under 32 pt.
-            #expect(metrics.closePlateSide == 14 && metrics.closeCornerRadius == 4)
+            let side = Metrics.rowControlSize(rowHeight: metrics.tabHeight)
+            #expect(metrics.closePlateSide == side && metrics.closeCornerRadius == Metrics.buttonCornerRadius(proportionalTo: side))
             #expect(metrics.closeCornerRadius < metrics.closePlateSide / 2, "a rounded square, not a circle")
         }
     }

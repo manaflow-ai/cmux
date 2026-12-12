@@ -129,10 +129,7 @@ pub(in crate::hub) fn dead_scratch(name: &str, changed: Option<std::time::System
 
 #[cfg(unix)]
 fn process_runs(pid: u32) -> bool {
-    let Ok(pid) = i32::try_from(pid) else { return false };
-    // SAFETY: signal 0 only checks that the pid exists.
-    let signalled = unsafe { libc::kill(pid, 0) == 0 };
-    signalled || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    cmux_process::pid::alive(pid)
 }
 
 #[cfg(not(unix))]
@@ -180,7 +177,7 @@ pub(in crate::hub) enum TurnCut {
     /// started is under way. Else `transfer.tool_in_flight`, and the client asks again. Every tool
     /// result so far is in the agent's transcript, which the bundle carries, and the turn's
     /// continuation (`restart_resume.rs` `Cut::Move`) goes on from it on the target. Leo,
-    /// 2026-11-21: "you're supposed to be able to move shit while it's running. that's teh whole
+    /// 2026-11-21: "you're supposed to be able to move stuff while it's running. that's teh whole
     /// point."
     AtToolBoundary,
 }
@@ -367,9 +364,6 @@ pub(super) fn moving_begin_token(transfer_id: &str) -> Option<String> {
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
-#[path = "auto_startup_tests.rs"]
-mod auto_startup_tests;
-#[cfg(all(test, acpmux_tests_hub))]
 #[path = "move_out_unlist_tests.rs"]
 mod move_out_unlist_tests;
 #[cfg(all(test, acpmux_tests_hub))]
@@ -423,17 +417,16 @@ impl Hub {
                 let socket = to.and_then(|to| to.get("socket")).and_then(Value::as_str);
                 let ssh = to.and_then(|to| to.get("ssh")).and_then(Value::as_str);
                 if let Some(host) = ssh
-                    && (crate::cli::hosts::checked_host(host).is_err()
-                        || !socket.is_some_and(|s| {
-                            s.starts_with('/') && crate::cli::hosts::plain_path(s)
-                        }))
+                    && (crate::hosts::checked_host(host).is_err()
+                        || !socket
+                            .is_some_and(|s| s.starts_with('/') && crate::hosts::plain_path(s)))
                 {
                     return Err(RpcError::invalid_params(
                         "transfer: `to.ssh` needs a plain ssh host and an absolute `to.socket`",
                     ));
                 }
                 let host = to.and_then(|to| to.get("host")).and_then(Value::as_str);
-                let host = host.filter(|h| crate::cli::hosts::checked_host(h).is_ok());
+                let host = host.filter(|h| crate::hosts::checked_host(h).is_ok());
                 // A machine only the team hub reaches: its hub `daemonId`, which alone may pull
                 // the move's pages (`transfer_pull.rs`).
                 let hub = to.and_then(|to| to.get("hub")).and_then(Value::as_str);
@@ -652,22 +645,6 @@ impl Hub {
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
             return Err(moved_error(&to));
         }
-        // An Auto chat changes machine only as a holder change in the Cloud store
-        // (`move_authority.rs`, RFD 0172): a bundle moved here would run it on another host
-        // while the store still names this machine its holder.
-        if let super::move_authority::Authority::Store { .. } = self.move_authority(session) {
-            let name = session.read_meta(|m| m.name.clone());
-            let to_cloud =
-                crate::chat_place::person_command(&name, crate::chat_place::Place::Cloud);
-            return Err(transfer_error(
-                "auto",
-                format!(
-                    "this is an Auto chat, so the Cloud store moves it, not a session move; \
-                     `{to_cloud}` sends it to the Cloud and `--on local` brings it home"
-                ),
-            )
-            .with_data(json!({"reason": "auto_chat"})));
-        }
         // Taken before the freeze, so nothing is refused while the turn finishes: its
         // permission answers, steering and new prompts go in as usual.
         // The lock alone is not the turn: a turn an agent host runs (a chat whose host is
@@ -821,6 +798,7 @@ impl Hub {
             } else {
                 super::auto_resume::Cut::Move
             };
+            self.note_stop_cause(session, super::stop_cause::StopCause::Moved);
             carried = self.cut_turn_to_move(session, &running, how).await;
         }
         let carried = carried.as_deref();
@@ -925,6 +903,18 @@ impl Hub {
                 carried,
             ));
         }
+        // Written before `transfer_out` is appended: a crash right after `transfer_out` still
+        // restores the frozen chat with this client's begin token on disk, so a Retry can end it
+        // at once instead of waiting out the source lease.
+        if let Some(token) = begin_token
+            && let Err(error) = crate::home_fs::write(dir.join(BEGIN_TOKEN_FILE), token)
+        {
+            drop(guard);
+            return Err(unfreeze(
+                RpcError::internal(format!("transfer: begin token: {error}")),
+                carried,
+            ));
+        }
         let (_, logged) = self.append_at(
             session,
             "mux",
@@ -960,12 +950,6 @@ impl Hub {
         }
         if let Some(id) = carried {
             let _ = crate::home_fs::write(dir.join("continues"), id);
-        }
-        // Beside the bundle, which a restart keeps while the log says the move runs
-        // (`queue_restore.rs`), and written only once the move is begun: a client that lost
-        // this answer ends only a move whose begin is done.
-        if let Some(token) = begin_token {
-            let _ = crate::home_fs::write(dir.join(BEGIN_TOKEN_FILE), token);
         }
         if let Some(prefix) = &prefix {
             let _ = crate::home_fs::write(dir.join("prepared"), &prefix.prepare_id);
@@ -1008,10 +992,17 @@ impl Hub {
         // The agent program its harness runs here: a receiver with no harness of that name
         // checks `--as` against it and names its own one for the same agent (`transfer_in.rs`).
         let meta = session.meta();
-        let family = self.config.read().await.family(&meta.harness).or(meta.family);
+        let cfg = self.config.read().await;
+        let family = cfg.family(&meta.harness).or(meta.family);
         if let Some(family) = family {
             answer.set("harnessFamily", json!(family));
         }
+        // The agent program itself, whatever family a custom profile declares (`claude-router`
+        // runs Claude Code): a receiver without the profile lands the chat on its own for it.
+        if let Some(profile) = cfg.harnesses.get(&meta.harness) {
+            answer.set("harnessAgent", json!(crate::config::base_agent(&meta.harness, profile)));
+        }
+        drop(cfg);
         if let Some(p) = prefix {
             let named =
                 json!({"prepareId": p.prepare_id, "afterSeq": p.after_seq, "token": p.token});
@@ -1099,6 +1090,21 @@ impl Hub {
         }
     }
 
+    /// Whether the durable log of `session_id` already records a commit for `transfer_id`.
+    fn committed_as(&self, session_id: &str, transfer_id: &str) -> bool {
+        let mut matched = false;
+        let _ = self.store.scan_kinds(session_id, &["transferred"], &mut |e: EventRecord| {
+            if e.dir == "mux"
+                && e.kind == "transferred"
+                && e.msg.get("transferId").and_then(Value::as_str) == Some(transfer_id)
+            {
+                matched = true;
+            }
+            !matched
+        });
+        matched
+    }
+
     /// The chat lives on the target now: its queue is withdrawn here (the target runs it), its
     /// draft and bookmarks cleared, and it closes.
     pub(super) async fn transfer_commit_with_epoch(
@@ -1112,13 +1118,25 @@ impl Hub {
         let dir = transfers_dir().join(transfer_id);
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
-        Self::moving_as(session, transfer_id)?;
-        // Committed already (by the source's own watch, or a retried commit). A stopped chat
-        // is closed before its move, so the mark is where it went, not its status.
+        // Committed already (by the source's own watch, or a retried commit — including after an
+        // acpmux restart, which restores `session.moving` as `MOVED_AWAY` rather than
+        // `transfer_id`). Only the exact transfer that committed this chat answers idempotently.
         if session.read_meta(|m| m.moved_to.clone()).is_some() {
-            return Ok(
-                json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}),
-            );
+            if session.moving().as_deref() == Some(transfer_id)
+                || self.committed_as(&session.id, transfer_id)
+            {
+                return Ok(
+                    json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}),
+                );
+            }
+            // A crash between `save_meta_answered` and logging `transferred` / removing the bundle
+            // leaves `moved_to` set while this transfer's bundle directory is still present; finish
+            // that commit tail instead of stranding the retry on `MOVED_AWAY`.
+            if !dir.join(&session.id).is_dir() {
+                Self::moving_as(session, transfer_id)?;
+            }
+        } else {
+            Self::moving_as(session, transfer_id)?;
         }
         if let Some(epoch) = transfer_epoch_marker(&dir)? {
             check_epoch(current, Some(epoch))?;

@@ -225,7 +225,7 @@ fn an_external_server_serves_ops_only_with_the_credential_the_person_approved() 
     let root = temp_dir();
     write_server_app_3p(&root.0, "ext", external(), true);
     let f = fixture_with(&[], Duration::from_secs(60), root);
-    f.install("acme/ext");
+    f.install_from_card("acme/ext");
     let events = connection(&f, SERVER);
     // Nothing attached: a call answers at once, never waits.
     let refused = run_op(&f, "acme/ext", "acme.ext.go", Origin::Cli).unwrap_err();
@@ -325,7 +325,7 @@ fn js_and_external_servers_are_off_until_the_person_approves_them() {
     write_server_app_3p(&root.0, "json", js, true);
     let f = fixture_with(&[], Duration::from_secs(60), root);
     for app in ["acme/jsoff", "acme/extoff", "acme/json"] {
-        f.install(app);
+        f.install_from_card(app);
     }
     let code = |app: &str, op: &str| run_op(&f, app, op, Origin::User).unwrap_err().code;
     assert_eq!(code("acme/jsoff", "acme.jsoff.go"), "apps.server_unapproved");

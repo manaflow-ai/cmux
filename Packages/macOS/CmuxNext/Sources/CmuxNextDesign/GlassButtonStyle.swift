@@ -2,6 +2,7 @@ public import AppKit
 public import SwiftUI
 import CmuxNextWakeups
 public import CmuxTheme
+import CmuxNextCompat
 
 extension View {
     /// The Liquid Glass button style (`.glass`, macOS 26 and later), or
@@ -63,6 +64,7 @@ private struct PressFillBody: View {
     @Environment(\.cmuxMenuGlass) private var hostedMenuGlass
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         shaped.background(MenuGlassProbe(menuGlass: $menuGlass))
     }
 
@@ -220,6 +222,7 @@ public struct ThemedInkRoot<Content: View>: View {
     public let inks: ThemedInks?
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         // One shape whether or not the inks are known, so the content keeps its identity and state when they arrive.
         content
             .foregroundStyle(style(inks?.primary, .primary), style(inks?.secondary, .secondary), style(inks?.tertiary, .tertiary))

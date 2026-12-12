@@ -39,7 +39,7 @@ fi
 prefix="cmux-vm-image/$TAG"
 presign() {
   if [ -n "${R2_PRESIGNED_URLS:-}" ]; then
-    jq -er --arg k "$1 $2" '.[$k] // error("no presigned URL for \($k)")' <<<"$R2_PRESIGNED_URLS"
+    jq -er --arg k "$1 $2" '.[$k] // error("no presigned URL for \($k)")' < <(printf '%s\n' "$R2_PRESIGNED_URLS")
   else
     python3 "$root/scripts/ci/r2-presign.py" --endpoint-url "$R2_ENDPOINT" --bucket "$R2_BUCKET" --key "$prefix/$1" --method "$2" --expires 7200
   fi

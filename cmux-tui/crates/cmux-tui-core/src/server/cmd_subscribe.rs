@@ -436,6 +436,7 @@ pub(super) fn subscribe_command(
                 MuxEvent::ComputerUseActivity(_)
                 | MuxEvent::ComputerUsePreview(_)
                 | MuxEvent::SwapDone(_)
+                | MuxEvent::AgentResumeOffer(_)
                     if !trusted_pairing_client || page_events.is_some() =>
                 {
                     continue;
@@ -444,6 +445,8 @@ pub(super) fn subscribe_command(
                 MuxEvent::ChatsChanged { .. } => continue,
                 // Apps hear it as `github.changed`; no subscribe event carries it.
                 MuxEvent::GitHubChanged { .. } => continue,
+                // Apps hear it as `window_record.changed`; the app that wrote it reads its own.
+                MuxEvent::WindowRecordsChanged => continue,
                 _ => subscribed_event_json(&event),
             };
             if incognito.hides(&event_mux, client, &event, &mut value) {
@@ -535,10 +538,14 @@ pub(super) fn subscribed_event_name(event: &MuxEvent) -> Option<&str> {
         | MuxEvent::TasksChanged(payload)
         | MuxEvent::ComputerUseActivity(payload)
         | MuxEvent::ComputerUsePreview(payload)
-        | MuxEvent::SwapDone(payload) => {
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => {
             return payload.get("event").and_then(Value::as_str);
         }
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             return None;
         }
     })
@@ -823,9 +830,13 @@ pub(super) fn subscribed_event_json(event: &MuxEvent) -> Value {
         MuxEvent::TasksChanged(payload) => payload.as_ref().clone(),
         MuxEvent::ComputerUseActivity(payload)
         | MuxEvent::ComputerUsePreview(payload)
-        | MuxEvent::SwapDone(payload) => payload.as_ref().clone(),
+        | MuxEvent::SwapDone(payload)
+        | MuxEvent::AgentResumeOffer(payload) => payload.as_ref().clone(),
         // The subscribe loop never sends a chat change (apps hear it as `chat.changed`).
-        MuxEvent::ChatsChanged { .. } | MuxEvent::GitHubChanged { .. } | MuxEvent::Empty => {
+        MuxEvent::ChatsChanged { .. }
+        | MuxEvent::GitHubChanged { .. }
+        | MuxEvent::WindowRecordsChanged
+        | MuxEvent::Empty => {
             json!({"event": "empty"})
         }
     }

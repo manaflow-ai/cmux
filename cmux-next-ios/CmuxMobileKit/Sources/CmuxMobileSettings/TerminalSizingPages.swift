@@ -13,49 +13,35 @@ struct HostSizePolicyEditor: View {
     let model: HostSizePolicyModel
     /// Who is on the terminal now (the Connected Devices sheet), for names.
     var presentation: TerminalSizingPresentation?
-    /// A failed read is asked again on its own (no button): "Asking the Mac…" stays through a
-    /// short failure; past the quiet bound the section says why, with the quiet line.
-    @State private var autoRetry = AutoRetry()
-    /// A retry is out: the failure counts until it answers (`reload` shows loading meanwhile).
-    @State private var retrying = false
-
-    private var failed: Bool {
-        if case .failed = model.load { return true }
-        return false
-    }
 
     var body: some View {
-        Group {
-            switch model.load {
-            case .loading:
-                asking
-            case .failed(let message):
-                if autoRetry.isQuietLineShown {
-                    Section {
-                        Text(message).foregroundStyle(theme.colors.label2)
-                        AutoRetryQuietLine(autoRetry)
-                    }
-                    .accessibilityIdentifier("sizing.failed")
-                } else {
-                    asking
+        switch model.load {
+        case .loading:
+            Section {
+                CmuxMobileGutterRow {
+                    CmuxSpinner()
+                } content: {
+                    Text("Asking the Mac…").foregroundStyle(theme.colors.label2)
                 }
-            case .loaded(let info):
-                loaded(info)
             }
-        }
-        .autoRetry(autoRetry, failing: failed || retrying) {
-            retrying = true
-            await model.reload()
-            retrying = false
-        }
-    }
-
-    private var asking: some View {
-        Section {
-            HStack(spacing: 10) {
-                CmuxSpinner()
-                Text("Asking the Mac…").foregroundStyle(theme.colors.label2)
+        case .failed(let message):
+            Section {
+                // The settings pages' failed-load row: the reason, and Try Again beside it.
+                CmuxMobileGutterRow {
+                    SettingsIcon("exclamationmark.triangle").foregroundStyle(theme.colors.label2).accessibilityHidden(true)
+                } content: {
+                    HStack {
+                        Text(message).font(theme.type.meta).foregroundStyle(theme.colors.label2)
+                        Spacer(minLength: 8)
+                        Button("Try Again") { Task { await model.reload() } }
+                            .font(theme.type.rowTitle.weight(.medium))
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("sizing.retry")
+                    }
+                }
             }
+        case .loaded(let info):
+            loaded(info)
         }
     }
 
@@ -126,28 +112,42 @@ struct HostSizePolicyEditor: View {
 /// Settings → Terminal → Terminal Size When Shared: the phone's Macs.
 struct TerminalSizingMacsPage: View {
     let store: AppStore
-    let accountID: String?
-    let directory: (any SettingsDeviceDirectory)?
-    let list: SettingsDeviceList
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var macs: [MacDevice] {
-        SettingsDeviceRows.sizingMacs(teams: store.teams, activeTeamID: store.activeTeamID, service: list.devices, accountID: accountID,
-                                     peers: directory?.terminalSizingPeers?.visible(in: store.teams) ?? [])
+        MacRoster.acrossTeams(store.teams, activeTeamID: store.activeTeamID)
     }
 
     var body: some View {
         List {
             Section {
-                if macs.isEmpty, list.devices == nil, store.awaitsAccountData {
-                    // placeholder-ok: This account has no kept roster and discovery has never answered.
-                    CmuxSpinner(label: Text("Loading Macs…"))
-                        .placeholderBound("settings.macs.loading", .milliseconds(2000))
+                if macs.isEmpty, store.awaitsAccountData {
+                    // The account's Macs are still on their way: not "No Macs.".
+                    CmuxMobileGutterRow {
+                        CmuxSpinner()
+                    } content: {
+                        Text("Loading Macs…").foregroundStyle(theme.colors.label2)
+                    }
                 } else if macs.isEmpty {
-                    Text("No Macs.").foregroundStyle(theme.colors.label2)
+                    Text("No Macs.").foregroundStyle(theme.colors.label2).cmuxMobileTextColumn()
                 }
+                // Same-name Macs carry their ID tags, as on the Devices page.
+                let sameNames = MacNameDisambiguation(account: store.teams)
                 ForEach(macs) { mac in
                     NavigationLink(value: SettingsRoute.terminalSizingMac(mac.id)) {
-                        SettingsLabel("\(mac.name)", symbol: "laptopcomputer")
+                        HStack(spacing: CmuxMobileListColumn.groupedGap) {
+                            SettingsIcon("laptopcomputer").foregroundStyle(theme.colors.label)
+                            // The tag under the name at accessibility sizes, as on Devices: beside it,
+                            // it would squeeze the name.
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                                : AnyLayout(HStackLayout(spacing: 6))
+                            layout {
+                                UnbrokenText(mac.name).foregroundStyle(theme.colors.label)
+                                if let tag = sameNames.tag(for: mac.id) { MacNameTag(tag) }
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             } footer: {
@@ -155,7 +155,6 @@ struct TerminalSizingMacsPage: View {
             }
         }
         .settingsPage("Terminal Size When Shared")
-        .task(id: directory.map(ObjectIdentifier.init)) { await list.load(directory) }
     }
 }
 
@@ -163,22 +162,16 @@ struct TerminalSizingMacsPage: View {
 struct TerminalSizingMacPage: View {
     let macID: String
     let store: AppStore
-    let list: SettingsDeviceList
-    let peers: TerminalSizingPeers?
     @State private var model: HostSizePolicyModel
 
-    init(macID: String, store: AppStore, list: SettingsDeviceList, peers: TerminalSizingPeers?, service: (any TerminalSizingService)?) {
+    init(macID: String, store: AppStore, service: (any TerminalSizingService)?) {
         self.macID = macID
         self.store = store
-        self.list = list
-        self.peers = peers
         _model = State(initialValue: HostSizePolicyModel(macID: macID, service: service))
     }
 
     private var title: String {
-        store.teams.flatMap(\.macs).first { $0.id == macID }?.name
-            ?? list.devices?.first { $0.kind == .mac && $0.id == macID }?.name
-            ?? peers?.visible(in: store.teams).first { $0.id == macID }?.name ?? "Mac"
+        store.teams.flatMap(\.macs).first { $0.id == macID }?.name ?? "Mac"
     }
 
     var body: some View {
@@ -248,6 +241,9 @@ public struct TerminalConnectedDevicesSheet: View {
                 HostSizePolicyEditor(model: model, presentation: presentation)
             }
             .listStyle(.insetGrouped)
+            .environment(\.defaultMinListRowHeight, theme.metrics.settingsRowHeight)
+            .scrollContentBackground(.hidden)
+            .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle("Connected Devices")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
