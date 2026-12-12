@@ -85,6 +85,8 @@ jobs:
         continue-on-error: true
         with:
           bun-version: "1.4.4"
+          # A Bun cache saved on the Blacksmith layout restores outside ~/.bun on an owned runner (tests/test_ci_setup_bun_cache_layout.py).
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
 
       - name: Install the webviews packages the benches import
         if: steps.plan.outputs.bun == 'true'
