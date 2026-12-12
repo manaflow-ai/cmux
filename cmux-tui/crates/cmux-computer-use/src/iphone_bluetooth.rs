@@ -211,6 +211,31 @@ pub enum StartError {
     Refused,
 }
 
+/// CoreBluetooth's `CBManagerAuthorization` for this process: not determined (never asked),
+/// restricted, denied, allowed always.
+pub const AUTHORIZATION_NOT_DETERMINED: isize = 0;
+pub const AUTHORIZATION_ALLOWED_ALWAYS: isize = 3;
+
+/// Whether this process may use Bluetooth, read before the classic manager: bluetoothd answers a
+/// classic session of a process it has no Bluetooth approval for with the state "Unsupported", not
+/// "Unauthorized" (2026-12-12, the `iphone-use-preview6` DEV helper: TCC's preflight said not
+/// determined, bluetoothd sent "Unsupported", and the app said this Mac's Bluetooth can't be a
+/// keyboard instead of offering Allow Bluetooth). Anything but allowed is the permission step;
+/// `None` (an OS without `+[CBManager authorization]`) leaves the decision to the manager's state.
+pub fn authorization_gate(authorization: Option<isize>) -> Result<(), StartError> {
+    match authorization {
+        None | Some(AUTHORIZATION_ALLOWED_ALWAYS) => Ok(()),
+        Some(_) => Err(StartError::Unauthorized),
+    }
+}
+
+/// Whether to ask macOS for Bluetooth now: only while it has never been asked. The classic manager
+/// only preflights (it never shows the prompt), so the worker asks through a public central
+/// manager, whose first use shows macOS's one Bluetooth prompt for the helper.
+pub fn should_ask(authorization: Option<isize>) -> bool {
+    authorization == Some(AUTHORIZATION_NOT_DETERMINED)
+}
+
 /// Why a report was not written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WriteError {

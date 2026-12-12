@@ -252,3 +252,19 @@ fn queue_answers_in_order_and_refuses_without_a_device() {
     assert_eq!(lines[1], json!({"type": "iphone-bluetooth", "id": 2, "result": {"started": true}}));
     assert_eq!(lines[2], json!({"type": "iphone-bluetooth", "id": 3, "result": {"written": 1}}));
 }
+
+/// bluetoothd says "Unsupported" to a classic session it has no approval for: the worker reads the
+/// authorization first, so a helper never asked is the permission step (and is asked), never
+/// "this Mac's Bluetooth cannot act as a keyboard".
+#[test]
+fn bluetooth_not_yet_allowed_is_the_permission_step_and_is_asked_once() {
+    assert_eq!(authorization_gate(Some(AUTHORIZATION_ALLOWED_ALWAYS)), Ok(()));
+    assert_eq!(authorization_gate(None), Ok(()));
+    for refused in [AUTHORIZATION_NOT_DETERMINED, 1, 2] {
+        assert_eq!(authorization_gate(Some(refused)), Err(StartError::Unauthorized), "{refused}");
+    }
+    assert!(should_ask(Some(AUTHORIZATION_NOT_DETERMINED)));
+    for settled in [Some(1), Some(2), Some(AUTHORIZATION_ALLOWED_ALWAYS), None] {
+        assert!(!should_ask(settled), "{settled:?}");
+    }
+}

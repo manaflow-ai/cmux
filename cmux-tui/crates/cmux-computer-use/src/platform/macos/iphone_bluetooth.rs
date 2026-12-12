@@ -27,7 +27,9 @@ use objc2::msg_send;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 
-use crate::iphone_bluetooth::{Backend, StartError, WriteError, control_reply};
+use crate::iphone_bluetooth::{
+    Backend, StartError, WriteError, authorization_gate, control_reply, should_ask,
+};
 
 const CORE_BLUETOOTH: &CStr = c"/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth";
 /// HID control and interrupt channels.
@@ -119,6 +121,8 @@ impl Queue {
 #[derive(Default)]
 struct State {
     manager: Option<Obj>,
+    /// The public central manager that asked macOS for Bluetooth, kept while the prompt is up.
+    asker: Option<Obj>,
     /// The phone being connected, kept alive while its channels open.
     _peer: Option<Obj>,
     control: Option<Obj>,
@@ -159,6 +163,17 @@ fn classic_manager_class() -> Option<&'static AnyClass> {
     AnyClass::get(c"CBClassicManager")
 }
 
+/// `+[CBManager authorization]` for this process (macOS 10.15 and later), once CoreBluetooth is
+/// loaded; None when the class or the method is missing.
+fn authorization() -> Option<isize> {
+    let _ = classic_manager_class();
+    let class = AnyClass::get(c"CBManager")?;
+    // SAFETY: +respondsToSelector: is NSObject's class method.
+    let known: bool = unsafe { msg_send![class, respondsToSelector: objc2::sel!(authorization)] };
+    // SAFETY: +[CBManager authorization] answers a CBManagerAuthorization (NSInteger).
+    known.then(|| unsafe { msg_send![class, authorization] })
+}
+
 fn responds(object: &AnyObject, selector: objc2::runtime::Sel) -> bool {
     // SAFETY: -respondsToSelector: is NSObject's.
     unsafe { msg_send![object, respondsToSelector: selector] }
@@ -190,6 +205,28 @@ fn retain(object: *mut AnyObject) -> Option<Obj> {
 }
 
 impl MacBluetooth {
+    /// Asks macOS for Bluetooth once: a public central manager's first use shows the prompt for
+    /// this process (the classic manager only preflights). Kept until the worker exits; the
+    /// person's answer is read by the next start.
+    fn ask(&self) {
+        let state = Arc::clone(&self.state);
+        let queue = self.queue;
+        let _ = self.queue.sync(move || {
+            if lock(&state).asker.is_some() {
+                return;
+            }
+            let Some(class) = AnyClass::get(c"CBCentralManager") else { return };
+            // SAFETY: -[CBCentralManager initWithDelegate:queue:] takes a nil delegate and a
+            // dispatch queue.
+            let central: Option<Retained<AnyObject>> = unsafe {
+                let allocated: objc2::rc::Allocated<AnyObject> = msg_send![class, alloc];
+                let none: *mut AnyObject = std::ptr::null_mut();
+                msg_send![allocated, initWithDelegate: none, queue: queue.0.cast::<AnyObject>()]
+            };
+            lock(&state).asker = central.map(Obj);
+        });
+    }
+
     /// Makes the manager on the queue and installs the link callbacks; its state is read later.
     fn make_manager(&self) -> Result<(), StartError> {
         let class = classic_manager_class().ok_or(StartError::Unavailable)?;
@@ -344,6 +381,11 @@ fn answer_control(fd: i32) {
 
 impl Backend for MacBluetooth {
     fn start(&self, record: &[u8]) -> Result<(), StartError> {
+        let allowed = authorization();
+        if should_ask(allowed) {
+            self.ask();
+        }
+        authorization_gate(allowed)?;
         if lock(&self.state).manager.is_none() {
             self.make_manager()?;
         }

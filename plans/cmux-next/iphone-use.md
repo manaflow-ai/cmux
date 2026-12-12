@@ -184,4 +184,7 @@ Still open:
    (`NSBluetoothAlwaysUsageDescription` in `bundle-screen-sharing-helper.sh`). Its `capture` answers
    `capture_no_frame` (no capture device stream there), so the app takes `devicectl`'s screenshot.
 3. Bluetooth and Camera do not yet show as rows in `PermissionKind` and the Computer Use setup; macOS asks the helper
-   on first use.
+   on first use. The private classic manager never prompts: for a process macOS has not asked, TCC's preflight is
+   "not determined" and bluetoothd answers the classic session "Unsupported" (2026-12-12, `iphone-use-preview6`). So
+   the worker reads `+[CBManager authorization]` first: not allowed is the `permission` refusal (Allow Bluetooth),
+   and not yet asked also starts a public `CBCentralManager`, whose first use shows macOS's Bluetooth prompt.

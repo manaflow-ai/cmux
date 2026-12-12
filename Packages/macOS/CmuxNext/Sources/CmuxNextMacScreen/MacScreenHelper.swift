@@ -190,8 +190,22 @@ public nonisolated final class MacScreenHelper: Sendable {
         await answer(["request-permission", screenRecording ? "screen-recording" : "accessibility"])
     }
 
+    /// The bundled helper's prompt for `permission` (`screen-recording`, `accessibility`). Bluetooth is not one of
+    /// its commands: the Computer Use worker asks for it when iPhone Use's HID link starts (the phone list's next
+    /// readiness read, which Allow Bluetooth forces), so this asks nothing for it rather than Accessibility.
     @concurrent static func requestBundledGrant(_ permission: String) async {
-        _ = await computerUse()?.request(screenRecording: permission == "screen-recording")
+        guard let screenRecording = bundledGrantIsScreenRecording(permission) else { return }
+        _ = await computerUse()?.request(screenRecording: screenRecording)
+    }
+
+    /// Which `request-permission` command asks for `permission`: true for Screen Recording, false for Accessibility,
+    /// nil for a grant the helper's command does not ask for (Bluetooth).
+    nonisolated static func bundledGrantIsScreenRecording(_ permission: String) -> Bool? {
+        switch permission {
+        case "screen-recording": true
+        case "accessibility": false
+        default: nil
+        }
     }
 
     /// Runs one short helper command and decodes its one JSON line. Bounded: a helper that does
