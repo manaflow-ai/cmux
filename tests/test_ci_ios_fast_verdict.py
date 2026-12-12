@@ -111,6 +111,21 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(p["tests"], ["CmuxMobileVoiceTests"])
         self.assertFalse(p["app"])
 
+    def test_a_rust_crate_test_fixture_plans_nothing(self) -> None:
+        # 2026-11-29: cmux#67773 (Cargo.lock files plus cmux-rd-proto/tests/vectors/control.json) ran the Swift
+        # build and was held hours on Swift errors in files it never touched. Leo: "why does it wait on ios checks?"
+        files = {
+            "cmux-next-ios/rust/Cargo.lock": "[[package]]\nname = \"uniffi\"\n",
+            "cmux-tui/crates/cmux-rd-proto/tests/vectors/control.json": "{\"uniffi\": \"no_mangle\"}\n",
+        }
+        root = self.rust_root(files)
+        p = fv.plan(list(files), root=root)
+        self.assertFalse(p["run"], p)
+        self.assertFalse(p["proof"])
+        self.assertFalse(fv.affects(list(files), root=root))
+        self.assertTrue(fv.rust_test_data("cmux-tui/crates/cmux-rd-proto/tests/vectors/control.json"))
+        self.assertFalse(fv.rust_test_data("cmux-tui/crates/cmux-rd-proto/tests/control.rs"))
+
     def test_a_sparse_checkout_reads_rust_from_the_commit(self) -> None:
         # Both CI callers check out sparsely, with cmux-tui/ left off disk. Before: every Rust path read as
         # unreadable and took the Mac, so cmux#61886 (a cloud server change whose only routed files were
