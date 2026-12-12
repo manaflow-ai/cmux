@@ -1364,6 +1364,40 @@ fn antigravity_sign_in_lists_antigravity_not_gemini_cli() {
 }
 
 #[tokio::test]
+async fn openrouter_picker_browser_sign_in_can_cancel_without_a_key() {
+    let d = dirs();
+    let mut config: config::Config =
+        serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+    config.path = Some(d.home.join("config.json"));
+    config.profile_sources = ProfileSources::none();
+    config.profile_sources.cmux_json = Some(d.routes.with_file_name("cmux.json"));
+    let store = crate::store::open(&config.store, &d.home).unwrap();
+    let hub = Hub::new(config, store);
+    let challenge = handle(
+        &hub,
+        Origin::Local,
+        method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN,
+        &json!({"provider": "openrouter"}),
+    )
+    .await
+    .unwrap();
+    let url = challenge["verification_url"].as_str().unwrap();
+    assert!(url.starts_with("https://openrouter.ai/auth?"));
+    assert!(url.contains("code_challenge_method=S256"));
+    assert!(!url.contains("code_verifier"));
+    let cancelled = handle(
+        &hub,
+        Origin::Local,
+        method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL,
+        &json!({"attempt": challenge["attempt"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cancelled["status"], "cancelled");
+    assert!(routes::load(Some(&d.routes)).0.is_empty());
+}
+
+#[tokio::test]
 async fn connections_remove_handles_optional_subscription_instance_and_api_key_cleanup() {
     let d = dirs();
     let mut config: config::Config =

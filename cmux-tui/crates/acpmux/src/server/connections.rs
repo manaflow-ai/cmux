@@ -1615,6 +1615,45 @@ pub(crate) async fn handle(
                     announce_later(&hub);
                 }
             };
+            if name == "openrouter" {
+                // The browser exchanges the approval for a new key, never a plan renewal.
+                if params.get("id").is_some() {
+                    return Err(RpcError::invalid_params("OpenRouter sign-in adds a new key"));
+                }
+                let cloud = params.get("servesCloud") == Some(&Value::Bool(true));
+                let challenge = hub
+                    .subscriptions
+                    .begin_openrouter(
+                        move |key| {
+                            let account = store::new_account("openrouter");
+                            store::keychain_store(&account, "cmux OpenRouter API key", key)
+                                .map_err(|_| "keychain")?;
+                            let reference = format!("keychain:{}/{account}", store::SERVICE);
+                            add_key(
+                                dir.as_deref(),
+                                &home,
+                                "openrouter",
+                                &reference,
+                                None,
+                                &sources,
+                                Some(cloud),
+                            )
+                            .map(|(id, _)| id)
+                            .map_err(|_| {
+                                let _ = store::keychain_delete(&account);
+                                "route"
+                            })
+                        },
+                        on_finish,
+                    )
+                    .await
+                    .map_err(subscription_failure)?;
+                return Ok(json!({
+                    "attempt": challenge.attempt, "verification_url": challenge.url,
+                    "user_code": challenge.user_code, "expires_at": challenge.expires_at,
+                    "interval": challenge.interval
+                }));
+            }
             if matches!(name.as_str(), "grok" | "copilot") {
                 return Err(RpcError::invalid_params("This subscription cannot be connected here"));
             }
