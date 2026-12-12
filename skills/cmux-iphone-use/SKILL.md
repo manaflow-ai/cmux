@@ -41,8 +41,12 @@ to connect and unlock their iPhone; do not switch to a simulator unless they
 ask for one. A simulator's id or name passed as `phone` is refused with
 `ip.simulator`.
 
-`driver` picks how the iPhone is driven (`xctest`, `bluetooth`,
-`mirroring`); leave it out and cmux picks the one that is ready.
+`driver` picks how a real phone is driven (`xctest`, `bluetooth`,
+`mirroring`); leave it out and cmux uses the person's setting
+`iphoneUse.driver` (`auto`: the first ready of xctest, bluetooth,
+mirroring). When `ip_status` shows no driver ready, ask the person to open
+**Set Up iPhone Use** (the phone tab's link, Settings > Computer Use >
+iPhone Use, or `cmux phone setup`); the phone steps are theirs.
 
 ## Scripting it in one call
 

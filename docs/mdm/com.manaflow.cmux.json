@@ -5447,6 +5447,18 @@
       "title" : "Connect iMessage",
       "type" : "boolean"
     },
+    "iphoneUse.driver" : {
+      "default" : "auto",
+      "description" : "How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring.",
+      "enum" : [
+        "auto",
+        "xctest",
+        "bluetooth",
+        "mirroring"
+      ],
+      "title" : "iPhone Driver",
+      "type" : "string"
+    },
     "iphoneUse.mode" : {
       "default" : "approvedPhones",
       "description" : "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time.",
@@ -7295,8 +7307,8 @@
       "type" : "boolean"
     },
     "sidebar.showAgentSessions" : {
-      "default" : false,
-      "description" : "Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows.",
+      "default" : true,
+      "description" : "Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows.",
       "title" : "Show Sessions Started by Agents",
       "type" : "boolean"
     },

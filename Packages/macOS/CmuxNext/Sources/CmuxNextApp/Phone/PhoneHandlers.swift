@@ -13,9 +13,8 @@ enum PhoneHandlers {
         let page = PhonePageTab(phones: services.phones)
         services.pages.register(page) // at launch, so a restored tab finds it
         services.phones.feedbackSink = services.phoneFeedback
-        IPhoneUseActions.wire(services.phones, mode: { [weak services] in
-            CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones
-        }, activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
+        IPhoneUseActions.wire(services.phones, mode: { [weak services] in CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones },
+                              activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
         IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) },
                                     mirroring: { [remote = services.cmuxRemote] in try await remote.iphoneMirroring($0) })
 
@@ -128,6 +127,7 @@ enum PhoneHandlers {
             try await phones.send(.pasteboard(invocation["text"]?.stringValue ?? ""), to: try await device(invocation, phones).id)
         }
         IPhoneUseActions.bind(into: registry, phones: { services.phones }, personBacksPage: { [weak services] in services?.personInput.backsNow ?? false })
+        IPhoneSetupGuideActions.wire(into: registry, phones: services.phones, settings: { [weak services] in services?.settings })
     }
 
     /// The phone tab's keyboard shortcuts (`simulatorFocused`, published while a phone tab has the

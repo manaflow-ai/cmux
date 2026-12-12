@@ -26,6 +26,10 @@ public final class PhoneService {
     public let iPhoneUse: IPhoneUseSession
     /// The real-phone drivers (the same registry the backend reads).
     public let drivers: IPhoneDriverRegistry
+    /// Opens Set Up iPhone Use for a phone (the app sets it; nil: the tab offers no link).
+    @ObservationIgnored public var openSetupGuide: (@MainActor (PhoneDeviceID?) -> Void)?
+    /// Phones whose tab link to the guide the person dismissed, for this run of the app.
+    public var setupLinkDismissed: Set<PhoneDeviceID> = []
 
     /// - Parameters:
     ///   - recordings: folder for recordings (build-scoped, from the App).

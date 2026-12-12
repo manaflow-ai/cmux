@@ -44,6 +44,8 @@ struct BoundActionCatalogTests {
         // iPhone Use (feat-cmux-next-iphone-use-app) binds its phone rows before the re-pin carries their Rust rows (catalog/phone.rs, catalog/iphone_use.rs).
         "phone.doubleTap", "phone.longPress", "phone.drag", "phone.key", "phone.status", "phone.approve",
         "phone.stopAgents", "phone.approval.forget",
+        // Set Up iPhone Use (iu-setup-guide) binds before the re-pin carries its Rust row (catalog/iphone_use.rs).
+        "phone.setupGuide",
     ]
 
     /// Known-held: the catalog dropped `toggleReactGrab` (React Grab is part of Annotate Page) and

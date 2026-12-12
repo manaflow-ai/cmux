@@ -122,6 +122,35 @@ function Approvals({
   );
 }
 
+/** Set Up a Phone…: opens the iPhone Use setup guide (the app action `phone.setupGuide`): the ways a real iPhone
+ * can be driven and what each still needs. */
+function SetupRow({ disabled }: { disabled: boolean }) {
+  const store = useStore();
+  const labelId = useId();
+  return (
+    <div className="row" data-iphone-setup="" tabIndex={-1}>
+      <div className="row-main">
+        <div className="row-label">
+          <div className="row-title" id={labelId}>
+            {t("settingsWindow.iphoneUse.setup")}
+          </div>
+          <div className="row-help">{t("settingsWindow.iphoneUse.setup.help")}</div>
+        </div>
+        <Button
+          type="button"
+          className="button"
+          data-iphone-setup-open=""
+          aria-describedby={labelId}
+          disabled={disabled}
+          onClick={() => void store.runAction("phone.setupGuide", {})}
+        >
+          {t("settingsWindow.iphoneUse.setup.button")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function IPhoneUseCard({ focus = null }: { focus?: string | null }) {
   const store = useStore();
   const { host } = useSettingsState();
@@ -132,6 +161,7 @@ export function IPhoneUseCard({ focus = null }: { focus?: string | null }) {
     <section className="group" data-card="iphone-use" data-iphone-mode-value={String(mode.value ?? "")}>
       <div className="rows">
         <ModePicker focused={focus === IPHONE_USE_MODE} />
+        <SetupRow disabled={!mode.connected} />
         <Approvals approvals={approvals} forget={forget} disabled={!mode.connected} />
       </div>
     </section>

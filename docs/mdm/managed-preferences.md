@@ -93,6 +93,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `announcements.fetch` | boolean | `true` |  | Download Announcements. Off: cmux never asks the network for announcements. The request carries no identifiers. |
 | `computerUse.mode` | string | `"fullAccess"` | `fullAccess`, `approvedApps`, `askEveryTime`, `lookOnly`, `off` | Computer Use. What agents may do with the apps on this Mac. Denied apps are never used, in any mode. |
 | `iphoneUse.mode` | string | `"approvedPhones"` | `approvedPhones`, `askEveryTime`, `fullAccess`, `off` | iPhone Use. What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time. |
+| `iphoneUse.driver` | string | `"auto"` | `auto`, `xctest`, `bluetooth`, `mirroring` | iPhone Driver. How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring. |
 | `computerUse.deniedApps` | array | `["com.apple.keychainaccess","com.apple.Passwords","com.1password.*","com.agilebits.onepassword*","com.bitwarden.*","com.dashlane.*","com.lastpass.*","com.nordpass.*","me.proton.pass","org.keepassxc.keepassxc","com.markmcguill.strongbox","in.sinew.enpass*","com.keepersecurity.*","1password.exe","bitwarden.exe","keepass.exe","keepassxc.exe","org.keepassxc.KeePassXC","1password","bitwarden","com.apple.systempreferences"]` |  | Denied Apps. Apps no agent may use, in any mode: an app ID, an ID prefix ending in *, or name: and the app's name. |
 | `computerUse.allowOwnMachines` | boolean | `true` |  | Allow My Other Machines. Agents on your other machines, signed in to the same account, may use this Mac's apps. |
 | `computerUse.pauseOnTakeover` | boolean | `true` |  | Pause When I Use the Mouse or Keyboard. While you use the mouse or keyboard, agents wait before their next click or key press. |
@@ -587,7 +588,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `sidebar.showTimestamps` | boolean | `false` |  | Show Timestamps. Rows show when they last changed, such as 3d. |
 | `sidebar.relativeTimestamps` | boolean | `false` |  | Relative Timestamps. With Show Timestamps on, a change today reads as its age, such as 5m or 2h, not its time. |
 | `sidebar.settleFinished` | boolean | `false` |  | Settle Finished Chats. A chat whose answer you have read folds into Settled at the end of its list until its next turn. |
-| `sidebar.showAgentSessions` | boolean | `false` |  | Show Sessions Started by Agents. Sessions an agent starts list under the session that started them. Off, they stay in the parent chat's list; one that needs you still shows. |
+| `sidebar.showAgentSessions` | boolean | `true` |  | Show Sessions Started by Agents. Sessions an agent starts list under the session that started them. Turn this off to keep them in the parent chat's list; one that needs you still shows. |
 | `sidebar.showColors` | boolean | `true` |  | Show Workspace Colors |
 | `workspaceColors.indicatorStyle` | string | `"glass"` | `glass`, `dot`, `leftRail`, `fill` | Workspace Color Style. How a workspace's color shows in the sidebar. |
 | `sidebar.showLocalMachine` | boolean | `false` |  | Mark This Mac's Workspaces. With more than one computer, this Mac's workspaces show its icon too. |

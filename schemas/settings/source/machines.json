@@ -143,6 +143,69 @@
           ]
         },
         {
+          "key": "iphoneUse.driver",
+          "name": "iphoneUseDriver",
+          "note": "Which driver drives a real iPhone when an agent names none (iPhone Use); the raw values are cmux-phone-core's (iphone_use::DriverSetting). Auto takes the first ready one in the judged order xctest, bluetooth, mirroring; an agent's `driver` argument still wins.",
+          "title": {
+            "key": "settings.iphoneUse.driver",
+            "text": "iPhone Driver"
+          },
+          "help": {
+            "key": "settings.iphoneUse.driver.help",
+            "text": "How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring."
+          },
+          "summary": {
+            "key": "settings.iphoneUse.driver.summary",
+            "text": "How cmux drives a real iPhone"
+          },
+          "kind": "choice",
+          "choices": [
+            {
+              "value": "auto",
+              "title": {
+                "key": "settings.iphoneUse.driver.auto",
+                "text": "Automatic"
+              }
+            },
+            {
+              "value": "xctest",
+              "title": {
+                "key": "settings.iphoneUse.driver.xctest",
+                "text": "Developer"
+              }
+            },
+            {
+              "value": "bluetooth",
+              "title": {
+                "key": "settings.iphoneUse.driver.bluetooth",
+                "text": "Bluetooth"
+              }
+            },
+            {
+              "value": "mirroring",
+              "title": {
+                "key": "settings.iphoneUse.driver.mirroring",
+                "text": "iPhone Mirroring"
+              }
+            }
+          ],
+          "default": "auto",
+          "swift_enum": {
+            "name": "IPhoneUseDriver",
+            "generated": true
+          },
+          "keywords": [
+            "iphone use",
+            "iphone",
+            "driver",
+            "developer mode",
+            "xctest",
+            "bluetooth",
+            "mirroring",
+            "real phone"
+          ]
+        },
+        {
           "key": "computerUse.deniedApps",
           "note": "The engine's default deny list, entry for entry (cmux-tui/crates/cmux-computer-use/src/policy.rs, default_denied_apps; ComputerUseSettingsTests compares the two).",
           "title": {

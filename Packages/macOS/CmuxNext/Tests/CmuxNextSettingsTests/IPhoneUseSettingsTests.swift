@@ -51,7 +51,7 @@ import Testing
 
     /// No agent, CLI or MCP caller may change iphoneUse.mode; the person may, and only by their own input on the page.
     @Test func theModeIsTheUsersAlone() async throws {
-        let keys = SettingsSchema.all.filter { $0.path.first == "iphoneUse" }
+        let keys = SettingsSchema.all.filter { $0.path == IPhoneUseSettings.modePath }
         #expect(keys.map(\.id) == ["iphoneUse.mode"])
         #expect(ComputerUseSettings.isPersonOnly(IPhoneUseSettings.modePath))
         #expect(!ComputerUseSettings.isPersonOnly(["mobile", "allowIPhoneConnections"]))
@@ -66,5 +66,43 @@ import Testing
         try await settings.setSetting(at: IPhoneUseSettings.modePath, to: .string("off"), by: .user)
         await settings.reload()
         #expect(settings.snapshot.iphoneUse.mode == .off)
+    }
+
+    // MARK: iphoneUse.driver
+
+    /// Automatic by default (xctest, then bluetooth, then mirroring: cmux-phone-core `iphone_use_driver_order`).
+    @Test func theDriverDefaultsToAutomatic() throws {
+        #expect(iphoneUse(.object([:])).iphoneUse.driver == .auto)
+        let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.driverPath))
+        #expect(row.id == "iphoneUse.driver")
+        #expect(row.defaultValue == .string("auto"))
+        guard case .choice(let choices) = row.kind else { Issue.record("iphoneUse.driver is a choice row"); return }
+        #expect(choices.map(\.value) == ["auto", "xctest", "bluetooth", "mirroring"])
+    }
+
+    @Test(arguments: IPhoneUseDriver.allCases)
+    func aDriverInTheFileApplies(_ driver: IPhoneUseDriver) {
+        let snapshot = iphoneUse(.object(["iphoneUse": .object(["driver": .string(driver.rawValue)])]))
+        #expect(snapshot.iphoneUse.driver == driver)
+        #expect(!snapshot.diagnostics.contains { $0.path.hasPrefix("iphoneUse") })
+    }
+
+    @Test func anUnknownDriverWarnsAndStaysAutomatic() {
+        let snapshot = iphoneUse(.object(["iphoneUse": .object(["driver": .string("usb")])]))
+        #expect(snapshot.iphoneUse.driver == .auto)
+        #expect(snapshot.diagnostics.contains { $0.path == "iphoneUse.driver" })
+    }
+
+    /// The driver says how a phone is driven, not whether: agents (MCP, the CLI) may set it, unlike the mode.
+    @Test func agentsMaySetTheDriver() async throws {
+        #expect(SettingsSchema.agentSettableKeys.contains("iphoneUse.driver"))
+        #expect(!ComputerUseSettings.isPersonOnly(IPhoneUseSettings.driverPath))
+        let (settings, home) = try controller("{}")
+        defer { try? FileManager.default.removeItem(at: home) }
+        await settings.reload()
+        let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.driverPath))
+        try await settings.setSetting(row, to: .string("bluetooth"), by: .caller("mcp"))
+        await settings.reload()
+        #expect(settings.snapshot.iphoneUse.driver == .bluetooth)
     }
 }

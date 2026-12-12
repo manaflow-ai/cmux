@@ -106,8 +106,10 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
             "the Android SDK is not installed; install Android Studio or set ANDROID_HOME for Android emulators"
         case .unreadable(let what): "could not read \(what)"
         case .outsideScreen: "that point is outside the phone's screen"
-        case .driverNotReady(let kind, .needsSetup(let step)): "the \(kind.rawValue) driver needs setup: \(step)"
-        case .driverNotReady(let kind, .unavailable(let why)): "the \(kind.rawValue) driver is unavailable: \(why)"
+        case .driverNotReady(let kind, .needsSetup(let step)):
+            "the \(kind.rawValue) driver needs setup: \(step) \(IPhoneSetupGuide.agentPointer)"
+        case .driverNotReady(let kind, .unavailable(let why)):
+            "the \(kind.rawValue) driver is unavailable: \(why) \(IPhoneSetupGuide.agentPointer)"
         case .driverNotReady(let kind, .ready): "the \(kind.rawValue) driver is not ready"
         case .iPhoneUseDenied(_, let why): why
         case .stoppedByPerson:
