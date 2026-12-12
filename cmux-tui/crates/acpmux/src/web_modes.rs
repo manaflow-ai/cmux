@@ -49,6 +49,10 @@ pub(crate) const ASKING_MODES: &[(&str, &[&str])] = &[
     // not modify files or execute commands"
     // (https://docs.anthropic.com/en/docs/claude-code/iam#permission-modes).
     ("claude", &["default", "plan"]),
+    // Antigravity (agy 1.5.21 `agy acp`): "default" prompts via ACP
+    // `session/request_permission` before edits and commands, and "plan" plans
+    // without modifying files or executing commands.
+    ("antigravity", &["default", "plan"]),
     // Codex and opencode have no row: `REFUSED_FAMILIES`.
 ];
 
@@ -134,6 +138,10 @@ pub(crate) const NON_ASKING_MODES: &[(&str, &[&str])] = &[
     // repeated call: packages/opencode/src/agent/agent.ts); "plan" (allows
     // bash) is not listed here because Claude's "plan" asks.
     ("opencode", &["build"]),
+    // Antigravity (agy 1.5.21): "accept-edits" approves workspace edits without
+    // asking, "auto" approves edits and safe commands, and acpmux's synthetic
+    // "full-access" runs actions without asking.
+    ("antigravity", &["accept-edits", "auto", "full-access"]),
 ];
 
 /// Fields a Web request may not carry: they could set a mode or a sandbox
@@ -199,8 +207,12 @@ fn non_asking(mode: &str) -> bool {
 /// non-asking modes still ask for some tools (Claude's `acceptEdits` before Bash, Codex's
 /// `read-only` and `agent` outside the workspace, opencode's `build` outside the project), and a
 /// policy answers those, or deny them unasked ([`DENIES_UNASKED_MODES`]) (review of #39057).
-const RUNS_EVERYTHING_MODES: &[(&str, &[&str])] =
-    &[("claude", &["bypassPermissions"]), ("codex", &["agent-full-access"]), ("opencode", &[])];
+const RUNS_EVERYTHING_MODES: &[(&str, &[&str])] = &[
+    ("claude", &["bypassPermissions"]),
+    ("codex", &["agent-full-access"]),
+    ("opencode", &[]),
+    ("antigravity", &["full-access"]),
+];
 
 /// Whether mode `mode` of a harness of family `family` (`mode_family`) runs every tool unasked.
 /// A family the table reviewed ([`RUNS_EVERYTHING_MODES`]) is held to its row: its other modes
