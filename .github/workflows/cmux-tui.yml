@@ -196,11 +196,12 @@ jobs:
           - os: macos
             runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && contains(fromJSON('["pull_request","push","schedule","workflow_dispatch"]'), github.event_name) && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-15' }}
           - os: linux
-            # The full Linux test gate is compile- and process-heavy. Keep the
-            # fork path on the public 4-vCPU fallback, while trusted repository
-            # runs use the available 32-vCPU Blacksmith lane. Honor a repository
-            # override only when it names another 32-vCPU lane.
-            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || contains(vars.LINUX_RUNNER, '32vcpu') && vars.LINUX_RUNNER || 'blacksmith-32vcpu-ubuntu-2404' }}
+            # The full Linux test gate is compile- and process-heavy, but measured it
+            # fits 8 vCPU: 4.8 min mean on 32 vCPU, and compile and test classes use at
+            # most 6.2 cores at p90 on the minis (feat-cmux-next's runners.json
+            # linux_sizes "cmux-tui.yml#lint"). Blacksmith caps vCPUs at once, so a 32
+            # vCPU default held the room of eight 4 vCPU jobs. Forks keep 4 vCPU.
+            runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux_8 || 'blacksmith-8vcpu-ubuntu-2404' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:

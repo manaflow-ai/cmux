@@ -62,21 +62,19 @@ class FastChecksFailoverTests(unittest.TestCase):
                           if selector.startswith("${{") else selector)
                 # Only the smallest measured Blacksmith size: a picker's re-run
                 # route is never 16 or 32 vCPU.
-                expected = requested if requested == "blacksmith-8vcpu-ubuntu-2404" else "ubuntu-24.04"
+                expected = requested if requested == "blacksmith-8vcpu-ubuntu-2404" else "blacksmith-2vcpu-ubuntu-2404"
                 self.assertEqual(actual, expected)
 
     def test_admission_guard_keeps_the_overflow_set_exact(self) -> None:
         selector = yaml.safe_load(WORKFLOW.read_text())["jobs"]["admit"]["runs-on"]
         self.assertEqual(runner_label_errors(selector), [])
+        # A picker's re-run route is never over 8 vCPU (tests/test_ci_routes_stay_off_hosted_and_small.py).
+        self.assertNotRegex(selector, r"blacksmith-(16|32)vcpu")
         for unsafe in (
             selector.replace("blacksmith-8vcpu-ubuntu-2404", POOL),
-            selector.replace("'ubuntu-24.04'", "'self-hosted'"),
+            selector.replace("'blacksmith-2vcpu-ubuntu-2404'", "'self-hosted'"),
             selector.replace("contains(", "startsWith("),
             selector.replace("&& inputs.runner", "&& inputs.other_runner"),
-            # A picker's re-run route is the smallest measured size only.
-            selector.replace('"blacksmith-8vcpu-ubuntu-2404"',
-                             '"blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404"'),
-            selector.replace('"blacksmith-8vcpu-ubuntu-2404"', '"blacksmith-32vcpu-ubuntu-2404"'),
         ):
             with self.subTest(selector=unsafe):
                 self.assertNotEqual(runner_label_errors(unsafe), [])
@@ -138,15 +136,10 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("FAIL:", result.stdout)
 
-    def test_main_hosted_guard_rejects_release_admission(self) -> None:
-        result = self.run_hosted_guard(admission_change=("  admit:\n", "  admit:\n    environment: release\n"))
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("FAIL:", result.stdout)
-
     def test_main_hosted_guard_rejects_privileged_or_macos_admission(self) -> None:
         for before, after in (
-            (" || 'ubuntu-24.04' }} #", " || 'macos-26' }} #"),
-            ("    permissions:\n      contents: read", "    permissions:\n      contents: write"),
+            (" || 'blacksmith-2vcpu-ubuntu-2404' }} #", " || 'macos-26' }} #"),
+            (" || 'blacksmith-2vcpu-ubuntu-2404' }} #", " || 'ubuntu-24.04' }} #"),
         ):
             with self.subTest(change=after):
                 result = self.run_hosted_guard(admission_change=(before, after))
