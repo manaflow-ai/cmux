@@ -52,6 +52,16 @@ struct PageEnginePolicyTests {
             .decide(for: Self.plain, options: PageEngineOptions(acceptsFirstMouse: true)) == .webKit(.personChoseWebKit))
     }
 
+    @Test func aPageThatNeedsTheFirstClickGetsWebKitWithStandardOptions() {
+        let page = PageDescriptor(id: "test.first-click", resource: "plain", namespaces: [], acceptsFirstMouse: true)
+        let policy = PageEnginePolicy(preference: .chromium, chromiumAvailable: true)
+        #expect(policy.decide(for: page, options: .standard) == .webKit(.firstClick))
+        #expect(policy.decide(for: page, options: PageEngineOptions(requiresWebKit: .transparentOverlay))
+            == .webKit(.transparentOverlay))
+        #expect(PageEnginePolicy(preference: .webkit, chromiumAvailable: true).decide(for: page, options: .standard)
+            == .webKit(.personChoseWebKit))
+    }
+
     @Test func theAgentChatSpikeLiftsOnlyTheAgentChatHold() {
         let policy = PageEnginePolicy(preference: .chromium, chromiumAvailable: true)
         let spike = PageEngineOptions(chromiumAgentChat: true)
