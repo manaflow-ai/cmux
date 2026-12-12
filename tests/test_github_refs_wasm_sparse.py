@@ -82,12 +82,23 @@ def sparse_jobs() -> list[tuple[str, str, list[str], bool]]:
             jobs["(composite)"] = data["runs"]
         for name, job in jobs.items():
             steps = [s for s in (job or {}).get("steps") or [] if isinstance(s, dict)]
-            if not any(RUNS_BUILD.search(str(s.get("run") or "")) for s in steps):
+            builds = [s for s in steps if RUNS_BUILD.search(str(s.get("run") or ""))]
+            if not builds:
                 continue
+            # The directories the build steps run in, relative to the workspace ("" is its root).
+            build_dirs = {str(s.get("working-directory") or (job or {}).get("defaults", {}).get("run", {})
+                              .get("working-directory") or "").strip().strip("/").removeprefix("./")
+                          for s in builds}
             for step in steps:
                 if not str(step.get("uses") or "").startswith("actions/checkout@"):
                     continue
                 w = step.get("with") or {}
+                # A checkout into its own `path:` (cmux-scheme-compile's .ci-pool-mint, three token
+                # scripts) is not the tree build-web-bundles.sh runs from, unless a build step runs there.
+                where = str(w.get("path") or "").strip().strip("/").removeprefix("./")
+                if where and "${{" not in where and not any(
+                        d == where or d.startswith(where + "/") for d in build_dirs):
+                    continue
                 sparse = w.get("sparse-checkout")
                 if not sparse or "${{" in str(sparse):
                     continue
