@@ -246,6 +246,9 @@ key = "cmux.acpmux.modelCatalog"
 key = "cmux.acpmux.modelChipIcon"
 
 [[storage_key]]
+key = "cmux.acpmux.newTabBootChrome.v1"
+
+[[storage_key]]
 key = "cmux.acpmux.localPickerHeight"
 
 [[storage_key]]

@@ -386,7 +386,8 @@ export function fieldGrowth(external: () => boolean): Plugin {
         shown = to;
         // The rects include the composer's density zoom; line height and keyframes are in its CSS pixels. Unscaled, a
         // zoomed composer (every density but Default) animated toward the wrong height and jumped at the end.
-        const cssHeight = Number.parseFloat(getComputedStyle(field).height);
+        const computed = field.ownerDocument?.defaultView?.getComputedStyle?.(field);
+        const cssHeight = computed ? Number.parseFloat(computed.height) : 0;
         const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.

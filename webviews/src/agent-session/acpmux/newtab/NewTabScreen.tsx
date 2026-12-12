@@ -53,6 +53,8 @@ import { WorktreeFailure } from "../startFolder";
 import { NewProjectName, NewProjectFailure } from "./NewProjectName";
 import { NewProjectUnsupported } from "./newProjectUnsupported";
 import type { NewTabBootPendingSubmit } from "./boot";
+import { emptyFolderLabel } from "../composerContextModel";
+import { writeBootChromeCache } from "./bootChromeCache";
 import { activeNewTabBoot, handOffNewTabBoot } from "./bootHandoff";
 import {
   awaitProjectPreview,
@@ -1889,7 +1891,9 @@ export function NewTabScreen(props: Props) {
     );
   }, [readyField, inputToken]);
 
-  useEffect(() => {
+  // Flush queued `#nt-boot` Enter submits before paint so confirming a prompt during cold boot
+  // transitions straight to the chat view without flashing hydrated `NewTabScreen` for a frame.
+  useLayoutEffect(() => {
     if (!pendingBootSubmit) return;
     const pending = pendingBootSubmit;
     setPendingBootSubmit(null);
@@ -2260,7 +2264,31 @@ export function NewTabScreen(props: Props) {
     input.focus();
     input.setCaret(input.plainText().length);
   };
-  const placeholder = profilePick ? nt("profile.placeholder", { site: shortHost(profilePick.url) }) : nt("placeholder");
+  const defaultPlaceholder = nt("placeholder");
+  const placeholder = profilePick
+    ? nt("profile.placeholder", { site: shortHost(profilePick.url) })
+    : defaultPlaceholder;
+  // Keep lightweight non-sensitive chrome labels cached so the next cold `#nt-boot` frame draws
+  // the localized placeholder and already-known model/agent labels immediately at t~0ms.
+  useEffect(() => {
+    const modelLabels: Record<string, string> = {};
+    const harnessLabels: Record<string, string> = {};
+    for (const entry of snapshot.catalog) {
+      harnessLabels[entry.id] = agentName(entry.id, entry.name);
+      for (const item of entry.models ?? []) {
+        const label = item.shortName || item.name;
+        if (label) modelLabels[item.id] = label;
+      }
+    }
+    writeBootChromeCache({
+      placeholder: defaultPlaceholder,
+      noFolder: t(emptyFolderLabel),
+      localMachine: t("composer.thisMac"),
+      cloudMachine: t("composer.cloud"),
+      ...(Object.keys(modelLabels).length > 0 ? { modelLabels } : {}),
+      ...(Object.keys(harnessLabels).length > 0 ? { harnessLabels } : {}),
+    });
+  }, [defaultPlaceholder, snapshot.catalog, t]);
   // A dictation awaiting words shows it in the empty field, italic (dictation.css).
   const dictating = props.dictating === true;
   // `app.keyStyle`. The prompt keeps its typing (Emacs' Ctrl-N/P are already listStep's arrows); Vim's Esc (Emacs' Ctrl-G) on open suggestions gives them the keyboard (j/k, gg/G, l/Return step and run; / returns to the prompt). Keys the rows take never reach `typeAnywhere` (prevented; listbox owns them).

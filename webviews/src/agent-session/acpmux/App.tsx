@@ -1270,13 +1270,16 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // The host answered the handshake: the page shows what it is (a new chat's hero, a session).
   const [handshaken, setHandshaken] = useState(false);
   const handshakenRef = useRef(false);
+  // True once `window.cmuxAcpmuxActions` and `harnessSwitch.connect` (or no-acpmux fallback) are ready
+  // to serve New Tab prompt submits; prevents cold submits from firing before client actions exist.
+  const submitsReadyRef = useRef(false);
   const reconnectingRef = useRef(false);
   /// The handshake named a chat acpmux still has to attach: the page draws it once the client's first frame (rows, title, modes) is in, or the open's hold has passed.
   const [awaitsChat, setAwaitsChat] = useState(false);
-  /// New Tab submits made before acpmux answered, run in order after (never dropped).
+  /// New Tab submits made before acpmux client actions are installed, run in order once ready (never dropped).
   const pendingSubmits = useRef<Array<() => void>>([]);
   const whenHandshaken = (run: () => void) => {
-    if (handshakenRef.current) run();
+    if (handshakenRef.current && submitsReadyRef.current) run();
     else pendingSubmits.current.push(run);
   };
   /// New Tab screen actions with submits (a prompt, a recent session) held until the handshake: the field types from first render, a chat needs acpmux.
@@ -2746,9 +2749,15 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [btwNotes] = useState(() => new BtwNotes());
   const btwSnapshot = useSyncExternalStore(btwNotes.subscribe, btwNotes.snapshot, btwNotes.snapshot);
   const hasBtwNotes = btwSnapshot.some((note) => note.sessionId === snapshot.sessionId);
+  /// True while a New Tab prompt start is handing off into the chat view so the premounted
+  /// transcript never unmounts to flash EmptyState and remount before the first prompt row lands.
+  const [startingPrompt, setStartingPrompt] = useState(false);
+  useEffect(() => {
+    if (startingPrompt && snapshot.rows.length > 0) setStartingPrompt(false);
+  }, [startingPrompt, snapshot.rows.length]);
   /// A fresh chat shows its empty state until it holds a prompt, a command it ran, or a
   /// side question (its aside is a transcript row).
-  const freshView = freshChat && chatShellRuns.length === 0 && !hasBtwNotes;
+  const freshView = freshChat && chatShellRuns.length === 0 && !hasBtwNotes && !startingPrompt;
   // The chat's name as the chat list shows it: never acpmux's generated name (`claude-2`);
   // "New chat" before it has a title.
   const chatName = snapshot.summary ? sessionTitle(snapshot.summary, t) : t("sidebar.newChat");
@@ -4819,6 +4828,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     acpmuxPerf.resetStartState();
     newTabStartGeneration.current += 1;
     leftoverInField.current = undefined;
+    setStartingPrompt(false);
     setNewTabAdoptions((count) => count + 1);
     setNewTab(host);
     // The host's start for the adopting tab (its project, or none with Choose Folder…), as its handshake
@@ -8647,6 +8657,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       paintReported.current = false;
       settledReported.current = undefined;
       liveReported.current = undefined;
+      setStartingPrompt(false);
       setAdoptingSession(adoption.sessionId);
       setAwaitsChat(true);
       setNewTab(undefined);
@@ -8682,6 +8693,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     // An existing chat's adoption still reading its place never opens over this one.
     adoptionTicket.current += 1;
     pendingAdoption.current = undefined;
+    setStartingPrompt(false);
     setAdoptingSession(undefined);
     setAwaitsChat(false);
     setNewTab(undefined);
@@ -9559,6 +9571,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setNewSession,
       setHandshaken,
       handshakenRef,
+      submitsReadyRef,
       reconnectingRef,
       setAwaitsChat,
       pendingSubmits,
@@ -10782,9 +10795,17 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const failedSwitch = switchView.intent?.phase === "failed" ? switchView.intent : undefined;
   /// Every New Tab start leaves its page this way (the screen's `leave`, Classic's `chatFromNewTab`):
   /// the page is kept until the start opens a chat or fails.
+  const focusChatAfterNewTabLeave = useRef(false);
+  useLayoutEffect(() => {
+    if (!showsChatView || !focusChatAfterNewTabLeave.current) return;
+    focusChatAfterNewTabLeave.current = false;
+    composerHandle.current?.focus();
+  }, [showsChatView]);
   const leaveNewTabForStart = (sent?: { text: string; attachments: ComposerAttachment[] }) => {
     if (newTab) startLeftNewTab.current = newTab;
     startLeftDraft.current = sent;
+    focusChatAfterNewTabLeave.current = true;
+    if (sent && (sent.text.length > 0 || sent.attachments.length > 0)) setStartingPrompt(true);
     setNewTabStartFailure(undefined);
     setNewTab(undefined);
   };
@@ -10797,6 +10818,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     startLeftNewTab.current = undefined;
     returnedDraft.current = startLeftDraft.current;
     startLeftDraft.current = undefined;
+    focusChatAfterNewTabLeave.current = false;
+    setStartingPrompt(false);
     setNewTabStartFailure(failure);
     composerStoodIn.current = true;
     restoredAfterFailedStart.current = true;

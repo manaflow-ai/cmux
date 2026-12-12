@@ -1238,10 +1238,10 @@ export function drawPaneBody({
                               (allowReconnect || directClient.current === client);
                           },
                           // The chat's composer glides from where New Tab's drew (composer/composerHandover.ts).
-                          leave: () => {
+                          leave: (sent) => {
                             holdComposerPlace();
                             // Kept until the start opens a chat or fails (`startLeftNewTab`).
-                            leaveNewTabForStart();
+                            leaveNewTabForStart(sent);
                           },
                           selectSession,
                           showAllChats,

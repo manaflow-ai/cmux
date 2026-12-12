@@ -246,6 +246,7 @@ describe("nt-boot.js instant-typing activation & chat-tab isolation", () => {
       const section = doc.getElementById("nt-boot")!;
       expect(section.hidden).toBe(false);
       expect(section.dataset.bare).toBe("1");
+      expect(section.querySelector(".nt-above .acpmux-composer-strip")?.childElementCount).toBe(0);
       expect(doc.activeElement).toBe(handle.input);
       expect(handle.inputReadyToken).toBe("tok-7");
 
@@ -537,5 +538,137 @@ describe("atomic zero-loss hydration & IME-safe handoff", () => {
     markDocumentBecameChat(win);
     expect(win.sessionStorage.getItem("__cmuxBecameChat")).toBe("1");
     expect(win.sessionStorage.getItem("__cmuxInitNT")).toBeNull();
+  });
+});
+
+describe("themed, already-known prerendered New Tab boot (no unthemed blank composer flash)", () => {
+  test("criticalNewTabCss never clobbers pane.css .nt-box with high-specificity unthemed light-dark(#fafafa,#1f1f1f)", () => {
+    const css = criticalNewTabCss();
+    // Must not use high-specificity `#nt-boot .nt-box` with hardcoded unthemed `#fafafa`/`#1f1f1f` background.
+    expect(css).not.toContain("#nt-boot .nt-box{");
+    expect(css).toContain(":where(#nt-boot .nt-box)");
+    // Fallback surface derives from WebTheme document-start tokens (`--cmux-surface-solid`, `--cmux-text`).
+    expect(css).toContain("--cmux-surface-solid");
+    expect(css).toContain("data-cmux-see-through");
+
+    const composerStates = fs.readFileSync(
+      path.resolve(import.meta.dir, "../src/agent-session/acpmux/composerStates.css"),
+      "utf8",
+    );
+    expect(composerStates).toContain("#nt-boot");
+  });
+
+  test("initNewTabBoot synchronously populates placeholder, folder/machine chips, + button, model chip, and send button from known context", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        home: "/Users/dev",
+        host: "dev-mac",
+        start: { cwd: "/Users/dev/Projects/cmux" },
+        lastAgent: "claude",
+        lastPicks: {
+          global: { harness: "claude", model: "claude-opus-4-6" },
+          folders: [],
+        },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v1",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "claude",
+            name: "Claude Code",
+            family: "claude",
+            models: [{ id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus 4.6" }],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude /Users/dev/Projects/cmux": { modeId: "default", name: "Ask permissions" } }),
+    );
+    win.localStorage.setItem("cmux.acpmux.lastChips", JSON.stringify({ claude: { effort: "High" } }));
+
+    const handle = initNewTabBoot(doc, win);
+    expect(handle).toBeDefined();
+
+    const input = doc.getElementById("nt-boot-input") as HTMLTextAreaElement;
+    expect(input.placeholder.length).toBeGreaterThan(0);
+
+    const strip = doc.querySelector("#nt-boot .nt-above .acpmux-composer-strip");
+    expect(strip?.textContent).toContain("cmux");
+    expect(strip?.textContent).toContain("dev-mac");
+
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Ask permissions");
+    expect(foot?.textContent).toContain("Opus 4.6");
+    expect(foot?.textContent).toContain("High");
+
+    const plus = doc.querySelector("#nt-boot [data-nt-boot-plus]");
+    expect(plus).not.toBeNull();
+
+    const sendBtn = doc.querySelector("#nt-boot [data-nt-boot-send]") as HTMLButtonElement | null;
+    expect(sendBtn).not.toBeNull();
+    expect(sendBtn!.classList.contains("acpmux-send-ready")).toBe(false);
+
+    // Typing activates the send button and clicking it queues a pendingSubmit.
+    input.value = "hello world";
+    input.dispatchEvent(new win.Event("input", { bubbles: true }));
+    expect(sendBtn!.classList.contains("acpmux-send-ready")).toBe(true);
+    sendBtn!.click();
+    expect(handle!.pendingSubmit).toEqual({ cmd: false, alt: false });
+  });
+
+  test("initNewTabBoot renders Cloud machine label and cloud:<harness> effort when ctx.startAs.place is cloud", () => {
+    const { win, doc } = makeBootDom({
+      bridge: "cmuxPage",
+      context: {
+        template: "minimal",
+        host: "dev-mac",
+        start: { noProject: true },
+        startAs: { harness: "claude", model: "claude-opus-4-6", place: "cloud" },
+      },
+    });
+    win.localStorage.setItem(
+      "cmux.acpmux.harnessCatalog.v1",
+      JSON.stringify({
+        catalog: [
+          {
+            id: "claude",
+            name: "Claude Code",
+            family: "claude",
+            models: [{ id: "claude-opus-4-6", name: "Claude Opus 4.6", shortName: "Opus 4.6" }],
+          },
+        ],
+        at: Date.now(),
+      }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.lastChips",
+      JSON.stringify({ claude: { effort: "Medium" }, "cloud:claude": { effort: "Max" } }),
+    );
+    win.localStorage.setItem(
+      "cmux.acpmux.startModes.v1",
+      JSON.stringify({ "claude\u0000": { modeId: "default", name: "Ask permissions" } }),
+    );
+
+    const handle = initNewTabBoot(doc, win);
+    expect(handle).toBeDefined();
+
+    const strip = doc.querySelector("#nt-boot .nt-above .acpmux-composer-strip");
+    expect(strip?.textContent).toContain("No folder");
+    expect(strip?.textContent).toContain("Cloud");
+    expect(strip?.textContent).not.toContain("dev-mac");
+
+    const foot = doc.querySelector("#nt-boot .nt-foot");
+    expect(foot?.textContent).toContain("Opus 4.6");
+    expect(foot?.textContent).toContain("Max");
+    expect(foot?.textContent).not.toContain("Medium");
+    expect(foot?.textContent).not.toContain("Ask permissions");
   });
 });

@@ -10,6 +10,7 @@ import { cloudV2On, isCloudV2Chat } from "./cloudV2";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -45,6 +46,7 @@ import { canResumeFromComposer } from "./composer/resumeControl";
 import { useTranscriptReadOnly } from "./conversation/readOnly";
 import { useTurnHandover } from "./composer/turnHandover";
 import { glideComposerFromHeld } from "./composer/composerHandover";
+import { ChatViewParked } from "./pickerOpeners";
 import { awaitsOriginals } from "./promptBudget";
 import type { UploadProgressReport, UploadResult } from "./cloudUploads";
 import { cappedShellChips, shellAttachment, type ShellRun } from "./shell/shellRuns";
@@ -922,7 +924,10 @@ function ComposerFrame({
   // not in the composer the slash menu anchors to.
   const form = useRef<HTMLFormElement>(null);
   // A chat New Tab just started: the box glides down from New Tab's place (composer/composerHandover.ts).
-  useLayoutEffect(() => glideComposerFromHeld(form.current), []);
+  const chatViewParked = useContext(ChatViewParked);
+  useLayoutEffect(() => {
+    if (!chatViewParked) glideComposerFromHeld(form.current);
+  }, [chatViewParked]);
   // Focus-visible in the card (ComposerBox `onFocusVisible`): the form's `data-focused` and the dock's
   // edge read it, avoiding a `:has(> .acpmux-composer-box :focus-visible)` rechecked per inserted node
   // (transcript-motion-model step 7). Written to the DOM, not React state: focus renders nothing.

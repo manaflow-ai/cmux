@@ -117,6 +117,7 @@
 }
 
 .acpmux-shell,
+#nt-boot,
 .ui-positioner:has(> .nt-popover) {
   /* The composer's surface (Leo 10-14), New Tab's box and the chat composer alike, derived from the
      theme's opaque page color: in a light theme the page lifted toward white, so the composer is
@@ -172,6 +173,7 @@
    light rim above. The prompt is primary text, which the window's tint floor already keeps at 4.5:1
    over the art. Reduce Transparency keeps it solid. */
 :root[data-cmux-see-through] .acpmux-shell,
+:root[data-cmux-see-through] #nt-boot,
 :root[data-cmux-see-through] :where(.ui-positioner:has(> .nt-popover)) {
   --acpmux-composer-surface: color-mix(in srgb, var(--acpmux-composer-solid) var(--ds-glass-chrome-tint), transparent);
 }
@@ -416,11 +418,13 @@
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-cmux-see-through] .acpmux-shell {
+  :root[data-cmux-see-through] .acpmux-shell,
+  :root[data-cmux-see-through] #nt-boot {
     --acpmux-composer-surface: var(--acpmux-composer-solid);
   }
 }
-:root:is([data-reduce-transparency], [data-glass="off"])[data-cmux-see-through] .acpmux-shell {
+:root:is([data-reduce-transparency], [data-glass="off"])[data-cmux-see-through] .acpmux-shell,
+:root:is([data-reduce-transparency], [data-glass="off"])[data-cmux-see-through] #nt-boot {
   --acpmux-composer-surface: var(--acpmux-composer-solid);
 }
 /* The rim is a layer of its own only on glass: Reduce Transparency keeps the one opaque ring and
