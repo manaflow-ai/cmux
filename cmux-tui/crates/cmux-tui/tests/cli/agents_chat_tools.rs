@@ -1042,14 +1042,27 @@ fn a_caller_with_its_own_acpmux_starts_and_drives_a_chat_of_the_apps_acpmux() {
     }
 
     let owner_chat = chat(&shell, Some(&workspace(&shell)));
-    let mut chief_restarting = shell_command();
-    chief_restarting
-        .env("CMUX_SOCKET_PATH", &app_socket)
-        .env("CMUX_APP_DAEMON_SOCKET", shell.dir.join("unpublished.sock"))
-        .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket);
-    let (code, state) = chat_json(chief_restarting, &["state", &owner_chat]);
+    let chief_restarting = || {
+        let mut command = shell_command();
+        command
+            .env("CMUX_SOCKET_PATH", &app_socket)
+            .env("CMUX_APP_DAEMON_SOCKET", shell.dir.join("unpublished.sock"))
+            .env("CMUX_CHIEF_OWNER_SOCKET", &shell.socket);
+        command
+    };
+    let (code, state) = chat_json(chief_restarting(), &["state", &owner_chat]);
     assert_eq!(code, Some(0), "{state}");
     assert_eq!(state["result"]["chat"], owner_chat.as_str(), "{state}");
+
+    // The GUI can accept new chats before Chief's daemon link is published.
+    for args in [&["new"][..], &["new", "--workspace", &app_workspace][..]] {
+        let (code, created) = chat_json(chief_restarting(), args);
+        assert_eq!(code, Some(0), "{created}");
+        assert_eq!(created["result"]["opened"], true, "{created}");
+        let started = &created["result"]["chat"];
+        let info = Acp::connect(&daemon).call("_acpmux/info", json!({"sessionId": started}));
+        assert!(info["result"].is_object(), "{info}");
+    }
 
     let stale_socket = shell.dir.join("stale-app.sock");
     drop(UnixListener::bind(&stale_socket).unwrap());

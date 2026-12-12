@@ -15,31 +15,41 @@ pub(in crate::cli::agents) struct ChatRoute {
     pub(in crate::cli::agents) acpmux: Option<PathBuf>,
 }
 
+pub(in crate::cli::agents) enum ChatTarget {
+    ExistingChat,
+    NewChat { in_existing_workspace: bool },
+}
+
 impl ChatRoute {
     pub(in crate::cli::agents) fn resolve(
         global: &GlobalArgs,
-        needs_daemon: bool,
+        target: ChatTarget,
     ) -> Result<Self, CallFailure> {
         let mut route = Self { global: global.clone(), acpmux: None };
         let daemon = wire::resolve_socket_with_origin(global);
-        // While Chief's app links are unavailable, its owner daemon and chats are still usable.
-        // Discovering the app by its build identity cannot make it the owner of those chats.
-        if global.app_socket.is_none()
+        let chief_owner_fallback = global.app_socket.is_none()
             && global.socket.is_none()
             && global.session.is_none()
-            && let Ok((path, false)) = &daemon
-            && std::env::var_os(chief_target::OWNER_KEY)
-                .is_some_and(|owner| Path::new(&owner) == path)
-        {
+            && matches!(&daemon, Ok((path, false))
+                if std::env::var_os(chief_target::OWNER_KEY)
+                    .is_some_and(|owner| Path::new(&owner) == path));
+        // Existing chats in Chief's owner daemon stay reachable while the app links are
+        // unpublished. New chats can use the live app as soon as its control socket answers.
+        if chief_owner_fallback && matches!(target, ChatTarget::ExistingChat) {
             return Ok(route);
         }
         let Ok(socket) = app::socket_path(global) else { return Ok(route) };
         route.global.app_socket = Some(socket);
         // The existing resolver marks paths from terminal or Chief environments as
         // caller-managed. A named session is explicit even when its path was derived.
-        let daemon_named = global.session.is_some()
-            || global.socket.is_some()
-            || matches!(&daemon, Ok((_, false)));
+        let daemon_named = !chief_owner_fallback
+            && (global.session.is_some()
+                || global.socket.is_some()
+                || matches!(&daemon, Ok((_, false))));
+        let needs_daemon = match target {
+            ChatTarget::ExistingChat => true,
+            ChatTarget::NewChat { in_existing_workspace } => in_existing_workspace,
+        };
         let answer = match mcp::agent_app(
             &route.global,
             "agent.acpmux",
@@ -50,9 +60,9 @@ impl ChatRoute {
             Ok(answer) => answer,
             // A named daemon remains reachable when the app is stopped or restarting.
             Err(error)
-                if error["code"] == "app.unreachable"
+                if error.get("code").and_then(Value::as_str) == Some("app.unreachable")
                     && daemon_named
-                    && error["retryable"] == true =>
+                    && error.get("retryable").and_then(Value::as_bool) == Some(true) =>
             {
                 return Ok(route);
             }
