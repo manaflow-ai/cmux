@@ -437,3 +437,56 @@ fn ops_refuse_unknown_ops_and_bad_requests() {
         Err(ops::OpError::Invalid(_))
     ));
 }
+
+/// Leo, 2026-12-11: "let's get middle clicking opening new tabs working in our built in browser. and i
+/// guess command click or whatever as well." Back and Forward open their entry as a link does.
+#[test]
+fn a_history_entry_opens_in_a_new_tab_as_a_link_does() {
+    let chrome = ClickMapping::CHROME;
+    assert_eq!(history_entry_open(mods(false, false, false), 0, &chrome), None);
+    assert_eq!(
+        history_entry_open(mods(false, false, false), 2, &chrome),
+        Some(NewTabDisposition::BackgroundTab)
+    );
+    assert_eq!(
+        history_entry_open(mods(true, false, false), 0, &chrome),
+        Some(NewTabDisposition::BackgroundTab)
+    );
+    assert_eq!(
+        history_entry_open(mods(true, true, false), 0, &chrome),
+        Some(NewTabDisposition::ForegroundTab)
+    );
+    assert_eq!(
+        history_entry_open(mods(false, true, false), 2, &chrome),
+        Some(NewTabDisposition::ForegroundTab)
+    );
+    assert_eq!(
+        history_entry_open(mods(false, true, false), 0, &chrome),
+        Some(NewTabDisposition::NewWindow)
+    );
+    // Option-click downloads a link; a history entry has nothing to download: it goes there.
+    assert_eq!(history_entry_open(mods(false, false, true), 0, &chrome), None);
+    // The person's mapping decides, as for a link.
+    assert_eq!(
+        history_entry_open(mods(true, false, false), 0, &user_mapping()),
+        Some(NewTabDisposition::LinkPlacement)
+    );
+    let in_place = ClickMapping { middle_click: LinkAction::CurrentTab, ..ClickMapping::CHROME };
+    assert_eq!(history_entry_open(mods(false, false, false), 2, &in_place), None);
+}
+
+#[test]
+fn the_history_entry_op_answers_a_disposition_or_null() {
+    let reply =
+        ops::call("browser_rules_history_entry_open", json!({"button": 2, "mapping": {}})).unwrap();
+    assert_eq!(reply, json!("backgroundTab"));
+    let reply = ops::call(
+        "browser_rules_history_entry_open",
+        json!({"command": true, "shift": true, "button": 0, "mapping": {}}),
+    )
+    .unwrap();
+    assert_eq!(reply, json!("foregroundTab"));
+    let reply =
+        ops::call("browser_rules_history_entry_open", json!({"button": 0, "mapping": {}})).unwrap();
+    assert_eq!(reply, json!(null));
+}
