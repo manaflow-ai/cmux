@@ -256,7 +256,9 @@ public nonisolated enum BackdropSelection: Equatable, Hashable, Sendable {
             // it to a picture that decodes (the fill color when there is none). The app's watch
             // read it off the main thread; until its first reading lands (launch, before a
             // window shows) it is read here.
-            let picture = BackdropImageStore.shared.desktop.picture ?? DesktopPicture(screen: NSScreen.main ?? NSScreen.screens.first)
+            let screen = NSScreen.main ?? NSScreen.screens.first
+            let picture = BackdropImageStore.shared.desktop.picture
+                ?? DesktopPicture(screen: screen, choice: DesktopStoreChoice.current(for: screen))
             return picture.resolvedURL(dark: dark)
         case .art, .file, .live: return imageURL
         }

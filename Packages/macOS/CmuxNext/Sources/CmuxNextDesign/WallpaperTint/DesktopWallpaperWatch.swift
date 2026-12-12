@@ -26,7 +26,7 @@ import Foundation
 /// window's visibility changing) reads once. It reads every screen: each window's Desktop Wallpaper
 /// draws its own screen's picture (``shown(on:)``), and the tint takes the main screen's (the one
 /// with the key window). Index.plist is watched as a file too, a dynamic desktop is read again when
-/// its frame of the time changes, and while a window shows the Desktop Wallpaper it is read every
+/// its frame of the time changes (and a shuffled desktop folder when it turns), and while a window shows the Desktop Wallpaper it is read every
 /// ``followInterval`` (a rotation macOS posts nothing for). Inert until ``start()``, so tests and
 /// windows built before launch see no tint. The app's watch belongs to ``BackdropImageStore/shared``.
 ///
@@ -471,7 +471,7 @@ public final class DesktopWallpaperWatch {
                 let date = Date()
                 func reading(_ handle: ScreenHandle) -> Reading {
                     let choice = cache.choice(display: displayUUID(handle.id))
-                    return Reading(picture: DesktopPicture(screen: handle.screen, named: choice?.files ?? []), dark: dark, choice: choice, at: date, cache: cache)
+                    return Reading(picture: DesktopPicture(screen: handle.screen, choice: choice), dark: dark, choice: choice, at: date, cache: cache)
                 }
                 var readings = Readings()
                 for handle in handles { readings.screens[handle.id] = reading(handle) }
@@ -482,7 +482,7 @@ public final class DesktopWallpaperWatch {
     }
 
     /// The UUID string the wallpaper store keys a display by.
-    private nonisolated static func displayUUID(_ id: UInt32) -> String? {
+    nonisolated static func displayUUID(_ id: UInt32) -> String? {
         guard let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else { return nil }
         return CFUUIDCreateString(nil, uuid) as String?
     }
