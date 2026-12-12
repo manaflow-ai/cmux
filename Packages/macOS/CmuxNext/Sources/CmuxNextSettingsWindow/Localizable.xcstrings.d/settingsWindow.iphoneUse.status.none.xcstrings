@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsWindow.iphoneUse.setup" : {
+    "settingsWindow.iphoneUse.status.none" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Set Up a Phone"
+            "value" : "No iPhone connected"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إعداد هاتف"
+            "value" : "لا يوجد iPhone متصل"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Postavi telefon"
+            "value" : "Nijedan iPhone nije povezan"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konfigurer en telefon"
+            "value" : "Ingen iPhone tilsluttet"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telefon einrichten"
+            "value" : "Kein iPhone verbunden"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar un teléfono"
+            "value" : "Ningún iPhone conectado"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurer un téléphone"
+            "value" : "Aucun iPhone connecté"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configura un telefono"
+            "value" : "Nessun iPhone collegato"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電話を設定"
+            "value" : "iPhoneが接続されていません"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "រៀបចំទូរស័ព្ទ"
+            "value" : "គ្មាន iPhone ភ្ជាប់ទេ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "전화 설정"
+            "value" : "연결된 iPhone 없음"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konfigurer en telefon"
+            "value" : "Ingen iPhone er koblet til"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skonfiguruj telefon"
+            "value" : "Nie podłączono iPhone’a"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar um telefone"
+            "value" : "Nenhum iPhone conectado"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Настроить телефон"
+            "value" : "iPhone не подключен"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ตั้งค่าโทรศัพท์"
+            "value" : "ไม่มี iPhone เชื่อมต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telefon kur"
+            "value" : "Bağlı iPhone yok"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Налаштувати телефон"
+            "value" : "iPhone не підʼєднано"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thiết lập điện thoại"
+            "value" : "Không có iPhone nào được kết nối"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置手机"
+            "value" : "未连接 iPhone"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定手機"
+            "value" : "未連接 iPhone"
           }
         }
       }

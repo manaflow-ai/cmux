@@ -240,8 +240,8 @@ public extension PageDescriptor {
                   "palette.computerUse.setup", "palette.computerUse.accessibility", "palette.computerUse.screenRecording", "palette.computerUse.restart",
                   // Settings › Computer Use › Saved Approvals (the person's own forget / always / never).
                   "computerUse.approval.forget", "computerUse.approval.set", "phone.approval.forget",
-                  // Settings › Computer Use › iPhone Use: Set Up a Phone… opens the guide (no change of its own).
-                  "phone.setupGuide",
+                  // Settings › iPhone Use: Allow Bluetooth asks for the one Bluetooth permission (no change of its own).
+                  "phone.allowBluetooth",
                   // Settings › Import's cards (CmuxNextImportCards): a card's button, and Import from Browser.
                   "import.card", "importFromBrowser",
                   // Settings › Accounts › Billing: Manage Billing (portal) and Choose Plan / Upgrade (checkout).

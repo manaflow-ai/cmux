@@ -107,9 +107,9 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
         case .unreadable(let what): "could not read \(what)"
         case .outsideScreen: "that point is outside the phone's screen"
         case .driverNotReady(let kind, .needsSetup(let step)):
-            "the \(kind.rawValue) driver needs setup: \(step) \(IPhoneSetupGuide.agentPointer)"
+            "the \(kind.rawValue) driver needs setup: \(step) \(IPhoneBluetoothStatus.agentPointer)"
         case .driverNotReady(let kind, .unavailable(let why)):
-            "the \(kind.rawValue) driver is unavailable: \(why) \(IPhoneSetupGuide.agentPointer)"
+            "the \(kind.rawValue) driver is unavailable: \(why) \(IPhoneBluetoothStatus.agentPointer)"
         case .driverNotReady(let kind, .ready): "the \(kind.rawValue) driver is not ready"
         case .iPhoneUseDenied(_, let why): why
         case .stoppedByPerson:

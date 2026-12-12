@@ -269,7 +269,7 @@ export type HostLists = {
   settings_file?: string | null;
   /** Computer Use Setup (Agents): helper grants; null while unknown. */
   computer_use?: ComputerUseState | null;
-  /** Settings > Computer Use > iPhone Use: the saved iPhone approvals; null or absent until the app sends them. */
+  /** Settings > iPhone Use: the saved iPhone approvals; null or absent until the app sends them. */
   iphone_use?: IPhoneUseState | null;
   /** Settings > Mobile: iPhone host status, space and phones; text localized by host. */
   iphone?: IPhoneHostState | null;
@@ -516,10 +516,13 @@ export type ComputerUseApproval = { app_id: string; name: string; decision: "alw
 export type IPhoneUseState = {
   /** Saved answers for real phones (simulators need none under Approved Phones). */
   approvals?: IPhoneUseApproval[];
+  /** The Bluetooth status line: the connected iPhone and its one next step, or Ready; null before the first read. */
+  status?: IPhoneUseStatus | null;
 };
 
 /** A saved iPhone Use answer for a phone; `phone.approval.forget` (args `{phone}`) removes it.
  * `phone_id` is the phone's id (`dev:<udid>`), `name` its display name. */
+export type IPhoneUseStatus = { phone_name: string | null; line: string; ready: boolean; allow_bluetooth: boolean };
 export type IPhoneUseApproval = { phone_id: string; name: string; decision: "always" | "never" | "deny" };
 
 /** A button of the Accounts part; host-localized. */
@@ -3293,10 +3296,10 @@ export const settingsPageActions = [
   // Settings > Computer Use > Saved Approvals: forget or change an app's answer (args `{app_id}`, `{app_id, decision}`), run via the worker's approvals control message.
   "computerUse.approval.forget",
   "computerUse.approval.set",
-  // Settings > Computer Use > iPhone Use > Saved iPhone Approvals: forget a phone's answer (args `{phone}`).
+  // Settings > iPhone Use > Saved iPhone Approvals: forget a phone's answer (args `{phone}`).
   "phone.approval.forget",
-  // Settings > Computer Use > iPhone Use: Set Up a Phone… opens the iPhone Use setup guide (args `{}`).
-  "phone.setupGuide",
+  // Settings > iPhone Use: Allow Bluetooth asks for the one Bluetooth permission (args `{}`).
+  "phone.allowBluetooth",
   "import.card",
   "importFromBrowser",
   // Settings > Mobile Sign In, from the iPhone card (msg 3790).

@@ -11136,133 +11136,133 @@
         }
       }
     },
-    "action.phone.setupGuide": {
+    "action.phone.allowBluetooth": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Set Up iPhone Use…"
+            "value": "Allow cmux to Use Bluetooth"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "إعداد استخدام iPhone…"
+            "value": "اسمح لـ cmux باستخدام Bluetooth"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Postavi iPhone Use…"
+            "value": "Dozvolite cmuxu da koristi Bluetooth"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Konfigurer iPhone Use…"
+            "value": "Giv cmux tilladelse til at bruge Bluetooth"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use einrichten …"
+            "value": "cmux die Nutzung von Bluetooth erlauben"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configurar iPhone Use…"
+            "value": "Permite que cmux use Bluetooth"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configurer iPhone Use…"
+            "value": "Autorisez cmux à utiliser Bluetooth"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configura iPhone Use…"
+            "value": "Consenti a cmux di usare Bluetooth"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Useを設定…"
+            "value": "cmuxにBluetoothの使用を許可"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "រៀបចំ iPhone Use…"
+            "value": "អនុញ្ញាតឱ្យ cmux ប្រើ Bluetooth"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use 설정…"
+            "value": "cmux가 Bluetooth를 사용하도록 허용"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Konfigurer iPhone Use…"
+            "value": "La cmux bruke Bluetooth"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Skonfiguruj iPhone Use…"
+            "value": "Zezwól cmux na używanie Bluetooth"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Configurar o iPhone Use…"
+            "value": "Permita que o cmux use o Bluetooth"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Настроить iPhone Use…"
+            "value": "Разрешите cmux использовать Bluetooth"
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ตั้งค่า iPhone Use…"
+            "value": "อนุญาตให้ cmux ใช้ Bluetooth"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone Use’u Kur…"
+            "value": "cmux’un Bluetooth kullanmasına izin verin"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Налаштувати iPhone Use…"
+            "value": "Дозвольте cmux використовувати Bluetooth"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Thiết lập iPhone Use…"
+            "value": "Cho phép cmux sử dụng Bluetooth"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "设置 iPhone Use…"
+            "value": "允许 cmux 使用蓝牙"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "設定 iPhone Use…"
+            "value": "允許 cmux 使用藍牙"
           }
         }
       }

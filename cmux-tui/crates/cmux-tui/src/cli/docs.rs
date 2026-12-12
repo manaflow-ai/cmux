@@ -305,7 +305,7 @@ pub(super) const GUIDES: &[Guide] = &[
         its Bluetooth driver is ready (cmux drives it as a Bluetooth keyboard and pointer and \
         sees it over the cable) and what iPhone Use allows; a refused \
         call (iphone_use_off, phone_never_allowed, approval_denied) is final: tell the person \
-        which setting in Settings > Computer Use > iPhone Use would allow it. Never type a \
+        which setting in Settings > iPhone Use would allow it. Never type a \
         password or one-time code; stop before sending, paying, buying, deleting or changing an \
         account or security setting the person did not ask for. \
         Open Settings and Wi-Fi: `await ip.launch_app({bundle_id: \"com.apple.Preferences\"}); \

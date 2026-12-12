@@ -45,9 +45,12 @@ to connect and unlock their iPhone; do not switch to a simulator unless they
 ask for one. A simulator's id or name passed as `phone` is refused with
 `ip.simulator`.
 
-When `ip_status` shows the Bluetooth driver not ready, it names the one step
-left (pair the iPhone over Bluetooth, turn on AssistiveTouch, connect the
-cable). Tell the person that step; the phone steps are theirs.
+A real phone is driven over Bluetooth, the only driver: the Mac is its
+keyboard and pointer. Leave `driver` out. When `ip_status` shows the
+Bluetooth driver not ready, it names the one step left (plug in and tap
+Trust, allow cmux to use Bluetooth, pair, AssistiveTouch, Developer Mode).
+Tell the person that step; they see the same step in Settings > iPhone Use.
+The phone steps are theirs.
 
 ## Scripting it in one call
 
@@ -74,8 +77,8 @@ steps are `not_run`.
 
 ## Permission
 
-The person's setting Settings > Computer Use > iPhone Use
-(`iphoneUse.mode`) decides:
+The person's setting Settings > iPhone Use (`iphoneUse.mode`)
+decides:
 
 - **Approved phones** (default): an iPhone asks the person the first time,
   and they can remember the answer.

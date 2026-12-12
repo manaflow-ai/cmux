@@ -1,0 +1,133 @@
+public import CmuxNextWakeups
+import CmuxNextCompat
+public import Foundation
+
+/// iPhone Use's one-line Bluetooth status for a real iPhone (Bluetooth is iPhone Use's only public way, the owner
+/// 2026-12-11): the connected iPhone's name, and either Ready or the single next step. No wizard, no window: the
+/// same line shows in Settings > iPhone Use, in the phone tab and in agents' refusals.
+///
+/// The next step, in the order the person does them: plug in and Trust (read over the cable, apart from Bluetooth,
+/// so the phone shows by name even when Bluetooth can't be used yet), Bluetooth on (this Mac), allow cmux to use
+/// Bluetooth (one macOS prompt, through the Mac's Bluetooth helper), then one Pair tap on the iPhone. AssistiveTouch
+/// can't be read, so Ready says it is needed.
+public struct IPhoneBluetoothStatus: Sendable, Hashable {
+    public enum Next: Sendable, Hashable {
+        /// No real iPhone is connected.
+        case connectPhone
+        /// Plugged in but it doesn't answer over the cable: unlock it and tap Trust.
+        case trust
+        /// Bluetooth is off on this Mac.
+        case macBluetoothOff
+        /// cmux may not use Bluetooth yet (the one permission, with a button).
+        case allowBluetooth
+        /// One Pair tap on the iPhone.
+        case pair
+        /// This Mac can't act as a Bluetooth keyboard and pointer (why, one sentence).
+        case unavailable(String)
+        /// The first check hasn't finished.
+        case checking
+    }
+
+    /// The real iPhone the status is about; nil when none is connected.
+    public let phone: PhoneDeviceID?
+    public let phoneName: String?
+    /// The next step, nil when ready.
+    public let next: Next?
+    /// This Mac's name, as the iPhone lists it under Bluetooth > Other Devices.
+    public let macName: String
+
+    public init(phone: PhoneDeviceID?, phoneName: String?, next: Next?, macName: String) {
+        self.phone = phone
+        self.phoneName = phoneName
+        self.next = next
+        self.macName = macName
+    }
+
+    public var isReady: Bool { next == nil }
+
+    /// The one line for the person (localized).
+    public var line: String { IPhoneBluetoothStatusStrings.line(next, macName: macName) }
+
+    /// The button the line offers: only Allow Bluetooth, which runs `phone.allowBluetooth`.
+    public var offersAllowBluetooth: Bool { next == .allowBluetooth }
+
+    /// What the status is read from.
+    public struct Facts: Sendable, Hashable {
+        public var phone: PhoneDevice?
+        /// Whether the phone answers over the cable (wired, Trust tapped); nil before it is read.
+        public var trusted: Bool?
+        /// The Bluetooth driver's readiness for the phone; nil before it is read.
+        public var readiness: IPhoneDriverReadiness?
+        /// Whether this Mac's Bluetooth is on; nil when unknown.
+        public var macBluetoothOn: Bool?
+        public var macName: String
+
+        public init(phone: PhoneDevice?, trusted: Bool? = nil, readiness: IPhoneDriverReadiness? = nil, macBluetoothOn: Bool? = nil,
+                    macName: String = "Mac") {
+            self.phone = phone
+            self.trusted = trusted
+            self.readiness = readiness
+            self.macBluetoothOn = macBluetoothOn
+            self.macName = macName
+        }
+    }
+
+    public static func make(_ facts: Facts) -> IPhoneBluetoothStatus {
+        let real = facts.phone?.mode == .device ? facts.phone : nil
+        func status(_ next: Next?) -> IPhoneBluetoothStatus {
+            IPhoneBluetoothStatus(phone: real?.id, phoneName: real?.name, next: next, macName: facts.macName)
+        }
+        guard real != nil else { return status(.connectPhone) }
+        switch facts.readiness {
+        case .ready?: return status(nil)
+        case .needsSetup(BluetoothStrings.connectCable)?: return status(.trust)
+        case nil where facts.trusted == nil: return status(.checking)
+        default: break
+        }
+        if facts.trusted == false { return status(.trust) }
+        if facts.macBluetoothOn == false { return status(.macBluetoothOff) }
+        switch facts.readiness {
+        case .needsSetup(BluetoothStrings.permission)?, .unavailable(BluetoothStrings.helperOff)?: return status(.allowBluetooth)
+        case .needsSetup(BluetoothStrings.pair)?: return status(.pair)
+        case .needsSetup(let step)?: return status(.unavailable(step))
+        case .unavailable(BluetoothStrings.unavailable)? where facts.macBluetoothOn == nil: return status(.macBluetoothOff)
+        case .unavailable(let why)?: return status(.unavailable(why))
+        case .ready?, nil: return status(.checking)
+        }
+    }
+
+    /// For agents (tool errors, `phone.status`): where the person sees the same step. Not localized: agents read it.
+    public static let agentPointer = "The person sees the same step in Settings > iPhone Use."
+
+    /// Whether `udid` answers over the cable (wired and trusted), read on `work`'s system lane (up to 3 s).
+    public static func cableTrusted(_ udid: String, on work: BackgroundWork) async -> Bool {
+        (try? await work.run(.userVisible, mayBlock: .system) { LockdownValues.read(udid: udid) != nil }) ?? false
+    }
+
+    /// ``readMacBluetoothOn(file:)`` on `work`'s files lane, off the main actor and the cooperative pool.
+    public static func macBluetoothOn(on work: BackgroundWork) async -> Bool? {
+        (try? await work.run(.userVisible, mayBlock: .files) { readMacBluetoothOn() }) ?? nil
+    }
+
+    /// Whether this Mac's Bluetooth is on, read from the system's Bluetooth preferences without asking for any
+    /// permission; nil when it can't be read. Blocking (reads a file): ``macBluetoothOn(on:)`` runs it on a files lane.
+    public static func readMacBluetoothOn(file: URL = URL(fileURLWithPath: "/Library/Preferences/com.apple.Bluetooth.plist")) -> Bool? {
+        guard let data = try? Data(blockingContentsOf: file),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let state = plist["ControllerPowerState"] as? Int else { return nil }
+        return state != 0
+    }
+}
+
+/// How ``PhoneService`` reads the Bluetooth status: the app's blocking-work lanes and this Mac's name.
+public struct IPhoneBluetoothStatusReader: Sendable {
+    /// A status read this recently is reused (the phone tab and Settings both ask on every redraw).
+    static let fresh: Duration = .seconds(5)
+    public let work: BackgroundWork
+    public let macName: @Sendable () async -> String
+
+    public init(work: BackgroundWork, macName: @escaping @Sendable () async -> String) {
+        self.work = work
+        self.macName = macName
+    }
+}

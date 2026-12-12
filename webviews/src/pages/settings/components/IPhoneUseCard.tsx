@@ -1,14 +1,14 @@
-// Settings > Computer Use > iPhone Use (plans/cmux-next/iphone-use.md): what agents may do with the
+// Settings > iPhone Use, its own page (plans/cmux-next/iphone-use.md): what agents may do with the
 // iPhones and simulators on this Mac. The card draws the mode (the schema row `iphoneUse.mode`,
 // which SectionView does not draw a second time: IPHONE_USE_ROWS) with a plain line per choice, and
 // the saved iPhone approvals from the host lists' `iphone_use`, live through
 // cmux.settings.host.changed, each with Forget, which runs the app action `phone.approval.forget`.
-// No permission rows: the grants iPhone Use needs are the Computer Use helper's, shown on the
-// Computer Use card above.
+// The Bluetooth status row shows the connected iPhone and its one next step (or Ready), with Allow
+// Bluetooth (the app action `phone.allowBluetooth`) when that is the step; no permission rows here.
 import { useId } from "react";
 import { Button } from "../../../ui/Button";
 import { useRowState, useSettingsState, useStore } from "../context";
-import type { IPhoneUseApproval } from "../ops";
+import type { IPhoneUseApproval, IPhoneUseStatus } from "../ops";
 import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { RowFrame, RowStatus } from "./SettingRow";
@@ -122,30 +122,35 @@ function Approvals({
   );
 }
 
-/** Set Up a Phone…: opens the iPhone Use setup guide (the app action `phone.setupGuide`): the ways a real iPhone
- * can be driven and what each still needs. */
-function SetupRow({ disabled }: { disabled: boolean }) {
+/** The Bluetooth status: the connected iPhone's name and one line, its single next step or Ready, with Allow
+ * Bluetooth (the app action `phone.allowBluetooth`) only when that is the step. No window, no wizard. */
+function StatusRow({ status, disabled }: { status: IPhoneUseStatus | null | undefined; disabled: boolean }) {
   const store = useStore();
   const labelId = useId();
+  if (!status) return null;
   return (
-    <div className="row" data-iphone-setup="" tabIndex={-1}>
+    <div className="row" data-iphone-status="" data-iphone-ready={status.ready ? "" : undefined} tabIndex={-1}>
       <div className="row-main">
         <div className="row-label">
           <div className="row-title" id={labelId}>
-            {t("settingsWindow.iphoneUse.setup")}
+            {status.phone_name ?? t("settingsWindow.iphoneUse.status.none")}
           </div>
-          <div className="row-help">{t("settingsWindow.iphoneUse.setup.help")}</div>
+          <div className="row-help" data-iphone-status-line="">
+            {status.line}
+          </div>
         </div>
-        <Button
-          type="button"
-          className="button"
-          data-iphone-setup-open=""
-          aria-describedby={labelId}
-          disabled={disabled}
-          onClick={() => void store.runAction("phone.setupGuide", {})}
-        >
-          {t("settingsWindow.iphoneUse.setup.button")}
-        </Button>
+        {status.allow_bluetooth && (
+          <Button
+            type="button"
+            className="button"
+            data-iphone-allow-bluetooth=""
+            aria-describedby={labelId}
+            disabled={disabled}
+            onClick={() => void store.runAction("phone.allowBluetooth", {})}
+          >
+            {t("settingsWindow.iphoneUse.allowBluetooth")}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -161,7 +166,7 @@ export function IPhoneUseCard({ focus = null }: { focus?: string | null }) {
     <section className="group" data-card="iphone-use" data-iphone-mode-value={String(mode.value ?? "")}>
       <div className="rows">
         <ModePicker focused={focus === IPHONE_USE_MODE} />
-        <SetupRow disabled={!mode.connected} />
+        <StatusRow status={host?.iphone_use?.status} disabled={!mode.connected} />
         <Approvals approvals={approvals} forget={forget} disabled={!mode.connected} />
       </div>
     </section>

@@ -7,7 +7,7 @@
     {"id": "terminalInfo"},
     {"id": "ghosttyDiagnostics"},
     {"id": "computerUse"},
-    {"id": "iphoneUse", "note": "Settings > Computer Use, under the Computer Use card: iPhone Use (plans/cmux-next/iphone-use.md). The iPhone Use card draws the mode (iphoneUse.mode) with a line per choice and the saved iPhone approvals with Forget (the host lists' `iphone_use`, the app action phone.approval.forget); the page does not draw that row (in the `settings.group.computerUse` group) a second time."},
+    {"id": "iphoneUse", "note": "Settings > iPhone Use, its own page (plans/cmux-next/iphone-use.md). The iPhone Use card draws the mode (iphoneUse.mode) with a line per choice, the saved iPhone approvals with Forget (the host lists' `iphone_use`, the app action phone.approval.forget) and the Bluetooth status line (the connected iPhone and its one next step, or Ready, with Allow Bluetooth: phone.allowBluetooth); the page does not draw that row (in the `settings.group.iphoneUse` group) a second time."},
     {"id": "harnesses"},
     {"id": "spaces"},
     {"id": "browserProfiles"},
@@ -568,11 +568,21 @@
           "id": "computerUse",
           "title": {"key": "settings.category.computerUse", "text": "Computer Use"},
           "symbol": "cursorarrow.click.2",
-          "note": "Every Computer Use setting on one page (Aziz 2026-11-05: \"all CU settings in their own Settings tab\"): the Computer Use card draws the status (engine, permissions, worker), the mode, the denied apps, the saved approvals and the switches from the `settings.group.computerUse` rows; the page does not draw that group a second time. The iPhone Use card follows it (iPhones and simulators: iphoneUse.mode, a row of the same group).",
+          "note": "Every Computer Use setting on one page (Aziz 2026-11-05: \"all CU settings in their own Settings tab\"): the Computer Use card draws the status (engine, permissions, worker), the mode, the denied apps, the saved approvals and the switches from the `settings.group.computerUse` rows; the page does not draw that group a second time.",
           "groups": [
             {"group": "settings.group.computerUse"}
           ],
-          "lead": ["computerUse", "iphoneUse"]
+          "lead": ["computerUse"]
+        },
+        {
+          "id": "iphoneUse",
+          "title": {"key": "settings.category.iphoneUse", "text": "iPhone Use"},
+          "symbol": "iphone",
+          "note": "iPhone Use is its own feature, not part of Computer Use (the owner, 2026-12-11): what agents may do with the iPhones and simulators this Mac sees (iphoneUse.mode), the saved phone approvals with Forget, and the Bluetooth status line with its one next step (no setup window). The iPhone Use card draws the `settings.group.iphoneUse` rows.",
+          "groups": [
+            {"group": "settings.group.iphoneUse"}
+          ],
+          "lead": ["iphoneUse"]
         },
         {
           "id": "mcpServers",

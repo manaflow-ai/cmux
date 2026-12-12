@@ -1,0 +1,98 @@
+import Foundation
+import Testing
+@testable import CmuxNextPhone
+
+/// iPhone Use's one-line Bluetooth status: the connected iPhone's name and the single next step in the person's
+/// order (plug in and Trust, Bluetooth on, allow cmux to use Bluetooth, Pair), else Ready. No wizard, no window.
+@Suite struct IPhoneBluetoothStatusTests {
+    static let phone = PhoneDevice(id: PhoneDeviceID(mode: .device, raw: "DEV-1"), name: "Aziz’s iPhone", model: "iPhone17,4",
+                                   osVersion: "27.2", state: .ready)
+    static let simulator = PhoneDevice(id: PhoneDeviceID(mode: .simulator, raw: "SIM-1"), name: "iPhone 17", model: "iPhone",
+                                       osVersion: "27.0", state: .ready)
+
+    static func status(_ readiness: IPhoneDriverReadiness?, trusted: Bool? = true, mac: Bool? = true,
+                       phone: PhoneDevice? = phone) -> IPhoneBluetoothStatus {
+        IPhoneBluetoothStatus.make(.init(phone: phone, trusted: trusted, readiness: readiness, macBluetoothOn: mac, macName: "Aziz’s MacBook Pro"))
+    }
+
+    @Test func noRealPhoneAsksForOne() {
+        for device in [nil, Self.simulator] as [PhoneDevice?] {
+            let status = Self.status(nil, phone: device)
+            #expect(status.next == .connectPhone && status.phoneName == nil)
+        }
+    }
+
+    @Test func beforeTheFirstReadItIsChecking() {
+        #expect(Self.status(nil, trusted: nil).next == .checking)
+    }
+
+    @Test func aPhoneThatHasNotTrustedThisMacShowsByNameWhateverBluetoothSays() {
+        // The Bluetooth helper is off too: the phone's name still shows, and the step is Trust.
+        let status = Self.status(.unavailable(BluetoothStrings.helperOff), trusted: false)
+        #expect(status.phoneName == "Aziz’s iPhone")
+        #expect(status.next == .trust)
+        #expect(Self.status(.needsSetup(BluetoothStrings.connectCable)).next == .trust)
+    }
+
+    @Test(arguments: [
+        (IPhoneDriverReadiness.needsSetup(BluetoothStrings.permission), IPhoneBluetoothStatus.Next.allowBluetooth),
+        (.unavailable(BluetoothStrings.helperOff), .allowBluetooth),
+        (.needsSetup(BluetoothStrings.pair), .pair),
+    ])
+    func eachBluetoothStepIsOneLine(_ readiness: IPhoneDriverReadiness, _ next: IPhoneBluetoothStatus.Next) {
+        let status = Self.status(readiness)
+        #expect(status.next == next)
+        #expect(status.offersAllowBluetooth == (next == .allowBluetooth))
+    }
+
+    @Test func theMacsBluetoothOffComesBeforeThePermission() {
+        #expect(Self.status(.needsSetup(BluetoothStrings.permission), mac: false).next == .macBluetoothOff)
+        // The driver's "can't act as a keyboard" with the Mac's Bluetooth unknown most likely means it is off.
+        #expect(Self.status(.unavailable(BluetoothStrings.unavailable), mac: nil).next == .macBluetoothOff)
+        #expect(Self.status(.unavailable(BluetoothStrings.unavailable), mac: true).next == .unavailable(BluetoothStrings.unavailable))
+    }
+
+    @Test func readyIsReady() {
+        let status = Self.status(.ready)
+        #expect(status.isReady && status.next == nil)
+        #expect(status.line == IPhoneBluetoothStatusStrings.ready)
+        #expect(status.line.contains("AssistiveTouch"))
+    }
+
+    @Test func thePairLineNamesThisMac() {
+        #expect(Self.status(.needsSetup(BluetoothStrings.pair)).line.contains("Aziz’s MacBook Pro"))
+    }
+
+    @Test func thePersonsCopyNamesNoInternalParts() {
+        let lines: [IPhoneBluetoothStatus.Next?] = [nil, .connectPhone, .trust, .macBluetoothOff, .allowBluetooth, .pair, .checking]
+        let copy = lines.map { IPhoneBluetoothStatusStrings.line($0, macName: "Mac") }
+            + [BluetoothStrings.permission, BluetoothStrings.helperOff, BluetoothStrings.pair, BluetoothStrings.connectCable]
+        for line in copy {
+            #expect(!line.contains("Computer Use") && !line.contains("cmux Remote"), Comment(rawValue: line))
+        }
+    }
+
+    @Test func agentsAreToldWhereThePersonSeesTheStep() {
+        #expect(IPhoneBluetoothStatus.agentPointer.contains("Settings > iPhone Use"))
+        let error = PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.pair))
+        #expect(error.description.contains(BluetoothStrings.pair))
+        #expect(error.description.contains("Settings > iPhone Use"))
+        #expect(!error.description.contains("Computer Use"))
+    }
+
+    @Test func theMacsBluetoothIsReadFromItsPreferences() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func write(_ plist: [String: Any]) throws -> URL {
+            let url = dir.appending(path: "\(UUID().uuidString).plist")
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0).write(to: url)
+            return url
+        }
+        #expect(IPhoneBluetoothStatus.readMacBluetoothOn(file: try write(["ControllerPowerState": 1])) == true)
+        #expect(IPhoneBluetoothStatus.readMacBluetoothOn(file: try write(["ControllerPowerState": 0])) == false)
+        #expect(IPhoneBluetoothStatus.readMacBluetoothOn(file: try write([:])) == nil)
+        #expect(IPhoneBluetoothStatus.readMacBluetoothOn(file: dir.appending(path: "missing.plist")) == nil)
+    }
+
+}

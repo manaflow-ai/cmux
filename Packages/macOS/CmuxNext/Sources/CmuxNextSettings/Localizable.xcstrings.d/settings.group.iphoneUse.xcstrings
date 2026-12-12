@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settingsWindow.iphoneUse.setup.button" : {
+    "settings.group.iphoneUse" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Set Up a Phone…"
+            "value" : "iPhone Use"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إعداد هاتف…"
+            "value" : "iPhone Use"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Postavi telefon…"
+            "value" : "iPhone Use"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konfigurer en telefon…"
+            "value" : "iPhone Use"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telefon einrichten …"
+            "value" : "iPhone Use"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar un teléfono…"
+            "value" : "iPhone Use"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurer un téléphone…"
+            "value" : "iPhone Use"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configura un telefono…"
+            "value" : "iPhone Use"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "電話を設定…"
+            "value" : "iPhone Use"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "រៀបចំទូរស័ព្ទ…"
+            "value" : "iPhone Use"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "전화 설정…"
+            "value" : "iPhone Use"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Konfigurer en telefon…"
+            "value" : "iPhone Use"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skonfiguruj telefon…"
+            "value" : "iPhone Use"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configurar um telefone…"
+            "value" : "iPhone Use"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Настроить телефон…"
+            "value" : "iPhone Use"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ตั้งค่าโทรศัพท์…"
+            "value" : "iPhone Use"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Telefon kur…"
+            "value" : "iPhone Use"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Налаштувати телефон…"
+            "value" : "iPhone Use"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Thiết lập điện thoại…"
+            "value" : "iPhone Use"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置手机…"
+            "value" : "iPhone Use"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定手機…"
+            "value" : "iPhone Use"
           }
         }
       }

@@ -1,133 +1,133 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.iphoneUse.driver.xctest" : {
+    "settingsWindow.iphoneUse.allowBluetooth" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Developer"
+            "value" : "Allow Bluetooth"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "المطوّر"
+            "value" : "السماح باستخدام Bluetooth"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Developer"
+            "value" : "Dozvoli Bluetooth"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Udvikler"
+            "value" : "Tillad Bluetooth"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Entwickler"
+            "value" : "Bluetooth erlauben"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desarrollador"
+            "value" : "Permitir Bluetooth"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Développeur"
+            "value" : "Autoriser Bluetooth"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sviluppatore"
+            "value" : "Consenti Bluetooth"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デベロッパ"
+            "value" : "Bluetoothを許可"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "អ្នកអភិវឌ្ឍ"
+            "value" : "អនុញ្ញាត Bluetooth"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "개발자"
+            "value" : "Bluetooth 허용"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Utvikler"
+            "value" : "Tillat Bluetooth"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deweloper"
+            "value" : "Zezwól na Bluetooth"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Desenvolvedor"
+            "value" : "Permitir Bluetooth"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Разработчик"
+            "value" : "Разрешить Bluetooth"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "นักพัฒนา"
+            "value" : "อนุญาต Bluetooth"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geliştirici"
+            "value" : "Bluetooth’a İzin Ver"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Розробник"
+            "value" : "Дозволити Bluetooth"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nhà phát triển"
+            "value" : "Cho phép Bluetooth"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "开发者"
+            "value" : "允许蓝牙"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "開發者"
+            "value" : "允許藍牙"
           }
         }
       }

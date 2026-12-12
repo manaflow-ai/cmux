@@ -1,4 +1,5 @@
 public import CoreGraphics
+public import CmuxNextWakeups
 public import Foundation
 import Observation
 
@@ -26,10 +27,17 @@ public final class PhoneService {
     public let iPhoneUse: IPhoneUseSession
     /// The real-phone drivers (the same registry the backend reads).
     public let drivers: IPhoneDriverRegistry
-    /// Opens Set Up iPhone Use for a phone (the app sets it; nil: the tab offers no link).
-    @ObservationIgnored public var openSetupGuide: (@MainActor (PhoneDeviceID?) -> Void)?
-    /// Phones whose tab link to the guide the person dismissed, for this run of the app.
-    public var setupLinkDismissed: Set<PhoneDeviceID> = []
+    /// iPhone Use's Bluetooth status for the first real iPhone: its name and the one next step, or ready
+    /// (``refreshBluetoothStatus(force:)``). Settings > iPhone Use and the phone tab show it.
+    public private(set) var bluetoothStatus: IPhoneBluetoothStatus?
+    /// How the status is read (the app sets it; nil: no status).
+    @ObservationIgnored public var statusReader: IPhoneBluetoothStatusReader?
+    /// Asks for the one Bluetooth permission (the app sets it; nil: no button).
+    @ObservationIgnored public var allowBluetooth: (@MainActor () -> Void)?
+    /// Phones whose tab status line the person dismissed, for this run of the app.
+    public var statusLineDismissed: Set<PhoneDeviceID> = []
+    @ObservationIgnored private var statusReadAt: ContinuousClock.Instant?
+    @ObservationIgnored private var statusRead: Task<Void, Never>?
 
     /// - Parameters:
     ///   - recordings: folder for recordings (build-scoped, from the App).
@@ -53,6 +61,30 @@ public final class PhoneService {
         self.recorder = recorder
         self.scratch = scratch
         iPhoneUse = IPhoneUseSession(file: nil)
+    }
+
+    /// Reads the Bluetooth status again unless it was read in the last few seconds (`force`: now). Lists phones (which
+    /// asks each real phone's drivers), asks the phone over the cable whether it trusts this Mac, apart from
+    /// Bluetooth, so a phone shows by name even while Bluetooth can't be used, and reads this Mac's Bluetooth.
+    public func refreshBluetoothStatus(force: Bool = false) {
+        guard let reader = statusReader, statusRead == nil else { return }
+        if !force, let at = statusReadAt, at.duration(to: .now) < IPhoneBluetoothStatusReader.fresh { return }
+        statusReadAt = .now
+        statusRead = Task { [weak self] in
+            guard let self else { return }
+            defer { statusRead = nil }
+            _ = try? await reload()
+            let real = devices.filter { $0.mode == .device }
+            let phone = real.first { $0.state == .ready } ?? real.first
+            var facts = IPhoneBluetoothStatus.Facts(phone: phone, macName: await reader.macName())
+            if let phone {
+                facts.trusted = await IPhoneBluetoothStatus.cableTrusted(phone.id.raw, on: reader.work)
+                facts.readiness = drivers.lastReadiness(phone.id.raw)[.bluetooth]
+            }
+            facts.macBluetoothOn = await IPhoneBluetoothStatus.macBluetoothOn(on: reader.work)
+            let status = IPhoneBluetoothStatus.make(facts)
+            if status != bluetoothStatus { bluetoothStatus = status }
+        }
     }
 
     @discardableResult

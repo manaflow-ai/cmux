@@ -1,0 +1,25 @@
+public import CmuxNextActions
+import CmuxNextCompat
+public import CmuxNextPhone
+public import CmuxNextWakeups
+
+/// iPhone Use's Bluetooth status and its one button (plans/cmux-next/iphone-use.md): the phone service reads the
+/// status on the app's work lanes, and `phone.allowBluetooth` (Settings > iPhone Use, the phone tab, the palette,
+/// `cmux phone allow-bluetooth`) asks for the one Bluetooth permission through the Mac's Bluetooth helper, then reads
+/// the status again. No window and no wizard.
+@MainActor
+public struct IPhoneBluetoothActions {
+    public init() {}
+    public static func wire(into registry: ActionRegistry, phones: PhoneService, requestBluetooth: @escaping @MainActor () -> Void,
+                            work: BackgroundWork) {
+        phones.statusReader = IPhoneBluetoothStatusReader(work: work, macName: { await MacName().computerName() })
+        phones.allowBluetooth = { [weak registry] in
+            _ = registry?.perform("phone.allowBluetooth", invocation: ActionInvocation(origin: .user))
+        }
+        registry.bindEffect("phone.allowBluetooth", effect: { [weak phones] _ in
+            requestBluetooth()
+            phones?.refreshBluetoothStatus(force: true)
+            return .done
+        })
+    }
+}

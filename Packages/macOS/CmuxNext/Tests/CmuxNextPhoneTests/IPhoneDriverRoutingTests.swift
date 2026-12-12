@@ -24,8 +24,8 @@ final class FakeIPhoneDriver: IPhoneDeviceDriver {
 }
 
 /// The app offers Bluetooth alone (owner decision, 2026-12-11): its registry (the plain `IPhoneDriverRegistry()`)
-/// drops the XCTest runner and iPhone Mirroring, ignores a run that names one, and plans Bluetooth whatever the old
-/// `iphoneUse.driver` setting says. Only a test registry (`allowingUnofferedDrivers`) takes them.
+/// drops the XCTest runner and iPhone Mirroring, ignores a run that names one, and drives Bluetooth whatever a run names.
+/// Only a test registry (`allowingUnofferedDrivers`) takes them.
 @Suite struct IPhoneDriverOfferTests {
     let phone = PhoneDeviceID(mode: .device, raw: "DEV-1")
 
@@ -38,21 +38,18 @@ final class FakeIPhoneDriver: IPhoneDeviceDriver {
         #expect(IPhoneDriverKind.offered == [.bluetooth])
     }
 
-    @Test func aNamedOrSetDriverStillPlansBluetooth() async throws {
+    @Test func aNamedDriverStillDrivesBluetooth() async throws {
         let registry = IPhoneDriverRegistry()
         let bluetooth = FakeIPhoneDriver(.bluetooth)
         registry.register(bluetooth)
         registry.register(FakeIPhoneDriver(.xctest))
         registry.prefer(.xctest, for: "DEV-1")
-        registry.setting = .mirroring
         #expect(registry.preferred("DEV-1") == nil, "a driver cmux does not offer is not kept")
-        #expect(registry.plan("DEV-1").order == [.bluetooth])
         let backend = XcodePhoneBackend(runner: FakePhoneRunner(), drivers: registry)
         try await backend.send(.tap(PhonePoint(x: 3, y: 4)), to: phone)
         #expect(bluetooth.sent == [.tap(PhonePoint(x: 3, y: 4))])
         await registry.refreshReadiness("DEV-1")
         #expect(registry.lastReadiness("DEV-1").keys.sorted { $0.rawValue < $1.rawValue } == [.bluetooth])
-        #expect(registry.activeDriver("DEV-1") == .bluetooth)
     }
 
     @Test func bluetoothNotSetUpSaysItsStep() async {

@@ -108,6 +108,8 @@ test("the categories are the approved ones, in order", () => {
     // Settings > Menus: every right-click menu's arrangement (Customize Menu… opens it).
     "menus",
     "computerUse",
+    // Settings > iPhone Use: its own feature, beside Computer Use, not inside it (the owner, 2026-12-11).
+    "iphoneUse",
     // Settings > MCP Servers: the services agents use for the person (user 2026-11-18).
     "mcpServers",
     // Settings > Extensions: each installed extension's own declared settings.

@@ -31,6 +31,25 @@ import Testing
         #expect(Set(choices.map(\.value)) == ["fullAccess", "approvedPhones", "askEveryTime", "off"])
     }
 
+    /// iPhone Use is its own feature (the owner, 2026-12-11): its rows are their own group, drawn on their own
+    /// Settings page beside Computer Use, and nothing of it is on the Computer Use page.
+    @Test func iPhoneUseHasItsOwnSettingsPage() throws {
+        for path in [IPhoneUseSettings.modePath] {
+            let row = try #require(SettingsSchema.descriptor(for: path))
+            #expect(row.group == "iPhone Use", Comment(rawValue: row.id))
+        }
+        let page = try #require(SettingsPageLayout.specs.first { $0.id == "iphoneUse" })
+        #expect(page.symbol == "iphone")
+        #expect(page.groups.contains { $0.group == "settings.group.iphoneUse" })
+        #expect(page.lead.contains(.iphoneUse))
+        let computerUse = try #require(SettingsPageLayout.specs.first { $0.id == "computerUse" })
+        #expect(!computerUse.lead.contains(.iphoneUse))
+        #expect(!computerUse.groups.flatMap(\.keys).contains { $0.hasPrefix("iphoneUse.") })
+        let order = SettingsPageLayout.specs.map(\.id)
+        let cu = try #require(order.firstIndex(of: "computerUse")), ip = try #require(order.firstIndex(of: "iphoneUse"))
+        #expect(ip == cu + 1, "beside Computer Use in the sidebar")
+    }
+
     @Test(arguments: IPhoneUseMode.allCases)
     func aModeInTheFileApplies(_ mode: IPhoneUseMode) {
         let snapshot = iphoneUse(.object(["iphoneUse": .object(["mode": .string(mode.rawValue)])]))
@@ -68,41 +87,9 @@ import Testing
         #expect(settings.snapshot.iphoneUse.mode == .off)
     }
 
-    // MARK: iphoneUse.driver
-
-    /// Automatic by default (xctest, then bluetooth, then mirroring: cmux-phone-core `iphone_use_driver_order`).
-    @Test func theDriverDefaultsToAutomatic() throws {
-        #expect(iphoneUse(.object([:])).iphoneUse.driver == .auto)
-        let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.driverPath))
-        #expect(row.id == "iphoneUse.driver")
-        #expect(row.defaultValue == .string("auto"))
-        guard case .choice(let choices) = row.kind else { Issue.record("iphoneUse.driver is a choice row"); return }
-        #expect(choices.map(\.value) == ["auto", "xctest", "bluetooth", "mirroring"])
-    }
-
-    @Test(arguments: IPhoneUseDriver.allCases)
-    func aDriverInTheFileApplies(_ driver: IPhoneUseDriver) {
-        let snapshot = iphoneUse(.object(["iphoneUse": .object(["driver": .string(driver.rawValue)])]))
-        #expect(snapshot.iphoneUse.driver == driver)
-        #expect(!snapshot.diagnostics.contains { $0.path.hasPrefix("iphoneUse") })
-    }
-
-    @Test func anUnknownDriverWarnsAndStaysAutomatic() {
-        let snapshot = iphoneUse(.object(["iphoneUse": .object(["driver": .string("usb")])]))
-        #expect(snapshot.iphoneUse.driver == .auto)
-        #expect(snapshot.diagnostics.contains { $0.path == "iphoneUse.driver" })
-    }
-
-    /// The driver says how a phone is driven, not whether: agents (MCP, the CLI) may set it, unlike the mode.
-    @Test func agentsMaySetTheDriver() async throws {
-        #expect(SettingsSchema.agentSettableKeys.contains("iphoneUse.driver"))
-        #expect(!ComputerUseSettings.isPersonOnly(IPhoneUseSettings.driverPath))
-        let (settings, home) = try controller("{}")
-        defer { try? FileManager.default.removeItem(at: home) }
-        await settings.reload()
-        let row = try #require(SettingsSchema.descriptor(for: IPhoneUseSettings.driverPath))
-        try await settings.setSetting(row, to: .string("bluetooth"), by: .caller("mcp"))
-        await settings.reload()
-        #expect(settings.snapshot.iphoneUse.driver == .bluetooth)
+    /// There is nothing to choose: Bluetooth is iPhone Use's only way (the owner, 2026-12-11), so no driver setting.
+    @Test func thereIsNoDriverSetting() {
+        #expect(SettingsSchema.descriptor(for: ["iphoneUse", "driver"]) == nil)
+        #expect(SettingsSchema.all.filter { $0.path.first == "iphoneUse" }.map(\.id) == ["iphoneUse.mode"])
     }
 }

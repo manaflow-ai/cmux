@@ -271,7 +271,7 @@ fn off_and_never_refuse_with_a_next_step_but_listing_still_works() {
     let off = decide("off", "sim:A", "look", json!({}), json!([]));
     assert_eq!(off["decision"], "deny");
     assert_eq!(off["reason"], "iphone_use_off");
-    assert!(off["message"].as_str().unwrap().contains("Settings > Computer Use > iPhone Use"));
+    assert!(off["message"].as_str().unwrap().contains("Settings > iPhone Use"));
     assert_eq!(decide("off", "sim:A", "discover", json!({}), json!([]))["decision"], "allow");
     let never = decide("fullAccess", "dev:B", "act", json!({"never": ["dev:B"]}), json!(["dev:B"]));
     assert_eq!(never["reason"], "phone_never_allowed");
@@ -304,55 +304,4 @@ fn answers_allow_remember_or_refuse() {
         json!({"op": "iphone_use_forget", "phone": "dev:b", "saved": {"always": ["dev:B"], "never": ["sim:A"]}}),
     );
     assert_eq!(forgot["saved"], json!({"always": [], "never": ["sim:A"]}));
-}
-
-fn driver_order(driver: Option<&str>, setting: Option<&str>) -> Value {
-    let mut request = json!({"op": "iphone_use_driver_order"});
-    if let Some(driver) = driver {
-        request["driver"] = json!(driver);
-    }
-    if let Some(setting) = setting {
-        request["setting"] = json!(setting);
-    }
-    ask(request)
-}
-
-#[test]
-fn auto_tries_xctest_then_bluetooth_then_mirroring() {
-    for setting in [None, Some("auto"), Some("not-a-driver")] {
-        let plan = driver_order(None, setting);
-        assert_eq!(plan["order"], json!(["xctest", "bluetooth", "mirroring"]), "{setting:?}");
-        assert_eq!(plan["pinned"], false);
-        assert_eq!(plan["source"], "auto");
-    }
-}
-
-#[test]
-fn the_driver_setting_pins_one_driver() {
-    for name in ["xctest", "bluetooth", "mirroring"] {
-        let plan = driver_order(None, Some(name));
-        assert_eq!(plan["order"], json!([name]));
-        assert_eq!(plan["pinned"], true);
-        assert_eq!(plan["source"], "setting");
-    }
-}
-
-#[test]
-fn an_agents_named_driver_wins_over_the_setting() {
-    let plan = driver_order(Some("Mirroring"), Some("xctest"));
-    assert_eq!(plan["order"], json!(["mirroring"]));
-    assert_eq!(plan["pinned"], true);
-    assert_eq!(plan["source"], "named");
-    // An empty name is no name.
-    assert_eq!(driver_order(Some(" "), Some("bluetooth"))["source"], "setting");
-    assert_eq!(driver_order(Some("usb"), None)["error"], "unknown_driver");
-}
-
-#[test]
-fn driver_setting_values_round_trip() {
-    use cmux_phone_core::iphone_use::DriverSetting;
-    for setting in DriverSetting::ALL {
-        assert_eq!(DriverSetting::parse(setting.as_str()), Some(setting));
-    }
-    assert_eq!(DriverSetting::default(), DriverSetting::Auto);
 }

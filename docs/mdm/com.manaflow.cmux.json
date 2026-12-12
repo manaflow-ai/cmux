@@ -5447,18 +5447,6 @@
       "title" : "Connect iMessage",
       "type" : "boolean"
     },
-    "iphoneUse.driver" : {
-      "default" : "auto",
-      "description" : "How cmux drives a real iPhone. Automatic uses the first one that is set up: Developer, then Bluetooth, then iPhone Mirroring.",
-      "enum" : [
-        "auto",
-        "xctest",
-        "bluetooth",
-        "mirroring"
-      ],
-      "title" : "iPhone Driver",
-      "type" : "string"
-    },
     "iphoneUse.mode" : {
       "default" : "approvedPhones",
       "description" : "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time.",
