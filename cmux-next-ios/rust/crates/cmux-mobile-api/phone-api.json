@@ -16570,6 +16570,14 @@
             "null"
           ]
         },
+        "unknownWhy": {
+          "default": null,
+          "description": "Why the previous UTC hour's counts, else the 24-hour ones, are null; null when both are\nknown, and absent from an older acpmux. `not_read_to_end`: the transcript has a backlog left or\ncould not be read; `line_being_written`: its newest line is not ended yet;\n`first_read_mid_file`: the first read began after the window did; `no_timed_line`: that\nread found no line with a time yet; `lost_record`: a record that should count could not be\nread; `subagent_unread`: a subagent's transcript could not be listed or read to its end;\n`archived_recently`: only the compressed transcript is found, written within the window.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "updatedAt": {
           "description": "Unix ms of the read these come from.",
           "format": "uint64",
@@ -16596,6 +16604,7 @@
         "tokens24h",
         "tokensByModel1h",
         "tokensByModelPreviousUtcHour",
+        "unknownWhy",
         "updatedAt"
       ],
       "type": "object"

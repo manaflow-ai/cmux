@@ -346,6 +346,7 @@ pub(super) fn no_model_stats(source: &Source, now: u64) -> UsageStats {
         calls24h: Some(0),
         cache_read_share24h: None,
         cost_per_call_usd24h: None,
+        unknown_why: None,
         updated_at: now,
     }
 }

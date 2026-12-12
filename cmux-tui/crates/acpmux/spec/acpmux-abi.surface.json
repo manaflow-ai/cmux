@@ -1786,6 +1786,11 @@
       "/session/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
       },
+      "/session/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
       "/session/usageStats/updatedAt": {
         "ty": "uint64",
         "required": true
@@ -36385,6 +36390,11 @@
       "/data/session/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
       },
+      "/data/session/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
       "/data/session/usageStats/updatedAt": {
         "ty": "uint64",
         "required": true
@@ -39803,6 +39813,11 @@
       "/data/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
       },
+      "/data/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
       "/data/usageStats/updatedAt": {
         "ty": "uint64",
         "required": true
@@ -41700,6 +41715,11 @@
       "/data/sessions/*/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
       },
+      "/data/sessions/*/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
       "/data/sessions/*/usageStats/updatedAt": {
         "ty": "uint64",
         "required": true
@@ -42373,6 +42393,11 @@
       },
       "/data/usage/*/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
+      },
+      "/data/usage/*/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
       },
       "/data/usage/*/updatedAt": {
         "ty": "uint64",
@@ -43751,6 +43776,11 @@
       },
       "/data/sessions/*/usageStats/tokensByModelPreviousUtcHour/*": {
         "ty": "uint64"
+      },
+      "/data/sessions/*/usageStats/unknownWhy": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
       },
       "/data/sessions/*/usageStats/updatedAt": {
         "ty": "uint64",
