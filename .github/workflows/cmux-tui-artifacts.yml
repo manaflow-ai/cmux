@@ -6743,8 +6743,9 @@ jobs:
     environment:
       name: artifacts
       deployment: false
-    # It holds R2 credentials, so it takes publish's owned credentialed label, never an overflow vendor (RFD 0106).
-    # It was blacksmith-8vcpu-ubuntu-2404, a label no runner of ours carries (tests/test_ci_runs_on_live_set.py).
+    # It holds R2 credentials and the OTA signing key, so it takes publish's owned credentialed label, never an
+    # overflow vendor (RFD 0106; tests/test_ci_overflow_holds_no_secret.py). It was blacksmith-8vcpu-ubuntu-2404, a
+    # label no runner of ours carries (tests/test_ci_runs_on_live_set.py).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # frozen-label: credentialed job (R2 publish)
     # The step's own limits: 600 s (upload), 60 s (helper), 120 s (tree key) and 900 s (sign and upload), plus checkout.
     timeout-minutes: 35

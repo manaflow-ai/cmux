@@ -13,6 +13,8 @@ cmux-need-gate-queue
 cmux-need-secret-repair
 cmux-need-secret
 cmux-has-netem
+# Docker word of the owned elastic reconciler (tests/ci_label_providers.json; one JIT runner per queued job, #76638).
+cmux-has-docker
 cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
@@ -68,3 +70,6 @@ cmux-has-docker
 cmux-mem-16g
 cmux-sim-1
 cmux-size-6c
+# Namespace (tests/ci_label_providers.json serves nscloud-*): hosted, a fresh VM per job; the re-run spill of the
+# cmux-need-secret jobs (#80167) and the gate fallbacks (#77433) name these.
+nscloud-ubuntu-24.04-amd64-32x64

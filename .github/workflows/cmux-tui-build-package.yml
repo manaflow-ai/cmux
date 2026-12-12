@@ -1500,8 +1500,11 @@ jobs:
             exit 1
           fi
           # LOADAVG and CORES only for tests/test_ci_tui_cold_darwin_reroute.py; an unreadable load answers room.
+          # /proc/loadavg is the whole host's, also inside an elastic container, so it is divided by the host's CPUs
+          # (/proc/cpuinfo), not nproc: a 4-CPU slot on a 96-core host printed "load 146.2 on 4 cores" (36.6 per
+          # core) where the host ran 1.5 per core (job 149869369945).
           read -r load1 _ < "${LOADAVG:-/proc/loadavg}" 2>/dev/null || load1=0
-          verdict="$(awk -v l="$load1" -v c="${CORES:-$(nproc)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
+          verdict="$(awk -v l="$load1" -v c="${CORES:-$(grep -c ^processor /proc/cpuinfo 2>/dev/null || nproc)}" -v t="$CROWDED_LOAD" 'BEGIN { p = l / (c > 0 ? c : 1); w = sprintf("load %.1f on %d cores (%.2f per core, threshold %s)", l, c, p, t); print ((t + 0 > 0 && p >= t + 0) ? "crowded: " : "room: ") w }')"
           echo "$verdict"
           if [[ "$verdict" == crowded* ]]; then
             echo "::error title=crowded owned host, macOS leg sent to the warm route::$verdict; darwin-fallback-plan rebuilds aarch64-apple-darwin on the warm route in this run (vars.CMUX_TUI_DARWIN_CROWDED_LOAD, 0 turns this off)."
