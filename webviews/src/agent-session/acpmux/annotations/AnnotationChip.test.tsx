@@ -8,7 +8,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { AnnotationChip, annotationChipLabel } from "./AnnotationChip";
+import { AnnotationChip, annotationChipLabel, annotationListPlacement } from "./AnnotationChip";
 import {
   annotationNumberRuns,
   markAnnotationAnswered,
@@ -128,4 +128,19 @@ test("the chip shows its label, and a lone annotation's hover card has no number
   expect(container.querySelector(".cv-annotation-chip__label")?.textContent).toBe("Annotations 4–5");
   const numbers = [...dom!.window.document.querySelectorAll(".cv-annotation-list__number")].map((n) => n.textContent);
   expect(numbers).toEqual(["4", "5"]);
+});
+
+test("the hover card opens below a chip near the window's top, above one with room", () => {
+  // A sent message's chip near the top: no room above, so the card opens under it, fully in view.
+  const nearTop = annotationListPlacement({ left: 40, top: 30, bottom: 54 }, 1200, 800, false);
+  expect(nearTop.top).toBe(60);
+  expect(nearTop.bottom).toBeUndefined();
+  expect(nearTop.maxHeight).toBe(320);
+  // The composer's chip at the bottom: the card stays over it.
+  const nearBottom = annotationListPlacement({ left: 40, top: 740, bottom: 764 }, 1200, 800, false);
+  expect(nearBottom.bottom).toBe(66);
+  expect(nearBottom.top).toBeUndefined();
+  // A reply's marker near the bottom: its card flips over it.
+  const marker = annotationListPlacement({ left: 40, top: 760, bottom: 780 }, 1200, 800, true);
+  expect(marker.bottom).toBe(46);
 });
