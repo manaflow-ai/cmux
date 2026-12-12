@@ -106,7 +106,7 @@ ENABLED_VALUE = "1"
 # docs/design/signer-service.md: the key stays with the signer). The keyless build-nightly-deltas is not one.
 SIGNING_JOBS = {
     "nightly.yml": ("build-sign-notarize-nightly", "recover-nightly-next-notarization",
-                    "generate-nightly-deltas", "nightly-next-one",
+                    "generate-nightly-deltas", "publish-nightly", "nightly-next-one",
                     "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas"),
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),
