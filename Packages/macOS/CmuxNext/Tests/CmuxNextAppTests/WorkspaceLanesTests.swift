@@ -52,6 +52,17 @@ import Testing
         #expect(closed.keys.isEmpty)
     }
 
+    /// A create the store lists is not on its way any more: the close-key rule reads `unsettledCreates`, and a
+    /// window that once made a workspace (its first one, its own Home) read as still making one, so Cmd-W and
+    /// Shift-Cmd-W never closed it (plans/cmux-next/close-keys.md).
+    @Test func aListedCreateIsNotUnsettled() async throws {
+        let lanes = WorkspaceLanes()
+        _ = try await lanes.create(Self.key("made"), window: "w", close: { _ in }, settle: { { false } }) { "made" }
+        #expect(lanes.outstandingCreates(in: "w") == 1, "no prune has seen it yet")
+        #expect(lanes.unsettledCreates(in: "w", listed: { _ in false }) == 1, "made, not listed: still on its way")
+        #expect(lanes.unsettledCreates(in: "w", listed: { $0 == "made" }) == 0)
+    }
+
     @Test func aCreateTheStoreHasNotCaughtUpWithIsClosedByKey() async throws {
         let lanes = WorkspaceLanes()
         let closed = Closed()
