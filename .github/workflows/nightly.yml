@@ -2767,12 +2767,12 @@ jobs:
   # prepare-nightly-variant's three legs ran about 1 min each but queued 27-42 min on
   # blacksmith-6vcpu-macos-26 (runs 40557789720, 40567539918), and run 40604652316's sat queued with
   # every Blacksmith macOS 26 label stalled, while the pinned trusted mini that had just built the app
-  # sat idle. This reads that mini once, with no wait, alongside the build, and attempt 1 of
+  # sat idle. This reads that mini once, with no wait, after the build: idle now, and attempt 1 of
   # main's push or schedule, puts the prepare legs on the same pinned tuple build-nightly-app takes
   # (the one mini that already builds the shipped app); anything else, an unreadable runner list
   # included, keeps Blacksmith. Signing and verify stay on Blacksmith (pick-classic-sign-runner).
   pick-classic-prepare-runner:
-    needs: decide
+    needs: [decide, build-nightly-app]
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: 8
