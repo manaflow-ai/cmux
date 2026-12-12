@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Usage: bash .sage-proof/run.sh main|head TEST_NAME
+# Runs one tests/test_ci_change_areas.py test against the overlaid detector as is (main)
+# or with cmux-infra#6239's three edits applied (head).
+set -euo pipefail
+mode="$1"; name="$2"
+if [[ "$mode" == head ]]; then
+  python3 - <<'PY'
+p = "scripts/ci/detect_ci_change_areas.py"
+s = open(p).read()
+edits = [
+    ('_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".ps1")',
+     '_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".ps1")'),
+    ('return every_area(f"{runner} runs {referrer} and nothing names it")', 'continue'),
+]
+for old, new in edits:
+    assert s.count(old) == 1, old
+    s = s.replace(old, new)
+lines = s.split("\n")
+i = next(n for n, l in enumerate(lines) if l.strip().startswith("def is_plainly_linux_runner"))
+j = next(n for n in range(i, len(lines)) if "macos" in lines[n] and "re." in lines[n])
+indent = lines[j][: len(lines[j]) - len(lines[j].lstrip())]
+lines.insert(j, indent + "value = re.sub(r\"\\['ci/[\\w-]+'\\]\", \"\", value)")
+open(p, "w").write("\n".join(lines))
+print("patched", p)
+PY
+fi
+cd tests
+python3 -c "import test_ci_change_areas as t; t.${name}(); print('PASS ${name}')"
