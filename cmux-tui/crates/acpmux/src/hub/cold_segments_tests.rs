@@ -110,7 +110,16 @@ async fn one_worker_moves_sealed_segments_and_ends_at_shutdown() {
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(cold(&sessions, "c"), 0, "the setting is off");
 
+    // Enabling the setting wakes the worker for an already-live backlog, without another write.
     *hub.cold_segments_level.lock().unwrap() = Some(Some(3));
+    hub.settings_changes.send_modify(|seq| *seq = seq.wrapping_add(1));
+    let started = std::time::Instant::now();
+    while hot_sealed(&sessions, "c") > 0 && started.elapsed().as_secs() < 20 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(hot_sealed(&sessions, "c"), 0, "an enabled setting drains existing sealed history");
+    assert!(cold(&sessions, "c") > 4, "the preexisting backlog moved");
+
     for seq in 601..=1500 {
         hub.store.append("c", &record(seq)).unwrap();
     }
