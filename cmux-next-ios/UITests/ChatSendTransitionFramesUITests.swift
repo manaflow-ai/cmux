@@ -10,7 +10,7 @@ import XCTest
 ///
 /// Each case sends from the software keyboard in a chat with turns and asserts, over every frame
 /// of the second after each tap: the message is on screen no later than "Working"; the transcript
-/// is never empty; the send button's frame is inside the composer's; the older turns move by no
+/// is never empty; the send button's frame is inside the composer's, at its trailing end; the older turns move by no
 /// more than a spring's frame between frames; the keyboard goes down over more than one frame.
 ///
 /// Run it twice: as is, and with Reduce Motion on in the simulator (the fleet step's
@@ -78,6 +78,7 @@ final class ChatSendTransitionFramesUITests: XCTestCase {
             XCTAssertEqual(counts["ste"], 0, "the transcript is never empty: \(said)")
             XCTAssertGreaterThanOrEqual(counts["stbf"] ?? 0, 10 * (index + 1), "the send button and the composer were read: \(said)")
             XCTAssertEqual(counts["stb"], 0, "the send button is drawn inside the composer: \(said)")
+            XCTAssertEqual(counts["stba"], 0, "the send button stays at the composer's trailing end: \(said)")
             XCTAssertEqual(counts["stj"], 0, "the older turns never jump: \(said)")
             XCTAssertEqual(counts["stk"], 0, "the keyboard is never gone in one frame: \(said)")
             XCTAssertGreaterThanOrEqual(counts["stkm"] ?? 0, 2 * (index + 1), "the keyboard goes down over more than one frame: \(said)")

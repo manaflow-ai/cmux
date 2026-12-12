@@ -37,6 +37,7 @@ struct ChatSendTransitionMeterTests {
         #expect(meter.workingFirst == 0)
         #expect(meter.blank == 0)
         #expect(meter.buttonOutside == 0)
+        #expect(meter.buttonAway == 0)
         #expect(meter.olderJumps == 0)
         #expect(meter.keyboardDrops == 0)
         #expect(meter.buttonFrames == 60)
@@ -61,7 +62,21 @@ struct ChatSendTransitionMeterTests {
         #expect(meter.olderJumps == 1)
         #expect(meter.keyboardDrops == 1)
         #expect(meter.keyboardMoves == 1)
-        #expect(meter.summary.contains("stw=2 ste=2 stb=19 stbf=30 stj=1 stk=1 stkm=1"))
+        #expect(meter.summary.contains("stw=2 ste=2 stb=19 stba=0 stbf=30 stj=1 stk=1 stkm=1"))
+    }
+
+    /// Reduce Motion off, 2026-12-12: the stop circle at the composer's leading edge, inside the
+    /// card, moving to the trailing end over twelve frames.
+    @Test func aButtonThatCrossesTheComposerIsAwayFromItsEnd() {
+        var meter = ChatSendTransitionMeter()
+        meter.begin(hadTurns: true)
+        for index in 0..<30 {
+            let x = min(338, 30 + CGFloat(index) * 26)
+            meter.add(Self.frame(index, button: CGRect(x: x, y: 781, width: 32, height: 32)))
+        }
+        #expect(meter.buttonOutside == 0)
+        #expect(meter.buttonAway == 12)
+        #expect(meter.summary.contains("stba=12"))
     }
 
     @Test func anEmptyChatsFirstMessageHasNothingToGoBlank() {

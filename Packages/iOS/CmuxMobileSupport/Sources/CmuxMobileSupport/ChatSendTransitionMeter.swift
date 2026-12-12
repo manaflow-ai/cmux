@@ -14,7 +14,9 @@ import Foundation
 /// - The person's message is on screen no later than the turn's "Working" line (`workingFirst`).
 /// - The transcript of a chat that had turns is never empty: the message, a turn's rows or their
 ///   picture is drawn in every frame (`blank`).
-/// - The send button (or the stop button it turns into) is drawn inside the composer (`buttonOutside`).
+/// - The send button (or the stop button it turns into) is drawn inside the composer (`buttonOutside`),
+///   at its trailing end (`buttonAway`): the same Mac and iPhone with Reduce Motion off drew the stop
+///   circle at the composer's leading edge, over the placeholder, and moved it across for 200 ms.
 /// - The older turns glide: no frame moves them by more than a spring's fastest frame (`olderJumps`).
 /// - The keyboard goes down over its animation, not in one frame (`keyboardDrops`).
 ///
@@ -59,6 +61,9 @@ public struct ChatSendTransitionMeter: Sendable {
     public static let window: Double = 1.0
     /// How far outside the composer the button may be drawn, points (pixel rounding).
     public static let buttonTolerance: CGFloat = 1
+    /// How far the button's trailing edge may be from the composer's, points: it rests 7 pt in, and
+    /// the composer's side margins change by 12 pt while it collapses.
+    public static let buttonTrailingGap: CGFloat = 24
     /// The share of the older turns' whole travel one 60 Hz frame may cover. The send's scroll is a
     /// critically damped spring (`ChatSendMotion.scrollResponse`): its fastest frame covers 13% of
     /// the way. A frame that covers a third or more is a jump.
@@ -77,6 +82,8 @@ public struct ChatSendTransitionMeter: Sendable {
     public private(set) var workingFirst = 0
     public private(set) var blank = 0
     public private(set) var buttonOutside = 0
+    /// Frames in which the button was drawn away from the composer's trailing end.
+    public private(set) var buttonAway = 0
     public private(set) var keyboardDrops = 0
     /// Frames in which a send button and a composer were both read (0: the button's rule judged nothing).
     public private(set) var buttonFrames = 0
@@ -124,6 +131,9 @@ public struct ChatSendTransitionMeter: Sendable {
             if !composer.insetBy(dx: -Self.buttonTolerance, dy: -Self.buttonTolerance).contains(button) {
                 buttonOutside += 1
                 note("button", frame.time)
+            } else if composer.maxX - button.maxX > Self.buttonTrailingGap {
+                buttonAway += 1
+                note("away", frame.time)
             }
         }
         if let last {
@@ -144,12 +154,12 @@ public struct ChatSendTransitionMeter: Sendable {
     }
 
     /// The counts as the trace's probe carries them: `st=<sends> stf=<frames> stw=<working first>
-    /// ste=<blank> stb=<button outside> stbf=<frames with a button read> stj=<older jumps> stk=<keyboard drops>
+    /// ste=<blank> stb=<button outside> stba=<button away from the trailing end> stbf=<frames with a button read> stj=<older jumps> stk=<keyboard drops>
     /// stkm=<frames the keyboard moved in> stlog=<the latest>`.
     public var summary: String {
         var all = log
         all.append(contentsOf: Self.jumps(in: olderSteps).map { String(format: "%d:older@%.3f", sends, $0) })
-        return "st=\(sends) stf=\(frames) stw=\(workingFirst) ste=\(blank) stb=\(buttonOutside) stbf=\(buttonFrames) "
+        return "st=\(sends) stf=\(frames) stw=\(workingFirst) ste=\(blank) stb=\(buttonOutside) stba=\(buttonAway) stbf=\(buttonFrames) "
             + "stj=\(olderJumps) stk=\(keyboardDrops) stkm=\(keyboardMoves) stlog=" + (all.isEmpty ? "-" : all.suffix(12).joined(separator: ","))
     }
 
