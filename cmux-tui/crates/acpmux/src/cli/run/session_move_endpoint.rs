@@ -111,10 +111,9 @@ impl Endpoint {
                 .name("lane-copy-wait".into())
                 .spawn(move || {
                     let result = (|| {
-                        if let Some(status) =
-                            process.wait_timeout(super::COPY_BOUND + Duration::from_secs(5))?
                         // timeout: give the copy child a short cleanup grace after its transfer bound
-                        {
+                        let bound = super::COPY_BOUND + Duration::from_secs(5);
+                        if let Some(status) = process.wait_timeout(bound)? {
                             return Ok(status);
                         }
                         process.kill().context("ending an overdue lane-copy child")?;
