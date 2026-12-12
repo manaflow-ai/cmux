@@ -270,9 +270,33 @@ import Testing
 
     @Test func withNoColumnTheAgentNeverTakesThePersonsTab() async throws {
         let (router, executor) = install(Self.noColumnSnapshot(focusOnWork: true))
-        let opened = try await right(router, ["agent": "Chief", "verb": "browser.page.click"]).get()
+        let opened = try await right(router, ["agent": "Chief", "url": "https://cmux.com/"]).get()
         #expect(opened["created"] == true)
         #expect(executor.count == 1)
+    }
+
+    /// Leo 2026-12-10: "randomly, a white new tab in our built in browwser sometimes opens". A verb with no URL
+    /// and no tab of the agent's to run on (a click, a wait, an eval after the agent's tab closed) opened a tab with
+    /// no URL: a blank New Tab page at the strip's end. It answers `no_tab` and opens nothing.
+    @Test func aVerbWithNoURLAndNoTabOpensNoBlankTab() async throws {
+        for focusOnWork in [true, false] {
+            let (router, executor) = install(Self.noColumnSnapshot(focusOnWork: focusOnWork))
+            for verb in ["browser.page.click", "browser.page.eval", "browser.page.wait", "browser.page.snapshot"] {
+                let refused = await right(router, ["agent": "Chief", "verb": .string(verb)])
+                guard case .failure(let error) = refused else {
+                    Issue.record("\(verb) answered a tab with nothing to run on")
+                    continue
+                }
+                #expect(error.code == "no_tab", "\(verb)")
+            }
+            #expect(executor.count == 0, "a blank tab opened")
+            // A navigation still opens the agent's own tab, with its URL; a verb then runs on it.
+            let opened = try await right(router, ["agent": "Chief", "url": "https://cmux.com/"]).get()
+            #expect(opened["created"] == true)
+            #expect(executor.last?.arguments["url"]?.json == "https://cmux.com/")
+            #expect(try await right(router, ["agent": "Chief", "verb": "browser.page.click"]).get()["tab"] == opened["tab"])
+            #expect(executor.count == 1)
+        }
     }
 
     @Test func releaseHandsTheTabToTheNextAgent() async throws {

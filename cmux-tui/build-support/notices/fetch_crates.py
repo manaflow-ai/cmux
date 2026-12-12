@@ -13,9 +13,10 @@ DIR/git/checkouts/<repo>-<url digest>/<rev[:7]>, a checkout of the exact
 revision. Directories that already exist are kept. Run rust_notices.py with
 CARGO_HOME=DIR so that it reads these sources and nothing else.
 
-Where a crates.io crate comes from, in order: (1) the cache directory, counted
-as local_verified only when the .crate kept beside it still hashes to the lock
-checksum (a directory with no such file is not trusted: it is read again);
+Where a crates.io crate comes from, in order: (1) a local .crate whose bytes
+hash to the lock checksum, counted as local_verified, extracting locally if
+the source directory was pruned (a directory without verified archive bytes
+is checked against the source cache again);
 (2) the optional source cache, CMUX_SOURCE_CACHE_URL/sha256/<lock checksum>
 (the checksum is the content address; the bytes are checked before use), counted
 as cas_read; (3) static.crates.io, counted as crates_io and logged per crate.
@@ -175,7 +176,7 @@ def read_source_cache(package: dict) -> bytes | None:
     return data
 
 
-def extract_crate(cache: Path, package: dict, data: bytes) -> None:
+def extract_crate(cache: Path, package: dict, data: bytes, *, persist_archive: bool = True) -> None:
     name, version = package["name"], package["version"]
     dest = crate_dir(cache, package)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -188,6 +189,8 @@ def extract_crate(cache: Path, package: dict, data: bytes) -> None:
     shutil.rmtree(dest, ignore_errors=True)
     (partial / f"{name}-{version}").rename(dest)
     partial.rmdir()
+    if not persist_archive:
+        return  # the verified local archive already exists; keep its inode and mtime
     kept = kept_crate(cache, package)
     kept.parent.mkdir(parents=True, exist_ok=True)
     tmp = kept.with_name(kept.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
@@ -199,11 +202,20 @@ def fetch_crate(cache: Path, package: dict) -> None:
     dest = crate_dir(cache, package)
     name, version = package["name"], package["version"]
     checksum = package.get("checksum")
-    if dest.is_dir():
-        kept = kept_crate(cache, package)
-        if kept.is_file() and hashlib.sha256(kept.read_bytes()).hexdigest() == checksum:
+    kept = kept_crate(cache, package)
+    if kept.is_file():
+        try:
+            local_data = kept.read_bytes()
+        except OSError:
+            local_data = None
+        if local_data is not None and hashlib.sha256(local_data).hexdigest() == checksum:
+            if not dest.is_dir():
+                # Cargo can prune extracted sources without deleting its .crate
+                # archives. Recover the verified bytes without a CAS/registry GET.
+                extract_crate(cache, package, local_data, persist_archive=False)
             count("local_verified")
             return
+    if dest.is_dir():
         data = read_source_cache(package)
         if data is None:
             count("local_unverified")  # a directory made before the .crate was kept, no source cache to check it against
