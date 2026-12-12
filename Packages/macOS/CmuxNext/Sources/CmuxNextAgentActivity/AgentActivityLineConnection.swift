@@ -19,6 +19,16 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
     private var descriptor: Int32 = -1
     private var source: (any DispatchSourceRead)?
     private var buffer = Data()
+    /// The receive buffer (`readLimit` bytes), made at the first read and freed in `deinit`.
+    private var readBuffer: UnsafeMutableRawPointer?
+    /// Receive buffers this connection made (one, not one per read), and the reads it took.
+    private var readBuffersMade = 0
+    private var reads = 0
+
+    /// (receive buffers made, reads taken), read on the connection's queue.
+    func readBufferStats() -> (made: Int, reads: Int) {
+        queue.blockingSync { (readBuffersMade, reads) }
+    }
     private var onLine: (@Sendable (Data) -> Void)?
     private var onBytes: (@Sendable (Data) -> Void)?
     private var rawMode = false
@@ -45,6 +55,10 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
         self.path = path
         self.acceptsServer = acceptsServer
         self.readLimit = max(1, min(readLimit, 1 << 20))
+    }
+
+    deinit {
+        readBuffer?.deallocate()
     }
 
     public func start(send: Data, onLine: @escaping @Sendable (Data) -> Void, onClose: @escaping @Sendable () -> Void) {
@@ -146,21 +160,31 @@ public nonisolated final class AgentActivityLineConnection: @unchecked Sendable 
 
     private func readable() {
         guard !closed, descriptor >= 0 else { return }
-        var chunk = [UInt8](repeating: 0, count: readLimit)
-        let count = Darwin.recv(descriptor, &chunk, chunk.count, 0)
+        // One receive buffer per connection, made at its first read and never zero-filled:
+        // a fresh zeroed `readLimit` array per read was 1 MiB of bzero and mmap for every
+        // event, most of the main process's agent-activity queue time with 25 chats streaming.
+        let chunk = readBuffer ?? {
+            let made = UnsafeMutableRawPointer.allocate(byteCount: readLimit, alignment: 16)
+            readBuffer = made
+            readBuffersMade += 1
+            return made
+        }()
+        let count = Darwin.recv(descriptor, chunk, readLimit, 0)
+        reads += 1
         guard count > 0 else {
             if count < 0, errno == EINTR || errno == EAGAIN { return }
             return finish()
         }
+        let data = Data(bytes: chunk, count: count)
         if rawMode {
             // A raw consumer must acknowledge this chunk before the next read.
             // `recv` is capped at `readLimit` (1 MiB at most), so one suspended chunk is the byte queue cap.
             source?.suspend()
             rawReadSuspended = true
-            onBytes?(Data(chunk[0..<count]))
+            onBytes?(data)
             return
         }
-        consumeLines(Data(chunk[0..<count]))
+        consumeLines(data)
     }
 
     private func consumeLines(_ data: Data) {
