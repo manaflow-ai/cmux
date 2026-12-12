@@ -69,6 +69,11 @@ lane = "macos-cli-no-socket"
 requirements = ["cmux-cli"]
 
 [[test]]
+path = "tests/test_cli_vm_open_ssh_target.py"
+lane = "macos-cli-no-socket"
+requirements = ["cmux-cli"]
+
+[[test]]
 path = "tests/test_cli_cloud_hostname.py"
 lane = "macos-cli-no-socket"
 requirements = ["cmux-cli"]

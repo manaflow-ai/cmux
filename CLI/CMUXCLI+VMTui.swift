@@ -598,7 +598,8 @@ extension CMUXCLI {
 extension CMUXCLI {
     /// Where `cmux vm open <target>` points. Grammar:
     ///   <machine>                      the machine's shell (the shared vmOpenShell path)
-    ///                                  (`<machine>` is a cloud id, or `device:<uuid>@<tag>` for another Mac)
+    ///                                  (`<machine>` is a cloud id, `device:<uuid>@<tag>` for another Mac,
+    ///                                  or `ssh:<hex>` for a machine reached over ssh)
     ///   <machine>/<workspace>          a cmux-tui workspace on the machine (`ws_…` id or unique name)
     ///   <machine>/<workspace>/<term>   one terminal in it (`term_…`)
     ///   <machine>/<workspace>/<term>/<tab>  one tab of that terminal (`tab_…`)
@@ -698,18 +699,30 @@ extension CMUXCLI {
         return id
     }
 
-    /// Another Mac is addressed as `device:<uuid>@<tag>` (SurfaceMachineID's
-    /// wire form), so that colon belongs to the machine id.
+    /// Another Mac is addressed as `device:<uuid>@<tag>` and a machine reached
+    /// over ssh as `ssh:<hex>` (SurfaceMachineID's wire forms), so that colon
+    /// belongs to the machine id.
     private static let vmOpenDeviceMachinePrefix = "device:"
+    private static let vmOpenSSHMachinePrefix = "ssh:"
+
+    /// Length of the machine id prefix whose colon is not a selector. `ssh:`
+    /// counts only when an id follows (a digest: hex digits, or a UUID's
+    /// dashes), so `ssh:desktop` and `ssh:port/<n>` still address a cloud
+    /// machine named `ssh`.
+    private static func vmOpenMachineIDPrefixLength(_ target: String) -> Int {
+        if target.hasPrefix(vmOpenDeviceMachinePrefix) { return vmOpenDeviceMachinePrefix.count }
+        guard target.hasPrefix(vmOpenSSHMachinePrefix) else { return 0 }
+        let id = target.dropFirst(vmOpenSSHMachinePrefix.count).prefix { $0 != ":" && $0 != "/" }
+        guard !id.isEmpty, id.allSatisfy({ $0.isHexDigit || $0 == "-" }) else { return 0 }
+        return vmOpenSSHMachinePrefix.count
+    }
 
     static func parseVMOpenTarget(_ raw: String) -> VMOpenTarget? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.hasPrefix("-") else { return nil }
         // The `:desktop` / `:port/<n>` selector starts at the first colon after
-        // the machine id, which for a device address means after its prefix.
-        let selectorSearchStart = trimmed.hasPrefix(vmOpenDeviceMachinePrefix)
-            ? trimmed.index(trimmed.startIndex, offsetBy: vmOpenDeviceMachinePrefix.count)
-            : trimmed.startIndex
+        // the machine id, which for a device or ssh address means after its prefix.
+        let selectorSearchStart = trimmed.index(trimmed.startIndex, offsetBy: vmOpenMachineIDPrefixLength(trimmed))
         if let colon = trimmed[selectorSearchStart...].firstIndex(of: ":") {
             let machine = String(trimmed[..<colon])
             let selector = String(trimmed[trimmed.index(after: colon)...])
