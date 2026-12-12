@@ -217,6 +217,9 @@ def compile_commands(outputs):
         (root / "scripts/cmux-next/lib").mkdir(parents=True)
         (root / "scripts/cmux-next/lib/compilation-cache.sh").write_text(
             (ROOT / "scripts/cmux-next/lib/compilation-cache.sh").read_text())
+        (root / "scripts/ci/lib").mkdir()
+        (root / "scripts/ci/lib/compile-output-cache.sh").write_text(
+            (ROOT / "scripts/ci/lib/compile-output-cache.sh").read_text())
         # And the Release Swift optimization settings (-Osize, hot targets at -O).
         (root / "scripts/cmux-next/lib/swift-size-opt.sh").write_text(
             (ROOT / "scripts/cmux-next/lib/swift-size-opt.sh").read_text())
@@ -258,6 +261,7 @@ def compile_commands(outputs):
                    "CAPTURE": str(capture), "RUNNER_TEMP": str(root),
                    "GITHUB_ENV": str(root / "github-env"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
                    "CHANNEL_ICON_NAME": "AppIcon-Nightly",
+                   "CMUX_COMPILE_CACHE_HELPER": "", "CMUX_XCODEBUILD_STALL_DIR": str(root / "stall"),
                    "DECIDE_COLD_CACHE_DISABLE": "",  # needs.decide.outputs.cold_cache: not a cold measurement run
                    "IMPORT_VARIANT": "full", "SWIFT_IMPORT_FLAGS": "", "EMPTY_BROWSER_SOURCES": "false"}
             subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,

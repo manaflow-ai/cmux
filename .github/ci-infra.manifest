@@ -599,6 +599,8 @@ a5e6e7ced5128fddfdd6f0400e8b444f06f593ba2468ad673b2f9bc98c43a8b9  scripts/ci/las
 eebc194d34e32c8fde5fabf7aeb28f9e7e696e691f9dc0a7ddc8eaa28dcbf340  scripts/ci/launch_tti_check.py
 607356b003f3a3472f60f19e69def1bce04c376b2d079cac397f104067a7d671  scripts/ci/launch_tti_control.py
 26ed1cb80c448a8b667298956c571d426cc75ba55b88c09b31ca8d9a97305dbe  scripts/ci/leo-session-archive-bucket.py
+f4b0954a35b94f60db3a19410a731133d5f7759dc3408dc4d04ab3d1d2f3ad12  scripts/ci/lib/compile-output-cache.sh
+52b660d7bde4be0a2fd9663a0bb1b668d1023ea874e16e8ec38ac323956947a5  scripts/ci/lib/compile-output-execution.py
 c7c080d8f7ca0509435283052d828c04473576c599105ca18dc27a84bf243cf8  scripts/ci/lib/fleet-cache-fallback.sh
 3318c0bb62b638b80df351de598894d70ab2de9fc65ab413f873cebac24e137d  scripts/ci/lib/gatekeeper-assessment.sh
 8205cf54773f73cc7ee1e18982d557827413be678aebd0e86263a23738488810  scripts/ci/lib/ios-sim-appearance.sh
@@ -691,7 +693,7 @@ aadd32ef01ad532896d48c672a201a717dc4f871d46be6c6691723c06ccfde3c  scripts/ci/nex
 03626eca369518149399a3f4c73b5ff25c8855f9a70a6cddae0bd4653abf131f  scripts/ci/next_line.sh
 4d494cbc82609ccc7a767247165f585458b66c04638ac4c4002ae862398ad0bb  scripts/ci/next_macos_cascade.py
 a3b07fae4ec8ac54b37f9e479d09cab34759fedabe712967844e8484b6b83362  scripts/ci/nightly-builder-install.sh
-a29a825991adeceabdc0560f3654d3845b88f34b2aaf752dcb75e083804a0df0  scripts/ci/nightly-golden-compile.sh
+e96151b28b5eb2f92ea15864f181f084e7b7702a690fd7d448901479af973805  scripts/ci/nightly-golden-compile.sh
 197c94a3fdff5abf563f0f040201ab90add50af086c11a4889f227d6c942fcd1  scripts/ci/nightly-next-car-guard.sh
 f86e6e87b96ddb3a03a5cca1a0c90f8ee231ed340f6d1844f3c2e4b607aa5b89  scripts/ci/nightly-next-guard.py
 6934d265899e4c057289a31fa27844f2bbbf721f645a302c4895db66e8b2c973  scripts/ci/nightly-next-legacy-attempt.py
@@ -716,7 +718,7 @@ a554874918e5c8e8ef18aeb188f265ea50ad57f0e8966e2ffe1d97c619581797  scripts/ci/nig
 083a7fff5521ffc4b05b1607df01d4317fc1ad77fcd5e86e89efbee539d1b19f  scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh
 24da673b091c9bc109e8c5b41ce1280a1b47dfc48ad919e97be624d9763adffe  scripts/ci/nightly-steps/app-build-live-code.sh
 31a9f032cf58335ff9f4e94e811403ecfdf342c825fdf1831cd539444aae3e49  scripts/ci/nightly-steps/app-build-mobile-host.sh
-c426ecb59cd56f5a5300d6ab78c869dd3760cbf1f1e8255003deb38f4ba8b6cf  scripts/ci/nightly-steps/app-build-release.sh
+5d049d1312a37c27c41678690570c1389366ab2583b73936fcc1431559c01a5b  scripts/ci/nightly-steps/app-build-release.sh
 fa43861013243169f95d13c79eb2cba9f7e9d2b8539991b5540bc8549c0d56eb  scripts/ci/nightly-steps/app-build-web-bundles.sh
 944fd911d543acda38596200a353a37ddc618395593e953454303b046a605ea5  scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
 be32227f99be7bd0600c0f66e6eec817b05fcb1ff0f8f98d55657ae4b3fc49ff  scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Exercise managed CAS settings and the nightly's emitted Xcode command."""
-import json
 import os
 from pathlib import Path
 import re
@@ -21,18 +20,12 @@ def nightly_expand(text: str) -> str:
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "scripts/ci/fleet-compilation-cache.sh"
+RELEASE = Path("scripts/ci/nightly-steps/app-build-release.sh")
 
 
 
 COLD_CACHE = "${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}"
 
-
-def warm_cache(step, command):
-    """The Release step with a warm cache (cold_cache false): the step's env passes the switch as
-    DECIDE_COLD_CACHE_DISABLE (scripts/ci/nightly-steps/app-build-release.sh), which is '' then."""
-    assert f"          DECIDE_COLD_CACHE_DISABLE: {COLD_CACHE}\n" in step, "the Release step lost its cold-cache env"
-    assert "${DECIDE_COLD_CACHE_DISABLE}" in command, "the Release command no longer reads the cold-cache env"
-    return command.replace("${DECIDE_COLD_CACHE_DISABLE}", "")
 
 class FleetCacheTests(unittest.TestCase):
     def setUp(self):
@@ -103,6 +96,7 @@ class FleetCacheTests(unittest.TestCase):
                         cache_lib / "compilation-cache.sh")
         # Sourced by the build; off here (no CMUX_NIGHTLY_HOST_BUILD_ROOT), so it builds in place.
         (scripts / "nightly-steps").mkdir(exist_ok=True)
+        shutil.copyfile(ROOT / RELEASE, self.root / RELEASE)
         shutil.copyfile(ROOT / "scripts/ci/nightly-steps/app-host-build-root.sh",
                         scripts / "nightly-steps/app-host-build-root.sh")
         # Writes the job summary after a build; the real one, so its cache label is checked too.
@@ -121,16 +115,17 @@ class FleetCacheTests(unittest.TestCase):
     def test_nightly_xcode_command_receives_shared_settings(self):
         # Execute the workflow's actual compile command through tiny pass-through
         # wrappers. No Xcode or compiler runs; the last executable records argv.
-        command = self._nightly_release_command()
+        workflow = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
+        step = workflow.split("      - name: Build nightly app (Release)\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn(f"          DECIDE_COLD_CACHE_DISABLE: {COLD_CACHE}\n", step)
         self._stage_nightly_release_scripts()
+        args_log = self.root / "xcode-args"
         xcode = self.root / "xcodebuild"
-        xcode.write_text('#!/usr/bin/env python3\nimport json,sys\nprint(json.dumps(sys.argv[1:]))\n')
+        xcode.write_text(f"#!/bin/bash\nprintf '%s\\n' \"$@\" > {shlex.quote(str(args_log))}\n")
         xcode.chmod(0o755)
-        env = {**self.env, "PATH": str(self.root) + os.pathsep + self.env["PATH"],
-               "RUNNER_TEMP": str(self.root), "CHANNEL_ICON_NAME": "AppIcon-Nightly"}
-        result = subprocess.run(["bash", "-euc", 'archs=arm64; only_active=YES; notary_test_flags=(build)\n' + command],
-                                cwd=self.root, env=env, text=True, capture_output=True, check=True)
-        args = json.loads(result.stdout)
+        result = self._run_nightly_release()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = args_log.read_text().splitlines()
         self.assertIn(f"COMPILATION_CACHE_CAS_PATH={self.cache}/cas", args)
         self.assertIn("COMPILATION_CACHE_ENABLE_PLUGIN=YES", args)
         self.assertIn("SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES", args)
@@ -147,19 +142,26 @@ class FleetCacheTests(unittest.TestCase):
             self.assertIn("bash scripts/ci/fleet-compilation-cache.sh", step)
             self.assertIn('"${fleet_cache_settings[@]}"', step)
 
-    def _nightly_release_command(self):
-        workflow = nightly_expand((ROOT / ".github/workflows/nightly.yml").read_text())
-        step = workflow.split("      - name: Build nightly app (Release)\n", 1)[1].split("      - name:", 1)[0]
-        start = step.index("          fleet_cache_settings=()")
-        # The slice calls the fail-fast helpers the step defines above it (nightly_fail_fast, the hedge marker);
-        # carry those definitions in. Both are no-ops outside the nightly-next-one / hedge jobs.
-        prelude = step[step.index("          nightly_fail_fast() {") : step.index("          if [[ \"${GITHUB_JOB:-}\" == nightly-next-hedge")]
-        command = prelude + step[start:]
-        command = "\n".join(line[10:] for line in command.splitlines() if line.startswith("          "))
-        # The extracted cache section starts after the full step's hedge/fail-fast setup.
-        setup = ('hedge_marker="$RUNNER_TEMP/hedge-primary-compile-failed"; '
-                 'nightly_fail_fast() { :; }; nightly_phase() { :; }\n')
-        return setup + warm_cache(step, command)
+    def _run_nightly_release(self, **extra_env):
+        env = {
+            **self.env,
+            "PATH": str(self.root) + os.pathsep + self.env["PATH"],
+            "HOME": str(self.root),
+            "RUNNER_TEMP": str(self.root),
+            "BUILD_TRACK": "",
+            "GITHUB_STEP_SUMMARY": "",
+            "IMPORT_VARIANT": "full",
+            "SWIFT_IMPORT_FLAGS": "",
+            "EMPTY_BROWSER_SOURCES": "false",
+            "NIGHTLY_COMPILE_ARCHS": "arm64",
+            "CHANNEL_ICON_NAME": "AppIcon-Nightly",
+            "DECIDE_COLD_CACHE_DISABLE": "",
+            "CMUX_COMPILE_CACHE_HELPER": "",
+            "CMUX_LIVE_CODE_BUILD": "0",
+            "CMUX_XCODEBUILD_STALL_DIR": str(self.root / "xcodebuild-stall"),
+            **extra_env,
+        }
+        return subprocess.run(["bash", str(RELEASE)], cwd=self.root, env=env, text=True, capture_output=True)
 
     def _run_nightly_release_stub(self, diagnostic, **extra_env):
         self._stage_nightly_release_scripts()
@@ -172,16 +174,10 @@ class FleetCacheTests(unittest.TestCase):
             "#!/bin/bash\n"
             f"count=0; [[ -f '{count}' ]] && count=$(cat '{count}'); count=$((count + 1)); echo $count > '{count}'\n"
             f"printf '%s\\n' --- >> '{args_log}'; printf '%s\\n' \"$@\" >> '{args_log}'\n"
-            f"if [[ $count -eq 1 || -n \"${{STUB_FAIL_EVERY_BUILD:-}}\" ]]; then echo {diagnostic!r}; exit ${{STUB_BUILD_STATUS:-65}}; fi\n"
+            f"if [[ $count -eq 1 || -n \"${{STUB_FAIL_EVERY_BUILD:-}}\" ]]; then echo {shlex.quote(diagnostic)}; exit ${{STUB_BUILD_STATUS:-65}}; fi\n"
         )
         xcode.chmod(0o755)
-        env = {**self.env, "PATH": str(self.root) + os.pathsep + self.env["PATH"],
-               "RUNNER_TEMP": str(self.root), "CHANNEL_ICON_NAME": "AppIcon-Nightly", **extra_env}
-        command = self._nightly_release_command()
-        result = subprocess.run(
-            ["bash", "-euc", 'archs=arm64; only_active=YES; notary_test_flags=(build)\n' + command],
-            cwd=self.root, env=env, text=True, capture_output=True, check=False,
-        )
+        result = self._run_nightly_release(**extra_env)
         return result, count, args_log
 
     def test_nightly_release_retries_only_on_runtime_cas_diagnostic(self):
