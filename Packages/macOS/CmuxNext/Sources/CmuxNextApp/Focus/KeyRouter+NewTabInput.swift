@@ -14,11 +14,10 @@ import CmuxNextTerminal
 /// every printable key of that window waits here and a second Cmd-T opens nothing, so a buffer
 /// whose acknowledgement never comes would take the whole window's typing. A buffer therefore
 /// ends when
-/// - its pane no longer shows a New Tab page (the page was left or became a chat) or left the
-///   window,
-/// - another opening begins (its keys then wait for that opening's page), or
-/// - `holdLimit` passed since Cmd-T (one deadline per opening, also checked on each key, each
-///   opening and each focus settle).
+/// - its pane no longer shows a New Tab page (the page was left or became a chat) or left the window,
+/// - another opening begins (its keys then wait for that opening's page),
+/// - the person put the keyboard somewhere himself (Cmd-L, a click in a field: `NewTabHoldKeyboard.leftByPerson`), or
+/// - `holdLimit` passed since Cmd-T (one deadline per opening, also checked on each key, each opening and each focus settle).
 ///
 /// A hold that ends with no field ready gives its keys on, in order, to what has the keyboard then,
 /// but never to what had it at the opening (``NewTabHoldKeyboard``): those keys are dropped, and
@@ -117,7 +116,7 @@ final class NewTabInputCoordinator {
         // One opening at a time per window: an earlier one ends here, and its keys wait for this page.
         let replaced = entry(for: window), earlier = replaced?.keyboard.persons == true ? replaced?.buffer.takeKeys() ?? [] : [] // a script's hold: its keys were typed where the keyboard is, and go on there now
         release(in: window)
-        let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner, drawn: { $0.isChromiumPageWindow ? AgentPaneView.chromiumAgentPane(under: $0, in: window) : nil })
+        let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner, drawn: { $0.isChromiumPageWindow ? AgentPaneView.chromiumAgentPane(under: $0, in: window) : nil }, dispatch: router.inputDispatch)
         // The pane focus had at the opening, when the opening may move focus (a person's, not a script's).
         var focusedAtOpening = ActionRunScope.viewChangeAllowed() ? pane.services.windowController(showing: pane)?.focus.state.pane : nil
         let ready = IncomingPage(), openedAtBegin = Set([pane.currentTabKey, pane.currentTabKey.flatMap { pane.services.agentTabs.resolve($0) }].compactMap { $0 })
@@ -173,7 +172,7 @@ final class NewTabInputCoordinator {
         guard let router, let window else { return nil }
         let replaced = entry(for: window), earlier = replaced?.keyboard.persons == true ? replaced?.buffer.takeKeys() ?? [] : [] // a script's hold: its keys were typed where the keyboard is, and go on there now
         release(in: window)
-        let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner)
+        let keyboard = NewTabHoldKeyboard(in: window, persons: ActionRunScope.isPersonsAction(), replacing: replaced?.keyboard, standIn: TerminalHostView.keyboardOwner, dispatch: router.inputDispatch)
         let target = IncomingPage()
         target.followsNewWindow = followsNewWindow
         let services = router.services
@@ -207,14 +206,13 @@ final class NewTabInputCoordinator {
 
     /// A New Tab page took the incoming hold's `token` (the page of the workspace its Cmd-N made):
     /// the creation's end keeps the hold until that page's readiness.
-    func attachIncoming(_ token: String) {
-        buffers.values.first(where: { $0.buffer.token == token })?.incoming?.claimed = true
-    }
+    func attachIncoming(_ token: String) { buffers.values.first(where: { $0.buffer.token == token })?.incoming?.claimed = true }
 
     /// Every window's hold tries to drain (a page joined its window: FirstTabHold).
-    func flushAll() {
-        for entry in Array(buffers.values) { flush(in: entry.window) }
-    }
+    func flushAll() { for entry in Array(buffers.values) { flush(in: entry.window) } }
+
+    /// The person ran a command that puts the keyboard somewhere himself (Focus Location). When a text input has `window`'s keyboard now, the window's hold moves it nowhere from now on, and ends at its next `flush` or key.
+    func personMovedKeyboard(in window: NSWindow?) { if let window { entry(for: window)?.keyboard.personMoved(to: window.firstResponder) } }
 
     /// The creation behind `token` ended. With no page made for it (it failed, or made a terminal),
     /// the hold ends with no field ready (see the class comment); a page made keeps the hold until its readiness.
@@ -333,8 +331,8 @@ final class NewTabInputCoordinator {
             return false
         }
         // The hold ended: the held keys go on first, then this one, in typing order.
-        if expired(entry) || !entry.owns {
-            release(entry, why: expired(entry) ? "limit at key" : "not owned at key (tab \(entry.pane?.currentTabKey ?? "-"))")
+        if entry.keyboard.leftByPerson || expired(entry) || !entry.owns {
+            release(entry, why: entry.keyboard.leftByPerson ? "the person moved the keyboard, at key" : expired(entry) ? "limit at key" : "not owned at key (tab \(entry.pane?.currentTabKey ?? "-"))")
             return false
         }
         note("hold key #\(entry.buffer.count + 1)", entry)  // never characters: desync reports keep this log
@@ -351,12 +349,13 @@ final class NewTabInputCoordinator {
 
     func flush(in window: NSWindow?) {
         guard let window, let entry = entry(for: window), !entry.buffer.draining, !entry.buffer.replaying else { return }
-        if entry.buffer.drain() {
+        // A hold that the person left never drains: a drain gives its field the keyboard, with a held key or with none (Cmd-T then Cmd-L: the page's readiness took the keyboard from the address field, whose card closed). It ends here.
+        if !entry.keyboard.leftByPerson, entry.buffer.drain() {
             note("drained to field", entry)
             entry.deadline?.cancel()
             remove(entry)
-        } else if expired(entry) || !entry.owns {
-            release(entry, why: expired(entry) ? "limit" : "not owned (tab \(entry.pane?.currentTabKey ?? "-"))")
+        } else if entry.keyboard.leftByPerson || expired(entry) || !entry.owns {
+            release(entry, why: entry.keyboard.leftByPerson ? "the person moved the keyboard" : expired(entry) ? "limit" : "not owned (tab \(entry.pane?.currentTabKey ?? "-"))")
         }
     }
 
@@ -381,9 +380,7 @@ final class NewTabInputCoordinator {
         flush(in: window)
     }
 
-    private func expired(_ entry: Entry) -> Bool {
-        now() - entry.buffer.began >= entry.limit
-    }
+    private func expired(_ entry: Entry) -> Bool { now() - entry.buffer.began >= entry.limit }
 
     /// Whether `window` holds keys for an opening (debug and tests).
     func isHolding(in window: NSWindow?) -> Bool { window.map { held(in: $0) != nil } ?? false }

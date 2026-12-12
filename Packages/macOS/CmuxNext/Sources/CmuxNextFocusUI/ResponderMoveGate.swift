@@ -63,8 +63,11 @@ public struct ResponderMoveGate {
     /// How recent a key makes the person "typing" (s).
     public static let typingGrace: TimeInterval = 1
 
-    /// The window made `responder` its first responder.
+    /// The window made `responder` its first responder. A move that a key or click of the person made (not the focus
+    /// model's own, not one that the system routed) is told to the window's New Tab key hold, which then moves the
+    /// keyboard nowhere (``NewTabHoldKeyboard/personMoved(to:atGate:)``).
     public func moved(to responder: NSResponder?) {
         log?.responderChanged(in: window, from: before, to: responder, refused: false, byFocusModel: focusModelApplies, route: route)
+        if inInputEvent, !focusModelApplies, route?.origin != .system { (window as? any NewTabHoldWindow)?.newTabHold?.personMoved(to: responder, atGate: true) }
     }
 }

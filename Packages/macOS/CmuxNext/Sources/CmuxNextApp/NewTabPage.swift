@@ -246,6 +246,7 @@ extension PaneController {
     /// 2026-12-05: "cmd L inside a chat should take you to the omnibar"); in a chat dock beside a browser that browser's
     /// address bar; in an agent chat its composer; anywhere else a new New Tab page, whose field takes the keyboard (cx-e2aa). ⌃L stays the terminal's (clear screen).
     func focusLocation(_ invocation: ActionInvocation) {
+        defer { if invocation.origin == .user { services.keyRouter.newTabInputCoordinator.personMovedKeyboard(in: view.window) } } // his own move into a field: a New Tab key hold of this window gives no field the keyboard after it
         if case .browser = currentContent {
             _ = services.registry.perform("focusBrowserAddressBar", invocation: invocation)
             return
@@ -268,8 +269,7 @@ extension PaneController {
             view.focusComposer()
             return
         }
-        // `open` focuses the field of a New Tab page already showing, else opens one. In a pane
-        // of another machine it is the same page; nothing starts there before a send (cx-k21v).
+        // `open` focuses the field of a New Tab page already showing, else opens one. In a pane of another machine it is the same page; nothing starts there before a send (cx-k21v).
         NewTabPage.open(in: self, seed: nil, reusingShown: true)
     }
 }
