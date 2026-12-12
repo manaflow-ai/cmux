@@ -1910,6 +1910,9 @@ jobs:
           needs.tree-preflight.outputs.red_known != 'true' }}
     needs: [tree-preflight, tree-owner-wait]
     runs-on: cmux-linux
+    environment:
+      name: ci-routing-agent
+      deployment: false
     timeout-minutes: 45
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg

@@ -74,7 +74,7 @@ if (WORKFLOWS / "auto-journey.yml").is_file():
 
 # The nightly workflow is absent from sparse CI checkouts used by focused tests. Keep the pin while the caller is
 # present so the full tree still checks its Linux-only helper without making sparse checkouts report a phantom entry.
-if (WORKFLOWS / "nightly.yml").is_file():
+if (WORKFLOWS / "nightly.yml").is_file() and (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").is_file():
     SCRIPTS["scripts/ci/nightly-steps/ensure-gh.sh"] = (
         8, "safe: apt-get, reached only on Linux when gh is missing")
 
