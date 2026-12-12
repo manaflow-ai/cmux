@@ -1343,6 +1343,7 @@ jobs:
             scripts/ci/reverse_test_impact.py \
             scripts/ci/choose_ci_suite.py \
             scripts/ci/cmux_unit_test_shard.py \
+            scripts/ci/git_root.py \
             scripts/ci/test_impact.py \
             scripts/ci/ui_tests_dispatch.py \
             scripts/ci/cmux-unit-test-timings.json \
