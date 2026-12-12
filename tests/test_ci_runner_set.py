@@ -35,6 +35,10 @@ POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
 POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
+# Secret-free guard jobs #78308 moved to the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"). Those
+# slots take only container jobs, so each must carry a job container; CI_CTL_LINUX is the overflow tail.
+CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
+CTL_POOL_JOBS = {("web-validation.yml", "changes")}
 TARGETS = {
     "app-platform.yml": {"check"},
     "cmux-next-terminal.yml": {"rust-terminal-linux", "swift-terminal-linux"},
@@ -143,6 +147,11 @@ class RunnerSetTests(unittest.TestCase):
                         self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", runs_on)
                         self.assertNotIn("needs.", runs_on)
+                    elif (workflow, name) in CTL_POOL_JOBS:
+                        self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
+                        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
+                        container = str(jobs[name].get("container") or "")
+                        self.assertIn("vars.CI_CTL_LINUX_IMAGE", container, f"{workflow}#{name}: ctl-linux slots take only container jobs")
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
