@@ -35,6 +35,9 @@
      messages" opened or shut the Worked group under it. Only the shown mark takes pointer events. */
   z-index: var(--layer-raised);
 }
+.acpmux-row.acpmux-sinceDivider:not(:has(.cv-since[data-recap])) {
+  height: 0;
+}
 .cv-since__menu {
   position: absolute;
   inset-inline: 0;
@@ -187,6 +190,18 @@
 .cv-since[data-look="worked"][data-recap][data-shown] .cv-recap[data-look="card"] {
   box-shadow: inset 0 0 0 var(--cmux-hairline-ring) var(--unread-accent);
 }
+/* When a shown unread divider (not folded onto a Worked-for line) shares the same gap with a
+   date line, place the unread mark in the lower three-quarters while the date sits in the upper
+   quarter (conversation.css) so they never overlap and neither shifts the transcript. */
+.acpmux-row.acpmux-sinceDivider:has(+ .acpmux-date:not([data-date-edge="top"]))
+  .cv-since[data-shown]:not([data-recap])
+  .cv-since__menu,
+.acpmux-row.acpmux-date:not([data-date-edge="top"])
+  + .acpmux-row.acpmux-sinceDivider
+  .cv-since[data-shown]:not([data-recap])
+  .cv-since__menu {
+  top: calc(var(--cv-since-gap, var(--ds-space-4)) * 3 / 4);
+}
 /* B over the next turn's "Worked for" line (turnFoldStyle puts the line right above it, Leo
    2026-11-10): the mark draws no rule of its own. The Worked for line's own divider
    (conversation.css .cv-worked.has-divider::after) is lit in the accent, and "New" sits at the end
@@ -199,39 +214,48 @@
    and takes the same mark; one under its work (.is-below) has no divider and keeps B's plain rule.
    With a recap the recap sits between the mark and the line, so the mark keeps its place over the
    gap above the recap (.cv-since[data-recap] .cv-since__menu) and the divider stays plain. */
-.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__menu {
+.acpmux-row.acpmux-sinceDivider:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__menu,
+.acpmux-row.acpmux-sinceDivider:has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__menu {
   top: var(--cv-since-gap);
   translate: none;
   height: var(--grid-row);
 }
-.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider.is-toggle) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__menu {
+.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider.is-toggle) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__menu,
+.acpmux-row:has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider.is-toggle) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__menu {
   height: var(--cv-tool-row-height);
 }
-.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__line {
+.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__line,
+.acpmux-row:has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__line {
   align-items: center;
   height: 100%;
 }
-.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__rule {
+.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__rule,
+.acpmux-row:has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__rule {
   display: none;
 }
-.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__tag {
+.acpmux-row:has(+ :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__tag,
+.acpmux-row:has(+ .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider) .cv-since[data-look="worked"]:not([data-recap]) .cv-since__tag {
   margin-top: 0;
 }
 /* The divider is outside .cv-since, so it reads the accent token itself (as --unread-accent does). */
-.acpmux-row:has(.cv-since[data-look="worked"][data-shown]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after {
+.acpmux-row:has(.cv-since[data-look="worked"][data-shown]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after,
+.acpmux-row:has(.cv-since[data-look="worked"][data-shown]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after {
   background: var(--cmux-app-accent, var(--agent-text));
 }
 /* The line keeps "New"'s room at its end, so the two share the row and never overlap: the line's own
    words give way first behind an ellipsis (the dim token count, then the label), and "New" keeps its
    place. Only "New"'s room is kept: the count's words ("157 new messages") show only where the
    line is roomy (above), and at ultra tightness, where "New" fades out, the room goes with it. */
-.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) {
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working),
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) {
   container: cv-since-line / inline-size;
 }
-.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider,
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
   padding-inline-end: calc(3ch + var(--grid-gap));
 }
-.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider :is(.cv-worked__label, .cv-worked__count:has(> .cv-worked__tokens)) {
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider :is(.cv-worked__label, .cv-worked__count:has(> .cv-worked__tokens)),
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider :is(.cv-worked__label, .cv-worked__count:has(> .cv-worked__tokens)) {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -245,11 +269,13 @@
    2026-11-22: "the shifts and animations need to be accounted for/added adn refined"). The count is
    a flex row ("·" and the tokens), so its ellipsis is the tokens' own. The doubled class outranks
    the shared rule above, whose :is() takes its :has() argument's weight. */
-.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__label.cv-worked__label {
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__label.cv-worked__label,
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__label.cv-worked__label {
   flex-shrink: 0;
   max-width: 100%;
 }
-.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__tokens {
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__tokens,
+.acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider .cv-worked__tokens {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -259,7 +285,8 @@
    (above): a bare `.cv-worked.has-divider` lost to it on specificity, so the room was never given
    back and the label cut to "Worked fo…" beside an empty end. */
 @container cv-since-line (max-width: 150px) {
-  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider,
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
     padding-inline-end: 0;
   }
 }
@@ -289,12 +316,14 @@
     transition: box-shadow var(--agent-motion-calm) var(--agent-ease-out);
   }
   /* B's lit Worked for divider fades to the accent and back to the plain rule on the same step. */
-  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after {
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after,
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider::after {
     transition: background-color var(--agent-motion-calm) var(--agent-ease-out);
   }
   /* "New"'s room at the line's end opens and closes on the same step as "New" fades, so at the
      ultra tight step the line's words ease into the room instead of jumping a few characters. */
-  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider,
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap])) + .acpmux-date + :is(.acpmux-worked, .acpmux-working) .cv-worked.has-divider {
     transition: padding-inline-end var(--agent-motion-calm) var(--agent-ease-out);
   }
 }
@@ -309,6 +338,16 @@
   .cv-worked.has-divider,
 :root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
   .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
+  + .acpmux-date
+  + :is(.acpmux-worked, .acpmux-working)
+  .cv-worked.has-divider,
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
+  + :is(.acpmux-worked, .acpmux-working)
+  .cv-worked.has-divider::after,
+:root:is([data-cmux-motion="off"], [data-cmux-motion="reduced"])
+  .acpmux-row:has(.cv-since[data-look="worked"]:not([data-recap]))
+  + .acpmux-date
   + :is(.acpmux-worked, .acpmux-working)
   .cv-worked.has-divider::after {
   transition: none;
