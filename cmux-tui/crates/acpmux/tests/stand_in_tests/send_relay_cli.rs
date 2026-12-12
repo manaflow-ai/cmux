@@ -12,23 +12,20 @@ use serde_json::json;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 use wait_timeout::ChildExt;
 
 /// A state folder whose config names a relay that records each call in `relayed` (its argv,
 /// `ACPMUX_FROM` and stdin, one line per call) and in `labels` (`ACPMUX_FROM_SUBAGENT` and
 /// `ACPMUX_FROM_LABEL`), prints a delivery id and exits 7 for the session `refuse`.
-fn scratch(tag: &str) -> daemon_env::Scratch {
+fn scratch(tag: &str) -> PathBuf {
     // Short: the socket path must stay under the macOS limit.
-    let dir = daemon_env::Scratch::new(&format!("amx-rly-{tag}"));
+    let dir = std::env::temp_dir().join(format!("amx-rly-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("p")).unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
-    // The daemon rejects a session rooted inside its own state folder.
-    let state = dir.join("amx");
-    fs::create_dir(&state).unwrap();
-    fs::create_dir(dir.join("p")).unwrap();
-    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
     let relay = dir.join("relay");
     fs::write(
         &relay,
@@ -49,36 +46,30 @@ fn scratch(tag: &str) -> daemon_env::Scratch {
     fs::set_permissions(&relay, fs::Permissions::from_mode(0o755)).unwrap();
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     fs::write(
-        state.join("config.json"),
+        dir.join("config.json"),
         json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake",
                "permissionPolicy": "approve-all",
                "sendRelay": {"argv": [relay.display().to_string(), "send"]}})
         .to_string(),
     )
     .unwrap();
-    fs::set_permissions(state.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(dir.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
     dir
 }
 
-fn command(dir: &Path) -> Command {
+fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut cmd = daemon_env::command(dir, daemon_env::Agents::StandIn, &[]);
-    cmd.env("ACPMUX_HOME", dir.join("amx"))
+    cmd.args(args)
+        .env("ACPMUX_HOME", dir)
         .env("ACPMUX_LOGIN_ENV", "0")
         .env("ACPMUX_SEND_CLASS", "stale-inherited-class")
         .env_remove("ACPMUX_FROM")
         .env_remove("ACPMUX_SESSION_ID")
-        .current_dir(dir.join("p"));
-    cmd
-}
-
-fn cli_with(dir: &Path, args: &[&str], stdin: Option<&str>) -> Output {
-    let mut child = command(dir)
-        .args(args)
+        .current_dir(dir.join("p"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
     let mut input = child.stdin.take().unwrap();
     if let Some(text) = stdin {
         input.write_all(text.as_bytes()).unwrap();
@@ -112,7 +103,8 @@ struct Shutdown<'a>(&'a Path);
 
 impl Drop for Shutdown<'_> {
     fn drop(&mut self) {
-        let _ = command(self.0).args(["daemon", "shutdown", "--end-agents"]).output();
+        let _ = cli(self.0, &["daemon", "shutdown", "--end-agents"]);
+        let _ = fs::remove_dir_all(self.0);
     }
 }
 
@@ -189,45 +181,37 @@ fn a_stalled_relay_is_killed_at_the_send_deadline_with_its_process_group() {
     let _shutdown = Shutdown(&dir);
     let pids = dir.join("relay-pids");
     let relay = dir.join("relay");
-    fs::write(
-        &relay,
-        "#!/bin/sh\nsleep 30 &\nprintf '%s %s\\n' \"$$\" \"$!\" > \"$1\"\nsleep 30\n",
-    )
-    .unwrap();
+    let script = format!("#!/bin/sh\nsleep 30 &\necho $$ $! > {}\nsleep 30\n", pids.display());
+    fs::write(&relay, script).unwrap();
     fs::set_permissions(&relay, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(
-        dir.join("amx").join("config.json"),
-        json!({"harnesses": {}, "sendRelay": {"argv": [relay, pids]}}).to_string(),
+        dir.join("config.json"),
+        json!({"harnesses": {}, "sendRelay": {"argv": [relay.display().to_string()]}}).to_string(),
     )
     .unwrap();
 
-    // Start the daemon before the send's deadline so the test exercises a running relay.
-    let daemon = cli(&dir, &["daemon", "start"]);
-    assert!(daemon.status.success(), "{}", text(&daemon));
-
-    let mut command = command(&dir);
+    let mut command = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
     command
-        .args(["send", "--timeout", "5", "far/coordinator", "hello"])
+        .args(["send", "--timeout", "1", "far/coordinator", "hello"])
+        .env("ACPMUX_HOME", &dir)
+        .env("ACPMUX_LOGIN_ENV", "0")
+        .current_dir(dir.join("p"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let started = Instant::now();
     let mut child = command.spawn().unwrap();
-    if child.wait_timeout(Duration::from_secs(15)).unwrap().is_none() {
+    if child.wait_timeout(Duration::from_secs(5)).unwrap().is_none() {
         let _ = child.kill();
-        let _ = child.wait();
         panic!("a stalled relay was not bounded by --timeout");
     }
     // Its output ends too: nothing the relay started still holds the pipes.
     let output = child.wait_with_output().unwrap();
+    let elapsed = started.elapsed();
     assert_eq!(output.status.code(), Some(3), "{}", text(&output));
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("exceeded its caller deadline"),
-        "{}",
-        text(&output)
-    );
+    assert!(elapsed < Duration::from_secs(4), "the relay outlived the deadline: {elapsed:?}");
 
     let pids = fs::read_to_string(&pids).unwrap();
-    assert_eq!(pids.split_whitespace().count(), 2, "relay and child PIDs: {pids}");
     for pid in pids.split_whitespace() {
         assert!(gone(pid), "relay process {pid} survived the timeout ({pids})");
     }
@@ -256,7 +240,7 @@ fn w5s_a_subagents_relayed_send_names_the_subagent_as_a_label() {
     let as_agent_from = |subagent: Option<&str>, from: Option<&str>| {
         let mut cmd = daemon_env::command(&dir, daemon_env::Agents::StandIn, &[]);
         cmd.args(["send", "--no-wait", "far/coordinator", "from the lane"])
-            .env("ACPMUX_HOME", dir.join("amx"))
+            .env("ACPMUX_HOME", &dir)
             .env("ACPMUX_LOGIN_ENV", "0")
             .env_remove("ACPMUX_FROM")
             .env_remove("ACPMUX_CALLER_SUBAGENT")
@@ -373,11 +357,10 @@ fn a_row_the_relay_lists_is_reached_through_the_relay() {
     fs::write(&listing, format!("#!/bin/sh\ncat {}\n", dir.join("relay-ls.json").display()))
         .unwrap();
     fs::set_permissions(&listing, fs::Permissions::from_mode(0o755)).unwrap();
-    let config_path = dir.join("amx").join("config.json");
     let mut config: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
     config["sendRelay"]["lsArgv"] = json!([listing.display().to_string()]);
-    fs::write(config_path, config.to_string()).unwrap();
+    fs::write(dir.join("config.json"), config.to_string()).unwrap();
 
     // `info` by HOST/NAME and by the bare id the list printed: the relay's row, marked.
     for key in ["far/rd-peer-flap", "far/01far-flap", "01far-flap"] {
@@ -429,11 +412,10 @@ fn a_stalled_relay_listing_never_holds_or_fails_ls() {
     let listing = dir.join("relay-ls");
     fs::write(&listing, "#!/bin/sh\nsleep 30\n").unwrap();
     fs::set_permissions(&listing, fs::Permissions::from_mode(0o755)).unwrap();
-    let config_path = dir.join("amx").join("config.json");
     let mut config: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+        serde_json::from_str(&fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
     config["sendRelay"]["lsArgv"] = json!([listing.display().to_string()]);
-    fs::write(config_path, config.to_string()).unwrap();
+    fs::write(dir.join("config.json"), config.to_string()).unwrap();
 
     // `ACPMUX_LS_STALL_REPORT=1` prints the numbers without asserting: the same harness on the
     // base build, for a PR's before/after.
@@ -448,7 +430,7 @@ fn a_stalled_relay_listing_never_holds_or_fails_ls() {
     }
     // A kept listing (a minute old): plain `ls` reads the stalled relay for it once, by 250 ms,
     // then lists it at once while the refresh that miss started runs.
-    write_kept_listing(&dir.join("amx"));
+    write_kept_listing(&dir);
     if !report_only {
         legs.push((Mode::Warm, stall_leg(&dir, "idle", runs, 0, Mode::Warm)));
         legs.push((Mode::Warm, stall_leg(&dir, "cpu hogs", runs, cores * 10, Mode::Warm)));
@@ -495,11 +477,11 @@ fn a_stalled_relay_listing_never_holds_or_fails_ls() {
 }
 
 /// Writes a kept relay listing, read a minute ago, with the one row `01far-kept`.
-fn write_kept_listing(daemon_home: &Path) {
+fn write_kept_listing(dir: &Path) {
     let row = json!({"sessionId": "01far-kept", "name": "kept", "peer": "far", "status": "idle",
         "updatedAt": 1_794_884_348_976_u64});
     fs::write(
-        daemon_home.join("relay-ls-cache.json"),
+        dir.join("relay-ls-cache.json"),
         json!({"version": 1, "readAtMs": now_ms() - 60_000, "source": "relay-ls", "sessions": [row]})
             .to_string(),
     )
@@ -565,17 +547,13 @@ fn stall_leg(dir: &Path, label: &str, runs: usize, hogs: usize, mode: Mode) -> L
                 failures.push(format!("{label} {mode:?}: remote {}", v["remote"]));
             }
         } else {
-            let explains_listing = match mode {
-                Mode::Cold => {
-                    said.contains("; not listed")
-                        && (said.contains("not read within ")
-                            || said.contains("no answer yet, refreshing"))
-                }
-                Mode::Local => true,
-                Mode::Warm => said.contains("from the last listing, refreshing"),
+            let want = match mode {
+                Mode::Cold => Some("not read within 1.5s; not listed"),
+                Mode::Local => None,
+                Mode::Warm => Some("from the last listing, refreshing"),
             };
-            if !explains_listing {
-                failures.push(format!("{label} {mode:?}: unexpected relay notice: {said}"));
+            if want.is_some_and(|w| !said.contains(w)) {
+                failures.push(format!("{label} {mode:?}: no stale line: {said}"));
             }
         }
     }

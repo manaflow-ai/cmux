@@ -939,19 +939,19 @@ jobs:
     # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
     # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || 'cmux-need-build-l' }}
-    # 40 min on ordinary pull requests; 70 on RC pull requests and off the PR path.
+    # 40 min on a pull request; 70 off one (the nightly path above: its own one-job VM, no pool slot held).
     # That VM starts with an empty target dir and its workspace path keys an R2 entry nothing had saved, so the
     # build ran cold (18m 03s in job 141178581159), the tests ran into the 40-minute budget (stopped at 1781 s,
     # acpmux's lib binary unfinished), and the R2 save after them was skipped as past 30 min: the next run was
     # cold again, red on every run. 70 fits a cold build, every test and the save, which warms the next run.
-    # On the RC, job 150713113581 hit 40 min before the head finished, leaving no time to replay the base.
-    timeout-minutes: &acpmux-test-job-minutes ${{ github.event_name == 'pull_request' && !startsWith(github.base_ref, 'rc/') && 40 || 70 }}
+    # ACPMUX_TESTS_CAP_MIN is the same number for the test step's budget and the save's cut-off.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 40 || 70 }}
     # A feat-cmux-next run saves the base's test log to R2 (cmux-ci-cache-next). Only next-cache-writer holds the
     # write credentials, and its deployment branches are feat-cmux-next only (tests/test_ci_pull_request_caches_are_read_only.py).
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     env:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-      ACPMUX_TESTS_CAP_MIN: *acpmux-test-job-minutes
+      ACPMUX_TESTS_CAP_MIN: ${{ github.event_name == 'pull_request' && 40 || 70 }}
     permissions:
       contents: read
     steps:
@@ -1037,12 +1037,23 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      - name: Verify bubblewrap user namespaces
+      # As cmux-tui.yml's Linux test job: acpmux's sandbox tests need bubblewrap.
+      - name: Install bubblewrap
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
           bash scripts/ci/apt-ensure.sh bubblewrap
-          # The runner image grants bwrap userns via its scoped AppArmor profile.
-          bwrap --unshare-all --ro-bind / / true
+          # Ubuntu 24.04 (the pool runners) refuses unprivileged user namespaces to unconfined
+          # programs, so bwrap cannot start and the four linux_sandbox::bwrap tests fail on every
+          # run, base included (as cmux-tui-sdks.yml).
+          # Only when the host still restricts them: an owned elastic runner host already
+          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
+          # Not every owned host has 0 (2026-12-11: one still has 1 and no sysctl.d entry), and
+          # there this sudo asks for a password and the job fails (runs 48816414727, 48829066328).
+          # The value is a host security setting: it is set on the host, never from this job.
+          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
 
       - name: Set up pinned Rust
@@ -1222,7 +1233,7 @@ jobs:
             echo "acpmux tests: $(( (${#skip[@]} - 1) / 2 )) slow test(s) deferred to the post-merge batch" >> "$GITHUB_STEP_SUMMARY"
           fi
           started=$SECONDS
-          # The time budget: the job's cap (timeout-minutes, ACPMUX_TESTS_CAP_MIN) cancels a run with no verdict, and 43 pull
+          # The time budget: the job's cap (timeout-minutes, ACPMUX_TESTS_CAP_MIN: 40 min on a pull request) cancels a run with no verdict, and 43 pull
           # request runs in 12-18Z on 2026-11-22 (1,512 min) ended so, in a slow host's library tests or in the merge
           # parent's replay. Every run here stops at the budget instead: what it cut short is printed and judged
           # red by name. The steps after this one get the rest (the push saves the cargo cache).
@@ -1276,7 +1287,7 @@ jobs:
             # Named by the run's own "has been running for over 60 seconds" lines that never finished.
             running=$(sed -nE 's/.*test (.+) has been running for over 60 seconds.*/\1/p' "$head_log" | sort -u |
               while read -r name; do grep -qF "test $name ... " "$head_log" || echo "$name"; done | head -20 | paste -sd ' ')
-            echo "::error title=$JOB (out of time)::the run reached the job's time budget after $((SECONDS - started)) s and was stopped before the ${ACPMUX_TESTS_CAP_MIN:-40}-minute cap; still running: ${running:-none named}"
+            echo "::error title=$JOB (out of time)::the run reached the job's time budget after $((SECONDS - started)) s and was stopped before the 40-minute cap; still running: ${running:-none named}"
             echo "acpmux tests: stopped at the time budget after $((SECONDS - started)) s (still running: ${running:-none named})" >> "$GITHUB_STEP_SUMMARY"
             # Cut short, the run is red whatever a retry or the merge parent says: judged now, by name, with no
             # retry or replay.
@@ -2139,13 +2150,12 @@ jobs:
     # into feat-cmux-next skips it unless labeled full-ci; the post-merge batch runs it, and its few misses are fixed forward.
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (((inputs.only == '' || inputs.only == 'clippy') && ((!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.run == 'true')) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
-    # Give release candidates the same cold-build budget as the feat-cmux-next post-merge batch.
-    # On rc/v2.0.0, the frame-work step started 21 minutes into the job and the acpmux tests took another 15 minutes,
-    # leaving under 3 minutes for the cmux-tui test build (run 48972775548, attempt 3).
-    # At 40 minutes the batch's cold build hit the cap too (cancelled at 41 min 2026-11-28 09:04, 11:59, 13:40 and 20:07Z),
+    # 70 minutes on feat-cmux-next (the post-merge batch, the only run that writes the R2 cargo cache), 40 elsewhere.
+    # At 40 the batch's cold build hit the cap too (cancelled at 41 min 2026-11-28 09:04, 11:59, 13:40 and 20:07Z),
     # so the R2 save never ran and every pull request clippy built cold again: 46 of 67 pull request clippy jobs
     # (18:00-21:10Z) hit 40 min, about 2,200 runner-min with no verdict. One finished batch breaks that loop.
-    timeout-minutes: &clippy-job-minutes ${{ (github.ref == 'refs/heads/feat-cmux-next' || startsWith(github.base_ref, 'rc/') || startsWith(github.ref, 'refs/heads/rc/')) && 70 || 40 }}
+    # CLIPPY_JOB_MINUTES below must match.
+    timeout-minutes: ${{ github.ref == 'refs/heads/feat-cmux-next' && 70 || 40 }}
     # ghostty-vt-sys builds libghostty-vt from the ghostty-next gitlink with zig, as in
     # cmux-tui.yml (an empty CMUX_GHOSTTY_SRC overrides a runner-level one).
     # CMUX_GHOSTTY_VT_ZIG_CPU=baseline: libghostty-vt for any x86-64 CPU, so the warm target
@@ -2158,8 +2168,8 @@ jobs:
       CMUX_GHOSTTY_SRC: ""
       CMUX_GHOSTTY_VT_ZIG_CPU: baseline
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-      # The clippy autofix and test deadlines use the same budget as the job.
-      CLIPPY_JOB_MINUTES: *clippy-job-minutes
+      # The job's timeout-minutes above (the clippy autofix and the frame work contracts budget from it).
+      CLIPPY_JOB_MINUTES: ${{ github.ref == 'refs/heads/feat-cmux-next' && '70' || '40' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
