@@ -564,6 +564,7 @@ final class LineTransport: Sendable {
             return (state.barrier(linesWrittenBeforeRead: envelope.linesWrittenBeforeRead, sentAt: sentAt), waiter)
         }
         guard let (barrier, waiter) = waiter else { return }
+        if case .expired(let cmd) = waiter { Self.logger.notice("late reply cmd=\(cmd, privacy: .public) id=\(envelope.id ?? 0) ok=\(envelope.ok == true): it came after its quiet timeout") } // a delay, not a loss (link stalls, rs-int-18 T9)
         if envelope.ok == true {
             if case .reply(_, let slot) = waiter { slot.resolve(.success(Response(line: line, eventBarrier: barrier))) }
             return

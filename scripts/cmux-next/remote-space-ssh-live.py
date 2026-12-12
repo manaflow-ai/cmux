@@ -2701,9 +2701,10 @@ finally:
         f.write(ssh(f"cat {REMOTE_DIR}/hop.jsonl 2>/dev/null || true") + "\n")
     # The app's remote chat start lines and daemon timeouts, and the host daemon's slow request log (C1, T8 causes).
     try:
-        unified = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", RUN_STARTED, "--predicate",
+        # `--info` and ssh.link: the link's interruptions and renewals (round 20: the link stalls had no record of them).
+        unified = subprocess.run(["/usr/bin/log", "show", "--info", "--style", "compact", "--start", RUN_STARTED, "--predicate",
                                   f'processID IN {{{", ".join(str(p) for p in sorted(set(APP_PIDS + [app.pid])))}}} AND subsystem == "com.cmuxterm.app.next" AND '
-                                  'category IN {"agent-pane.remote", "daemon", "slow-requests"}'],
+                                  'category IN {"agent-pane.remote", "daemon", "slow-requests", "ssh.link"}'],
                                  capture_output=True, text=True, timeout=120).stdout
     except subprocess.TimeoutExpired:
         unified = "log show timed out after 120 s\n"
@@ -2720,6 +2721,8 @@ finally:
             trace = "log show timed out after 180 s\n"
         with open(os.path.join(opts.out, "app-stream-trace.log"), "w") as f:
             f.write(trace)
+    with open(os.path.join(opts.out, "host-client.log"), "w") as f:  # the host's link streams (loopback opens, closes)
+        f.write(ssh("tail -n 600 ~/.local/state/cmux-tui/client.log 2>/dev/null; true", timeout=60) + "\n")
     with open(os.path.join(opts.out, "host-slow-requests.txt"), "w") as f:
         f.write(ssh("find ~ -maxdepth 7 -name slow-requests.jsonl -mmin -360 "
                     "-exec sh -c 'for f; do echo \"== $f\"; tail -n 120 \"$f\"; done' sh {} + 2>/dev/null; true", timeout=90) + "\n")
