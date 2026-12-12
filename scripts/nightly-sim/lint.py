@@ -193,31 +193,20 @@ def _script_repo_path(job: dict, step: dict, path: str) -> str | None:
     directory = "" if absolute else _working_directory(job, step)
     if directory is None:
         return None
-    # ci-infra and red-checks scripts are laid into these workspace-local checkouts by an artifact step.
-    # They are intentionally absent from the repository tree, so the repository-path lint cannot judge them.
-    if directory in (".nightly-next-deltas", ".red-checks-src") or directory.startswith((
-            ".ci-sparse/", ".nightly-next-deltas/", ".red-checks-src/", ".ui-shells-scenes")):
-        return None
-    directory = _checkout_relative(job, directory)
+    # A step that runs inside a checkout of this repository (actions/checkout `path:` with no `repository:`, as
+    # pr-router's route job does in .ci-sparse/pr-router-route) resolves from the repository root.
+    for co in sorted(_checkout_dirs(job), key=len, reverse=True):
+        if directory == co or directory.startswith(co + "/"):
+            directory = directory[len(co) + 1:]
+            break
+    else:
+        # ci-infra and red-checks scripts are laid into these workspace-local checkouts by an artifact step.
+        # They are intentionally absent from the repository tree, so the repository-path lint cannot judge them.
+        if directory in (".nightly-next-deltas", ".red-checks-src") or directory.startswith((
+                ".ci-sparse/", ".nightly-next-deltas/", ".red-checks-src/", ".ui-shells-scenes")):
+            return None
     return posixpath.normpath(posixpath.join(directory, rel)) if directory else rel
 
-
-def _checkout_relative(job: dict, directory: str) -> str:
-    """A directory the job checks this repository out into (actions/checkout `with.path`) is the
-    repository's root again: `.src/scripts/x` there is `scripts/x` in the tree."""
-    wd = directory.removeprefix("./").strip("/")
-    for other in job.get("steps") or []:
-        uses = other.get("uses") if isinstance(other, dict) else None
-        if not (isinstance(uses, str) and uses.startswith("actions/checkout")):
-            continue
-        w = other.get("with") or {}
-        repo = str(w.get("repository") or "").strip()
-        if repo and repo not in ("${{ github.repository }}", "manaflow-ai/cmux"):
-            continue  # another repository's tree, not this one
-        into = str(w.get("path") or "").strip().removeprefix("./").strip("/")
-        if into and "$" not in into and (wd == into or wd.startswith(into + "/")):
-            return wd[len(into):].strip("/")
-    return directory
 
 
 def _covered(rel: str, cover) -> bool:
@@ -328,6 +317,17 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
             cache[uses] = wf_outputs
         outputs |= cache[uses]
     return outputs
+
+
+def _checkout_dirs(job: dict | None) -> set[str]:
+    """Workspace directories a job checks this repository out into (`actions/checkout` with `path:`)."""
+    out = set()
+    for st in (job or {}).get("steps") or []:
+        if isinstance(st, dict) and "checkout" in str(st.get("uses") or ""):
+            w = st.get("with") or {}
+            if w.get("path") and not w.get("repository"):
+                out.add(str(w["path"]).removeprefix("./").strip("/"))
+    return out
 
 
 def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str] = frozenset()):

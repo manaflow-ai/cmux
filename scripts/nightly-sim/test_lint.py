@@ -326,6 +326,24 @@ def test_script_under_a_working_directory_default_is_read_there():
     assert not [f for f in lint.lint(wf(dyn), d, None) if f["rule"] == "script-missing"]
 
 
+def test_script_under_a_working_directory_resolves_from_it():
+    # ci-web.yml runs ./scripts/run-tests.sh with working-directory: web; it is web/scripts/run-tests.sh.
+    step = {"name": "web tests", "working-directory": "web", "run": "./scripts/run-tests.sh"}
+    assert not list(lint.missing_scripts({}, step, 0, ROOT)), "web/scripts/run-tests.sh is in the tree"
+    job = {"defaults": {"run": {"working-directory": "webviews"}}}
+    step = {"name": "bindings", "run": "node scripts/check-duplicate-bindings.mjs"}
+    assert not list(lint.missing_scripts(job, step, 0, ROOT)), "job defaults.run applies"
+    step = {"name": "gone", "working-directory": "web", "run": "./scripts/no-such-script.sh"}
+    assert list(lint.missing_scripts({}, step, 0, ROOT)), "a script missing under the directory is still flagged"
+    # pr-router's route job checks the repo out into .ci-sparse/pr-router-route and runs there: the repo root.
+    co = {"uses": "actions/checkout@v6", "with": {"path": ".ci-sparse/pr-router-route"}}
+    job = {"steps": [co]}
+    step = {"name": "Route", "working-directory": ".ci-sparse/pr-router-route", "run": "python3 -I scripts/ci/pr_router.py route"}
+    assert not list(lint.missing_scripts(job, step, 0, ROOT)), "a checkout path is the repo root"
+    step = {**step, "run": "python3 -I scripts/ci/no_such_router.py"}
+    assert list(lint.missing_scripts(job, step, 0, ROOT)), "still flags a script gone from the checkout"
+
+
 def test_publish_nightly_variant_parallel_download_has_rc_budget():
     """publish-nightly downloads 3 variants (~2.8 GB) on rc; 10m times out mid-download (run 48783133945 attempt 4)."""
     import expr
