@@ -118,6 +118,7 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+mod live_chat;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -600,6 +601,7 @@ mod workflow_activity;
 pub(crate) mod workflow_ci;
 pub(crate) mod workflow_index;
 mod workflow_runs;
+mod workspace_roster;
 pub(crate) mod worktree_care;
 mod wrap_up_offer;
 mod xai;
