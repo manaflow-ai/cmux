@@ -64,8 +64,9 @@ struct HelloStep: View {
         let count = HelloGreeting.typedCount(text, at: t)
         let index = text.index(text.startIndex, offsetBy: count)
         let cursorOn = HelloGreeting.cursorOn(text, at: t)
+        // A slim block about the letters' cap height, as the welcome's cursor is beside "cmux".
         let cursor = Text(Image(systemName: "rectangle.portrait.fill"))
-            .font(.system(.title, weight: .black))
+            .font(.system(.title3, weight: .regular))
             .foregroundStyle(OnboardingBrand.mid.opacity(cursorOn ? 1 : 0))
         let done = Text(verbatim: String(text[..<index])).foregroundStyle(theme.colors.label.color)
         let rest = Text(verbatim: String(text[index...])).foregroundStyle(Color.clear)

@@ -109,8 +109,8 @@ struct IntroStep: View {
                                 // the current page comes forward with the finger.
                                 .scrollTransition(.interactive, axis: .horizontal) { content, phase in
                                     content
-                                        .scaleEffect(phase.isIdentity ? 1 : 0.9)
-                                        .opacity(phase.isIdentity ? 1 : 0.5)
+                                        .scaleEffect(phase.isIdentity ? 1 : 0.94)
+                                        .opacity(phase.isIdentity ? 1 : 0.6)
                                 }
                                 .id(item.id)
                         }
@@ -173,9 +173,9 @@ struct IntroStep: View {
                 Button {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { page = item.id }
                 } label: {
-                    // The current page's dot stretches into a pill in the icon's ramp.
+                    // The current page's dot stretches into a pill (the ramp is setup's progress, above).
                     Capsule()
-                        .fill(page == item.id ? AnyShapeStyle(OnboardingBrand.horizontal) : AnyShapeStyle(theme.colors.label3.color))
+                        .fill(page == item.id ? theme.colors.label.color : theme.colors.label3.color)
                         .frame(width: page == item.id ? 20 : 7, height: 7)
                         // A 28 pt target around each dot.
                         .frame(width: page == item.id ? 34 : 22, height: 28)
