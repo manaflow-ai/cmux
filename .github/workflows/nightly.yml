@@ -6729,7 +6729,8 @@ jobs:
 
   # Why: pick-nightly-next-signer.md
   pick-nightly-next-signer:
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
+    # Choose when the signer can take the app, so a Release build cannot age the placement.
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, nightly-next-build, nightly-next-prebuild]
     if: >-
       !cancelled() && github.repository == 'manaflow-ai/cmux' &&
       (vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') &&

@@ -189,6 +189,10 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
             if group != "nightly-next-one-push":
                 failures.append(f"{name} with slots={count!r} must keep the shared group, got {group!r}")
 PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
+# Pick against current signer occupancy once either optional build can hand off.
+for build_job in ("nightly-next-build", "nightly-next-prebuild"):
+    if build_job not in (PICK_JOB.get("needs") or []):
+        failures.append(f"pick-nightly-next-signer must wait for {build_job} before choosing a signer")
 if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
     failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
 pick_if = str(PICK_JOB.get("if", ""))
