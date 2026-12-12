@@ -28,34 +28,19 @@ public struct PaletteUiScene {
             : ThemeInput(background: ThemeRGB(hex: 0xF4F6FA), foreground: ThemeRGB(hex: 0x202733))
         scope.setOverride(ThemeSpec("Palette fixture"), input: input, animated: false)
         var page = palette.commandsPage()
-        // Keep the fixture's real registry rows visible even when the shell host has no ranker
-        // bridge. The app's command page still filters typed queries normally.
         page.initialQuery = "tab"
-        page.filtersByQuery = false
         palette.show(page: page)
         if let panel = palette.visiblePanel,
            let content = panel.contentView as? PaletteContentView {
             scope.adopt(panel)
-            // The existing Reduce Transparency material gives bitmap capture a solid backdrop.
-            content.glass.materialOverride = .opaque
             panel.backgroundColor = .windowBackgroundColor
-            FocusRoute(.system, "End editing for the Palette capture").moveKeyboard(in: panel, to: nil)
-            // The command page defers hidden providers and its first search render until the
-            // frame opened above has committed. Let that frame and its model update land before
-            // replacing the scroll host for an offscreen bitmap capture.
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
-            var settled = false
             Task { @MainActor in
                 await palette.model.settle()
-                settled = true
+                guard panel.isVisible else { return }
+                content.render()
+                FocusRoute(.system, "End editing for the Palette capture").moveKeyboard(in: panel, to: nil)
+                content.prepareForOffscreenCapture()
             }
-            while !settled {
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-            }
-            // Observation schedules view updates on the main actor. The model is settled above, so apply the
-            // settled rows synchronously before replacing the scroll host for bitmap capture.
-            content.render()
-            content.prepareForOffscreenCapture()
         }
         return [registry, palette, scope]
     }

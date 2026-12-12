@@ -37,7 +37,6 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     private var placeholder = ""
     /// The text width the placeholder was last fitted to.
     private var placeholderWidth: CGFloat = 0
-
     private var style: PaletteScopeChipStyle = .token
     private var depth = 0
     private var isLoading = false

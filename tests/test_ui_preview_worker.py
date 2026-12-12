@@ -1974,6 +1974,11 @@ class StringsTests(unittest.TestCase):
                 if argv[0] == "git":
                     return real(argv, *a, **k)
                 calls.append(argv[1])
+                if argv[1] == "install":
+                    for relative_path in w.GALLERY_GENERATED_ARTIFACTS:
+                        artifact = tree / relative_path
+                        artifact.parent.mkdir(parents=True, exist_ok=True)
+                        artifact.touch()
                 return ""
 
             w.run = fake_run

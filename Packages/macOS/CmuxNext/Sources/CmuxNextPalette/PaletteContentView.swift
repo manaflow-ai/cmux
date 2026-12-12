@@ -287,32 +287,17 @@ final class PaletteContentView: NSView {
     /// AppKit bitmap capture does not composite the scroll mask and backdrop the way the window server does.
     /// Keep the real search bar and table, using the same frames and insets without those effects.
     func prepareForOffscreenCapture() {
+        // The footer has its own glass effect, independent of the panel material. Use the
+        // opaque path for both so the bitmap needs no window-server compositing.
+        glass.materialOverride = .opaque
+        footer.reduceTransparency = .alwaysOpaque
+        footer.needsLayout = true
         fieldBlur.isHidden = true
         list.removeFromSuperview()
         body.replaceSubview(listHost, with: list)
         needsLayout = true
         searchBar.needsLayout = true
         layoutSubtreeIfNeeded()
-        // Reparenting the scroll view bypasses the window-backed layout pass that normally
-        // tiles its clip and document views. Force that pass before bitmap capture so the
-        // table gets a non-zero frame and asks for its visible cells.
-        list.tile()
-        list.layoutSubtreeIfNeeded()
-        list.documentView?.layoutSubtreeIfNeeded()
-        list.prepareForOffscreenCapture()
-
-        // `cacheDisplay` can reuse a view's backing cache when a subtree was laid out off-window.
-        // Paint every descendant once after the reparenting, including text fields and table cells.
-        func displayTree(_ view: NSView) {
-            view.needsLayout = true
-            view.layoutSubtreeIfNeeded()
-            for child in view.subviews { displayTree(child) }
-            view.needsDisplay = true
-            // `displayIfNeeded` skips windowless views. `display(_:)` forces their drawRect into
-            // the backing store that `cacheDisplay` composites later.
-            view.display(view.bounds)
-        }
-        displayTree(body)
     }
     #endif
 
