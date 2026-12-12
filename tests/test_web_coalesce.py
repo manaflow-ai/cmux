@@ -13,6 +13,7 @@ import inspect
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -634,9 +635,16 @@ class WorkflowTests(unittest.TestCase):
         # a commit that routes the suite only through the bundle inputs is never a candidate.
         step = next(s for s in self.web["jobs"]["web-bisect"]["steps"] if s.get("name") == "Bisect the new webview reds")
         runner = step["env"]["WEB_BISECT_RUNNER"].replace("${{ runner.temp }}", "")
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as tree:
             script = step["run"][:step["run"].index("shopt -s nullglob")]  # the copy, not the bisect
-            subprocess.run(["bash", "-euc", script], cwd=ROOT, check=True,
+            # The job copies from the checkout with cmux-infra's ci-stable scripts/ci laid over it (RFD 0284), which can
+            # hold scripts this repo's copy lacks (playwright-install.sh). Copy from a tree of the files the step names:
+            # the repo's file where it has one, an empty stand-in for an overlay-only one, which no layout check reads.
+            for name in set(re.findall(r"\bscripts/\S+", script)):
+                dest = Path(tree, name)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes((ROOT / name).read_bytes() if (ROOT / name).is_file() else b"")
+            subprocess.run(["bash", "-euc", script], cwd=tree, check=True,
                            env=dict(os.environ, RUNNER_TEMP=tmp, WEB_BISECT_RUNNER=tmp + runner))
             spec = importlib.util.spec_from_file_location("copied_web_subareas", Path(tmp + runner, "web_subareas.py"))
             copied = importlib.util.module_from_spec(spec)
