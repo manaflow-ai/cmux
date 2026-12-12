@@ -2,6 +2,13 @@
 # nightly.yml build-nightly-app: "Build nightly app (Release)". Moved out of the workflow to keep nightly.yml under
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 set -euo pipefail
+# One "nightly build phase:" line per phase of this step (build-phase.sh); a build tree without it times nothing.
+if [[ -f scripts/ci/nightly-steps/build-phase.sh ]]; then
+  # shellcheck source=scripts/ci/nightly-steps/build-phase.sh
+  source scripts/ci/nightly-steps/build-phase.sh
+else
+  nightly_phase() { :; }
+fi
 # The asset catalog compile leaves Xcode's ibtoold running, detached, with this job's environment, for about a
 # minute after xcodebuild returns; nightly-next-one's check before the signing secrets then counted two of them
 # (run 43431310245). This step ends the build daemons it started however it exits (refuse_stray_processes.py).
@@ -11,7 +18,42 @@ end_build_daemons() {
     python3 "$end_build_daemons_script" --end-build-daemons || true
   fi
 }
-trap end_build_daemons EXIT
+hedge_watcher=""
+trap 'end_build_daemons; [[ -z "$hedge_watcher" ]] || kill "$hedge_watcher" 2>/dev/null || true' EXIT
+# Fail fast (Leo, 2026-12-04: "why couldnt we fail faster there?"): a Release compile that fails on a compiler error
+# alerts at once, naming the error line and the merged PRs since the last golden commit (nightly_golden.py), and the
+# hedge, which builds the same commit and would fail the same way, ends its build when the primary did. The macOS
+# matrix is another job and runs on.
+nightly_fail_fast() { # LOG
+  [[ "${BUILD_TRACK:-}" == nightly-next && "${GITHUB_JOB:-}" == nightly-next-one && -f scripts/ci/nightly_golden.py ]] || return 0
+  python3 -I scripts/ci/nightly_golden.py error-line --log "$1" | grep -q . || return 0
+  python3 -I scripts/ci/nightly_golden.py alert --sha "$(git rev-parse HEAD 2>/dev/null || echo "${GITHUB_SHA:-}")" \
+    --log "$1" --source "nightly primary build" || true
+}
+kill_descendants() { # PID
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do
+    [[ "$c" == "$hedge_watcher" ]] && continue
+    kill_descendants "$c"
+    kill -TERM "$c" 2>/dev/null || true
+  done
+}
+hedge_marker="${RUNNER_TEMP:-/tmp}/hedge-primary-compile-failed"
+rm -f "$hedge_marker"
+if [[ "${GITHUB_JOB:-}" == nightly-next-hedge && -f scripts/ci/nightly_golden.py ]]; then
+  main_pid=$$
+  (
+    while sleep 20; do
+      if python3 -I scripts/ci/nightly_golden.py watch-primary; then
+        echo "::warning title=hedge build ended::the primary build failed on a compiler error; this build has the same input and the same error"
+        : > "$hedge_marker"
+        kill_descendants "$main_pid"
+        exit 0
+      fi
+    done
+  ) &
+  hedge_watcher=$!
+fi
 # cx-f58x: compile out browser-import code as `decide` chose (the
 # notary tests, and every nightly-next build when nightly.yml sets
 # NIGHTLY_NEXT_BROWSER_DATA_IMPORT=compiled-out).
@@ -26,12 +68,35 @@ if [[ -n "$SWIFT_IMPORT_FLAGS" ]]; then
   [[ "$SWIFT_IMPORT_FLAGS" =~ ^(-DCMUX_NO_[A-Z_]+ ?)+$ ]] || { echo "unexpected import flags: $SWIFT_IMPORT_FLAGS" >&2; exit 1; }
   swift_defines="$SWIFT_IMPORT_FLAGS"
 fi
+enable_blocking_checks=0
 if [[ "${BUILD_TRACK:-}" == nightly-next ]]; then
-  # cmux NEXT Nightly carries the main-thread blocking detector, record only
-  # (scripts/cmux-next/lib/nightly-swift-defines.sh, plans/cmux-next/threading-model.md).
+  enable_blocking_checks=1
+elif [[ "${BUILD_TRACK:-}" == rc ]]; then
+  if [[ -n "${RC_ARM64_REUSE_DIR:-}" ]] || grep -q 'isEnabledForReleaseChecks' Packages/macOS/CmuxNext/Sources/CmuxNextCompat/Threading/BlockingViolationTable.swift 2>/dev/null; then
+    enable_blocking_checks=1
+  fi
+fi
+if [[ "$enable_blocking_checks" == 1 ]]; then
+  # cmux NEXT Nightly and RC compile with the main-thread blocking detector so both tracks produce
+  # identical arm64 binaries (scripts/cmux-next/lib/nightly-swift-defines.sh, plans/cmux-next/threading-model.md);
+  # BlockingViolationTable gates runtime activation on bundle identity so RC stays quiet.
   # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
   source scripts/cmux-next/lib/nightly-swift-defines.sh
   swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
+fi
+if [[ "${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc ]]; then
+  # Never ship a nightly-next or cmux-next RC build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
+  # (2026-12-02: Nightly linked an old fallback_op after #72273 merged and broke move-to-cloud).
+  # The committed pin trails the tip by a release by design (pin-app-ffi-on-base.sh), so this check alone failed every
+  # nightly from its merge (2026-12-03 02:32Z to 05:14Z, none published). A stale pin is moved, in this build's tree
+  # only, to the published release of HEAD's FFI sources, or, when that release is not out, to a CCmuxAppFFI this
+  # build compiles from the checkout (nightly-app-ffi-tip-pin.sh). The check runs again.
+  if [[ "${CMUX_SKIP_APP_FFI_OP_PIN:-0}" != 1 ]]; then
+    if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
+      bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
+      python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
+    fi
+  fi
 fi
 # The live code variant (app-build-live-code.sh): every CmuxNext target unoptimized, testable and a
 # file at a time, linked with its symbols exported (and, on the relink, the listed ones interposable).
@@ -58,15 +123,24 @@ fi
 # cmux NEXT Nightly's Release Swift for size, hot targets at -O (scripts/cmux-next/lib/swift-size-opt.sh).
 # The classic tracks keep their optimization, and the live code variant sets its own.
 size_opt_args=()
-if [[ "${BUILD_TRACK:-}" == nightly-next && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
+if [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
   # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
   source scripts/cmux-next/lib/swift-size-opt.sh
   while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
 fi
 notary_test_flags=(${size_opt_args[@]+"${size_opt_args[@]}"} ${live_code_args[@]+"${live_code_args[@]}"} "${notary_test_flags[@]}")
+rc_arm64_reuse=0
 if [[ "$NIGHTLY_COMPILE_ARCHS" == "arm64" ]]; then
   archs="arm64"
   only_active="YES"
+elif [[ "${BUILD_TRACK:-}" == rc && -n "${RC_ARM64_REUSE_DIR:-}" && -f "${RC_ARM64_REUSE_DIR}/cmux.app/Contents/MacOS/cmux" ]]; then
+  # Packaging-only RC reuse: nightly-next already compiled an identical-input arm64 cmux.app.
+  # Compile only the x86_64 slice here, then lipo-merge with the reused arm64 bundle before
+  # finish_host_build (falling back to a full universal build if the merge hits any mismatch).
+  rc_arm64_reuse=1
+  archs="x86_64"
+  only_active="NO"
+  echo "::notice title=RC arm64 reuse::compiling x86_64 only and lipo-merging reused arm64 cmux.app from $RC_ARM64_REUSE_DIR"
 else
   archs="arm64 x86_64"
   only_active="NO"
@@ -76,7 +150,7 @@ fi
 # a failed prebuild leaves the work to the phases. Cargo, rustup and CEF
 # roots come from the job's HOME so the bytes match a Blacksmith build
 # (build 74986f8b recorded /Users/cmux paths).
-if [ "${BUILD_TRACK:-}" = nightly-next ]; then
+if [ "${BUILD_TRACK:-}" = nightly-next ] || [ "${BUILD_TRACK:-}" = rc ]; then
   export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
   export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
   CMUX_CEF_CACHE_DIR="${CMUX_CEF_CACHE_DIR:-$(scripts/cmux-next/cef-cache-root.sh)}"
@@ -88,13 +162,22 @@ fi
 # Reuse the managed fleet CAS; unavailable nodes keep the local cache.
 fleet_cache_settings=()
 local_cache_settings=()
-while IFS= read -r setting; do
-  fleet_cache_settings+=("$setting")
-  case "$setting" in
-    COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
-    *) local_cache_settings+=("$setting") ;;
-  esac
-done < <(CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" bash scripts/ci/fleet-compilation-cache.sh)
+# read_compilation_cache_settings [SOURCE_ROOT DERIVED_DATA]: the cache settings, with the prefix maps naming the tree
+# the build compiles and its DerivedData (fleet-compilation-cache.sh maps this checkout when none is given).
+read_compilation_cache_settings() {
+  fleet_cache_settings=()
+  local_cache_settings=()
+  local setting
+  while IFS= read -r setting; do
+    fleet_cache_settings+=("$setting")
+    case "$setting" in
+      COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
+      *) local_cache_settings+=("$setting") ;;
+    esac
+  done < <(env CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" \
+    ${1:+"CMUX_FLEET_CAS_REPO_ROOT=$1"} ${2:+"CMUX_FLEET_CAS_DERIVED_DATA=$2"} bash scripts/ci/fleet-compilation-cache.sh)
+}
+read_compilation_cache_settings
 # Which cache the first build uses, for the job summary (release-build-summary.sh).
 if [[ "${DECIDE_COLD_CACHE_DISABLE:-}" == 1 ]]; then
   build_cache=cold
@@ -120,46 +203,96 @@ for setting in "${fleet_cache_settings[@]}"; do
 done
 while [[ ! -d "$cas_dir" && "$cas_dir" == /?* ]]; do cas_dir="${cas_dir%/*}"; done
 cas_free_kib="$(df -Pk "${cas_dir:-/}" 2>/dev/null | awk 'NR==2 {print $4}')" || cas_free_kib=""
-if [[ "${BUILD_TRACK:-}" == nightly-next && "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
+if [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "$cas_free_kib" =~ ^[0-9]+$ ]] && (( cas_free_kib >= 60 * 1024 * 1024 )); then
   cas_limit_bytes=10737418240
 fi
 echo "compilation cache limit: $cas_limit_bytes bytes (${cas_free_kib:-unknown} KiB free under ${cas_dir:-/})" >&2
+nightly_phase "setup (FFI pin check, Swift defines, cache settings)"
 # One build root per nightly Mac when this slot keeps build state (app-host-build-root.sh).
 # shellcheck source=scripts/ci/nightly-steps/app-host-build-root.sh
 source scripts/ci/nightly-steps/app-host-build-root.sh
+nightly_phase "host build root (source clone, DerivedData decision)"
+# The host build root compiles HOST_ROOT/src into HOST_ROOT/DerivedData, not this checkout: map those, so every compile
+# key holds /^repo and /^dd paths instead of this Mac's own (run 48480828323 mapped the workspace while the compiler read
+# host/src, so no key of it could replay on another Mac or for another user).
+if [[ -n "${host_root:-}" && "$build_root" != "$PWD" && "$derived_data" == /* ]]; then
+  read_compilation_cache_settings "$build_root" "$derived_data"
+fi
 # Every binary artifact (Iroh, Sentry-Dynamic, WebRTC, CCmuxAppFFI) is in this tree's own SourcePackages before the
 # build: one missing or recorded in another tree drops the artifact state and resolves again
 # (spm_artifact_preflight.py). The project's local packages are read from cmux.xcodeproj, since the seeded tree
 # has no workspace-state.json to name them.
-(
+# A dead or half-dead github.com egress proxy on the mini: probed first, and a resolve that failed on it runs once
+# more, direct; the build below inherits the route (github-egress-direct.sh).
+# shellcheck source=scripts/ci/github-egress-direct.sh
+source scripts/ci/github-egress-direct.sh
+github_egress_probe >&2
+# Seed the build root's own SwiftPM cache before any resolve. The resolve and the build pass -packageCachePath
+# BUILD_ROOT/.spm-cache/.package-cache, so SwiftPM reads that directory's artifacts/, never the account's default
+# cache. A CCmuxAppFFI compiled from the checkout (nightly-app-ffi-tip-pin.sh) is pinned to a release URL that does
+# not exist yet: seeded only into the default cache, the resolve downloaded it, got 404 and the nightly stopped
+# (run 47487073551, a fleet mini, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
+# seed links every binary artifact of the graph (that one, WebRTC, GhosttyNextKit, ...) from the store into the
+# build root's cache: hard links, no download when the store has them. It never fails the step; the resolve below
+# fetches whatever it missed.
+seed_build_root_package_cache() {
+  local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
+  [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source scripts/ci/lib/swiftpm-seed.sh
+  swiftpm_seed_package_cache "$build_root" "$build_root/.spm-cache/.package-cache"
+  # A from-source CCmuxAppFFI and its published archive can carry different checksums at the same URL.
+  # Verify the pinned archive and clear the superseded workspace record before SwiftPM resolves it.
+  python3 "$seed" --prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache" || \
+    echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
+}
+seed_build_root_package_cache >&2
+nightly_phase "package cache seed"
+spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"
+spm_artifact_preflight() (
   cd "$build_root"
   python3 scripts/ci/spm_artifact_preflight.py .spm-cache --xcodeproj cmux.xcodeproj \
     --resolved cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved -- \
     xcodebuild -resolvePackageDependencies -scheme cmux \
     -clonedSourcePackagesDirPath .spm-cache \
     -packageCachePath "$PWD/.spm-cache/.package-cache"
-) >&2
+)
+if ! spm_artifact_preflight 2>&1 | tee "$spm_preflight_log" >&2; then
+  github_egress_retry_direct "$spm_preflight_log" >&2 || { rm -f "$spm_preflight_log"; exit 1; }
+  spm_artifact_preflight >&2
+fi
+rm -f "$spm_preflight_log"
+# shellcheck source=scripts/ci/lib/compile-output-cache.sh
+source scripts/ci/lib/compile-output-cache.sh
+if declare -F nightly_phase >/dev/null 2>&1; then
+  nightly_phase "package preflight (xcodebuild -resolvePackageDependencies)"
+fi
+# run_release_build 0: the fleet cache; 1: Xcode's local cache; 2: no compilation cache at all.
 run_release_build() (
   local disable_fleet_cache="${1:-0}"
   local settings=()
-  if [[ "$disable_fleet_cache" != 1 ]]; then
+  local caching=YES
+  if [[ "$disable_fleet_cache" == 2 ]]; then
+    caching=NO
+  elif [[ "$disable_fleet_cache" != 1 ]]; then
     settings=("${fleet_cache_settings[@]}")
   else
     settings=("${local_cache_settings[@]}")
   fi
   cd "$build_root"
+  cmux_compile_cache_run root-nightly "$PWD" "$derived_data/Build/Products/Release" cmux.app -- \
   python3 scripts/ci/run-with-helper-prebuild.py \
     --derived-data "$derived_data" --configuration Release --archs "$archs" \
     --log "$RUNNER_TEMP/helper-prebuild.log" -- \
   ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
-    env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -scheme cmux -configuration Release -derivedDataPath "$derived_data" \
+    env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived_data" \
     -destination 'generic/platform=macOS' \
     -clonedSourcePackagesDirPath .spm-cache \
     -packageCachePath "$PWD/.spm-cache/.package-cache" \
     -showBuildTimingSummary \
     ARCHS="$archs" \
     ONLY_ACTIVE_ARCH="$only_active" \
-    COMPILATION_CACHE_ENABLE_CACHING=YES \
+    COMPILATION_CACHE_ENABLE_CACHING="$caching" \
     COMPILATION_CACHE_LIMIT_SIZE="$cas_limit_bytes" \
     ${settings[@]+"${settings[@]}"} \
     COMPILER_INDEX_STORE_ENABLE=NO \
@@ -174,6 +307,36 @@ summarize_release_build() {
 # The host root's products go to this workspace while the lock is still held.
 finish_host_build() {
   [[ -z "$host_root" ]] || python3 scripts/ci/nightly_build_state.py finish-host "$host_root"
+}
+# When RC compiled x86_64 only against a reused arm64 cmux.app, lipo-merge the two into a
+# universal bundle in $derived_data/Build/Products/Release while the host lock is still held.
+# Any unexpected mismatch falls back cleanly to a full universal build.
+finalize_release_products() {
+  if [[ "$rc_arm64_reuse" == 1 ]]; then
+    local x86_products="$derived_data/Build/Products/Release"
+    if [[ "$x86_products" != /* ]]; then
+      x86_products="$build_root/$x86_products"
+    fi
+    if python3 scripts/ci/lipo_merge_app_bundles.py \
+        --arm64-products "$RC_ARM64_REUSE_DIR" \
+        --x86-64-products "$x86_products"; then
+      nightly_phase "lipo merge arm64 + x86_64"
+    else
+      echo "::warning title=RC arm64 reuse fallback::lipo merge with reused arm64 app failed; falling back to a full universal build"
+      rm -rf "$x86_products/cmux.app"
+      rc_arm64_reuse=0
+      archs="arm64 x86_64"
+      only_active="NO"
+      set +e
+      run_release_build 0 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-universal-fallback.log"
+      local fallback_status=${PIPESTATUS[0]}
+      nightly_phase "universal fallback xcodebuild (status $fallback_status)"
+      set -e
+      [[ "$fallback_status" -eq 0 ]] || { fail_host_build "$fallback_status"; exit "$fallback_status"; }
+      summarize_release_build "$RUNNER_TEMP/nightly-release-build-universal-fallback.log" "$build_cache"
+    fi
+  fi
+  finish_host_build
 }
 # A build xcodebuild ended with a failure (status 65) lets the next one build on what it finished, once
 # (nightly_build_state.py fail_host); any other status leaves the build unfinished, so the next one is clean.
@@ -200,8 +363,14 @@ fi
 set +e
 run_release_build 0 2>&1 | tee "$RUNNER_TEMP/nightly-release-build.log"
 release_status=${PIPESTATUS[0]}
+nightly_phase "xcodebuild (status $release_status)"
 set -e
+if [[ -e "$hedge_marker" ]]; then fail_host_build "$release_status"; exit 3; fi
+# A compiler error is the commit's, so the alert goes out now, before the one retry below (a retry on another cache
+# fails the same way on a real error).
+[[ "$release_status" -eq 0 ]] || nightly_fail_fast "$RUNNER_TEMP/nightly-release-build.log"
 release_retry=""
+retry_mode=1
 # Status 124: run-xcodebuild-with-diagnostics.sh ended a build that had stopped. In run 43673773157 the build
 # service deadlocked and held the nightly-next slot for hours. A new build service gets one more try.
 if [[ "$release_status" -eq 124 ]]; then
@@ -210,24 +379,37 @@ elif [[ "$release_status" -ne 0 && "$build_cache" == fleet ]]; then
   release_retry="the Release build failed on the managed fleet compilation cache"
 elif [[ "$release_status" -ne 0 ]] && cmux_next_runtime_cas_failed "$RUNNER_TEMP/nightly-release-build.log"; then
   release_retry="the compilation cache failed"
+# Xcode's build service crashed ("Build again to continue"; run 46020152626): a compile error never
+# prints that line, so the retry is one more build with a new build service, not a masked red.
+elif [[ "$release_status" -ne 0 ]] && cmux_next_build_service_crashed "$RUNNER_TEMP/nightly-release-build.log"; then
+  release_retry="Xcode's build service crashed"
+fi
+# Xcode 27.2's build service crashes replaying a cached compile's diagnostics (swiftscan_cache_replay_compilation >
+# replayCachedDiagnostics > bad_optional_access), on the local cache as on the fleet one: nightly-next runs
+# 46024218260, 46026219141 and 46033303025, the last after its local CAS was emptied. A cached retry replays the
+# same entries, so a crashed build service's retry, whichever cache the first build used, builds without one.
+if [[ -n "$release_retry" ]] && cmux_next_build_service_crashed "$RUNNER_TEMP/nightly-release-build.log"; then
+  retry_mode=2
 fi
 if [[ -n "$release_retry" ]]; then
-  echo "::warning::$release_retry (status $release_status); retrying the Release build once with the local cache"
+  echo "::warning::$release_retry (status $release_status); retrying the Release build once $([[ $retry_mode == 2 ]] && echo 'without the compilation cache' || echo 'with the local cache')"
   # The one retry. Its failure ends the step red; there is no third build.
   set +e
-  run_release_build 1 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"
+  run_release_build "$retry_mode" 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"
   retry_status=${PIPESTATUS[0]}
+  nightly_phase "xcodebuild retry (status $retry_status)"
   set -e
+  if [[ -e "$hedge_marker" ]]; then fail_host_build "$retry_status"; exit 3; fi
   if [[ "$retry_status" -eq 124 ]]; then
     stall_samples="$(find "$CMUX_XCODEBUILD_STALL_DIR" -name '*.sample.txt' 2>/dev/null | sort | paste -sd' ' - || true)"
     echo "::error::the Release build stalled again on its retry, with a new build service; the build service's stacks: ${stall_samples:-none taken (see $CMUX_XCODEBUILD_STALL_DIR)}"
   fi
   [[ "$retry_status" -eq 0 ]] || { fail_host_build "$retry_status"; exit "$retry_status"; }
   summarize_release_build "$RUNNER_TEMP/nightly-release-build-retry.log" "$([[ $build_cache == fleet ]] && echo fallback || echo "$build_cache")"
-  finish_host_build
+  finalize_release_products
 elif [[ "$release_status" -eq 0 ]]; then
   summarize_release_build "$RUNNER_TEMP/nightly-release-build.log" "$build_cache"
-  finish_host_build
+  finalize_release_products
 else
   fail_host_build "$release_status"
   exit "$release_status"

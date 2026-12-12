@@ -6,54 +6,8 @@ import { KeyboardScope } from "../../ui/KeyboardScope";
 import { IllustratedEmpty } from "../../ui/EmptyState/IllustratedEmpty";
 import { SenderIdentityLabel } from "./SenderIdentityLabel";
 import { resolveSenderIdentity } from "./senderIdentity";
-import {
-  activityTime,
-  listed,
-  sessionTitle,
-  sessionMark,
-  type AcpmuxSessionEntry,
-  type SessionMark,
-  withoutChildren,
-} from "./sessionList";
-
-export type ChiefMascot =
-  | "fox"
-  | "machine"
-  | "machine-cyan"
-  | "machine-blue"
-  | "moon"
-  | "moon-blue"
-  | "mochi"
-  | "captain"
-  | "sprout"
-  | "bolt"
-  | "fox-arctic"
-  | "machine-violet"
-  | "machine-gold"
-  | "moon-rose"
-  | "orb"
-  | "orb-spark"
-  | "orb-hood";
-
-const CHIEF_MASCOTS: Record<ChiefMascot, string> = {
-  fox: new URL("./mascots/ChiefMascotFox.png", import.meta.url).href,
-  machine: new URL("./mascots/ChiefMascotMachine.png", import.meta.url).href,
-  "machine-cyan": new URL("./mascots/ChiefMascotMachineCyan.png", import.meta.url).href,
-  "machine-blue": new URL("./mascots/ChiefMascotMachineBlue.png", import.meta.url).href,
-  moon: new URL("./mascots/ChiefMascotMoon.png", import.meta.url).href,
-  "moon-blue": new URL("./mascots/ChiefMascotMoonBlue.png", import.meta.url).href,
-  mochi: new URL("./mascots/ChiefMascotMochi.png", import.meta.url).href,
-  captain: new URL("./mascots/ChiefMascotCaptain.png", import.meta.url).href,
-  sprout: new URL("./mascots/ChiefMascotSprout.png", import.meta.url).href,
-  bolt: new URL("./mascots/ChiefMascotBolt.png", import.meta.url).href,
-  "fox-arctic": new URL("./mascots/ChiefMascotFoxArctic.png", import.meta.url).href,
-  "machine-violet": new URL("./mascots/ChiefMascotMachineViolet.png", import.meta.url).href,
-  "machine-gold": new URL("./mascots/ChiefMascotMachineGold.png", import.meta.url).href,
-  "moon-rose": new URL("./mascots/ChiefMascotMoonRose.png", import.meta.url).href,
-  orb: new URL("./mascots/ChiefMascotOrb.png", import.meta.url).href,
-  "orb-spark": new URL("./mascots/ChiefMascotOrbSpark.png", import.meta.url).href,
-  "orb-hood": new URL("./mascots/ChiefMascotOrbHood.png", import.meta.url).href,
-};
+import { sessionTitle, sessionMark, type AcpmuxSessionEntry, type SessionMark } from "./sessionList";
+import { ChiefRanking } from "./sessionReaders";
 
 export type ChiefDockProps = {
   sessions: readonly AcpmuxSessionEntry[];
@@ -63,28 +17,12 @@ export type ChiefDockProps = {
   onMoveToTab(sessionId: string): void;
   queueCounts?: ReadonlyMap<string, number>;
   steeringIds?: ReadonlySet<string>;
-  mascot?: ChiefMascot;
   /** Keep the compact rail as the default; the gallery opts in to the open showcase state. */
   defaultExpanded?: boolean;
 };
 
 const MAX_CARDS = 4;
 type ChiefStatus = "streaming" | "attention" | "error" | "complete" | "unread" | "idle";
-
-const urgency = (session: AcpmuxSessionEntry, selected: boolean): number => {
-  switch (sessionMark(session, selected)) {
-    case "input":
-      return 5;
-    case "error":
-      return 4;
-    case "running":
-      return 3;
-    case "unread":
-      return 2;
-    default:
-      return 1;
-  }
-};
 
 const status = (session: AcpmuxSessionEntry, selected: boolean): ChiefStatus => {
   const mark = sessionMark(session, selected);
@@ -121,32 +59,26 @@ export function ChiefDock({
   onMoveToTab,
   queueCounts,
   steeringIds,
-  mascot = "orb",
   defaultExpanded = false,
 }: ChiefDockProps) {
   const t = useT();
   const [attached, setAttached] = useState(true);
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const mascotButton = useRef<HTMLButtonElement>(null);
-  const ranked = useMemo(
-    () =>
-      withoutChildren(sessions.filter(listed)).sort(
-        (left, right) =>
-          urgency(right, right.sessionId === currentId) - urgency(left, left.sessionId === currentId) ||
-          (activityTime(right) ?? 0) - (activityTime(left) ?? 0),
-      ),
-    [currentId, sessions],
+  const expandButton = useRef<HTMLButtonElement>(null);
+  // Kept as the list changes (sessionReaders.ts): a chat's change moves that chat, not a sort of every chat.
+  // Every chat that waits counts in `attention`, also one past the four cards drawn.
+  const [ranking] = useState(() => new ChiefRanking());
+  const { cards, attention } = useMemo(
+    () => ranking.read(sessions, currentId, MAX_CARDS),
+    [currentId, ranking, sessions],
   );
-  const cards = ranked.slice(0, MAX_CARDS);
-  // Every chat that waits counts, also one past the four cards drawn.
-  const attention = ranked.filter((session) => urgency(session, session.sessionId === currentId) >= 4).length;
   const cardsRef = useRef<HTMLDivElement>(null);
   // Folding makes the cards inert: focus on one of them (a card's close, Escape) moves to the
-  // mascot instead of dropping to the page.
+  // rail's expand button instead of dropping to the page.
   const fold = () => {
     const active = cardsRef.current?.ownerDocument.activeElement;
     setExpanded(false);
-    if (active && cardsRef.current?.contains(active)) mascotButton.current?.focus();
+    if (active && cardsRef.current?.contains(active)) expandButton.current?.focus();
   };
   // Escape folds an open dock; a folded one leaves Escape to the window (the Quick Composer closes
   // on it). Like useEscapeToDismiss, a modified Escape or one that ends an IME composition is not it.
@@ -158,7 +90,7 @@ export function ChiefDock({
     event.preventDefault();
     event.stopPropagation();
     fold();
-    mascotButton.current?.focus();
+    expandButton.current?.focus();
   };
   return (
     <aside
@@ -174,7 +106,7 @@ export function ChiefDock({
         <div ref={cardsRef} className="acpmux-chief-dock-cards" aria-hidden={!expanded} inert={!expanded}>
           <div className="acpmux-chief-dock-stack">
             {cards.length === 0 && (
-              // A compact line and New Chat, no art: the dock already draws the Chief right below.
+              // A compact line and New Chat, no art: the dock is a compact surface.
               <IllustratedEmpty
                 className="acpmux-chief-dock-empty"
                 layout="beside"
@@ -209,7 +141,8 @@ export function ChiefDock({
                   targets="own"
                 >
                   <article
-                    className="acpmux-chief-card"
+                    className="acpmux-chief-card ui-glass"
+                    data-glass-level="popover"
                     data-selected={selected}
                     data-status={cardStatus}
                     data-steering={steering ? "true" : undefined}
@@ -272,23 +205,8 @@ export function ChiefDock({
             })}
           </div>
         </div>
-        <div className="acpmux-chief-dock-mascot-wrap">
-          <button
-            ref={mascotButton}
-            type="button"
-            className="acpmux-chief-dock-mascot"
-            aria-label={t("header.agentChat")}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((value) => !value)}
-          >
-            <img src={CHIEF_MASCOTS[mascot]} alt="" aria-hidden="true" />
-            {attention > 0 && (
-              <span className="acpmux-chief-dock-badge" aria-label={`${attention}`}>
-                {attention}
-              </span>
-            )}
-          </button>
-          <div className="acpmux-chief-dock-rail">
+        <div className="acpmux-chief-dock-rail-wrap">
+          <div className="acpmux-chief-dock-rail ui-glass" data-glass-level="popover">
             <button
               type="button"
               className="acpmux-chief-dock-tool"
@@ -307,6 +225,7 @@ export function ChiefDock({
               <Icon name="link.open.newtab" size={20} />
             </button>
             <button
+              ref={expandButton}
               type="button"
               className="acpmux-chief-dock-tool"
               aria-label={expanded ? t("render.collapse") : t("render.expand")}
@@ -314,6 +233,11 @@ export function ChiefDock({
               onClick={() => setExpanded((value) => !value)}
             >
               <Icon name="disclosure.collapsed" size={20} className="acpmux-chief-dock-collapse-mark" />
+              {attention > 0 && (
+                <span className="acpmux-chief-dock-badge" aria-label={`${attention}`}>
+                  {attention}
+                </span>
+              )}
             </button>
           </div>
         </div>

@@ -59,7 +59,7 @@ const running: ComputerUsePreview = { session: "cua_t1", app: "Calculator", done
 async function render(container: HTMLElement, preview: ComputerUsePreview | null) {
   await act(async () => {
     root ??= createRoot(container);
-    root.render(<ComputerUsePreviewCard preview={preview} onOpen={() => undefined} onClose={() => undefined} />);
+    root.render(<ComputerUsePreviewCard preview={preview} onClose={() => undefined} />);
   });
 }
 
@@ -105,9 +105,7 @@ test("a card that comes back during the exit stays", async () => {
   await render(container, next);
   await act(async () => exit.end());
   expect(card(container)?.hasAttribute("data-leaving")).toBe(false);
-  expect(container.querySelector("button")?.getAttribute("aria-label")).toBe(
-    "Calculator, live. Open in Agent Activity",
-  );
+  expect(container.querySelector("button")?.getAttribute("aria-label")).toBe("Calculator, live");
 });
 
 test("a new frame shows only once it has decoded, and the one before stays until then", async () => {
@@ -132,4 +130,25 @@ test("a new frame shows only once it has decoded, and the one before stays until
   expect(img()).toBe(third);
   await act(async () => decodes.at(-2)!());
   expect(img()).toBe(third);
+});
+
+test("clicking the card body does not resize it; the expand button enlarges and shrinks it", async () => {
+  const container = installDom();
+  const clicked = { ...running, session: "cua_clicks" };
+  await render(container, clicked);
+  const body = () => container.querySelector<HTMLButtonElement>(".acpmux-cu-preview__open")!;
+  const expand = () => container.querySelector<HTMLButtonElement>(".acpmux-cu-preview__full")!;
+  expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
+  // Clicking the body never resizes the card.
+  await act(async () => body().click());
+  expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
+  // Clicking the expand button enlarges and shrinks it as a floating card.
+  await act(async () => expand().click());
+  expect(card(container)?.hasAttribute("data-expanded")).toBe(true);
+  expect(body().getAttribute("aria-expanded")).toBe("true");
+  await act(async () => expand().click());
+  expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
+  await act(async () => expand().click());
+  await render(container, { ...running, session: "cua_clicks_next" });
+  expect(card(container)?.hasAttribute("data-expanded")).toBe(false);
 });

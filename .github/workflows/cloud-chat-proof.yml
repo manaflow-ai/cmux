@@ -1,8 +1,9 @@
 name: Cloud chat proof (staging and production, tagged DEV app)
-run-name: ${{ inputs.signin_pubkey != '' && format('DEV sign-in session {0}', inputs.request_id) || inputs.cleanup_machine != '' && format('Cloud machine cleanup ({0})', inputs.cleanup_machine) || inputs.paused_capture && format('Cloud paused price capture (staging, {0}){1}', inputs.build, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || inputs.matrix && format('Cloud workspace matrix ({0}, {1}){2}', inputs.build, inputs.agent, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || format('Cloud chat proof ({0}, {1}{2}){3}', inputs.build, inputs.agent, inputs.from_folder && ', from a folder' || '', inputs.request_id != '' && format(' {0}', inputs.request_id) || '') }}
+run-name: ${{ inputs.signin_pubkey != '' && format('DEV sign-in session {0}', inputs.request_id) || inputs.flow == 'github-pr-app' && format('GitHub main path recording (staging, {0}){1}', inputs.build, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || inputs.cleanup_machine != '' && format('Cloud machine cleanup ({0})', inputs.cleanup_machine) || inputs.paused_capture && format('Cloud paused price capture (staging, {0}){1}', inputs.build, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || inputs.matrix && format('{0}Cloud workspace matrix ({1}, {2}){3}', inputs.projection_kinds && 'Projection ' || '', inputs.build, inputs.agent, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || format('Cloud chat proof ({0}, {1}{2}){3}', inputs.build, inputs.agent, inputs.empty_folder && ', from an empty folder' || inputs.from_folder && ', from a folder' || '', inputs.request_id != '' && format(' {0}', inputs.request_id) || '') }}
 
 # One manual trip through a Cloud chat from one tagged DEV build of the dispatched commit, signed in as
-# the agent test account on staging and production. The bundle is built (or downloaded) once per backend job,
+# the agent test account on staging and production. Use flow=production-chat for the signed Nightly proof alone.
+# The bundle is built (or downloaded) once per backend job,
 # launched with `--cloud-backend`; each launch reads its own Stack credentials file, runs `cmux vm token create` and
 # `cmux cloud start-chat --wait`, reads the reply back and kills the machine it made. Nothing gates on
 # this proof. The evidence (each step's exit code and message, the selected API origin and reply text;
@@ -12,10 +13,11 @@ run-name: ${{ inputs.signin_pubkey != '' && format('DEV sign-in session {0}', in
 # environment (an environment's pair shadows the repository's, and a job has one environment):
 # proof-staging runs in cmux-next-vm-image-dev (the staging agent account) and proof-prod in
 # cmux-next-cloud-journey (the production agent account). Each writes its pair to a 0600 file that an
-# always() step removes; no secret passes between jobs. The verdict job passes only when both pass, so one
-# run still proves staging and production on the same build: build=published pins one release asset (id
-# and sha256, resolved in the first job, no secret) that both jobs download; build=tagged builds once in
-# proof-staging and proof-prod downloads that app bundle. Manual dispatch on feat-cmux-next only.
+# always() step removes; no secret passes between jobs. The verdict job passes only when both pass. build
+# picks the staging half's app: published pins one NEXT DEV release zip (its sha256, downloaded in the
+# first job, no secret); tagged builds this commit in proof-staging. The production half always runs the
+# published, signed cmux NIGHTLY: production refuses a dev build's space (403 build_space.not_allowed,
+# #55002), so a dev build can no longer reach it. Manual dispatch on feat-cmux-next only.
 #
 # build: published runs the same trip from the signed cmux NEXT DEV app of the cmux-next-dev release
 # instead (no build): scripts/cmux-next/dev-signin-token.py signs the agent account in and seeds the
@@ -34,6 +36,23 @@ run-name: ${{ inputs.signin_pubkey != '' && format('DEV sign-in session {0}', in
 # `cloud pause-machine`, opens the Cloud page, fails unless the machine's row says "a month while paused"
 # (cmux-platform#1150's paused_hourly_rate_usd, webviews/src/pages/cloud/cost.ts), uploads the page and window
 # images as cloud-paused-price-staging and kills the machine, as the chat proof kills its own.
+# flow: github-connect, cloud-first-chat: no Mac. Job `flow` runs that flow file (scripts/cmux-next/flows/) with
+# scripts/cmux-next/cloud-flows.ts on Linux against staging and uploads flow-<name> (flow.webm, a screenshot per
+# browser step, the step log). Leo (2026-11-20): "those steps, we ought to be able to make it more repeatable. a la ci.
+# all these things. they will be useful for testing out onboarding flows and interaction flows". A new flow is a new
+# file there and one more option of `flow`.
+# The share-two-accounts flow is gone from CI: its owner prompted a real OpenCode chat, and no LLM is called in
+# CI/CD (Lawrence, 2026-12-03). scripts/cmux-next/share-two-accounts.ts still runs by hand.
+# flow: github-pr-app: no proof chat, staging only, build=tagged only. Records cmux's GitHub main path
+# (docs/cmux-next/cloud-github-main-path-recording.md; Leo 2026-11-19: "Having all those paths be proper"): job
+# github-config first checks staging (cloud-github-config-check.py: the App's public page answers 200, and the staging
+# API's GitHub status names that App) and fails early with the reason; then proof-staging runs in
+# cmux-next-cloud-journey (the GitHub test user's CMUX_GITHUB_TEST_* and the staging pair CMUX_STAGING_STACK_*) and
+# cloud-github-main-path.py signs in, connects GitHub as the test user, installs the staging App on the test org's one
+# repository, asks a Cloud chat there for a PR and opens it, timing and counting clicks per step, with the main window
+# recorded (artifact github-main-path). proof-prod is skipped. Manual dispatch only; nothing gates on it.
+# The `flow` job and github-pr-app make no real model call and read no Claude secret: the agent's turns run on the
+# model stub (--model stub, --model-stub) with a made-up login whose cred_sha256 the stub checks reached the agent.
 # Claude login: nobody answers the start's login question in CI (cmux-cloud-start-core harness_login.rs), so the
 # chat and matrix lines pass --grant-claude-login (the launched app's own scratch cmux.json says yes to the one-time
 # consent a Release-rules build, build=published, waits for), --cache-claude-login (the repository's
@@ -88,8 +107,23 @@ on:
         required: false
         default: false
         type: boolean
+      empty_folder:
+        description: Start the chat from a new empty folder on the runner; the agent must find it projected (this_folder) and its written file must come back on Bring Back
+        required: false
+        default: false
+        type: boolean
       matrix:
         description: "Instead of the one proof chat: the Cloud workspace matrix (scripts/cmux-next/cloud-chat-matrix.py), a chat from every kind of folder, each timed and its copy checked by hash"
+        required: false
+        default: false
+        type: boolean
+      matrix_only:
+        description: "With matrix: a comma list of its cells, or kinds (RFD 0007's ten folder kinds); empty runs every cell"
+        required: false
+        default: ""
+        type: string
+      projection_kinds:
+        description: "With matrix: run the seven projected-folder kinds used by RFD 0007, including agent file actions"
         required: false
         default: false
         type: boolean
@@ -103,26 +137,45 @@ on:
         required: false
         default: false
         type: boolean
+      flow:
+        description: "chat: staging and production (or a mode above). production-chat: a signed NEXT Nightly against production. github-connect, cloud-first-chat: a Linux flow against staging, with video. github-pr-app: the GitHub main path in a tagged macOS app."
+        required: false
+        default: chat
+        type: choice
+        options: [chat, production-chat, github-connect, cloud-first-chat, github-pr-app]
 
 permissions:
+  # actions: read lets a proof job read the resolve job's artifact again by REST when download-artifact fails.
+  actions: read
   contents: read
 
 concurrency:
   group: cloud-chat-proof-${{ github.run_id }}
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cloud-chat-proof
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   signin:
     if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey != '' && inputs.signin_backend != 'production'
     # Holds the stack pair: an ephemeral Blacksmith Linux runner, never an owned pool (cloud-newlink-e2e.yml).
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     steps:
       - name: Checkout cmux
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: scripts/cmux-next
@@ -161,7 +214,7 @@ jobs:
             ${{ runner.temp }}/session/session.enc
             ${{ runner.temp }}/session/key.enc
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
 
   signin-prod:
@@ -171,11 +224,11 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     steps:
       - name: Checkout cmux
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: scripts/cmux-next
@@ -208,104 +261,195 @@ jobs:
             ${{ runner.temp }}/session/session.enc
             ${{ runner.temp }}/session/key.enc
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
   resolve:
-    # The published DEV release is a moving tag. Resolve its zip once here, as a plain output (an asset
-    # id and its sha256, no secret), so both proof jobs download and verify the same bytes.
-    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.build == 'published' || inputs.cleanup_machine != '')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    # The published DEV release is a moving tag. Resolve its zip once here (an asset id and its sha256,
+    # no secret) and copy those bytes into this run as an artifact, so both proof jobs install the same
+    # app. cmux-next-dev-daily.yml republishes the zip with --clobber every few minutes, which gives it a
+    # new asset id: a proof job that fetched the pinned id itself got 404 (run 44763099262, both jobs).
+    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.flow != 'production-chat' && (inputs.build == 'published' || inputs.cleanup_machine != '')
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
-      asset_id: ${{ steps.asset.outputs.asset_id }}
       asset_sha256: ${{ steps.asset.outputs.asset_sha256 }}
+      # The kept zip's artifact id: a proof job resuming its download needs no REST read of this run's artifacts.
+      app_artifact_id: ${{ steps.app-artifact-upload.outputs.artifact-id }}
     steps:
-      - name: Resolve the published NEXT DEV release asset
+      # The zip comes from the public release download URL, not the REST API: the 11-29 02:10Z
+      # published proofs (runs 46214572389, 46214575449) found the installation budget spent, and
+      # waiting out its reset (2669s) ran past this job's bound. The download URL spends no REST
+      # budget. The pin is this run's own sha256 of the bytes it kept, so both proof jobs install
+      # the same app; they still check the bundle id and the signature before running it.
+      - name: Download and pin the published NEXT DEV zip
         id: asset
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          row="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/cmux-next-dev" \
-            --jq '[.assets[] | select(.name == "cmux-NEXT-DEV.zip")][0] | "\(.id) \(.digest // "")"')"
-          id="${row%% *}"
-          digest="${row#* }"
-          case "$id" in ''|null|*[!0-9]*) echo "::error::the cmux-next-dev release has no cmux-NEXT-DEV.zip"; exit 1;; esac
-          sha="${digest#sha256:}"
-          case "$sha" in *[!0-9a-f]*|'') echo "::error::the release asset has no sha256 digest to pin"; exit 1;; esac
-          if [ "${#sha}" -ne 64 ]; then echo "::error::the release asset digest is not a sha256"; exit 1; fi
-          echo "asset_id=$id" >> "$GITHUB_OUTPUT"
+          dir="$RUNNER_TEMP/published"
+          mkdir -p "$dir"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/cmux-next-dev/cmux-NEXT-DEV.zip"
+          # cmux-next-dev-daily.yml republishes the zip with --clobber every few minutes, so one read
+          # can meet the moment the asset is gone (404) or a cut-off body: read it again, up to 5 times.
+          for attempt in 1 2 3 4 5; do
+            rm -f "$dir/app.zip"
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 300 -o "$dir/app.zip" "$url" \
+               && python3 -I -m zipfile -t "$dir/app.zip" > /dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              echo "::error::cmux-NEXT-DEV.zip could not be downloaded whole from $url after 5 reads"; exit 1
+            fi
+            echo "the release zip was missing or cut off; reading it again ($attempt/5)"
+            sleep $((attempt * 10))
+          done
+          sha="$(sha256sum "$dir/app.zip" | cut -d' ' -f1)"
           echo "asset_sha256=$sha" >> "$GITHUB_OUTPUT"
-          echo "Pinned cmux-NEXT-DEV.zip asset $id sha256:$sha" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pinned cmux-NEXT-DEV.zip sha256:$sha" >> "$GITHUB_STEP_SUMMARY"
 
-  # Places both proof jobs on the ephemeral Blacksmith macOS 26 label whose queue moves. Run 42759281426
+      - name: Keep the pinned NEXT DEV zip for the proof jobs
+        id: app-artifact-upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cloud-chat-proof-published-app
+          path: ${{ runner.temp }}/published/app.zip
+          if-no-files-found: error
+          retention-days: 3  # retention-class: report
+
+  flow:
+    # github-connect and cloud-first-chat use the journey environment. One flow file (scripts/cmux-next/flows/<flow>.json) through
+    # scripts/cmux-next/cloud-flows.ts on Linux against staging: its steps, each timed and read back, and a headless
+    # Chromium's video of the browser steps. A step whose secrets are absent is a named skip, not a red (the GitHub test
+    # user's CMUX_GITHUB_TEST_* until they are sealed into cmux-next-cloud-journey). Manual dispatch only; no gate.
+    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'github-connect' || inputs.flow == 'cloud-first-chat')
+    environment:
+      name: cmux-next-cloud-journey
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 60
+    needs: ci-infra-overlay
+    steps:
+      - name: Checkout cmux
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/cmux-next
+            scripts/gallery-matrix
+            tests/fixtures/model-stub
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+
+      - name: Playwright (the repository's pin) and its Chromium
+        run: |
+          set -euo pipefail
+          cd scripts/gallery-matrix
+          bun install --frozen-lockfile
+          # The bundled Chromium; a runner without it uses its installed Chrome (cloud-flows.ts falls back).
+          bunx playwright install chromium || echo "::warning::no bundled Chromium; the installed Chrome is used"
+          # The video needs Playwright's own ffmpeg; without it the flow runs with stills only.
+          bunx playwright install ffmpeg || echo "::warning::no Playwright ffmpeg; the flow records no video"
+
+      - name: Run the flow
+        env:
+          FLOW: ${{ inputs.flow }}
+          # This environment's CMUX_DOGFOOD_STACK_* is production's; the staging journey account is CMUX_STAGING_STACK_*.
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_STAGING_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_STAGING_STACK_PASSWORD }}
+          CMUX_GITHUB_TEST_LOGIN: ${{ secrets.CMUX_GITHUB_TEST_LOGIN }}
+          CMUX_GITHUB_TEST_PASSWORD: ${{ secrets.CMUX_GITHUB_TEST_PASSWORD }}
+          CMUX_GITHUB_TEST_TOTP_SEED: ${{ secrets.CMUX_GITHUB_TEST_TOTP_SEED }}
+          # No model login: the flows' turns run on the model stub (Leo, 11-30: "remove all the true calls to models").
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/flow"
+          status=0
+          bun scripts/cmux-next/cloud-flows.ts --flow "scripts/cmux-next/flows/$FLOW.json" --backend staging --out "$out" || status=$?
+          [ -s "$out/summary.md" ] && cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the video and the step log
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: flow-${{ inputs.flow }}
+          path: |
+            ${{ runner.temp }}/flow/flow.webm
+            ${{ runner.temp }}/flow/*.png
+            ${{ runner.temp }}/flow/journey.json
+            ${{ runner.temp }}/flow/summary.md
+            ${{ runner.temp }}/flow/journey-*/journey.json
+            ${{ runner.temp }}/flow/journey-*/summary.md
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
+  github-config:
+    # flow: github-pr-app only. Staging's GitHub set-up, read before any Mac is taken: the App's public page and the staging
+    # API's GitHub status (cloud-github-config-check.py). A private App or another app_slug fails here, with the fix.
+    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.flow == 'github-pr-app'
+    environment:
+      name: cmux-next-cloud-journey
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    steps:
+      - name: Checkout cmux
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/cmux-next
+
+      - name: Staging GitHub App config
+        env:
+          # The staging journey account in this environment (cloud-capture-provision.yml target journey); this
+          # environment's CMUX_DOGFOOD_STACK_* pair is production's.
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_STAGING_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_STAGING_STACK_PASSWORD }}
+        run: |
+          set -o pipefail
+          python3 -I scripts/cmux-next/cloud-github-config-check.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Places both proof jobs on the Blacksmith macOS 26 label whose queue moves when attempt 1 does not take the
+  # owned GUI pool (vars.CI_PR_POOL_OWNED off; the proof jobs' runs-on names it first). Run 42759281426
   # sat queued over an hour on blacksmith-6vcpu-macos-26, the one label the jobs named. This runs
   # e2e_runner_pool.py, test-e2e.yml's picker, with owned pools off (--owned 0): it reads the queue
   # janitor's pool snapshot and takes blacksmith-12vcpu-macos-26 or blacksmith-6vcpu-macos-26 by its own
   # fixed order and per-label capacity, skipping a stalled label (--order and --max-queued are the
-  # shared call's; the auto path does not read them). Owned Macs stay out: the proof jobs hold a Stack account pair
-  # (.github/runners.json cloud-chat-proof.yml#proof), and an owned route needs the per-job exclusive
-  # claim the signing jobs get from glaeda. No secret is read here; a failed pick leaves the proof
-  # on the declared macos_26 pool.
-  pick-proof-runner:
-    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == ''
-    continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      # The queue janitor's pool snapshot (an artifact).
-      actions: read
-    outputs:
-      # A Blacksmith macOS 26 label, or empty.
-      label: ${{ steps.pool.outputs.label }}
-    steps:
-      - name: Checkout pool helper
-        if: github.run_attempt == 1
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          sparse-checkout: |
-            scripts/ci/e2e_runner_pool.py
-            scripts/ci/pr_runner_pool.py
-            scripts/ci/github_spend.py
-            scripts/ci/deadline_http.py
-            scripts/ci/simple_pool_picker.py
-            scripts/ci/warm_distance.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Pick the Blacksmith macOS 26 pool
-        id: pool
-        if: github.run_attempt == 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          POOL_ORDER: ${{ vars.CI_PR_POOL_ORDER }}
-          POOL_MAX_QUEUED: ${{ vars.CI_PR_POOL_MAX_QUEUED }}
-        run: |
-          set -uo pipefail
-          label="$(python3 scripts/ci/e2e_runner_pool.py \
-            --requested auto \
-            --order "$POOL_ORDER" \
-            --max-queued "$POOL_MAX_QUEUED" \
-            --owned 0)" || label=""
-          case "$label" in
-            blacksmith-*-macos-26) ;;
-            *) echo "The picker said '${label:-nothing}'; the declared macos_26 pool takes the proof."; label="" ;;
-          esac
-          echo "label=$label" >> "$GITHUB_OUTPUT"
-          echo "Runner: ${label:-the declared macos_26 pool} (a re-run takes the declared macos_26 pool)" | tee -a "$GITHUB_STEP_SUMMARY"
-
+  # shared call's; the auto path does not read them). This pick is Blacksmith-only because the owned
+  # route is the proof jobs' own first term, not because of the Stack pair they hold: Leo, 2026-11-19: "if
+  # 99.99999% of the code is ours, there's literally nothing to be concerned about if we literally dont allow
+  # forks to run on ours automatically/require qpproval each time for external ci running". No secret is
+  # read here; a failed pick leaves the proof on the declared macos_26 pool.
   proof-staging:
-    if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' }}
+    if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && (needs.github-config.result == 'success' || needs.github-config.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'github-pr-app') }}
     # Staging half. cmux-next-vm-image-dev is limited to feat-cmux-next by GitHub's branch policy and holds the
     # staging agent account. Always runs after resolve (skipped for build=tagged), so its result is a gate: `!cancelled()`.
+    # flow: github-pr-app runs in cmux-next-cloud-journey instead (also feat-cmux-next only): the GitHub test user's secrets
+    # are sealed there, beside the same staging account as CMUX_STAGING_STACK_*. agent: codex stays here with claude: its
+    # reply is the model stub's, so it needs no CODEX_AUTH_JSON, and cloud-journey's staging pair (CMUX_STAGING_STACK_*)
+    # went stale (EMAIL_PASSWORD_MISMATCH, runs 46278387862, 46320900345) while this environment's copy signed in.
     environment:
-      name: cmux-next-vm-image-dev
+      name: ${{ inputs.flow == 'github-pr-app' && 'cmux-next-cloud-journey' || 'cmux-next-vm-image-dev' }}
       deployment: false
-    needs: [resolve, pick-proof-runner]
-    # Attempt 1 takes pick-proof-runner's ephemeral Blacksmith macOS 26 label; a re-run, or a failed
-    # pick, takes the declared macos_26 pool.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.pick-proof-runner.outputs.label || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    needs: [ci-infra-overlay, resolve, github-config]
+    # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
+    # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
+    # pool. The Stack pair is no reason to keep it off our Macs: this
+    # runs only from feat-cmux-next (the environment's branch policy), never from a fork (Leo, 2026-11-19).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 120
     env:
       CMUX_PROOF_TAG: ccp-${{ github.run_id }}
@@ -321,7 +465,15 @@ jobs:
           MATRIX: ${{ inputs.matrix }}
           FROM_FOLDER: ${{ inputs.from_folder }}
           BUILD: ${{ inputs.build }}
+          FLOW: ${{ inputs.flow }}
         run: |
+          if [ "$FLOW" = github-pr-app ]; then
+            # It drives the app through the Debug build's debug.* methods, which only the tagged build has.
+            if [ -n "$CLEANUP_MACHINE" ] || [ "$MATRIX" = true ] || [ "$FROM_FOLDER" = true ] || [ "$PAUSED_CAPTURE" = true ] || [ "$BUILD" != tagged ]; then
+              echo "::error::flow github-pr-app takes build=tagged and no cleanup_machine, matrix, from_folder or paused_capture"
+              exit 1
+            fi
+          fi
           if [ "$REF" != refs/heads/feat-cmux-next ]; then
             echo "::error::cloud-chat-proof runs on feat-cmux-next only (got $REF)"
             exit 1
@@ -339,7 +491,7 @@ jobs:
           fi
 
       - name: Checkout cmux
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           submodules: recursive
@@ -349,20 +501,78 @@ jobs:
         if: env.CMUX_PROOF_BUILD != 'published'
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.CMUX_PROOF_BUILD != 'published'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Same toolchain as reload-build.yml: the webviews `vp build` runs on node,
       # and check-webviews-bun-version.sh refuses a bun older than the
       # webviews/package.json devEngines pin, which stopped run 41798237731.
+      # TOOLCHAIN_R2_ALL: this job runs on the self-hosted nightly Macs, which the
+      # restore skips by default; without it Setup Node read GitHub's version
+      # manifest and the installation's hourly limit refused it (runs
+      # 46236449453 and 46245954782 on 2026-11-29), as backend.yml already guards.
+      - name: Restore pinned Node from the CI cache bucket
+        if: env.CMUX_PROOF_BUILD != 'published'
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+
+      # Node comes from the runner's tool cache, else nodejs.org (scripts/ci/ensure-setup-node.sh: sha256 checked, curl
+      # bounded), not actions/setup-node: its node-versions manifest is a GitHub API call, and when the installation's
+      # REST budget ran out ("API rate limit exceeded for installation", run 46245954782, 2026-11-29) setup-node failed
+      # the staging proof before it built anything, while the runner's tool cache held node 24.22.1.
       - name: Setup Node
         if: env.CMUX_PROOF_BUILD != 'published'
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: "24.22.1"
+        timeout-minutes: 3
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" "$(tr -d '[:space:]' < .node-version)"
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: env.CMUX_PROOF_BUILD != 'published'
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
         if: env.CMUX_PROOF_BUILD != 'published'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
+
+      # checkout's `git clean -ffdx` empties cmux-tui/target, so every run compiled acpmux
+      # (15-23 min) and the unpublished tree's cmux-tui client set (21-30 min) cold: run
+      # 46112145542 stopped at the client step's 30 min bound. On an owned Mac (a persistent
+      # /Users/*/actions-runner-* slot) both Cargo targets live outside the workspace, one per
+      # runner slot (one job at a time, one checkout path: no stale cross-checkout
+      # fingerprints), and Cargo rebuilds only what changed since that slot's last proof.
+      # Not keyed on Cargo.lock: it changes 30-50 times a day, so such a key misses daily.
+      # A slot's targets past 40 GiB start over. Ephemeral runners keep the in-tree default.
+      - name: Keep the Rust targets across proofs on this runner slot
+        timeout-minutes: 5
+        if: env.CMUX_PROOF_BUILD != 'published' && startsWith(github.workspace, '/Users/') && contains(github.workspace, '/actions-runner-')
+        run: |
+          set -euo pipefail
+          root="/Users/Shared/cmux-build-fleet/ci/cloud-chat-proof-rust/$RUNNER_NAME"
+          mkdir -p "$root"
+          kib="$(du -sk "$root" | awk '{print $1}')"
+          echo "rust targets for $RUNNER_NAME: $((kib / 1048576)) GiB at $root"
+          if (( kib > 40 * 1048576 )); then
+            echo "::notice::$root is past 40 GiB: starting this slot's Rust targets over"
+            find "$root" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
+          {
+            echo "CMUX_TUI_CLIENT_TARGET_DIR=$root/cmux-tui-client"
+            echo "CMUX_NEXT_ACPMUX_TARGET_DIR=$root/acpmux"
+            echo "CMUX_NEXT_ACPMUX_CACHE=$root/acpmux-hosted"
+          } >> "$GITHUB_ENV"
 
       # Before the acpmux build: its libghostty-vt (ghostty-vt-sys) runs `zig build`
       # in ghostty-next. As nightly.yml's "Install compilation dependencies": the
@@ -395,14 +605,30 @@ jobs:
           scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
           echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
 
+      # The published client of this tree, else (the tree is unpublished) the client set
+      # built here, as reload.sh does for an nx-remote build. On feat-cmux-next most
+      # trees never get a commit-addressed client: a newer push supersedes the
+      # artifacts run, so run 45582901653 (d4633cd5) stopped at "no published
+      # cmux-tui client". reload.sh's pin fetch then takes CMUX_TUI_CLIENT_LOCAL.
       - name: Install the matching published cmux-tui client
+        # Bounded: run 45781613240 hung here for hours (2026-11-26) with no step timeout.
+        # 60, not 30: with no published client for the tree this step builds the
+        # client set itself, and on a cold runner slot that took past 30 min
+        # (run 46419913644, 2026-11-30).
+        timeout-minutes: 60
         if: env.CMUX_PROOF_BUILD != 'published'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          client_commit="$(scripts/ci/resolve-cmux-tui-client-commit.sh)"
-          git diff --exit-code "$client_commit" HEAD -- cmux-tui ghostty ghostty-next
+          if ! client_commit="$(scripts/ci/resolve-cmux-tui-client-commit.sh)" \
+            || ! git diff --quiet "$client_commit" HEAD -- cmux-tui ghostty ghostty-next; then
+            echo "::notice::no published cmux-tui client for $(git rev-parse --short HEAD)'s tree; building the client set here"
+            if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
+            client="$(scripts/cmux-next/build-cmux-tui-client.sh --print-path)"
+            echo "CMUX_TUI_CLIENT_LOCAL=$client" >> "$GITHUB_ENV"
+            exit 0
+          fi
           client_bundle="$RUNNER_TEMP/cmux-tui-prebuilt"
           mkdir -p "$client_bundle/Contents"
           env -u CMUX_TUI_CLIENT_LOCAL scripts/install-cmux-tui-client.sh "$client_bundle" --arch native \
@@ -419,7 +645,22 @@ jobs:
             ghostty_source=ghostty-next
           fi
           ghostty_sha="$(git rev-parse "HEAD:$ghostty_source")"
-          PROBE="$probe" VERSION="$version" EXPECTED_COMMIT="$client_commit" EXPECTED_GHOSTTY="$ghostty_sha" python3 - <<'PYVERIFY'
+          # The commit path is an alias of a tree-addressed build: the client under cmux-tui/<client_commit>/
+          # may have been built at another commit with the same cmux-tui and Ghostty trees, and it reports that
+          # commit (reload-build.yml has the same rule; run 43685975924: 1c111e8b439's client is 45ad74a874d's
+          # build). Run 46857805735 (2026-12-02) stopped here: the client for tree afa4f431a88 reports
+          # 36ea0e907a, so the proof refused a client that is this tree's. Any other identity is still refused.
+          identity="$(printf '%s' "$probe" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("build_identity") or "")')"
+          expected_identity="$client_commit"
+          if [[ "$identity" != "$client_commit" && "$identity" =~ ^[0-9a-f]{40}$ ]]; then
+            git cat-file -e "$identity^{commit}" 2>/dev/null || git fetch --no-recurse-submodules -q --depth=1 origin "$identity" || true
+            if git cat-file -e "$identity^{commit}" 2>/dev/null \
+              && git diff --quiet "$identity" HEAD -- cmux-tui ghostty ghostty-next; then
+              echo "The cmux-tui client published for $client_commit was built at $identity, with the same cmux-tui and Ghostty trees."
+              expected_identity="$identity"
+            fi
+          fi
+          PROBE="$probe" VERSION="$version" EXPECTED_COMMIT="$expected_identity" EXPECTED_GHOSTTY="$ghostty_sha" python3 - <<'PYVERIFY'
           import json
           import os
 
@@ -433,8 +674,10 @@ jobs:
 
       - name: Materialize the staging agent profile
         env:
-          STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          # flow github-pr-app (runs in cmux-next-cloud-journey): that environment's staging pair
+          # (its CMUX_DOGFOOD_STACK_* is production's).
+          STACK_EMAIL: ${{ inputs.flow == 'github-pr-app' && secrets.CMUX_STAGING_STACK_EMAIL || secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          STACK_PASSWORD: ${{ inputs.flow == 'github-pr-app' && secrets.CMUX_STAGING_STACK_PASSWORD || secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
         run: |
           set -euo pipefail
           if [ -z "${STACK_EMAIL:-}" ] || [ -z "${STACK_PASSWORD:-}" ]; then
@@ -452,11 +695,79 @@ jobs:
           cp "$out/active.env" "$HOME/.secrets/cmuxterm-dev.env"
           echo "CMUX_PROOF_CREDENTIALS=$out/active.env" >> "$GITHUB_ENV"
 
+      # The resolve job's 335 MB zip came through the Actions artifact store in 6 min 20 s on one fleet Mac (run
+      # 48195994091) and failed on another after 5 whole restarts in 13 min (run 48195997781): download-artifact
+      # never resumes. The same bytes come first from this host's own copy, then from the release URL (19 MB/s to a
+      # fleet Mac) while its sha256 is still the pin, and only then from the artifact store, resumably.
+      - name: Fetch the pinned NEXT DEV zip from this host's copy or the release
+        id: app-fetch
+        if: env.CMUX_PROOF_BUILD == 'published'
+        env:
+          ASSET_SHA256: ${{ needs.resolve.outputs.asset_sha256 }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/published"
+          mkdir -p "$dir"
+          zip="$dir/app.zip"
+          held="/Users/Shared/cmux-build-fleet/cache/published-app/$ASSET_SHA256.zip"
+          pinned() { [ -s "$zip" ] && [ "$(shasum -a 256 "$zip" | cut -d' ' -f1)" = "$ASSET_SHA256" ]; }
+          if [ -s "$held" ]; then cp "$held" "$zip" || true; fi
+          if pinned; then echo "from=host" >> "$GITHUB_OUTPUT"; echo "the pinned zip came from this host's copy"; exit 0; fi
+          rm -f "$zip"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/cmux-next-dev/cmux-NEXT-DEV.zip"
+          if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --speed-limit 262144 --speed-time 60 \
+               --max-time 600 -o "$zip" "$url" && pinned; then
+            echo "from=release" >> "$GITHUB_OUTPUT"; echo "the pinned zip came from the release (still the pin)"; exit 0
+          fi
+          rm -f "$zip"
+          echo "from=" >> "$GITHUB_OUTPUT"
+          echo "the release moved past the pin; reading the resolve job's artifact"
+
+      - name: Download the pinned NEXT DEV zip the resolve job kept
+        id: app-artifact
+        if: env.CMUX_PROOF_BUILD == 'published' && steps.app-fetch.outputs.from == ''
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cloud-chat-proof-published-app
+          path: ${{ runner.temp }}/published
+
+      # download-artifact starts over on every retry; this reads the same artifact again, resuming from the bytes
+      # kept, with a fresh signed URL per read (each lasts minutes).
+      - name: Read the pinned zip's artifact again, resumably
+        if: env.CMUX_PROOF_BUILD == 'published' && steps.app-fetch.outputs.from == '' && steps.app-artifact.outcome != 'success'
+        env:
+          APP_ARTIFACT_ID: ${{ needs.resolve.outputs.app_artifact_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/published"
+          mkdir -p "$dir"
+          part="$dir/artifact.zip"
+          # The resolve job's upload names the artifact id (needs output), so this reads none of this run's state.
+          id="$APP_ARTIFACT_ID"
+          if [ -z "$id" ]; then echo "::error::the resolve job named no artifact id for the pinned zip"; exit 1; fi
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if [ -s "$part" ] && python3 -I -m zipfile -t "$part" > /dev/null 2>&1; then break; fi
+            if [ "$attempt" -eq 8 ]; then
+              echo "::error::the pinned zip's artifact $id could not be read whole in 7 resumed reads"; exit 1
+            fi
+            signed="$(curl -fsS -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" || true)"
+            if [ -n "$signed" ]; then
+              curl -fsS -C - --connect-timeout 20 --speed-limit 262144 --speed-time 60 --max-time 600 \
+                -o "$part" "$signed" || echo "read $attempt stopped at $(stat -f %z "$part" 2>/dev/null || echo 0) bytes; resuming"
+            fi
+            sleep $((attempt * 5))
+          done
+          rm -f "$dir/app.zip"
+          ditto -x -k "$part" "$dir"
+          rm -f "$part"
+
       - name: Install, sign in and launch the published NEXT DEV app
         if: env.CMUX_PROOF_BUILD == 'published'
         env:
-          GH_TOKEN: ${{ github.token }}
-          ASSET_ID: ${{ needs.resolve.outputs.asset_id }}
           ASSET_SHA256: ${{ needs.resolve.outputs.asset_sha256 }}
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
@@ -464,11 +775,16 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/published"
           mkdir -p "$dir"
-          # The release asset pinned by the resolve job, by id, verified against its sha256.
-          curl -fsSL --retry 3 -o "$dir/app.zip" \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID"
+          # The release zip the resolve job pinned and kept (its artifact), verified against its sha256 again.
           echo "$ASSET_SHA256  $dir/app.zip" | shasum -a 256 -c -
+          # This host keeps the newest 3 pinned zips, so the next proof job here reads none of it again.
+          if [ -d /Users/Shared/cmux-build-fleet ]; then
+            held=/Users/Shared/cmux-build-fleet/cache/published-app
+            if mkdir -p "$held" && [ ! -s "$held/$ASSET_SHA256.zip" ]; then
+              cp "$dir/app.zip" "$held/.$ASSET_SHA256.$$" && mv "$held/.$ASSET_SHA256.$$" "$held/$ASSET_SHA256.zip" || true
+            fi
+            ls -t "$held"/*.zip 2>/dev/null | tail -n +4 | while IFS= read -r old; do rm -f "$old"; done
+          fi
           ditto -x -k "$dir/app.zip" "$dir"
           app="$(find "$dir" -maxdepth 2 -name '*.app' -type d | head -n 1)"
           if [ -z "$app" ]; then echo "::error::the release zip holds no app"; exit 1; fi
@@ -510,39 +826,43 @@ jobs:
 
 
       - name: Package the tagged app for the production job
-        if: env.CMUX_PROOF_BUILD != 'published' && !inputs.paused_capture
+        if: env.CMUX_PROOF_BUILD != 'published' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '')
         run: |
           set -euo pipefail
           ditto -c -k --sequesterRsrc --keepParent "$CMUX_PROOF_APP" "$RUNNER_TEMP/cloud-chat-proof-app.zip"
 
       - name: Upload the tagged app
-        if: env.CMUX_PROOF_BUILD != 'published' && !inputs.paused_capture
+        if: env.CMUX_PROOF_BUILD != 'published' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cloud-chat-proof-app
           path: ${{ runner.temp }}/cloud-chat-proof-app.zip
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Staging Cloud chat and reply
-        if: inputs.cleanup_machine == '' && !inputs.matrix && !inputs.paused_capture
+        id: staging_chat
+        if: inputs.cleanup_machine == '' && !inputs.matrix && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '')
         timeout-minutes: 30
         env:
           PROOF_PROMPT: ${{ inputs.prompt }}
           PROOF_AGENT: ${{ inputs.agent }}
-          # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          PROOF_FROM_FOLDER: ${{ inputs.from_folder && '--from-folder' || '' }}
+          # No real model call (Leo, 11-30: "id rather we just remove all the true calls to models"): the agent's model
+          # is the shared model stub on the chat's machine (--model-stub, proof_model_stub.py) with a made-up login, so a
+          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof; --empty-folder too (its this_folder turn is scripted).
+          PROOF_MODEL_STUB: --model-stub
+          PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
         run: |
           set -euo pipefail
           credentials="$CMUX_PROOF_CREDENTIALS"
           python3 -I scripts/cmux-next/cloud-chat-proof.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" \
             --prompt "$PROOF_PROMPT" --agent "$PROOF_AGENT" $PROOF_FROM_FOLDER --cloud-backend staging \
             --expected-api-origin https://cloud-api-staging.cmux.dev --credentials-file "$credentials" \
-            --grant-claude-login --cache-claude-login --login pass \
+            --grant-claude-login --cache-claude-login --login pass $PROOF_MODEL_STUB \
             --evidence "$RUNNER_TEMP/cloud-chat-proof/staging-evidence.json"
 
       - name: Staging paused price capture
+        id: staging_paused
         if: inputs.cleanup_machine == '' && !inputs.matrix && inputs.paused_capture
         timeout-minutes: 50
         run: |
@@ -552,6 +872,67 @@ jobs:
             --expected-api-origin https://cloud-api-staging.cmux.dev --credentials-file "$CMUX_PROOF_CREDENTIALS" \
             --evidence "$RUNNER_TEMP/cloud-chat-proof/staging-evidence.json"
 
+      # A proof cut off by a cancel or its step timeout can leave its machine up. The proof kills the run's
+      # machines when it is stopped; when the runner stopped it first (its evidence is missing or says
+      # `pending`), this kills every machine named after the run (cmuxterm-hq#8702).
+      - name: Staging machine cleanup after a cut-off proof
+        if: always() && (steps.staging_chat.outcome != 'skipped' || steps.staging_paused.outcome != 'skipped') && env.CMUX_PROOF_APP != ''
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/cloud-chat-proof/staging-evidence.json"
+          state="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("machine_cleanup", "not-started"))' "$evidence" 2>/dev/null || echo cut-off)"
+          case "$state" in killed|none|not-started) echo "machine cleanup: $state"; exit 0 ;; esac
+          echo "::warning title=Cloud chat proof cut off::machine cleanup was $state; killing the machines named $CMUX_PROOF_TAG"
+          credentials=()
+          [ -s "${CMUX_PROOF_CREDENTIALS:-}" ] && credentials=(--credentials-file "$CMUX_PROOF_CREDENTIALS")
+          python3 -I scripts/cmux-next/cloud-chat-proof.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" --cleanup-tag \
+            --cloud-backend staging --expected-api-origin https://cloud-api-staging.cmux.dev ${credentials[@]+"${credentials[@]}"} \
+            --evidence "$RUNNER_TEMP/cloud-chat-proof/staging-cleanup-evidence.json"
+
+      - name: GitHub main path recording
+        if: inputs.flow == 'github-pr-app'
+        timeout-minutes: 45
+        env:
+          CMUX_GITHUB_TEST_LOGIN: ${{ secrets.CMUX_GITHUB_TEST_LOGIN }}
+          CMUX_GITHUB_TEST_PASSWORD: ${{ secrets.CMUX_GITHUB_TEST_PASSWORD }}
+          CMUX_GITHUB_TEST_TOTP_SEED: ${{ secrets.CMUX_GITHUB_TEST_TOTP_SEED }}
+          # Step 4's read of the staging API, as the app's own account.
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_STAGING_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_STAGING_STACK_PASSWORD }}
+          # No Claude login: the chat's model is the stub (--model-stub, a made-up login it checks arrived).
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/cloud-chat-proof/github-main-path"
+          # Until the GitHub test user's secrets are sealed: a dry run of steps 1-2 (sign-in, Connect GitHub opens
+          # GitHub's page), then a red with the reason.
+          dry=""
+          if [ -z "$CMUX_GITHUB_TEST_LOGIN" ]; then dry=--dry-run; fi
+          # The frames become one video when ffmpeg is there; without it the frames are the recording.
+          # Homebrew only for a user who owns it: fleet Macs run CI as separate users (tests/test_ci_workflow_fleet_mac_brew.py).
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }  # this user owns Homebrew (GitHub-hosted: yes)
+          command -v ffmpeg >/dev/null || { brew_own && HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg >/dev/null 2>&1; } \
+            || echo "::warning::no ffmpeg: the recording is the frames folder"
+          python3 -I scripts/cmux-next/cloud-github-main-path.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" \
+            --credentials-file "$CMUX_PROOF_CREDENTIALS" --out "$out" --model-stub $dry
+          if [ -n "$dry" ]; then
+            echo "::error::dry run only: CMUX_GITHUB_TEST_LOGIN, _PASSWORD and _TOTP_SEED are not in cmux-next-cloud-journey yet"
+            exit 1
+          fi
+
+      - name: Upload the GitHub main path recording
+        if: always() && inputs.flow == 'github-pr-app'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: github-main-path
+          path: |
+            ${{ runner.temp }}/cloud-chat-proof/github-main-path/*.mp4
+            ${{ runner.temp }}/cloud-chat-proof/github-main-path/*.json
+            ${{ runner.temp }}/cloud-chat-proof/github-main-path/*.md
+            ${{ runner.temp }}/cloud-chat-proof/github-main-path/frames/
+          if-no-files-found: warn
+          retention-days: 3  # retention-class: report
+
       - name: Upload the paused price images
         if: always() && inputs.paused_capture
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -559,22 +940,28 @@ jobs:
           name: cloud-paused-price-staging
           path: ${{ runner.temp }}/cloud-chat-proof/paused-price/*.png
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Staging Cloud workspace matrix
         if: inputs.cleanup_machine == '' && inputs.matrix
         timeout-minutes: 90
         env:
           PROOF_AGENT: ${{ inputs.agent }}
-          # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MATRIX_ONLY: ${{ inputs.matrix_only }}
+          PROJECTION_KINDS: ${{ inputs.projection_kinds }}
+          # No real model and no real login: every cell's agent answers from the shared model stub on its machine,
+          # with a made-up login the stub log must show (cloud-chat-matrix.py --model-stub). Leo, 2026-11-30: "id
+          # rather we just remove all the true calls to models cuz we've basically got a handle on what kinds of
+          # tools and folders they expect at this point".
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-staging"
           status=0
-          python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-staging" \
+          projection=()
+          [ "$PROJECTION_KINDS" = true ] && projection+=(--projection-kinds)
+          python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-staging" --only "$MATRIX_ONLY" \
             --agents "$PROOF_AGENT" --cloud-backend staging --expected-api-origin https://cloud-api-staging.cmux.dev \
-            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" || status=$?
+            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --model-stub --out "$out" ${projection[@]+"${projection[@]}"} || status=$?
           [ -s "$out/matrix.md" ] && cat "$out/matrix.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
@@ -585,7 +972,7 @@ jobs:
           name: cloud-workspace-matrix-staging
           path: ${{ runner.temp }}/cloud-chat-proof/matrix-staging/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Machine status and kill
         if: inputs.cleanup_machine != ''
@@ -634,7 +1021,7 @@ jobs:
           name: cloud-chat-proof-evidence-staging
           path: ${{ runner.temp }}/cloud-chat-proof/*evidence.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
 
       - name: Remove the auth profile
@@ -646,17 +1033,18 @@ jobs:
           rm -f "$HOME/Library/Application Support/cmux/com.cmuxterm.app.debug.next/454ecd03-1db2-4050-845e-4ce5b0cd9895/credentials.json"
 
   proof-prod:
-    if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.cleanup_machine == '' && !inputs.paused_capture }}
+    if: ${{ !cancelled() && needs.ci-infra-overlay.result == 'success' && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.cleanup_machine == '' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'production-chat') }}
     # Production half. cmux-next-cloud-journey is limited to feat-cmux-next by GitHub's branch policy and holds the
-    # production agent account. It runs after proof-staging even when that failed (the build=tagged app bundle comes
-    # from its upload), so one run reports both backends.
+    # production agent account. In the two-backend mode it runs after proof-staging even when that failed.
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    needs: [resolve, pick-proof-runner, proof-staging]
-    # Attempt 1 takes pick-proof-runner's ephemeral Blacksmith macOS 26 label; a re-run, or a failed
-    # pick, takes the declared macos_26 pool.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && needs.pick-proof-runner.outputs.label || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    needs: [ci-infra-overlay, resolve, proof-staging]
+    # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
+    # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
+    # pool. The Stack pair is no reason to keep it off our Macs: this
+    # runs only from feat-cmux-next (the environment's branch policy), never from a fork (Leo, 2026-11-19).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 120
     env:
       CMUX_PROOF_TAG: ccp-${{ github.run_id }}
@@ -679,10 +1067,14 @@ jobs:
           fi
 
       - name: Checkout cmux
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts
+          # tests/fixtures/model-stub: the --model-stub chat ships model_stub.py to the machine
+          # (scripts/cmux-next/proof_model_stub.py); without it run 46434947677 died on FileNotFoundError.
+          sparse-checkout: |
+            scripts
+            tests/fixtures/model-stub
 
 
       - name: Select Xcode
@@ -709,90 +1101,166 @@ jobs:
           cp "$out/active.env" "$HOME/.secrets/cmuxterm-dev.env"
           echo "CMUX_PROOF_CREDENTIALS=$out/active.env" >> "$GITHUB_ENV"
 
-      - name: Install, sign in and launch the published NEXT DEV app
-        if: env.CMUX_PROOF_BUILD == 'published'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ASSET_ID: ${{ needs.resolve.outputs.asset_id }}
-          ASSET_SHA256: ${{ needs.resolve.outputs.asset_sha256 }}
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/published"
-          mkdir -p "$dir"
-          # The release asset pinned by the resolve job, by id, verified against its sha256.
-          curl -fsSL --retry 3 -o "$dir/app.zip" \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
-            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID"
-          echo "$ASSET_SHA256  $dir/app.zip" | shasum -a 256 -c -
-          ditto -x -k "$dir/app.zip" "$dir"
-          app="$(find "$dir" -maxdepth 2 -name '*.app' -type d | head -n 1)"
-          if [ -z "$app" ]; then echo "::error::the release zip holds no app"; exit 1; fi
-          # Seed and launch only the real signed NEXT DEV app: its bundle id, a valid signature and our team
-          # (router-review F1 at 62482314: a replaced asset must never run with the seeded session).
-          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
-          if [ "$bundle" != com.cmuxterm.app.debug.next ]; then
-            echo "::error::the release app is $bundle, not com.cmuxterm.app.debug.next"; exit 1
-          fi
-          codesign --verify --deep --strict "$app"
-          team="$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
-          if [ "$team" != 7WLXT3NR37 ]; then echo "::error::the release app is signed by team '$team'"; exit 1; fi
-          xattr -cr "$app"
-          # Production signs in from its credentials file at launch (CMUX_DEV_AUTH_REPLACE_SESSION);
-          # the staging session seed belongs to the staging job.
-          # The proof script owns the app launch and supplies the tagged socket
-          # to both the published bundle and its CLI. Do not pre-launch a
-          # default-socket instance here; it could steal the CLI's connection.
-          echo "CMUX_PROOF_APP=$app" >> "$GITHUB_ENV"
-
-
-      - name: Download the tagged app built by proof-staging
-        if: env.CMUX_PROOF_BUILD != 'published'
+      - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: cloud-chat-proof-app
-          path: ${{ runner.temp }}/tagged-app
-
-      - name: Unpack the tagged app
-        if: env.CMUX_PROOF_BUILD != 'published'
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # Production refuses every dev build space (backend/apps/api/src/build-space.ts, #55002: 403
+      # build_space.not_allowed before auth), and both the tagged build and the published NEXT DEV app are dev
+      # builds, so the production half runs the published, signed cmux NIGHTLY: the base space real users are in.
+      # It signs in from the explicit credentials file the proof passes, with the session in memory only
+      # (cmux-cloud-config launch_sign_in: NIGHTLY, a Release build on production auth, with
+      # CMUX_AUTH_CREDENTIALS_FILE). The build is the newest the nightly-next feed lists, checked as
+      # nightly-next-canary.yml checks it: the feed's edSignature over the DMG's bytes and Gatekeeper.
+      - name: Download, verify and unpack the published cmux NIGHTLY
+        env:
+          NIGHTLY_NEXT_FEED: https://files-next.cmux.com/nightly-next/appcast-arm64.xml
         run: |
           set -euo pipefail
-          ditto -x -k "$RUNNER_TEMP/tagged-app/cloud-chat-proof-app.zip" "$RUNNER_TEMP/tagged-app/app"
-          app="$(find "$RUNNER_TEMP/tagged-app/app" -maxdepth 1 -name '*.app' -type d | head -n 1)"
-          if [ -z "$app" ]; then echo "::error::the tagged artifact holds no app"; exit 1; fi
+          dir="$RUNNER_TEMP/nightly"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -A "cmux-cloud-chat-proof/1" -H "Cache-Control: no-cache" -o "$dir/feed.xml" \
+            "$NIGHTLY_NEXT_FEED?proof=$GITHUB_RUN_ID"
+          python3 -I - "$dir/feed.xml" > "$dir/pick.env" <<'PY'
+          import re, sys
+          text = open(sys.argv[1], encoding="utf-8").read()
+          items = []
+          for item in re.findall(r"<item>.*?</item>", text, re.S):
+              version = re.search(r"<sparkle:version>\s*(\d+)\s*</sparkle:version>", item)
+              enclosure = re.search(r'<enclosure\s[^>]*?url="([^"]+\.dmg)"[^>]*?length="(\d+)"[^>]*>', item)
+              if version and enclosure:
+                  signature = re.search(r'\ssparkle:edSignature="([^"]*)"', enclosure.group(0))
+                  items.append((int(version.group(1)), enclosure.group(1), enclosure.group(2),
+                                signature.group(1) if signature else ""))
+          if not items:
+              sys.exit("the nightly-next feed lists no DMG")
+          build, url, length, signature = max(items)
+          if not url.startswith(("https://github.com/manaflow-ai/cmux/releases/download/nightly-next/",
+                                 "https://files-next.cmux.com/nightly-next/")):
+              sys.exit(f"{url} is not a nightly-next download")
+          print(f"BUILD={build}\nURL={url}\nLENGTH={length}\nSIGNATURE={signature}")
+          PY
+          # shellcheck disable=SC1091
+          . "$dir/pick.env"
+          curl -fsSL --retry 3 -A "cmux-cloud-chat-proof/1" -o "$dir/nightly.dmg" "$URL"
+          python3 -I scripts/ci/nightly_next_artifact_check.py dmg --dmg "$dir/nightly.dmg" \
+            --length "$LENGTH" --ed-signature "$SIGNATURE"
+          mount="$dir/mount"
+          mkdir -p "$mount"
+          hdiutil attach "$dir/nightly.dmg" -nobrowse -readonly -mountpoint "$mount"
+          src="$(find "$mount" -maxdepth 1 -name '*.app' -type d -print -quit)"
+          if [ -z "$src" ]; then echo "::error::the NIGHTLY DMG holds no app"; exit 1; fi
+          ditto "$src" "$dir/cmux NIGHTLY.app"
+          hdiutil detach "$mount" -quiet || true
+          app="$dir/cmux NIGHTLY.app"
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
+          if [ "$bundle" != com.cmuxterm.app.nightly ]; then
+            echo "::error::the NIGHTLY DMG's app is $bundle, not com.cmuxterm.app.nightly"; exit 1
+          fi
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
+          if [ "$version" != "$BUILD" ]; then echo "::error::the DMG holds build $version, the feed says $BUILD"; exit 1; fi
+          codesign --verify --deep --strict "$app"
+          spctl -a -vv --type execute "$app"
+          echo "Production half: cmux NIGHTLY build $BUILD" >> "$GITHUB_STEP_SUMMARY"
           echo "CMUX_PROOF_APP=$app" >> "$GITHUB_ENV"
 
+      # The production probe account's leftovers end here, before this proof makes a machine. 2026-12-11 20:05Z
+      # (run 48863176272, proof-prod) was refused cloud_machine_limit: the account held 79 of its 80 machines,
+      # paused and idle `lease-lease_*` rows nothing had ended, because the probe account sweep
+      # (cloud-prod-test-sweep.yml) runs only on a push or a dispatch and had last run 34 h before. The same sweep,
+      # with its own floor (6 h, paused or idle only, the account's own machines), runs as the first thing the proof
+      # does there, as the start matrix runs its sweep before its first row (cmuxterm-hq probe-leaks-what-it-creates).
+      # A delete it could not do is a warning here and a red in the sweep's own workflow, never the proof's verdict.
+      - name: Restore pinned Bun 1.4.4 for the probe account sweep
+        if: inputs.cleanup_machine == ''
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - name: Set up Bun for the probe account sweep
+        if: inputs.cleanup_machine == ''
+        continue-on-error: true
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Clear the production probe account's stale machines
+        if: inputs.cleanup_machine == ''
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          CMUX_SWEEP_ENVIRONMENT: cmux-next-cloud-journey
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/cloud-chat-proof/prod-sweep"
+          if ! bun scripts/cmux-next/cloud-test-sweep.ts --backend prod --production-probe-account --min-age-hours 6 --out "$out"; then
+            echo "::warning title=Probe account sweep::the sweep before the prod proof did not finish; its summary: $out/summary.md"
+            exit 1
+          fi
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
       - name: Prod Cloud chat and reply
+        id: prod_chat
         if: inputs.cleanup_machine == '' && !inputs.matrix
         timeout-minutes: 30
         env:
           PROOF_PROMPT: ${{ inputs.prompt }}
           PROOF_AGENT: ${{ inputs.agent }}
-          # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          PROOF_FROM_FOLDER: ${{ inputs.from_folder && '--from-folder' || '' }}
+          # No real model call (Leo, 11-30: "id rather we just remove all the true calls to models"): the agent's model
+          # is the shared model stub on the chat's machine (--model-stub, proof_model_stub.py) with a made-up login, so a
+          # spent Claude pool (run 46320933731: HTTP 429) or a stale Codex sign-in never reds the proof; --empty-folder too (its this_folder turn is scripted).
+          PROOF_MODEL_STUB: --model-stub
+          PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
         run: |
           set -euo pipefail
           credentials="$CMUX_PROOF_CREDENTIALS"
           python3 -I scripts/cmux-next/cloud-chat-proof.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" \
             --prompt "$PROOF_PROMPT" --agent "$PROOF_AGENT" $PROOF_FROM_FOLDER --cloud-backend prod \
             --expected-api-origin https://cloud-api.cmux.dev --credentials-file "$credentials" \
-            --grant-claude-login --cache-claude-login --login pass \
+            --grant-claude-login --cache-claude-login --login pass $PROOF_MODEL_STUB \
             --evidence "$RUNNER_TEMP/cloud-chat-proof/prod-evidence.json"
+
+      # A proof cut off by a cancel or its step timeout can leave its machine up. The proof kills the run's
+      # machines when it is stopped; when the runner stopped it first (its evidence is missing or says
+      # `pending`), this kills every machine named after the run (cmuxterm-hq#8702).
+      - name: Prod machine cleanup after a cut-off proof
+        if: always() && (steps.prod_chat.outcome != 'skipped') && env.CMUX_PROOF_APP != ''
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/cloud-chat-proof/prod-evidence.json"
+          state="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("machine_cleanup", "not-started"))' "$evidence" 2>/dev/null || echo cut-off)"
+          case "$state" in killed|none|not-started) echo "machine cleanup: $state"; exit 0 ;; esac
+          echo "::warning title=Cloud chat proof cut off::machine cleanup was $state; killing the machines named $CMUX_PROOF_TAG"
+          credentials=()
+          [ -s "${CMUX_PROOF_CREDENTIALS:-}" ] && credentials=(--credentials-file "$CMUX_PROOF_CREDENTIALS")
+          python3 -I scripts/cmux-next/cloud-chat-proof.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" --cleanup-tag \
+            --cloud-backend prod --expected-api-origin https://cloud-api.cmux.dev ${credentials[@]+"${credentials[@]}"} \
+            --evidence "$RUNNER_TEMP/cloud-chat-proof/prod-cleanup-evidence.json"
 
       - name: Prod Cloud workspace matrix
         if: inputs.cleanup_machine == '' && inputs.matrix
         timeout-minutes: 90
         env:
           PROOF_AGENT: ${{ inputs.agent }}
-          # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MATRIX_ONLY: ${{ inputs.matrix_only }}
+          PROJECTION_KINDS: ${{ inputs.projection_kinds }}
+          # No real model and no real login: every cell's agent answers from the shared model stub on its machine,
+          # with a made-up login the stub log must show (cloud-chat-matrix.py --model-stub). Leo, 2026-11-30: "id
+          # rather we just remove all the true calls to models cuz we've basically got a handle on what kinds of
+          # tools and folders they expect at this point".
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-prod"
           status=0
-          python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-prod" \
+          projection=()
+          [ "$PROJECTION_KINDS" = true ] && projection+=(--projection-kinds)
+          python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-prod" --only "$MATRIX_ONLY" \
             --agents "$PROOF_AGENT" --cloud-backend prod --expected-api-origin https://cloud-api.cmux.dev \
-            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" || status=$?
+            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --model-stub --out "$out" ${projection[@]+"${projection[@]}"} || status=$?
           [ -s "$out/matrix.md" ] && cat "$out/matrix.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
@@ -803,7 +1271,7 @@ jobs:
           name: cloud-workspace-matrix-prod
           path: ${{ runner.temp }}/cloud-chat-proof/matrix-prod/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Summarize the evidence
         id: evidence
@@ -841,7 +1309,7 @@ jobs:
           name: cloud-chat-proof-evidence-prod
           path: ${{ runner.temp }}/cloud-chat-proof/*evidence.json
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
 
       - name: Remove the auth profile
@@ -853,10 +1321,10 @@ jobs:
           rm -f "$HOME/Library/Application Support/cmux/com.cmuxterm.app.debug.next/454ecd03-1db2-4050-845e-4ce5b0cd9895/credentials.json"
 
   verdict:
-    # The proof passes only when both backends did (or, for cleanup_machine and paused_capture, the staging job that does it).
-    if: ${{ always() && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' }}
+    # Require every backend selected by the dispatch.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'github-pr-app' || inputs.flow == 'production-chat') }}
     needs: [proof-staging, proof-prod]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Require every backend to pass
@@ -865,8 +1333,13 @@ jobs:
           PROD: ${{ needs.proof-prod.result }}
           CLEANUP_MACHINE: ${{ inputs.cleanup_machine }}
           PAUSED_CAPTURE: ${{ inputs.paused_capture }}
+          FLOW: ${{ inputs.flow }}
         run: |
           echo "proof-staging: $STAGING; proof-prod: $PROD"
-          if [ "$STAGING" != success ]; then echo "::error::the staging proof did not pass ($STAGING)"; exit 1; fi
-          if [ -n "$CLEANUP_MACHINE" ] || [ "$PAUSED_CAPTURE" = true ]; then exit 0; fi
+          if [ "$FLOW" = production-chat ]; then
+            if [ "$STAGING" != skipped ]; then echo "::error::the production-only proof started staging ($STAGING)"; exit 1; fi
+          else
+            if [ "$STAGING" != success ]; then echo "::error::the staging proof did not pass ($STAGING)"; exit 1; fi
+            if [ -n "$CLEANUP_MACHINE" ] || [ "$PAUSED_CAPTURE" = true ] || [ "$FLOW" = github-pr-app ]; then exit 0; fi
+          fi
           if [ "$PROD" != success ]; then echo "::error::the production proof did not pass ($PROD)"; exit 1; fi

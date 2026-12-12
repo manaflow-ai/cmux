@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""The detector for "a PR edits a file a shell guard reads, and the guard does not run" (shell_guards_reading_changes.py)."""
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import shell_guards_reading_changes as step  # noqa: E402
+
+
+def _workflows_checking_out(name: str) -> list[str]:
+    """The workflows whose checkouts still name the committed map `name`."""
+    return sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if name in p.read_text())
+
+
+def tree(files: dict[str, str]) -> Path:
+    root = Path(tempfile.mkdtemp())
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    return root
+
+
+WORKFLOW = "jobs:\n  g:\n    steps:\n      - run: bash tests/test_a.sh\n      - run: ./tests/test_b.sh\n"
+
+
+class SelectTests(unittest.TestCase):
+    def test_a_path_behind_a_root_variable_selects_the_guard(self) -> None:
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW, ".github/workflows/nightly.yml": "x",
+                     "tests/test_a.sh": 'grep -q zig "$ROOT/.github/workflows/nightly.yml"\n',
+                     "tests/test_b.sh": "true\n"})
+        self.assertEqual([g for g, _ in step.select([".github/workflows/nightly.yml"], root)], ["tests/test_a.sh"])
+
+    def test_a_spelled_helper_script_is_followed(self) -> None:
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW,
+                     "tests/test_a.sh": "source tests/lib/helper.sh\n",
+                     "tests/lib/helper.sh": 'cat "${REPO_ROOT}/scripts/install-zig-ci.sh"\n',
+                     "scripts/install-zig-ci.sh": "x", "tests/test_b.sh": "true\n"})
+        self.assertIn("tests/test_a.sh", dict(step.select(["scripts/install-zig-ci.sh"], root)))
+
+    def test_a_guard_selects_itself_and_nothing_unrelated(self) -> None:
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": "true\n",
+                     "tests/test_b.sh": "cat docs/x.md\n", "docs/x.md": "x", "docs/y.md": "y"})
+        self.assertEqual([g for g, _ in step.select(["tests/test_a.sh", "docs/y.md"], root)], ["tests/test_a.sh"])
+
+    def test_a_guard_ci_guards_does_not_run_is_not_selected(self) -> None:
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": "true\n",
+                     "tests/test_b.sh": "true\n", "tests/test_c.sh": "cat docs/x.md\n", "docs/x.md": "x"})
+        self.assertEqual(step.select(["docs/x.md"], root), [])
+
+    def test_a_file_a_guard_spells_before_it_exists_routes_the_pull_request_that_adds_it(self) -> None:
+        # cmux#70115 made a guard spell scripts/ci/check_runs_on_pools.py and #70777 generated the map a minute
+        # apart; a path counted only once tracked, so the change that made it real changed the map with no step to
+        # judge it. A not-yet-tracked path under tests/, scripts/, ci/ or .github/ that names a file counts now.
+        guard = "grep -q x scripts/ci/new_check.py\nls scripts/ci/*.sh scripts/ci/dir/ docs/later.md\n"
+        before = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": guard,
+                       "tests/test_b.sh": "true\n"})
+        self.assertIn("scripts/ci/new_check.py\n", step.render(before))
+        self.assertEqual(dict(step.select(["scripts/ci/new_check.py"], before)),
+                         {"tests/test_a.sh": ["scripts/ci/new_check.py"]})
+        # Globs, directories and paths outside those trees stay out.
+        for absent in ("scripts/ci/*.sh", "scripts/ci/dir", "docs/later.md"):
+            self.assertNotIn(f"{absent}\n", step.render(before))
+        # Adding the file leaves the map as it was: no drift for the next pull request.
+        after = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": guard,
+                      "tests/test_b.sh": "true\n", "scripts/ci/new_check.py": "x"})
+        self.assertEqual(step.render(before), step.render(after))
+
+    def test_the_real_tree(self) -> None:
+        got = dict(step.select([".github/workflows/nightly.yml", "scripts/install-zig-ci.sh"]))
+        self.assertIn("tests/test_ci_universal_release_settings.sh", got)
+        self.assertIn("tests/test_install_zig_ci_no_sudo.sh", got)
+
+    def test_every_shell_guard_of_ci_guards_is_covered(self) -> None:
+        text = (ROOT / step.WORKFLOW).read_text()
+        named = {g for g in step.GUARD.findall(text) if (ROOT / g).is_file()}
+        self.assertEqual(set(step.guards()), named)
+        self.assertTrue(all(g in r for g, r in step.reads().items()), "a guard must route on its own file")
+
+    def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
+        """The table builds the step's `inputs_from` from the tree as it loads (ci_steps.BUILT_INPUTS): its inputs
+        are its own plus exactly what the guards read, with no committed copy to drift."""
+        import ci_steps
+        table_step = ci_steps.load().steps["shell-guards-reading-changes"]
+        self.assertEqual(table_step.inputs_from, step.INPUTS)
+        own = tuple(ci_steps.own_inputs("shell-guards-reading-changes"))
+        self.assertEqual(table_step.inputs, own + tuple(step.derived_inputs()))
+
+    def test_the_map_is_built_where_it_is_used_never_committed(self) -> None:
+        """Leo, 2026-10-21: "don't commit generatable files". The committed copy drifted on every base merge and
+        refused the pull request until someone ran --write by hand (cmux#75659 three times in six hours)."""
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
+                                 capture_output=True, text=True, check=True).stdout
+        readers = _workflows_checking_out(step.INPUTS)
+        self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out (BUILT_INPUTS_SPARSE)")
+        self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
+        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
+        self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} (--write's output) belongs in .gitignore")
+
+    def test_a_built_map_is_cached_by_the_tree_and_never_stale(self) -> None:
+        """ci_steps.built_inputs reads a tree it built before from BUILT_INPUTS_CACHE; any edit, committed or not,
+        is a new key, so the map is never older than the tree."""
+        import ci_steps
+        from unittest import mock
+        root = tree({".github/workflows/ci-guards.yml": WORKFLOW, "tests/test_a.sh": "cat docs/one.md\n",
+                     "tests/test_b.sh": "true\n", "docs/one.md": "x", "docs/two.md": "y",
+                     "scripts/ci/shell_guards_reading_changes.py":
+                         (ROOT / "scripts/ci/shell_guards_reading_changes.py").read_text()})
+        cache = Path(tempfile.mkdtemp())
+        name = "ci/shell-guard-reads.txt"
+        with mock.patch.object(ci_steps, "BUILT_INPUTS_CACHE", cache), \
+                mock.patch.dict(ci_steps._built_inputs, clear=True):
+            first = ci_steps.built_inputs(name, root)
+            self.assertIn("docs/one.md", first)
+            self.assertEqual(len(list(cache.glob("*.txt"))), 1)
+            ci_steps._built_inputs.clear()
+            self.assertEqual(ci_steps.built_inputs(name, root), first)
+            (root / "tests/test_a.sh").write_text("cat docs/two.md\n")  # not even staged
+            ci_steps._built_inputs.clear()
+            second = ci_steps.built_inputs(name, root)
+            self.assertIn("docs/two.md", second)
+            self.assertNotIn("docs/one.md", second)
+
+    def test_the_step_routes_by_a_derived_read_on_a_pull_request(self) -> None:
+        import ci_steps
+        got = ci_steps.route(ci_steps.load(), ["scripts/install-zig-ci.sh"], pr_scope=True)
+        self.assertIn("shell-guards-reading-changes", got["linux"])
+
+
+if __name__ == "__main__":
+    unittest.main()

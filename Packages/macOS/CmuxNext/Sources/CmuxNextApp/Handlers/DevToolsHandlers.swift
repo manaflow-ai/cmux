@@ -77,13 +77,14 @@ enum DevToolsHandlers {
     private static func runChromium(_ command: WebDevToolsCommand, on tab: CEFTab, _ context: AppActionContext) {
         switch command {
         case .openDocked: open(tab, .bottom)
+        case .openDockedLeft: open(tab, .left)
         case .openDockedRight: open(tab, .right)
         case .openInWindow: open(tab, .window)
         case .close: tab.performDevTools(.close)
         case .captureScreenshot: BrowserHandlers.copyScreenshot(context) { try await tab.snapshot() }
         case .captureFullPageScreenshot: BrowserHandlers.copyScreenshot(context) { try await tab.fullPageSnapshot() }
         case .viewPageSource:
-            guard let url = tab.state.url, let source = URL(string: "view-source:\(url.absoluteString)") else { return }
+            guard let url = tab.state.url, let source = BrowserViewSource.url(for: url) else { return }
             context.services.cache.pageRequests.browserTab(tab, didRequest: .openURL(source, .foregroundTab))
         default:
             if let panel = command.panel { return tab.performDevTools(.panel(panel)) }

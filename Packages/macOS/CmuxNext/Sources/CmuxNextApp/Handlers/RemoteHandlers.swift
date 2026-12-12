@@ -1,8 +1,11 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
+import CmuxNextRemoteView
+import CmuxNextRemoteViewSessions
 import CmuxNextServer
 import CmuxNextWindowRules
 
@@ -15,7 +18,15 @@ import CmuxNextWindowRules
 enum RemoteHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         // A joined machine's menu rows (machines joined through the hub): Check, Rotate Credential, Revoke….
-        MachineSectionHostView.bindJoinedActions(into: registry, context: context)
+        MachineRowActions.bindJoinedActions(into: registry, context: context)
+        // Storage on This Mac: the disk, what worktree cleanup could free and Clean up now, over this app's acpmux.
+        MachineStoragePopover(source: { [weak services = context.services] in
+            guard let services, let acpmux = QuitAgents.environment(services) else { return nil }
+            return MachineStoragePopover.Source(report: { try await acpmux.worktreeCareReport() },
+                                                clean: { try await acpmux.worktreeCareClean() },
+                                                refusal: { ($0 as? AcpmuxRPCError)?.message })
+        }).bind(into: registry, window: { CloudHandlers.window(context) })
+        bindQuality(into: registry, context: context)
         let ssh = context.services.ssh
         let available: @MainActor () -> String? = { ssh.unavailableReason }
         // The palette collects a machine, or offers Add Machine when none is
@@ -33,11 +44,11 @@ enum RemoteHandlers {
                 let session = try ssh.connect(destination: text, session: invocation["session"]?.stringValue,
                                               binary: invocation["binary"]?.stringValue, stateDir: invocation["stateDir"]?.stringValue,
                                               offerInstall: interactive, byPerson: invocation.isPersonsRequest)
+                // `--name` (server install --label): the sidebar name, as Add Machine's Name field sets it.
+                if let name = invocation["name"]?.stringValue, session.host.label != name { session.host = session.host.named(name); ssh.rememberHost(session) }
                 if interactive { showWhenConnected(session, context) }
             }
-            if let text = invocation["destination"]?.stringValue {
-                return try connect(text)
-            }
+            if let text = invocation["destination"]?.stringValue { return try connect(text) }
             // The host as a Cmd-Shift-P step; Return runs this again with it.
             registry.ask("remote.connect", invocation, ActionArgumentAsk(argument: "destination"))
         }
@@ -66,6 +77,7 @@ enum RemoteHandlers {
             }
         })
         bindOpenRemote(into: registry, context: context)
+        bindPortActions(into: registry, context: context, reason: hasMachine)
         CloudHandlers.bind("remote.newWorkspace", registry, reason: hasMachine) { invocation in
             let session = try machine(invocation, context)
             guard session.daemon.connection != nil else { throw ActionFailure(message: RemoteStrings.notConnected(session.host.label)) }
@@ -162,10 +174,12 @@ enum RemoteHandlers {
         }
     }
 
-    /// After Connect from the UI or CLI: shows the machine's first workspace in
-    /// the active window once its tree loads (creating one when it has
-    /// none). Keeps recovery available through retries; ends on dismissal or disconnect.
-    static func showWhenConnected(_ session: SSHMachineSession, _ context: AppActionContext) {
+    /// After Connect from the UI or CLI: shows the machine's workspace in
+    /// the active window once its tree loads (creating a new one when
+    /// `createNewWorkspace` is true or when the machine has none). Keeps
+    /// recovery available through retries; ends on dismissal or disconnect.
+    static func showWhenConnected(_ session: SSHMachineSession, _ context: AppActionContext,
+                                  createNewWorkspace: Bool = false, focus: Bool = true) {
         session.connectPresentationTask?.cancel()
         session.connectRecovery?.stop()
         let target = ActionTargetRef(kind: .machine, id: session.machineID)
@@ -192,10 +206,10 @@ enum RemoteHandlers {
                                                            failureAttempt: failure?.attemptID, currentAttempt: attemptID))
                 if step?.showWorkspace == true {
                     recovery.stop()
-                    let id: String?
-                    if let first = daemon.store.workspaces.first { id = first.id }
-                    else { id = await context.services.windows.createWorkspace(on: daemon) }
-                    if let id, !Task.isCancelled { CloudHandlers.show(id, context) }
+                    let id: String? = if createNewWorkspace { await context.services.windows.createWorkspace(on: daemon) ?? daemon.store.workspaces.first?.id }
+                        else if let first = daemon.store.workspaces.first { first.id }
+                        else { await context.services.windows.createWorkspace(on: daemon) }
+                    if focus, let id, !Task.isCancelled { CloudHandlers.show(id, context) }
                     return
                 }
                 guard let step, !step.end else { return }
@@ -208,7 +222,7 @@ enum RemoteHandlers {
                     let detail = RemoteStrings.detail(session) ?? ""
                     let spec = SSHConnectRecovery.spec(title: RemoteStrings.connectFailedTitle(session.host.label),
                         detail: detail, cancel: CloudStrings.cancel, copy: RemoteStrings.copyError,
-                        check: RemoteStrings.checkMachine, retry: RemoteStrings.retry)
+                        check: RemoteStrings.checkMachine, retry: RemoteStrings.retry)  // retry-prompt-ok: SSH sign-in: only failures the link does not redial itself (auth, host key, install) open this; another dial repeats a failed sign-in (server lockouts count them), so the person retries once they fixed it
                     recovery.present(spec, error: RemoteStrings.sshError(session) ?? detail, in: window)
                 }
             }
@@ -229,7 +243,6 @@ extension RemoteHandlers {
             guard let pane = context.daemonPane(invocation) else { throw ActionFailure.invalidTarget(RefusalStrings.noPaneID(invocation.target?.id ?? "focused")) }
             let machines = context.services.machines
             let known = machines.ssh.map { OpenRemoteMachine(id: $0.machineID, name: $0.host.label, destination: $0.host.destination.description) }
-                + machines.cloud.map { OpenRemoteMachine(id: $0.machineID, name: $0.machine.title, destination: "") }
             guard let match = OpenRemoteMachine.match(request.host, in: known) else {
                 throw ActionFailure.notFound(RemoteStrings.openRemoteHostNotFound(request.host))
             }
@@ -269,5 +282,27 @@ extension RemoteHandlers {
         case .unsupportedSplit: RemoteStrings.splitRightOrDown
         case .badRatio(let text): RemoteStrings.openRemoteBadRatio(text)
         }
+    }
+}
+
+/// Set Screen Sharing Quality… (`remote.setQuality`): a remote desktop tab's quality preset. The
+/// session toolbar's Quality menu runs this action on its own tab (`RemoteViewPageTab.onPickQuality`),
+/// so the menu and the palette run one handler; the palette offers it while a remote desktop
+/// session is the focused tab.
+extension RemoteHandlers {
+    static func bindQuality(into registry: ActionRegistry, context: AppActionContext) {
+        registry.bindEffect("remote.setQuality", effect: { invocation in
+            guard let page = remoteDesktop(invocation, context) else { return .refused(RemoteDesktopPane.noSessionReason) }
+            guard let preset = invocation["quality"]?.stringValue.flatMap(RemoteQualityPreset.init(rawValue:)) else { return .done }
+            page.selectQuality(preset)
+            return .done
+        })
+        ActionTargetVisibility.gate("remote.setQuality", in: registry) { remoteDesktop($0, context) == nil ? RemoteDesktopPane.noSessionReason : nil }
+    }
+
+    /// The invocation's tab (the toolbar's own), else the focused pane's, when it streams a remote desktop session.
+    static func remoteDesktop(_ invocation: ActionInvocation, _ context: AppActionContext) -> RemoteViewPageTab? {
+        guard let page = (try? context.page(invocation))?.tab as? RemoteViewPageTab, page.streams else { return nil }
+        return page
     }
 }

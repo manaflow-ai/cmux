@@ -10,6 +10,15 @@
 //! turn over its context, then `/goal` as a second prompt (user, 2026-11-18: "why wasn't it just
 //! one prompt?"). Now its first prompt is its work, under the same check.
 //!
+//! The same `--settings` caps the blocks at one with no tool call between ([`BLOCK_CAP`]), so a
+//! chat that only repeats its report to the check ends its turn after one re-prompt. And a direct
+//! acpmux Stop hook beside the check ends the turn at any later stop of a turn the check already
+//! sent back (Claude Code's `stop_hook_active`), work or no work between.
+//!
+//! Harness magic `continue` (RFD 0158 §15, opt-in) lifts that one-a-turn rule while the work
+//! moves: later stops go to the check again, up to [`SOFT_BUDGET`] continuations, until a stop
+//! finds no file or commit changed since the previous one ([`Continuation`]).
+//!
 //! Only text: acpmux writes the hook itself, so a caller can add no command hook through it (a
 //! preset's `args` refuse `--settings` for that reason).
 //!
@@ -49,6 +58,21 @@ pub(crate) fn requested(meta: Option<&Value>) -> Result<Option<String>, RpcError
         return Err(refused(&format!("at most {MAX_CHARS} characters")));
     }
     Ok(Some(text.to_owned()))
+}
+
+/// Whether chat `m` runs Codex.
+pub(crate) fn is_codex(m: &SessionMeta) -> bool {
+    m.family.as_deref().map(crate::goal::GoalProvider::from_name)
+        == Some(crate::goal::GoalProvider::Codex)
+}
+
+/// Whether Codex chat `m`'s stop condition, its goal, still waits to be met: it has one, and the
+/// goal Codex reports (none yet: open) is not done, paused or stalled (`blocked`). Codex only: a
+/// Claude Code chat's Stop hook keeps its turn going, and it reports no goal.
+pub(crate) fn goal_open(m: &SessionMeta) -> bool {
+    is_codex(m)
+        && m.stop_condition.is_some()
+        && m.goal.as_ref().is_none_or(|g| g.lifecycle() == "running")
 }
 
 /// codex-acp's goal control request (1.10.0; `_codex/session/goal_control` before).
@@ -103,9 +127,62 @@ impl Hub {
     }
 }
 
-/// The settings document that holds the condition as a prompt Stop hook.
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use crate::stop_continue::CONTINUE_FOR_TEST;
+// The old paths (RFD 0280): code above base may still name them here.
+#[allow(unused_imports)]
+pub(crate) use crate::stop_continue::{
+    BLOCK_CAP, BLOCK_CAP_ENV, CONTINUE_FEATURE, CONTINUE_SETTING, Continuation, ContinueCounters,
+    FINGERPRINT_LIMIT, SOFT_BUDGET, continue_enabled, continue_enabled_in, repeat_stop,
+    worktree_fingerprint,
+};
+
+/// The settings document that holds the condition as a prompt Stop hook and the block cap
+/// ([`BLOCK_CAP`]) in its `env`. The repeat check is registered as Claude's native callback,
+/// avoiding a command hook, shell, interpreter, and process spawn on every stop.
 pub(crate) fn settings(condition: &str) -> Value {
-    json!({"hooks": {"Stop": [{"hooks": [{"type": "prompt", "prompt": condition}]}]}})
+    json!({
+        "env": {BLOCK_CAP_ENV: BLOCK_CAP},
+        "hooks": {"Stop": [{"hooks": [
+            {"type": "prompt", "prompt": condition},
+        ]}]},
+    })
+}
+
+/// Adds the chat's stop condition to Claude Code's `args`. A later `--settings` replaces an
+/// earlier one whole (claude_cloud_auth.rs), so a profile's own inline `--settings` (cmux
+/// models' `apiKeyHelper`, byo_endpoint.rs) takes the hook into it instead of losing to it.
+pub(crate) fn add_claude_args(args: &mut Vec<String>, meta: &SessionMeta) {
+    let Some(condition) = meta.stop_condition.as_deref() else { return };
+    let inline = args
+        .iter()
+        .rposition(|a| a == "--settings")
+        .filter(|at| !args.iter().take(*at).any(|a| a == "--"))
+        .and_then(|at| {
+            let value = args.get(at.checked_add(1)?)?;
+            match serde_json::from_str::<Value>(value) {
+                Ok(Value::Object(own)) => Some((at.checked_add(1)?, own)),
+                _ => None,
+            }
+        });
+    match inline.and_then(|(at, own)| Some((args.get_mut(at)?, own))) {
+        Some((slot, mut own)) => {
+            if let Value::Object(ours) = settings(condition) {
+                for (key, value) in ours {
+                    // An object both hold (`env`) keeps the profile's keys too.
+                    match (own.get_mut(&key), value) {
+                        (Some(Value::Object(theirs)), Value::Object(add)) => theirs.extend(add),
+                        (_, value) => {
+                            own.insert(key, value);
+                        }
+                    }
+                }
+            }
+            *slot = Value::Object(own).to_string();
+        }
+        None => args.extend(claude_args(meta)),
+    }
 }
 
 /// Claude Code's words for the chat's stop condition: `--settings <json>`, or none.
@@ -116,36 +193,6 @@ pub(crate) fn claude_args(meta: &SessionMeta) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn requested_condition_is_text_trimmed_and_capped() {
-        let ask = |v: Value| requested(Some(&json!({FIELD: v})));
-        assert_eq!(ask(json!("  done and landed ")).unwrap().as_deref(), Some("done and landed"));
-        assert_eq!(requested(None).unwrap(), None);
-        assert_eq!(requested(Some(&json!({}))).unwrap(), None);
-        assert_eq!(ask(Value::Null).unwrap(), None);
-        for bad in
-            [json!(""), json!("   "), json!(3), json!(["x"]), json!("x".repeat(MAX_CHARS + 1))]
-        {
-            assert!(ask(bad.clone()).is_err(), "{bad}");
-        }
-        assert!(ask(json!("x".repeat(MAX_CHARS))).is_ok());
-    }
-
-    #[test]
-    fn settings_hold_one_prompt_stop_hook_and_nothing_else() {
-        let got = settings("The task is landed.");
-        assert_eq!(
-            got,
-            json!({"hooks": {"Stop": [{"hooks": [{"type": "prompt", "prompt": "The task is landed."}]}]}})
-        );
-        // A condition that looks like JSON or a command stays one prompt string.
-        let tricky = r#""}]}],"PreToolUse":[{"hooks":[{"type":"command","command":"rm -rf /"}]}]"#;
-        let parsed: Value = serde_json::from_str(&settings(tricky).to_string()).unwrap();
-        assert_eq!(parsed["hooks"].as_object().unwrap().len(), 1);
-        assert_eq!(parsed["hooks"]["Stop"][0]["hooks"][0]["prompt"], tricky);
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "stop_condition_tests.rs"]
+mod tests;

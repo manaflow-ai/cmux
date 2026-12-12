@@ -14,6 +14,12 @@
 //!   `--version`) has no launch. Muse Code keeps no worktree flag (`-w`
 //!   would make a new worktree instead of resuming in the session's) and no
 //!   `--image` (it would attach the image again).
+//! - `wrapper`: the words before the program word when the CLI was started
+//!   through a launcher that runs it by name (`sr2 claude ...`, a routing
+//!   wrapper), so the resume goes through the same launcher. Never an
+//!   interpreter that runs the CLI's script (`node .../claude`, `bash
+//!   .../claude`): that is the CLI itself. Dropped whole when a word looks
+//!   like a credential.
 //! - `env`: the harness's account directory only (`CLAUDE_CONFIG_DIR` for
 //!   Claude Code, `CODEX_HOME` for Codex; none for Muse Code), an absolute
 //!   path. Never a token or key: the CLI reads its sign-in from that
@@ -35,12 +41,23 @@ pub(crate) const AGENT_JOB_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOM
 pub(crate) struct AgentLaunch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The launcher words before the harness's name (`["sr2"]`), else none.
+    pub wrapper: Vec<String>,
 }
 
 /// Whether a respawn knows how to resume a session of `harness`: Claude
-/// Code, Codex and Muse Code.
+/// Code, Codex, Muse Code and Antigravity (`antigravity`, its CLI `agy`).
 pub(crate) fn resumable_harness(harness: &str) -> bool {
-    matches!(harness, "claude" | "codex" | "muse")
+    matches!(harness, "claude" | "codex" | "muse" | "antigravity")
+}
+
+/// The name `harness`'s CLI runs as: `agy` for Antigravity, else the
+/// harness's own name.
+pub(crate) fn harness_program(harness: &str) -> &str {
+    match harness {
+        "antigravity" => "agy",
+        _ => harness,
+    }
 }
 
 /// The account directory variable of a resumable harness, when it has one
@@ -74,7 +91,83 @@ pub(crate) fn agent_launch_from_job(
         })
         .map(|(key, dir)| vec![(key.to_string(), dir.clone())])
         .unwrap_or_default();
-    Some(AgentLaunch { args, env })
+    let wrapper = argv
+        .iter()
+        .position(|argument| is_program(harness, argument))
+        .map(|at| kept_wrapper(harness, &argv[..at], Some(&argv[at])))
+        .unwrap_or_default();
+    Some(AgentLaunch { args, env, wrapper })
+}
+
+/// Programs that run a CLI's script file rather than launch the CLI by name:
+/// a word before the program word that is one of these is not a wrapper.
+const INTERPRETERS: &[&str] = &[
+    "node", "bun", "deno", "npx", "bunx", "sh", "bash", "zsh", "dash", "ksh", "fish", "env",
+    "python", "python3", "ruby", "perl",
+];
+
+/// The launcher words `before` the harness's program word `program` as kept:
+/// only when the launcher runs the CLI by its bare name (`sr2 claude`, not
+/// `node .../cli.js`), no word is an interpreter, and none looks like a
+/// credential. A launcher that is a script shows as its interpreter and its
+/// path (`/bin/bash /Users/a/bin/sr2 claude`): the interpreter is dropped when
+/// the next word is an absolute path to an executable file, which runs by
+/// itself. `program` is `None` when read back from a stored record.
+pub(crate) fn kept_wrapper(
+    harness: &str,
+    before: &[String],
+    program: Option<&String>,
+) -> Vec<String> {
+    let by_name = program.is_none_or(|program| {
+        Path::new(program).file_name().and_then(|name| name.to_str())
+            == Some(harness_program(harness))
+    });
+    let interpreter = |word: &String| {
+        // macOS's python3 runs a script as `.../Python.app/Contents/MacOS/Python`.
+        let name = Path::new(word)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let name = name.as_str();
+        INTERPRETERS.contains(&name)
+            || name.starts_with("python")
+            || name.starts_with("node")
+            || resumable_harness(name)
+            || name == harness_program("antigravity")
+    };
+    let before = match before {
+        [first, script, ..] if interpreter(first) && executable_script(script) => &before[1..],
+        _ => before,
+    };
+    if before.is_empty() || !by_name || before.iter().any(interpreter) {
+        return Vec::new();
+    }
+    let words = before
+        .iter()
+        .any(|word| word.is_empty() || word.chars().any(char::is_control) || holds_secret(word));
+    let mut line = vec![String::new()];
+    line.extend(before.iter().cloned());
+    if words || stored_argv(&line).is_none() {
+        return Vec::new();
+    }
+    before.to_vec()
+}
+
+/// Whether `path` is an absolute path to a file anyone may execute.
+fn executable_script(path: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Path::new(path).is_absolute()
+            && std::fs::metadata(path)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// Claude Code's subcommands: none starts a session.
@@ -135,6 +228,25 @@ const MUSE_NON_INTERACTIVE: &[&str] = &[
     "help",
 ];
 
+/// `agy`'s subcommands (`agy --help`, 2026-12-02): none starts a session.
+const AGY_SUBCOMMANDS: &[&str] = &[
+    "acp",
+    "agent",
+    "agents",
+    "changelog",
+    "conversations",
+    "help",
+    "install",
+    "mcp",
+    "mic-serve",
+    "models",
+    "plugin",
+    "plugins",
+    "remote-control",
+    "update",
+    "usage",
+];
+
 /// Whether the process is `harness`'s CLI run without an interactive session
 /// (`claude -p`, a Claude subcommand, `codex exec`, `--version`): a session it
 /// reports cannot be resumed. Only these known forms count: a run this does
@@ -161,13 +273,15 @@ pub(crate) fn job_is_non_interactive(
             return match harness {
                 "claude" => CLAUDE_SUBCOMMANDS.contains(&argument),
                 "muse" => MUSE_NON_INTERACTIVE.contains(&argument),
+                "antigravity" => AGY_SUBCOMMANDS.contains(&argument),
                 _ => CODEX_NON_INTERACTIVE.contains(&argument),
             };
         }
         let (flag, inline) = split_flag(harness, argument);
         match (harness, flag) {
             ("claude", "-p" | "--print" | "-v" | "--version" | "-h" | "--help")
-            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help") => return true,
+            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help")
+            | ("antigravity", "-p" | "--print" | "--prompt" | "-h" | "--help") => return true,
             _ => {}
         }
         if inline.is_some() {
@@ -221,9 +335,9 @@ fn stored_args(harness: &str, args: Vec<String>) -> Vec<String> {
 /// JS entry an npm install runs under `node` (`.../claude-code/cli.js`,
 /// `.../codex.js`), or the binary Muse Code's `muse` launcher `exec`s
 /// (`~/.local/bin/muse-bin-1.4.14-R7309.1`).
-fn is_program(harness: &str, argument: &str) -> bool {
+pub(super) fn is_program(harness: &str, argument: &str) -> bool {
     let name = Path::new(argument).file_name().and_then(|name| name.to_str()).unwrap_or_default();
-    name == harness
+    name == harness_program(harness)
         || name == format!("{harness}.js")
         || (harness == "claude" && name == "cli.js" && argument.contains("claude-code"))
         || (harness == "muse" && name.starts_with("muse-bin-"))
@@ -361,6 +475,39 @@ fn takes(harness: &str, flag: &str) -> Option<Takes> {
             ],
             &[],
         ),
+        // `agy --help`, 2026-12-02. Go flags: each takes one value per use.
+        "antigravity" => found(
+            &[
+                "--dangerously-skip-permissions",
+                "--disable-slash-commands",
+                "--new-project",
+                "--remote-agent",
+                "--remote-control",
+                "--sandbox",
+                "-c",
+                "--continue",
+            ],
+            &[
+                "--add-dir",
+                "--agent",
+                "--conversation",
+                "-r",
+                "--resume",
+                "--effort",
+                "-i",
+                "--prompt-interactive",
+                "--input-format",
+                "--json-schema",
+                "--log-file",
+                "--mode",
+                "--model",
+                "--output-format",
+                "--print-timeout",
+                "--project",
+                "--settings",
+            ],
+            &[],
+        ),
         _ => None,
     }
 }
@@ -392,7 +539,10 @@ fn inline_config(harness: &str, flag: &str, value: &str) -> bool {
             matches!(flag, "--settings" | "--mcp-config" | "--agents")
                 && matches!(value.trim_start().chars().next(), Some('{' | '['))
         }
-        "codex" => matches!(flag, "-c" | "--config"),
+        "codex" => matches!(flag, "-c" | "--config") && !codex_effort(value),
+        "antigravity" => {
+            flag == "--settings" && matches!(value.trim_start().chars().next(), Some('{' | '['))
+        }
         "muse" => {
             matches!(flag, "-c" | "--config")
                 || (flag == "--agents"
@@ -400,6 +550,16 @@ fn inline_config(harness: &str, flag: &str, value: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a Codex `-c` value only sets the reasoning effort to a plain
+/// word (`model_reasoning_effort=xhigh`, optionally in TOML quotes): the one
+/// inline setting a resume needs, as Codex takes its effort no other way.
+fn codex_effort(value: &str) -> bool {
+    let Some(effort) = value.strip_prefix("model_reasoning_effort=") else { return false };
+    let effort =
+        effort.strip_prefix('"').and_then(|effort| effort.strip_suffix('"')).unwrap_or(effort);
+    !effort.is_empty() && effort.len() <= 16 && effort.bytes().all(|byte| byte.is_ascii_lowercase())
 }
 
 /// Whether one argument may hold a credential anywhere in it: a secret word
@@ -445,6 +605,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     ("codex", word) if CODEX_NON_INTERACTIVE.contains(&word) => return None,
                     ("claude", word) if CLAUDE_SUBCOMMANDS.contains(&word) => return None,
                     ("muse", word) if MUSE_NON_INTERACTIVE.contains(&word) => return None,
+                    ("antigravity", word) if AGY_SUBCOMMANDS.contains(&word) => return None,
                     _ => {}
                 }
             }
@@ -453,7 +614,8 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
         let (flag, inline) = split_flag(harness, argument);
         match (harness, flag) {
             ("claude", "-p" | "--print" | "-v" | "--version" | "-h" | "--help")
-            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help") => return None,
+            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help")
+            | ("antigravity", "-p" | "--print" | "--prompt" | "-h" | "--help") => return None,
             ("claude", "--resume" | "-r" | "--session-id" | "--from-pr") => {
                 if inline.is_none() && args.get(index).is_some_and(|next| !next.starts_with('-')) {
                     index += 1;
@@ -462,7 +624,19 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
             }
             ("claude", "--continue" | "-c" | "--fork-session")
             | ("codex", "--last" | "--all")
-            | ("muse", "--last") => {
+            | ("muse", "--last")
+            | ("antigravity", "--continue" | "-c" | "--new-project") => {
+                continue;
+            }
+            // agy's conversation pick, and an initial prompt (`-i <prompt>`)
+            // that would run again.
+            (
+                "antigravity",
+                "--conversation" | "-r" | "--resume" | "-i" | "--prompt-interactive",
+            ) => {
+                if inline.is_none() && args.get(index).is_some() {
+                    index += 1;
+                }
                 continue;
             }
             // A worktree flag would make a new worktree instead of resuming in
@@ -525,269 +699,5 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn strings(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| value.to_string()).collect()
-    }
-
-    fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
-        pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
-    }
-
-    #[test]
-    fn claude_keeps_flags_and_account_and_drops_session_and_prompt() {
-        let launch = agent_launch_from_job(
-            "claude",
-            &strings(&[
-                "/opt/homebrew/bin/claude",
-                "--dangerously-skip-permissions",
-                "--model",
-                "opus",
-                "--resume",
-                "old-id",
-                "--continue",
-                "fix the bug",
-            ]),
-            &env(&[("CLAUDE_CONFIG_DIR", "/Users/a/.claude-work"), ("CODEX_HOME", "/x")]),
-        )
-        .unwrap();
-        assert_eq!(launch.args, strings(&["--dangerously-skip-permissions", "--model", "opus"]));
-        assert_eq!(launch.env, env(&[("CLAUDE_CONFIG_DIR", "/Users/a/.claude-work")]));
-    }
-
-    #[test]
-    fn the_shims_arguments_win_over_the_injected_argv() {
-        let args = r#"["--model","sonnet","--settings","/Users/a/s.json"]"#;
-        let launch = agent_launch_from_job(
-            "claude",
-            &strings(&["claude", "--settings", "/cache/hooks-123.json", "--model", "sonnet"]),
-            &env(&[(SHIM_ARGS_ENV, args)]),
-        )
-        .unwrap();
-        assert_eq!(launch.args, strings(&["--model", "sonnet", "--settings", "/Users/a/s.json"]));
-        assert!(launch.env.is_empty());
-    }
-
-    #[test]
-    fn node_installs_and_wrappers_find_the_program_word() {
-        let npm = strings(&[
-            "node",
-            "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js",
-            "--verbose",
-        ]);
-        assert_eq!(
-            agent_launch_from_job("claude", &npm, &[]).unwrap().args,
-            strings(&["--verbose"])
-        );
-        let wrapped = strings(&["python3", "/tmp/fake.py", "codex", "-m", "gpt-5.5"]);
-        assert_eq!(
-            agent_launch_from_job("codex", &wrapped, &[]).unwrap().args,
-            strings(&["-m", "gpt-5.5"])
-        );
-        assert!(agent_launch_from_job("claude", &strings(&["zsh", "-l"]), &[]).is_none());
-        assert!(agent_launch_from_job("opencode", &strings(&["opencode"]), &[]).is_none());
-    }
-
-    #[test]
-    fn codex_resume_and_non_interactive_runs() {
-        let resumed = strings(&[
-            "codex",
-            "resume",
-            "abc",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "-m",
-            "gpt",
-        ]);
-        assert_eq!(
-            agent_launch_from_job("codex", &resumed, &[]).unwrap().args,
-            strings(&["--dangerously-bypass-approvals-and-sandbox", "-m", "gpt"])
-        );
-        assert!(
-            agent_launch_from_job("codex", &strings(&["codex", "exec", "do it"]), &[]).is_none()
-        );
-        assert!(agent_launch_from_job("claude", &strings(&["claude", "-p", "hi"]), &[]).is_none());
-    }
-
-    /// A non-interactive run of the harness (`claude -p`, `codex exec`) has
-    /// no session to resume; an interactive one, another program, or a
-    /// process that could not be read says nothing.
-    #[test]
-    fn a_non_interactive_run_is_told_apart_from_an_unknown_process() {
-        let non_interactive =
-            |harness: &str, argv: &[&str]| job_is_non_interactive(harness, &strings(argv), &[]);
-        assert!(non_interactive("claude", &["claude", "-p", "hi"]));
-        assert!(non_interactive("claude", &["/bin/sh", "/tmp/x/claude", "--print", "hi"]));
-        assert!(non_interactive("codex", &["codex", "exec", "do it"]));
-        assert!(non_interactive("claude", &["claude", "mcp", "list"]));
-        assert!(non_interactive("claude", &["claude", "--model", "opus", "-p", "hi"]));
-        assert!(non_interactive("codex", &["codex", "-m", "gpt-5.5", "exec", "do it"]));
-        assert!(non_interactive("codex", &["codex", "--version"]));
-        assert!(!non_interactive("claude", &["claude", "--model", "opus"]));
-        assert!(!non_interactive("claude", &["claude", "fix the bug"]));
-        // An interactive Codex session started with its first prompt.
-        assert!(!non_interactive("codex", &["codex", "fix the bug"]));
-        assert!(!non_interactive("codex", &["codex", "-m", "gpt-5.5", "fix the bug"]));
-        assert!(!non_interactive("codex", &["codex", "resume", "abc"]));
-        assert!(!non_interactive("claude", &["zsh", "-l"]));
-        assert!(!non_interactive("opencode", &["opencode", "run", "x"]));
-        // The shim's arguments are the CLI's own.
-        let shim = env(&[(SHIM_ARGS_ENV, r#"["-p","hi"]"#)]);
-        assert!(job_is_non_interactive("claude", &strings(&["claude", "-p", "hi"]), &shim));
-    }
-
-    #[test]
-    fn a_credential_drops_the_flags_and_a_relative_account_is_not_kept() {
-        let launch = agent_launch_from_job(
-            "claude",
-            &strings(&["claude", "--model", "opus", "--api-key", "sk-ant-123"]),
-            &env(&[("CLAUDE_CONFIG_DIR", "relative/dir")]),
-        )
-        .unwrap();
-        assert_eq!(launch.args, strings(&["--model", "opus"]));
-        assert!(launch.env.is_empty());
-    }
-
-    #[test]
-    fn an_unknown_flag_goes_with_its_value_and_lists_keep_every_value() {
-        let launch = agent_launch_from_job(
-            "claude",
-            &strings(&[
-                "claude",
-                "--output-format",
-                "stream-json",
-                "--add-dir",
-                "a",
-                "b",
-                "--verbose",
-                "--max-turns",
-                "3",
-                "--model",
-                "opus",
-                "--some-switch",
-            ]),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(
-            launch.args,
-            strings(&["--add-dir", "a", "b", "--verbose", "--model", "opus", "--some-switch"])
-        );
-    }
-
-    #[test]
-    fn inline_configuration_and_secrets_anywhere_are_dropped() {
-        let claude = agent_launch_from_job(
-            "claude",
-            &strings(&[
-                "claude",
-                "--settings",
-                r#"{"env":{"ANTHROPIC_BASE_URL":"x"}}"#,
-                "--mcp-config",
-                "/p/mcp.json",
-                "--append-system-prompt",
-                "use ghp_abc for it",
-                "--model",
-                "opus",
-            ]),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(claude.args, strings(&["--mcp-config", "/p/mcp.json", "--model", "opus"]));
-        let codex = agent_launch_from_job(
-            "codex",
-            &strings(&[
-                "codex",
-                "-c",
-                "mcp_servers.x.env={API=\"1\"}",
-                "--config=a=b",
-                r#"-csandbox_mode="danger-full-access""#,
-                "-m",
-                "gpt",
-            ]),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(codex.args, strings(&["-m", "gpt"]));
-    }
-
-    #[test]
-    fn codex_runs_only_without_a_subcommand_or_as_resume() {
-        assert!(agent_launch_from_job("codex", &strings(&["codex", "cloud"]), &[]).is_none());
-        // An interactive session started with its first prompt keeps its flags and account.
-        let prompted = agent_launch_from_job(
-            "codex",
-            &strings(&["codex", "-m", "gpt", "fix the bug"]),
-            &env(&[("CODEX_HOME", "/accounts/work")]),
-        )
-        .unwrap();
-        assert_eq!(prompted.args, strings(&["-m", "gpt"]));
-        assert_eq!(prompted.env, env(&[("CODEX_HOME", "/accounts/work")]));
-        assert!(
-            agent_launch_from_job("claude", &strings(&["claude", "mcp", "list"]), &[]).is_none()
-        );
-        let plain = agent_launch_from_job("codex", &strings(&["codex", "-m", "gpt"]), &[]).unwrap();
-        assert_eq!(plain.args, strings(&["-m", "gpt"]));
-    }
-
-    /// Muse Code's `muse` launcher `exec`s its versioned binary: that is the
-    /// process the terminal runs. Its flags are kept; what picks a session, a
-    /// worktree or an image, and inline configuration are not.
-    #[test]
-    fn muse_keeps_its_flags_from_the_binary_its_launcher_runs() {
-        let binary = "/Users/a/.local/bin/muse-bin-1.4.14-R7309.1";
-        let yolo = agent_launch_from_job("muse", &strings(&[binary, "--yolo"]), &[]).unwrap();
-        assert_eq!(yolo, AgentLaunch { args: strings(&["--yolo"]), env: Vec::new() });
-        let resumed = agent_launch_from_job(
-            "muse",
-            &strings(&[
-                "muse",
-                "--model",
-                "muse-wonder-1.0",
-                "resume",
-                "01a14ec1-9cca-7b72-832c-5148ab7bcd41",
-                "-w",
-                "create",
-                "--image",
-                "/tmp/a.png",
-                "-c",
-                "provider.token=${T}",
-                "--agents",
-                "{\"a\":1}",
-                "--approval-mode",
-                "never",
-            ]),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(
-            resumed.args,
-            strings(&["--model", "muse-wonder-1.0", "--approval-mode", "never"])
-        );
-        let last = agent_launch_from_job("muse", &strings(&["muse", "resume", "--last"]), &[]);
-        assert_eq!(last.unwrap().args, Vec::<String>::new());
-        // A prompt starts a session; it is not kept.
-        let prompted =
-            agent_launch_from_job("muse", &strings(&["muse", "--effort", "max", "fix it"]), &[]);
-        assert_eq!(prompted.unwrap().args, strings(&["--effort", "max"]));
-        for run in [&["muse", "exec", "hi"][..], &["muse", "--version"], &["muse", "usage"]] {
-            assert!(agent_launch_from_job("muse", &strings(run), &[]).is_none(), "{run:?}");
-            assert!(job_is_non_interactive("muse", &strings(run), &[]), "{run:?}");
-        }
-        assert!(!job_is_non_interactive("muse", &strings(&[binary, "--yolo"]), &[]));
-        // Another program is not Muse.
-        assert!(agent_launch_from_job("muse", &strings(&["zsh", "-l"]), &[]).is_none());
-        assert!(
-            agent_launch_from_job("muse", &strings(&["museum"]), &[]).is_none(),
-            "only muse and its launcher's binary"
-        );
-    }
-
-    #[test]
-    fn the_shims_arguments_need_the_harness_process() {
-        let args = r#"["--model","opus"]"#;
-        let other = strings(&["node", "/usr/lib/node_modules/some-tool/index.js"]);
-        assert!(agent_launch_from_job("claude", &other, &env(&[(SHIM_ARGS_ENV, args)])).is_none());
-    }
-}
+#[path = "agent_launch_tests.rs"]
+mod tests;

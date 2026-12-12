@@ -35,6 +35,7 @@
 # Environment: XC_ROOT (default $RUNNER_TEMP/macos-cross or $HOME/xc), LLVM_VERSION (default 19),
 #   XC_TARGETS (default: both macOS targets; one target for a per-target package job),
 #   XC_CARGO_TARGET_DIR (default: one directory per command under XC_ROOT).
+# bash32-parse: skip (it builds the macOS binaries on Linux, with no Apple SDK; no Mac job runs it; declare -A)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -42,7 +43,7 @@ XC_ROOT="${XC_ROOT:-${RUNNER_TEMP:-$HOME}/macos-cross}"
 LLVM_VERSION="${LLVM_VERSION:-19}"
 LLVM_BIN="/usr/lib/llvm-$LLVM_VERSION/bin"
 SYSROOT="$XC_ROOT/sysroot"
-read -r -a TARGETS <<< "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
+read -r -a TARGETS < <(printf '%s\n' "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}")
 STUBS_DIR="$repo_root/scripts/ci/macos-stubs"
 # The rustc defaults the Mac build relies on (it sets no MACOSX_DEPLOYMENT_TARGET).
 declare -A MIN_OS=([aarch64-apple-darwin]=11.0 [x86_64-apple-darwin]=10.12)
@@ -188,8 +189,17 @@ current-version: 7
 compatibility-version: 7
 ...
 EOF
-  # Apple framework stubs (CoreFoundation, CFNetwork, Security, CoreServices) from our own binaries' imports.
+  # Apple framework stubs (CoreFoundation, CFNetwork, Security, CoreServices, CoreGraphics, IOKit) from our own binaries' imports.
   python3 "$repo_root/scripts/ci/macos_stubs.py" install "$STUBS_DIR" "$SYSROOT"
+  # aws-lc-sys builds its CPU jitter entropy source only when the target compiler finds
+  # <CoreServices/CoreServices.h> (builder/main.rs probe_apple_core_services); without it the
+  # cross build drops jitter that the Mac build keeps, and the parity check sees the Mac
+  # binary alone import _clock_gettime_nsec_np. jitterentropy takes mach_absolute_time and
+  # clock_gettime_nsec_np from <mach/mach_time.h> and <time.h>, which Zig's headers have,
+  # so the umbrella header itself can be empty.
+  mkdir -p "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers"
+  printf '/* Header-only shim: see scripts/ci/macos-cross.sh cmd_toolchain. */\n' \
+    > "$SYSROOT/System/Library/Frameworks/CoreServices.framework/Headers/CoreServices.h"
   # The SDK version clang records in LC_BUILD_VERSION; the caller passes the Mac build's.
   cat > "$SYSROOT/SDKSettings.json" <<EOF
 {"Version":"$sdk","CanonicalName":"macosx$sdk","DisplayName":"macOS $sdk","MaximumDeploymentTarget":"$sdk.99",
@@ -197,6 +207,14 @@ EOF
  "LLVMTargetTripleVendor":"apple","DefaultDeploymentTarget":"$sdk","MinimumDeploymentTarget":"10.13",
  "MaximumDeploymentTarget":"$sdk.99","PlatformFamilyName":"macOS"}}}
 EOF
+  # rustc strips release binaries for Apple targets with its own rust-objcopy, whose
+  # RUNPATH ($ORIGIN/../lib) finds libLLVM only in rustlib/<host>/lib, which the
+  # llvm-tools component installs. Without it each strip fails ("libLLVM.so...: cannot
+  # open shared object file") and the binaries ship with debug info.
+  (cd "$repo_root/cmux-tui" && rustup component add llvm-tools >/dev/null)
+  local objcopy
+  objcopy="$(cd "$repo_root/cmux-tui" && rustc --print sysroot)/lib/rustlib/$(cd "$repo_root/cmux-tui" && rustc -vV | awk '/^host:/{print $2}')/bin/rust-objcopy"
+  "$objcopy" --version >/dev/null || die "$objcopy does not run; rustc cannot strip the macOS binaries"
   "$LLVM_BIN/clang" --version | head -1
   echo "sysroot: $SYSROOT (zig $(zig version), SDK version label $sdk)"
 }
@@ -287,6 +305,9 @@ cmd_bins() {
       # of cmd_bins up to the line above for its cmux-tui-only fast path.
       cargo build -p cmux-tui --bin cmux-tui-host --release --locked --target "$t"
       cargo build -p cmux-holder --bin cmux-holder --release --locked --target "$t"
+      if [[ -f crates/cmux-launch-preread/Cargo.toml ]]; then
+        cargo build -p cmux-launch-preread --bin cmux-launch-preread --release --locked --target "$t"
+      fi
       cargo build -p cmux-relay --bin cmux-relay --release --locked --target "$t"
       cargo build -p chatmux-relay --bin chatmux-relay --release --locked --target "$t"
       cargo build -p acpmux-standalone --bin acpmux-standalone --release --locked --target "$t" \
@@ -300,6 +321,10 @@ cmd_bins() {
     cp "$r/cmux-tui-hook" "$out/cmux-tui-hook-$t"
     cp "$r/cmux-tui-host" "$out/cmux-tui-host-$t"
     cp "$r/cmux-holder" "$out/cmux-tui-holder-$t"
+    rm -f "$out/cmux-tui-launch-preread-$t"
+    if [[ -f "$repo_root/cmux-tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
+      cp "$r/cmux-launch-preread" "$out/cmux-tui-launch-preread-$t"
+    fi
     cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
     cp "$r/cmux-relay" "$out/cmux-relay-$t"
     cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
@@ -326,16 +351,28 @@ cmd_all() {
     # --timings: cargo-groups.sh prints each long group's slowest and last units (compile vs
     # the fat-LTO link of the "bin" unit). It changes no output.
     local build="cargo build --release --locked --timings --target $t"
+    # The cmux-tui workspace's groups also take the release profile's arguments
+    # (scripts/ci/cmux-tui-release-profile.sh: nothing for `release`, 16 codegen units for the four
+    # giant crates for `nightly`). The Cloud server and the screen detector are other workspaces.
+    local tui_build="$build${CMUX_TUI_RELEASE_PROFILE_ARGS:-}"
+    local preread_group=()
+    if [[ -f "$tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
+      preread_group=("cmux-launch-preread" "cd $(q "$tui") && $tui_build -p cmux-launch-preread --bin cmux-launch-preread")
+    fi
+    # cmux-tui leads: cargo-groups.sh gives group 1 the critical path's tokens and the others one
+    # each, and with the preread first (4 s) the cmux-tui group built at one token for 80 min of a
+    # 95 min leg (job 141196300186, 2026-11-29).
     "$repo_root/scripts/ci/cargo-groups.sh" "$target_dir" "$t" \
-      "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
-      "cmux-holder" "cd $(q "$tui") && $stamps $build -p cmux-holder --bin cmux-holder" \
-      "cmux-app-host" "cd $(q "$tui") && $stamps $build -p cmux-app-host --bin cmux-app-host" \
-      "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $build -p cmux-browser-host --bin cmux-browser-host" \
+      "cmux-tui cmux-tui-hook cmux-tui-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+      ${preread_group[@]+"${preread_group[@]}"} \
+      "cmux-holder" "cd $(q "$tui") && $stamps $tui_build -p cmux-holder --bin cmux-holder" \
+      "cmux-app-host" "cd $(q "$tui") && $stamps $tui_build -p cmux-app-host --bin cmux-app-host" \
+      "cmux-browser-host" "cd $(q "$tui") && CMUX_BUILD_SHA=$(q "$sha") $tui_build -p cmux-browser-host --bin cmux-browser-host" \
       "cmux-cloud" "cd $(q "$repo_root/first-party-apps/cloud/server") && $build --bin cmux-cloud" \
       "cmux-agent-screen-detection" "cd $(q "$tui") && $build --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
-      "cmux-relay" "cd $(q "$tui") && $stamps $build -p cmux-relay --bin cmux-relay" \
-      "chatmux-relay" "cd $(q "$tui") && $stamps $build -p chatmux-relay --bin chatmux-relay" \
-      "acpmux-standalone" "cd $(q "$tui") && $stamps $build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
+      "cmux-relay" "cd $(q "$tui") && $stamps $tui_build -p cmux-relay --bin cmux-relay" \
+      "chatmux-relay" "cd $(q "$tui") && $stamps $tui_build -p chatmux-relay --bin chatmux-relay" \
+      "acpmux-standalone" "cd $(q "$tui") && $stamps $tui_build -p acpmux-standalone --bin acpmux-standalone $("$repo_root/scripts/ci/acpmux-build-features.sh" "$tui/crates/acpmux/Cargo.toml" "$t" acpmux)"
     echo "all $t: $(( $(date +%s) - start )) s"
     local r="$target_dir/$t/release"
     # acpmux-standalone is acpmux with its build id stamped in this binary only, so a new commit
@@ -352,6 +389,10 @@ cmd_all() {
     cp "$r/cmux-tui-hook" "$out/cmux-tui-hook-$t"
     cp "$r/cmux-tui-host" "$out/cmux-tui-host-$t"
     cp "$r/cmux-holder" "$out/cmux-tui-holder-$t"
+    rm -f "$out/cmux-tui-launch-preread-$t"
+    if [[ -f "$repo_root/cmux-tui/crates/cmux-launch-preread/Cargo.toml" ]]; then
+      cp "$r/cmux-launch-preread" "$out/cmux-tui-launch-preread-$t"
+    fi
     cp "$r/acpmux" "$out/cmux-tui-acpmux-$t"
     cp "$r/cmux-relay" "$out/cmux-relay-$t"
     cp "$r/chatmux-relay" "$out/chatmux-relay-$t"
@@ -449,7 +490,7 @@ cmd_cctools() {
   local ct="$XC_ROOT/cctools" src="$XC_ROOT/cctools-src" dispatch="$XC_ROOT/dispatch"
   [[ -x "$ct/bin/aarch64-apple-darwin-ld" ]] && { echo "cctools: cached"; return; }
   fetch_pinned() { # <url> <sha> <dir>
-    rm -rf "$3"; git init -q "$3"; git -C "$3" fetch -q --depth 1 "$1" "$2"; git -C "$3" checkout -q FETCH_HEAD
+    rm -rf "$3"; git init -q "$3"; git -C "$3" fetch --no-recurse-submodules -q --depth 1 "$1" "$2"; git -C "$3" checkout -q FETCH_HEAD
   }
   fetch_pinned https://github.com/tpoechtrager/apple-libdispatch.git "$LIBDISPATCH_SHA" "$XC_ROOT/dispatch-src"
   cmake -S "$XC_ROOT/dispatch-src" -B "$XC_ROOT/dispatch-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -466,18 +507,22 @@ cmd_cctools() {
 cmd_ffi() {
   local out=${1:-$XC_ROOT/ffi} ct="$XC_ROOT/cctools/bin/aarch64-apple-darwin" crates="$repo_root/cmux-tui/crates" libs=()
   mkdir -p "$out/slices" "$out/macos" "$out/work"
-  # Same settings as scripts/cmux-next/build-app-ffi.sh.
-  export CARGO_TARGET_DIR="$out/cargo" CARGO_PROFILE_RELEASE_LTO=fat
+  # Use the crate's profile rather than overriding the source manifest's LTO.
+  export CARGO_TARGET_DIR="$out/cargo"
   export LIBSQLITE3_FLAGS="${LIBSQLITE3_FLAGS:+$LIBSQLITE3_FLAGS }-DSQLITE_WITHOUT_ZONEMALLOC"
-  for h in "$crates/cmux-rd-ffi/include/cmux_rd_ffi.h" "$crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h" "$crates/cmux-palette-ranker/include/cmux_palette_ranker.h"; do
-    grep -oE '\bcmux_[a-z0-9_]+\(' "$h" | tr -d '(' | sort -u | sed 's/^/_/'
-  done | sort -u > "$out/work/exports.txt"
+  # The Mac build's own export list: a copy of its header list here drifted to 3 of its headers.
+  "$repo_root/scripts/cmux-next/build-app-ffi.sh" --list-exports > "$out/work/exports.txt"
   for t in "${TARGETS[@]}"; do
     use_target "$t" 14.0
     (cd "$crates/cmux-app-ffi" && cargo build --locked --release --target "$t")
     "$LLVM_BIN/clang" --target="$(arch_of "$t")-apple-macos14.0" -isysroot "$SYSROOT" --ld-path="$ct-ld" -r -nostdlib \
       -Wl,-force_load,"$CARGO_TARGET_DIR/$t/release/libcmux_app_ffi.a" \
-      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.o"
+      -Wl,-exported_symbols_list,"$out/work/exports.txt" -o "$out/work/$t.ld.o"
+    # cctools-port ld64 keeps the Rust objects' embedded bitcode (__LLVM) in the ld -r output; Apple's ld
+    # drops it. Left in, llvm-nm reads the bitcode instead of the Mach-O symbol table (no _cmux_ exports).
+    # Not cctools bitcode_strip: it relinks and leaves an undefined external _rust_eh_personality.
+    "$LLVM_BIN/llvm-objcopy" --remove-section=__LLVM,__bitcode --remove-section=__LLVM,__cmdline \
+      "$out/work/$t.ld.o" "$out/work/$t.o"
     "$ct-libtool" -static -o "$out/slices/$t.a" "$out/work/$t.o"
     libs+=("$out/slices/$t.a")
   done
@@ -493,7 +538,14 @@ cmd_parity_ffi() {
   LLVM_NM="$(cd "$repo_root/cmux-tui" && rustc --print sysroot)/lib/rustlib/$(cd "$repo_root/cmux-tui" && rustc -vV | awk '/^host:/{print $2}')/bin/llvm-nm"
   export LLVM_NM
   for t in "${TARGETS[@]}"; do
-    "$LLVM_BIN/llvm-lipo" -thin "$(arch_of "$t")" "$mac" -output "$out/mac-$t.a"
+    # The Mac build is arm64 alone unless a stable release asked for universal: a thin archive is its one slice.
+    # Test the fat magic, not `llvm-lipo -archs`: on a thin static archive LLVM 18/19 llvm-lipo
+    # crashes in Slice::create (empty output), and the -thin that followed failed every push run.
+    if [[ "$(od -An -N4 -tx1 "$mac" | tr -d ' \n')" == cafebab[ef] ]]; then
+      "$LLVM_BIN/llvm-lipo" -thin "$(arch_of "$t")" "$mac" -output "$out/mac-$t.a"
+    else
+      cp "$mac" "$out/mac-$t.a"
+    fi
     python3 "$repo_root/scripts/ci/macho_parity.py" "app-ffi-$t" "$out/mac-$t.a" "$out/slices/$t.a" \
       > "$reports/app-ffi-$t.json" || status=1
     report_line "$reports/app-ffi-$t.json"

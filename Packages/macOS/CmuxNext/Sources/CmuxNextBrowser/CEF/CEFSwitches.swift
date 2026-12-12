@@ -17,20 +17,37 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// Extensions the app bundle ships (`CEFBuiltInExtensions`); they do not
     /// turn on the extensions developer mode.
     var builtInExtensions: [String] = []
-    /// Unpacked extensions stay enabled without developer mode: true while
-    /// the built-in uBlock Origin loads or the person has their own unpacked
-    /// copy of it (`CEFBuiltInExtensions.Plan`).
-    var keepsUnpackedEnabled = false
-    /// Extra Chromium switches for diagnosis (development bundles only), for
+    /// Extra Chromium switches for development and measurement bundles, for
     /// example `show-browser-frame-regions` or `enable-ui-devtools=9223`.
     var extraSwitches: [String] = []
     /// Chromium's AsyncLiveResize (below fork API 27): off only for the Debug Settings "Synced live"
     /// drag resize (a Synced live drag resize, removed 2026-11-06), which lets Chromium hold a frame for the page again.
     var asyncLiveResize = true
+    /// Chromium presents a page's frame as soon as it has drawn it (`CEFFramePacing`), off by
+    /// default: the Debug Settings read, taken at launch because Chromium reads its command line once.
+    var noFrameRateLimit = false
+
     /// The profile Chromium opens at startup (`profile-directory`), a directory name under the root
     /// cache: the default cmux profile's (`CEFProfileStorage.initialProfileDirectory`). Nil leaves
     /// Chromium's own choice (its last-used profile, `Default` on a first launch).
     var initialProfileDirectory: String?
+    /// The staged-update Chromium pre-warm keeps Chromium's code-sign clone enabled so Sparkle can replace the
+    /// running bundle without leaving its helpers on the old executable. Ordinary app launches leave it off.
+    var keepsCodeSignClone = false
+    /// Every page builds its accessibility tree from launch (`force-renderer-accessibility`): the run
+    /// was launched with `CMUX_NEXT_ACCESSIBILITY=1` (`AssistiveClientRequests.forced`). The per-page
+    /// `SetAccessibilityState` that call turns on (`CEFAccessibility`) left the agent chat's page an
+    /// empty AXWindow on the production GUI probe (cmux24, NIGHTLY 956d6e6, run 45921924964: chat window
+    /// 0 elements, its native twin 280); Chromium's process-wide switch sets every WebContents' mode
+    /// at startup, page by page or not. Off otherwise: the person's VoiceOver still turns pages on
+    /// through `CEFAccessibility`, and a run without a client builds no tree.
+    var forcesRendererAccessibility = false
+    /// In-tree pages are on for this launch (`InTreePages.isRequested`, latched before Chromium starts): the engine
+    /// gets the in-tree frame-path switches its fork API has (``inTreeFrameSwitches``).
+    var inTreePages = false
+
+    /// Chromium's switch for page accessibility on from launch, in every renderer.
+    static let forceRendererAccessibility = "force-renderer-accessibility"
 
     /// The longest one Chromium pump pass runs before it returns to the main run loop: a quarter
     /// of a 120 Hz frame, so the app's own frame work and the display link fit beside a pass.
@@ -40,6 +57,13 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// size only up to a deadline the app sets (the same version as `CEFLayerHosting.resizeSyncForkAPI`,
     /// which is main-actor isolated; this value is read where the switches are worked out, off it).
     static let resizeSyncForkAPI: Int32 = 27
+
+    /// The first fork API whose in-tree page catches up with a new size in the step that gave it the size
+    /// (`--cmux-in-tree-draw-now`, fork patch cmux_in_tree_draw_now): `missed` begins the page compositor's frame at
+    /// once instead of at its next display tick.
+    static let inTreeDrawNowForkAPI: Int32 = 40
+    /// The fork's draw-now mode for in-tree pages (`missed`, `sync` or `off`).
+    static let inTreeDrawNow = "cmux-in-tree-draw-now=missed"
 
     /// Pages draw overlay scrollbars whatever the system's scroller style. Chromium's default
     /// (`OverlayScrollbar` mode `device`) follows `NSScroller.preferredScrollerStyle`, which flips
@@ -51,6 +75,39 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// into CEF's feature list.
     static let overlayScrollbars = "enable-features=OverlayScrollbar:mode/overlay"
 
+    /// Renderers start V8's young generation at 32 MB a semi-space instead of growing it from 1 MB. A streaming
+    /// chat makes short-lived garbage on every token, and a long chat's renderer scavenged far more often than a
+    /// short one's (309 against 92 over one replay, median 30 ms against 14). On the paired transcript replay
+    /// (god chat, 34,641 rows, against a small one; 8 rounds on the build fleet, CPU clock) the god / small p95
+    /// went from 1.41 to 1.07 for thought updates and from 1.49 to 1.37 for tokens, and the god chat's thought
+    /// p95 from 8.37 to 5.64 ms. The renderer's memory did not grow: 153 MB with one chat and 472 MB with ten,
+    /// against 154 and 478 MB without it (chat-pages-memory, 3 runs a side). Leo, 2026-11-12: a god chat shows
+    /// "no perceivable difference" from a small one (within 1.2x).
+    static let youngGeneration = "js-flags=--min-semi-space-size=32"
+    /// Chromium keeps every histogram's counts in a memory-mapped file under the profile
+    /// (`BrowserMetrics/*.pma`, PersistentHistograms with its default MappedFile storage), so a
+    /// histogram add on Chromium's UI thread, which is the app's main thread, is a store into a
+    /// shared file mapping and can wait on that file's page. hang-watch 49e264bbc4 (Air-Blue,
+    /// cef-157.0.0-cmux.55): the main thread sat 2.2 s with 5 ms of CPU on the atomic add into a
+    /// `Browser.MainThreadsCongestion` bucket (Chromium + 0x63dba88, `ldadd`), inside a pump pass.
+    /// The file only feeds UMA uploads and crash-time metrics, which cmux does not send; with the
+    /// feature off, histograms count in the process's own heap and Chromium deletes the old files.
+    static let persistentHistogramsOff = "disable-features=PersistentHistograms"
+    /// The PartitionAlloc memory reclaimer's period (Chromium's default is 4 s).
+    static let memoryReclaimerInterval = "enable-features=PartitionAllocMemoryReclaimer:interval/30s"
+    /// The fork's switch that runs no CPU health tracker and no page resource monitor (cef#80).
+    static let noPerformanceDetection = "cmux-no-performance-detection"
+    /// A page's `window.close()` closes only what Chrome lets it close: a window a script opened, or one
+    /// with a single history entry. CEF's default lets every script close its window
+    /// (`renderer_prefs::SetDefaultPrefs` sets `allow_scripts_to_close_windows` unless this switch is
+    /// on), and Blink then skips that rule (`DOMWindow::Close`), so a page closed the cmux tab it was
+    /// typed into after the person had browsed in it (page-sync window.close check, NIGHTLY 8b287d67:
+    /// a tab with two history entries closed). A switch, not `CefBrowserSettings.javascript_close_windows`:
+    /// CEF applies its default before Chrome's own preferences, which let extension pages close their
+    /// window (`extension_webkit_preferences::SetPreferences`), and a browser setting after them, which
+    /// would take that from extension pages too.
+    static let scriptsCloseOnlyTheirWindows = "disable-javascript-close-windows"
+
     var arguments: [String] {
         var result: [String] = []
         if forkAPIVersion >= 1 {
@@ -61,6 +118,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // Non-official builds otherwise enable the field trial testing config
         // (features that need helpers cmux does not ship).
         result.append("disable-field-trial-config")
+        // Chrome's window.close() rule (``scriptsCloseOnlyTheirWindows``); popups a page opened stay closable.
+        result.append(Self.scriptsCloseOnlyTheirWindows)
         // Web notifications must not make CEF's Alerts helper request a separate macOS
         // notification authorization: DesktopNotifier owns the one app-level request, made when
         // cmux posts a banner. Chromium's macOS notification bridge, made for the profile at
@@ -84,6 +143,21 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // to UMA, which cmux does not upload; in some idle sessions it raised the
         // app's energy with 20 hidden tabs from about 0.24 to 4 mW (msg 2654).
         result.append("disable-stack-profiler")
+        result.append(Self.persistentHistogramsOff)
+        // The PartitionAlloc memory reclaimer woke the app's main thread every 4 s at idle (its UI
+        // thread; each delayed task there is a pump wake), here and in each renderer; an idle app
+        // frees almost nothing for it to return between passes. (Chromium 154's disk-space poll,
+        // every 5 s, has no feature gate: no switch turns it off.)
+        result.append(Self.memoryReclaimerInterval)
+        // Chromium's CpuHealthTracker (a system CPU probe every 15 s, then per-tab CPU queries) and
+        // PageResourceMonitor (every page's CPU and memory every 2 min, for UMA) woke the main thread about
+        // 0.3 times a second at idle (cmux20-bench trace, 2026-12-02). cmux shows no performance intervention UI
+        // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
+        result.append(Self.noPerformanceDetection)
+        result.append(Self.youngGeneration)
+        // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by
+        // default, since it also lets an animating page draw frames the display never shows.
+        if noFrameRateLimit { result.append(contentsOf: CEFFramePacing.switches) }
         result.append(Self.overlayScrollbars)
         // Chromium's UI thread is the app's main thread (external message pump): one
         // `CefDoMessageLoopWork` pass ran ready work for up to CEF's 10 ms slice, longer than a
@@ -115,12 +189,29 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // per site, as Chrome gives its NTP (process-per-site for all sites in the same bench: 6
         // renderers, 6.6 GB, 7.3%); web pages keep Chrome's model. Older forks ignore the switch.
         result.append(Self.processPerSitePageSchemes)
+        // One renderer per site put every chat in one renderer: one renderer crash or out-of-memory
+        // kill reloaded every open chat (Leo, 2026-11-14: "separate the health of the overall process
+        // from the falliability of crash prone bits"). The fork (cmux_process_per_site_main_frame_cap)
+        // puts a page in the oldest renderer of its site that holds fewer than this many pages, or a
+        // new one, and keeps it there, so a crash reloads at most that many chats. The cap keeps the
+        // origin, so the pages' localStorage and every origin check stay as they are. Older forks
+        // ignore the switch.
+        result.append(Self.processPerSitePageCap)
         // Never pass a feature-list switch expecting it to replace CEF's own
         // list: the shim merges disable-features/enable-features into it
-        // (CEFShim/src/command_line_switches.h). Chromium's code-sign clone
-        // (MacAppCodeSignClone) stays on: it protects running helpers when an
-        // update replaces the bundle, and its --type=code-sign-clone-cleanup
-        // helper exits by itself about 1 s after the app (cx-dj33).
+        // (CEFShim/src/command_line_switches.h).
+        // Chromium's code-sign clone (MacAppCodeSignClone) is off. It hard-links
+        // the main executable into a per-launch clone that a
+        // --type=code-sign-clone-cleanup helper removes about 1 s after quit,
+        // and macOS then held the next launch of that executable before its
+        // first instruction (_dyld_start+0, no CPU, no reads): main_start 1447 ms
+        // against 26 ms with the clone off (relaunch-restore, fronts=chat, 5
+        // rounds each, one Mac). The clone guards helpers started after an update
+        // replaced the bundle under a running app (cx-dj33); that cost is paid
+        // on every relaunch after a Chromium session instead. The staged-update
+        // pre-warm opts back in because it is the only Chromium process started
+        // while a newer Sparkle bundle is staged.
+        if !keepsCodeSignClone { result.append("disable-features=MacAppCodeSignClone") }
         if useMockKeychain {
             result.append("use-mock-keychain")
         }
@@ -128,14 +219,6 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if !loaded.isEmpty {
             result.append("load-extension=" + loaded.joined(separator: ","))
         }
-        // Chromium records a --load-extension copy as unpacked and disables
-        // unpacked extensions while developer mode is off
-        // (DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION). That policy is off while
-        // the built-in uBlock Origin loads or the person's own unpacked copy
-        // exists; with the setting off, it stays on and disables the old
-        // built-in entry Chromium keeps in the profile. The shim merges this
-        // into CEF's list.
-        if keepsUnpackedEnabled { result.append("disable-features=ExtensionDisableUnsupportedDeveloper") }
         // Chrome style opens one startup profile and makes it the global request context
         // (ChromeBrowserMainExtraPartsCef::PostProfileInit); CefSettings.cache_path does not choose
         // it. Without this switch that profile is `Default`, which no cmux tab uses, yet every regular
@@ -148,8 +231,41 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if let initialProfileDirectory, !initialProfileDirectory.isEmpty {
             result.append("profile-directory=" + initialProfileDirectory)
         }
+        if forcesRendererAccessibility { result.append(Self.forceRendererAccessibility) }
+        result.append(contentsOf: inTreeFrameSwitches)
         result.append(contentsOf: extraSwitches)
-        return result
+        return result.filter { !Self.variationsSeedFetch.contains(Self.normalizedSwitchName($0)) }
+    }
+
+    /// The switches that turn on Chrome's Variations seed fetch in an unbranded build like ours (`IsFetchingEnabled`,
+    /// components/variations/service/variations_service.cc) or skip its seed-signature check. No launch passes them,
+    /// a development build's extra switches included, in any case or dash form (as CEFShim's command_line_switches.h
+    /// matches): the fetch's plain-HTTP fallback is CVE-2026-134401 (fixed in Chrome 158.0.8127.88).
+    static let variationsSeedFetch: Set<String> = [
+        "variations-server-url",
+        "variations-insecure-server-url",
+        "accept-empty-variations-seed-signature",
+    ]
+
+    /// The in-tree frame-path switches this launch passes: none unless in-tree pages are on and the engine's fork API
+    /// has draw-now (40). A divider or window drag resizes the page in a layout step on the app's main thread; with
+    /// draw-now the step that gave the page its size begins the page's frame at once, instead of at the page
+    /// compositor's next display tick. It acts only on in-tree pages, so a child-window page in the same process is
+    /// unchanged. A development switch (`CMUX_NEXT_CEF_EXTRA_SWITCHES`) with the same name replaces the default here,
+    /// so one build A/B tests the mode (`cmux-in-tree-draw-now=off`, or `=sync`).
+    var inTreeFrameSwitches: [String] {
+        guard inTreePages else { return [] }
+        var switches: [String] = []
+        if forkAPIVersion >= Self.inTreeDrawNowForkAPI { switches.append(Self.inTreeDrawNow) }
+        let overridden = Set(extraSwitches.map(Self.normalizedSwitchName))
+        return switches.filter { !overridden.contains(Self.normalizedSwitchName($0)) }
+    }
+
+    /// Canonical ASCII-lowercase switch name without leading dashes or value (byte-level, matching Chromium/CEFShim).
+    static func normalizedSwitchName(_ entry: String) -> String {
+        var bytes = entry.utf8.drop { $0 == 0x2D }[...]
+        if let end = bytes.firstIndex(where: { $0 == 0x3D || $0 == 0 }) { bytes = bytes[..<end] }
+        return String(decoding: bytes.map { (0x41...0x5A).contains($0) ? $0 + 32 : $0 }, as: UTF8.self)
     }
 
     /// Chrome's own promotions, tips and first-run prompts are for Google
@@ -195,6 +311,15 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// (`PageDescriptor.scheme`; `cmux-process-per-site-schemes`, chrome_content_browser_client_cef.cc).
     static let processPerSitePageSchemes = "cmux-process-per-site-schemes=cmux-page"
 
+    /// The most cmux pages one renderer holds: the size of the WebKit fallback's groups
+    /// (`WebProcessGroups.pagesPerProcess`, `PageOverlayProcess`), so both engines lose at most 8
+    /// pages to one process end. Each renderer past the first costs its base once per 8 pages.
+    static let pagesPerRenderer = 8
+
+    /// The fork's switch: at most ``pagesPerRenderer`` pages per renderer of a
+    /// ``processPerSitePageSchemes`` site (fork patch cmux_process_per_site_main_frame_cap).
+    static let processPerSitePageCap = "cmux-process-per-site-main-frame-cap=\(pagesPerRenderer)"
+
     static let chromePromptOffSwitches = [
         "no-first-run",
         "no-default-browser-check",
@@ -212,10 +337,12 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         rendererPaths: Bool = false,
         bundleIdentifier: String?,
         environment: [String: String],
+        processArguments: [String] = CommandLine.arguments,
         builtInExtensions: [String] = [],
-        keepsUnpackedEnabled: Bool = false,
         asyncLiveResize: Bool = true,
-        initialProfileDirectory: String? = nil
+        initialProfileDirectory: String? = nil,
+        keepsCodeSignClone: Bool = false,
+        inTreePages: Bool = false
     ) -> CEFSwitches {
         let bundle = bundleIdentifier ?? ""
         let dev = bundle.contains(".debug") || bundle.hasSuffix(".dev") || environment["CMUX_MOCK_KEYCHAIN"] == "1"
@@ -229,21 +356,34 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             .split(separator: ":")
             .map(String.init)
             .filter { !$0.isEmpty }
-        #if DEBUG
-        let extra = dev ? Self.extraSwitches(environment["CMUX_NEXT_CEF_EXTRA_SWITCHES"]) : []
+        // Bench builds too (Release optimization, CMUX_BENCH_HOOKS): a typing or idle bench turns Chromium's component
+        // updater off with it (a fresh home's updater is half the idle CPU of its first minutes, scripts/cmux-next/
+        // idle_cpu.py BENCH_CEF_SWITCHES). A shipped build has neither flag and reads none.
+        #if DEBUG || CMUX_BENCH_HOOKS
+        var extra = dev ? Self.extraSwitches(environment["CMUX_NEXT_CEF_EXTRA_SWITCHES"]) : []
         #else
-        let extra: [String] = []
+        var extra: [String] = []
         #endif
+        // meet-browser.sh runs the published app in a disposable side bundle. CEF initializes
+        // with empty argv, so translate the harness request into its two browser-process switches.
+        if bundle.split(separator: ".").last?.hasPrefix("side-meetbrowser-") == true,
+           environment["CMUX_MOCK_KEYCHAIN"] == "1",
+           processArguments.contains("--cmux-measure-fake-media") {
+            extra += ["use-fake-device-for-media-stream", "use-fake-ui-for-media-stream"]
+        }
         return CEFSwitches(
             forkAPIVersion: forkAPIVersion,
             rendererPaths: rendererPaths,
             useMockKeychain: dev && !realKeychain,
             loadExtensions: extensions,
             builtInExtensions: builtInExtensions,
-            keepsUnpackedEnabled: keepsUnpackedEnabled,
             extraSwitches: extra,
             asyncLiveResize: asyncLiveResize,
-            initialProfileDirectory: initialProfileDirectory
+            noFrameRateLimit: CEFFramePacing.noFrameRateLimit.settledValue,
+            initialProfileDirectory: initialProfileDirectory,
+            keepsCodeSignClone: keepsCodeSignClone,
+            forcesRendererAccessibility: AssistiveClientRequests(environment: environment).forced,
+            inTreePages: inTreePages
         )
     }
 

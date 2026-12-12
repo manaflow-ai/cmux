@@ -118,6 +118,28 @@ impl Plan {
     }
 }
 
+/// How long a capture waits for another git process's index lock.
+const INDEX_LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Waits (quietly, bounded) for another git process to drop `lock`: a git
+/// command holds it for moments, so asking the person to run the checkpoint
+/// again would only repeat this wait by hand. A lock still there at the
+/// deadline is usually one a crashed git left behind, and the message says so.
+fn wait_for_index_lock(lock: &Path, wait: Duration) -> Result<(), String> {
+    crate::retry::Patience::new("the git index lock", wait).quiet().run(|| {
+        if lock.exists() {
+            Err(crate::retry::Attempt::Retry(format!(
+                "another git process still holds the index lock after {} s; if no git \
+                 command is running in this repository, remove the stale {}",
+                wait.as_secs(),
+                lock.display()
+            )))
+        } else {
+            Ok(())
+        }
+    })
+}
+
 pub(super) fn capture(
     git: &WriteGit<'_>,
     repository: &Repository,
@@ -127,11 +149,12 @@ pub(super) fn capture(
     stamp: &Stamp<'_>,
     operation: &'static str,
 ) -> Result<Captured, ResourceError> {
+    wait_for_index_lock(&layout.git_dir.join("index.lock"), INDEX_LOCK_WAIT)
+        .map_err(|message| failed(operation, "repository_busy", message))?;
+    // A producer may finish its index replacement while the lock is held. Take
+    // the baseline after that producer has released the lock so the capture
+    // describes the index that it will actually read.
     let before = scan::observe(repository, operation)?;
-    if layout.git_dir.join("index.lock").exists() {
-        let message = "another git process holds the index lock; try again when it finishes";
-        return Err(failed(operation, "repository_busy", message));
-    }
     let mut plan = Plan::default();
     plan_tracked(repository, &before.entries, request, &mut plan);
     plan_untracked(repository, request, &mut plan, operation)?;
@@ -624,3 +647,7 @@ fn os(path: &[u8]) -> OsString {
         OsString::from(String::from_utf8_lossy(path).into_owned())
     }
 }
+
+#[cfg(test)]
+#[path = "capture_tests.rs"]
+mod index_lock_tests;

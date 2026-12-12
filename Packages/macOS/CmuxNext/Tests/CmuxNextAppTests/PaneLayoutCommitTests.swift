@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextTestSupport
 @testable import CmuxNextLayout
 import Testing
@@ -36,19 +37,69 @@ import Testing
             self.ready = ready
         }
 
+        /// How many times a change that still waited for this surface asked it at a frame tick
+        /// (``PaneCommitSurface/commitStillAwaited(showsNow:)``), and how many of those said the change shows now.
+        private(set) var awaitedAsks = 0
+        private(set) var showsNowAsks = 0
+        /// The ask at which this surface reports by itself, as a producer that learns of its picture only by looking
+        /// (a terminal, whose renderer draws on its own thread); 0: it reports only when the test says.
+        var reportsAtAsk = 0
+        /// Whether it reports when it is told the change shows now, as a terminal does (it then trails its pane).
+        var reportsWhenTheChangeShows = false
+
+        func commitStillAwaited(showsNow: Bool) {
+            awaitedAsks += 1
+            if showsNow { showsNowAsks += 1 }
+            if awaitedAsks == reportsAtAsk || (showsNow && reportsWhenTheChangeShows) { report() }
+        }
+
         /// Its picture at the size it last heard shows from now on.
         func report() {
             let ready = self.ready
             self.ready = nil
             ready?()
         }
+
+        /// Whether it has shown no picture yet and has drawn none, as a terminal just made for a split's new pane
+        /// (``PaneCommitSurface/commitAwaitsFirstPicture``); the test clears it when its first frame is drawn.
+        var awaitsFirstPicture = false
+        var commitAwaitsFirstPicture: Bool { awaitsFirstPicture }
+        /// Whether this producer can keep its last drawn picture visible while its next-size frame is late.
+        var keepsLastPicture = false
+        var commitKeepsLastPicture: Bool { keepsLastPicture }
+        /// How many changes told it that they show in this step (``PaneCommitSurface/commitDidShow()``).
+        private(set) var shows = 0
+        func commitDidShow() { shows += 1 }
     }
 
     /// Pane content that is no producer itself and names one inside it (`PaneCommitSurfaceHosting`), as a container of
     /// tabs names its shown tab's.
     final class Hosting: Content, PaneCommitSurfaceHosting {
         let inner = Surface()
-        var commitSurfaces: [any PaneCommitSurface] { [inner] }
+        /// The producer the content names in `inner`'s place from now on, as a container of tabs names another tab's
+        /// once it shows that tab; nil: `inner`.
+        var next: Surface?
+        var commitSurfaces: [any PaneCommitSurface] { [next ?? inner] }
+    }
+
+    /// Pane content with a tab strip `header` points high that rounds its own content area below it, as the app's
+    /// pane content does (`PaneContentChrome`): its pane's clip stays square.
+    final class Chrome: Content, PaneContentChrome {
+        let header: CGFloat
+        /// The radius the layout last gave the content area.
+        private(set) var radius: CGFloat = 0
+        var onPaneHeaderHeightChange: (() -> Void)?
+
+        init(header: CGFloat) {
+            self.header = header
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        var paneHeaderHeight: CGFloat { header }
+        func setPaneContentCornerRadius(_ radius: CGFloat) { self.radius = radius }
     }
 
     final class Panes: LayoutPaneContentProvider {
@@ -56,21 +107,27 @@ import Testing
         let holds: Bool
         /// Every pane's content is a ``Surface``; with `hosted`, a ``Hosting`` with one inside.
         let surfaces: Bool, hosted: Bool
+        /// A header above every pane's content area: each pane's content is a ``Chrome``; 0: none.
+        let header: CGFloat
         private(set) var contents: [PaneID: Content] = [:]
         /// The panes whose content the layout released, in order.
         private(set) var released: [PaneID] = []
         /// The panes the provider counts as shown: the ones made, less the ones a close took out or the layout
         /// released, and again the ones a close gave back.
         private(set) var shown: Set<PaneID> = []
+        /// The presence the layout last reported for each pane (`panePresenceDidChange`): what its content hears, as an
+        /// app's content lifecycle hides a page or stops a terminal's drawing on it.
+        private(set) var presence: [PaneID: PanePresence] = [:]
 
-        init(holds: Bool, surfaces: Bool, hosted: Bool) {
+        init(holds: Bool, surfaces: Bool, hosted: Bool, header: CGFloat = 0) {
             self.holds = holds
             self.surfaces = surfaces
             self.hosted = hosted
+            self.header = header
         }
 
         func makeContentView(for pane: PaneID) -> NSView {
-            let view: Content = hosted ? Hosting() : surfaces ? Surface() : Content()
+            let view: Content = header > 0 ? Chrome(header: header) : hosted ? Hosting() : surfaces ? Surface() : Content()
             view.wantsLayer = true
             if let hosting = view as? Hosting {
                 hosting.inner.autoresizingMask = [.width, .height]
@@ -92,6 +149,8 @@ import Testing
             if retired { shown.remove(pane) } else { shown.insert(pane) }
         }
 
+        func panePresenceDidChange(_ pane: PaneID, presence: PanePresence) { self.presence[pane] = presence }
+
         func surface(_ pane: PaneID) -> Surface? { contents[pane] as? Surface ?? (contents[pane] as? Hosting)?.inner }
     }
 
@@ -103,8 +162,8 @@ import Testing
 
         /// `configure`: sets the model up before the view reads it.
         init(_ screens: [LayoutScreen], focused: PaneID, holds: Bool, surfaces: Bool = false, hosted: Bool = false,
-             configure: (LayoutModel) -> Void = { _ in }) {
-            provider = Panes(holds: holds, surfaces: surfaces, hosted: hosted)
+             header: CGFloat = 0, configure: (LayoutModel) -> Void = { _ in }) {
+            provider = Panes(holds: holds, surfaces: surfaces, hosted: hosted, header: header)
             model = LayoutModel(screens: screens, activeScreenID: "s", focusedPane: focused)
             configure(model)
             root = LayoutRootView(model: model, contentProvider: provider)

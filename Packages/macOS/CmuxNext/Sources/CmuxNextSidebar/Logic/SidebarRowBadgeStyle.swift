@@ -47,19 +47,15 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     var unreadCount: Int
     var stackLimit: Int
 
+    /// `rules` (a list's ``WorkspaceRowBadgeRules``) answers a question it has seen without asking Rust again.
     init(unread: UnreadState, activity: StatusIndicatorState, stackLimit: Int = SidebarRowBadgeStackCap.five.limit,
-         detailed: Bool = true) {
+         detailed: Bool = true, rules: WorkspaceRowBadgeRules? = nil) {
         self.stackLimit = stackLimit
-        switch unread {
-        case .none: unreadCount = 0
-        case .dot: unreadCount = 1
-        case let .count(n): unreadCount = max(0, n)
-        }
-        var items: [StatusIndicatorState] = activity == .idle || activity == .success ? [] : [activity]
-        // Each unread item is a done dot; a finished workspace with nothing unread still shows one.
-        items += Array(repeating: .success, count: unreadCount == 0 && activity == .success ? 1 : unreadCount)
-        pending = items.sorted { Self.rank($0) < Self.rank($1) }
-        self.items = detailed ? pending : Self.simple(pending).map { [$0] } ?? []
+        let ask = { RowContentFFI.call(BadgesWire(unread, activity, detailed), as: Reply.self).map(WorkspaceRowBadgeRules.Lists.init) }
+        let reply = if let rules { rules.badges.reply(.init(unread: unread, activity: activity, detailed: detailed), call: ask) } else { ask() }
+        items = reply?.items ?? []
+        pending = reply?.pending ?? []
+        unreadCount = reply?.unreadCount ?? 0
     }
 
     /// The one state a row shows without detailed icons, one color per meaning (Lawrence msg 11983:
@@ -67,25 +63,23 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     /// you (`waiting`, one yellow dot whatever it waits for), else Ready (`success`, the blue dot)
     /// for something unread or done, else the work in progress (its progress kept), else nothing.
     /// Never two dots (Leo 2026-10-21, on a blue dot beside "Needs you": "why ISN'T THIS JUST A
-    /// YELLOW DOT!?").
-    static func simple(_ items: [StatusIndicatorState]) -> StatusIndicatorState? {
-        if items.contains(.error) { return .error }
-        if items.contains(where: { if case .waiting = $0 { true } else { false } }) { return .waiting }
-        let ready = items.contains { state in
-            switch state {
-            case .success: true
-            case .idle, .busy, .paused, .working, .waiting, .error: false
-            }
-        }
-        return ready ? .success : items.first { $0.isWorking || $0.isLoading }
+    /// YELLOW DOT!?"). The rule runs in Rust (`sidebar_row_content::badges::simple`).
+    static func simple(_ items: [StatusIndicatorState], rules: WorkspaceRowBadgeRules? = nil) -> StatusIndicatorState? {
+        struct Request: Encodable { let op = "simple"; var items: [RowStateWire] }
+        struct Answer: Decodable { var state: RowStateWire? }
+        let ask = { RowContentFFI.call(Request(items: items.map(RowStateWire.init)), as: Answer.self).map { WorkspaceRowBadgeRules.One(state: $0.state?.value) } }
+        let kept = if let rules { rules.simple.reply(items, call: ask) } else { ask() }
+        return kept?.state
     }
 
     /// Whether a row's badge going from `old` to `new` (the same workspace's) is its work finishing:
     /// a spinner (working or loading) showed and is gone, and a done glyph (`success`) shows. Only
     /// then do its done glyphs settle in (`RowBadgeView.configure(_:look:settles:)`).
     static func settles(from old: [StatusIndicatorState], to new: [StatusIndicatorState]) -> Bool {
-        func spins(_ state: StatusIndicatorState) -> Bool { state.isWorking || state.isLoading }
-        return old.contains(where: spins) && !new.contains(where: spins) && new.contains(.success)
+        struct Request: Encodable { let op = "settles"; var old: [RowStateWire], new: [RowStateWire] }
+        struct Answer: Decodable { var settles: Bool }
+        let request = Request(old: old.map(RowStateWire.init), new: new.map(RowStateWire.init))
+        return RowContentFFI.call(request, as: Answer.self)?.settles ?? false
     }
 
     var first: StatusIndicatorState? { items.first }
@@ -93,16 +87,41 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     /// The items the stack leaves to the hover card.
     var overflow: Int { max(0, items.count - stackLimit) }
 
-    static func rank(_ state: StatusIndicatorState) -> Int {
-        switch state {
-        case .error: 0
-        case .waiting(kind: .permission?), .waiting(kind: .auth?): 1
-        case .waiting: 2
-        case .working, .busy, .paused: 3
-        case .success: 4
-        case .idle: 5
+    private struct BadgesWire: Encodable {
+        let op = "badges"
+        var unread: String, count: Int?, activity: RowStateWire, detailed: Bool
+
+        init(_ unread: UnreadState, _ activity: StatusIndicatorState, _ detailed: Bool) {
+            switch unread {
+            case .none: self.unread = "none"
+            case .dot: self.unread = "dot"
+            case let .count(n): (self.unread, count) = ("count", n)
+            }
+            (self.activity, self.detailed) = (RowStateWire(activity), detailed)
         }
     }
+
+    fileprivate struct Reply: Decodable { var items, pending: [RowStateWire], unread_count: Int }
+}
+
+/// The row badge rules' answers, kept by a list for its row views (`SidebarRowViewPool.badgeRules`). Each row
+/// configure asked Rust both rules again, two JSON round trips per row a scroll brings in (about 1.9 bridge calls
+/// per configured row in a 1,500-workspace scroll, 2026-12-07), though the rules are pure: `badges` of the unread
+/// state, the activity and `detailed`; `simple` of the pending list. A question seen before is answered from here,
+/// so a scroll over rows in states already seen asks nothing. A failed call is not kept (``RustReplyCache``).
+nonisolated final class WorkspaceRowBadgeRules: Sendable {
+    struct Question: Hashable, Sendable { var unread: UnreadState, activity: StatusIndicatorState, detailed: Bool }
+    struct Lists: Sendable {
+        var items, pending: [StatusIndicatorState], unreadCount: Int
+        fileprivate init(_ reply: WorkspaceRowBadges.Reply) {
+            (items, pending, unreadCount) = (reply.items.map(\.value), reply.pending.map(\.value), reply.unread_count)
+        }
+    }
+    /// `simple`'s answer; a row with nothing to say answers no state, which is kept too.
+    struct One: Sendable { var state: StatusIndicatorState? }
+
+    let badges = RustReplyCache<Question, Lists>()
+    let simple = RustReplyCache<[StatusIndicatorState], One>()
 }
 
 /// How many glyphs the stack shows before the rest go to the tooltip and hover card (Debug

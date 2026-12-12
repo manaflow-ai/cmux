@@ -28,12 +28,14 @@ extension PaneController {
     static func send(_ prepared: [PreparedTabClose], from first: PaneController, userClose: Bool) {
         guard !prepared.isEmpty else { return }
         let daemon = first.daemon
-        let runs = daemon.closeRuns(surfaces: prepared.flatMap(\.surfaces), commands: prepared.flatMap(\.commands))
-        let services = first.services, window = first.view.window
+        let runs = daemon.closeRuns(surfaces: prepared.flatMap(\.surfaces), commands: prepared.flatMap(\.commands), closeSizing: LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: first.workspace?.layoutModel))
+        let services = first.services, window = first.view.window, coordinator = services.machines.reopenCoordinator
+        let closeToken = coordinator.beginClose(on: daemon)
         services.registry.track(Task { [services, weak window] in
             let outcome = await daemon.runReportingOutcomes(runs)
             if outcome.failed, userClose { RefusedCloseNotice(services: services).show(codes: outcome.codes, in: window) }
             for part in prepared { await part.finish(outcome.failed, outcome.unknown) }
+            await coordinator.endClose(closeToken, on: daemon, succeeded: !outcome.failed)
             return outcome.failed ? "close failed (see the app log)" : nil
         })
     }

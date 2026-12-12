@@ -28,7 +28,7 @@ public final class SettingsPaletteProvider: PaletteProvider {
     func makeItems() -> [PaletteItem] {
         let rows = source.rows
         let fontRows = rows.filter(Self.isFontRow)
-        return (fontRows.isEmpty ? [] : [changeFontItem(fontRows)]) + rows.map(item)
+        return (fontRows.isEmpty ? [] : [changeFontItem(fontRows)]) + rows.map(item) + source.navigationItems
     }
 
     /// The rows Change Font… lists: every font family setting and every setting whose key names a
@@ -87,16 +87,56 @@ public final class SettingsPaletteProvider: PaletteProvider {
         case .options(let options, let custom):
             item = PaletteItem(
                 id: "setting:\(id)", title: row.title, subtitle: row.group, accessory: row.value,
-                symbol: "slider.horizontal.3", section: Self.section, keywords: row.keywords + ["setting"],
+                symbol: Self.optionSymbol(for: row), section: Self.section, keywords: row.keywords + ["setting"],
                 isEnabled: row.isEnabled,
                 primary: PaletteCommand(id: "choose", title: PaletteStrings.choose, symbol: "return",
                                         effect: .deferred { .push(Self.valuesPage(row, options, custom, source)) }),
                 frecencyKey: "setting:\(id)"
             )
         }
+        if source.revealsInSettings {
+            revealInSettings(&item, row)
+        }
         item.swatches = row.swatches
-        item.isDemoted = true
+        if id == Self.globalThemeSettingID {
+            item.isDemoted = false
+            item.aliases = Self.globalThemeAliases
+        } else {
+            item.isDemoted = true
+        }
         return item
+    }
+
+    /// Global app/default theme setting: promoted as a first-class theme picker in the palette so
+    /// typing "theme" (or "them", "default theme", "global theme", "change theme", "set theme",
+    /// "color theme") leads with it ahead of workspace/space overrides and Customize Appearance.
+    /// Only phrases with competing title-word commands need explicit aliases; the others win on
+    /// title + keywords so learned picks and user aliases keep working.
+    static let globalThemeSettingID = "appearance.theme"
+    static let globalThemeAliases = ["set theme", "color theme"]
+
+    private static func optionSymbol(for row: PaletteSettingRow) -> String {
+        row.id == globalThemeSettingID ? "paintbrush" : "slider.horizontal.3"
+    }
+
+    /// Show in Settings (Cmd-Return, and the Actions menu): opens the Settings page at the row, its
+    /// section open and the row focused (`openSettings setting:`), so typing a setting's name in the
+    /// palette is a way into Settings too. A setting the palette has no values for (a list, a set of
+    /// sound rules) does that on Return: the Settings page is where it is edited.
+    private func revealInSettings(_ item: inout PaletteItem, _ row: PaletteSettingRow) {
+        let source = source
+        let id = row.id
+        let reveal = PaletteCommand(id: "showInSettings", title: PaletteStrings.showInSettings, symbol: "gearshape",
+                                    effect: .perform { source.reveal(row: id) })
+        let ref = PaletteActionRef("openSettings", arguments: ["setting": .string(id)], title: PaletteStrings.showInSettings)
+        if case .options(let options, .none) = row.kind, options.isEmpty {
+            item.primary = reveal
+            item.actionRefs = [ref]
+        } else {
+            item.alternate = reveal
+            // A toggle's first ref stays its toggle; a value list has no headless primary, so adds none.
+            if !item.actionRefs.isEmpty { item.actionRefs.append(ref) }
+        }
     }
 
     /// The value list of one setting: the current value selected; the
@@ -131,7 +171,7 @@ public final class SettingsPaletteProvider: PaletteProvider {
             ))
         }
         var page = PalettePageSpec(
-            id: "setting:\(id)", title: row.title, placeholder: row.title, symbol: "slider.horizontal.3",
+            id: "setting:\(id)", title: row.title, placeholder: row.title, symbol: Self.optionSymbol(for: row),
             providers: [StaticPaletteProvider(id: "setting-values", items: items)],
             keepsSectionOrder: true,
             emptyQuerySelection: options.firstIndex(where: \.isCurrent) ?? 0

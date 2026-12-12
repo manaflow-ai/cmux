@@ -23,7 +23,18 @@ export type FolderTrust = {
   auto?: string;
   via?: string;
   repo?: TrustRepo;
+  /// The agent whose level acpmux's gate takes for the chat the read was made for (a read with
+  /// its `sessionId`): `claude` for a launcher such as `claude-sr2`. That chat's own: never kept
+  /// for the folder (`folderOnly`).
+  family?: string;
 };
+
+/// `trust` without what belongs to the chat it was read for (`family`): what a folder keeps.
+export function folderOnly(trust: FolderTrust): FolderTrust {
+  if (trust.family === undefined) return trust;
+  const { family: _family, ...folder } = trust;
+  return folder;
+}
 
 export type TrustSource = {
   get(cwd: string): Promise<unknown>;
@@ -49,18 +60,51 @@ export function readTrust(value: unknown): FolderTrust | undefined {
     ...(typeof reply.decided === "boolean" ? { decided: reply.decided } : {}),
     ...(typeof reply.auto === "string" && reply.auto ? { auto: reply.auto } : {}),
     ...(typeof reply.via === "string" && reply.via ? { via: reply.via } : {}),
+    ...(typeof reply.family === "string" && reply.family ? { family: reply.family } : {}),
     ...(repo && typeof repo.root === "string" && repo.root
       ? { repo: { root: repo.root, worktree: repo.worktree === true } }
       : {}),
   };
 }
 
+/// Where the page keeps the last answer read per folder (useFolderTrustAsk.ts `knownTrust`): a JSON list of
+/// `FolderTrust`, each under the spelling the chat asked with (`key`, else its `cwd`).
+export const KEPT_TRUST_KEY = "cmux.agentPane.folderTrust.v1";
+
+/// Whether a page that opens in `cwd` draws a trust card over its composer from its first frame on, by the kept
+/// answers alone (`text`, the stored list): the kept answer for `cwd` is anything but trusted for every agent. No
+/// kept answer is false: such a page draws no card until its own read answers. Asked by the New Tab boot frame
+/// (newtab/boot.ts), which runs before the page and must not draw a composer where a card will push it from.
+export function keptAnswerDrawsCard(text: string | null | undefined, cwd: string | undefined): boolean {
+  if (!text || !cwd) return false;
+  let saved: unknown;
+  try {
+    saved = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(saved)) return false;
+  for (const value of saved) {
+    const trust = readTrust(value);
+    if (!trust) continue;
+    const key = (value as { key?: unknown }).key;
+    if ((typeof key === "string" && key ? key : trust.cwd) !== cwd) continue;
+    if (trust.level !== "trusted") return true;
+    // No answer of the person's: each agent's own level answers (`sessionTrust`), and the boot frame knows no agent.
+    return trust.decided === false && Object.values(trust.harnesses ?? {}).some((level) => level !== "trusted");
+  }
+  return false;
+}
+
 /// The folder's level for a chat with the agent `family`, as acpmux's trust gate reads it
 /// (`trust::session_level`): the user's answer first; without one, that agent's own level
-/// (Claude Code's or Codex's), else the stricter of both.
+/// (Claude Code's or Codex's), else the stricter of both. The agent is the one acpmux named for the
+/// chat when it did (`trust.family`: Claude for `claude-sr2`), else `family`: keyed by a launcher's
+/// own family, a folder Claude trusts asked again for every alias (cmux#66062).
 export function sessionTrust(trust: FolderTrust, family?: string): TrustLevel {
   if (trust.decided !== false) return trust.level;
-  const own = family === "claude" || family === "codex" ? trust.harnesses?.[family] : undefined;
+  const agent = trust.family ?? family;
+  const own = agent === "claude" || agent === "codex" ? trust.harnesses?.[agent] : undefined;
   return own ?? trust.level;
 }
 

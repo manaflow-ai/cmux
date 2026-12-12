@@ -57,11 +57,15 @@ import json
 import os
 import re
 import shlex
+import selectors
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from collections import Counter
+from contextlib import closing
 from pathlib import Path
 
 # Tests load this file through importlib, which does not add its directory
@@ -120,6 +124,9 @@ UNRUN_ON_PULL_REQUESTS = "no job a pull request into"
 PR_LANE_BASE_PATHS = (".github", "tests", "scripts/ci", "scripts/verify-local.py")
 
 
+STEP_TABLE = "ci/steps.toml"
+
+
 def runner_lanes_from_workflow_text(text: str) -> set[str]:
     lanes: set[str] = set()
     for line in text.splitlines():
@@ -138,12 +145,17 @@ def all_workflow_text(workflows: Path = WORKFLOWS) -> str:
 
     A Linux guard does not have to live in ci-guards.yml to be live. The
     routed CI lanes run guards too -- the Testbox checks now live in
-    ci-guards.yml's `ci` group, while testbox-broker-guard.yml deliberately has
-    no path filter, and ci-artifact-transport.yml owns its own -- so checking
+    ci-guards.yml's `ci` group, and ci-artifact-transport.yml owns its own -- so checking
     ci-guards.yml alone rejects a test that demonstrably executes on every
     pull request.
     """
     texts = [workflow.read_text(encoding="utf-8") for workflow in workflow_files(workflows)]
+    # The step table's steps run in pr-pipeline.yml through `ci/run` (ci/steps.toml): its text is workflow text.
+    table = workflows.parents[1] / STEP_TABLE
+    if table.is_file():
+        texts.append(table.read_text(encoding="utf-8"))
+        entries = table.parent / "steps.d"  # one file per step (scripts/ci/ci_steps.py ENTRIES)
+        texts.extend(f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml")))
     text = "\n".join(texts)
     # A step that runs a workload profile runs that profile's entrypoint and
     # everything the entrypoint names. An unresolvable profile adds nothing,
@@ -241,6 +253,10 @@ def workflow_running(path: str, workflows: Path = WORKFLOWS) -> str | None:
     for workflow in workflow_files(workflows):
         if path in workflow.read_text(encoding="utf-8"):
             return workflow.name
+    table = workflows.parents[1] / STEP_TABLE
+    if table.is_file() and any(path in f.read_text(encoding="utf-8")
+                               for f in (table, *sorted((table.parent / "steps.d").glob("*.toml")))):
+        return "pr-pipeline.yml"
     return None
 
 
@@ -713,37 +729,121 @@ def registry_findings(root: Path, base_sha: str = "") -> tuple[list[str], list[s
     )
 
 
-def shallow_boundary(root: Path) -> set[str]:
-    """The commits a shallow clone cut its history at: each looks as if it added every file."""
+# Attribution is optional presentation after validation, including in pre-commit. Give the
+# entire history lookup one budget, even when a partial clone's Git never produces a byte.
+ATTRIBUTION_TIMEOUT_SECONDS = 2.0
+_ATTRIBUTION_TOKEN_BYTES = 65536
+
+
+def attribution_chunks(command: list[str], root: Path, deadline: float):
+    """Read optional Git output within one deadline; own and reap its entire helper group."""
+    if time.monotonic() >= deadline:
+        return
     try:
-        name = subprocess.check_output(["git", "rev-parse", "--git-path", "shallow"], cwd=root, text=True).strip()
+        history = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                   start_new_session=True,
+                                   env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0"})
+    except OSError:
+        return
+    try:
+        assert history.stdout is not None
+        with selectors.DefaultSelector() as selector:
+            selector.register(history.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    break
+                chunk = os.read(history.stdout.fileno(), _ATTRIBUTION_TOKEN_BYTES)
+                if not chunk:
+                    break
+                yield chunk
+    except OSError:
+        pass  # Validation findings remain valid when optional history cannot be read.
+    finally:
+        # Closing the pipe alone leaves a stalled git running. Kill before wait/reap so
+        # the PID cannot be reused, and include helpers that inherited Git's output pipe.
+        try:
+            os.killpg(history.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        history.wait()
+        if history.stdout is not None:
+            history.stdout.close()
+
+
+def shallow_boundary(root: Path, *, deadline: float | None = None) -> set[str]:
+    """The commits a shallow clone cut its history at: each looks as if it added every file."""
+    if deadline is None:
+        deadline = time.monotonic() + ATTRIBUTION_TIMEOUT_SECONDS
+    output = b""
+    with closing(attribution_chunks(["git", "rev-parse", "--git-path", "shallow"], root, deadline)) as chunks:
+        for chunk in chunks:
+            output += chunk
+            if len(output) > _ATTRIBUTION_TOKEN_BYTES:
+                return set()
+    try:
+        name = output.decode("utf-8").strip()
         return set((root / name).read_text(encoding="utf-8").split())
-    except (OSError, subprocess.CalledProcessError):
+    except (OSError, UnicodeError):
         return set()
 
 
-def added_by(path: str, root: Path, boundary: set[str]) -> str | None:
-    """`<sha> (<subject>)` of the commit that added `path`, or None when the history here lacks it."""
-    try:
-        line = subprocess.check_output(
-            ["git", "log", "-1", "--diff-filter=A", "--format=%H%x09%s", "HEAD", "--", path],
-            cwd=root, text=True, stderr=subprocess.DEVNULL).strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    sha, _, subject = line.partition("\t")
-    if not sha or sha in boundary:
-        return None
-    return f"{sha[:12]} ({subject})"
+def added_by_each(paths: set[str], root: Path, boundary: set[str], *,
+                  deadline: float | None = None) -> dict[str, str]:
+    """Stream the newest addition of each path, stopping at completion or the shared deadline.
+
+    Never collect the full log before parsing: the requested paths can all be found in its
+    first commit. Keep complete results on timeout, and bound memory even for a huge subject.
+    """
+    if not paths:
+        return {}
+    if deadline is None:
+        deadline = time.monotonic() + ATTRIBUTION_TIMEOUT_SECONDS
+    found: dict[str, str] = {}
+    command = ["git", "log", "--diff-filter=A", "--no-renames", "--name-only", "-z",
+               "--format=%x01%H%x09%s", "HEAD", "--", *sorted(paths)]
+    pending = b""
+    dropping = False
+    sha = subject = ""
+    with closing(attribution_chunks(command, root, deadline)) as chunks:
+        for chunk in chunks:
+            tokens = (pending + chunk).split(b"\0")
+            pending = tokens.pop()
+            for token in tokens:
+                if dropping:
+                    dropping = False
+                    continue
+                if len(token) > _ATTRIBUTION_TOKEN_BYTES:
+                    sha = subject = ""
+                    continue
+                text = token.decode("utf-8", errors="replace").strip("\n")
+                if text.startswith("\x01"):
+                    sha, _, subject = text[1:].partition("\t")
+                elif sha and text in paths and text not in found:
+                    found[text] = "" if sha in boundary else f"{sha[:12]} ({subject})"
+                if len(found) == len(paths):
+                    break
+            if len(pending) > _ATTRIBUTION_TOKEN_BYTES:
+                pending = b""
+                dropping = True
+                sha = subject = ""
+            if len(found) == len(paths):
+                break
+    return {path: commit for path, commit in found.items() if commit}
 
 
 def attribute(warnings: list[str], root: Path) -> list[str]:
     """Each warning about a test file, with the commit that added the file in its first line."""
-    boundary = shallow_boundary(root)
+    split = [warning.partition("\n") for warning in warnings]
+    paths = {headline.split(":", 1)[0] for headline, _, _ in split}
+    paths = {path for path in paths if TEST_PATH_RE.fullmatch(path)}
+    deadline = time.monotonic() + ATTRIBUTION_TIMEOUT_SECONDS
+    commits = (added_by_each(paths, root, shallow_boundary(root, deadline=deadline), deadline=deadline)
+               if paths else {})
     out = []
-    for warning in warnings:
-        headline, newline, rest = warning.partition("\n")
-        path = headline.split(":", 1)[0]
-        commit = added_by(path, root, boundary) if TEST_PATH_RE.fullmatch(path) else None
+    for warning, (headline, newline, rest) in zip(warnings, split):
+        commit = commits.get(headline.split(":", 1)[0])
         out.append(f"{headline} Added by {commit}.{newline}{rest}" if commit else warning)
     return out
 

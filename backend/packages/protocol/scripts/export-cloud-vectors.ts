@@ -57,6 +57,8 @@ const machine = (
   // Freestyle's vCPU and memory list price for the size (backend/apps/api/src/domains/cloud-cost.ts).
   hourly_rate_usd: Math.round((size[0]! * 0.04032 + (size[1]! / 1024) * 0.0129) * 10_000) / 10_000,
   running_since: status === "running" ? 1790000300000 + n * 1000 : null,
+  // Seconds run this usage period (the platform's meter); machine 3's is unknown (null), never 0.
+  running_seconds_period: n === 3 ? null : n * 600,
   revision: String(rev)
 })
 
@@ -117,7 +119,7 @@ const AGENT_P = { kind: "install", agent: AGENT }
 /** A signed-in person (session). Money and destructive ops need one (decision: never the default install grants). */
 const SESSION_P = { kind: "session" }
 /** Ops that cost money or destroy data: a user principal, or later an install with a fresh origin.confirmation (ORIGIN). */
-const PERSON_OPS = new Set(["cloud.machine.create", "cloud.machine.delete", "cloud.machine.start", "cloud.machine.pause", "cloud.machine.resize", "cloud.machine.upgrade", "cloud.snapshot.create", "cloud.snapshot.restore", "cloud.snapshot.delete", "cloud.billing.checkout", "cloud.migration.start"])
+const PERSON_OPS = new Set(["cloud.machine.create", "cloud.machine.delete", "cloud.machine.start", "cloud.machine.pause", "cloud.machine.resize", "cloud.machine.upgrade", "cloud.snapshot.create", "cloud.snapshot.restore", "cloud.snapshot.delete", "cloud.billing.checkout", "cloud.migration.start", "cloud.allotment.set"])
 const CUT = "the provider call was cut off; retry with the same key"
 
 const cases: Array<Obj> = []
@@ -392,6 +394,76 @@ const PLAN = {
   usage: { active: 2, saved: 3, vm_hours_used: 41.5, period_end: 1792000000000 }
 }
 kase("plan.get", "cloud.plan.get", {}, [readOk("cloud.plan.get", PLAN, "12")])
+// ---- the team's allotment (Settings Compute card)
+const ALLOTMENT: Json = {
+  allotment: { commit_micros: 300_000_000, mode: "ask", auto_max_micros: null, tiers: { user_vec_1: "plus" }, snoozed_until: null, changed_at: 1791000000000, changed_by: "user_vec_1" },
+  decision: {
+    allot_micros: 400_000_000,
+    forecast_micros: 352_000_000,
+    position: "up",
+    to_commit_micros: 350_000_000,
+    reasons: [
+      { kind: "over", member: "user_vec_1", count: 3 },
+      { kind: "unused", members: ["user_vec_2"] }
+    ],
+    members: [
+      { member: "user_vec_1", tier: "plus", month_micros: 96_000_000, usd14_micros: 61_000_000, active_days14: 12, share_micros: 200_000_000, rank: 0.61, over_share14: 3, plan_limit_ms14: 0, spare_micros: 2_000_000 },
+      { member: "user_vec_2", tier: "standard", month_micros: 0, usd14_micros: 0, active_days14: 0, share_micros: 200_000_000, rank: 0, over_share14: 0, plan_limit_ms14: 0, spare_micros: 0 }
+    ],
+    order: ["user_vec_1", "user_vec_2"],
+    apply: false
+  },
+  advice: {
+    position: "hold",
+    seats: 2,
+    to_seats: 2,
+    window_hours: 336,
+    floor: 1,
+    burst: 2,
+    peak: 2,
+    lendable: 1,
+    ceiling_hours7: 0,
+    used_minutes: 4100,
+    seat_minutes: 40320,
+    reason: { kind: "fits" },
+    summary: "2 machines fit the last 14 days",
+    members: [{ member: "user_vec_1", minutes: 4100, seat_percent: 20.3, active_hours: 80, floor: 1, burst: 2 }]
+  },
+  hard_cap_micros: 500_000_000,
+  as_of: 1791500000000,
+  names: { user_vec_1: "Ada", user_vec_2: "Sam" }
+}
+kase("allotment.get", "cloud.allotment.get", {}, [readOk("cloud.allotment.get", ALLOTMENT, "14")])
+// The team's hold for its people: a team admin sets 15 minutes, then clears it. The answer is the stored setting.
+const HELD_SETTING: Obj = { commit_micros: 300_000_000, mode: "ask", auto_max_micros: null, tiers: { user_vec_1: "plus" }, snoozed_until: null, changed_at: 1791600000000, changed_by: "user_vec_1" }
+kase(
+  "allotment.set.person_hold",
+  "cloud.allotment.set",
+  { person_hold_seconds: 900 },
+  [opOk("cloud.allotment.set", "key-allot-hold-1", { allotment: { ...HELD_SETTING, person_hold_seconds: 900 } }, "15")],
+  { key: "key-allot-hold-1" }
+)
+kase(
+  "allotment.set.person_hold_clear",
+  "cloud.allotment.set",
+  { person_hold_seconds: null },
+  [opOk("cloud.allotment.set", "key-allot-hold-clear", { allotment: HELD_SETTING }, "16")],
+  { key: "key-allot-hold-clear", note: "null clears the hold: the stored setting has no person_hold_seconds." }
+)
+// The team's usage this month, priced by the billing owner: 10 vCPU-hours, 20 GiB-hours awake, 30 GiB-days held.
+const USAGE = {
+  period: "2026-11",
+  as_of: 1792000000000,
+  metered_since: 1790000000000,
+  vcpu_seconds: 36000,
+  memory_gib_seconds: 72000,
+  stored_gib_seconds: 2592000,
+  usd: { vcpu: 0.45, memory: 0.29, stored: 0.1, total: 0.84 },
+  gaps: [],
+  payment_method: { attached: true, brand: "visa", last4: "4242" },
+  stripe_mode: "test"
+}
+kase("usage.current", "cloud.usage.current", {}, [readOk("cloud.usage.current", USAGE, "12")])
 kase("billing.checkout", "cloud.billing.checkout", { plan: PLAN_ID }, [opOk("cloud.billing.checkout", "key-checkout-1", { url: "https://checkout.example.com/session/cs_vector_0001" }, "13")], {
   key: "key-checkout-1"
 })

@@ -1,6 +1,6 @@
 //! Attach replay and live-stream delivery, shared by every native attach caller.
 use super::agent_session_link::list_gate::SessionListFilter;
-use super::agent_session_link::list_source;
+use super::agent_session_link::{lane_refusal, list_source};
 use super::*;
 use crate::panic_free::JsonFields;
 use cmux_json::JsonSet as _;
@@ -11,7 +11,7 @@ pub(super) fn connect_and_attach(
     mux: Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     surface: SurfaceId,
     record_session: String,
     params: Value,
@@ -20,42 +20,58 @@ pub(super) fn connect_and_attach(
     author: Option<Value>,
     writer: MessageWriter,
 ) {
-    let sessions = &mux.control_clients.agent_sessions;
+    let sessions = &mux.control_clients().agent_sessions;
     let release = |sessions: &AgentSessions| sessions.lock().reserved.remove(&(client, surface));
     let newest_first = params.get("afterSeq").is_none() || params.get("beforeSeq").is_some();
     let filtered = params.get("kinds").is_some();
     let slot: Arc<Mutex<ReaderSlot>> = Arc::default();
-    let reader_slot = slot.clone();
     let reader_mux = Arc::downgrade(&mux);
-    let link = AcpmuxLink::connect(&socket, move |inbound| {
-        let inbound = match reader_slot.lock().unwrap_or_else(|e| e.into_inner()).hold(inbound) {
-            Ok(()) => return,
-            Err(inbound) => inbound,
-        };
-        let attachment = reader_slot.lock().unwrap_or_else(|e| e.into_inner()).attachment.clone();
-        let Some(attachment) = attachment else { return };
-        deliver(&attachment, inbound);
-        if attachment.ended.load(Ordering::Acquire)
-            && let Some(mux) = reader_mux.upgrade()
-        {
-            mux.control_clients.agent_sessions.remove(&attachment);
-        }
-    });
-    let link = match link {
-        Ok(link) => link,
-        Err(_) => {
-            release(sessions);
-            refuse(&writer, id, Refusal::Unavailable);
-            return;
-        }
+    // A phone's daemon lane attaches as the phone (`AcpmuxSocket::for_client`): every verb of the
+    // attachment runs on this link.
+    let open = || {
+        let (reader_slot, reader_mux) = (slot.clone(), reader_mux.clone());
+        AcpmuxLink::open(&socket, move |inbound| {
+            let inbound = match reader_slot.lock().unwrap_or_else(|e| e.into_inner()).hold(inbound)
+            {
+                Ok(()) => return,
+                Err(inbound) => inbound,
+            };
+            let attachment =
+                reader_slot.lock().unwrap_or_else(|e| e.into_inner()).attachment.clone();
+            let Some(attachment) = attachment else { return };
+            deliver(&attachment, inbound);
+            if attachment.ended.load(Ordering::Acquire)
+                && let Some(mux) = reader_mux.upgrade()
+            {
+                mux.control_clients().agent_sessions.remove(&attachment);
+            }
+        })
     };
-    let page = match link.call("_acpmux/attach", params, CALL_TIMEOUT) {
-        Ok(page) => bound_page(page, newest_first),
-        Err(error) => {
-            release(sessions);
-            link.close();
-            refuse(&writer, id, Refusal::of(error));
-            return;
+    let mut reopened = false;
+    let (link, page) = loop {
+        let link = match open() {
+            Ok(link) => link,
+            Err(error) => {
+                release(sessions);
+                // A phone's lane acpmux refused says so (a removed phone: `device.revoked`).
+                refuse(&writer, id, lane_refusal(&error).unwrap_or(Refusal::Unavailable));
+                return;
+            }
+        };
+        match link.call("_acpmux/attach", params.clone(), CALL_TIMEOUT) {
+            Ok(page) => break (link, bound_page(page, newest_first)),
+            // The phone's Full access changed under the attach (on or off): acpmux attached
+            // nothing and ended the lane, so once more on a lane served by the setting now.
+            Err(error) if !reopened && agent_session_start::access_changed(&error) => {
+                link.close();
+                reopened = true;
+            }
+            Err(error) => {
+                release(sessions);
+                link.close();
+                refuse(&writer, id, Refusal::of(error));
+                return;
+            }
         }
     };
     let overflow = closed_event(surface, "overflow");
@@ -113,7 +129,7 @@ pub(super) fn connect_and_attach(
     // without it gets v1's requests and no more; the watch goes on before the kin are read, so
     // a child started meanwhile is followed.
     let source = if capabilities.iter().any(|c| c == list_source::INFO_ROWS) {
-        agent_session_children::kin_source(&socket, &link)
+        agent_session_children::kin_source(socket.path(), &link)
     } else {
         Ok(None)
     };
@@ -173,6 +189,8 @@ pub(super) fn connect_and_attach(
         permissions: Mutex::default(),
         prompts: Mutex::default(),
         children: Mutex::default(),
+        person: !read_only && super::super::activity::is_chat_person(&mux, client),
+        echo_key: NEXT_ECHO_KEY.fetch_add(1, Ordering::Relaxed),
     });
     if attachment.author.is_none()
         && let Ok(watched) = &watched
@@ -208,6 +226,11 @@ pub(super) fn connect_and_attach(
     }
     let replied = ok(&writer, id, page);
     drop(shared);
+    // A person's chat attached: a new attach whose first echo the Cloud agent times
+    // (`activity::ECHO_CAPABILITY`), as a person's terminal attach is.
+    if replied && attachment.person {
+        mux.activity.note_chat_attach();
+    }
     {
         // The held notifications go out after the reply, in order, before
         // any later one (the reader waits on this lock meanwhile).
@@ -225,6 +248,9 @@ pub(super) fn connect_and_attach(
         attachment.end(None);
     }
 }
+
+/// Each attachment's key in the daemon's echo marks.
+static NEXT_ECHO_KEY: AtomicU64 = AtomicU64::new(0);
 
 /// `page` with at most [`MAX_PAGE_BYTES`] of records: a newest-first page
 /// drops its oldest records, a forward page its newest; `hasMore` then says
@@ -339,13 +365,13 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
     // A teammate's stream holds the rebind lock from its tab check to its write, and stops once
     // the tab shows another chat, whatever the event (AgentSessions::shared).
     let mux = attachment.author.is_some().then(|| attachment.mux.upgrade()).flatten();
-    let _shared = mux.as_ref().map(|mux| mux.control_clients.agent_sessions.shared());
+    let _shared = mux.as_ref().map(|mux| mux.control_clients().agent_sessions.shared());
     if attachment.author.is_some() && (mux.is_none() || !attachment.tab_current()) {
         return attachment.end(Some("detached"));
     }
     // A link guest's stream stops once its share or the guest ended, however that was noticed.
     if let (Some(mux), Some(author)) = (&mux, &attachment.author)
-        && !mux.control_clients.agent_sessions.link_shares().guest_live(author)
+        && !mux.control_clients().agent_sessions.link_shares().guest_live(author)
     {
         return attachment.end(Some("share_ended"));
     }
@@ -366,6 +392,10 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
                 return;
             }
             let event = json!({"event": "agent-session-record", "surface": attachment.surface, "record": params});
+            // The echo mark first: a reader who got this record (the Cloud agent's wake timing, a
+            // test) then finds its mark. Marked after the send, the record could reach the
+            // client before the mark was set. A send that fails ends the stream either way.
+            attachment.note_streamed();
             // Never blocks: a client that does not keep up overflows its
             // stream, which ends with the `overflow` close (the stream's own
             // overflow text), and the client replays from what it holds.
@@ -401,10 +431,9 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
             }
         }
         // Who is in the chat: acpmux sends the whole set on every change, to a client that asked.
-        // Not to a teammate yet: the set names who else has the chat open.
-        "_acpmux/presence"
-            if same_session && attachment.author.is_none() && attachment.wants_presence() =>
-        {
+        // To a teammate only when its bind asked for presence (`labs.chatMultiplayer`): the set
+        // names who else has the chat open.
+        "_acpmux/presence" if same_session && attachment.hears_presence() => {
             let event = json!({"event": "agent-session-presence", "surface": attachment.surface, "presence": params});
             if attachment.writer.send_stream(&event, &attachment.outbound).is_err() {
                 attachment.end_unsent();
@@ -424,31 +453,5 @@ pub(super) fn deliver(attachment: &Attachment, inbound: Inbound) {
 }
 
 #[cfg(test)]
-mod draft_tests {
-    use super::*;
-
-    #[test]
-    fn a_teammate_page_keeps_every_record_but_drafts() {
-        let page = json!({"events": [{"seq": 1, "kind": "user_message"},
-            {"seq": 2, "kind": "composer", "msg": {"text": "secret"}}, {"seq": 3, "kind": "queued"}]});
-        let kept = without_drafts(page);
-        let seqs: Vec<u64> =
-            kept["events"].as_array().unwrap().iter().map(|e| e["seq"].as_u64().unwrap()).collect();
-        assert_eq!(seqs, vec![1, 3]);
-        assert!(is_draft(&json!({"kind": "composer"})));
-        let page = json!({"events": [], "session": {"sessionId": "s", "name": "chat",
-            "status": "running", "cwd": "/Users/owner/secret", "parentId": "p", "startedBy": "p",
-            "spawnedBy": "p", "children": 2, "tags": {"lane": "x"}, "tools": [{"name": "Bash"}],
-            "rules": true, "mcpServers": [], "pullRequests": ["https://example.com/1"],
-            "agentSessionId": "thread", "peer": "other", "turn": {"turnId": "t"}}});
-        let session = &without_drafts(page)["session"];
-        assert_eq!(
-            session,
-            &json!({"sessionId": "s", "name": "chat", "status": "running", "turn": {"turnId": "t"}})
-        );
-        assert!(!is_draft(&json!({"kind": "user_message"})));
-        let page = json!({"events": [], "presence": {"sessionId": "s", "participants": [
-            {"id": "tailnet:other@example.com", "name": "Other"}]}});
-        assert_eq!(without_drafts(page), json!({"events": []}), "no one's presence");
-    }
-}
+#[path = "agent_session_stream_draft_tests.rs"]
+mod draft_tests;

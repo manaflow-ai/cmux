@@ -105,6 +105,8 @@ fn a_named_pane_wins_over_the_callers_terminal() {
     let [call] = run.app.as_slice() else { panic!("one app call expected: {:?}", run.app) };
     assert_eq!(call["params"]["action"], "openBrowser", "{call}");
     assert_eq!(call["params"]["target"], format!("tab:{SHOWN_TAB}"), "{call}");
+    // A named pane gets the tab, also when it holds an agent chat.
+    assert!(call["params"].get("beside_chat").is_none(), "{call}");
     let lookup = run
         .daemon
         .iter()
@@ -127,6 +129,25 @@ fn a_named_screen_opens_in_its_shown_pane() {
     let [call] = run.app.as_slice() else { panic!("one app call expected: {:?}", run.app) };
     assert_eq!(call["params"]["action"], "openBrowser", "{call}");
     assert_eq!(call["params"]["target"], format!("tab:{SHOWN_TAB}"), "{call}");
+    assert_eq!(call["params"]["beside_chat"], true, "{call}");
+}
+
+/// `cmux tab create browser --workspace <an agent's>` (the Chief's "show the
+/// work in the subagent's workspace"): the workspace's shown pane is its
+/// chat's, so the run tells the app the command named no pane, and the app
+/// opens the tab right of the chat (Lawrence 2026-11-19: "agent chat that is
+/// on left, will open stuff to the right").
+#[test]
+fn a_named_workspace_leaves_the_pane_to_the_app() {
+    let run = Run::new(true).cli(
+        &["--json", "tab", "create", "browser", "--url", URL, "--workspace", WORKSPACE],
+        Some(CALLER_TERMINAL),
+    );
+    assert!(run.output.status.success(), "{}", run.stderr());
+    let [call] = run.app.as_slice() else { panic!("one app call expected: {:?}", run.app) };
+    assert_eq!(call["params"]["action"], "openBrowser", "{call}");
+    assert_eq!(call["params"]["target"], format!("tab:{SHOWN_TAB}"), "{call}");
+    assert_eq!(call["params"]["beside_chat"], true, "{call}");
 }
 
 #[test]
@@ -346,7 +367,11 @@ impl Run {
             // or a shell of the app's session, so the caller route applies.
             .env("CMUX_TUI_SOCKET", &daemon_socket)
             .env_remove("CMUX_MUX_SOCKET")
-            .env_remove("CMUX_TUI_TERMINAL_ID");
+            .env_remove("CMUX_TUI_TERMINAL_ID")
+            // Not an agent session: its tab would also join the agent's tab group.
+            .env_remove("CMUX_AGENT_SESSION")
+            .env_remove("ACPMUX_SESSION_ID")
+            .env_remove("ACPMUX_SESSION_NAME");
         if let Some(terminal) = caller_terminal {
             command.env("CMUX_TUI_TERMINAL_ID", terminal);
         }
@@ -480,8 +505,30 @@ fn app_response(mode: AppMode, request: &Value) -> Value {
         "waited": true, "created": created, "replayed": false}})
 }
 
+/// The fake app's `system.identify` answer. The CLI asks it before a browser
+/// creation with no place (cli/beside.rs) and for a caller's `current` chain
+/// (cli/resolve.rs); this app places no caller, so the real app's answer for
+/// a caller it shows nowhere (ControlCaller.swift: `found: false`) leaves
+/// the route to the CLI, as these tests expect.
+fn identify_response(request: &Value) -> Value {
+    let mut result = json!({"app": "cmux-next", "bundle_id": "test.cmux-next.fake",
+        "version": "1.0.0", "build": "1"});
+    if let Some(caller) = request["params"].get("caller").filter(|caller| caller.is_object()) {
+        result["caller"] = json!({"is_caller": true, "agent_session": caller["agent_session"],
+            "terminal_id": caller["terminal_id"], "found": false});
+    }
+    json!({"id": request["id"], "ok": true, "result": result})
+}
+
+/// The fake app's `cloud.machines` answer (AppControl+Cloud.swift): no Cloud
+/// machines, so `--machine` names a machine the app does not run.
+fn cloud_machines_response(request: &Value) -> Value {
+    json!({"id": request["id"], "ok": true, "result": {"machines": [], "creations": []}})
+}
+
 /// An app control socket whose `openBrowser` creates `NEW_TAB` as `mode`
-/// allows. It stops waiting for a connection once `done` is set.
+/// allows. It answers the reads `system.identify` and `cloud.machines` (not
+/// actions) without recording them. It stops waiting for a connection once `done` is set.
 fn fake_app(socket: &Path, mode: AppMode, done: Arc<AtomicBool>) -> JoinHandle<Vec<Value>> {
     let listener = UnixListener::bind(socket).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -498,8 +545,15 @@ fn fake_app(socket: &Path, mode: AppMode, done: Arc<AtomicBool>) -> JoinHandle<V
                     while reader.read_line(&mut line).unwrap_or(0) > 0 {
                         let request: Value = serde_json::from_str(&line).unwrap();
                         line.clear();
-                        let response = app_response(mode, &request);
-                        received.lock().unwrap().push(request);
+                        let response = if request["method"] == "system.identify" {
+                            identify_response(&request)
+                        } else if request["method"] == "cloud.machines" {
+                            cloud_machines_response(&request)
+                        } else {
+                            let response = app_response(mode, &request);
+                            received.lock().unwrap().push(request);
+                            response
+                        };
                         if writeln!(writer, "{response}").is_err() {
                             break;
                         }

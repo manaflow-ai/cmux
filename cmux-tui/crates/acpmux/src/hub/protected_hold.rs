@@ -9,7 +9,9 @@
 //! behind what waits, as it would behind a running turn. Off macOS the home folder itself is
 //! not held (`protected_folders::restored_work_refusal`): no privacy prompt guards it there, and
 //! on a fleet machine whose chats all run in it no person ever opens them, so their queues never
-//! drained after a daemon update.
+//! drained after a daemon update. The same holds on a Mac the fleet registry lists and does not
+//! mark as a person's own ("why are sessions stuck.", Leo, 2026-12-07). A held chat
+//! (`session_hold.rs`, a fleet hold) still waits for its release.
 
 use super::*;
 
@@ -17,10 +19,14 @@ impl Hub {
     /// Whether `session`'s restored work waits for the person: its folder is protected and no
     /// client shows it now. Marks the hold, which `release_protected_hold` lifts.
     pub(super) fn hold_in_protected_folder(&self, session: &Session) -> bool {
+        // A held chat's restored work waits for its release too (`session_hold.rs`).
+        if self.session_held(session) {
+            return true;
+        }
         if self.shown(session) {
             return false;
         }
-        let cwd = session.meta().cwd.clone();
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let Some(reason) = crate::protected_folders::restored_work_refusal(&cwd) else {
             return false;
         };
@@ -40,7 +46,7 @@ impl Hub {
         if !session.protected_hold.load(Ordering::SeqCst) {
             return None;
         }
-        let cwd = session.meta().cwd.clone();
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let reason = crate::protected_folders::restored_work_refusal(&cwd)
             .unwrap_or_else(|| format!("{} is a guarded folder", cwd.display()));
         Some(crate::protocol::session::PersonHold { folder: cwd.display().to_string(), reason })

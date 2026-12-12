@@ -50,7 +50,30 @@ export type ChaosResult = {
   carrier: string;
   turn: string;
   detail: string;
+  /**
+   * Where the fault cut the stream and how the client resumed it, so a red names the frame that went missing: the
+   * step of the counting turn the client had seen at the cut, the newest seq it held then (the seq its re-attach asks
+   * after: acked), and each re-attach since with the `after_seq` it sent and the seq range its pages replayed.
+   */
+  resume?: ResumeFacts;
 };
+
+export type Replay = { after_seq: number; first: number | null; last: number | null };
+export type ResumeFacts = { drop_at: string; acked_seq: number; replays: Replay[] };
+
+/** The seq range the pages of one re-attach delivered: the `received` entries from `from` that came on a page. */
+export function replayOf(afterSeq: number, received: Array<{ seq: number; via: string }>, from: number): Replay {
+  const seqs = received.slice(from).filter((r) => r.via === "page").map((r) => r.seq);
+  return { after_seq: afterSeq, first: seqs.length ? Math.min(...seqs) : null, last: seqs.length ? Math.max(...seqs) : null };
+}
+
+/** The resume facts as a clause for a fault's detail: `acked seq 40, replayed 41..77 after 40`. */
+export function resumeText(r: ResumeFacts): string {
+  const replays = r.replays.length
+    ? r.replays.map((p) => (p.first === null ? `nothing after ${p.after_seq}` : `${p.first}..${p.last} after ${p.after_seq}`)).join(", ")
+    : "no re-attach";
+  return `dropped at ${r.drop_at}, acked seq ${r.acked_seq}, replayed ${replays}`;
+}
 
 export type ChaosContext = {
   cmux: string;
@@ -63,6 +86,12 @@ export type ChaosContext = {
   session: string;
   /** The harness the client's chat runs (`agent-session-start`), as the journey's `--agent`. */
   harness?: string;
+  /**
+   * The person's model connection, which the app gives each chat's agent at its start (`agent-session-start`'s
+   * `credentials`, cmux#40159: the machine holds no login). The journey's launch credential; none when the machine has
+   * a login of its own.
+   */
+  credentials?: { env: Record<string, string> };
   tag: string;
   log?: (line: string) => void;
 };
@@ -89,7 +118,7 @@ export const FAULTS: Array<{ name: string; secs: number; command: string }> = [
   {
     name: "agent daemon restart",
     secs: 0,
-    command: 'p=$("$c" acp --json daemon status 2>/dev/null | sed -n \'s/.*"pid": *\\([0-9]*\\).*/\\1/p\' | head -1); [ -n "$p" ] && kill -KILL "$p" && echo "@@ok $p"',
+    command: `p=$("$c" acp --json daemon status 2>/dev/null | sed -n 's/.*"pid": *\\([0-9]*\\).*/\\1/p' | head -1); [ -n "$p" ] && kill -KILL "$p" && echo "@@ok $p" && ${restartStatusSampler()}`,
   },
 ];
 
@@ -263,6 +292,10 @@ export type DialLike = {
   start(): void;
   request(frame: Record<string, unknown>, timeoutMs?: number): Promise<any>;
   stop(): void;
+  /** Ends the dial without dialing again until `resume` (a machine about to pause: no redial reaches it while paused). */
+  suspend?(): void;
+  /** Dials again after `suspend`, as the app reconnects after a wake. */
+  resume?(): void;
 };
 
 /**
@@ -270,7 +303,7 @@ export type DialLike = {
  * `onLine`. A dial that ends rejects what it still owed and is dialed again, and `onDial` runs once each new dial
  * says it connected, so the client can attach again as the app does after its redial.
  */
-class ClientDial implements DialLike {
+export class ClientDial implements DialLike {
   dials = 0;
   /**
    * The dial's own story, oldest first: each `cloud.connect` route line (a resume, a fresh session) and each exit, with
@@ -283,7 +316,7 @@ class ClientDial implements DialLike {
   private n = 0;
   private stopped = false;
 
-  constructor(private ctx: ChaosContext, private onLine: (msg: any) => void, private onDial: () => void) {}
+  constructor(private ctx: Pick<ChaosContext, "cmux" | "machine" | "team" | "env">, private onLine: (msg: any) => void, private onDial: () => void) {}
 
   start(): void {
     this.dial();
@@ -369,6 +402,17 @@ class ClientDial implements DialLike {
     this.child?.stdin?.end();
     this.child?.kill("SIGTERM");
   }
+
+  suspend(): void {
+    this.stop();
+    this.note("suspended");
+  }
+
+  resume(): void {
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.dial();
+  }
 }
 
 /**
@@ -413,10 +457,31 @@ type Received = { seq: number; record: any; via: "live" | "page"; at: number };
  * gap). A live push of a seq it already holds is dropped and counted, as the app drops it (`acp tail -f` does too);
  * live pushes that arrive while it pages are held until the page is in.
  */
+/**
+ * The guest start answer's notes beside its numbers, for the phase line: `session_new_warm true`
+ * from `timings_ms.session_new_warm`, and `agent_home ok false, code agent_home.timeout, ms 5003`
+ * from `agent_home` (cmux-tui-core agent_session_home_pull.rs `Pulled::note`).
+ */
+export function startNotes(data: any): string[] {
+  const out: string[] = [];
+  const warm = data?.timings_ms?.session_new_warm;
+  if (typeof warm === "boolean") out.push(`session_new_warm ${warm}`);
+  const cold = data?.timings_ms?.session_new_cold;
+  if (typeof cold === "string") out.push(`session_new_cold ${cold}`);
+  const home = data?.agent_home;
+  if (home && typeof home === "object") {
+    const parts = ["ok", "code", "exit", "ms", "queued_ms", "mint_ms"].filter((k) => home[k] !== undefined).map((k) => `${k} ${home[k]}`);
+    if (parts.length) out.push(`agent_home ${parts.join(", ")}`);
+  }
+  return out;
+}
+
 export class ChatClient {
   received: Received[] = [];
   /** Indexes into `received` where a re-attach's page began. */
   reconnects: number[] = [];
+  /** Each re-attach after the baseline: when, the seq it asked after, and the seq range its pages replayed. */
+  replays: Array<Replay & { at: number }> = [];
   held = 0;
   overlaps = 0;
   surface: number | null = null;
@@ -437,6 +502,39 @@ export class ChatClient {
   }
   private stopped = false;
   private reattaching = false;
+  /** Each re-attach's tries: when each failed (and why) and when one took, epoch ms, for a fault's timeline. */
+  reattachLog: { at: number; text: string }[] = [];
+  /**
+   * The open-and-start's own split, ms each, in order: dial (the client's carrier connect), identify, workspace, tab,
+   * start (`agent-session-start`), attach. The journey's "start agent" step reports it, so M3's number names its cost.
+   */
+  phases: Array<[string, number]> = [];
+  private async phase<T>(name: string, run: () => Promise<T>): Promise<T> {
+    const at = Date.now();
+    try {
+      return await run();
+    } finally {
+      this.phases.push([name, Date.now() - at]);
+    }
+  }
+  /** `phases` as one detail clause: `dial 1602, identify 40, ... ms`, or "" before any. */
+  /**
+   * The guest's own split of `start`, as its `agent-session-start` answer gave it (`timings_ms`,
+   * cmux-tui-core agent_session_start.rs StartTimings::wire): its numeric steps, in the answer's order.
+   */
+  startSplit: Array<[string, number]> = [];
+  /**
+   * What the guest's answer says beside those numbers: `session_new_warm` (acpmux served the
+   * start from a warm agent) and `agent_home` (how the person's agent home pull ended: ok, code,
+   * the machine agent's own ms), each only when the answer carried it.
+   */
+  startNotes: string[] = [];
+  phaseLine(): string {
+    if (!this.phases.length) return "";
+    const notes = this.startNotes.length ? ` (${this.startNotes.join("; ")})` : "";
+    const split = this.startSplit.length ? `; guest start: ${this.startSplit.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${notes}` : "";
+    return `phases: ${this.phases.map(([n, ms]) => `${n} ${ms}`).join(", ")} ms${split}`;
+  }
   readonly dial: DialLike;
   private ready: Promise<void>;
   private readyNow!: () => void;
@@ -455,15 +553,32 @@ export class ChatClient {
     await this.attach(undefined);
   }
 
+  /**
+   * `start`, then, when it started a session, the attach the app makes before its first send: the daemon refuses
+   * `agent-session-prompt` on a tab with no attachment on this connection (`agent_session.not_attached`,
+   * agent_session_attach.rs), so a prompt right after a bare start never reaches the chat. The start's answer is
+   * returned as it came, a refusal unattached.
+   */
+  async startAttached(harness: string): Promise<any> {
+    const reply = await this.start(harness);
+    const session = reply?.ok === true ? String(reply?.data?.session ?? "") : "";
+    if (!session) return reply;
+    this.session = session;
+    await this.phase("attach", () => this.attach(undefined));
+    return reply;
+  }
+
   /** Dial and make the chat tab for `harness`, as the app does for a new Cloud chat, before any start. */
   async openTab(harness: string): Promise<void> {
-    this.dial.start();
-    await Promise.race([this.ready, sleep(90_000).then(() => { throw new Error("the client's dial never connected"); })]);
-    const id = answerOf(await this.dial.request({ cmd: "identify" }));
+    await this.phase("dial", async () => {
+      this.dial.start();
+      await Promise.race([this.ready, sleep(90_000).then(() => { throw new Error("the client's dial never connected"); })]);
+    });
+    const id = answerOf(await this.phase("identify", () => this.dial.request({ cmd: "identify" })));
     const registry = String(id.registry_id ?? "");
     if (!registry) throw new Error(`identify names no registry_id: ${JSON.stringify(id).slice(0, 200)}`);
-    const ws = answerOf(await this.dial.request({ cmd: "create-workspace", name: `chaos ${this.ctx.tag}` }));
-    const tab = answerOf(await this.dial.request({ cmd: "new-conversation-tab", workspace: ws.workspace, agent_session: { host: `registry:${registry}`, harness } }));
+    const ws = answerOf(await this.phase("workspace", () => this.dial.request({ cmd: "create-workspace", name: `chaos ${this.ctx.tag}` })));
+    const tab = answerOf(await this.phase("tab", () => this.dial.request({ cmd: "new-conversation-tab", workspace: ws.workspace, agent_session: { host: `registry:${registry}`, harness } })));
     if (typeof tab.surface !== "number") throw new Error(`new-conversation-tab gave no surface: ${JSON.stringify(tab).slice(0, 200)}`);
     this.surface = tab.surface;
     this.tab = typeof tab.tab_resource_id === "string" ? tab.tab_resource_id : "";
@@ -476,7 +591,14 @@ export class ChatClient {
    */
   async start(harness: string): Promise<any> {
     if (this.surface === null) throw new Error("start before openTab");
-    return this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner" }, 120_000);
+    const credentials = this.ctx.credentials ? { credentials: this.ctx.credentials } : {};
+    const reply = await this.phase("start", () => this.dial.request({ cmd: "agent-session-start", surface: this.surface, harness, vm_kind: "owner", ...credentials }, 120_000));
+    const timings = reply?.data?.timings_ms;
+    if (timings && typeof timings === "object") {
+      this.startSplit = Object.entries(timings).filter((e): e is [string, number] => typeof e[1] === "number");
+    }
+    this.startNotes = startNotes(reply?.data);
+    return reply;
   }
 
   /**
@@ -579,11 +701,14 @@ export class ChatClient {
     this.reattaching = true;
     try {
       while (!this.stopped && !this.attached) {
+        const tried = Date.now();
         try {
           await this.resolveSurface();
           await this.attach(this.held);
+          this.reattachLog.push({ at: Date.now(), text: `attached (try of ${Date.now() - tried} ms)` });
         } catch (e) {
           this.lastError = (e as Error).message;
+          this.reattachLog.push({ at: Date.now(), text: `${this.lastError.slice(0, 120)} (try of ${Date.now() - tried} ms)` });
           await sleep(1_000);
         }
       }
@@ -611,6 +736,7 @@ export class ChatClient {
       for (let i = 0; more && i < 200; i++) {
         more = this.take(answerOf(await this.dial.request({ cmd: "agent-session-events", surface: this.surface, after_seq: this.held, limit: 500 })));
       }
+      this.replays.push({ at: Date.now(), ...replayOf(after, this.received, from) });
     } finally {
       this.flushStash(from);
     }
@@ -645,6 +771,36 @@ export class ChatClient {
   stop(): void {
     this.stopped = true;
     this.dial.stop();
+  }
+
+  /** Whether the chat is attached on the current dial. */
+  get isAttached(): boolean {
+    return this.attached;
+  }
+
+  /**
+   * Before a pause: the dial ends and stays down, so the client neither holds a connection the pause freezes nor
+   * redials (which may wake the machine) while it is paused. `wake` dials again.
+   */
+  suspend(): void {
+    if (!this.dial.suspend) return;
+    this.suspended = true;
+    this.attached = false;
+    this.dial.suspend();
+  }
+
+  /** After a wake: a new dial, and the chat attached again on it from the newest seq held, as the app reconnects. */
+  wake(): void {
+    if (!this.suspended) return;
+    this.suspended = false;
+    this.dial.resume?.();
+  }
+  private suspended = false;
+
+  /** Until the chat is attached on the current dial (true) or `until` (epoch ms) passes (false). */
+  async waitAttached(until: number): Promise<boolean> {
+    while (!this.attached && !this.stopped && Date.now() < until) await sleep(100);
+    return this.attached;
   }
 }
 
@@ -735,7 +891,22 @@ export function isReply(record: any): boolean {
 /** The felt chat's prompt marker: a prompt the stub answers with its short reply, never the counting turn. */
 export const feltMarker = (tag: string) => `[chaos-felt ${tag}]`;
 
-export type Felt = { felt_ms: number | null; ack_ms: number | null; tries: number; error: string };
+export type Felt = { felt_ms: number | null; ack_ms: number | null; tries: number; error: string; trail?: string };
+
+/**
+ * Each refusal a send met, in order, as `first-last ms: text (n)` runs of the same text: where a slow take spent its
+ * time (the daemon down, the session not restored, the agent not started), not only the last refusal's text.
+ */
+export function refusalTrail(refusals: { at: number; text: string }[]): string {
+  const runs: { from: number; to: number; text: string; n: number }[] = [];
+  for (const r of refusals) {
+    const text = r.text.replace(/\s+/g, " ").slice(0, 160);
+    const last = runs[runs.length - 1];
+    if (last && last.text === text) { last.to = r.at; last.n += 1; }
+    else runs.push({ from: r.at, to: r.at, text, n: 1 });
+  }
+  return runs.map((r) => `${r.from === r.to ? `${r.from}` : `${r.from}-${r.to}`} ms: ${r.text} (${r.n})`).join("; ");
+}
 
 /**
  * The person's felt time: `text` sent on `chat` now, and the time until the client receives the first record of the
@@ -747,19 +918,22 @@ export type Felt = { felt_ms: number | null; ack_ms: number | null; tries: numbe
  * the send is this send's reply: a late or replayed record of an earlier turn never stops the clock. A try never
  * waits past the deadline, and a reply received after it does not count.
  */
-export async function feltAfterSend(chat: ChatClient, text: string, deadlineMs: number, afterSeq = 0): Promise<Felt> {
-  const sentAt = Date.now();
+export async function feltAfterSend(chat: ChatClient, text: string, deadlineMs: number, afterSeq = 0, startedAt = Date.now()): Promise<Felt> {
+  // `startedAt`: the person's send, when the client first waited for something else (a reattach after a wake).
+  const sentAt = startedAt;
   const from = chat.received.length;
   const held = Math.max(chat.held, afterSeq);
   const promptId = `chaos-felt-${sentAt.toString(36)}`;
   let ack: number | null = null;
   let tries = 0;
   let error = "";
+  const refusals: { at: number; text: string }[] = [];
+  const done = (felt_ms: number | null): Felt => ({ felt_ms, ack_ms: ack, tries, error, ...(refusals.length ? { trail: refusalTrail(refusals) } : {}) });
   for (const until = sentAt + deadlineMs; ;) {
     // The earliest arrival of any reply record, a live push still held behind a loading page included.
     const times = chat.arrivals(from).filter((r) => r.seq > held && r.at >= sentAt && r.at <= until && isReply(r.record)).map((r) => r.at);
-    if (times.length) return { felt_ms: Math.min(...times) - sentAt, ack_ms: ack, tries, error };
-    if (Date.now() > until) return { felt_ms: null, ack_ms: ack, tries, error };
+    if (times.length) return done(Math.min(...times) - sentAt);
+    if (Date.now() > until) return done(null);
     if (ack === null) {
       tries += 1;
       try {
@@ -767,6 +941,7 @@ export async function feltAfterSend(chat: ChatClient, text: string, deadlineMs: 
         ack = Date.now() - sentAt;
       } catch (e) {
         error = (e as Error).message;
+        refusals.push({ at: Date.now() - sentAt, text: error });
         await sleep(500);
       }
       continue;
@@ -776,10 +951,15 @@ export async function feltAfterSend(chat: ChatClient, text: string, deadlineMs: 
 }
 
 /** How many turns of the session started with this marker, and whether the last one ended. */
-async function turnState(ctx: ChaosContext, marker: string, session = ctx.session): Promise<{ started: number; running: boolean; status: string; detail: string }> {
+async function turnState(ctx: ChaosContext, marker: string, session = ctx.session): Promise<TurnState> {
   const r = await ctx.exec(`${ctx.guest}"$c" acp --json history ${shq(session)} --limit 20 2>&1`, 45_000);
-  let turns: any[] = [];
-  try { turns = JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).turns ?? []; } catch { /* unreadable: counted as 0 */ }
+  let turns: any[];
+  try {
+    turns = JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))).turns ?? [];
+  } catch {
+    // Unreadable is not "no turn": a caller that counts it as 0 calls a running turn lost (run 46048495695).
+    throw new Error(`acp history unreadable (exit ${r.code}): ${r.stdout.trim().slice(-200)}`);
+  }
   const mine = turns.filter((t: any) => typeof t?.prompt === "string" && t.prompt.startsWith(marker));
   // `acp history` rows carry `status`: "running" while the turn is open (acpmux cli/orchestrate.rs).
   const running = mine.some((t: any) => t.status === "running");
@@ -793,7 +973,61 @@ async function turnState(ctx: ChaosContext, marker: string, session = ctx.sessio
   };
 }
 
-async function turnOutcome(ctx: ChaosContext, marker: string, session = ctx.session): Promise<{ ok: boolean; text: string; interrupted?: boolean }> {
+/** How long the fault waits for the sent turn to show in `acp history` before calling it lost. */
+export const HISTORY_SHOWN_MS = 60_000;
+
+type TurnState = { started: number; running: boolean; status: string; detail: string };
+
+/**
+ * The turn's state as the client sees it: running once the client has streamed step `third` and not yet the last
+ * step, so the fault can be injected without a remote history read. `null` means the client's view does not decide it
+ * (too early, or the output already ended) and history must.
+ */
+export function streamingState(reached: number, third: number, n: number): TurnState | null {
+  if (reached < third || reached >= n) return null;
+  return { started: 1, running: true, status: `running (the client at step ${reached})`, detail: "" };
+}
+
+/**
+ * Reads history until the sent turn shows or `budgetMs` passes. One remote read is not an answer: in run 46048495695
+ * (drop 60 s) a single read failed while the client was already streaming the turn (step 99), and the catch counted
+ * that as 0 turns, "never showed in the chat's history". `error` is the last failed read when no read showed it.
+ */
+export async function turnShown(read: () => Promise<TurnState>, budgetMs: number, pauseMs = 2_000): Promise<{ state: TurnState; error: string }> {
+  let state: TurnState = { started: 0, running: false, status: "", detail: "" };
+  let error = "";
+  for (const until = Date.now() + budgetMs; ;) {
+    try {
+      state = await read();
+      error = "";
+      if (state.started > 0) return { state, error };
+    } catch (e) {
+      error = (e as Error)?.message ?? String(e);
+    }
+    if (Date.now() + pauseMs >= until) return { state, error };
+    await sleep(pauseMs);
+  }
+}
+
+/**
+ * A guest command that is safe to run twice (it only writes files of its own), retried while the exec route refuses it
+ * (vm_unavailable, a 502/503/504 from the API) and within `budgetMs`. Run 46116359583: the platform answered the
+ * counting-files write for "session host restart" with 502 vm_unavailable (the provider's exec failed; its message says
+ * "retry") on a running machine whose carrier was fine, and the leg failed at 0 ms; the next leg's write went through.
+ * Any other answer, a good one or a command's own failure, comes back at once.
+ */
+export const EXEC_REFUSED = /\bvm_unavailable\b|\bvm_busy\b|\b50[234] [A-Za-z]/;
+export async function idempotentExec(exec: ChaosExec, command: string, timeoutMs: number, budgetMs: number, pauseMs = 2_000): Promise<{ code: number; stdout: string; stderr: string; tries: number }> {
+  let tries = 0;
+  for (const until = Date.now() + budgetMs; ;) {
+    tries++;
+    const r = await exec(command, timeoutMs).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+    if (r.code === 0 || !EXEC_REFUSED.test(`${r.stdout}${r.stderr}`) || Date.now() + pauseMs >= until) return { ...r, tries };
+    await sleep(pauseMs);
+  }
+}
+
+export async function turnOutcome(ctx: ChaosContext, marker: string, session = ctx.session): Promise<{ ok: boolean; text: string; interrupted?: boolean }> {
   const until = Date.now() + TURN_DEADLINE_MS;
   let last = { started: 0, running: false, status: "", detail: "" };
   while (Date.now() < until) {
@@ -883,7 +1117,7 @@ export function journalNotesText(notes: JournalNotes): string {
  * (`ended`), so no record of that turn can stop the next clock. Null when that end is not verified (the turn did not
  * end, or the journal could not be read): the next felt send is then not measured.
  */
-async function feltBoundary(ctx: ChaosContext, session: string, after: number, ended: boolean): Promise<number | null> {
+export async function feltBoundary(ctx: ChaosContext, session: string, after: number, ended: boolean): Promise<number | null> {
   if (!ended) return null;
   const journal = await readJournal(ctx, "", session, after);
   return typeof journal === "string" ? null : Math.max(after, ...journal.map((e) => e.seq));
@@ -930,9 +1164,141 @@ export const STALL_FACTS_COMMAND = [
   `echo "@@daemon.log"; tail -n 400 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null | grep -iE 'warn|error|lag|overrun|attach|subscri|peer|fanout|too.slow' | tail -n 15 | cut -c1-300`,
 ].join("; ");
 
+/** Where the restart fault's status sampler writes on the machine (a function: the fault list reads it first). */
+export function restartStatusFile(): string {
+  return "/tmp/crn-restart-status.txt";
+}
+
+/**
+ * Started right after the kill, in the background: asks the restarted acpmux for its status every 250 ms for 30 s
+ * and writes one `unix.secs status ...` line each time the answer changes (no answer, then each loading phase, then
+ * ready), so the restart timeline shows how long each startup phase held the chat.
+ */
+export function restartStatusSampler(): string {
+  const file = restartStatusFile();
+  const ask = `timeout 2 "$c" acp --json daemon status 2>&1 | tr -d '\\n' | grep -oE '"(phase|state|ready|loading)": *("[^"]*"|true|false|null|[0-9]+)' | tr '\\n' ' '`;
+  return `( s=""; for i in $(seq 120); do t=$(${ask}); [ -n "$t" ] || t="no answer"; [ "$t" = "$s" ] || echo "$(date +%s.%N) sampler status: $t"; s=$t; sleep 0.25; done ) </dev/null >${file} 2>&1 &`;
+}
+
+/**
+ * acpmux's own record of a restart from `sinceMs` (epoch ms): systemd's lines for the user unit acpmux.service (the
+ * kill, the restart) and the daemon's own `daemon.log` lines (each with its time: the lock, the ready line, "agents
+ * may start", "startup complete", a host replay that stalled, each warning). acpmux.service is a user unit, so the
+ * journal is read with `--user`; a machine whose user journal is off still has the daemon's file.
+ */
+export function restartTimelineCommand(sinceMs: number): string {
+  const since = `@${Math.floor(sinceMs / 1000) - 1}`;
+  const journal = `journalctl --user -u acpmux.service --since ${since} --no-pager -o short-unix 2>/dev/null | grep -vE ' (DEBUG|TRACE) ' | grep -viE 'model probe failed' | head -n 60`;
+  const kept = `tail -n 600 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' | grep -vE ' (DEBUG|TRACE) '`;
+  return `echo "@@now $(date +%s%3N)"; ${journal}; ${kept}; cat ${restartStatusFile()} 2>/dev/null; ${startupPhasesCommand()}`;
+}
+
+/**
+ * Each chat's own life on the machine, from the whole daemon.log (not only from the kill): the lines that say a chat was
+ * put to sleep ("hibernated"), woken, started on a delivered credential or with none, or had its credential held again
+ * at adoption, and the restart's session counts. The daemon logs credential names only, never a value. Filtered to
+ * those lines and to `sessions`, so the restart timeline's budget is not spent on them.
+ */
+export const SESSION_LIFE_PATTERN =
+  "hibernated|woke|wake failed|launches on the owner's credential|no delivered credential|held again|credentials\\.managed_route|another family|loaded [0-9]+ (sessions|the chat logs)";
+
+export function sessionLifeCommand(sessions: string[]): string {
+  const ids = sessions.filter((s) => /^[0-9A-Za-z-]+$/.test(s));
+  const only = ids.length ? `grep -E 'session=(${ids.join("|")})|loaded [0-9]+ '` : "cat";
+  return `echo "@@now $(date +%s%3N)"; tail -n 20000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' | grep -E "${SESSION_LIFE_PATTERN}" | ${only} | tail -n 60 | cut -c1-260`;
+}
+
+/** Whether `session` was asleep at `killAtMs` (epoch ms, this runner's clock): its last sleep or wake line before it. */
+export type AtKill = "asleep" | "awake" | "unknown";
+
+/**
+ * `sessionLifeCommand`'s answer as each session's lines (`+ms text` from the kill) and its state at the kill: asleep
+ * when its newest "hibernated" line before the kill is newer than its newest "woke" or start line, awake when a start
+ * or wake is newer, unknown when neither shows.
+ */
+export function sessionLife(stdout: string, sessions: string[], killAtMs: number, readAtMs = Number.NaN): Map<string, { atKill: AtKill; lines: string[] }> {
+  const now = Number(/@@now (\d+)/.exec(stdout)?.[1]);
+  const skew = Number.isFinite(now) && Number.isFinite(readAtMs) ? now - readAtMs : 0;
+  const zero = killAtMs + skew;
+  const out = new Map<string, { atKill: AtKill; lines: string[] }>();
+  for (const id of sessions) out.set(id, { atKill: "unknown", lines: [] });
+  const last = new Map<string, { at: number; asleep: boolean }>();
+  for (const raw of stdout.split("\n")) {
+    const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/.exec(raw.replace(/\x1b\[[0-9;]*m/g, "").trim());
+    if (!m) continue;
+    const at = Math.round(Date.parse(m[1]) - zero);
+    const text = m[2].replace(/\s+/g, " ");
+    for (const id of sessions) {
+      if (!id || !text.includes(`session=${id}`)) continue;
+      const row = out.get(id)!;
+      row.lines.push(`${at >= 0 ? "+" : ""}${at} ms ${text.slice(0, 160)}`);
+      const asleep = /hibernated/.test(text) ? true : /woke|launches on the owner's credential|no delivered credential|managed_route|another family/.test(text) ? false : null;
+      if (asleep !== null && at < 0) last.set(id, { at, asleep });
+    }
+  }
+  for (const [id, l] of last) out.get(id)!.atKill = l.asleep ? "asleep" : "awake";
+  return out;
+}
+
+/**
+ * The new daemon's startup phases (`gauges.startup` in its status: each phase's start from the daemon's birth, and how
+ * long it took), each as a timeline line at the time it started: which phase held "startup complete" back.
+ */
+export function startupPhasesCommand(): string {
+  const py = [
+    "import json,sys,time",
+    "d=json.load(sys.stdin)",
+    "f=lambda v:v if isinstance(v,dict) and isinstance(v.get(\"startup\"),list) and \"uptimeMs\" in v else next((r for x in (v.values() if isinstance(v,dict) else v if isinstance(v,list) else []) for r in [f(x)] if r),None)",
+    "g=f(d)",
+    "b=time.time()-g[\"uptimeMs\"]/1000 if g else 0",
+    "[print(\"%.3f startup phase: %s %sms\"%(b+p[\"atMs\"]/1000,p[\"name\"],p.get(\"ms\"))) for p in (g or {}).get(\"startup\",[])]",
+  ].join("; ");
+  return `timeout 5 "$c" acp --json daemon status 2>/dev/null | python3 -c '${py}' 2>/dev/null`;
+}
+
+/**
+ * The timeline's lines as `+ms text`, from `zeroMs` (the kill, on this runner's clock), in time order, at most `max`
+ * of them: the journal's `short-unix` lines and daemon.log's RFC 3339 ones. The machine's `@@now` against `readAtMs`
+ * (when this runner got the answer) corrects for the two clocks' skew.
+ */
+export function restartTimeline(stdout: string, zeroMs: number, readAtMs = Number.NaN, max = 90): string {
+  const now = Number(/@@now (\d+)/.exec(stdout)?.[1]);
+  const skew = Number.isFinite(now) && Number.isFinite(readAtMs) ? now - readAtMs : 0;
+  zeroMs += skew;
+  const rows: { at: number; text: string }[] = [];
+  for (const raw of stdout.split("\n")) {
+    const line = raw.replace(/\x1b\[[0-9;]*m/g, "").trim();
+    const unix = /^(\d+\.\d+)\s+\S+\s+(.*)$/.exec(line);
+    const iso = unix ? null : /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s+(.*)$/.exec(line);
+    const ms = unix ? Number(unix[1]) * 1000 : iso ? Date.parse(iso[1]) : Number.NaN;
+    if (!Number.isFinite(ms)) continue;
+    const at = Math.round(ms - zeroMs);
+    if (at < -1000 || at > 120_000) continue;
+    rows.push({ at, text: (unix ?? iso)![2].replace(/\s+/g, " ").slice(0, 200) });
+  }
+  rows.sort((a, b) => a.at - b.at);
+  return rows.slice(0, max).map((r) => `+${r.at} ms ${r.text}`).join(" | ");
+}
+
 async function machineAtStall(ctx: ChaosContext): Promise<string> {
   const r = await ctx.exec(`${ctx.guest}${STALL_FACTS_COMMAND}`, 45_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
   return r.stdout.trim().split("\n").join(" | ").slice(0, 8000) || "nothing read";
+}
+
+/** Read the guest's terminal copy without deleting it when the control-plane read is transiently unavailable. */
+export async function readMachineSha256(exec: ChaosExec, guest: string, file: string, budgetMs = 30_000, pauseMs = 1_000): Promise<{ hash: string | null; detail: string; tries: number }> {
+  let tries = 0;
+  let detail = "";
+  for (const until = Date.now() + budgetMs; ;) {
+    tries++;
+    const r = await exec(`${guest}sha256sum ${shq(file)} 2>&1`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+    const hash = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
+    if (hash) return { hash, detail: "", tries };
+    detail = (r.stdout + r.stderr).trim().slice(-200);
+    if (Date.now() + pauseMs >= until) break;
+    await sleep(pauseMs);
+  }
+  return { hash: null, detail, tries };
 }
 
 async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, startError: string): Promise<LossVerdict> {
@@ -944,10 +1310,11 @@ async function terminalVerdict(ctx: ChaosContext, term: SeqTerminal | null, star
   let machineLines = 0;
   for (const until = Date.now() + 90_000; Date.now() < until && machineLines < term.n; await sleep(2_000)) machineLines = await count();
   await term.finish(() => term.lines(), 30_000);
-  // Every line is read: the terminal may end now.
-  const r = await ctx.exec(`sha256sum ${shq(term.file)} 2>&1; ${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
-  const machineSha256 = /^([0-9a-f]{64})\s/.exec(r.stdout)?.[1];
-  if (!machineSha256) return { ok: false, text: `terminal: the machine copy could not be read: ${r.stdout.slice(-200)}` };
+  // Read the copy before releasing and deleting it. A transient exec refusal must not erase the evidence before a retry.
+  const machine = await readMachineSha256(ctx.exec, ctx.guest, term.file);
+  await ctx.exec(`${ctx.guest}${SeqTerminal.releaseCommand(term.file)}; rm -f ${shq(term.file)} ${shq(`${term.file}.done`)}`, 30_000).catch(() => undefined);
+  if (!machine.hash) return { ok: false, text: `terminal: the machine copy could not be read${machine.detail ? `: ${machine.detail}` : ""}` };
+  const machineSha256 = machine.hash;
   const v = judgeTerminal({ n: term.n, reads: term.reads, machineSha256, sha256: (t) => createHash("sha256").update(t).digest("hex") });
   return term.error && !v.ok ? { ok: false, text: `${v.text} (last read error: ${term.error})` } : v;
 }
@@ -1014,10 +1381,10 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         out.push(failed(f.name, `the counting files have no folder: the chat's folder could not be read (${facts.text})`));
         continue;
       }
-      const wrote = await ctx.exec(`${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+      const wrote = await idempotentExec(ctx.exec, `${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000, 60_000);
       const dir = /@@dir (\S+)/.exec(wrote.stdout)?.[1];
       if (!dir) {
-        out.push(failed(f.name, `the counting files could not be written in ${facts.cwd}: ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`));
+        out.push(failed(f.name, `the counting files could not be written in ${facts.cwd} (${wrote.tries} ${wrote.tries === 1 ? "try" : "tries"}): ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`));
         continue;
       }
       const seq = new SeqTerminal(chat.dial, SEQ_LINES, `/tmp/cmux-chaos-seq-${tag}.txt`);
@@ -1036,11 +1403,20 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         reached = chat.reached(tag, from);
         if (reached >= third) break;
       }
-      const state = await turnState(ctx, marker, chat.session).catch(() => ({ started: 0, running: false, status: "", detail: "" }));
-      // History is a remote read: output may have finished while it was in flight.
+      // A client streaming step `third` already proves the turn started and runs, so the fault goes in now. Reading
+      // history first is a remote exec that can outlast the rest of the ~20 s turn (run 46116359583, relay cut: the
+      // read took over 10 s on a slow exec route and the fault landed after step 100). History is read only when the
+      // client has not seen the turn mid-way, where it decides whether the turn exists at all.
       reached = chat.reached(tag, from);
+      const seen = streamingState(reached, third, COUNT_STEPS);
+      const shown = seen ? { state: seen, error: "" } : await turnShown(() => turnState(ctx, marker, chat.session), HISTORY_SHOWN_MS);
+      const state = shown.state;
+      // History is a remote read: output may have finished while it was in flight.
+      if (!seen) reached = chat.reached(tag, from);
       if (state.started === 0) {
-        out.push(failed(f.name, `the turn was sent but never showed in the chat's history (the client saw step ${reached})`));
+        out.push(failed(f.name, shown.error
+          ? `the chat's history could not be read within ${HISTORY_SHOWN_MS / 1000} s, so the fault was not injected (the client saw step ${reached}; last read: ${shown.error})`
+          : `the turn was sent but never showed in the chat's history (the client saw step ${reached})`));
         continue;
       }
       const when = !state.running || reached >= COUNT_STEPS ? `after the counting output (${state.status}, step ${reached} of ${COUNT_STEPS})`
@@ -1050,6 +1426,8 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
       const movesBefore = chat.surfaceMoves;
       const resumesBefore = carrier.routeLines.filter((l) => /phase=resume .*outcome=ok/.test(l)).length;
       // A drop may hold the exec's own answer until it ends, so its budget covers the drop.
+      const ackedSeq = chat.held;
+      const replaysBefore = chat.replays.length;
       const injectedAt = Date.now();
       const injected = await ctx.exec(`${ctx.guest}${f.command}`, f.secs * 1000 + 60_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
       if (!/@@ok/.test(injected.stdout)) {
@@ -1074,10 +1452,15 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
       const turn = await turnOutcome(ctx, marker, chat.session);
       const loss = await lossVerdict(ctx, chat, tag, baseline, from, turn.interrupted === true, { step: reached, running: state.running });
       const terminal = await terminalVerdict(ctx, seqError ? null : seq, seqError);
+      const resume: ResumeFacts = {
+        drop_at: `step ${reached} of ${COUNT_STEPS} (seq ${ackedSeq})`,
+        acked_seq: ackedSeq,
+        replays: chat.replays.slice(replaysBefore).map(({ at: _at, ...r }) => r),
+      };
       const ok = feel.felt_ms !== null && feltTurn.ok && recover !== null && turn.ok && loss.ok && terminal.ok;
       const feltText = feel.felt_ms === null
         ? `no reply within ${RECOVER_DEADLINE_MS / 1000} s of a send at the cause's end (${feel.tries} tries${feel.error ? `; last error ${feel.error}` : ""})`
-        : `the reply began ${feel.felt_ms} ms after a send at the cause's end (taken at ${feel.ack_ms} ms, ${feel.tries} ${feel.tries === 1 ? "try" : "tries"})`;
+        : `the reply began ${feel.felt_ms} ms after a send at the cause's end (taken at ${feel.ack_ms} ms, ${feel.tries} ${feel.tries === 1 ? "try" : "tries"}${feel.trail ? `; refused ${feel.trail}` : ""})`;
       const result: ChaosResult = {
         fault: f.name,
         outcome: ok ? "ok" : "fail",
@@ -1085,8 +1468,23 @@ export async function runChaos(ctx: ChaosContext): Promise<ChaosResult[]> {
         recover_ms: recover,
         carrier: how,
         turn: turn.text,
-        detail: `injected ${when}; ${feltText}, its turn ${feltTurn.text}; ${recover === null ? `the carrier gave no answer within ${RECOVER_DEADLINE_MS / 1000} s` : `the carrier answered ${recover} ms after the cause ended`}; carrier ${how}; turn ${turn.text}; ${loss.text}${chat.surfaceMoves > movesBefore ? ` (the chat's tab came back on a new surface)` : ""}; ${terminal.text}`,
+        detail: `injected ${when}; ${feltText}, its turn ${feltTurn.text}; ${recover === null ? `the carrier gave no answer within ${RECOVER_DEADLINE_MS / 1000} s` : `the carrier answered ${recover} ms after the cause ended`}; carrier ${how}; turn ${turn.text}; ${loss.text}${chat.surfaceMoves > movesBefore ? ` (the chat's tab came back on a new surface)` : ""}; ${terminal.text}; ${resumeText(resume)}`,
+        resume,
       };
+      // A daemon restart: where the time to the take went, from the machine's own journal.
+      if (f.name === "agent daemon restart") {
+        const tl = await ctx.exec(`${ctx.guest}${restartTimelineCommand(injectedAt)}`, 45_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+        const tries = felt.reattachLog.filter((r) => r.at >= injectedAt).map((r) => ({ at: r.at - injectedAt, text: r.text.replace(/ \(try of \d+ ms\)$/, "") }));
+        ctx.log?.(`chaos: ${f.name}: the felt chat's re-attach from the kill: ${tries.length ? refusalTrail(tries) : "none"}; tries: ${felt.reattachLog.filter((r) => r.at >= injectedAt).map((r) => `+${r.at - injectedAt} ${/try of (\d+) ms/.exec(r.text)?.[1] ?? "?"} ms`).join(", ")}`);
+        ctx.log?.(`chaos: ${f.name}: the machine's acpmux journal from the kill: ${restartTimeline(tl.stdout, injectedAt, Date.now()) || `nothing read (${tl.stdout.trim().slice(-200)})`}`);
+        // Each chat's sleeps, wakes, starts and held credential names over the whole run: was the felt chat asleep
+        // (its sent login then in no running agent to read back) when the daemon was killed?
+        const ids = [chat.session, felt.session];
+        const lifeOut = await ctx.exec(`${ctx.guest}${sessionLifeCommand(ids)}`, 45_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+        const life = sessionLife(lifeOut.stdout, ids, injectedAt, Date.now());
+        for (const [id, row] of life) ctx.log?.(`chaos: ${f.name}: ${id === felt.session ? "felt" : "counting"} chat ${id} at the kill: ${row.atKill}; its lines: ${row.lines.slice(-12).join(" | ") || "none"}`);
+        if (!ok) result.detail += `; the felt chat was ${life.get(felt.session)?.atKill ?? "unknown"} at the kill, the counting chat ${life.get(chat.session)?.atKill ?? "unknown"}`;
+      }
       ctx.log?.(`chaos: ${f.name}: ${result.detail}`);
       out.push(result);
       // Let the carrier settle before the next fault.
@@ -1228,8 +1626,10 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
   if (!client.length) return { ok: false, text: "the client received no events for the turn" };
   if (reached === 0) return { ok: false, text: "the turn produced no counting steps" };
   const injection = input.injection;
+  let missedArm = "";
   if (injection && (!injection.running || injection.step < Math.ceil(input.n / 3) || injection.step >= input.n)) {
-    problems.push(`the fault was not armed during counting output (step ${injection.step} of ${input.n}, running=${injection.running})`);
+    // A fault that missed the turn is the probe's miss, not lost output: it is named apart so a red reads for what it is.
+    missedArm = `probe miss: the fault was not armed during counting output (step ${injection.step} of ${input.n}, running=${injection.running})`;
   }
   // The machine's journal.
   const bySeq = new Map<number, SeqEvent>();
@@ -1296,10 +1696,11 @@ export function judgeLoss(input: { n: number; journal: SeqEvent[]; client: SeqEv
   };
   steps(journal, "the journal");
   steps(client, "the client");
-  if (problems.length) return { ok: false, text: `lost or doubled output: ${problems.join("; ")}` };
+  const miss = missedArm ? `${missedArm}; ` : "";
+  if (problems.length) return { ok: false, text: `${miss}lost or doubled output: ${problems.join("; ")}` };
   const back = input.reconnects?.length ? `, ${input.reconnects.length} reconnect(s) each resumed at the next seq` : "";
   const covered = input.interrupted ? `steps 1..${n} of ${input.n} (the turn was cut short)` : `all ${n} steps`;
-  return { ok: true, text: `no lost output: seq ${client[0].seq}..${cLast} contiguous, ${covered} once on both sides${back}` };
+  return { ok: !missedArm, text: `${miss}no lost output: seq ${client[0].seq}..${cLast} contiguous, ${covered} once on both sides${back}` };
 }
 
 /** One `terminal.output_read` answer: the offset asked for and what came back. */
@@ -1389,4 +1790,128 @@ export function chaosProbeRow(probe: string, results: ChaosResult[], run?: strin
     faults: results,
     ...(run ? { run } : {}),
   };
+}
+
+/**
+ * Leo, 2026-11-29: "what's our time until useful work can exist without your computer being up?" Two answers, each
+ * from the machine's own journal: sign-in to the first tool call the agent ran on the VM (firstToolCallCommand), and,
+ * with the Mac cut mid-turn and the turn left to finish on the VM, reconnect to the client holding all of it
+ * (macComesBack).
+ */
+/** The guest command that prints the chat's first tool call's journal time (`@@first_tool MS`, none: `@@first_tool -`) and the guest clock (`@@guest_now MS`). */
+export function firstToolCallCommand(session: string): string {
+  const py = [
+    "import json, sys",
+    "at = '-'",
+    "for line in sys.stdin:",
+    "    try: e = json.loads(line)",
+    "    except ValueError: continue",
+    "    if isinstance(e, dict) and e.get('kind') == 'tool_call' and isinstance(e.get('at'), (int, float)):",
+    "        at = str(int(e['at'])); break",
+    "print('@@first_tool ' + at)",
+  ].join("\n");
+  return `t=$(mktemp) && { "$c" acp tail ${shq(session)} --since 0 > "$t" 2>/dev/null; rc=$?; python3 -I -c ${shq(py)} < "$t"; rm -f "$t"; ` +
+    `echo "@@guest_now $(date +%s%3N)"; echo "@@exit $rc"; }`;
+}
+
+/**
+ * The first tool call's time on this host's clock from firstToolCallCommand's output and the exec's local send and
+ * answer times: the guest clock read sits between them, so its offset is known to half the round trip (`skew_ms`).
+ * null fields with `why` when the answer holds no tool call or no clock.
+ */
+export function firstToolCallAt(stdout: string, sentAt: number, answeredAt: number): { at: number | null; skew_ms: number; why: string } {
+  const skew = Math.max(0, Math.round((answeredAt - sentAt) / 2));
+  if (!/@@exit 0\b/.test(stdout)) return { at: null, skew_ms: skew, why: `the journal could not be read: ${stdout.trim().slice(-160)}` };
+  const first = /@@first_tool (\S+)/.exec(stdout)?.[1];
+  const now = Number(/@@guest_now (\d+)/.exec(stdout)?.[1]);
+  if (!first || first === "-") return { at: null, skew_ms: skew, why: "the chat's journal holds no tool call" };
+  if (!Number.isFinite(now) || now <= 0) return { at: null, skew_ms: skew, why: "the guest clock could not be read" };
+  const offset = now - (sentAt + answeredAt) / 2;
+  return { at: Math.round(Number(first) - offset), skew_ms: skew, why: "" };
+}
+
+/** Sign-in (epoch ms, this host) to the first tool call `session` ran on the machine, read over `exec`. */
+export async function signInToFirstToolCall(exec: ChaosExec, guest: string, session: string, signedInAt: number): Promise<{ ms: number | null; detail: string }> {
+  const sentAt = Date.now();
+  const r = await exec(`${guest}${firstToolCallCommand(session)}`, 60_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+  const got = firstToolCallAt(r.stdout, sentAt, Date.now());
+  if (got.at === null) return { ms: null, detail: got.why };
+  const ms = got.at - signedInAt;
+  return { ms, detail: `the first tool call ran on the VM ${ms} ms after sign-in (session ${session}, guest clock to ±${got.skew_ms} ms)` };
+}
+
+/** The newest seq of the chat's journal on the machine (journalCommand), or the reason it could not be read. */
+async function journalHead(ctx: ChaosContext, session: string, baseline: number): Promise<number | string> {
+  const r = await ctx.exec(`${ctx.guest}${journalCommand(session, baseline)}`, 120_000).catch((e: Error) => ({ code: 1, stdout: e.message, stderr: "" }));
+  if (!/@@exit 0/.test(r.stdout)) return `the machine's journal could not be read: ${(r.stdout + r.stderr).slice(-200)}`;
+  return lastSeq(r.stdout, baseline);
+}
+
+/** The highest `seq` of journalCommand's lines, or `floor` with none. */
+export function lastSeq(stdout: string, floor = 0): number {
+  let seq = floor;
+  for (const line of stdout.split("\n")) {
+    try {
+      const n = JSON.parse(line)?.seq;
+      if (typeof n === "number" && n > seq) seq = n;
+    } catch { /* the @@exit line */ }
+  }
+  return seq;
+}
+
+/** One Mac-comes-back sample: reconnect to the client attached, and to it holding all the turn did while it was away. */
+export type MacBackSample = { ok: boolean; attach_ms: number | null; caught_up_ms: number | null; cut_at_step: number; away_seq: number; detail: string };
+
+/**
+ * The Mac side cut mid-turn (the client's carrier dial ended and kept down, ChatClient.suspend, as a Mac that sleeps
+ * or drops its network), the counting turn left to finish on the VM (judged over exec, not the carrier), then the
+ * client back (wake) and timed from the reconnect to holding the journal's last seq. Reuses runChaos's counting turn.
+ */
+export async function macComesBack(ctx: ChaosContext, samples: number): Promise<MacBackSample[]> {
+  const out: MacBackSample[] = [];
+  const chat = new ChatClient(ctx);
+  const failed = (detail: string): MacBackSample => ({ ok: false, attach_ms: null, caught_up_ms: null, cut_at_step: 0, away_seq: 0, detail });
+  try {
+    const opened = await chat.open(ctx.harness ?? "claude").then(() => "", (e: Error) => e.message);
+    if (opened) return [failed(`the client's chat could not be opened over the carrier: ${opened}`)];
+    const facts = await chatFacts(ctx, chat.session);
+    if (!facts.cwd) return [failed(`the counting files have no folder (${facts.text})`)];
+    for (let i = 0; i < samples; i++) {
+      const tag = `${safeTag(ctx.tag)}-macback-${i}`;
+      await chat.caughtUp(chat.held, 60_000);
+      const baseline = chat.held;
+      const from = chat.received.length;
+      const wrote = await idempotentExec(ctx.exec, `${ctx.guest}${countingFilesCommand(facts.cwd, tag)}`, 60_000, 60_000);
+      const dir = /@@dir (\S+)/.exec(wrote.stdout)?.[1];
+      if (!dir) { out.push(failed(`the counting files could not be written: ${(wrote.stdout + wrote.stderr).trim().slice(-200)}`)); continue; }
+      const sent = await chat.prompt(countingPrompt(tag, "mac comes back", dir)).then(() => "", (e: Error) => e.message);
+      if (sent) { out.push(failed(`the turn did not start: ${sent}`)); continue; }
+      const third = Math.ceil(COUNT_STEPS / 3);
+      let reached = 0;
+      for (const until = Date.now() + 120_000; Date.now() < until && reached < third; await sleep(250)) reached = chat.reached(tag, from);
+      if (reached === 0) { out.push(failed("the client saw no step of the turn within 120 s, so the Mac side was not cut")); continue; }
+      const heldAtCut = chat.held;
+      chat.suspend();
+      const turn = await turnOutcome(ctx, countMarker(tag), chat.session);
+      const head = await journalHead(ctx, chat.session, baseline);
+      const backAt = Date.now();
+      chat.wake();
+      if (typeof head === "string") { await chat.waitAttached(backAt + RECOVER_DEADLINE_MS); out.push({ ...failed(head), cut_at_step: reached }); continue; }
+      const attached = await chat.waitAttached(backAt + RECOVER_DEADLINE_MS);
+      const attachMs = attached ? Date.now() - backAt : null;
+      const caught = attached && await chat.caughtUp(head, Math.max(1, backAt + RECOVER_DEADLINE_MS - Date.now()));
+      const caughtMs = caught ? Date.now() - backAt : null;
+      const shown = chat.reached(tag, from);
+      const ok = turn.ok && caughtMs !== null && shown >= COUNT_STEPS;
+      const detail = `cut at step ${reached} of ${COUNT_STEPS} (seq ${heldAtCut}); the turn on the VM ${turn.text}, its journal to seq ${head}; ` +
+        (attachMs === null ? `the client did not attach again within ${RECOVER_DEADLINE_MS / 1000} s` : `attached ${attachMs} ms after the reconnect`) +
+        (caughtMs === null ? (attachMs === null ? "" : `, holding seq ${chat.held} of ${head} at ${RECOVER_DEADLINE_MS / 1000} s`) : `, held all of it at ${caughtMs} ms`) +
+        `; the client shows step ${shown} of ${COUNT_STEPS}`;
+      ctx.log?.(`mac comes back ${i + 1}/${samples}: ${detail}`);
+      out.push({ ok, attach_ms: attachMs, caught_up_ms: caughtMs, cut_at_step: reached, away_seq: Math.max(0, head - heldAtCut), detail });
+    }
+  } finally {
+    chat.stop();
+  }
+  return out;
 }

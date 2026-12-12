@@ -5,7 +5,12 @@ import Foundation
 /// start: today the full uBlock Origin (Manifest V2, GPL-3.0), staged by
 /// scripts/cmux-next/bundle-ublock.sh into Contents/Resources/Extensions/.
 /// They load through `--load-extension` like a development extension, but do
-/// not turn on the extensions developer mode. Its manifest carries the Chrome
+/// not turn on the extensions developer mode: Chromium records them at its
+/// command-line location, which the developer-mode check leaves alone. A reload
+/// keeps that location (fork patch cmux_extension_reload_keeps_location); before
+/// it, uBlock Origin's own reload on its first run in a profile recorded it as
+/// unpacked, and Chromium disabled it for the rest of that session
+/// (DISABLE_UNSUPPORTED_DEVELOPER_EXTENSION). Its manifest carries the Chrome
 /// Web Store key, so its id (and the person's uBlock Origin settings) stays
 /// the same across versions and matches a copy imported from Chrome.
 nonisolated struct CEFBuiltInExtensions: Equatable, Sendable {
@@ -26,12 +31,9 @@ nonisolated struct CEFBuiltInExtensions: Equatable, Sendable {
         plan(resources: resources, profiles: profiles, fileExists: fileExists).folders
     }
 
-    /// What Chromium starts with: the folders to load, and whether unpacked
-    /// extensions stay enabled without developer mode (the built-in copy
-    /// loads, or the person has their own unpacked copy of it).
+    /// What Chromium starts with: the folders to load.
     struct Plan: Equatable, Sendable {
         var folders: [String]
-        var keepsUnpackedEnabled: Bool
     }
 
     func plan(resources: URL?, profiles: URL?,
@@ -43,27 +45,17 @@ nonisolated struct CEFBuiltInExtensions: Equatable, Sendable {
     /// preference files: a launch reads it off the main thread before the first frame, `CEFRuntime.beginLaunchPrep`).
     func plan(resources: URL?, person: Int?,
               fileExists: (String) -> Bool) -> Plan {
-        guard adBlockerEnabled, person == nil, let resources else { return Plan(folders: [], keepsUnpackedEnabled: person == 4) }
+        guard adBlockerEnabled, person == nil, let resources else { return Plan(folders: []) }
         let manifest = Self.adBlockerManifest(resources: resources).path
         let folder = resources.appendingPathComponent(Self.adBlockerFolder).path
         // Chromium splits --load-extension on commas.
-        guard fileExists(manifest), !folder.contains(",") else { return Plan(folders: [], keepsUnpackedEnabled: false) }
-        return Plan(folders: [folder], keepsUnpackedEnabled: true)
+        guard fileExists(manifest), !folder.contains(",") else { return Plan(folders: []) }
+        return Plan(folders: [folder])
     }
 
     /// The built-in uBlock Origin's manifest under the app's `resources`.
     static func adBlockerManifest(resources: URL) -> URL {
         resources.appendingPathComponent(adBlockerFolder).appendingPathComponent("manifest.json")
-    }
-
-    /// True when a Chromium profile under `profiles` holds a uBlock Origin the
-    /// person installed: `extensions.settings.<id>` (Secure Preferences on
-    /// macOS, or Preferences) with a path, a location Chromium loads again at
-    /// start (not command line 8, not component 5 or 10), and a path that is
-    /// not a cmux app's built-in folder (an installed copy has a relative path
-    /// under Extensions/; a copy the person loaded unpacked, its own folder).
-    static func personInstalledAdBlocker(profiles: URL, fileManager: FileManager = .default) -> Bool {
-        personAdBlocker(profiles: profiles, fileManager: fileManager) != nil
     }
 
     /// The Chromium location of the person's uBlock Origin (4 = unpacked), or nil.

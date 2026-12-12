@@ -20,7 +20,7 @@ from nightly_workflow_text import expand, write_out_step_aliases
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 NEXT_FULL_BUILD = (
-    "needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true'"
+    "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true'"
 )
 NEXT_FRESH_FULL_BUILD = f"inputs.nightly_next_unsigned_run == '' && ({NEXT_FULL_BUILD})"
 # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
@@ -60,8 +60,11 @@ def step(name: str) -> str:
 def steps(name: str) -> list[str]:
     """The text of every step called `name` (dash line through the next step)."""
     text = write_out_step_aliases(expand(WORKFLOW.read_text(encoding="utf-8")))
-    # nightly-next-one runs these same steps as YAML aliases of the split jobs' (tests/test_nightly_next_one_job.py).
-    text = re.sub(r"^  nightly-next-one:\n.*?(?=^  [A-Za-z0-9_-]+:\n)", "", text, count=1, flags=re.MULTILINE | re.DOTALL)
+    # nightly-next-one runs these same steps as YAML aliases of the split jobs' (tests/test_nightly_next_one_job.py),
+    # and nightly-next-hedge (the unsigned hedge compile on the other signer Mac) and nightly-next-prebuild (#66768,
+    # the compile a pick's guest runs ahead) alias nightly-next-one's.
+    for job in ("nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-build"):
+        text = re.sub(rf"^  {job}:\n.*?(?=^  [A-Za-z0-9_-]+:\n)", "", text, count=1, flags=re.MULTILINE | re.DOTALL)
     starts = [m.start() for m in re.finditer(r"^      - name: ", text, re.MULTILINE)]
     blocks = []
     for index, start in enumerate(starts):
@@ -76,9 +79,28 @@ def steps(name: str) -> list[str]:
     return blocks
 
 
+# nightly.yml writes a value it repeats once, as a YAML scalar anchor (`if: &shared-if-14 VALUE`, later
+# `if: *shared-if-14`; #73944, to stay under the workflow size limit). A step's field reads the value either way.
+SCALAR_ANCHOR = re.compile(r"^ *[A-Za-z0-9_-]+: &([A-Za-z0-9_-]+) (\S.*)$", re.MULTILINE)
+
+
+def scalar_anchors() -> dict[str, str]:
+    """Every `key: &name value` anchor in the workflow: name -> value."""
+    found = SCALAR_ANCHOR.findall(expand(WORKFLOW.read_text(encoding="utf-8")))
+    names = [name for name, _ in found]
+    assert len(names) == len(set(names)), "a scalar anchor name is defined twice"
+    return {name: value.strip() for name, value in found}
+
+
 def field(block: str, key: str) -> str | None:
     match = re.search(rf"^        {key}: (.*)$", block, re.MULTILINE)
-    return match.group(1).strip() if match else None
+    if not match:
+        return None
+    value = match.group(1).strip()
+    alias = re.fullmatch(r"\*([A-Za-z0-9_-]+)", value)
+    if alias:
+        return scalar_anchors()[alias.group(1)]
+    return re.sub(r"^&[A-Za-z0-9_-]+ ", "", value)
 
 
 def with_field(block: str, key: str) -> str | None:

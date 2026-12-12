@@ -10,8 +10,8 @@ ephemeral runner the signing-secret rules allow (tests/test_ci_signing_keychain_
 rule 7), never on Blacksmith.
 
 Each job's runs-on is evaluated for manaflow-ai over sampled attempts, refs, events and picker outputs.
-A picker output that can name a Blacksmith label (nightly_sign_runner.py's picks, the Linux overflow of
-nightly_linux_admission.py and portable_job_placement.py, the visual gate's pick) is set to one; the
+A picker output that can name a Blacksmith label (nightly_sign_runner.py's picks, the visual gate's pick)
+is set to one; the
 result must never be a Blacksmith label, nor empty.
 """
 
@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import evaluate  # noqa: E402
 import workflow_jobs  # noqa: E402
 
@@ -44,22 +44,27 @@ BLACKSMITH_ONLY_OUTPUTS = re.compile(
     r"needs\.pick-nightly-sign-runner\.outputs\.(?:runner|alternate|linux|linux_alternate)\b"
     r"|needs\.pick-nightly-build-runner\.outputs\.blacksmith\b"
     r"|needs\.find-nightly-next-recovery\.outputs\.(?:sign_runner|sign_alternate)\b")
-# Outputs whose producer names only our own runners (glaeda picks, the nightly-only variable, the
-# per-mini placement), so a sample sets them to an owned label or leaves them empty.
+# Outputs whose producer names only our own runners (glaeda picks, the nightly-only variable), so a sample
+# sets them to an owned label or leaves them empty.
 OWNED_OUTPUTS = {
-    "needs.pick-nightly-build-runner.outputs.owned", "needs.pick-nightly-build-runner.outputs.trusted",
+    "needs.pick-nightly-build-runner.outputs.owned", "needs.pick-nightly-build-runner.outputs.prebuild",
+    "needs.pick-nightly-build-runner.outputs.trusted",
     "needs.pick-nightly-build-runner.outputs.helper", "needs.pick-nightly-build-runner.outputs.dedicated",
     "needs.pick-nightly-sign-runner.outputs.owned", "needs.pick-nightly-sign-runner.outputs.sign_owned",
     "needs.pick-nightly-sign-runner.outputs.sign_owned_pool",
-    "needs.decide.outputs.early_mini_runner", "needs.build-nightly-app.outputs.light_mini_runner",
+    # nightly_next_signer_pick.py guest_pin_for: the picked signer Mac's own compile guest
+    # (glaeda-trusted-next-compile-guest plus glaeda-host-<mac>-compile-guest), or "" (nightly-next-prebuild, #66768).
+    "needs.pick-nightly-next-signer.outputs.guest_pin",
 }
-# decide's early placement (nightly_linux_admission.py: a fleet receipt's runner, hosted-light, or its owned
-# OVERFLOW) and build-nightly-app's light placement (fleet Linux or an owned mini).
-OWNED_PLACEMENT = re.compile(r"needs\.decide\.outputs\.early_\w+_runner|needs\.build-nightly-app\.outputs\.light_\w+_runner")
 OWNED_LABEL = '["glaeda-nightly-only-m4pro","glaeda-runner-cmux15-glaeda-nightly-only-3"]'
+# Outputs a matrix leg reads by its own index (`matrix.i == 0 && needs.X.outputs.vm_host_0 || ...`), written for
+# every leg the matrix has and only with a pool label (nightly_runner_preflight.py vm_routes: vm_host_<i>;
+# macos_matrix_gate.py retry-route: host_<i>; .github/macos-vm-pool.json), so a sample sets them to one, never empty.
+PLACED_OUTPUTS = re.compile(r"needs\.runner-preflight\.outputs\.vm_host_\d+|needs\.macos-matrix-retry-route\.outputs\.host_\d+")
+PLACED_LABEL = "cmux-macos-vm-1"
 # Outputs read as conditions, with the values they take.
 CONDITION_OUTPUTS = {
-    "attempt": ("1", "2", ""), "early_attempt": ("1", "2", ""), "light_attempt": ("1", "2", ""),
+    "attempt": ("1", "2", ""),
     "track": ("nightly-next", "nightly"), "hosted_slow": ("true", "false", ""),
     "result": ("success", "failure", "skipped"), "hit": ("true", "false"),
     "mode": ("off", "gate", ""), "found": ("true", "false"), "accepted": ("true", "false"),
@@ -77,7 +82,7 @@ VARS = {
     "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER": ("glaeda-nightly-std-xcode-26.6", ""),
     "vars.CI_SIDE_LANE_RUNNER": ("glaeda-side-std-xcode-26.6", ""),
     "vars.CI_NIGHTLY_SIGN_RUNNER": ("glaeda-trusted-next-signing", ""),
-    # The one-mini nightly (tests/test_nightly_one_mini.py): cmux15's nightly-only labels, or unset.
+    # The one-mini nightly (tests/test_nightly_one_mini.py): a fleet host's nightly-only labels, or unset.
     "vars.CI_NIGHTLY_MINI": ("glaeda-nightly-mini", ""),
     "vars.CI_NIGHTLY_MINI_BUILDER": ("glaeda-nightly-mini-builder", ""),
     "vars.CI_NIGHTLY_SIGNING_POOL": ("glaeda-trusted-next-signing", ""),
@@ -109,7 +114,8 @@ def sample(source: str, rng: random.Random) -> dict:
         "github.event_name": rng.choice(("push", "schedule", "workflow_dispatch")),
     }
     context["github.ref_name"] = context["github.ref"].removeprefix("refs/heads/")
-    for ref in set(REF.findall(source)):
+    # sorted: a set's order follows the process's hash salt, so the seeded rng would draw a different context per run.
+    for ref in sorted(set(REF.findall(source))):
         leaf = ref.rsplit(".", 1)[-1]
         if ref in VARS:
             context[ref] = rng.choice(VARS[ref])
@@ -119,9 +125,9 @@ def sample(source: str, rng: random.Random) -> dict:
             context[ref] = rng.choice(("", "x"))
         elif leaf in CONDITION_OUTPUTS:
             context[ref] = rng.choice(CONDITION_OUTPUTS[leaf])
-        elif leaf.endswith("_jobs"):
-            context[ref] = rng.choice(("", " " + " ".join(JOBS) + " "))
-        elif ref in OWNED_OUTPUTS or OWNED_PLACEMENT.fullmatch(ref):
+        elif PLACED_OUTPUTS.fullmatch(ref):
+            context[ref] = PLACED_LABEL
+        elif ref in OWNED_OUTPUTS:
             context[ref] = rng.choice((OWNED_LABEL, ""))
         else:
             context[ref] = rng.choice((BLACKSMITH, ""))
@@ -164,7 +170,10 @@ class NightlyNeverBlacksmith(unittest.TestCase):
                 for _ in range(400):
                     context = sample(source, rng)
                     value = evaluate(expression, context)
-                    if not value or "blacksmith" in str(value).lower():
+                    # A cell whose matrix index matches none of the legs its runs-on names (workflow_jobs.MATRIX_OTHER)
+                    # takes no runner: GitHub fails that leg, it never lands on Blacksmith.
+                    empty_ok = getattr(workflow_jobs, "MATRIX_OTHER", "\0") in runs_on  # before cmux#78361: none
+                    if (not value and not empty_ok) or "blacksmith" in str(value).lower():
                         failures[name] = (value, {k: v for k, v in context.items() if v})
                         break
         self.assertEqual(sorted(failures), [], "\n".join(f"{k}: {v}" for k, v in sorted(failures.items())))

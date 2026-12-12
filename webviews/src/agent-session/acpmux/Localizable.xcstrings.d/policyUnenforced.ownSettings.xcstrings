@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "policyUnenforced.ownSettings" : {
+      "comment" : "Agent pane: transcript note where acpmux logged that OpenCode cannot keep the chat's permission policy, because OpenCode's own settings decide what it asks; {policy} is a permission policy name (policy.* strings)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "إعدادات OpenCode الخاصة تحدد ما يسأل عنه، لذا لا أثر لـ «{policy}»"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode o pitanjima odlučuje prema vlastitim postavkama, pa „{policy}” nema učinka"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCodes egne indstillinger bestemmer, hvad den spørger om, så “{policy}” har ingen virkning"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCodes eigene Einstellungen bestimmen, was es fragt, daher hat „{policy}“ keine Wirkung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenCode's own settings decide what it asks, so “{policy}” has no effect"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La configuración propia de OpenCode decide qué pregunta, así que «{policy}» no tiene efecto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Les réglages propres d’OpenCode décident de ce qu’il demande, donc « {policy} » n’a aucun effet"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Le impostazioni di OpenCode decidono cosa chiede, quindi «{policy}» non ha effetto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode は自身の設定で確認内容を決めるため、「{policy}」は適用されません"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ការកំណត់ផ្ទាល់របស់ OpenCode សម្រេចថាវាសួរអ្វី ដូច្នេះ “{policy}” គ្មានប្រសិទ្ធភាព"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode는 자체 설정에 따라 묻기 때문에 “{policy}”는 적용되지 않습니다"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCodes egne innstillinger avgjør hva den spør om, så «{policy}» har ingen virkning"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode pyta według własnych ustawień, więc „{policy}” nie działa"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "As configurações do próprio OpenCode decidem o que ele pergunta, então “{policy}” não tem efeito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode решает, о чём спрашивать, по своим настройкам, поэтому «{policy}» не действует"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "การตั้งค่าของ OpenCode เองเป็นตัวกำหนดว่าจะถามอะไร ดังนั้น “{policy}” จึงไม่มีผล"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode neyi soracağına kendi ayarlarıyla karar verir, bu yüzden “{policy}” etkisizdir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode вирішує, про що питати, за власними налаштуваннями, тому «{policy}» не діє"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cài đặt riêng của OpenCode quyết định nó hỏi gì, nên “{policy}” không có tác dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode 按自身设置决定询问什么，因此“{policy}”不起作用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "OpenCode 依自身設定決定詢問什麼，因此「{policy}」不起作用"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

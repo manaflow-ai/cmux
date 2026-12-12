@@ -6,6 +6,9 @@ use super::*;
 
 /// The wire name of every catalog op.
 pub mod op_names {
+    pub const APPKV_DELETE: &str = "appkv.delete";
+    pub const APPKV_LIST: &str = "appkv.list";
+    pub const APPKV_SET: &str = "appkv.set";
     pub const AUTOMATION_AUDIT_LIST: &str = "automation.audit.list";
     pub const AUTOMATION_CREATE: &str = "automation.create";
     pub const AUTOMATION_DELETE: &str = "automation.delete";
@@ -15,6 +18,9 @@ pub mod op_names {
     pub const AUTOMATION_LIST: &str = "automation.list";
     pub const AUTOMATION_RUN: &str = "automation.run";
     pub const AUTOMATION_RUNS_LIST: &str = "automation.runs.list";
+    pub const AUTOMATION_SECRET_LIST: &str = "automation.secret.list";
+    pub const AUTOMATION_SECRET_REMOVE: &str = "automation.secret.remove";
+    pub const AUTOMATION_SECRET_SET: &str = "automation.secret.set";
     pub const AUTOMATION_SETTINGS_GET: &str = "automation.settings.get";
     pub const AUTOMATION_SETTINGS_SET: &str = "automation.settings.set";
     pub const AUTOMATION_TELEPORT_ABORT: &str = "automation.teleport.abort";
@@ -32,6 +38,8 @@ pub mod op_names {
     pub const CHIEF_DELETE: &str = "chief.delete";
     pub const CHIEF_LIST: &str = "chief.list";
     pub const CHIEF_UPDATE: &str = "chief.update";
+    pub const CLOUD_ALLOTMENT_GET: &str = "cloud.allotment.get";
+    pub const CLOUD_ALLOTMENT_SET: &str = "cloud.allotment.set";
     pub const CLOUD_BILLING_CHECKOUT: &str = "cloud.billing.checkout";
     pub const CLOUD_ENVIRONMENT_BOOT: &str = "cloud.environment.boot";
     pub const CLOUD_ENVIRONMENT_BUILD: &str = "cloud.environment.build";
@@ -39,6 +47,7 @@ pub mod op_names {
     pub const CLOUD_ENVIRONMENT_LIST: &str = "cloud.environment.list";
     pub const CLOUD_ENVIRONMENT_SET: &str = "cloud.environment.set";
     pub const CLOUD_MACHINE_ARCHIVE_DELETE: &str = "cloud.machine.archive_delete";
+    pub const CLOUD_MACHINE_BOARD: &str = "cloud.machine.board";
     pub const CLOUD_MACHINE_CONNECT_INFO: &str = "cloud.machine.connect_info";
     pub const CLOUD_MACHINE_CREATE: &str = "cloud.machine.create";
     pub const CLOUD_MACHINE_DELETE: &str = "cloud.machine.delete";
@@ -61,8 +70,13 @@ pub mod op_names {
     pub const CLOUD_SNAPSHOT_DELETE: &str = "cloud.snapshot.delete";
     pub const CLOUD_SNAPSHOT_LIST: &str = "cloud.snapshot.list";
     pub const CLOUD_SNAPSHOT_RESTORE: &str = "cloud.snapshot.restore";
+    pub const CLOUD_SURGE_CREATE: &str = "cloud.surge.create";
+    pub const CLOUD_SURGE_PREVIEW: &str = "cloud.surge.preview";
+    pub const CLOUD_USAGE_CURRENT: &str = "cloud.usage.current";
     pub const CLOUD_VM_ATTENTION_EMIT: &str = "cloud.vm.attention.emit";
     pub const CLOUD_VM_EVENT_EMIT: &str = "cloud.vm.event.emit";
+    pub const CLOUD_VM_MACHINE_KEEP_WARM: &str = "cloud.vm.machine.keep_warm";
+    pub const CLOUD_VM_MACHINE_REQUEST: &str = "cloud.vm.machine.request";
     pub const CLOUD_VM_NETWORK_POLICY: &str = "cloud.vm.network_policy";
     pub const CLOUD_VM_RECEIVER_LIFECYCLE: &str = "cloud.vm.receiver.lifecycle";
     pub const CLOUD_VM_SELF_GET: &str = "cloud.vm.self.get";
@@ -131,6 +145,7 @@ pub mod op_names {
     pub const INSTALL_RENAME: &str = "install.rename";
     pub const INSTALL_REVOKE: &str = "install.revoke";
     pub const INSTALL_SIGN_OUT: &str = "install.sign_out";
+    pub const INTEGRATION_APPROVAL_APPROVE: &str = "integration.approval.approve";
     pub const INTEGRATION_APPROVAL_GET: &str = "integration.approval.get";
     pub const INTEGRATION_COMPLETE: &str = "integration.complete";
     pub const INTEGRATION_CONNECT: &str = "integration.connect";
@@ -180,6 +195,7 @@ pub mod op_names {
     pub const SLACK_POST_AS_BOT: &str = "slack.post_as_bot";
     pub const SSO_CONNECTION_ACTIVATE: &str = "sso.connection.activate";
     pub const SSO_CONNECTION_CREATE: &str = "sso.connection.create";
+    pub const SSO_CONNECTION_CREATE_SAML: &str = "sso.connection.create_saml";
     pub const SSO_CONNECTION_DISABLE: &str = "sso.connection.disable";
     pub const SSO_CONNECTION_LIST: &str = "sso.connection.list";
     pub const SSO_CONNECTION_SET_SECRET: &str = "sso.connection.set_secret";
@@ -190,14 +206,6 @@ pub mod op_names {
     pub const TEAM_AI_LIMIT_MEMBER_SET: &str = "team.ai_limit.member.set";
     pub const TEAM_AI_LIMIT_SET: &str = "team.ai_limit.set";
     pub const TEAM_AUDIT_LIST: &str = "team.audit.list";
-    pub const TEAM_CLOUD_SESSION_ARCHIVE: &str = "team.cloud.session.archive";
-    pub const TEAM_CLOUD_SESSION_FOLLOW: &str = "team.cloud.session.follow";
-    pub const TEAM_CLOUD_SESSION_GET: &str = "team.cloud.session.get";
-    pub const TEAM_CLOUD_SESSION_LIST: &str = "team.cloud.session.list";
-    pub const TEAM_CLOUD_SESSION_PUBLISH: &str = "team.cloud.session.publish";
-    pub const TEAM_CLOUD_SESSION_REASSIGN: &str = "team.cloud.session.reassign";
-    pub const TEAM_CLOUD_SESSION_REMOVE: &str = "team.cloud.session.remove";
-    pub const TEAM_CLOUD_SESSION_VIEWING: &str = "team.cloud.session.viewing";
     pub const TEAM_DEVICE_COMPLIANCE: &str = "team.device.compliance";
     pub const TEAM_DEVICE_ENROLL: &str = "team.device.enroll";
     pub const TEAM_DEVICE_POLICY: &str = "team.device.policy";
@@ -217,6 +225,10 @@ pub mod op_names {
     pub const TEAM_POLICY_HISTORY: &str = "team.policy.history";
     pub const TEAM_POLICY_ROLLBACK: &str = "team.policy.rollback";
     pub const TEAM_POLICY_UPDATE: &str = "team.policy.update";
+    pub const TEAM_PROVIDER_KEY_REMOVE: &str = "team.provider_key.remove";
+    pub const TEAM_PROVIDER_KEY_SET: &str = "team.provider_key.set";
+    pub const TEAM_PROVIDER_KEY_STATUS: &str = "team.provider_key.status";
+    pub const TEAM_PROVIDER_KEY_TEST: &str = "team.provider_key.test";
     pub const TEAM_VM_ACCOUNTS: &str = "team_vm.accounts";
     pub const TEAM_VM_ENSURE_AWAKE: &str = "team_vm.ensure_awake";
     pub const TEAM_VM_JOURNAL_APPEND: &str = "team_vm.journal.append";
@@ -251,6 +263,9 @@ pub mod op_names {
 
     /// Every catalog op name, sorted.
     pub const ALL: &[&str] = &[
+        APPKV_DELETE,
+        APPKV_LIST,
+        APPKV_SET,
         AUTOMATION_AUDIT_LIST,
         AUTOMATION_CREATE,
         AUTOMATION_DELETE,
@@ -260,6 +275,9 @@ pub mod op_names {
         AUTOMATION_LIST,
         AUTOMATION_RUN,
         AUTOMATION_RUNS_LIST,
+        AUTOMATION_SECRET_LIST,
+        AUTOMATION_SECRET_REMOVE,
+        AUTOMATION_SECRET_SET,
         AUTOMATION_SETTINGS_GET,
         AUTOMATION_SETTINGS_SET,
         AUTOMATION_TELEPORT_ABORT,
@@ -277,6 +295,8 @@ pub mod op_names {
         CHIEF_DELETE,
         CHIEF_LIST,
         CHIEF_UPDATE,
+        CLOUD_ALLOTMENT_GET,
+        CLOUD_ALLOTMENT_SET,
         CLOUD_BILLING_CHECKOUT,
         CLOUD_ENVIRONMENT_BOOT,
         CLOUD_ENVIRONMENT_BUILD,
@@ -284,6 +304,7 @@ pub mod op_names {
         CLOUD_ENVIRONMENT_LIST,
         CLOUD_ENVIRONMENT_SET,
         CLOUD_MACHINE_ARCHIVE_DELETE,
+        CLOUD_MACHINE_BOARD,
         CLOUD_MACHINE_CONNECT_INFO,
         CLOUD_MACHINE_CREATE,
         CLOUD_MACHINE_DELETE,
@@ -306,8 +327,13 @@ pub mod op_names {
         CLOUD_SNAPSHOT_DELETE,
         CLOUD_SNAPSHOT_LIST,
         CLOUD_SNAPSHOT_RESTORE,
+        CLOUD_SURGE_CREATE,
+        CLOUD_SURGE_PREVIEW,
+        CLOUD_USAGE_CURRENT,
         CLOUD_VM_ATTENTION_EMIT,
         CLOUD_VM_EVENT_EMIT,
+        CLOUD_VM_MACHINE_KEEP_WARM,
+        CLOUD_VM_MACHINE_REQUEST,
         CLOUD_VM_NETWORK_POLICY,
         CLOUD_VM_RECEIVER_LIFECYCLE,
         CLOUD_VM_SELF_GET,
@@ -376,6 +402,7 @@ pub mod op_names {
         INSTALL_RENAME,
         INSTALL_REVOKE,
         INSTALL_SIGN_OUT,
+        INTEGRATION_APPROVAL_APPROVE,
         INTEGRATION_APPROVAL_GET,
         INTEGRATION_COMPLETE,
         INTEGRATION_CONNECT,
@@ -425,6 +452,7 @@ pub mod op_names {
         SLACK_POST_AS_BOT,
         SSO_CONNECTION_ACTIVATE,
         SSO_CONNECTION_CREATE,
+        SSO_CONNECTION_CREATE_SAML,
         SSO_CONNECTION_DISABLE,
         SSO_CONNECTION_LIST,
         SSO_CONNECTION_SET_SECRET,
@@ -435,14 +463,6 @@ pub mod op_names {
         TEAM_AI_LIMIT_MEMBER_SET,
         TEAM_AI_LIMIT_SET,
         TEAM_AUDIT_LIST,
-        TEAM_CLOUD_SESSION_ARCHIVE,
-        TEAM_CLOUD_SESSION_FOLLOW,
-        TEAM_CLOUD_SESSION_GET,
-        TEAM_CLOUD_SESSION_LIST,
-        TEAM_CLOUD_SESSION_PUBLISH,
-        TEAM_CLOUD_SESSION_REASSIGN,
-        TEAM_CLOUD_SESSION_REMOVE,
-        TEAM_CLOUD_SESSION_VIEWING,
         TEAM_DEVICE_COMPLIANCE,
         TEAM_DEVICE_ENROLL,
         TEAM_DEVICE_POLICY,
@@ -462,6 +482,10 @@ pub mod op_names {
         TEAM_POLICY_HISTORY,
         TEAM_POLICY_ROLLBACK,
         TEAM_POLICY_UPDATE,
+        TEAM_PROVIDER_KEY_REMOVE,
+        TEAM_PROVIDER_KEY_SET,
+        TEAM_PROVIDER_KEY_STATUS,
+        TEAM_PROVIDER_KEY_TEST,
         TEAM_VM_ACCOUNTS,
         TEAM_VM_ENSURE_AWAKE,
         TEAM_VM_JOURNAL_APPEND,
@@ -499,6 +523,9 @@ pub mod op_names {
 /// Runs `visitor` with the op named `name`; `None` when the catalog has no such op.
 pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output> {
     Some(match name {
+        "appkv.delete" => visitor.visit::<AppkvDeleteOp>(),
+        "appkv.list" => visitor.visit::<AppkvListOp>(),
+        "appkv.set" => visitor.visit::<AppkvSetOp>(),
         "automation.audit.list" => visitor.visit::<AutomationAuditListOp>(),
         "automation.create" => visitor.visit::<AutomationCreateOp>(),
         "automation.delete" => visitor.visit::<AutomationDeleteOp>(),
@@ -508,6 +535,9 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "automation.list" => visitor.visit::<AutomationListOp>(),
         "automation.run" => visitor.visit::<AutomationRunOp>(),
         "automation.runs.list" => visitor.visit::<AutomationRunsListOp>(),
+        "automation.secret.list" => visitor.visit::<AutomationSecretListOp>(),
+        "automation.secret.remove" => visitor.visit::<AutomationSecretRemoveOp>(),
+        "automation.secret.set" => visitor.visit::<AutomationSecretSetOp>(),
         "automation.settings.get" => visitor.visit::<AutomationSettingsGetOp>(),
         "automation.settings.set" => visitor.visit::<AutomationSettingsSetOp>(),
         "automation.teleport.abort" => visitor.visit::<AutomationTeleportAbortOp>(),
@@ -525,6 +555,8 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "chief.delete" => visitor.visit::<ChiefDeleteOp>(),
         "chief.list" => visitor.visit::<ChiefListOp>(),
         "chief.update" => visitor.visit::<ChiefUpdateOp>(),
+        "cloud.allotment.get" => visitor.visit::<CloudAllotmentGetOp>(),
+        "cloud.allotment.set" => visitor.visit::<CloudAllotmentSetOp>(),
         "cloud.billing.checkout" => visitor.visit::<CloudBillingCheckoutOp>(),
         "cloud.environment.boot" => visitor.visit::<CloudEnvironmentBootOp>(),
         "cloud.environment.build" => visitor.visit::<CloudEnvironmentBuildOp>(),
@@ -532,6 +564,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "cloud.environment.list" => visitor.visit::<CloudEnvironmentListOp>(),
         "cloud.environment.set" => visitor.visit::<CloudEnvironmentSetOp>(),
         "cloud.machine.archive_delete" => visitor.visit::<CloudMachineArchiveDeleteOp>(),
+        "cloud.machine.board" => visitor.visit::<CloudMachineBoardOp>(),
         "cloud.machine.connect_info" => visitor.visit::<CloudMachineConnectInfoOp>(),
         "cloud.machine.create" => visitor.visit::<CloudMachineCreateOp>(),
         "cloud.machine.delete" => visitor.visit::<CloudMachineDeleteOp>(),
@@ -554,8 +587,13 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "cloud.snapshot.delete" => visitor.visit::<CloudSnapshotDeleteOp>(),
         "cloud.snapshot.list" => visitor.visit::<CloudSnapshotListOp>(),
         "cloud.snapshot.restore" => visitor.visit::<CloudSnapshotRestoreOp>(),
+        "cloud.surge.create" => visitor.visit::<CloudSurgeCreateOp>(),
+        "cloud.surge.preview" => visitor.visit::<CloudSurgePreviewOp>(),
+        "cloud.usage.current" => visitor.visit::<CloudUsageCurrentOp>(),
         "cloud.vm.attention.emit" => visitor.visit::<CloudVmAttentionEmitOp>(),
         "cloud.vm.event.emit" => visitor.visit::<CloudVmEventEmitOp>(),
+        "cloud.vm.machine.keep_warm" => visitor.visit::<CloudVmMachineKeepWarmOp>(),
+        "cloud.vm.machine.request" => visitor.visit::<CloudVmMachineRequestOp>(),
         "cloud.vm.network_policy" => visitor.visit::<CloudVmNetworkPolicyOp>(),
         "cloud.vm.receiver.lifecycle" => visitor.visit::<CloudVmReceiverLifecycleOp>(),
         "cloud.vm.self.get" => visitor.visit::<CloudVmSelfGetOp>(),
@@ -624,6 +662,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "install.rename" => visitor.visit::<InstallRenameOp>(),
         "install.revoke" => visitor.visit::<InstallRevokeOp>(),
         "install.sign_out" => visitor.visit::<InstallSignOutOp>(),
+        "integration.approval.approve" => visitor.visit::<IntegrationApprovalApproveOp>(),
         "integration.approval.get" => visitor.visit::<IntegrationApprovalGetOp>(),
         "integration.complete" => visitor.visit::<IntegrationCompleteOp>(),
         "integration.connect" => visitor.visit::<IntegrationConnectOp>(),
@@ -673,6 +712,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "slack.post_as_bot" => visitor.visit::<SlackPostAsBotOp>(),
         "sso.connection.activate" => visitor.visit::<SsoConnectionActivateOp>(),
         "sso.connection.create" => visitor.visit::<SsoConnectionCreateOp>(),
+        "sso.connection.create_saml" => visitor.visit::<SsoConnectionCreateSamlOp>(),
         "sso.connection.disable" => visitor.visit::<SsoConnectionDisableOp>(),
         "sso.connection.list" => visitor.visit::<SsoConnectionListOp>(),
         "sso.connection.set_secret" => visitor.visit::<SsoConnectionSetSecretOp>(),
@@ -683,14 +723,6 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "team.ai_limit.member.set" => visitor.visit::<TeamAiLimitMemberSetOp>(),
         "team.ai_limit.set" => visitor.visit::<TeamAiLimitSetOp>(),
         "team.audit.list" => visitor.visit::<TeamAuditListOp>(),
-        "team.cloud.session.archive" => visitor.visit::<TeamCloudSessionArchiveOp>(),
-        "team.cloud.session.follow" => visitor.visit::<TeamCloudSessionFollowOp>(),
-        "team.cloud.session.get" => visitor.visit::<TeamCloudSessionGetOp>(),
-        "team.cloud.session.list" => visitor.visit::<TeamCloudSessionListOp>(),
-        "team.cloud.session.publish" => visitor.visit::<TeamCloudSessionPublishOp>(),
-        "team.cloud.session.reassign" => visitor.visit::<TeamCloudSessionReassignOp>(),
-        "team.cloud.session.remove" => visitor.visit::<TeamCloudSessionRemoveOp>(),
-        "team.cloud.session.viewing" => visitor.visit::<TeamCloudSessionViewingOp>(),
         "team.device.compliance" => visitor.visit::<TeamDeviceComplianceOp>(),
         "team.device.enroll" => visitor.visit::<TeamDeviceEnrollOp>(),
         "team.device.policy" => visitor.visit::<TeamDevicePolicyOp>(),
@@ -710,6 +742,10 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "team.policy.history" => visitor.visit::<TeamPolicyHistoryOp>(),
         "team.policy.rollback" => visitor.visit::<TeamPolicyRollbackOp>(),
         "team.policy.update" => visitor.visit::<TeamPolicyUpdateOp>(),
+        "team.provider_key.remove" => visitor.visit::<TeamProviderKeyRemoveOp>(),
+        "team.provider_key.set" => visitor.visit::<TeamProviderKeySetOp>(),
+        "team.provider_key.status" => visitor.visit::<TeamProviderKeyStatusOp>(),
+        "team.provider_key.test" => visitor.visit::<TeamProviderKeyTestOp>(),
         "team_vm.accounts" => visitor.visit::<TeamVmAccountsOp>(),
         "team_vm.ensure_awake" => visitor.visit::<TeamVmEnsureAwakeOp>(),
         "team_vm.journal.append" => visitor.visit::<TeamVmJournalAppendOp>(),

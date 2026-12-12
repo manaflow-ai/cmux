@@ -1,5 +1,5 @@
 // Scrolling up a long chat (Leo, 2026-11-16: "how about speeding up the scrolling up of chats?", "as in i scroll
-// up and it loads the shit"). Each older page folds above the held rows (direct.ts `foldOlder`). Every turn the
+// up and it loads the stuff"). Each older page folds above the held rows (direct.ts `foldOlder`). Every turn the
 // page ends counts its time and calls back to its prompt (`turnTotals`), which read the held rows in order; each
 // row the page had made since threw that order away, so a page of N turns sorted every row the chat held N times.
 // On the 100k-row chat an older page took 0.2-1.8 s from ask to drawn (bench/transcript-scroll-up.bench.ts,
@@ -7,7 +7,7 @@
 // held row (`OrderedRows.sorts`) per page, and checks that the page's turns still carry their totals.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { EventRecord } from "./direct";
+import type { EventRecord } from "./eventRecord";
 import { settleReact } from "../../../test/support/domTeardown";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });

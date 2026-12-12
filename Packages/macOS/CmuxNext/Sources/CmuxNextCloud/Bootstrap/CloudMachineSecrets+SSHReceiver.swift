@@ -12,9 +12,9 @@ public import Foundation
 /// once echo is off, reads base64 lines up to ``end``, writes the file and answers ``ok`` or ``error`` with a
 /// fixed code.
 extension CloudMachineSecrets {
-    public static let receiverPath = CloudMachineConfig.directory + "/receive-secrets"
+    public static let receiverPath = "/home/cmux/.cmux/machine-config/receive-secrets"
     /// The receiver's ticket, in the work user's 0700 folder beside it.
-    public static let ticketPath = CloudMachineConfig.directory + "/receive-secrets.ticket"
+    public static let ticketPath = "/home/cmux/.cmux/machine-config/receive-secrets.ticket"
     public static let ready = "CMUX-SECRETS-READY"
     public static let end = "CMUX-SECRETS-END"
     public static let ok = "CMUX-SECRETS-OK"
@@ -115,9 +115,6 @@ extension CloudMachineSecrets {
     static func okToken(key: String, count: Int) -> String {
         String(SHA256.hash(data: Data("\(key)\nok \(count)".utf8)).map { String(format: "%02x", $0) }.joined().prefix(32))
     }
-
-    /// The receiver's terminal: wide enough that no marker line wraps, whatever the person's panes are.
-    public static let terminalColumns = 120
 
     /// 32 random hex digits (128 bits).
     public static func randomHex() -> String {

@@ -55,14 +55,25 @@ pub(crate) fn ops_of(operation: &str, fields: &Map<String, Value>) -> anyhow::Re
         let ops: Vec<Op> = serde_json::from_value(ops)
             .map_err(|error| anyhow::anyhow!("bad request: ops: {error}"))?;
         anyhow::ensure!(ops.len() <= MAX_OPS, "bad request: too_many");
-        return Ok(ops);
+        return client_ops(ops);
     }
     let tag = operation.strip_prefix("sidebar.").context("not a sidebar operation")?;
     let mut object = fields.clone();
     object.insert("op".into(), Value::String(tag.into()));
     let op: Op = serde_json::from_value(Value::Object(object))
         .map_err(|error| anyhow::anyhow!("bad request: {error}"))?;
-    Ok(vec![op])
+    client_ops(vec![op])
+}
+
+/// A client's ops, without `machine.forget`: only the daemon's
+/// `forget-session` forgets a machine (it never names this Mac), so no
+/// client can drop a live machine's section and placements.
+fn client_ops(ops: Vec<Op>) -> anyhow::Result<Vec<Op>> {
+    anyhow::ensure!(
+        !ops.iter().any(|op| matches!(op, Op::MachineForget { .. })),
+        "bad request: machine.forget is forget-session's"
+    );
+    Ok(ops)
 }
 
 /// When `ops` hold a `reset` or an `unpin`, append a `close` of this machine's placed
@@ -146,11 +157,14 @@ pub(crate) fn drop_closed_adopts(
 /// an adopt with no target placed it at the end of its section (Lawrence
 /// 2026-11-12: "by default all new workspaces should go to the top"). A
 /// machine's first adopt (no section yet) keeps that machine's order. This
-/// machine's own workspaces are placed from their personal rows.
+/// machine's own workspaces are placed from their personal rows. The app adopts
+/// every unplaced workspace at once, so one adopt can hold several machines'
+/// refs, or a new one beside one placed already: each machine's new refs are
+/// placed on their own (cmux#47677: such a batch listed a new Cloud workspace last).
 pub(crate) fn place_remote_adopts(
     connection: &Connection,
     doc: &Doc,
-    ops: &mut [Op],
+    ops: &mut Vec<Op>,
     placement: NewWorkspacePlacement,
 ) -> anyhow::Result<()> {
     if placement == NewWorkspacePlacement::Bottom
@@ -160,26 +174,46 @@ pub(crate) fn place_remote_adopts(
         return Ok(());
     }
     let local = crate::state::values::local_registry_id(connection)?;
-    for op in ops.iter_mut() {
-        let Op::Adopt { refs, to } = op else { continue };
-        if to.is_some() {
-            continue;
-        }
-        let Some(session) = refs.first().map(|reference| reference.session_id.clone()) else {
-            continue;
+    let mut placed = Vec::with_capacity(ops.len());
+    for op in ops.drain(..) {
+        let refs = match op {
+            Op::Adopt { refs, to: None } => refs,
+            other => {
+                placed.push(other);
+                continue;
+            }
         };
-        let section = machine_section_id(&session);
-        let new = |reference: &WorkspaceRef| doc.workspace_item(reference).is_none();
-        if session == local
-            || doc.section(&section).is_none()
-            || refs.iter().any(|reference| reference.session_id != session || !new(reference))
-        {
-            continue;
+        // Each machine's new refs whose section exists go first in it, newest
+        // first as a create lists them (the app adopts in the order the
+        // machine made them); the rest keep the reducer's own placement.
+        let mut rest = Vec::new();
+        let mut firsts: Vec<(String, Vec<WorkspaceRef>)> = Vec::new();
+        for reference in refs {
+            let session = reference.session_id.clone();
+            if session == local
+                || doc.workspace_item(&reference).is_some()
+                || doc.section(&machine_section_id(&session)).is_none()
+            {
+                rest.push(reference);
+            } else if let Some((_, group)) = firsts.iter_mut().find(|(id, _)| *id == session) {
+                group.push(reference);
+            } else {
+                firsts.push((session, vec![reference]));
+            }
         }
-        // Newest first, as a create lists it: the app adopts in the order the machine made them.
-        refs.reverse();
-        *to = Some(Target { index: Some(0), ..Target::end(&section) });
+        if !rest.is_empty() || firsts.is_empty() {
+            placed.push(Op::Adopt { refs: rest, to: None });
+        }
+        for (session, mut refs) in firsts {
+            refs.reverse();
+            let section = machine_section_id(&session);
+            placed.push(Op::Adopt {
+                refs,
+                to: Some(Target { index: Some(0), ..Target::end(&section) }),
+            });
+        }
     }
+    *ops = placed;
     Ok(())
 }
 
@@ -224,6 +258,39 @@ fn op_kind(op: &Op) -> String {
 }
 
 impl Mux {
+    /// Take a forgotten machine's rows out of the sidebar document
+    /// ([`Op::MachineForget`]): its machine section with everything in it,
+    /// and every placement of its workspaces in Pinned and custom sections.
+    /// `forget-session` runs it, so a machine that is gone for good (a
+    /// deleted Cloud machine, a forgotten SSH computer or server) leaves no
+    /// section behind (issue 74711: 55 sections of deleted Cloud machines).
+    /// This machine's own session is never forgotten here. `None` when the
+    /// store has no document.
+    pub(crate) fn state_sidebar_forget_machine(
+        &self,
+        session: &str,
+    ) -> anyhow::Result<Option<StateCommit>> {
+        if !self.read_registry_state(store::is_migrated)? {
+            return Ok(None);
+        }
+        let operation = "sidebar.machine.forget";
+        let fingerprint = json!({"operation": operation, "session_id": session});
+        let session = session.to_string();
+        self.commit_sidebar_ops(
+            &WorkspaceMutation::daemon_local(operation),
+            operation,
+            &fingerprint,
+            move |transaction, _| {
+                let local = crate::state::values::local_registry_id(transaction)?;
+                if session == local {
+                    return Ok(Vec::new());
+                }
+                Ok(vec![Op::MachineForget { session_id: session }])
+            },
+        )
+        .map(Some)
+    }
+
     /// Commit `ops` of `operation` under `mutation`'s idempotency key.
     pub(crate) fn state_sidebar_apply(
         &self,
@@ -255,93 +322,83 @@ impl Mux {
             fingerprint,
             None,
             StateEffects::EVENTS_ONLY,
-            |transaction, _| {
-                // Old writes first (normally none are pending).
-                crate::state::sidebar_doc_sync::sync_from_legacy(transaction)?;
-                // A migration that failed at open (logged, retried at the
-                // next open) leaves no document to change.
-                anyhow::ensure!(
-                    store::is_migrated(transaction)?,
-                    "sidebar document unavailable: its migration did not complete"
-                );
-                store::with_doc_mut(transaction, |doc| {
-                    let mut ops = ops_for(transaction, doc)?;
-                    drop_closed_adopts(transaction, doc, &mut ops)?;
-                    place_remote_adopts(
-                        transaction,
-                        doc,
-                        &mut ops,
-                        NewWorkspacePlacement::current(),
-                    )?;
-                    closes_for_reset(transaction, doc, &mut ops)?;
-                    anyhow::ensure!(
-                        !reduce::changes_app_kind(doc, &ops),
-                        "bad request: {}",
-                        cmux_layout_reducer::sidebar_doc::Refusal::InvalidValue.as_str()
-                    );
-                    let previous_revision = doc.revision;
-                    let mut mint = mint_item_id;
-                    let applied =
-                        reduce::apply_in_place(doc, &ops, &mut mint).map_err(|refusal| {
-                            // The app shows this only for the person's own change; the log keeps every
-                            // refusal with its key and op kinds, so one can be read back after the fact.
-                            let kinds: Vec<String> = ops.iter().map(op_kind).collect();
-                            eprintln!(
-                                "cmux-tui: sidebar change {key} refused: {} (ops {kinds:?})",
-                                refusal.as_str()
-                            );
-                            anyhow::anyhow!("bad request: {}", refusal.as_str())
-                        })?;
-                    let result = json!({
-                        "revision": doc.revision.to_string(),
-                        "inverse": applied.inverse,
-                    });
-                    if applied.changes.is_empty() {
-                        return Ok(StateChanges::new(result, Vec::new()));
-                    }
-                    let mut events = store::write_changes(
-                        transaction,
-                        previous_revision,
-                        doc.revision,
-                        &applied.changes,
-                        Some(&key),
-                    )?;
-                    let pinned = touches_pinned(&applied);
-                    if pinned {
-                        let layout = project_layout(&layout_store::document(transaction)?, doc);
-                        let value = layout_store::snapshot_value(&layout)?;
-                        events.push(state_upsert(layout_store::RESOURCE, layout_store::ID, value));
-                    }
-                    // Old readers (the TUI, iOS) follow through the personal
-                    // rows and `personal-changed`.
-                    let wrote =
-                        crate::state::sidebar_doc_sync::write_back(transaction, doc, &applied)?;
-                    if wrote || pinned {
-                        commit_personal(
-                            transaction,
-                            "personal.sidebar_doc.updated",
-                            Vec::new(),
-                            &json!({"revision": doc.revision}),
-                        )?;
-                    }
-                    Ok(StateChanges::new(result, events))
-                })
-            },
+            |transaction, _| apply_ops(transaction, &key, ops_for),
         )
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Unpin moves a pinned tree, closed members and all, back into its machine
-    /// section; the close that follows removes them and the groups they empty,
-    /// as closing the last workspace does there (a283, pinning-DESIGN.md).
-    #[test]
-    fn unpin_and_reset_close_what_is_not_open() {
-        assert!(returns_closed_items(&[Op::Reset]));
-        assert!(returns_closed_items(&[Op::Unpin { items: vec!["g".into()] }]));
-        assert!(!returns_closed_items(&[Op::Pin { items: vec!["g".into()] }]));
-    }
+/// Apply sidebar operations inside an existing state transaction. Workspace pin updates use
+/// this same reducer, projection events and legacy write-back as palette sidebar operations.
+pub(crate) fn apply_ops(
+    transaction: &rusqlite::Transaction<'_>,
+    key: &str,
+    ops_for: impl FnOnce(&rusqlite::Transaction<'_>, &Doc) -> anyhow::Result<Vec<Op>>,
+) -> anyhow::Result<StateChanges> {
+    // Old writes first (normally none are pending).
+    crate::state::sidebar_doc_sync::sync_from_legacy(transaction)?;
+    // A migration that failed at open (logged, retried at the
+    // next open) leaves no document to change.
+    anyhow::ensure!(
+        store::is_migrated(transaction)?,
+        "sidebar document unavailable: its migration did not complete"
+    );
+    store::with_doc_mut(transaction, |doc| {
+        let mut ops = ops_for(transaction, doc)?;
+        drop_closed_adopts(transaction, doc, &mut ops)?;
+        place_remote_adopts(transaction, doc, &mut ops, NewWorkspacePlacement::current())?;
+        closes_for_reset(transaction, doc, &mut ops)?;
+        anyhow::ensure!(
+            !reduce::changes_app_kind(doc, &ops),
+            "bad request: {}",
+            cmux_layout_reducer::sidebar_doc::Refusal::InvalidValue.as_str()
+        );
+        let previous_revision = doc.revision;
+        let mut mint = mint_item_id;
+        let applied = reduce::apply_in_place(doc, &ops, &mut mint).map_err(|refusal| {
+            // The app shows this only for the person's own change; the log keeps every
+            // refusal with its key and op kinds, so one can be read back after the fact.
+            let kinds: Vec<String> = ops.iter().map(op_kind).collect();
+            eprintln!(
+                "cmux-tui: sidebar change {key} refused: {} (ops {kinds:?})",
+                refusal.as_str()
+            );
+            anyhow::anyhow!("bad request: {}", refusal.as_str())
+        })?;
+        let result = json!({
+            "revision": doc.revision.to_string(),
+            "inverse": applied.inverse,
+        });
+        if applied.changes.is_empty() {
+            return Ok(StateChanges::new(result, Vec::new()));
+        }
+        let mut events = store::write_changes(
+            transaction,
+            previous_revision,
+            doc.revision,
+            &applied.changes,
+            Some(key),
+        )?;
+        let pinned = touches_pinned(&applied);
+        if pinned {
+            let layout = project_layout(&layout_store::document(transaction)?, doc);
+            let value = layout_store::snapshot_value(&layout)?;
+            events.push(state_upsert(layout_store::RESOURCE, layout_store::ID, value));
+        }
+        // Old readers (the TUI, iOS) follow through the personal
+        // rows and `personal-changed`.
+        let wrote = crate::state::sidebar_doc_sync::write_back(transaction, doc, &applied)?;
+        if wrote || pinned {
+            commit_personal(
+                transaction,
+                "personal.sidebar_doc.updated",
+                Vec::new(),
+                &json!({"revision": doc.revision}),
+            )?;
+        }
+        Ok(StateChanges::new(result, events))
+    })
 }
+
+#[cfg(test)]
+#[path = "sidebar_doc_ops_tests.rs"]
+mod tests;

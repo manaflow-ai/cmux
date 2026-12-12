@@ -51,7 +51,7 @@ pub(super) fn install(session: &str) {
         fields.insert("owner_pid".into(), std::process::id().into());
         // The release and build a tester runs, so crash reports group by
         // release and platform (plans/cmux-next/tui-tester-rollout.md).
-        fields.insert("version".into(), crate::version_report::DISTRIBUTION_VERSION.into());
+        fields.insert("version".into(), crate::version_report::distribution_version().into());
         fields.insert("build_identity".into(), build_identity().into());
         fields.insert("os".into(), std::env::consts::OS.into());
         fields.insert("arch".into(), std::env::consts::ARCH.into());
@@ -88,7 +88,7 @@ fn panic_for_test() {
 
 #[cfg(unix)]
 fn build_identity() -> Option<&'static str> {
-    Some(cmux_build_identity::BUILD_IDENTITY)
+    Some(crate::build_identity::identity())
 }
 
 #[cfg(not(unix))]

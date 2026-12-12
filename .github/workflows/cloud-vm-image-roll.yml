@@ -1,11 +1,15 @@
 name: Cloud VM image roll
+run-name: Cloud VM image roll ${{ inputs.commit || github.sha }}
 
 # A merged cmux-tui or image fix reaches production's Cloud VM boot image with no hand PR:
 #
 #   1. plan     cmux-tui-artifacts.yml dispatches this run for every feat-cmux-next build it published and
 #               verified (input commit); a feat-cmux-next push that changes the image inputs starts it too.
+#               main's cloud-vm-image-roll-tick-dispatch.yml starts a newest roll every 20 min (input newest), so
+#               a failed roll or a lost request is retried on the newest build within one tick.
 #               images/cmux-vm/auto-roll.ts plan rolls only a build of the branch that changes the binaries
-#               the lock pins, and never an older one; it lists the fix commits the roll carries.
+#               the lock pins, and never an older one; it lists the fix commits the roll carries. A push run
+#               also pins files.cmux.com's newest published build when it is on the tip and newer than the pin.
 #   2. bake     cloud-vm-image-bake.yml (called, roll: true) pins that build into the lock and bakes the
 #               image with the agent tools. The gate is the bake's own exact-image checks
 #               on the candidate snapshot: the 5-clone smoke and the agent tools probe, whose harness gate (harness-gate.ts) must pass
@@ -26,7 +30,9 @@ name: Cloud VM image roll
 # make the commit and upload its diff without pushing) or "live". The dispatch input dry_run overrides it.
 #
 # Concurrency: one roll runs at a time, and one waits. A newer request replaces the waiting one (GitHub's
-# pending-run replacement), so a burst of merges bakes the newest build next. A running roll is never
+# pending-run replacement), so a burst of merges bakes the newest build next. A replaced push roll loses nothing: a
+# newest roll rebakes image inputs merged after the last promoted roll's Image-Roll-Source (auto-roll.ts
+# unbakedImageChanges), so the tick within 20 min bakes them even when its cmux-tui pick is unchanged. A running roll is never
 # cancelled: the bake deletes what it made in its own always() step. Every job has a timeout.
 on:
   workflow_dispatch:
@@ -42,6 +48,16 @@ on:
         default: auto
         type: choice
         options: [auto, "true", "false"]
+      large_image:
+        description: Also bake and smoke the large image (4 vCPU / 16 GiB / 64 GiB) and list it on staging's entry, so a development create at that size boots at its final size with no resize. Production's entry never lists it. A large image that fails is a warning; the roll goes on without it
+        required: false
+        default: false
+        type: boolean
+      newest:
+        description: Roll the newest build (the one the Cloud machine channel serves, else the newest published on the tip) when it is newer than the pin; otherwise nothing runs. main's cloud-vm-image-roll-tick-dispatch.yml sends this every 20 min
+        required: false
+        default: false
+        type: boolean
       platform_readiness:
         description: mint the cmux-platform push token and read its main Wrangler config without pushing
         required: false
@@ -59,13 +75,24 @@ permissions: {}
 # The roll's own commits change the lock and so start a push run here; that run does nothing and takes a group
 # of its own, so it never replaces a waiting roll.
 concurrency:
-  group: "${{ github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') || startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ')) && format('cloud-vm-image-roll-own-{0}', github.run_id) || 'cloud-vm-image-roll' }}"
+  group: "${{ github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') || startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ') || startsWith(github.event.head_commit.message, 'cmux-vm: image widen ')) && format('cloud-vm-image-roll-own-{0}', github.run_id) || 'cloud-vm-image-roll' }}"
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cloud-vm-image-roll
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   platform-readiness:
     if: github.event_name == 'workflow_dispatch' && inputs.platform_readiness
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     timeout-minutes: 10
     environment: cmux-vm-production
     permissions:
@@ -80,10 +107,35 @@ jobs:
           owner: manaflow-ai
           repositories: cmux-platform
           permission-contents: write
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
+      # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
+      # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: manaflow-ai/cmux-platform
-          ref: main
+          ref: refs/heads/main
           path: cmux-platform
           token: ${{ steps.platform-token.outputs.token }}
           persist-credentials: false
@@ -96,40 +148,113 @@ jobs:
     # with LINUX_RUNNER on a 16-vCPU Blacksmith size, roll 44282278310 queued 41 min for plan and 20+ min for promote,
     # each a minute of work, while Blacksmith's vCPU cap had room for a small job. Only the bake needs the big runner.
     # Never on the roll's own commits (they change the lock), and only on feat-cmux-next.
+    # Every roll job (platform-readiness, plan, promote, report, and the bake it calls with roll: true) leads with
+    # cmux-need-secret-deploy: production's deploy path, reserved for this workflow and served only by gha-runners'
+    # one-job JIT VMs (one VM per job, deleted after it, one kept warm; cmuxterm-hq gha-runners README "The deploy
+    # label"), so it never queues behind the build backlog. Roll 44506003283's plan waited 13 h for a runner on the
+    # shared labels (2026-11-19), and production's image lagged feat-cmux-next by 38 h. vars.CI_DEPLOY_SKIP_FLEET=1
+    # sends every job back to the labels below.
+    # Before it, attempt 1 took the owned GCP build lane (cmux-need-l, the label the nightly tree's short jobs
+    # use): plan holds no secret, no environment and a read-only token, and Blacksmith's vCPU cap with saturated
+    # hosted runners left roll 44351236121's plan queued 6 h 51 min. A re-run takes the pools. platform-readiness
+    # and promote (the production App key), the bake (Freestyle key) and report (a contents: write token) stay
+    # off the shared lane VMs.
     if: >-
       github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' &&
       !(github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') ||
-      startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ')))
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+      startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ') || startsWith(github.event.head_commit.message, 'cmux-vm: image widen ')))
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     timeout-minutes: 10
     permissions:
       contents: read
     outputs:
       roll: ${{ steps.plan.outputs.roll }}
+      outcome: ${{ steps.plan.outputs.outcome }}
       pin: ${{ steps.plan.outputs.pin }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
       plan: ${{ steps.plan.outputs.plan }}
+    needs: ci-infra-overlay
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
+      # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
+      # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          ref: feat-cmux-next
-          # Full history without blobs: "never older than the pin" and the fix commits since it need the pin's
-          # real ancestry, which a shallow window cuts (auto-roll.ts plan refuses a shallow checkout).
-          fetch-depth: 0
-          filter: blob:none
+          ref: refs/heads/feat-cmux-next
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+      # Full history without blobs: "never older than the pin" and the fix commits since it need the pin's real
+      # ancestry, which a shallow window cuts (auto-roll.ts plan refuses a shallow checkout). Only feat-cmux-next's,
+      # as promote does: checkout's fetch-depth 0 took every branch and tag, which stalled under 1000 B/s three
+      # times and failed plan (runs 45180251986 and 45200355313, 2026-11-23).
+      - name: Fetch feat-cmux-next's history without blobs
+        run: |
+          set -euo pipefail
+          # A reused pool workspace can hold full history already, and --unshallow refuses a complete repository.
+          unshallow=()
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
+          for try in 1 2 3; do
+            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
+              +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next && exit 0
+            echo "history fetch try $try failed; retrying"; sleep $((try * 15))
+          done
+          exit 1
+      # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
+      - name: Repair a reused self-hosted checkout
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ]; then
+            # No checkout ran (a skipped or failed one): nothing to repair, and no .git to reset.
+            if git rev-parse --git-dir >/dev/null 2>&1; then
+              git reset -q --hard HEAD
+            fi
+          fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - name: Plan the roll
         id: plan
         env:
-          EVENT: ${{ github.event_name == 'push' && 'push' || 'dispatch' }}
-          COMMIT: ${{ github.event_name == 'push' && github.sha || inputs.commit }}
+          EVENT: ${{ github.event_name == 'push' && 'push' || inputs.newest && 'newest' || 'dispatch' }}
+          COMMIT: ${{ github.event_name == 'push' && github.sha || !inputs.newest && inputs.commit || '' }}
           BEFORE: ${{ github.event.before }}
           DRY_RUN: ${{ inputs.dry_run || 'auto' }}
         run: |
@@ -137,8 +262,8 @@ jobs:
           # A pin off the branch (a hand pin of a lane build) is fetched with its history; a pin that cannot be
           # fetched fails the plan, never skips the guard. A build commit off the branch is "not on the tip" anyway.
           pinned="$(jq -r '.programs[] | select(.name == "cmux-tui") | .version' images/cmux-vm/inputs.lock.json)"
-          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$pinned"; fi
-          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$COMMIT" || true; fi
+          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi
+          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$COMMIT" || true; fi
           bun images/cmux-vm/auto-roll.ts plan --event "$EVENT" --commit "$COMMIT" --before "${BEFORE:-}" --dry-run "$DRY_RUN" --tip HEAD > "$RUNNER_TEMP/plan.json"
           cat "$RUNNER_TEMP/plan.json"
           {
@@ -146,10 +271,23 @@ jobs:
             echo "pin=$(jq -r .pin "$RUNNER_TEMP/plan.json")"
             echo "dry_run=$(jq -r .dryRun "$RUNNER_TEMP/plan.json")"
             echo "plan=$(jq -c . "$RUNNER_TEMP/plan.json")"
+            echo "outcome=$(jq -r .outcome "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
+          # A plan that rolls nothing still ends green (a no-op is legitimate), so say so where people and tools look:
+          # the summary's first line and an annotation; "stuck" (a pin or commit list failed) warns, a routine no-op notes.
+          outcome="$(jq -r .outcome "$RUNNER_TEMP/plan.json")"
+          reason="$(jq -r .reason "$RUNNER_TEMP/plan.json" | tr '\n' ' ')"
+          case "$outcome" in
+            stuck) echo "::warning title=Cloud VM image roll: NOT ROLLED (stuck)::$reason" ;;
+            not-rolled) echo "::notice title=Cloud VM image roll: not rolled::$reason" ;;
+          esac
           {
             echo "### Cloud VM image roll: plan"
             echo
+            case "$outcome" in
+              stuck) echo "**NOT ROLLED (stuck):** $reason"; echo ;;
+              not-rolled) echo "**NOT ROLLED:** $reason"; echo ;;
+            esac
             echo "$(jq -r '"Roll: \(.roll) (\(.reason)). Dry run: \(.dryRun)."' "$RUNNER_TEMP/plan.json")"
             echo
             jq -r '.fixes[] | "- `\(.sha[0:12])` \(.mergedAt) \(.subject)"' "$RUNNER_TEMP/plan.json"
@@ -169,6 +307,8 @@ jobs:
       agent_tools: true
       layered: true
       roll: true
+      # Only a dispatch that asks: a build or push roll has no inputs, so it bakes the image alone, as before.
+      large_image: ${{ inputs.large_image == true }}
       cmux_tui_commit: ${{ needs.plan.outputs.pin }}
     # The bake's Freestyle key and UI test login are repository secrets: a called workflow gets them only when
     # passed, so exactly these three pass (never `secrets: inherit`). The bake job runs in cmux-next-vm-image-dev.
@@ -176,11 +316,14 @@ jobs:
       FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
       CMUX_UITEST_STACK_EMAIL: ${{ secrets.CMUX_UITEST_STACK_EMAIL }}
       CMUX_UITEST_STACK_PASSWORD: ${{ secrets.CMUX_UITEST_STACK_PASSWORD }}
+      # The bake's relock-pr job records a measured base fingerprint drift in one lock pull request.
+      CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+      CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
 
   promote:
     needs: [plan, bake]
     if: needs.plan.outputs.roll == 'true' && needs.bake.result == 'success' && needs.bake.outputs.candidate != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     timeout-minutes: 15
     # A production change: the environment that deploys production (feat-cmux-next only) bounds the push App key.
     environment: cmux-vm-production
@@ -189,16 +332,69 @@ jobs:
     outputs:
       result: ${{ steps.push.outputs.result }}
       sha: ${{ steps.push.outputs.sha }}
+      pr: ${{ steps.push.outputs.pr }}
       image: ${{ steps.message.outputs.image }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
+      # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
+      # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          ref: feat-cmux-next
-          fetch-depth: 50
+          ref: refs/heads/feat-cmux-next
+      # Full history without blobs: image-roll-push.sh asks auto-roll.ts behind whether the roll's pin is older
+      # than the tip's, which a shallow window cannot answer (it refuses one). Only feat-cmux-next's: checkout's
+      # fetch-depth 0 took every branch and tag, then fetched the tip's blobs lazily in one request, which GitHub
+      # timed out (HTTP 408, run 44956612935, a good bake dropped). The tip comes with its blobs above.
+      - name: Fetch feat-cmux-next's history without blobs
+        run: |
+          set -euo pipefail
+          # A reused pool workspace can hold full history already, and --unshallow refuses a complete repository.
+          unshallow=()
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
+          for try in 1 2 3; do
+            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
+              +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next && exit 0
+            echo "history fetch try $try failed; retrying"; sleep $((try * 15))
+          done
+          exit 1
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - name: Write the roll commit's message
         id: message
         env:
@@ -224,6 +420,9 @@ jobs:
             echo "Image-Roll-Run: ${GITHUB_RUN_ID}"
             echo "Image-Roll-Image: ${image}"
             echo "Image-Roll-Cmux-Tui: ${tui}"
+            # The commit the bake checked out: auto-roll.ts unbakedImageChanges reads it, so a newest tick rebakes
+            # image inputs merged after it even when the push roll that would have baked them was replaced.
+            echo "Image-Roll-Source: ${GITHUB_SHA}"
           } > "$RUNNER_TEMP/message.txt"
           cat "$RUNNER_TEMP/message.txt"
       - name: Mint the push token
@@ -236,6 +435,20 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
+      # When a ruleset refuses the direct push (feat-cmux-next's 28526612 requires a reviewed pull request, run
+      # 47233891789), image-roll-push.sh keeps the roll commit in one pull request (propose_roll) with this token.
+      # Its own mint, so an installation without pull-requests access leaves the push token and the push as they were.
+      - name: Mint the roll proposal token (a refused push waits in a pull request)
+        id: pr-token
+        if: needs.plan.outputs.dry_run != 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-pull-requests: write
       - name: Mint the cmux-platform push token
         id: platform-token
         if: vars.CMUX_VM_DEPLOY_ENABLED != '1'
@@ -246,23 +459,51 @@ jobs:
           owner: manaflow-ai
           repositories: cmux-platform
           permission-contents: write
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: vars.CMUX_VM_DEPLOY_ENABLED != '1'
         with:
           repository: manaflow-ai/cmux-platform
-          ref: main
+          ref: refs/heads/main
           path: cmux-platform
           token: ${{ steps.platform-token.outputs.token }}
           persist-credentials: false
           sparse-checkout: workers/cmux-vm/wrangler.jsonc
+      # cmux-platform's CLOUD_VM_API_IMAGE pins (its root wrangler.jsonc): approve never trims one from a list. Production,
+      # 2026-11-20: the pin was an auto-rolled id a roll trimmed, and a create that booted it answered image_withdrawn.
+      # cmux-bot is installed on every repository (pr-autofix's installation does not have cmux-platform: roll
+      # 44852142963's mint answered 404, 2026-11-20). Read-only, cmux-platform alone.
+      - name: Mint the cmux-platform read token (its image pins)
+        id: pins-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: manaflow-ai
+          repositories: cmux-platform
+          permission-contents: read
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: manaflow-ai/cmux-platform
+          ref: refs/heads/main
+          path: cmux-platform-pins
+          token: ${{ steps.pins-token.outputs.token }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            wrangler.jsonc
+            .gitmodules
       - name: Land the roll commit
         id: push
         env:
           TOKEN: ${{ steps.push-token.outputs.token }}
+          PR_TOKEN: ${{ steps.pr-token.outputs.token }}
           PLATFORM_TOKEN: ${{ steps.platform-token.outputs.token }}
           PLATFORM_CHECKOUT: ${{ vars.CMUX_VM_DEPLOY_ENABLED != '1' && format('{0}/cmux-platform', github.workspace) || '' }}
           PIN: ${{ needs.plan.outputs.pin }}
           REVISION: ${{ needs.bake.outputs.revision }}
+          # RFD 0224 phase 4 (staged %): unset (the default) lists the image for every team, as before; set, the new
+          # first production entry boots for that share of teams (auto-roll.ts approve --rollout-pct) and widen steps it.
+          CLOUD_VM_IMAGE_FIRST_PCT: ${{ vars.CLOUD_VM_IMAGE_FIRST_PCT }}
           DRY_RUN: ${{ needs.plan.outputs.dry_run == 'true' && '--dry-run' || '' }}
         run: |
           set -euo pipefail
@@ -270,7 +511,8 @@ jobs:
           platform_args=()
           if [ -n "$PLATFORM_CHECKOUT" ]; then platform_args+=(--platform-checkout "$PLATFORM_CHECKOUT"); fi
           images/cmux-vm/image-roll-push.sh roll --candidate "$RUNNER_TEMP/candidate.json" --revision "$REVISION" \
-            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --pin "$PIN" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN "${platform_args[@]}" | tee "$RUNNER_TEMP/push.out"
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --pin "$PIN" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN ${platform_args[@]+"${platform_args[@]}"} \
+            --platform-wrangler "$GITHUB_WORKSPACE/cmux-platform-pins/wrangler.jsonc" | tee "$RUNNER_TEMP/push.out"
           tail -1 "$RUNNER_TEMP/push.out" | sed 's/^/Promotion: /' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the roll commit's diff
         if: always()
@@ -283,20 +525,159 @@ jobs:
             ${{ runner.temp }}/message.txt
             ${{ runner.temp }}/approve.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
+
+  # The optional qcow2 export (grant, export, revoke) is its own workflow now: this job dispatches
+  # cloud-vm-image-qcow2.yml once promote succeeds, and it exports the promoted candidate. It used to be three jobs
+  # here, and a queued or 75-minute optional job held this workflow's one concurrency group, so a finished roll
+  # blocked every newer one (2026-12-10: qcow2-grant queued 23 min on cmux-linux behind a promoted roll; 11 rolls
+  # waited, the Cloud machine channel lag reached 71 min). A dispatch, not a workflow_run trigger: GitHub reads
+  # workflow_run only from main's copy of a workflow, and that file is not on main, so no export ran (2026-12-11).
+  qcow2-dispatch:
+    needs: [plan, promote]
+    if: needs.promote.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && needs.plan.outputs.dry_run != 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # The dispatch goes out on the cmux-bot App's token, as cmux-next-motion-frames.yml's does: the job's
+      # GITHUB_TOKEN draws on the repository's shared REST budget, which was at 0 at this step three times on
+      # 2026-12-11 (runs 48825456617, 48870188615, 48872914599: "API rate limit exceeded for installation"). The
+      # GITHUB_TOKEN stays the fallback when the App is not set up or minting fails.
+      - name: Mint the dispatch token
+        id: dispatch-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+      - name: Dispatch the qcow2 export of the promoted candidate
+        env:
+          GH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh workflow run cloud-vm-image-qcow2.yml --repo "$REPO" --ref feat-cmux-next \
+            -f run_id="$GITHUB_RUN_ID" -f run_attempt="$GITHUB_RUN_ATTEMPT"
 
   # The record and, on a red gate or promotion, the loud part: an ::error, the summary and a comment on the
   # one open cloud-image-roll issue. The GITHUB_TOKEN writes both; its push to the record branch starts nothing.
+  # RFD 0224 phase 4 (staged %): on the cadence tick (newest), steps production's staged first image 1 -> 10 -> 50 ->
+  # 100% of teams (auto-roll.ts widen), held until that image's roll record (branch cloud-image-rolls, written by
+  # cmux-vm.yml's image-roll-settle) shows it green in production; a red one is rolled back there, not widened. Off
+  # until vars.CLOUD_VM_IMAGE_FIRST_PCT is set (then approve stages each roll), and only where cmux deploys production
+  # from its own wrangler.jsonc (vars.CMUX_VM_DEPLOY_ENABLED == '1'), whose Worker reads rolloutPct. A tick that rolls
+  # a new image skips it: that roll stages its own image.
+  widen:
+    needs: [plan]
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.newest && vars.CLOUD_VM_IMAGE_FIRST_PCT != '' &&
+      vars.CMUX_VM_DEPLOY_ENABLED == '1' && needs.plan.outputs.roll != 'true'
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
+    timeout-minutes: 10
+    environment: cmux-vm-production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: refs/heads/feat-cmux-next
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Read the staged image and its production record
+        id: staged
+        run: |
+          set -euo pipefail
+          bun images/cmux-vm/auto-roll.ts widen --hold "reading only" --dry-run > "$RUNNER_TEMP/staged.json"
+          cat "$RUNNER_TEMP/staged.json"
+          image="$(jq -r .image "$RUNNER_TEMP/staged.json")"
+          echo "staged=$(jq -r '.from != null' "$RUNNER_TEMP/staged.json")" >> "$GITHUB_OUTPUT"
+          # cloud-native-auto-<cmux-tui 8>-<run id>-<attempt> (auto-roll.ts rolledImage): the record is rolls/<run id>.json.
+          roll="$(printf '%s' "$image" | sed -nE 's/^cloud-native-auto-[0-9a-f]{8}-([0-9]+)-[0-9]+$/\1/p')"
+          hold=""
+          if [ -z "$roll" ]; then
+            hold="$image is not an auto-rolled image"
+          elif ! git fetch --no-recurse-submodules -q --depth 1 origin refs/heads/cloud-image-rolls; then
+            hold="the roll records (cloud-image-rolls) did not fetch"
+          elif [ "$(git show "FETCH_HEAD:rolls/${roll}.json" 2>/dev/null | jq -r '.production.green // false')" != true ]; then
+            hold="roll ${roll} is not green in production yet"
+          fi
+          echo "hold=$hold" >> "$GITHUB_OUTPUT"
+          echo "roll=$roll" >> "$GITHUB_OUTPUT"
+      - name: Mint the push token
+        id: push-token
+        if: steps.staged.outputs.staged == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Widen the staged image
+        if: steps.staged.outputs.staged == 'true'
+        env:
+          TOKEN: ${{ steps.push-token.outputs.token }}
+          HOLD: ${{ steps.staged.outputs.hold }}
+          ROLL: ${{ steps.staged.outputs.roll }}
+          DRY_RUN: ${{ needs.plan.outputs.dry_run == 'true' && '--dry-run' || '' }}
+        run: |
+          set -euo pipefail
+          step="$(bun images/cmux-vm/auto-roll.ts widen --hold "$HOLD" --dry-run | jq -r .reason)"
+          {
+            echo "cmux-vm: image widen ${step}"
+            echo
+            echo "RFD 0224 phase 4 (staged %): roll ${ROLL} is green in production, so its image boots for the next share of teams."
+            echo
+            echo "Image-Roll-Run: ${ROLL}"
+          } > "$RUNNER_TEMP/message.txt"
+          # shellcheck disable=SC2086
+          images/cmux-vm/image-roll-push.sh widen --hold "$HOLD" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN | tee "$RUNNER_TEMP/widen.out"
+          tail -1 "$RUNNER_TEMP/widen.out" | sed 's/^/Widen: /' >> "$GITHUB_STEP_SUMMARY"
+
   report:
     needs: [plan, bake, promote]
-    if: always() && needs.plan.outputs.roll == 'true'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_8 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    if: ${{ !cancelled() && needs.plan.outputs.roll == 'true' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
     timeout-minutes: 10
     permissions:
       contents: write
       issues: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # A persistent pool VM keeps the last job's checkout as a git cache. One left sparse (patterns, skip-worktree
+      # bits) or with a ref to a missing object makes actions/checkout leave files out or fail (runs 44739498261 and
+      # 44733869883, 2026-11-20); remove it so checkout clones fresh. Its manual test: test_ci_reused_sparse_checkout.py.
+      - name: Remove a reused workspace left sparse or broken (self-hosted Linux)
+        working-directory: ${{ github.workspace }}
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] && [ -e "$GITHUB_WORKSPACE/.git" ] || exit 0
+          cd "$GITHUB_WORKSPACE"
+          why=""
+          if [ "$(git config --get core.sparseCheckout 2>/dev/null)" = true ] || [ -e .git/info/sparse-checkout ]; then
+            why="sparse"
+          elif git ls-files -v 2>/dev/null | awk '/^S/ { f = 1 } END { exit !f }'; then
+            why="skip-worktree entries"
+          elif ! git rev-parse --verify -q 'HEAD^{commit}' >/dev/null; then
+            why="HEAD does not resolve"
+          elif git for-each-ref --format='%(objectname)' 2>/dev/null | git cat-file --batch-check 2>/dev/null | awk '/ missing$/ { f = 1 } END { exit !f }'; then
+            why="a ref names a missing object"
+          else
+            exit 0
+          fi
+          echo "reused workspace on ${RUNNER_NAME:-this runner}: $why; removing it so checkout starts clean"
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: images/cmux-vm
@@ -309,8 +690,10 @@ jobs:
           PROMOTE: ${{ needs.promote.result }}
           RESULT: ${{ needs.promote.outputs.result }}
           SHA: ${{ needs.promote.outputs.sha }}
+          PR_URL: ${{ needs.promote.outputs.pr }}
           IMAGE: ${{ needs.promote.outputs.image }}
           REVISION: ${{ needs.bake.outputs.revision }}
+          LIVE_FAILING: ${{ needs.bake.outputs.live_failing }}
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -330,11 +713,26 @@ jobs:
               rolled_back: false}' \
             | bash images/cmux-vm/image-roll-record.sh "$GITHUB_RUN_ID" || echo "::warning title=Image roll record::the record was not written"
           echo "Outcome: ${outcome}. Record: \`cloud-image-rolls:rolls/${GITHUB_RUN_ID}.json\`." >> "$GITHUB_STEP_SUMMARY"
+          # Checks that fail on the candidate and already failed on the live image warned and did not block: whatever
+          # the outcome, they go on the one open cloud-image-live-failing issue (opened when there is none).
+          if [ -n "${LIVE_FAILING//[[:space:]]/}" ]; then
+            live_body="$(printf 'Cloud VM image roll %s (outcome: %s): these checks fail on the candidate and already failed on the live image, so they warned and did not block. %s\n\n%s\n' "$GITHUB_RUN_ID" "$outcome" "$RUN_URL" "$LIVE_FAILING")"
+            live_issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --label cloud-image-live-failing --state open --limit 1 --json number --jq '.[0].number // empty' || true)"
+            if [ -n "$live_issue" ]; then
+              gh issue comment "$live_issue" --repo "$GITHUB_REPOSITORY" --body "$live_body" || echo "::warning title=Cloud VM image roll::the live-failing comment was not posted"
+            else
+              gh label create cloud-image-live-failing --repo "$GITHUB_REPOSITORY" --color FBCA04 --description "A Cloud VM image check that already fails on the live image" --force > /dev/null || true
+              gh issue create --repo "$GITHUB_REPOSITORY" --label cloud-image-live-failing --title "Cloud VM image checks already failing on the live image" --body "$live_body" \
+                || echo "::warning title=Cloud VM image roll::the live-failing issue was not filed"
+            fi
+          fi
           case "$outcome" in
             pushed|dry-run|nothing) exit 0 ;;
           esac
           what="the gate (bake, 5-clone smoke, agent tools probe or its picker harness ensure) failed; production stays on its image"
           [ "$gate" = passed ] && what="the gate passed but the promotion commit did not land; production stays on its image"
+          # Still red: production did not roll. The commit waits in its pull request for the review the ruleset asks for.
+          [ "$outcome" = pr-opened ] && what="the gate passed; feat-cmux-next's ruleset refused the direct push, so the roll commit waits in ${PR_URL:-its pull request} for the review it requires; production stays on its image until it merges"
           echo "::error title=Cloud VM image roll::${what}"
           body="Cloud VM image roll ${GITHUB_RUN_ID}: ${what}. $(jq -r .reason <<< "$PLAN"). ${RUN_URL}"
           issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --label cloud-image-roll --state open --limit 1 --json number --jq '.[0].number // empty' || true)"

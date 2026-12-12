@@ -43,6 +43,7 @@ Run: python3 tests/test_ci_sparse_checkout_imports.py
 from __future__ import annotations
 
 import ast
+import functools
 import os
 import posixpath
 import re
@@ -64,6 +65,11 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 CI_DIR = "scripts/ci"
+# Listed scripts anywhere below scripts/ are followed (their own folder first; scripts/ci/<sub>/ also
+# searches scripts/ci). #51590 made scripts/cmux-next/perf-budgets.py import its sibling state_wait.py;
+# cmux-next-perf-budgets.yml's report job listed only perf-budgets.py, so every perf cron report died
+# with ModuleNotFoundError for days while this test, then scoped to scripts/ci, read green.
+SCRIPTS_DIR = "scripts"
 OPTIONAL_HANDLERS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 
 
@@ -142,13 +148,13 @@ def checked_out(entries: list[str], paths: set[str], root: Path) -> frozenset[st
 
 
 def listed_ci_scripts(entries: list[str], root: Path) -> list[str]:
-    """scripts/ci/**.py files the entries name by exact path (leading slash allowed)."""
+    """scripts/**.py files the entries name by exact path (leading slash allowed)."""
     out = []
     for entry in entries:
         if entry.startswith("!"):
             continue
         rel = entry.lstrip("/")
-        if rel.startswith(CI_DIR + "/") and rel.endswith(".py") and not any(ch in rel for ch in "*?["):
+        if rel.startswith(SCRIPTS_DIR + "/") and rel.endswith(".py") and not any(ch in rel for ch in "*?["):
             if (root / rel).is_file():
                 out.append(rel)
     return out
@@ -197,6 +203,11 @@ def imported_names(source: str) -> set[tuple[int, str]]:
             # `from pkg import mod` / `from . import mod` may name a submodule.
             prefix = f"{module}." if module else ""
             names.update((node.level, prefix + alias.name) for alias in node.names if alias.name != "*")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_load":
+            # CI entry points load same-directory siblings through importlib so they can run under
+            # python -I. A literal loader name is a static sibling dependency just like import.
+            if len(node.args) == 1 and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                names.add((0, node.args[0].value))
     return names
 
 
@@ -232,7 +243,8 @@ def resolve(name: str, script: str, root: Path, level: int = 0) -> list[str]:
             return []
         base = "/".join(folders[: len(folders) - (level - 1)])
         return _resolve_under(base, parts, root)
-    search = [script_dir] if script_dir == CI_DIR else [script_dir, CI_DIR]
+    in_ci_subdir = script_dir.startswith(CI_DIR + "/")
+    search = [script_dir, CI_DIR] if in_ci_subdir else [script_dir]
     for base in search:
         files = _resolve_under(base, parts, root)
         if files:
@@ -264,10 +276,18 @@ def import_closure(script: str, root: Path) -> dict[str, str]:
 # --- workflows --------------------------------------------------------------------------------
 
 
+@functools.lru_cache(maxsize=None)
+def _load_workflow(path: Path):
+    """A workflow's parsed YAML, once per run and with libyaml when present: the pure-Python parser
+    spent 74 of the action scan's 102 s on the 310 workflows (2026-11-27)."""
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=loader) or {}
+
+
 def non_cone_sparse_steps(root: Path):
     """(workflow, job, step name, entries) for each actions/checkout step with a non-cone sparse list."""
     for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = _load_workflow(path)
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         for job_id, job in (jobs or {}).items():
             for index, step in enumerate((job or {}).get("steps") or []):
@@ -310,6 +330,109 @@ def find_misses(root: Path) -> list[str]:
                 + ("" if importer == script else f" (via {script})")
             )
     return misses
+
+
+# --- local actions a job uses ------------------------------------------------------------------
+
+# A composite action reaches its sibling actions by path: setup-cmux-tui-rust runs
+# `bash "$GITHUB_ACTION_PATH/../runner-cargo-home/runner-cargo-home.sh"` (#38580). A job whose
+# non-cone sparse checkout lists the action's own folder but not that sibling fails the step with
+# exit 127: cmux-next-web-bundle-publish.yml's `cas` job (RFD 0166, #55931) did so on every run
+# from its first, so no web update pointer ever named its cas/1 objects. Only siblings under
+# .github/actions/ count: a script elsewhere in the repo an action reaches is an optional extra
+# there (toolchain-r2.sh is run only `[[ -f ]]`), and the import and read checks above cover scripts.
+ACTIONS_DIR = ".github/actions"
+_ACTION_PATH_REF = re.compile(
+    r"""(?:\$GITHUB_ACTION_PATH|\$\{GITHUB_ACTION_PATH\}|\$\{\{\s*github\.action_path\s*\}\})/([A-Za-z0-9_./-]+)"""
+)
+_LOCAL_USES = re.compile(r"""uses:\s*["']?\./(\.github/actions/[A-Za-z0-9_.-]+)""")
+
+
+def action_files(action_dir: str, root: Path, seen: set[str] | None = None, nested: bool = True) -> set[str]:
+    """Repo files under .github/actions/ a local action needs: its action.yml, every sibling file
+    it names by $GITHUB_ACTION_PATH/.., and the same for each local action it uses, transitively.
+
+    nested=False leaves out the local actions it uses: those resolve from the workspace root, not from
+    the folder this action was checked out into."""
+    seen = set() if seen is None else seen
+    if action_dir in seen:
+        return set()
+    seen.add(action_dir)
+    out: set[str] = set()
+    for name in ("action.yml", "action.yaml"):
+        if (root / action_dir / name).is_file():
+            out.add(f"{action_dir}/{name}")
+            text = (root / action_dir / name).read_text(encoding="utf-8")
+            break
+    else:
+        return out
+    for ref in _ACTION_PATH_REF.findall(text):
+        rel = _norm(posixpath.join(action_dir, ref))
+        if rel and rel.startswith(ACTIONS_DIR + "/") and (root / rel).is_file():
+            out.add(rel)
+    for used in _LOCAL_USES.findall(text) if nested else ():
+        out |= action_files(used.rstrip("/"), root, seen)
+    return out
+
+
+def find_action_misses(root: Path) -> list[str]:
+    """One line per (job, missing file) for local actions a job uses after a non-cone sparse checkout.
+
+    One git probe per (checkout, actions after it), not per action: the probe is the cost.
+    """
+    misses = []
+
+    def flush(entries, wanted):
+        if entries is None or not wanted:
+            return
+        present = checked_out(entries, set().union(*wanted.values()), root)
+        for uses, needed in wanted.items():
+            for rel in sorted(needed - present):
+                misses.append(f"{path.name} {job_id}: {uses} needs {rel}, not in its sparse checkout")
+
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        doc = _load_workflow(path)
+        jobs = doc.get("jobs") if isinstance(doc, dict) else None
+        for job_id, job in (jobs or {}).items():
+            # One sparse list per checkout folder, "" for the workspace root. A checkout into its own `path:` has
+            # its local actions under that folder (`uses: ./lay/.github/actions/...`, cmux#81578), and their
+            # siblings must be in that checkout's list just as the root's must be in the root's.
+            state: dict[str, tuple] = {}
+            for step in (job or {}).get("steps") or []:
+                if not isinstance(step, dict):
+                    continue
+                uses = str(step.get("uses") or "")
+                if uses.startswith("actions/checkout@"):
+                    options = step.get("with") or {}
+                    folder = str(options.get("path") or ".").strip().strip("/")
+                    folder = "" if folder in (".", "${{ github.workspace }}") else folder
+                    repo = str(options.get("repository") or "").strip()
+                    if folder and repo not in ("", "${{ github.repository }}"):
+                        continue  # another repository's tree in its own folder: not this tree's actions
+                    entries, wanted = state.get(folder, (None, {}))
+                    cone = options.get("sparse-checkout-cone-mode")
+                    raw = options.get("sparse-checkout")
+                    non_cone = cone is False or str(cone).strip().lower() == "false"
+                    new_entries = sparse_entries(raw) if raw is not None and non_cone else None
+                    # A conditional full-tree checkout is an alternative to the sparse one before it (one
+                    # runs per event), not a replacement: the sparse run still reaches every later step, so
+                    # keep checking those steps against its list (cmux-next-web-bundle-publish's build lost
+                    # .github/actions/cache-restore that way, 13:14Z to 16:40Z on 2026-11-29).
+                    if new_entries is None and entries is not None and step.get("if"):
+                        continue
+                    flush(entries, wanted)
+                    state[folder] = (new_entries, {})
+                    continue
+                for folder, (entries, wanted) in state.items():
+                    head = "./" + (folder + "/" if folder else "")
+                    if entries is None or not uses.startswith(head + ACTIONS_DIR + "/"):
+                        continue
+                    action = _norm(uses[len(head):].rstrip("/"))
+                    if action:
+                        wanted.setdefault(uses, set()).update(action_files(action, root, nested=not folder))
+            for entries, wanted in state.values():
+                flush(entries, wanted)
+    return sorted(set(misses))
 
 
 # --- files a run script reads ------------------------------------------------------------------
@@ -499,7 +622,7 @@ def read_paths(script: str, root: Path) -> set[str]:
 
 
 def _job_run_text(root: Path, workflow: str, job: str) -> str:
-    doc = yaml.safe_load((root / ".github" / "workflows" / workflow).read_text(encoding="utf-8")) or {}
+    doc = _load_workflow(root / ".github" / "workflows" / workflow)
     steps = ((doc.get("jobs") or {}).get(job) or {}).get("steps") or []
     return "\n".join(str(step.get("run") or "") for step in steps if isinstance(step, dict))
 
@@ -523,7 +646,88 @@ def find_read_misses(root: Path, tests_only: bool = True) -> list[str]:
 # --- tests ------------------------------------------------------------------------------------
 
 
+class SparseCheckoutActionTests(unittest.TestCase):
+    def test_workflows_list_every_sibling_action_their_local_actions_run(self) -> None:
+        misses = find_action_misses(ROOT)
+        self.assertEqual(misses, [], "\n" + "\n".join(misses))
+
+    def _misses(self, sparse: str, folder: str = "", repository: str = "") -> list[str]:
+        prefix = folder + "/" if folder else ""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {
+                ".github/actions/setup/action.yml": (
+                    "runs:\n  using: composite\n  steps:\n"
+                    '    - run: bash "$GITHUB_ACTION_PATH/../home/home.sh"\n      shell: bash\n'
+                    '    - run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/optional.sh"\n      shell: bash\n'
+                    "    - uses: ./.github/actions/inner\n"
+                ),
+                ".github/actions/home/home.sh": "true\n",
+                ".github/actions/inner/action.yml": "runs:\n  using: composite\n  steps: []\n",
+                "scripts/ci/optional.sh": "true\n",
+                ".github/workflows/w.yml": (
+                    "on: push\njobs:\n  cas:\n    runs-on: ubuntu-latest\n    steps:\n"
+                    "      - uses: actions/checkout@v4\n        with:\n"
+                    + (f"          path: {folder}\n" if folder else "")
+                    + (f"          repository: {repository}\n" if repository else "")
+                    + f"          sparse-checkout: {sparse}\n          sparse-checkout-cone-mode: false\n"
+                    + f"      - uses: ./{prefix}.github/actions/setup\n"
+                ),
+            }
+            for rel, body in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(body, encoding="utf-8")
+            return find_action_misses(root)
+
+    def test_pr_55931_cas_job_reports_the_unlisted_sibling(self) -> None:
+        self.assertEqual(
+            self._misses("|\n            /.github/actions/setup/\n            /cmux-tui/"),
+            [
+                "w.yml cas: ./.github/actions/setup needs .github/actions/home/home.sh, not in its sparse checkout",
+                "w.yml cas: ./.github/actions/setup needs .github/actions/inner/action.yml, not in its sparse checkout",
+            ],
+        )
+
+    def test_a_checkout_in_its_own_folder_is_checked_against_its_own_list(self) -> None:
+        """cmux#81578 moved four jobs' sparse checkouts under `path:` (lay, fleet) and they run their local actions
+        as ./lay/.github/actions/...: those were skipped, so a sibling missing from the list went unseen. A nested
+        `uses: ./.github/actions/inner` resolves from the workspace root, not the folder, so it is not this list's."""
+        self.assertEqual(
+            self._misses("|\n            /.github/actions/setup/\n            /cmux-tui/", folder="lay"),
+            ["w.yml cas: ./lay/.github/actions/setup needs .github/actions/home/home.sh, not in its sparse checkout"],
+        )
+        self.assertEqual(
+            self._misses("|\n            /.github/actions/setup/\n            /.github/actions/home/", folder="lay"), []
+        )
+        # Another repository checked out into a folder is that repository's tree, not this one's.
+        self.assertEqual(self._misses("|\n            /cmux-tui/", folder="other", repository="o/r"), [])
+
+    def test_listing_the_siblings_passes(self) -> None:
+        self.assertEqual(
+            self._misses(
+                "|\n            /.github/actions/setup/\n            /.github/actions/home/\n"
+                "            /.github/actions/inner/"
+            ),
+            [],
+        )
+        self.assertEqual(self._misses("|\n            /.github/actions/"), [])
+
+
 class SparseCheckoutImportTests(unittest.TestCase):
+    def test_smoke_checkouts_carry_the_app_copy_imports_without_the_overlay(self) -> None:
+        smoke = "scripts/ci/fresh_home_launch_smoke.py"
+        imports = set(import_closure(smoke, ROOT))
+        self.assertIn("scripts/ci/apfs_clone.py", imports)
+        checkouts = [
+            (workflow, job, entries)
+            for workflow, job, _, entries in non_cone_sparse_steps(ROOT)
+            if workflow in {"nightly-next-launch-smoke.yml", "stable-next.yml"} and smoke in entries
+        ]
+        self.assertEqual(len(checkouts), 3, "expected Nightly plus both Stable smoke checkouts")
+        for workflow, job, entries in checkouts:
+            with self.subTest(workflow=workflow, job=job):
+                self.assertEqual(imports - checked_out(entries, imports, ROOT), set())
+
     def test_workflows_list_every_imported_ci_module(self) -> None:
         steps = list(non_cone_sparse_steps(ROOT))
         self.assertTrue(steps, "expected at least one non-cone sparse checkout in .github/workflows")
@@ -547,6 +751,9 @@ class SparseCheckoutImportTests(unittest.TestCase):
             "scripts/ci/pkg/__init__.py": "from . import helper\n",
             "scripts/ci/pkg/helper.py": "from .deep import z\n",
             "scripts/ci/pkg/deep.py": "z = 1\n",
+            "scripts/cmux-next/budgets.py": "import sys\nsys.path.insert(0, '.')\nfrom state_wait import wait_until\n",
+            "scripts/cmux-next/state_wait.py": "def wait_until():\n    pass\n",
+            "scripts/cmux-next/deadline_http.py": "",
         }
         for rel, body in files.items():
             (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -634,6 +841,16 @@ class SparseCheckoutImportTests(unittest.TestCase):
             ],
         )
         self.assertEqual(self._misses(self.block("scripts/ci/sub/", "scripts/ci/deadline_http.py")), [])
+
+    def test_fixture_script_outside_scripts_ci_resolves_its_own_folder(self) -> None:
+        # #51590's shape: a scripts/cmux-next script imports its sibling; scripts/ci is not searched.
+        self.assertEqual(
+            self._misses(self.block("scripts/cmux-next/budgets.py")),
+            ["w.yml run Check out: scripts/cmux-next/budgets.py imports scripts/cmux-next/state_wait.py, "
+             "not in its sparse checkout"],
+        )
+        self.assertEqual(
+            self._misses(self.block("scripts/cmux-next/budgets.py", "scripts/cmux-next/state_wait.py")), [])
 
     def test_fixture_exclusion_before_a_directory_include_still_excludes(self) -> None:
         # Git matches the file before its parent folders, so "!helper" beats the later "dir/".

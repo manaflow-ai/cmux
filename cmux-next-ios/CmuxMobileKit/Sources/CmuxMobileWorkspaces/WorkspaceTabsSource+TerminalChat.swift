@@ -71,11 +71,12 @@ extension WorkspaceTabsSource {
     private func choose(_ face: TabFace, for tabID: String, on macID: String) {
         chosenFaces[tabID] = face
         terminalChatBackend?.keepTerminalChatFace(face == .chat, tabID: tabID, on: macID)
+        noteUsage()
     }
 
     /// `tab`'s facts, as Rust reads them.
-    /// Off (Settings → Terminal → Terminal and Chat Toggle, the default), no tab offers the toggle
-    /// and nothing below reads the Mac's chats for it.
+    /// With the Terminal and Chat toggle off (`CmuxMobilePreferences.terminalChatToggle`, on by
+    /// default), no tab offers the toggle and nothing below reads the Mac's chats for it.
     func terminalChatFacts(_ tab: WorkspaceTab, in workspace: Workspace) -> TerminalChatFacts {
         let on = terminalChatToggleOn()
         switch tab.kind {
@@ -179,11 +180,16 @@ extension WorkspaceTabsSource {
                     self?.terminalChatRefusingMacs.insert(macID)
                 }
             } catch {
-                // The terminal stays reachable: the tab falls back to it, and says why.
+                // The terminal stays reachable: the tab falls back to it, with no toast (I62, Aziz,
+                // 2026-12-04: "Agents on this Mac aren't connected. Try again in a moment." over a
+                // terminal tab). The agents channel comes back by itself, and the next look at the
+                // tab asks again.
                 guard let self else { return }
                 terminalChatLog.error("view only chat failed: \(String(describing: error), privacy: .public)")
-                if self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
-                self.show(Self.message(error))
+                // Not while the Mac's link is down or coming back: the failure is the link's, and the
+                // person's own chat face stays what they chose.
+                let linkUp = self.store.macConnection[macID].map { $0 == .connected } ?? true
+                if linkUp, self.chosenFaces[tabID] != .terminal { self.chosenFaces[tabID] = .terminal }
             }
         }
     }
@@ -214,7 +220,7 @@ extension WorkspaceTabsSource {
             } else {
                 // Another workspace: it opens on that terminal next time it shows.
                 store.requestOpen(tabID: running.id, in: home.id)
-                show("The terminal running this chat is in \u{201C}\(home.title)\u{201D}.")
+                show("The terminal running this chat is in \u{201C}\(home.title)\u{201D}.", symbol: ToastSymbol.info)
             }
         }
     }
@@ -235,6 +241,23 @@ extension WorkspaceTabsSource {
         guard tab.kind == .terminal else { return false }
         let faces = pairFaces(tab, in: workspace)
         return faces.offered && face(of: tab, faces: faces) == .chat
+    }
+
+    /// Whether something of this workspace covers terminal `tab`'s settled page, so the person is
+    /// not looking at the terminal and its size goes back to the Mac (PROTOCOL.md, "Terminal size
+    /// claims"; Aziz, 2026-12-05: every sheet or cover counts): its own chat face, or a sheet,
+    /// alert or dialog of the workspace over it.
+    func coversTerminal(_ tab: WorkspaceTab, in workspace: Workspace) -> Bool {
+        sheetCoversPage || showsChatFace(tab, in: workspace)
+    }
+
+    /// A sheet, alert or dialog of this workspace over its page: Command Palette, New Agent Chat
+    /// With…, Screen Sharing, Move Tab to Workspace…, Add Tab to Group…, the saved groups, Rename
+    /// Tab…, a close's question and Fork Conversation.
+    var sheetCoversPage: Bool {
+        palette != nil || choosingAgent || showingScreenSharing || movingTab != nil
+            || addingToGroupTab != nil || savedGroupsChooser != nil || renamingTab != nil
+            || pendingClose != nil || forkingTab != nil
     }
 }
 
@@ -257,6 +280,7 @@ struct TerminalChatPair<Terminal: View, Chat: View>: View {
                 .opacity(showsChat ? 1 : 0)
                 .allowsHitTesting(showsChat)
                 .accessibilityHidden(!showsChat)
+                .environment(\.chatFaceHidden, !showsChat)
         }
     }
 }
@@ -269,10 +293,13 @@ struct TerminalChatPage<Terminal: View>: View {
     let tab: WorkspaceTab
     let workspace: Workspace
     let topInset: CGFloat
+    /// The screen's side safe-area insets (`TabsKitContentContext`): the chat face keeps between them.
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
     let reportScroll: (CGFloat) -> Void
     @ViewBuilder let terminal: Terminal
-    /// Settings → Terminal → Terminal and Chat Toggle: read so turning it off drops a shown chat
-    /// face at once (`terminalChatFacts` reads the same key).
+    /// The Terminal and Chat toggle: read so turning it off drops a shown chat face at once
+    /// (`terminalChatFacts` reads the same key).
     @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
     private var toggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
 
@@ -288,7 +315,8 @@ struct TerminalChatPage<Terminal: View>: View {
                 if let chatSession {
                     AgentChatTranscript(
                         store: source.terminalChatStore(tab, in: workspace, chatSession: chatSession, faces: faces),
-                        surface: source.surface("\(tab.id)#chat"), topInset: topInset + 8, onUserScroll: reportScroll)
+                        surface: source.surface("\(tab.id)#chat"), topInset: topInset + 8, chromeBottom: topInset,
+                        leadingInset: leadingInset, trailingInset: trailingInset, onUserScroll: reportScroll)
                         .background(CmuxMobileChatBackdrop())
                 } else {
                     CmuxSpinner(label: Text("Opening chat…"))

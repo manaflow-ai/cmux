@@ -62,6 +62,9 @@ public struct TabsKitAddressSuggestions: View {
             .padding(.top, editing.safeTop + 8)
             .padding(.bottom, 400)
             .padding(.horizontal, 16)
+            // Rows between the screen's side insets; the background still fills the screen.
+            .padding(.leading, editing.safeLeading)
+            .padding(.trailing, editing.safeTrailing)
         }
         .scrollDismissesKeyboard(.never)
         .background(theme.colors.pageBackground)

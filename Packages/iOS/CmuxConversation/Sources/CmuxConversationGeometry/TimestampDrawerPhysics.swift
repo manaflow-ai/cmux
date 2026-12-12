@@ -163,9 +163,13 @@ public enum TimestampDrawerLabelGeometry {
     public static let restOutset: CGFloat = 0
     public static let trailingInset: CGFloat = 16.4
 
-    public static func minX(width: CGFloat, labelWidth: CGFloat, fraction: CGFloat) -> CGFloat {
+    /// `safeRight` is the transcript's right safe-area inset (a Duo's vertical
+    /// system bar on that side, 0 on a regular iPhone in portrait). The time
+    /// still waits past the screen's edge, never under the bar, and ends
+    /// 16.4 pt inside the bar at a full reveal rather than under it.
+    public static func minX(width: CGFloat, labelWidth: CGFloat, fraction: CGFloat, safeRight: CGFloat = 0) -> CGFloat {
         let start = width + restOutset
-        let end = width - trailingInset - labelWidth
+        let end = width - safeRight - trailingInset - labelWidth
         return start + (end - start) * fraction
     }
 

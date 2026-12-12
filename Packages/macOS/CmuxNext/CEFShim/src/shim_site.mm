@@ -53,6 +53,12 @@ constexpr ContentType kContentTypes[] = {
     {"backgroundSync", CEF_CONTENT_SETTING_TYPE_BACKGROUND_SYNC},
     {"autoPictureInPicture", CEF_CONTENT_SETTING_TYPE_AUTO_PICTURE_IN_PICTURE},
     {"thirdPartySignIn", CEF_CONTENT_SETTING_TYPE_FEDERATED_IDENTITY_API},
+#if defined(CEF_API_VERSION_14500) && CEF_API_ADDED(14500)
+    {"localNetwork", CEF_CONTENT_SETTING_TYPE_LOCAL_NETWORK},
+    {"loopbackNetwork", CEF_CONTENT_SETTING_TYPE_LOOPBACK_NETWORK},
+#elif defined(CEF_API_VERSION_13600) && CEF_API_ADDED(13600)
+    {"localNetwork", CEF_CONTENT_SETTING_TYPE_LOCAL_NETWORK_ACCESS},
+#endif
 };
 
 bool LookupType(const char* name, cef_content_setting_types_t* out) {
@@ -342,7 +348,17 @@ int cmux_shim_set_content_setting(int browser_id, const char* url, const char* t
   }
   // "" sets the profile default (CEF ignores it for an incognito context).
   CefString target(url);
-  context->SetContentSetting(target, target, content_type, static_cast<cef_content_setting_values_t>(value));
+  auto setting = static_cast<cef_content_setting_values_t>(value);
+  // Pages' location from the helper (shim_location.mm): Chromium keeps no Allow of it (the fork's
+  // grants-once), so cmux's Allow, kept in cmux's site store, answers each of Chromium's prompts and the
+  // shim opens the site's session with that answer's consent. An Allow written here would let pages skip
+  // both, and get only the worker's denials; it only lifts a Block, to Ask.
+  if (content_type == CEF_CONTENT_SETTING_TYPE_GEOLOCATION && setting == CEF_CONTENT_SETTING_VALUE_ALLOW &&
+      LocationInHelper()) {
+    if (context->GetContentSetting(target, target, content_type) != CEF_CONTENT_SETTING_VALUE_BLOCK) return 1;
+    setting = CEF_CONTENT_SETTING_VALUE_DEFAULT;
+  }
+  context->SetContentSetting(target, target, content_type, setting);
   return 1;
 }
 

@@ -24,7 +24,7 @@ src="$TMP/src"
 git_q init "$src"
 mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$src"
@@ -104,15 +104,15 @@ resolve() {
     bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published 2>"$TMP/err") || status=$?
   err=$(cat "$TMP/err"); took=$(( $(date +%s) - started ))
 }
-fail() { printf '%s (exit %s, %ss)\n' "$1" "$status" "$took" >&2; printf '%s\n' "$out" "$(tail -n 15 <<<"$err")" >&2; exit 1; }
+fail() { printf '%s (exit %s, %ss)\n' "$1" "$status" "$took" >&2; printf '%s\n' "$out" "$(tail -n 15 < <(printf '%s\n' "$err"))" >&2; exit 1; }
 
 # 1. The tip's run is in progress, then publishes: the nightly waits and builds the tip.
 reset; runs "$tip" in_progress
 fake_clock_at 300 "'$TMP/publish' '$tip'; printf '{\"workflow_runs\": [{\"id\": 1, \"status\": \"completed\", \"conclusion\": \"success\", \"html_url\": \"u1\"}]}' > '$api/runs-$tip.json'"
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
 [[ "$status" == 0 ]] || fail "in progress, then published: the resolver must wait and resolve the tip"
-grep -qx "source_commit=$tip" <<<"$out" && grep -qx "commit=$tip" <<<"$out" || fail "in progress: expected the tip"
-grep -q "waiting up to 3000s for the publisher of the tip" <<<"$err" || fail "in progress: the wait needs a log line with its bound"
+grep -qx "source_commit=$tip" < <(printf '%s\n' "$out") && grep -qx "commit=$tip" < <(printf '%s\n' "$out") || fail "in progress: expected the tip"
+grep -q "waiting up to 3000s for the publisher of the tip" < <(printf '%s\n' "$err") || fail "in progress: the wait needs a log line with its bound"
 (( took >= 300 && took < 600 )) || fail "in progress: expected to stop waiting once the tree published"
 
 # 2. The tip's own run deferred (ended success) to a same-key owner that is still building
@@ -120,7 +120,7 @@ grep -q "waiting up to 3000s for the publisher of the tip" <<<"$err" || fail "in
 reset; runs "$tip" completed success; all "$owner" in_progress
 fake_clock_at 600 "'$TMP/publish' '$owner'"
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
-[[ "$status" == 0 ]] && grep -qx "source_commit=$tip" <<<"$out" && grep -qx "commit=$owner" <<<"$out" \
+[[ "$status" == 0 ]] && grep -qx "source_commit=$tip" < <(printf '%s\n' "$out") && grep -qx "commit=$owner" < <(printf '%s\n' "$out") \
   || fail "same-key owner: the resolver must wait for the owner and resolve the tip with the owner's manifest"
 
 # 2b. The recent runs list cannot be read (rate limit, network): that is not "no publisher".
@@ -129,15 +129,15 @@ resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
 reset; runs "$tip" completed success; echo 'API rate limit exceeded' > "$api/all.json"
 fake_clock_at 300 "'$TMP/publish' '$owner'"
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
-[[ "$status" == 0 ]] && grep -qx "source_commit=$tip" <<<"$out" || fail "unreadable runs list: must wait, not fail fast"
-grep -q "a same-tree run is unknown" <<<"$err" || fail "unreadable runs list: say the run is unknown"
+[[ "$status" == 0 ]] && grep -qx "source_commit=$tip" < <(printf '%s\n' "$out") || fail "unreadable runs list: must wait, not fail fast"
+grep -q "a same-tree run is unknown" < <(printf '%s\n' "$err") || fail "unreadable runs list: say the run is unknown"
 (( took >= 300 && took < 600 )) || fail "unreadable runs list: expected to stop waiting once the tree published"
 # A structurally wrong body (no list of runs) is unknown too, not an empty list.
 for body in '{"workflow_runs": null}' '{"workflow_runs": [1]}' '{}'; do
   reset; runs "$tip" completed success; echo "$body" > "$api/all.json"
   fake_clock_at 300 "'$TMP/publish' '$owner'"
   resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
-  [[ "$status" == 0 ]] && grep -q "a same-tree run is unknown" <<<"$err" || fail "malformed runs list $body: must be unknown and wait"
+  [[ "$status" == 0 ]] && grep -q "a same-tree run is unknown" < <(printf '%s\n' "$err") || fail "malformed runs list $body: must be unknown and wait"
 done
 
 # 3. No run exists: it fails at once with what to dispatch (no actions: write, no dispatch).
@@ -145,22 +145,22 @@ reset; runs "$tip" ""
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
 [[ "$status" == 1 ]] || fail "no publisher: must fail"
 (( took == 0 )) || fail "no publisher: must not wait"
-grep -q "No cmux-tui artifacts run exists for $tip" <<<"$err" \
-  && grep -q "gh workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next" <<<"$err" \
+grep -q "No cmux-tui artifacts run exists for $tip" < <(printf '%s\n' "$err") \
+  && grep -q "gh workflow run cmux-tui-artifacts.yml --repo o/r --ref feat-cmux-next" < <(printf '%s\n' "$err") \
   || fail "no publisher: the failure must say to dispatch the artifacts workflow"
 
 # 4a. The publisher already failed: fail at once with its run.
 reset; runs "$tip" completed failure
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
 [[ "$status" == 1 ]] && (( took == 0 )) || fail "failed publisher: must fail at once"
-grep -q "ended without publishing it: failure: u1" <<<"$err" || fail "failed publisher: name the failed run"
+grep -q "ended without publishing it: failure: u1" < <(printf '%s\n' "$err") || fail "failed publisher: name the failed run"
 
 # 4b. The publisher fails while the nightly waits: fail on its two ended checks, not at the bound.
 reset; runs "$tip" in_progress
 fake_clock_at 200 "printf '{\"workflow_runs\": [{\"id\": 1, \"status\": \"completed\", \"conclusion\": \"failure\", \"html_url\": \"u1\"}]}' > '$api/runs-$tip.json'"
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
 [[ "$status" == 1 ]] || fail "publisher failing mid-wait: must fail"
-grep -q "no cmux-tui artifacts run will publish tree $key" <<<"$err" && grep -q "failure: u1" <<<"$err" \
+grep -q "no cmux-tui artifacts run will publish tree $key" < <(printf '%s\n' "$err") && grep -q "failure: u1" < <(printf '%s\n' "$err") \
   || fail "publisher failing mid-wait: name the failure"
 (( took >= 200 && took < 600 )) || fail "publisher failing mid-wait: must stop soon after the failure"
 
@@ -168,20 +168,20 @@ grep -q "no cmux-tui artifacts run will publish tree $key" <<<"$err" && grep -q 
 reset; runs "$tip" in_progress
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF" CMUX_TUI_TREE_TIP_WAIT_SECONDS=600
 [[ "$status" == 1 ]] || fail "timeout: must fail"
-grep -q "tree $key is not published after 10 min" <<<"$err" || fail "timeout: say the bound was hit"
+grep -q "tree $key is not published after 10 min" < <(printf '%s\n' "$err") || fail "timeout: say the bound was hit"
 (( took >= 600 && took < 700 )) || fail "timeout: must stop at the bound"
 
 # 6. Outside nightly.yml (request-nightly-next.sh, the media workflow) a miss never waits.
 reset; runs "$tip" in_progress
 resolve
 [[ "$status" == 1 ]] && (( took == 0 )) || fail "outside nightly.yml: a miss must fail at once"
-grep -q "no published cmux-tui tree in the last 1 commits" <<<"$err" || fail "outside nightly.yml: the old miss message"
-grep -q "waiting up to" <<<"$err" && fail "outside nightly.yml: must not wait"
+grep -q "no published cmux-tui tree in the last 1 commits" < <(printf '%s\n' "$err") || fail "outside nightly.yml: the old miss message"
+grep -q "waiting up to" < <(printf '%s\n' "$err") && fail "outside nightly.yml: must not wait"
 
 # 7. A hit never waits, in nightly.yml too.
 reset; "$TMP/publish" "$owner"; runs "$tip" in_progress
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF"
-[[ "$status" == 0 ]] && (( took == 0 )) && grep -qx "source_commit=$tip" <<<"$out" || fail "a published tip must resolve at once"
+[[ "$status" == 0 ]] && (( took == 0 )) && grep -qx "source_commit=$tip" < <(printf '%s\n' "$out") || fail "a published tip must resolve at once"
 
 # A bad bound is a usage error.
 resolve GITHUB_WORKFLOW_REF="$NIGHTLY_REF" CMUX_TUI_TREE_TIP_WAIT_SECONDS=x

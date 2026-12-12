@@ -276,6 +276,15 @@ public struct CmuxMobileMacAppearanceCache: Sendable {
             try? FileManager.default.removeItem(at: other)
         }
     }
+
+    /// Removes the appearance and every picture: the cache of a phone no Mac ever sent a look to.
+    public func clear() {
+        try? FileManager.default.removeItem(at: appearanceFile)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.lastPathComponent.hasPrefix("chat-wallpaper-") {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
 }
 
 #if os(iOS)
@@ -392,6 +401,20 @@ public final class CmuxMobileMacTheme: @unchecked Sendable {
         if chatWallpaper != nil || newID != loadingPictureID || (newID != nil && chatPicture == nil) {
             loadPicture(newID, bytes: chatWallpaper)
         }
+    }
+
+    /// Forgets the Mac's appearance, live and on disk: the stock chrome, chat and terminal colors of a
+    /// phone no Mac ever sent a look to. The cache is cleared after every queued write.
+    @MainActor
+    public func forget() {
+        appearance = nil
+        macPalette = nil
+        chatPicture = nil
+        chatPictureID = nil
+        loadingPictureID = nil
+        heldPictureID = nil
+        let cache = cache
+        enqueue { cache.clear() }
     }
 
     /// Waits for the queued writes and picture loads (tests, and anything that reads the cache next).

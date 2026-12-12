@@ -5,6 +5,8 @@ A push to feat-cmux-next that changes Swift names a passing app + package compil
 `Compiled: <job id>` trailer; the build controller is asked about the job (here a fake). Run:
 python3 -I tests/test_cmux_next_compile_trailer.py
 """
+import sys
+import importlib
 import importlib.util
 import os
 import subprocess
@@ -14,6 +16,7 @@ from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -23,9 +26,14 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("compile_trailer", ROOT / "scripts/cmux-next/compile_trailer.py")
 ct = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ct)
-gate_spec = importlib.util.spec_from_file_location("prepush_gate", ROOT / "scripts/cmux-next/prepush-gate.py")
-gate = importlib.util.module_from_spec(gate_spec)
-gate_spec.loader.exec_module(gate)
+gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if gate is None:
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        _gate_spec = importlib.util.spec_from_file_location('prepush_gate', ROOT / "scripts/cmux-next/prepush-gate.py")
+        gate = importlib.util.module_from_spec(_gate_spec)
+        sys.modules['prepush_gate'] = gate
+        _gate_spec.loader.exec_module(gate)
 
 PKG = "Packages/macOS/CmuxNext"
 MANIFEST = """// swift-tools-version: 6.2
@@ -872,7 +880,7 @@ class CompileTrailerTests(unittest.TestCase):
 
         class Slow(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                time.sleep(2.5)  # slower than the old 2 s bound, inside the lead's 5 s
+                time.sleep(2.5)  # sleep-ok: a slow controller, slower than the old 2 s bound, inside the lead's 5 s
                 body = json.dumps({"id": "c" * 24}).encode()
                 self.send_response(200)
                 self.end_headers()

@@ -38,11 +38,12 @@ public nonisolated enum ChromeTunables {
         "chrome.tabs.compact", .tabs, "Compact tabs",
         help: "A tighter tab strip at compact density: the icon 4 pt from its title (off: 6), tabs never taller than the density's 20 pt rows.",
         default: false, code: "ChromeTunables.compactTabs")
-    /// Native content-supplied controls in the shared tab row; off while the migration series lands.
+    /// Native content-supplied chat header controls in the pane's tab strip (Flat mode); Shell and
+    /// Connected Tab Sheet keep their in-card React controls.
     public static let nativeRowTools = Tunable<Bool>.toggle(
         "chrome.tabs.nativeRowTools", .tabs, "Native chat tools in the tab row",
-        help: "Render content-supplied chat tools as native tab-row buttons. Off: the page owns its controls.",
-        default: false, code: "ChromeTunables.nativeRowTools")
+        help: "Render content-supplied chat tools as native Swift tab-row buttons in Flat mode. Off: the page owns its controls.",
+        default: true, code: "ChromeTunables.nativeRowTools")
     // @intent opt-in looks live in Debug Settings, off by default, until promoted (Lawrence via Leo, 2026-10-15).
     public static let interfaceSize = Tunable<Bool>.toggle(
         "chrome.interfaceSize", .shape, "Interface size",
@@ -86,7 +87,7 @@ public nonisolated enum ChromeTunables {
 public nonisolated enum DesignTunables {
     public static var all: [TunableDescriptor] {
         MotionTunables.all + MetricTunables.metrics.map(\.descriptor) + ChromeTunables.fixed + [Borders.tunable.descriptor] + FocusIndicatorTunables.all
-            + StatusIndicatorTunables.all + [LaunchMarkStyle.tunable.descriptor, AttentionHighlightLook.tunable.descriptor, GlassLensMode.tunable.descriptor, TopRowLineLook.tunable.descriptor,
+            + StatusIndicatorTunables.all + [LaunchMarkStyle.tunable.descriptor, AttentionHighlightLook.tunable.descriptor, GlassLensMode.tunable.descriptor, HoverSurfaceLook.tunable.descriptor, TopRowLineLook.tunable.descriptor,
                CornerFlush.tunable.descriptor, TabCornerCurve.tunable.descriptor] + MotionTunables.launchDelays.map(\.descriptor)
             + ChromeTunables.mainPane + [ChromeTunables.dividerStrength.descriptor, ChromeTunables.tabRowDivider.descriptor] + TerminalDragTunables.all + frameOwnerTunables
             + ThemeDecorations.tunables + CmuxToastTunables.all + FloatingPaneTunables.all

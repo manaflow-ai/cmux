@@ -78,6 +78,16 @@ impl Mux {
     /// terminals preserve a durable exit receipt while all views detach;
     /// local surfaces are removed immediately.
     pub fn surface_exited(self: &Arc<Self>, id: SurfaceId) {
+        self.record_surface_exit(id);
+        // A surface that stays (a kept or exited tab; a local one is gone)
+        // gets no output again: park its mirror and frame until a view
+        // locks it (surface/mirror_park.rs).
+        if let Some(surface) = self.surface(id) {
+            surface.park_exited_mirror();
+        }
+    }
+
+    fn record_surface_exit(self: &Arc<Self>, id: SurfaceId) {
         if self.sidebar_surface_exited(id) {
             self.emit(MuxEvent::SurfaceExited(id, None));
             return;
@@ -343,6 +353,7 @@ impl Mux {
                 self.record_terminal_loss_cause(public_id.as_str(), cause.clone());
             }
             if let Some(projection) = detach_projection {
+                registry.mark_workspaces_whole(resource_revision, &projection.restated);
                 detach_effects =
                     Some(projection.install(&mut state, resource_revision, workspace_revision));
             } else {
@@ -628,12 +639,17 @@ impl Mux {
                     None,
                     false,
                     None,
-                    // As before this parameter: this commit's changes may seed the fold.
-                    true,
+                    projection.restates_all,
                 )?;
+                if !commit.resource.replayed {
+                    registry.mark_workspaces_whole(commit.resource.revision, &projection.restated);
+                }
                 (commit.resource.revision, commit.workspace_revision)
             }
             None => {
+                // The record gets only the values the journal does not state already, as the
+                // exit's own commit (`commit_terminal_exit`) and each close.
+                let pruned = registry.prune_stated_projection_deltas(&projection.changes)?;
                 let commit = registry.commit_resource_patch(
                     &mutation,
                     "terminal.exit.detach",
@@ -642,8 +658,11 @@ impl Mux {
                     Some(state.resource_revision),
                     &projection.patch,
                     &json!({}),
-                    &projection.changes,
+                    pruned.as_ref().unwrap_or(&projection.changes),
                 )?;
+                if !commit.replayed {
+                    registry.mark_workspaces_whole(commit.revision, &projection.restated);
+                }
                 (commit.revision, None)
             }
         };

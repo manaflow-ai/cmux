@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCloudUI
 import CmuxNextSettings
 import os
 
@@ -21,11 +20,11 @@ enum WindowInvariants {
             }
             if !window.isOpen { problems.append("window \(id) is on screen but closed") }
             if window.workspaceIDs.isEmpty { problems.append("window \(id) has 0 workspaces") }
-            if manager.awaitingContent[id] == nil, !window.workspaceIDs.isEmpty, !manager.hasMirroredWorkspace(window), !(controller.root.content is CloudProgressHost) {
+            if manager.awaitingContent[id] == nil, !window.workspaceIDs.isEmpty, !manager.hasMirroredWorkspace(window) {
                 problems.append("window \(id) is presented but none of its workspaces is mirrored")
             }
         }
-        for window in value.openWindows where manager.controller(for: window.id) == nil {
+        for window in value.openWindows where manager.controller(for: window.id) == nil && !manager.deferredWindows.contains(window.id) {
             problems.append("open window \(window.id) has no controller")
         }
         return problems

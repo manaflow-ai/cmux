@@ -12,7 +12,7 @@ use cmux_classic_import::ledger::{Entry, Ledger, Load, Stage, State};
 use cmux_classic_import::model::{Group, Rect, Snapshot};
 use cmux_classic_import::plan::{self, Decision, Mode, Plan, PlanGroup, Skip, SkipReason};
 use cmux_classic_import::source::Source;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const BACKEND: &str = "11111111-1111-4111-8111-111111111111";
 const SAVED: &str = "22222222-2222-4222-8222-222222222222";
@@ -402,6 +402,76 @@ fn the_wire_shape_is_snake_case() {
     );
 }
 
+/// A plan of `scrollbacks.len()` workspaces, each one terminal holding its scrollback.
+fn plan_with_scrollback(scrollbacks: &[String]) -> Plan {
+    let workspaces: Vec<Value> = scrollbacks
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            serde_json::json!({
+                "stableId": format!("w{index}"), "currentDirectory": "/tmp",
+                "panels": [{"id": format!("{index:08x}-0000-4000-8000-000000000000"),
+                            "type": "terminal", "terminal": {"scrollback": text}}],
+            })
+        })
+        .collect();
+    let session =
+        serde_json::json!({"version": 1, "windows": [{"tabManager": {"workspaces": workspaces}}]});
+    let snapshot =
+        decode::decode(&serde_json::to_vec(&session).unwrap(), None, "/Users/me").unwrap();
+    plan::plan(&snapshot, None, &BTreeSet::new(), &BTreeSet::new(), Mode::Automatic)
+}
+
+fn scrollbacks(plan: &Plan) -> Vec<Option<String>> {
+    plan.workspaces()
+        .flat_map(|workspace| workspace.layout.tabs())
+        .map(|tab| tab.scrollback.clone())
+        .collect()
+}
+
+/// A plan over its reply budget keeps every small terminal's scrollback whole
+/// and cuts the big ones to their newest lines; the JSON then fits, counting
+/// escapes (a color sequence's escape byte takes six bytes in JSON).
+#[test]
+fn a_plan_fits_its_reply_by_cutting_the_biggest_scrollback_to_its_newest_lines() {
+    let line = "\u{1b}[32mok\u{1b}[0m build line\n";
+    let big = line.repeat(400_000 / line.len());
+    let small = "just this\n".to_string();
+    let mut texts = vec![big.clone(); 6];
+    texts.push(small.clone());
+    let mut made = plan_with_scrollback(&texts);
+    let whole = serde_json::to_vec(&made).unwrap().len();
+    let budget = 1024 * 1024;
+    assert!(whole > budget * 2, "{whole}");
+
+    made.fit(budget).unwrap();
+    assert!(serde_json::to_vec(&made).unwrap().len() <= budget);
+    assert_eq!(made.scrollback_trimmed, 6);
+    let kept = scrollbacks(&made);
+    assert_eq!(kept.last().unwrap().as_deref(), Some(small.as_str()));
+    for text in &kept[..6] {
+        let text = text.as_deref().unwrap();
+        assert!(big.ends_with(text) && text.starts_with('\u{1b}'), "{:?}", &text[..20]);
+        assert!(text.len() > 100_000, "{}", text.len());
+    }
+
+    // A plan that already fits is left whole.
+    let mut fitting = plan_with_scrollback(std::slice::from_ref(&small));
+    let before = fitting.clone();
+    fitting.fit(budget).unwrap();
+    assert_eq!(fitting, before);
+}
+
+/// With no room for the plan itself, fitting refuses and says why.
+#[test]
+fn a_plan_too_large_without_scrollback_is_refused() {
+    let mut made = plan_with_scrollback(&vec!["x\n".to_string(); 3]);
+    let error = made.fit(64).unwrap_err();
+    assert_eq!(error.budget, 64);
+    assert!(error.needed > 64);
+    assert!(error.to_string().contains("too large to import"), "{error}");
+}
+
 /// Cancel on the launch's preview stands, whatever classic saves later; a
 /// run cut off midway still resumes; with the No cleared a new save merges.
 #[test]
@@ -457,4 +527,62 @@ fn an_outline_drops_only_scrollback() {
     let outline = full.clone().outline();
     assert_eq!(keys(&outline), keys(&full));
     assert!(outline.workspaces().flat_map(|w| w.layout.tabs()).all(|tab| tab.scrollback.is_none()));
+}
+
+/// Classic's per-window Dock comes over with its window in the migration plan, is tracked in the
+/// ledger against duplicates, still comes over in a window whose workspaces migrated earlier, and
+/// participates in outline/baseline (cmux#74660).
+#[test]
+fn classic_window_dock_is_planned_deduped_and_baselined() {
+    let snapshot = snapshot_with(|root| {
+        root["windows"][0]["windowId"] = Value::from("classic-win-0");
+        root["windows"][0]["dock"] = json!({
+            "layout": {"type": "pane", "pane": {"panelIds": ["11111111-1111-1111-1111-111111111111"]}},
+            "panels": [{
+                "id": "11111111-1111-1111-1111-111111111111",
+                "type": "terminal",
+                "title": "lazygit",
+                "terminal": {"workingDirectory": "/work/dock", "scrollback": "dock output"}
+            }]
+        });
+    });
+
+    // First run: window 0 carries its dock alongside its workspaces.
+    let first = plan::plan(&snapshot, None, &set(&[]), &set(&[]), Mode::Automatic);
+    let dock = first.windows[0].dock.as_ref().expect("window 0 plan includes dock");
+    assert_eq!(dock.key, "dock:classic-win-0");
+    assert_eq!(dock.name, "Dock");
+    assert_eq!(dock.layout.tabs()[0].scrollback.as_deref(), Some("dock output"));
+
+    // Outline strips scrollback from the dock too.
+    let outline = first.clone().outline();
+    assert_eq!(outline.windows[0].dock.as_ref().unwrap().layout.tabs()[0].scrollback, None);
+
+    // When all regular workspaces of window 0 already migrated, the dock still comes over alone.
+    let mut ledger = Ledger::new(State::Completed);
+    for ws in &snapshot.windows[0].workspaces {
+        let next_key = format!("next-{}", ws.key);
+        ledger.workspaces.insert(ws.key.clone(), Entry::new(Stage::Done, Some(&next_key), None));
+    }
+    let live: BTreeSet<String> = snapshot.windows[0]
+        .workspaces
+        .iter()
+        .map(|ws| format!("next-{}", ws.key))
+        .collect();
+    let dock_only = plan::plan(&snapshot, Some(&ledger), &live, &set(&[]), Mode::Manual);
+    assert!(dock_only.windows[0].workspaces.is_empty());
+    assert_eq!(dock_only.windows[0].dock.as_ref().map(|d| d.key.as_str()), Some("dock:classic-win-0"));
+
+    // Once the dock is recorded done and live, it is skipped as already_migrated.
+    let dock_key = "dock:classic-win-0".to_string();
+    ledger.workspaces.insert(dock_key, Entry::new(Stage::Done, Some("next-dock"), None));
+    let mut live_with_dock = live;
+    live_with_dock.insert("next-dock".to_string());
+    let done = plan::plan(&snapshot, Some(&ledger), &live_with_dock, &set(&[]), Mode::Manual);
+    assert_eq!(done.skipped.get("dock:classic-win-0"), Some(&Skip::AlreadyMigrated));
+    assert!(done.windows.iter().all(|w| w.dock.is_none()));
+
+    // Baseline records the dock as seen so an automatic run skips it, while manual can still import it.
+    let base = plan::baseline(&snapshot, Ledger::new(State::InProgress));
+    assert_eq!(base.workspaces.get("dock:classic-win-0").map(|e| e.stage), Some(Stage::Done));
 }

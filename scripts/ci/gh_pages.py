@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 PER_PAGE = 100
@@ -53,13 +55,37 @@ def page_items(page: Any) -> list:
     raise TypeError(f"a page of a GitHub list is neither a list nor an object with one list field: {str(page)[:200]}")
 
 
-def pages(fetch: Fetch, endpoint: str, max_pages: int = MAX_PAGES, per_page: int = PER_PAGE) -> list:
+def pages(fetch: Fetch, endpoint: str, max_pages: int = MAX_PAGES, per_page: int = PER_PAGE,
+          workers: int = 1) -> list:
     """Every raw page of the list, fetched one `fetch(url)` call each (fetch returns parsed JSON).
 
     per_page is smaller only for a list whose full pages GitHub can't serve (a run's jobs carry every
-    step; see base_red_excuse.JOBS_PAGE)."""
-    out = []
-    for number in range(1, max_pages + 1):
+    step; see base_red_excuse.JOBS_PAGE).
+
+    WORKERS > 1 reads the pages after the first side by side when page 1 names the list's
+    total_count (a run's jobs, a commit's check runs): the same calls, the same pages in the same
+    order, in about one page's time instead of one per page. cmux#78673 (2026-12-09): run
+    48363496908 had 13 attempts, so its filter=all job list was 25+ pages of 30, read one after
+    another at 3-5 s each; that one read held land-judge's live judgment past the queue's 240 s
+    bound on every try for 26+ minutes. A page past the count (the list grew meanwhile) is read on
+    one at a time, as before, so a list is never cut short."""
+    first = fetch(page_url(endpoint, 1, per_page))
+    out = [first]
+    if len(page_items(first)) < per_page:
+        return out
+    total = first.get("total_count") if isinstance(first, dict) else None
+    known = math.ceil(total / per_page) if workers > 1 and isinstance(total, int) and total > 0 else 1
+    if known > max_pages:
+        raise PageCapError(f"{endpoint} has more than {max_pages} pages of {per_page}; "
+                           "refusing to read a list cut short as complete")
+    if known > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, known - 1)) as pool:
+            read = list(pool.map(lambda number: fetch(page_url(endpoint, number, per_page)), range(2, known + 1)))
+        for page in read:
+            out.append(page)
+            if len(page_items(page)) < per_page:
+                return out
+    for number in range(known + 1, max_pages + 1):
         page = fetch(page_url(endpoint, number, per_page))
         out.append(page)
         if len(page_items(page)) < per_page:

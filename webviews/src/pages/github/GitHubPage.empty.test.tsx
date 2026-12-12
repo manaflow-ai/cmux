@@ -1,4 +1,4 @@
-// The GitHub page with no pull request routed: the Moon (decorative), the page's one line and a
+// The GitHub page with no pull request routed: the page's one line (no art) and a
 // button that opens the person's pull requests on github.com through the page's Open on GitHub op.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
@@ -31,7 +31,7 @@ afterEach(async () => {
   saved.clear();
 });
 
-test("no pull request: the Moon, the line, and a button to the person's pull requests", async () => {
+test("no pull request: the line, no art, and a button to the person's pull requests", async () => {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
   const globals: Record<string, unknown> = {
     window: dom.window,
@@ -50,6 +50,7 @@ test("no pull request: the Moon, the line, and a button to the person's pull req
     patches: {},
     merge: { phase: "idle" },
     rerun: { phase: "idle" },
+    write: { phase: "idle" },
   };
   const opened: (string | undefined)[] = [];
   const store = {
@@ -62,7 +63,7 @@ test("no pull request: the Moon, the line, and a button to the person's pull req
   await act(async () => root!.render(<GitHubPage store={store} strings={strings} />));
   const empty = dom.window.document.querySelector<HTMLElement>("main.gh .ui-illustrated-empty")!;
   expect(empty.querySelector("p")?.textContent).toBe(en["github.noPullRequest"]!);
-  expect(empty.querySelector("img")?.getAttribute("alt")).toBe("");
+  expect(empty.querySelector("img")).toBeNull();
   const button = empty.querySelector<HTMLButtonElement>("button")!;
   expect(button.textContent).toBe("Your pull requests on GitHub");
   await act(async () => button.click());

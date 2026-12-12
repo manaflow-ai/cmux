@@ -11,7 +11,9 @@ from __future__ import annotations
 import importlib.util
 import io
 import os
+import selectors
 import shutil
+import time
 import subprocess
 import sys
 import tempfile
@@ -429,7 +431,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
                     ],
                     cwd=repo,
                     capture_output=True,
-                    text=True,
+                    text=True, stdin=subprocess.DEVNULL
                 )
 
             # The feature branch's own unregistered test warns; it never fails.
@@ -460,7 +462,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
         )
         self.assertNotIn("github.event.pull_request.base.sha", step)
         self.assertIn(
-            'git fetch --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"',
+            'git fetch --no-recurse-submodules --no-tags --depth=1 origin "$CMUX_TEST_REGISTRY_BASE_REF"',
             step,
         )
         self.assertIn('CMUX_TEST_REGISTRY_BASE_SHA="$(git rev-parse FETCH_HEAD)"', step)
@@ -537,7 +539,7 @@ class RegistryBlastRadiusTests(unittest.TestCase):
                     env={**os.environ, "CMUX_TEST_REGISTRY_BASE_REF": base_ref, "GITHUB_EVENT_NAME": event},
                     check=True,
                     text=True,
-                    capture_output=True,
+                    capture_output=True, stdin=subprocess.DEVNULL
                 )
                 self.assertEqual(result.stdout.splitlines(), expected)
 
@@ -545,6 +547,214 @@ class RegistryBlastRadiusTests(unittest.TestCase):
 # Each fake test records its start, then waits until `peers` tests have
 # started (or 5 s pass) so the runner's concurrency is observable.
 NEXT_GUARDS_PATH = ROOT / ".github" / "workflows" / "cmux-next-guards.yml"
+
+
+
+class ReadyClock:
+    """time for the validator: monotonic stands still until the fake Git writes `ready`, then runs.
+
+    The attribution deadline is measured from the moment the fake producer reaches the state a test is
+    about (its output written, its helper started), not from Popen: a fresh interpreter on a loaded
+    runner can take longer than the 0.1 s test deadline just to start, and the reader then gave up
+    before the first byte ({} != {'tests/test_one.py': ...} on base and pull requests alike, 2026-12-09).
+    """
+
+    def __init__(self, ready: Path):
+        self.ready = ready
+        self.base = time.monotonic()
+        self.since: float | None = None
+
+    def monotonic(self) -> float:
+        now = time.monotonic()
+        if self.since is None:
+            if not self.ready.exists():
+                return self.base
+            self.since = now
+        return self.base + (now - self.since)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+class ReadySelectors:
+    """selectors for the validator: before the fake Git's `ready`, a select with no event waits on.
+
+    The reader stops when a select returns nothing within the deadline's remaining time; that wait is
+    real time, so a frozen clock alone still let a slow-starting producer lose. Until `ready` exists a
+    select returns only on an event (output or EOF); after it, the deadline applies as written.
+    """
+
+    def __init__(self, ready: Path):
+        self.ready = ready
+
+    def DefaultSelector(self):
+        ready, inner = self.ready, selectors.DefaultSelector()
+
+        class Selector:
+            def __getattr__(self, name):
+                return getattr(inner, name)
+
+            def __enter__(self):
+                inner.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return inner.__exit__(*exc)
+
+            def select(self, timeout=None):
+                while not ready.exists():
+                    events = inner.select(0.05)
+                    if events:
+                        return events
+                return inner.select(timeout)
+
+        return Selector()
+
+    def __getattr__(self, name):
+        return getattr(selectors, name)
+
+
+# The fake Git marks `ready` where the state under test begins, then stalls. A producer that would
+# finish writes `finished` first, so "returned without waiting for the producer" is read off that file.
+READY = "open('ready', 'w').close()\n"
+STALL = "time.sleep(30)\nopen('finished', 'w').close()\n"
+
+
+class RegistryAttributionBoundTests(unittest.TestCase):
+    """Optional history must not hold validation after its findings are ready."""
+
+    def fake_git(self, body: str):
+        root = Path(tempfile.mkdtemp(prefix="cmux-registry-history-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        git = root / "git"
+        git.write_text(f"#!{sys.executable}\nimport os, sys, time\n" + body, encoding="utf-8")
+        git.chmod(0o755)
+        environment = mock.patch.dict(os.environ, {"PATH": str(root) + os.pathsep + os.environ["PATH"]})
+        return root, environment
+
+    def bounded(self, root: Path):
+        """The 0.1 s deadline, counted from the fake Git's `ready`."""
+        ready = root / "ready"
+        clock = mock.patch.multiple(validator, time=ReadyClock(ready), selectors=ReadySelectors(ready))
+        timeout = mock.patch.object(validator, "ATTRIBUTION_TIMEOUT_SECONDS", 0.1, create=True)
+        return clock, timeout
+
+    def assert_not_waited(self, root: Path):
+        self.assertFalse((root / "finished").exists(), "optional history waited for the producer to finish")
+
+    def wait_gone(self, pid_file: Path):
+        """Wait (bounded) until the process in pid_file has exited; a killed one exits at once."""
+        deadline = time.monotonic() + 20
+        pid = int(pid_file.read_text())
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            try:  # Killed but not yet reaped (a container's init may never reap it): gone all the same.
+                if Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                    return
+            except (OSError, IndexError):
+                pass
+            time.sleep(0.05)
+
+    def timed_history(self, body: str, paths: set[str], boundary: set[str] = frozenset()):
+        root, environment = self.fake_git(body)
+        clock, timeout = self.bounded(root)
+        with environment, clock, timeout:
+            result = validator.added_by_each(paths, root, boundary)
+        self.assert_not_waited(root)
+        if (root / "pid").exists():
+            with self.assertRaises(ProcessLookupError, msg="history child was not reaped"):
+                os.kill(int((root / "pid").read_text()), 0)
+        return result
+
+    def test_resolved_paths_return_without_reading_the_rest_of_history(self):
+        found = self.timed_history(
+            "open('pid', 'w').write(str(os.getpid()))\n"
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\tnewest addition\\0\\ntests/test_one.py\\0')\n"
+            + READY + STALL, {"tests/test_one.py"})
+        self.assertEqual(found, {"tests/test_one.py": "aaaaaaaaaaaa (newest addition)"})
+
+    def test_no_output_stops_at_the_optional_history_deadline(self):
+        self.assertEqual(self.timed_history(
+            "open('pid', 'w').write(str(os.getpid()))\n" + READY + STALL,
+            {"tests/test_missing.py"}), {})
+
+    def test_deadline_preserves_complete_partial_attribution(self):
+        found = self.timed_history(
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\taddition\\0\\ntests/test_one.py\\0')\n"
+            + READY + STALL, {"tests/test_one.py", "tests/test_missing.py"})
+        self.assertEqual(found, {"tests/test_one.py": "aaaaaaaaaaaa (addition)"})
+
+    def test_shallow_boundary_is_not_attributed_and_still_resolves_the_path(self):
+        self.assertEqual(self.timed_history(
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\tcut history\\0\\ntests/test_one.py\\0')\n"
+            + READY + STALL, {"tests/test_one.py"}, {"a" * 40}), {})
+
+    def test_noisy_history_and_oversized_header_do_not_attribute_the_wrong_commit(self):
+        found = self.timed_history(
+            "os.write(1, b'\\x01' + b'a' * 40 + b'\\tgood\\0')\n"
+            "os.write(1, b'\\x01' + b'b' * 40 + b'\\t' + b'x' * 200000 + b'\\0\\ntests/test_one.py\\0')\n"
+            "os.write(1, b'\\x01' + b'c' * 40 + b'\\tavailable\\0\\ntests/test_two.py\\0')\n" + READY,
+            {"tests/test_one.py", "tests/test_two.py"})
+        self.assertEqual(found, {"tests/test_two.py": "cccccccccccc (available)"})
+
+    def test_unavailable_history_leaves_warning_text_and_details_intact(self):
+        root, environment = self.fake_git(READY + STALL)
+        warnings = ["tests/test_one.py: missing execution path\n  registration details", "other warning"]
+        clock, timeout = self.bounded(root)
+        with environment, clock, timeout:
+            self.assertEqual(validator.attribute(warnings, root), warnings)
+        self.assert_not_waited(root)
+
+    # The helper holds Git's stdout and would write `survived` 2 s later; the reader's deadline ends
+    # 0.1 s after `ready`. Waiting for the helper's exit (a killed one exits at once, a live one only
+    # after it wrote) decides it without a sleep.
+    HELPER = ("import os, time; from pathlib import Path; Path('helper.tmp').write_text(str(os.getpid())); "
+              "os.replace('helper.tmp', 'helper'); time.sleep(2); Path('survived').write_text('alive')")
+
+    def spawn_helper(self) -> str:
+        return (f"import subprocess\nsubprocess.Popen([sys.executable, '-c', {self.HELPER!r}])\n"
+                "while not os.path.exists('helper'):\n    time.sleep(0.01)\n")
+
+    def test_git_helper_retaining_stdout_cannot_extend_the_shared_deadline(self):
+        root, environment = self.fake_git(self.spawn_helper() + READY)
+        warnings = ["tests/test_one.py: missing execution path\n  registration details"]
+        clock, timeout = self.bounded(root)
+        with environment, clock, timeout:
+            self.assertEqual(validator.attribute(warnings, root), warnings)
+        self.wait_gone(root / "helper")
+        self.assertFalse((root / "survived").exists(), "optional Git left a running helper")
+
+    def test_early_completion_stops_the_history_helper_group(self):
+        root, environment = self.fake_git(
+            self.spawn_helper()
+            + "os.write(1, b'\\x01' + b'a' * 40 + b'\\taddition\\0\\ntests/test_one.py\\0')\n" + READY + STALL)
+        clock, timeout = self.bounded(root)
+        with environment, clock, timeout:
+            self.assertEqual(validator.added_by_each({"tests/test_one.py"}, root, set()),
+                             {"tests/test_one.py": "aaaaaaaaaaaa (addition)"})
+        self.wait_gone(root / "helper")
+        self.assertFalse((root / "survived").exists(), "early completion left a running helper")
+
+    def test_optional_history_failure_preserves_findings_and_validation_exit_code(self):
+        warnings = ["tests/test_one.py: missing execution path\n  registration details"]
+        for producer in (READY + STALL, "sys.exit(128)\n"):
+            root, environment = self.fake_git(producer)
+            for expected_code in (0, 1):
+                (root / "ready").unlink(missing_ok=True)
+                errors = ["invalid registration"] if expected_code else []
+                clock, timeout = self.bounded(root)
+                with self.subTest(producer=producer, expected_code=expected_code), environment, clock, timeout, \
+                        mock.patch.object(validator, "registry_findings", return_value=(errors, warnings, {})), \
+                        mock.patch.object(validator, "report_warnings") as report, \
+                        mock.patch("sys.stdout", new_callable=io.StringIO), \
+                        mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                    self.assertEqual(validator.main(["--repo-root", str(root)]), expected_code)
+                    report.assert_called_once_with(warnings)
+                    if errors:
+                        self.assertIn("invalid registration", stderr.getvalue())
 
 
 class RegistryFindingsJudgedAgainstTheBase(unittest.TestCase):
@@ -593,7 +803,7 @@ class RegistryFindingsJudgedAgainstTheBase(unittest.TestCase):
         env.pop("GITHUB_STEP_SUMMARY", None)
         return subprocess.run([sys.executable, str(VALIDATOR), "--repo-root", str(self.repo),
                                "--base-sha", base, *extra],
-                              cwd=self.repo, capture_output=True, text=True, env=env)
+                              cwd=self.repo, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
     def direct_push_of_a_dead_registration(self) -> str:
         """test_nightly_one_mini.py's shape: registered linux-guard, no workflow step runs it."""
@@ -724,10 +934,11 @@ class RegistryFindingsJudgedAgainstTheBase(unittest.TestCase):
         self.assertIn(added_by[:12], warning)
 
     def test_the_feat_cmux_next_step_warns_only_on_a_push(self) -> None:
-        text = NEXT_GUARDS_PATH.read_text(encoding="utf-8")
-        line = next(line for line in text.splitlines()
-                    if "validate_test_execution_registry.py --pr-lanes feat-cmux-next" in line)
-        self.assertIn("github.event_name == 'push' && '--warn-only'", line)
+        import yaml
+        steps = yaml.safe_load(NEXT_GUARDS_PATH.read_text(encoding="utf-8"))["jobs"]["tooling-tests"]["steps"]
+        step = next(s for s in steps if "validate_test_execution_registry.py --pr-lanes feat-cmux-next" in s.get("run", ""))
+        self.assertIn("$WARN_ONLY", step["run"])
+        self.assertEqual(step["env"]["WARN_ONLY"], "${{ github.event_name == 'push' && '--warn-only' || '' }}")
 
 
 LANE_TEST = """\
@@ -991,7 +1202,7 @@ class LaneRunnerTests(unittest.TestCase):
                 result = subprocess.run(
                     [sys.executable, str(RUNNER), "--lane", "linux-guard",
                      "--list", f"--timeout={timeout}"],
-                    cwd=ROOT, capture_output=True, text=True,
+                    cwd=ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("--timeout must be a positive finite number", result.stderr)

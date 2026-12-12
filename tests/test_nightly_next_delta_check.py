@@ -10,6 +10,8 @@ deltas to one "Connection reset by peer").
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -18,9 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/nightly_next_delta_check.py"
 UPLOAD = ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-spec = importlib.util.spec_from_file_location("nightly_next_delta_check", SCRIPT)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
+sys.path.insert(0, str(SCRIPT.parent))
+import nightly_next_delta_check as mod  # noqa: E402
 
 R2 = "https://files-next.cmux.com/nightly-next/"
 GH = "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/"
@@ -128,13 +129,117 @@ workflow = WORKFLOW.read_text(encoding="utf-8")
 expect("appcast-with-nearest-deltas.sh" in workflow and "Check the published feed offers deltas" in workflow,
        "nightly-next-one builds the nearest deltas and the detector runs after the feed write")
 download = (ROOT / "scripts/ci/nightly-steps/publish-next-download.sh").read_text(encoding="utf-8")
-expect(".delta" in download and "prune" in download, "the publication uploads its deltas to R2 before the feed")
+expect(".delta" in download and "download-batch" in download, "the publication uploads its deltas to R2 before the feed")
 one_job = (ROOT / "scripts/ci/nightly-steps/one-job.sh").read_text(encoding="utf-8")
 expect('-"$NIGHTLY_BUILD"-*.delta' in one_job, "one-job.sh hands on only this build's deltas")
 expect("NIGHTLY_DELTAS_NEAREST_SHIPPED" in workflow and "RECENT_BASES=0" in (ROOT / "scripts/ci/generate-nightly-deltas.sh").read_text(encoding="utf-8"),
        "the nightly-next tail builds only the older bases")
 sparkle = (ROOT / "scripts/sparkle_generate_appcast.sh").read_text(encoding="utf-8")
 expect("SPARKLE_TOOLS_CACHE_DIR" in sparkle, "the Sparkle tools are cached on the Mac")
+
+# Deltas after the feed (docs/ci/nightly-workflow-notes.md#note-31): the publication item is full-only, the deltas
+# are built, uploaded and merged into the live item afterwards, and a kept DMG saves the download.
+expect("NIGHTLY_NEXT_DELTAS_AFTER_FEED" in nearest and "after-feed" in nearest and "--cache-dir" in nearest
+       and "newest --feed-url" in nearest,
+       "appcast-with-nearest-deltas.sh has the after-feed mode: still-newest check, cache save, cache use")
+expect("NIGHTLY_NEXT_DELTAS_AFTER_FEED: ${{ needs.decide.outputs.one_job == 'true'" in workflow
+       and "appcast-with-nearest-deltas.sh after-feed" in workflow
+       and "republish-deltas-upload-next-appcasts.sh" in workflow.split("Upload the deltas and give the live item its deltas")[1][:1500]
+       and "docs/ci/nightly-workflow-notes.md#note-31" in workflow,
+       "nightly-next-one writes the item full-only and revises the live item after the feed")
+
+tmp = Path(tempfile.mkdtemp())
+cache, out = tmp / "cache", tmp / "out"
+out.mkdir()
+for build in (10, 11, 12, 13, 14, 15):
+    (tmp / f"cmux-x-arm64-{build}.dmg").write_bytes(b"d" * build)
+    previous.save_to_cache(tmp / f"cmux-x-arm64-{build}.dmg", cache, "cmux-x", "arm64", 4)
+(tmp / "cmux-x-arm64-99.dmg").write_bytes(b"other")  # not in the cache dir
+kept = sorted(p.name for p in cache.iterdir())
+expect(kept == [f"cmux-x-arm64-{b}.dmg" for b in (12, 13, 14, 15)], f"the cache keeps the newest 4 builds, has {kept}")
+dest = out / "cmux-x-arm64-15.dmg"
+msg = previous.from_cache("https://r2/x-15.dmg", dest, cache, served=lambda url: 15)
+expect(dest.read_bytes() == b"d" * 15 and "kept copy" in msg, "a kept DMG whose size R2 confirms is used")
+bad = out / "cmux-x-arm64-14.dmg"
+try:
+    previous.from_cache("https://r2/x-14.dmg", bad, cache, served=lambda url: 999)
+    expect(False, "a kept DMG whose size R2 contradicts is refused")
+except RuntimeError:
+    expect(not (cache / "cmux-x-arm64-14.dmg").exists() and not bad.exists(), "a contradicted copy is deleted, not used")
+try:
+    previous.from_cache("https://r2/x-13.dmg", out / "cmux-x-arm64-13.dmg", cache, served=lambda url: None)
+    expect(False, "an unknown R2 length refuses the cache")
+except RuntimeError:
+    pass
+try:
+    previous.from_cache("https://r2/x-1.dmg", out / "cmux-x-arm64-1.dmg", cache, served=lambda url: 1)
+    expect(False, "an uncached build is not found")
+except FileNotFoundError:
+    pass
+mod.fetch = lambda url: feed(TWO).encode()
+expect(mod.main(["newest", "--feed-url", "x", "--build", "300"]) == 0 and mod.main(["newest", "--feed-url", "x", "--build", "200"]) == 1,
+       "newest passes only for the feed's newest build")
+# published-build's read-back (run 45607031207: a refused publication said it published; the feed stayed put).
+expect(mod.main(["published", "--feed-url", "x", "--build", "300"]) == 0, "published passes for the feed's newest build")
+expect(mod.main(["published", "--feed-url", "x", "--build", "200"]) == 0,
+       "published passes for a build on the feed under a newer one that already went out")
+expect(mod.main(["published", "--feed-url", "x", "--build", "400"]) == 1,
+       "published fails a build the feed does not list (the feed did not move)")
+expect(mod.published(feed(TWO).encode(), 250)[0] == 0,
+       "published passes a build superseded by a newer one (run 47727630581: a newer build replaced it on the feed)")
+expect(mod.published(feed(TWO).encode(), 99999)[0] == 1, "published fails a build newer than every build on the feed")
+expect(mod.published(b"<rss><channel></channel></rss>", 300)[0] == 1, "published fails an empty feed")
+merged_file = tmp / "merged.xml"
+merged_file.write_text(feed(TWO), encoding="utf-8")
+expect(mod.main(["newest", "--feed-file", str(merged_file), "--build", "300"]) == 0
+       and mod.main(["newest", "--feed-file", str(merged_file), "--build", "200"]) == 1,
+       "newest --feed-file checks the feed about to be written")
+upload = (ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh").read_text(encoding="utf-8")
+expect(upload.index('newest --feed-file "$live"') < upload.index('"$check" merge'),
+       "the after-feed write checks the live snapshot before merge")
+expect(upload.index('"$check" merge') < upload.index("write-feed --feed"),
+       "the after-feed write merges before write-feed")
+expect('DELTAS_ONLY_WHILE_NEWEST: "1"' in (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"),
+       "nightly-next-one's post-feed upload asks for the still-newest check")
+expect(previous.main(["--save", str(tmp / "missing.dmg"), "--cache-dir", str(cache), "--prefix", "cmux-x", "--variant", "arm64"]) == 0,
+       "a failed cache save never fails the build")
+
+# If a newer publication already pruned this build, newest must run on the live
+# snapshot before merge, whose input requires the build item to exist.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    tools = root / ".publish-tooling/scripts/ci"
+    tools.mkdir(parents=True)
+    inputs = root / "nightly-deltas"
+    inputs.mkdir()
+    (inputs / "appcast-arm64.xml").write_text(feed(""), encoding="utf-8")
+    (inputs / "cmux-nightly-next-macos-arm64-200-100.delta").touch()
+    (root / "remote.xml").write_text(
+        '<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>'
+        '<item><sparkle:version>300</sparkle:version></item></channel></rss>', encoding="utf-8")
+    (root / "curl").write_text(
+        "#!/usr/bin/env python3\n"
+        "import pathlib, sys\n"
+        "pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(pathlib.Path('remote.xml').read_bytes())\n",
+        encoding="utf-8")
+    (root / "curl").chmod(0o755)
+    (tools / "publish-nightly-next-r2.py").write_text(
+        "import sys\n"
+        "sys.exit(0)\n", encoding="utf-8")
+    (tools / "nightly_next_delta_check.py").write_text(
+        "import pathlib, sys\n"
+        "pathlib.Path('calls').open('a', encoding='utf-8').write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "sys.exit(1 if sys.argv[1] == 'newest' else (99 if sys.argv[1] == 'merge' else 0))\n",
+        encoding="utf-8")
+    (tools / "nightly-next-guard.py").write_text("", encoding="utf-8")
+    step = ROOT / "scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh"
+    env = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+           "CHANNEL_FEED_BASE": "https://feed.example", "NIGHTLY_BUILD": "200",
+           "DELTAS_ONLY_WHILE_NEWEST": "1", "GITHUB_STEP_SUMMARY": str(root / "summary")}
+    subprocess.run(["bash", str(step)], cwd=root, env=env, check=True, capture_output=True, stdin=subprocess.DEVNULL)
+    calls = (root / "calls").read_text(encoding="utf-8")
+    expect("newest --feed-file" in calls and "merge" not in calls,
+           "a superseded target is skipped before merge when it is absent from the live feed")
 
 upload = UPLOAD.read_text(encoding="utf-8")
 expect('if ! python3 "$r2" upload' in upload, "one failed R2 upload must not drop every delta")
@@ -143,7 +248,8 @@ expect(0 <= prune_at < write_at < check_at, "prune before the feed write, the de
 expect("scripts/ci/nightly_next_delta_check.py" in WORKFLOW.read_text(encoding="utf-8"),
        "republish-nightly-deltas must check out nightly_next_delta_check.py")
 
-if failures:
-    print("\n".join(f"FAIL: {f}" for f in failures))
-    sys.exit(1)
-print("PASS")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("\n".join(f"FAIL: {f}" for f in failures))
+        sys.exit(1)
+    print("PASS")

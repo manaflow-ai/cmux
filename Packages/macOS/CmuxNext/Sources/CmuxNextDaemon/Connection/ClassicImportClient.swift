@@ -7,8 +7,8 @@ public import Foundation
 /// makes; the app asks the person and makes the workspaces. Both operations
 /// are the verified app's only (user or app origin).
 public struct ClassicImportClient: Sendable {
-    /// Advertised in identify by a daemon that answers both operations.
-    public static let capability = "classic-import-v1"
+    /// Advertised by daemons that support metadata-only probes before consent.
+    public static let capability = DaemonCapability.classicImportProbe.rawValue
 
     public let connection: DaemonConnection
     /// This app's bundle id: the daemon keeps the ledger under it and prefers its classic channel.
@@ -19,12 +19,18 @@ public struct ClassicImportClient: Sendable {
         self.bundleID = bundleID
     }
 
-    /// `classic_import.plan`: one run's decision (automatic only), source, plan and preview.
-    /// `outline` leaves every terminal's scrollback out (a count or a folder list needs none).
-    public func plan(_ mode: ClassicImportMode, outline: Bool = false) async throws -> ClassicImportReply {
-        var fields: [String: JSONValue] = ["bundle_id": .string(bundleID), "mode": .string(mode.rawValue)]
-        if outline { fields["outline"] = .bool(true) }
-        let params = fields
+    /// The daemon checks known paths and NEXT's ledger without opening Classic's files.
+    public func probe(_ mode: ClassicImportMode) async throws -> ClassicImportReply {
+        try await requestPlan(mode, consented: false)
+    }
+
+    /// Read the saved session and lifecycle state once the person accepts the import.
+    public func planAfterConsent(_ mode: ClassicImportMode) async throws -> ClassicImportReply {
+        try await requestPlan(mode, consented: true)
+    }
+
+    private func requestPlan(_ mode: ClassicImportMode, consented: Bool) async throws -> ClassicImportReply {
+        let params: [String: JSONValue] = ["bundle_id": .string(bundleID), "mode": .string(mode.rawValue), "consented": .bool(consented)]
         return try await connection.resourceRequest({ id in
             ResourceRequestEnvelope(id: id, operation: "classic_import.plan", params: params, idempotencyKey: nil)
         }, as: ClassicImportReply.self, requiring: Self.capability)
@@ -32,8 +38,9 @@ public struct ClassicImportClient: Sendable {
 
     /// `classic_import.record`: one ledger step, replayed by its idempotency key.
     @discardableResult
-    public func record(_ event: ClassicImportEvent) async throws -> ClassicImportRecordResult {
+    public func record(_ event: ClassicImportEvent, observed: String? = nil) async throws -> ClassicImportRecordResult {
         var fields: [String: JSONValue] = ["bundle_id": .string(bundleID)]
+        if let observed { fields["observed"] = .string(observed) }
         fields.merge(event.fields) { _, new in new }
         let params = fields
         return try await connection.resourceRequest({ id in
@@ -55,13 +62,15 @@ public enum ClassicImportMode: String, Sendable {
 public enum ClassicImportEvent: Sendable {
     /// A launch's first contact with nothing to record.
     case seen
-    /// A launch's first contact while this app was already in use: classic's workspaces recorded as seen, none made.
+    /// First contact while NEXT was already in use. Record only the file metadata stamp.
     case baseline
+    /// The person accepted. Snapshot terminal settings and agent harnesses into NEXT.
+    case settings
     /// The launch's preview was cancelled: later launches stop asking.
     case decline(source: JSONValue?)
     /// A confirmed run starts: the daemon backs up `backups` (classic's files read).
     case begin(source: JSONValue, backups: [String], cloudVMKeys: [String], appVersion: String?)
-    case workspace(key: String, stage: Stage, nextWorkspace: String? = nil)
+    case workspace(key: String, stage: Stage, nextWorkspace: String? = nil, resumes: [SurfaceID: ClassicSessionAgent] = [:])
     case group(classic: String, next: String)
     case finish(source: JSONValue?, cloudVMKeys: [String], appVersion: String?)
 
@@ -73,13 +82,19 @@ public enum ClassicImportEvent: Sendable {
         switch self {
         case .seen: fields = ["event": .string("seen")]
         case .baseline: fields = ["event": .string("baseline")]
+        case .settings: fields = ["event": .string("settings")]
         case .decline(let source): fields = ["event": .string("decline"), "source": source ?? .null]
         case .begin(let source, let backups, let keys, let version):
             fields = ["event": .string("begin"), "source": source, "backups": texts(backups), "cloud_vm_keys": texts(keys)]
             if let version { fields["app_version"] = .string(version) }
-        case .workspace(let key, let stage, let next):
+        case .workspace(let key, let stage, let next, let resumes):
             fields = ["event": .string("workspace"), "key": .string(key), "stage": .string(stage.rawValue)]
             if let next { fields["next_workspace"] = .string(next) }
+            if !resumes.isEmpty {
+                fields["terminal_resumes"] = .array(resumes.sorted { $0.key < $1.key }.map { surface, agent in
+                    .object(["surface": .number(Double(surface.rawValue)), "agent": agent.resumeFields])
+                })
+            }
         case .group(let classic, let next):
             fields = ["event": .string("group"), "classic_group": .string(classic), "next_group": .string(next)]
         case .finish(let source, let keys, let version):
@@ -103,6 +118,13 @@ public struct ClassicImportRecordResult: Decodable, Sendable {
 public struct ClassicImportReply: Decodable, Sendable {
     /// What the ledger file held: `none` (first contact), `ledger`, `newer`, `unreadable` or `failed`.
     public var ledger: String
+    /// A known Classic input exists. Probing never opens it.
+    public var available: Bool
+    /// The last accepted import finished and its restored workspaces are still here.
+    public var alreadyImported: Bool
+    public var observed: String?
+    /// The accepted plan found settings and no saved workspaces.
+    public var settingsOnly: Bool
     /// Whether an automatic run starts; nil for a manual run.
     public var decision: Decision?
     /// The classic save read, echoed back by `begin` and `finish`; `bundleID` and `modifiedAt` name it.
@@ -117,12 +139,16 @@ public struct ClassicImportReply: Decodable, Sendable {
     public var classicRunning: Bool
 
     enum CodingKeys: String, CodingKey {
-        case ledger, decision, source, backups, error, plan, preview, classicRunning = "classic_running"
+        case ledger, available, alreadyImported = "already_imported", observed, settingsOnly = "settings_only", decision, source, backups, error, plan, preview, classicRunning = "classic_running"
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         ledger = try container.decode(String.self, forKey: .ledger)
+        available = try container.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        alreadyImported = try container.decodeIfPresent(Bool.self, forKey: .alreadyImported) ?? false
+        observed = try container.decodeIfPresent(String.self, forKey: .observed)
+        settingsOnly = try container.decodeIfPresent(Bool.self, forKey: .settingsOnly) ?? false
         decision = try container.decodeIfPresent(Decision.self, forKey: .decision)
         source = try container.decodeIfPresent(JSONValue.self, forKey: .source).flatMap { $0 == .null ? nil : $0 }
         backups = try container.decodeIfPresent([String].self, forKey: .backups) ?? []
@@ -183,10 +209,9 @@ public struct ClassicImportReply: Decodable, Sendable {
     }
 }
 
-/// What the confirmation shows: the daemon's preview of the exact plan, the classic
-/// app it reads and when that saved, and whether that app is still open.
+/// The consent prompt has no counts. Detailed previews describe a decoded save.
 public struct ClassicImportPreview: Equatable, Sendable {
-    public var counts: ClassicImportReply.Preview
+    public var counts: ClassicImportReply.Preview?
     /// The classic bundle id whose save this imports.
     public var bundleID: String
     /// When classic saved it (seconds since 1970).
@@ -194,7 +219,7 @@ public struct ClassicImportPreview: Equatable, Sendable {
     /// Whether that classic app is open now: this is its last autosave, not its quit save.
     public var classicRunning: Bool
 
-    public init(counts: ClassicImportReply.Preview, bundleID: String, savedAt: Double, classicRunning: Bool) {
+    public init(counts: ClassicImportReply.Preview?, bundleID: String, savedAt: Double, classicRunning: Bool) {
         self.counts = counts
         self.bundleID = bundleID
         self.savedAt = savedAt
@@ -202,7 +227,7 @@ public struct ClassicImportPreview: Equatable, Sendable {
     }
 
     public init(reply: ClassicImportReply) {
-        self.init(counts: reply.preview ?? ClassicImportReply.Preview(workspaces: reply.plan?.workspaces.count ?? 0),
+        self.init(counts: reply.preview,
                   bundleID: reply.sourceBundleID ?? "com.cmuxterm.app", savedAt: reply.savedAt, classicRunning: reply.classicRunning)
     }
 }
@@ -216,21 +241,20 @@ public struct ClassicMigrationPlan: Decodable, Sendable, Equatable {
     /// Why each classic workspace left out stays: `already_migrated`, `duplicate` or `cloud_vm`.
     public var skipped: [String: String]
 
-    /// One classic window's workspaces that come over, in sidebar order.
+    /// One classic window's workspaces that come over, plus its per-window Dock (cmux#74660).
     public struct Window: Decodable, Sendable, Equatable {
         public var frame: CGRect?
         public var selectedKey: String?
         public var workspaces: [ClassicSessionWorkspace]
-
-        enum CodingKeys: String, CodingKey { case frame, selectedKey = "selected_key", workspaces }
-
+        public var dock: ClassicSessionWorkspace?
+        enum CodingKeys: String, CodingKey { case frame, selectedKey = "selected_key", workspaces, dock }
         public init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             frame = try container.decodeIfPresent(Rect.self, forKey: .frame).map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) }
             selectedKey = try container.decodeIfPresent(String.self, forKey: .selectedKey)
             workspaces = try container.decode([ClassicSessionWorkspace].self, forKey: .workspaces)
+            dock = try container.decodeIfPresent(ClassicSessionWorkspace.self, forKey: .dock)
         }
-
         private struct Rect: Decodable { var x, y, width, height: Double }
     }
 
@@ -303,7 +327,21 @@ public struct ClassicSessionAgent: Decodable, Sendable, Equatable {
     public var sessionID: String
     public var workingDirectory: String?
 
-    enum CodingKeys: String, CodingKey { case harness, sessionID = "session_id", workingDirectory = "working_directory" }
+    /// Nil from a daemon that predates terminal resume. Never submit new fields to it.
+    public var autoResume: Bool?
+    public var accountDirectory: String?
+
+    enum CodingKeys: String, CodingKey {
+        case harness, sessionID = "session_id", workingDirectory = "working_directory"
+        case autoResume = "auto_resume", accountDirectory = "account_directory"
+    }
+
+    fileprivate var resumeFields: JSONValue {
+        var fields: [String: JSONValue] = ["harness": .string(harness), "session_id": .string(sessionID),
+                                          "auto_resume": .bool(autoResume == true)]
+        if let accountDirectory { fields["account_directory"] = .string(accountDirectory) }
+        return .object(fields)
+    }
 }
 
 /// A terminal or browser tab.
@@ -357,15 +395,24 @@ public indirect enum ClassicSessionLayout: Decodable, Sendable, Equatable {
     public func keeping(_ keep: (ClassicSessionTab) -> Bool) -> ClassicSessionLayout? {
         switch self {
         case .pane(let pane):
-            let tabs = pane.tabs.filter(keep)
+            let kept = pane.tabs.enumerated().filter { keep($0.element) }
+            let tabs = kept.map(\.element)
             guard !tabs.isEmpty else { return nil }
-            let selected = pane.tabs.dropFirst(pane.selectedTab).first
-            return .pane(ClassicSessionPane(tabs: tabs, selectedTab: selected.flatMap { tabs.firstIndex(of: $0) } ?? 0))
+            let selectedTab = kept.firstIndex { $0.offset == pane.selectedTab } ?? 0
+            return .pane(ClassicSessionPane(tabs: tabs, selectedTab: selectedTab))
         case .split(let orientation, let ratio, let first, let second):
             switch (first.keeping(keep), second.keeping(keep)) {
             case (let a?, let b?): return .split(orientation: orientation, ratio: ratio, first: a, second: b)
             case (let a, let b): return a ?? b
             }
+        }
+    }
+
+    /// Leaves in the same order as the built split tree's pane IDs.
+    public var panes: [ClassicSessionPane] {
+        switch self {
+        case .pane(let pane): [pane]
+        case .split(_, _, let first, let second): first.panes + second.panes
         }
     }
 

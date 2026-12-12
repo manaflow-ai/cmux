@@ -114,7 +114,7 @@ public final class MobileHostProcess: Sendable {
         guard let url else { return nil }
         let path = url.path
         let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
-        if size > 1 << 20 { try? FileManager.default.removeItem(atPath: path) }
+        if size > 1 << 20 { try? FileManager.checked.removeItem(atPath: path) }
         if !FileManager.default.fileExists(atPath: path) {
             FileManager.default.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600])
         }

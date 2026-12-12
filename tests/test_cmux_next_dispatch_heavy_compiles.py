@@ -36,6 +36,11 @@ check(bool(full_input) and "default: false" in full_input.group(1) and "type: bo
 
 route = re.search(r"- name: Classify pull request paths\n        id: route\n(.*?)(?=\n      - name: )", WORKFLOW, re.DOTALL)
 route_text = route.group(1) if route else ""
+# The step's commands live in scripts/ci/cmux-next-steps/ (moved out to keep cmux-next.yml under its size budget,
+# tests/test_ci_workflow_file_size.py); its env: stays in the workflow. Read both.
+step_script = re.search(r"run: bash -e (scripts/ci/cmux-next-steps/[A-Za-z0-9_.-]+\.sh)\n", route_text + "\n")
+if step_script:
+    route_text += "\n" + (ROOT / step_script.group(1)).read_text()
 check("FULL_DISPATCH: ${{ inputs.full || false }}" in route_text, "the route step must read inputs.full")
 block = re.search(r"\n( +)if \[\[ \"\$EVENT_NAME\" == workflow_dispatch && -z \"\$SAME_TREE_SHA\" && \"\$FULL_DISPATCH\" != true(.*?)\n\1fi\n",
                   route_text, re.DOTALL)
@@ -53,7 +58,7 @@ def routed(event, ref, same_tree="", full="false"):
         out.write_text("")
         env = dict(os.environ, EVENT_NAME=event, GITHUB_REF=ref, SAME_TREE_SHA=same_tree, FULL_DISPATCH=full,
                    GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summary))
-        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         check(result.returncode == 0, f"override failed for {event} {ref}: {result.stderr.strip()}")
         return out.read_text()
 
@@ -77,8 +82,9 @@ router_at = route_text.find("python3 scripts/ci/cmux_next_route.py")
 check(router_at != -1 and block is not None and route_text.find(block.group(0)) > router_at,
       "the override must come after cmux_next_route.py writes the outputs")
 
-if failures:
-    for failure in failures:
-        print(f"FAIL: {failure}")
-    sys.exit(1)
-print("ok: a working-branch dispatch skips the scheme and Release compiles unless full=true")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        for failure in failures:
+            print(f"FAIL: {failure}")
+        sys.exit(1)
+    print("ok: a working-branch dispatch skips the scheme and Release compiles unless full=true")

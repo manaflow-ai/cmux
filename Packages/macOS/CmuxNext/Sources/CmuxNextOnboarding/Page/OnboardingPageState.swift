@@ -1,4 +1,6 @@
+import CmuxNextAgentIntegrations
 import CmuxNextBrowserImport
+import CmuxNextSettings
 import Foundation
 
 /// The onboarding page's state (`webviews/src/pages/onboarding/ops.ts`, `OnboardingState`): what
@@ -36,6 +38,7 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let name: String
         let auth: String
         let offersSignIn: Bool
+        let problem: String? // Why acpmux could not check it (a failed `--version`): its status; absent when none.
         let icon: Image?
         /// An agent cmux can install that is not on this Mac; nil (absent) for an installed one.
         let install: Install?
@@ -46,18 +49,17 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             try c.encode(name, forKey: .name)
             try c.encode(auth, forKey: .auth)
             try c.encode(offersSignIn, forKey: .offersSignIn)
+            try c.encodeIfPresent(problem, forKey: .problem)
             try c.encodeNullable(icon, forKey: .icon)
             try c.encodeIfPresent(install, forKey: .install)
         }
 
-        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, icon, install }
+        private enum Keys: String, CodingKey { case id, name, auth, offersSignIn, problem, icon, install }
     }
 
     /// A missing agent's Install: at rest (`idle`), running, or what went wrong, with the vendor's page.
     struct Install: Encodable, Equatable {
-        let state: String
-        let message: String?
-        let vendorURL: String?
+        let state: String, message: String?, vendorURL: String?
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
@@ -90,6 +92,7 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let bookmarks: Int
         let history: Int
         let openTabs: Int
+        let extensions: Int
         let cookies: Int
         let passwords: Int
         let searchEngines: Int
@@ -98,6 +101,7 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             bookmarks = counts.bookmarks
             history = counts.history
             openTabs = counts.openTabs
+            extensions = counts.extensions
             cookies = counts.cookies
             passwords = counts.passwords
             searchEngines = counts.searchEngines
@@ -243,6 +247,10 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         let note: String?
         let showsRestart: Bool
         let comebacks: Int
+        /// The done view: the person's Allow got the last grant on (the window closes by itself).
+        let finished: Bool
+        /// The Screenshots row's screen capture note (``ComputerUseStepModel/confirmsCapture``).
+        let confirmsCapture: Bool
 
         func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: Keys.self)
@@ -252,9 +260,82 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
             try c.encodeNullable(note, forKey: .note)
             try c.encode(showsRestart, forKey: .showsRestart)
             try c.encode(comebacks, forKey: .comebacks)
+            try c.encode(finished, forKey: .finished)
+            try c.encode(confirmsCapture, forKey: .confirmsCapture)
         }
 
-        private enum Keys: String, CodingKey { case helperIcon, rows, allGranted, note, showsRestart, comebacks }
+        private enum Keys: String, CodingKey { case helperIcon, rows, allGranted, note, showsRestart, comebacks, finished, confirmsCapture }
+    }
+
+    /// One background of Make cmux Yours (ops.ts `MakeItYoursBackground`).
+    struct Background: Encodable, Equatable {
+        let id: String
+        /// The work's name; empty for Shuffle Paintings (the page names it).
+        let name: String
+        let preview: Image?
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Keys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(name, forKey: .name)
+            try c.encodeNullable(preview, forKey: .preview)
+        }
+
+        private enum Keys: String, CodingKey { case id, name, preview }
+    }
+
+    /// One density of Make cmux Yours (ops.ts `MakeItYoursDensity`).
+    struct Density: Encodable, Equatable {
+        let id: String
+        let name: String
+    }
+
+    /// The Make cmux Yours step (ops.ts `MakeItYoursState`).
+    struct MakeItYours: Encodable, Equatable {
+        let workStyle: String
+        let density: String
+        let densities: [Density]
+        /// The background's id; null: none.
+        let background: String?
+        let backgrounds: [Background]
+        /// The Opacity slider's value (the one set, else what the window shows); null: unknown.
+        let opacity: Double?
+        /// Whether the person's settings set the Opacity (else it is the theme's).
+        let opacitySet: Bool
+        /// `appearance.backgroundBlur`; null: unset (the theme's).
+        let material: String?
+        let materials: [String]
+        /// Where a new chat runs: `local` or `cloud`.
+        let chatsRunIn: String
+        /// The intro walk's other settings now, by dotted path (absent: unset).
+        let walk: [String: JSONValue]
+        /// `experiments.introWalk`: the four screens; false: today's one screen.
+        let introWalk: Bool
+        /// `experiments.setupShelf`: the setups shelf (Try, Keep, Revert); false: no shelf.
+        var setupShelf = false
+        let loaded: Bool
+
+        func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: Keys.self)
+            try c.encode(workStyle, forKey: .workStyle)
+            try c.encode(density, forKey: .density)
+            try c.encode(densities, forKey: .densities)
+            try c.encodeNullable(background, forKey: .background)
+            try c.encode(backgrounds, forKey: .backgrounds)
+            try c.encodeNullable(opacity, forKey: .opacity)
+            try c.encode(opacitySet, forKey: .opacitySet)
+            try c.encodeNullable(material, forKey: .material)
+            try c.encode(materials, forKey: .materials)
+            try c.encode(chatsRunIn, forKey: .chatsRunIn)
+            try c.encode(walk, forKey: .walk)
+            try c.encode(introWalk, forKey: .introWalk)
+            try c.encode(setupShelf, forKey: .setupShelf)
+            try c.encode(loaded, forKey: .loaded)
+        }
+
+        private enum Keys: String, CodingKey {
+            case workStyle, density, densities, background, backgrounds, opacity, opacitySet, material, materials, chatsRunIn, walk, introWalk, setupShelf, loaded
+        }
     }
 
     let step: String
@@ -262,6 +343,11 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
     let agents: Agents?
     let importer: Importer?
     let computerUse: ComputerUse?
+    let makeItYours: MakeItYours?
+    /// The Agents step's sign-in rows and providers' readiness (``OnboardingSignIn``); left out when
+    /// null (a daemon without `_acpmux/account/readiness`, or another step), so the page is as before.
+    var signInAccounts: JSONValue = .null
+    var signInReadiness: JSONValue = .null
 
     /// Every field `ops.ts` types `T | null` is sent, as null when absent: the page reads `null`, never a
     /// missing key. (Synthesized `Encodable` leaves a nil out, so each such struct encodes itself.)
@@ -272,22 +358,52 @@ nonisolated struct OnboardingPageState: Encodable, Equatable {
         try container.encodeNullable(agents, forKey: .agents)
         try container.encodeNullable(importer, forKey: .importer)
         try container.encodeNullable(computerUse, forKey: .computerUse)
+        try container.encodeNullable(makeItYours, forKey: .makeItYours)
+        if signInReadiness != .null {
+            try container.encode(signInAccounts, forKey: .signInAccounts)
+            try container.encode(signInReadiness, forKey: .signInReadiness)
+        }
     }
 
-    private enum Keys: String, CodingKey { case step, footer, agents, importer, computerUse }
+    private enum Keys: String, CodingKey {
+        case step, footer, agents, importer, computerUse, makeItYours, signInAccounts, signInReadiness
+    }
 }
 
 extension OnboardingPageState {
     /// The state of `model`'s window; `images` draws the icons (nil until drawn).
     @MainActor
-    init(model: OnboardingModel, images: OnboardingPageImages) {
+    init(model: OnboardingModel, images: OnboardingPageImages, signIn: (accounts: JSONValue, readiness: JSONValue)? = nil) {
         step = model.step.rawValue
-        footer = Footer(primary: Self.primary(model), primaryEnabled: model.canAdvance,
-                        skip: model.step == .importData && model.importer.isConfirmingPasswords ? "skipImporting" : "skip",
+        footer = Footer(primary: Self.primary(model), primaryEnabled: model.canAdvance, skip: Self.skip(model),
                         showsBack: model.flowProgress != nil, backEnabled: model.canGoBack, progress: model.flowProgress)
         agents = model.step == .agents ? Self.agents(model.agents, images) : nil
         importer = model.step == .importData ? Self.importer(model.importer, images) : nil
         computerUse = model.step == .computerUse ? Self.computerUse(model.computerUse, images) : nil
+        makeItYours = model.step == .makeItYours ? Self.makeItYours(model.makeItYours) : nil
+        if let signIn { (signInAccounts, signInReadiness) = signIn }
+    }
+
+    @MainActor
+    static func makeItYours(_ model: MakeItYoursStepModel) -> MakeItYours {
+        let choices = model.choices
+        return MakeItYours(workStyle: choices.workStyle.rawValue, density: choices.density,
+                           densities: model.densities.map { Density(id: $0.id, name: $0.name) },
+                           background: choices.background,
+                           backgrounds: model.backgrounds.map { Background(id: $0.id, name: $0.name, preview: $0.preview.map { Image(src: $0, template: false) }) },
+                           opacity: model.shownOpacity.map { ($0 * 100).rounded() / 100 }, opacitySet: choices.opacity != nil,
+                           material: choices.material?.rawValue, materials: FirstRunMaterial.allCases.map(\.rawValue),
+                           chatsRunIn: choices.chatsRunIn.rawValue,
+                           walk: model.walk, introWalk: model.introWalk, setupShelf: model.setupShelf, loaded: model.loaded)
+    }
+
+    /// The footer's quiet button: Skip Importing over the Keychain explainer.
+    @MainActor
+    static func skip(_ model: OnboardingModel) -> String {
+        switch model.step {
+        case .importData where model.importer.isConfirmingPasswords: "skipImporting"
+        default: "skip"
+        }
     }
 
     /// `OnboardingModel.primaryTitle`, as the page's label key.
@@ -295,7 +411,7 @@ extension OnboardingPageState {
     static func primary(_ model: OnboardingModel) -> String {
         let importer = model.importer
         switch model.step {
-        case .agents: return "continue"
+        case .agents, .makeItYours: return "continue"
         case .computerUse: return "done"
         case .importData:
             if importer.phase == .detecting { return "detecting" }
@@ -306,17 +422,17 @@ extension OnboardingPageState {
         }
     }
 
-    @MainActor
-    private static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
+    @MainActor // The card's and the immersive Agents stage's rows (`ops.ts` `AgentsState`).
+    static func agents(_ model: AgentsStepModel, _ images: OnboardingPageImages) -> Agents {
         let installed = model.agents.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn,
+            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: agent.offersSignIn, problem: agent.problem,
                      icon: images.agent(agent, source: model.source), install: nil)
         }
         let installable = model.installable.map { agent in
-            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false,
+            AgentRow(id: agent.id, name: agent.name, auth: agent.auth.rawValue, offersSignIn: false, problem: nil,
                      icon: images.agent(agent, source: model.source), install: install(model.installs[agent.id], page: agent.installPage))
         }
-        return Agents(rows: installed + installable, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
+        return Agents(rows: OnboardingAgent.claudeAndCodexFirst(installed) { $0.id } + OnboardingAgent.claudeAndCodexFirst(installable) { $0.id }, loaded: model.loaded, signingIn: model.signingIn, signInFailed: model.signInFailed)
     }
 
     nonisolated static func install(_ install: AgentsStepModel.Install?, page: URL?) -> Install {
@@ -328,22 +444,29 @@ extension OnboardingPageState {
     }
 
     @MainActor
-    private static func importer(_ model: ImportStepModel, _ images: OnboardingPageImages) -> Importer {
+    static func importer(_ model: ImportStepModel, _ images: OnboardingPageImages, installedBrowsersOnly: Bool = false) -> Importer {
         let apps = Dictionary(model.sources.map { ($0.browser, $0.appURL) }, uniquingKeysWith: { first, _ in first })
         let blocked = Set(model.sources.filter(\.needsFullDiskAccess).map(\.browser))
-        var rows: [ImportRow] = model.profiles.map { profile in
+        let resolvedAppURL: (ImportBrowser) -> URL? = { browser in
+            images.installedBrowserURL(browser, appURL: apps[browser] ?? nil)
+        }
+        let includeBrowser: (ImportBrowser) -> Bool = { browser in
+            guard installedBrowsersOnly else { return true }
+            return browser.listsForBookmarks && !browser.isFoundOnDisk && resolvedAppURL(browser) != nil
+        }
+        var rows: [ImportRow] = model.profiles.filter { includeBrowser($0.browser) }.map { profile in
             let showsProfile = !(profile.directoryName.isEmpty || profile.browser.family == .safari || profile.browser.family.isPrivateStore)
             return ImportRow(kind: "profile", id: profile.id, browserName: profile.browser.displayName,
                              profileName: showsProfile ? profile.displayName : nil,
-                             icon: images.browser(profile.browser, appURL: apps[profile.browser] ?? nil),
+                             icon: images.browser(profile.browser, appURL: resolvedAppURL(profile.browser)),
                              avatar: profile.avatar.flatMap(images.avatar),
                              needsFullDiskAccess: blocked.contains(profile.browser) || profile.needsFullDiskAccess,
                              checked: model.isSelected(profile), state: rowState(model.rowState(profile)),
                              target: model.target(profile))
         }
-        rows += model.awaitingAccess.map { browser in
+        rows += model.awaitingAccess.filter(includeBrowser).map { browser in
             ImportRow(kind: "awaiting", browser: browser.rawValue, browserName: browser.displayName,
-                      icon: images.browser(browser, appURL: nil))
+                      icon: images.browser(browser, appURL: resolvedAppURL(browser)))
         }
         return Importer(phase: phase(model.phase), failure: failure(model.phase), rows: rows, editable: model.canEditSelection,
                         targetChoices: model.targetChoices.map { Target(id: $0.id, name: $0.name) },
@@ -421,7 +544,7 @@ extension OnboardingPageState {
                         GrantRow(pane: pane.rawValue, control: control(pane, model), icon: images.grant(pane))
                     },
                     allGranted: model.allGranted, note: note(model), showsRestart: model.permissions.helperFailed,
-                    comebacks: model.comebacks)
+                    comebacks: model.comebacks, finished: model.finished, confirmsCapture: model.confirmsCapture)
     }
 
     /// The row's trailing control for the current grants.

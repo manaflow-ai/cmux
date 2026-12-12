@@ -15,9 +15,9 @@ struct PaneAttentionDismissFlashTests {
         return view
     }
 
-    private static func update(_ view: PaneOverlayView, mark: AttentionMark?, readByEntry: Bool) {
+    private static func update(_ view: PaneOverlayView, mark: AttentionMark?, readByEntry: Bool, animated: Bool = true) {
         view.update(showsRing: false, dim: 0, focusRing: FocusRingSettings(), border: PaneOverlayView.Border(shows: false),
-                    attention: mark, attentionSettings: AttentionSettings(), readByEntry: readByEntry, animated: true)
+                    attention: mark, attentionSettings: AttentionSettings(), readByEntry: readByEntry, animated: animated)
     }
 
     @Test func aNewNotificationShowsASteadyRing() {
@@ -35,6 +35,14 @@ struct PaneAttentionDismissFlashTests {
         Self.update(view, mark: nil, readByEntry: true)
         #expect(view.attentionAnimationKeys.contains("attention-dismiss"), "the ring went away without its flash")
         #expect(view.attentionOpacity == 0, "the ring stays after the flash")
+    }
+
+    @Test func goingIntoThePaneBlinksEvenWhenLayoutMotionIsDisabled() {
+        Motion.reduceMotionOverride = false
+        defer { Motion.reduceMotionOverride = nil }
+        let view = Self.overlay(marked: true)
+        Self.update(view, mark: nil, readByEntry: true, animated: false)
+        #expect(view.attentionAnimationKeys.contains("attention-dismiss"), "the click read lost its blink when layout animation was disabled")
     }
 
     @Test func aRingClearedAnyOtherWayFadesWithoutAFlash() {

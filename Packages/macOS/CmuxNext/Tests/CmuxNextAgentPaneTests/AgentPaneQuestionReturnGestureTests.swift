@@ -44,6 +44,40 @@ struct AgentPaneQuestionReturnGestureTests {
         #expect(view.questionKeyBinding == cached)
     }
 
+    /// A page built again (a release under memory pressure, a cold chat open) with a question already
+    /// waiting: the owner's bind came before the Chromium setup ended, found no channel, and no later
+    /// question change asked again. Return in the typed answer then reached the page as a plain key
+    /// and came back "Couldn't send your answer. Click the choice again to apply it." (2026-12-06).
+    @Test func aQuestionWaitingBeforeTheChromiumSetupEndsIsBoundWhenTheChannelIsReady() async throws {
+        let server = AcpmuxStandInServer()
+        try await server.start()
+        defer { server.stop() }
+        let source = try #require(AgentPageTestRoot.page)
+        let hosting = FakeChromiumHosting()
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        hosting.beforeMaking = { for await _ in gate { return } }
+        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s"),
+                                             source: .bundled(source), pageHost: true, chromium: hosting))
+        let page = try #require(view.page)
+        let window = NSWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { view.close(); window.close() }
+        _ = try await view.model.transport.open(AcpmuxConnection(url: server.url, dashboardToken: "t", localAppToken: nil))
+        let pending = try #require(try JSONSerialization.jsonObject(
+            with: Data(AgentPaneRelayedAllowTests.pendingQuestion().utf8)) as? [String: Any])
+        view.model.transport.decisions.observe(pending, replyTo: nil)
+        view.refreshQuestionKeyBinding()
+        // The owner's cache is set only when a bind found a channel, and stays set after the fake's
+        // install fails (its frame tree has no frame), unlike the channel's own targets.
+        #expect(view.questionKeyBinding == nil, "the Chromium page is still being made")
+        release.yield()
+        await page.chromiumStart?.value
+        for _ in 0..<100 where view.questionKeyBinding == nil { await Task.yield() }
+        #expect(view.questionKeyBinding?.contexts.keys.contains("p1") == true,
+                "the channel became ready and nothing bound the waiting question")
+    }
+
     @Test func pageVisibilityRevokesTheOwnersCachedBindingAndRequiresANewReturn() throws {
         let source = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "s"),
@@ -179,7 +213,7 @@ struct AgentPaneQuestionReturnGestureTests {
         // onReply, but still needs the host's error and a fresh attempt rather than silence.
         let tooLong: [String: Any] = ["jsonrpc": "2.0", "id": "question-key-too-long", "method": method, "params": [
             "sessionId": "s", "permissionId": "p1", "optionId": "yes",
-            "answers": ["q1": String(repeating: "x", count: AcpmuxPaneMethods.maximumAnswerBytes + 1)],
+            "answers": ["q1": String(repeating: "x", count: AcpmuxPaneMethods.answerBounds.valueBytes + 1)],
         ]]
         transport.submitQuestionKeyReply(connection: connection, requestID: "question-key-too-long", target: target,
                                          frame: try #require(AcpmuxRequestIds.encode(tooLong)))

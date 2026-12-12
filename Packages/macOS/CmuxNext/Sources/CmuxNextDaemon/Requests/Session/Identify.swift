@@ -1,6 +1,6 @@
 import Foundation
 
-public struct DaemonIdentity: Sendable, Hashable, Decodable {
+public nonisolated struct DaemonIdentity: Sendable, Hashable, Decodable {
     public var app: String
     public var version: String
     public var buildCommit: String?
@@ -29,6 +29,9 @@ public struct DaemonIdentity: Sendable, Hashable, Decodable {
     /// The SF Symbol of the kind of device the owner runs on (`machine_symbol`: `macmini`,
     /// `server.rack`; cmux-device-kind names it); nil on older daemons.
     public var machineSymbol: String?
+    /// The kind of device the owner runs on (`machine_device`: `macbook`, `mac-mini`; cmux-device-kind
+    /// names it): what this Mac tells the device hub it is. Nil on older daemons.
+    public var machineDevice: String?
     /// The host name the daemon runs on (`session-identity-v1`); nil on older daemons.
     public var machineName: String?
     /// Authenticated local screen worker UUID; independent of machine, mesh, and session IDs.
@@ -117,6 +120,7 @@ public struct DaemonIdentity: Sendable, Hashable, Decodable {
         case machinePlatform = "machine_platform"
         case machineCapabilities = "machine_capabilities"
         case machineSymbol = "machine_symbol"
+        case machineDevice = "machine_device"
         case machineName = "machine_name"
         case screenDeviceID = "screen_device_id"
         case workspaceRevision = "workspace_revision"
@@ -145,6 +149,7 @@ public struct DaemonIdentity: Sendable, Hashable, Decodable {
         machinePlatform = try c.decodeIfPresent(MachineCatalogPlatform.self, forKey: .machinePlatform)
         machineCapabilities = try c.decodeIfPresent([String].self, forKey: .machineCapabilities) ?? []
         machineSymbol = (try? c.decodeIfPresent(String.self, forKey: .machineSymbol)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        machineDevice = (try? c.decodeIfPresent(String.self, forKey: .machineDevice)).flatMap { $0 }.flatMap { $0.isEmpty ? nil : $0 }
         machineName = try c.decodeIfPresent(String.self, forKey: .machineName).flatMap { $0.isEmpty ? nil : $0 }
         screenDeviceID = Self.normalizedScreenDeviceID(try c.decodeIfPresent(String.self, forKey: .screenDeviceID))
         generation = try c.decode(DaemonGeneration.self, forKey: .generation)
@@ -153,15 +158,6 @@ public struct DaemonIdentity: Sendable, Hashable, Decodable {
         launchSnapshotPath = try? c.decodeIfPresent(String.self, forKey: .launchSnapshotPath)
         cliPath = (try? c.decodeIfPresent(String.self, forKey: .cliPath)).flatMap { $0 }.flatMap { $0.hasPrefix("/") ? $0 : nil }
     }
-}
-
-public struct IdentifyRequest: DaemonRequest {
-    public typealias Response = DaemonIdentity
-    public static let command = "identify"
-    /// Explicit owner metadata; omission keeps the original raw response shape.
-    public var machineMetadata: Bool?
-    public init(machineMetadata: Bool? = nil) { self.machineMetadata = machineMetadata }
-    private enum CodingKeys: String, CodingKey { case machineMetadata = "machine_metadata" }
 }
 
 public struct SetClientInfoRequest: DaemonRequest {

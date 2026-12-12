@@ -23,14 +23,10 @@ function sample(width: number, height: number): string {
 function PictureCropGallery({ width, height, crop: initial = CENTERED }: Props) {
   const [strings] = useState(() => createStrings(table));
   const [crop, setCrop] = useState(initial);
+  // stable-ref-read: `strings` is built once from a fixed table, and `t` is pure.
+  const labels = { zoom: strings.t("chief.picture.zoom"), hint: strings.t("chief.picture.cropHint") };
   return (
-    <PictureCrop
-      url={sample(width, height)}
-      size={{ width, height }}
-      crop={crop}
-      onChange={setCrop}
-      labels={{ zoom: strings.t("chief.picture.zoom"), hint: strings.t("chief.picture.cropHint") }}
-    />
+    <PictureCrop url={sample(width, height)} size={{ width, height }} crop={crop} onChange={setCrop} labels={labels} />
   );
 }
 

@@ -1,33 +1,31 @@
 {
   "version": 1,
   "counts": {
-    "verbs": 887,
-    "mcp": 803
+    "verbs": 913,
+    "mcp": 835
   },
   "nouns": [
     {
       "noun": "accounts",
       "verbs": [
         {
-          "command": "cmux accounts connect",
-          "title": "Connect Account to CodeRouter…",
-          "id": "accounts.connect",
-          "mcp": false,
-          "mcpTool": null
+          "command": "cmux accounts create-team",
+          "title": "Create Team…",
+          "id": "accounts.createTeam",
+          "mcp": true,
+          "mcpTool": "app_accounts_create_team"
         },
         {
           "command": "cmux accounts github-connect",
           "title": "Connect GitHub",
           "id": "accounts.githubConnect",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux accounts reauth",
           "title": "Re-authenticate Provider…",
           "id": "accounts.reauthenticate",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux accounts refresh",
@@ -37,18 +35,30 @@
           "mcpTool": "app_accounts_refresh"
         },
         {
-          "command": "cmux accounts remove",
-          "title": "Remove Account from CodeRouter",
-          "id": "accounts.remove",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
           "command": "cmux accounts show",
           "title": "Accounts…",
           "id": "accounts.show",
           "mcp": true,
           "mcpTool": "app_accounts_show"
+        }
+      ]
+    },
+    {
+      "noun": "action",
+      "verbs": [
+        {
+          "command": "cmux action appearance-background-follow-desktop",
+          "title": "Follow Desktop Wallpaper",
+          "id": "appearance.background.followDesktop",
+          "mcp": true,
+          "mcpTool": "app_action_appearance_background_follow_desktop"
+        },
+        {
+          "command": "cmux action customize-reset",
+          "title": "Reset Element to Defaults",
+          "id": "customize.reset",
+          "mcp": true,
+          "mcpTool": "app_action_customize_reset"
         }
       ]
     },
@@ -66,8 +76,7 @@
           "command": "cmux agent actual-size",
           "title": "Agent Chat: Actual Size",
           "id": "agentPaneZoomReset",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux agent add-harness",
@@ -105,11 +114,32 @@
           "mcpTool": "app_agent_continue_after_error"
         },
         {
+          "command": "cmux agent copy-cwd-path",
+          "title": "Copy Chat Folder Path",
+          "id": "agentPane.copyCwdPath",
+          "mcp": true,
+          "mcpTool": "app_agent_copy_cwd_path"
+        },
+        {
+          "command": "cmux agent deliver-secrets",
+          "title": "Give Secrets to This Chat…",
+          "id": "agentPane.deliverSecrets",
+          "mcp": true,
+          "mcpTool": "app_agent_deliver_secrets"
+        },
+        {
           "command": "cmux agent edit-instructions",
           "title": "Edit Project Instructions…",
           "id": "agentPane.editInstructions",
           "mcp": true,
           "mcpTool": "app_agent_edit_instructions"
+        },
+        {
+          "command": "cmux agent forget-computer-use-approval",
+          "title": "Forget a Computer Use Approval",
+          "id": "computerUse.approval.forget",
+          "mcp": true,
+          "mcpTool": "app_agent_forget_computer_use_approval"
         },
         {
           "command": "cmux agent fork-conversation",
@@ -231,6 +261,20 @@
           "mcpTool": "app_agent_open"
         },
         {
+          "command": "cmux agent open-cwd-in",
+          "title": "Open Chat Folder In…",
+          "id": "agentPane.openCwdInApp",
+          "mcp": true,
+          "mcpTool": "app_agent_open_cwd_in"
+        },
+        {
+          "command": "cmux agent open-cwd-in-editor",
+          "title": "Open Chat Folder in Editor",
+          "id": "agentPane.openCwdInEditor",
+          "mcp": true,
+          "mcpTool": "app_agent_open_cwd_in_editor"
+        },
+        {
           "command": "cmux agent open-cwd-in-terminal",
           "title": "Open Chat Folder in Terminal",
           "id": "agentPane.openCwdInTerminal",
@@ -292,6 +336,13 @@
           "id": "agentPane.runInBackground",
           "mcp": true,
           "mcpTool": "app_agent_run_in_background"
+        },
+        {
+          "command": "cmux agent set-computer-use-approval",
+          "title": "Change a Computer Use Approval",
+          "id": "computerUse.approval.set",
+          "mcp": true,
+          "mcpTool": "app_agent_set_computer_use_approval"
         },
         {
           "command": "cmux agent set-effort",
@@ -399,6 +450,13 @@
           "mcpTool": "app_agent_toggle_session_info"
         },
         {
+          "command": "cmux agent toggle-session-recap",
+          "title": "Session Recap",
+          "id": "agentPane.toggleSessionRecap",
+          "mcp": true,
+          "mcpTool": "app_agent_toggle_session_recap"
+        },
+        {
           "command": "cmux agent toggle-side-tabs",
           "title": "Toggle Tabs Beside Chat",
           "id": "agentPane.toggleSideTabs",
@@ -423,15 +481,13 @@
           "command": "cmux agent zoom-in",
           "title": "Agent Chat: Zoom In",
           "id": "agentPaneZoomIn",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux agent zoom-out",
           "title": "Agent Chat: Zoom Out",
           "id": "agentPaneZoomOut",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         }
       ]
     },
@@ -463,8 +519,21 @@
           "command": "cmux app keep-mac-awake",
           "title": "Keep Mac Awake",
           "id": "keepMacAwake",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
+        },
+        {
+          "command": "cmux app key-mode-enter",
+          "title": "Enter Key Mode…",
+          "id": "keyMode.enter",
+          "mcp": true,
+          "mcpTool": "app_key_mode_enter"
+        },
+        {
+          "command": "cmux app key-mode-exit",
+          "title": "Exit Key Mode",
+          "id": "keyMode.exit",
+          "mcp": true,
+          "mcpTool": "app_key_mode_exit"
         },
         {
           "command": "cmux app merge-all-windows",
@@ -498,29 +567,37 @@
           "command": "cmux app quit",
           "title": "Quit cmux",
           "id": "quit",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
+        },
+        {
+          "command": "cmux app quit-completely",
+          "title": "Quit Completely",
+          "id": "quitCompletely",
+          "mcp": false
         },
         {
           "command": "cmux app quit-end-everything",
           "title": "Quit and End Everything",
           "id": "quitEndEverything",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux app quit-end-sessions",
           "title": "Quit and End Sessions, Keep Layout",
           "id": "quitEndSessions",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux app quit-keep-sessions",
           "title": "Quit and Keep Sessions",
           "id": "quitKeepSessions",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
+        },
+        {
+          "command": "cmux app relaunch",
+          "title": "Relaunch and Keep Sessions",
+          "id": "relaunchKeepSessions",
+          "mcp": false
         },
         {
           "command": "cmux app run-command",
@@ -641,6 +718,18 @@
           "id": "automations.show",
           "mcp": true,
           "mcpTool": "app_automation_show_page"
+        }
+      ]
+    },
+    {
+      "noun": "avatar",
+      "verbs": [
+        {
+          "command": "cmux avatar set",
+          "title": "Set My Picture…",
+          "id": "home.setMyAvatar",
+          "mcp": true,
+          "mcpTool": "app_avatar_set"
         }
       ]
     },
@@ -796,8 +885,7 @@
           "command": "cmux browser disable",
           "title": "Disable cmux Browser",
           "id": "palette.disableBrowser",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux browser edit-source",
@@ -810,8 +898,7 @@
           "command": "cmux browser enable",
           "title": "Enable cmux Browser",
           "id": "palette.enableBrowser",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux browser fit",
@@ -1200,11 +1287,11 @@
       "noun": "chief",
       "verbs": [
         {
-          "command": "cmux chief look-at-screen",
-          "title": "Chief: Look at Screen Now",
-          "id": "chief.screenShare.look",
+          "command": "cmux chief adopt",
+          "title": "Make This Agent a Chief",
+          "id": "agentPane.adoptAsChief",
           "mcp": true,
-          "mcpTool": "app_chief_look_at_screen"
+          "mcpTool": "app_chief_adopt"
         },
         {
           "command": "cmux chief memory",
@@ -1212,27 +1299,6 @@
           "id": "chief.openMemoryInspector",
           "mcp": true,
           "mcpTool": "app_chief_memory"
-        },
-        {
-          "command": "cmux chief share-screen",
-          "title": "Share Screen with Chief",
-          "id": "chief.screenShare.start",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux chief stop-sharing-screen",
-          "title": "Stop Sharing Screen with Chief",
-          "id": "chief.screenShare.stop",
-          "mcp": true,
-          "mcpTool": "app_chief_stop_sharing_screen"
-        },
-        {
-          "command": "cmux chief toggle-screen-share",
-          "title": "Chief: Toggle Screen Sharing",
-          "id": "chief.screenShare.toggle",
-          "mcp": false,
-          "mcpTool": null
         }
       ]
     },
@@ -1292,6 +1358,20 @@
           "id": "cloudBringBack",
           "mcp": true,
           "mcpTool": "app_cloud_bring_back"
+        },
+        {
+          "command": "cmux cloud chief-computer",
+          "title": "Use Chief’s Own Computer…",
+          "id": "cloud.chiefComputer",
+          "mcp": true,
+          "mcpTool": "app_cloud_chief_computer"
+        },
+        {
+          "command": "cmux cloud computer-control",
+          "title": "Chief Computer Control…",
+          "id": "cloud.computerControl",
+          "mcp": true,
+          "mcpTool": "app_cloud_computer_control"
         },
         {
           "command": "cmux cloud copy-session-link",
@@ -1689,15 +1769,13 @@
           "command": "cmux cloud sign-in",
           "title": "Sign In",
           "id": "palette.auth.signIn",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux cloud sign-out",
           "title": "Sign Out",
           "id": "palette.auth.signOut",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux cloud snapshot-machine",
@@ -1888,36 +1966,31 @@
           "command": "cmux density create",
           "title": "New Custom Density…",
           "id": "appearance.density.create",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux density set",
           "title": "Set Density…",
           "id": "appearance.density.set",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux density use-cozy",
           "title": "Density: Default",
           "id": "appearance.density.cozy",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux density use-spacious",
           "title": "Density: Spacious",
           "id": "appearance.density.spacious",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux density use-ultra-compact",
           "title": "Density: Ultra-compact",
           "id": "appearance.density.ultraCompact",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         }
       ]
     },
@@ -2066,6 +2139,18 @@
       ]
     },
     {
+      "noun": "harness",
+      "verbs": [
+        {
+          "command": "cmux harness disable",
+          "title": "Disable Folder Agent…",
+          "id": "agent.harness.disableFolder",
+          "mcp": true,
+          "mcpTool": "app_harness_disable"
+        }
+      ]
+    },
+    {
       "noun": "history",
       "verbs": [
         {
@@ -2182,8 +2267,7 @@
           "command": "cmux home invite",
           "title": "Invite to cmux-next…",
           "id": "home.invite",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux home invite-to-team",
@@ -2263,6 +2347,13 @@
           "mcpTool": "app_home_send"
         },
         {
+          "command": "cmux home setup",
+          "title": "Set Up cmux…",
+          "id": "home.showSetup",
+          "mcp": true,
+          "mcpTool": "app_home_setup"
+        },
+        {
           "command": "cmux home show-hidden",
           "title": "Show Hidden Conversations",
           "id": "home.showHiddenConversations",
@@ -2278,14 +2369,14 @@
         },
         {
           "command": "cmux home switch-view",
-          "title": "Switch Home View",
+          "title": "Switch Chief View",
           "id": "home.switchView",
           "mcp": true,
           "mcpTool": "app_home_switch_view"
         },
         {
           "command": "cmux home tab",
-          "title": "Open Home in Tab",
+          "title": "Open Chief in Tab",
           "id": "home.tab",
           "mcp": true,
           "mcpTool": "app_home_tab"
@@ -2388,6 +2479,27 @@
           "mcpTool": "app_machine_doctor"
         },
         {
+          "command": "cmux machine port-close",
+          "title": "Stop Forwarding Port…",
+          "id": "machine.portClose",
+          "mcp": true,
+          "mcpTool": "app_machine_port_close"
+        },
+        {
+          "command": "cmux machine port-forward",
+          "title": "Forward Port…",
+          "id": "machine.portForward",
+          "mcp": true,
+          "mcpTool": "app_machine_port_forward"
+        },
+        {
+          "command": "cmux machine port-list",
+          "title": "List Forwarded Ports",
+          "id": "machine.portList",
+          "mcp": true,
+          "mcpTool": "app_machine_port_list"
+        },
+        {
           "command": "cmux machine reconnect",
           "title": "Reconnect",
           "id": "machine.reconnect",
@@ -2457,8 +2569,7 @@
           "command": "cmux notification clear-after-timeout",
           "title": "Clear Notifications After a Timeout",
           "id": "notifications.dismissal.timeout",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux notification clear-all",
@@ -2471,29 +2582,25 @@
           "command": "cmux notification clear-on-click",
           "title": "Clear Notifications on Click",
           "id": "notifications.dismissal.click",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux notification clear-on-focus",
           "title": "Clear Notifications on Focus",
           "id": "notifications.dismissal.focus",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux notification clear-when-opened",
           "title": "Clear Notifications Only When Opened",
           "id": "notifications.dismissal.explicit",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux notification clear-when-typing",
           "title": "Clear Notifications When Typing",
           "id": "notifications.dismissal.keystroke",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux notification import-sound",
@@ -2513,8 +2620,7 @@
           "command": "cmux notification never-clear-automatically",
           "title": "Never Clear Notifications Automatically",
           "id": "notifications.dismissal.never",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux notification preview-sound",
@@ -2555,8 +2661,7 @@
           "command": "cmux notification toggle-banners",
           "title": "Notification Banners",
           "id": "notifications.toggleBanners",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux notification toggle-workspace-mute",
@@ -2642,6 +2747,13 @@
           "id": "pane.moveToNewWorkspace",
           "mcp": true,
           "mcpTool": "app_pane_move_to_new_workspace"
+        },
+        {
+          "command": "cmux pane move-to-workspace",
+          "title": "Move Pane to Workspace…",
+          "id": "pane.moveToWorkspace",
+          "mcp": true,
+          "mcpTool": "app_pane_move_to_workspace"
         },
         {
           "command": "cmux pane new-agent-chat-above",
@@ -2803,6 +2915,13 @@
           "id": "newColumnLeft",
           "mcp": true,
           "mcpTool": "app_pane_new_column_left"
+        },
+        {
+          "command": "cmux pane new-floating",
+          "title": "New Floating Pane",
+          "id": "newFloatingPane",
+          "mcp": true,
+          "mcpTool": "app_pane_new_floating"
         },
         {
           "command": "cmux pane new-row",
@@ -3092,6 +3211,13 @@
           "mcpTool": "app_pane_toggle_canvas_layout"
         },
         {
+          "command": "cmux pane toggle-floating",
+          "title": "Float Pane",
+          "id": "toggleFloatingPane",
+          "mcp": true,
+          "mcpTool": "app_pane_toggle_floating"
+        },
+        {
           "command": "cmux pane toggle-tab-bar",
           "title": "Show Tab Bar",
           "id": "pane.toggleTabBar",
@@ -3263,6 +3389,18 @@
           "id": "phone.ui",
           "mcp": true,
           "mcpTool": "app_phone_ui"
+        }
+      ]
+    },
+    {
+      "noun": "presence",
+      "verbs": [
+        {
+          "command": "cmux presence live-toggle",
+          "title": "Toggle Live",
+          "id": "presence.live.toggle",
+          "mcp": true,
+          "mcpTool": "app_presence_live_toggle"
         }
       ]
     },
@@ -3660,22 +3798,51 @@
           "command": "cmux settings always-center-focused-column",
           "title": "Always Center Focused Column",
           "id": "layout.centerFocusedColumn.always",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
+        },
+        {
+          "command": "cmux settings appearance-dark",
+          "title": "Appearance: Dark",
+          "id": "appearance.mode.dark",
+          "mcp": false
+        },
+        {
+          "command": "cmux settings appearance-light",
+          "title": "Appearance: Light",
+          "id": "appearance.mode.light",
+          "mcp": false
+        },
+        {
+          "command": "cmux settings appearance-system",
+          "title": "Appearance: Match System",
+          "id": "appearance.mode.system",
+          "mcp": false
+        },
+        {
+          "command": "cmux settings background-fill",
+          "title": "Background: Fill Window",
+          "id": "appearance.background.fill",
+          "mcp": true,
+          "mcpTool": "app_settings_background_fill"
+        },
+        {
+          "command": "cmux settings background-fit",
+          "title": "Background: Fit Window",
+          "id": "appearance.background.fit",
+          "mcp": true,
+          "mcpTool": "app_settings_background_fit"
         },
         {
           "command": "cmux settings base-keymap",
           "title": "Base Keymap…",
           "id": "palette.shortcutKeymap",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings center-focused-column-on-overflow",
           "title": "Center Focused Column on Overflow",
           "id": "layout.centerFocusedColumn.onOverflow",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings change-background",
@@ -3716,15 +3883,13 @@
           "command": "cmux settings install-available-update",
           "title": "Install Available Update",
           "id": "palette.applyUpdateIfAvailable",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings install-cli-in-path",
           "title": "Install cmux CLI in PATH",
           "id": "palette.installCLI",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings install-earlier-nightly",
@@ -3772,15 +3937,13 @@
           "command": "cmux settings make-default-browser",
           "title": "Make cmux the Default Browser",
           "id": "palette.makeDefaultBrowser",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings make-default-terminal",
           "title": "Make cmux the Default Terminal",
           "id": "palette.makeDefaultTerminal",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings open-links-in-cmux-browser",
@@ -3814,8 +3977,7 @@
           "command": "cmux settings restart-cli-listener",
           "title": "Restart CLI Listener",
           "id": "palette.restartSocketListener",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings restart-server",
@@ -3828,15 +3990,13 @@
           "command": "cmux settings rollback-update",
           "title": "Roll Back to Previous Version…",
           "id": "updates.rollback",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings scroll-columns-minimally",
           "title": "Scroll Columns Minimally",
           "id": "layout.centerFocusedColumn.never",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings show-announcements",
@@ -3849,8 +4009,7 @@
           "command": "cmux settings show-crash-logs",
           "title": "Show Crash Logs",
           "id": "help.showCrashLogs",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings sign-in-pages-follow-link-settings",
@@ -3863,8 +4022,7 @@
           "command": "cmux settings switch-update-channel",
           "title": "Switch Update Channel…",
           "id": "palette.switchAppChannel",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-agent-cursor-animations",
@@ -3884,15 +4042,13 @@
           "command": "cmux settings toggle-column-scrollbar",
           "title": "Column Scroll Bar",
           "id": "layout.toggleStripScrollbar",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-focus-ring",
           "title": "Focus Ring",
           "id": "focusRing.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-highlight-and-color-animations",
@@ -3926,15 +4082,13 @@
           "command": "cmux settings toggle-new-tab-animations",
           "title": "New Tab Animations",
           "id": "appearance.animations.newTab.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-new-workspace-animations",
           "title": "New Workspace Animations",
           "id": "appearance.animations.newWorkspace.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-pane-and-window-animations",
@@ -3947,29 +4101,25 @@
           "command": "cmux settings toggle-pane-border",
           "title": "Pane Borders",
           "id": "appearance.paneBorder.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-pane-corners",
           "title": "Rounded Pane Corners",
           "id": "appearance.paneCorners.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-pane-padding",
           "title": "Pane Padding",
           "id": "appearance.panePadding.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-setting",
           "title": "Toggle Setting…",
           "id": "palette.toggleSetting",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-sidebar-animations",
@@ -3982,8 +4132,7 @@
           "command": "cmux settings toggle-single-pane-focus-ring",
           "title": "Focus Ring for a Single Pane",
           "id": "focusRing.singlePane.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-spinner-and-progress-animations",
@@ -4003,8 +4152,7 @@
           "command": "cmux settings toggle-thick-pane-borders",
           "title": "Thick Pane Borders",
           "id": "appearance.paneBorderWidth.toggle",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings toggle-web-page-animations",
@@ -4017,92 +4165,86 @@
           "command": "cmux settings turn-off-animations",
           "title": "Turn Off Animations",
           "id": "appearance.animationSpeed.off",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings turn-off-tab-hibernation",
           "title": "Turn Off Tab Hibernation",
           "id": "browser.hibernation.off",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings uninstall-cli-from-path",
           "title": "Uninstall cmux CLI from PATH",
           "id": "palette.uninstallCLI",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
+        },
+        {
+          "command": "cmux settings update-status",
+          "title": "Update Status",
+          "id": "updates.status",
+          "mcp": true,
+          "mcpTool": "app_settings_update_status"
         },
         {
           "command": "cmux settings use-aggressive-tab-hibernation",
           "title": "Hibernate Hidden Tabs After 10 Minutes",
           "id": "browser.hibernation.aggressive",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-chromium-by-default",
           "title": "Use Chromium for New Browser Tabs",
           "id": "browser.defaultEngine.chromium",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-comfortable-density",
           "title": "Density: Comfortable",
           "id": "appearance.density.comfortable",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-compact-density",
           "title": "Density: Compact",
           "id": "appearance.density.compact",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-fast-animations",
           "title": "Use Fast Animations",
           "id": "appearance.animationSpeed.fast",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-glow-focus-style",
           "title": "Use Glow Focus Style",
           "id": "focusRing.style.glow",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-minimal-titlebar",
           "title": "Use Minimal Titlebar",
           "id": "appearance.titlebar.minimal",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-moderate-tab-hibernation",
           "title": "Hibernate Hidden Tabs After 30 Minutes",
           "id": "browser.hibernation.moderate",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-normal-animations",
           "title": "Use Normal Animations",
           "id": "appearance.animationSpeed.normal",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-ring-focus-style",
           "title": "Use Ring Focus Style",
           "id": "focusRing.style.ring",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-scrolling-tabs",
@@ -4122,22 +4264,19 @@
           "command": "cmux settings use-standard-titlebar",
           "title": "Use Standard Titlebar",
           "id": "appearance.titlebar.standard",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-theme-pane-border-color",
           "title": "Use Theme Color for Pane Borders",
           "id": "appearance.paneBorderColor.reset",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings use-webkit-by-default",
           "title": "Use WebKit for New Browser Tabs",
           "id": "browser.defaultEngine.webkit",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux settings view-hang-report",
@@ -4154,74 +4293,22 @@
           "mcpTool": "app_settings_whats_new"
         },
         {
-          "command": "cmux settings window-style-bare",
-          "title": "Window Style: Bare",
-          "id": "appearance.chromeStyle.bare",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-blocks",
-          "title": "Window Style: Blocks",
-          "id": "appearance.chromeStyle.blocks",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-card",
-          "title": "Window Style: Card",
-          "id": "appearance.chromeStyle.card",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-card-outlined",
-          "title": "Window Style: Card with Outlines",
-          "id": "appearance.chromeStyle.cardOutlined",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-default",
-          "title": "Window Style: Default",
-          "id": "appearance.chromeStyle.default",
-          "mcp": false,
-          "mcpTool": null
+          "command": "cmux settings window-style-connected-tab-sheet",
+          "title": "Window Style: Connected Tab Sheet",
+          "id": "appearance.chromeStyle.connectedTabSheet",
+          "mcp": false
         },
         {
           "command": "cmux settings window-style-flat",
           "title": "Window Style: Flat",
           "id": "appearance.chromeStyle.flat",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
-          "command": "cmux settings window-style-flat-sidebar-line",
-          "title": "Window Style: Flat with Sidebar Line",
-          "id": "appearance.chromeStyle.flatSidebarLine",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-floating",
-          "title": "Window Style: Floating Panes",
-          "id": "appearance.chromeStyle.floating",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-panes",
-          "title": "Window Style: Panes",
-          "id": "appearance.chromeStyle.panes",
-          "mcp": false,
-          "mcpTool": null
-        },
-        {
-          "command": "cmux settings window-style-two-tone",
-          "title": "Window Style: Two-Tone",
-          "id": "appearance.chromeStyle.twoTone",
-          "mcp": false,
-          "mcpTool": null
+          "command": "cmux settings window-style-shell",
+          "title": "Window Style: Shell",
+          "id": "appearance.chromeStyle.shell",
+          "mcp": false
         }
       ]
     },
@@ -4277,7 +4364,7 @@
       "verbs": [
         {
           "command": "cmux sidebar add-home",
-          "title": "Add Home to Sidebar",
+          "title": "Show Chief",
           "id": "sidebar.home.add",
           "mcp": true,
           "mcpTool": "app_sidebar_add_home"
@@ -4321,8 +4408,7 @@
           "command": "cmux sidebar disable-minimal-mode",
           "title": "Disable Minimal Mode",
           "id": "palette.disableMinimalMode",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux sidebar edit-checklist-item",
@@ -4335,8 +4421,7 @@
           "command": "cmux sidebar enable-minimal-mode",
           "title": "Enable Minimal Mode",
           "id": "palette.enableMinimalMode",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux sidebar hide-app",
@@ -4410,7 +4495,7 @@
         },
         {
           "command": "cmux sidebar remove-home",
-          "title": "Remove Home from Sidebar",
+          "title": "Hide Chief",
           "id": "sidebar.home.remove",
           "mcp": true,
           "mcpTool": "app_sidebar_remove_home"
@@ -4545,8 +4630,7 @@
           "command": "cmux sidebar toggle-match-terminal-background",
           "title": "Match Terminal Background",
           "id": "palette.toggleMatchTerminalBackground",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux sidebar toggle-section-space",
@@ -5433,13 +5517,6 @@
           "mcpTool": "app_terminal_clear_screen_keep_scrollback"
         },
         {
-          "command": "cmux terminal clear-theme",
-          "title": "Reset Terminal Theme",
-          "id": "terminal.clearTheme",
-          "mcp": true,
-          "mcpTool": "app_terminal_clear_theme"
-        },
-        {
           "command": "cmux terminal fix-last-command",
           "title": "Fix Last Command with Agent",
           "id": "terminal.fixLastCommand",
@@ -5459,6 +5536,13 @@
           "id": "palette.terminalOpenDirectory",
           "mcp": true,
           "mcpTool": "app_terminal_open_current_directory_in"
+        },
+        {
+          "command": "cmux terminal pin-tail",
+          "title": "Show Last Line in Sidebar",
+          "id": "terminal.pinTail",
+          "mcp": true,
+          "mcpTool": "app_terminal_pin_tail"
         },
         {
           "command": "cmux terminal reconnect-pane",
@@ -5501,13 +5585,25 @@
           "id": "resumeCommandSet",
           "mcp": true,
           "mcpTool": "app_terminal_set_resume_command"
+        }
+      ]
+    },
+    {
+      "noun": "wallpaper",
+      "verbs": [
+        {
+          "command": "cmux wallpaper back",
+          "title": "Switch to Previous Background",
+          "id": "appearance.previousBackground",
+          "mcp": true,
+          "mcpTool": "app_wallpaper_back"
         },
         {
-          "command": "cmux terminal set-theme",
-          "title": "Set Terminal Theme…",
-          "id": "terminal.setTheme",
+          "command": "cmux wallpaper recent",
+          "title": "Recent Backgrounds…",
+          "id": "appearance.recentBackgrounds",
           "mcp": true,
-          "mcpTool": "app_terminal_set_theme"
+          "mcpTool": "app_wallpaper_recent"
         }
       ]
     },
@@ -5658,6 +5754,13 @@
           "id": "workspace.archiveOthersInGroup",
           "mcp": true,
           "mcpTool": "app_workspace_archive_others_in_group"
+        },
+        {
+          "command": "cmux workspace archive-settled",
+          "title": "Archive Settled Chats",
+          "id": "workspace.archiveSettled",
+          "mcp": true,
+          "mcpTool": "app_workspace_archive_settled"
         },
         {
           "command": "cmux workspace archive-unarchive",
@@ -5817,8 +5920,7 @@
           "command": "cmux workspace import-classic",
           "title": "Import Workspaces from Classic cmux",
           "id": "workspace.importClassic",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux workspace mark-as-done",
@@ -6010,6 +6112,27 @@
           "mcpTool": "app_workspace_open_folder_in_vs_code_inline"
         },
         {
+          "command": "cmux workspace open-in",
+          "title": "Open Workspace In…",
+          "id": "workspace.openInApp",
+          "mcp": true,
+          "mcpTool": "app_workspace_open_in"
+        },
+        {
+          "command": "cmux workspace open-in-editor",
+          "title": "Open Workspace in Editor",
+          "id": "workspace.openInEditor",
+          "mcp": true,
+          "mcpTool": "app_workspace_open_in_editor"
+        },
+        {
+          "command": "cmux workspace open-terminal-here",
+          "title": "Open Terminal in Workspace Folder",
+          "id": "workspace.openTerminalHere",
+          "mcp": true,
+          "mcpTool": "app_workspace_open_terminal_here"
+        },
+        {
           "command": "cmux workspace open-todo-pane",
           "title": "Open Todo Pane",
           "id": "palette.openWorkspaceTodoPane",
@@ -6097,8 +6220,7 @@
           "command": "cmux workspace set-remote-localhost",
           "title": "Set Workspace Localhost…",
           "id": "workspace.setRemoteLocalhost",
-          "mcp": false,
-          "mcpTool": null
+          "mcp": false
         },
         {
           "command": "cmux workspace set-status",
@@ -6466,8 +6588,8 @@
     }
   ],
   "mcpExempt": {
-    "credentials": 7,
-    "endsApp": 4,
-    "systemChange": 73
+    "credentials": 5,
+    "endsApp": 6,
+    "systemChange": 67
   }
 }

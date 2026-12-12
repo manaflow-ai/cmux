@@ -1,6 +1,7 @@
 public import Foundation
 public import Observation
 public import CmuxNextDesign
+import CmuxNextCompat
 
 /// Input and output of the layout engine for one workspace.
 ///
@@ -20,8 +21,14 @@ public final class LayoutModel {
     public private(set) var activeScreenID: ScreenID?
     /// The focused pane. Client-local; drives the focus ring and column reveal.
     public private(set) var focusedPane: PaneID?
-    /// Dims panes other than the focused one.
-    public var dimsInactivePanes = false
+    /// Pins `layout.fadeInactivePanes` (tests, the demo); nil follows cmux.json.
+    public var dimsInactivePanesOverride: Bool?
+    /// Dims panes other than the focused one (cmux.json `layout.fadeInactivePanes`): the
+    /// override, else the live setting while `followsDesignMetrics` is on, else off. Setting it pins it.
+    public var dimsInactivePanes: Bool {
+        get { dimsInactivePanesOverride ?? (followsDesignMetrics ? DesignSettings.shared.fadeInactivePanes : false) }
+        set { dimsInactivePanesOverride = newValue }
+    }
     /// Pins the column centering mode (tests, the demo); nil follows
     /// cmux.json `layout.centerFocusedColumn` through `DesignSettings`.
     public var centerFocusedColumnOverride: CenterFocusedColumn?
@@ -41,6 +48,7 @@ public final class LayoutModel {
     /// The daemon serves `rows-v1`: row heights and new rows may be sent.
     /// Without it no row op leaves the model (plans/cmux-next/rows.md).
     public var acceptsRowOps = false
+    public var atomicCloseSizing = false
     /// Pins `layout.rows` (tests, the demo); nil follows cmux.json.
     public var rowsEnabledOverride: Bool?
     /// Pins `layout.focusFollowsMouse` (tests, the demo); nil follows cmux.json.
@@ -100,12 +108,11 @@ public final class LayoutModel {
         _ = designStyleGeneration
         if let cachedStyle, cachedStyle.key == key { return cachedStyle.value }
         let design: LayoutStyle
-        if styleTrackingArmed {
+        if styleTracking != nil {
             // A tracking is live: it already watches every setting this reads.
             design = baseStyle.applyingDesignMetrics()
         } else {
-            styleTrackingArmed = true
-            design = withObservationTracking {
+            let tracked = CancellableTracking.track {
                 baseStyle.applyingDesignMetrics()
             } onChange: { [weak self] in
                 // A will-set: the new value is not stored yet. Drop the cache
@@ -115,6 +122,8 @@ public final class LayoutModel {
                 if Thread.isMainThread { MainActor.assumeIsolated { self?.cachedStyle = nil } } // main-proof: checked on this line
                 Task { @MainActor in self?.designStyleDidChange() }
             }
+            design = tracked.value
+            styleTracking = tracked.registration.held
         }
         let value = key.resolved(design: design)
         cachedStyle = (key, value)
@@ -137,11 +146,11 @@ public final class LayoutModel {
     /// `style` observe it.
     private var designStyleGeneration = 0
 
-    /// One tracking of the design settings is live at a time.
-    @ObservationIgnored private var styleTrackingArmed = false
+    /// One tracking of the design settings is live at a time; it ends with the model.
+    @ObservationIgnored private var styleTracking: CancellableTracking.Held?
 
     private func designStyleDidChange() {
-        styleTrackingArmed = false
+        styleTracking = nil
         cachedStyle = nil
         designStyleGeneration &+= 1
     }
@@ -149,10 +158,32 @@ public final class LayoutModel {
     /// Panes that need attention (an unread notification), with the mark
     /// the overlay draws. Set by the App from daemon unread state.
     public var attention: [PaneID: AttentionMark] = [:]
-    /// Panes whose mark the last `attention` change removed because the person
-    /// went into the pane (a click, a key, an open): their ring blinks out, as
-    /// cmux classic's dismiss flash did. Set by the App just before `attention`.
+    /// Panes whose mark went because the person went into the pane (a focus, a click, a key, an open):
+    /// their ring blinks out, as cmux classic's dismiss flash did. A pane stays in it until it rings
+    /// again, so a later pass cannot turn the blink into a fade (``setAttention(_:readByEntry:)``).
     public var attentionReadByEntry: Set<PaneID> = []
+    /// The layout just came on screen (a workspace switch): its rings wait for the frame that shows its content, so no
+    /// ring draws on the overlay before the workspace it belongs to (cmux#46908). The App lets them go after that commit.
+    /// The marks stay meanwhile: a ring read by the switch starts its dismiss blink, which shows once the hold ends.
+    public var holdsAttentionUntilShown = false {
+        didSet { if holdsAttentionUntilShown != oldValue { attentionWhileHeld = holdsAttentionUntilShown ? attention : [:] } }
+    }
+    /// The rings a held layout's chrome takes (``holdsAttentionUntilShown``): the App's newest marks, and a ring read
+    /// by going in during the hold (the switch's own entry), kept so its dismiss blink plays once the hold ends. It
+    /// follows the marks, not the chrome's parked state: a pane that rang while its workspace was parked has its ring
+    /// on the chrome before the switch reads it, or the ring never shows at all (cmux#56125).
+    public internal(set) var attentionWhileHeld: [PaneID: AttentionMark] = [:]
+    /// Which hold a release lets go (``LayoutRootView/releaseHeldAttention(after:)``): a newer hold or a park voids an older one.
+    @ObservationIgnored var attentionHold: UInt64 = 0
+    /// Reads the ringing `pane` the person just went into (the focus entered it, or a click with `true`),
+    /// when they look at this layout and the policy reads its ring so; true when it did
+    /// (``enterAttention(_:click:)``). Set by the App.
+    @ObservationIgnored public var readsAttentionOnEntry: (PaneID, Bool) -> Bool = { _, _ in false }
+    /// The ring generation of each pane the focus entered (``enterAttention(_:click:)``): its ring stays out
+    /// while the read is on its way, and comes back only with a newer one.
+    @ObservationIgnored var enteredAttention: [PaneID: UInt64] = [:]
+    /// The App's marks as last set (``setAttention(_:readByEntry:)``), before the entered rings are left out.
+    @ObservationIgnored public internal(set) var attentionMarks: [PaneID: AttentionMark] = [:]
 
     /// Panes whose frame currently intersects the visible viewport of the
     /// active screen. Hosted views stay alive while not visible; use this to
@@ -190,12 +221,12 @@ public final class LayoutModel {
     @ObservationIgnored var paneCloses: [PaneID: PaneCloseHold] = [:]
     /// The last pending close's order (`PaneCloseHold.sequence`).
     @ObservationIgnored var paneCloseSequence = 0
-    /// Fit-screen widths of shown column closes that landed while another close on their screen was
-    /// pending, not sent yet (`flushLandedCloseSizes`).
-    @ObservationIgnored var landedCloseWidths: [ColumnID: Double] = [:]
-    /// Even ratios of shown closes that landed while another close on their screen was pending, not
-    /// sent yet (`flushLandedCloseSizes`).
-    @ObservationIgnored var landedCloseRatios: [SplitID: Double] = [:]
+    /// Stand-in close focus deferral so `FocusCoordinator` remains the sole owner of entry side effects.
+    @ObservationIgnored public var closeFocus = CloseFocusDeferral()
+    /// Even ratios and fit-screen widths of landed closes not yet sent; nesting depths while emitting sizing intents.
+    @ObservationIgnored var landedCloseSizes = LandedCloseSizes()
+    @ObservationIgnored var closeSizingDepth = 0
+    @ObservationIgnored var splitSizingDepth = 0
     /// Until this uptime, a ratio-only change is an explicit equalize the screens spring (Lawrence 2026-10-16).
     @ObservationIgnored public internal(set) var explicitReflowUntil: TimeInterval = 0
     static let explicitReflowWindow: TimeInterval = 0.6
@@ -224,16 +255,12 @@ public final class LayoutModel {
     /// its nearest surviving neighbor before it (else after it, else the first).
     public func apply(screens newScreens: [LayoutScreen]) {
         let previous = daemonScreens
-        // Shown closes whose pane leaves the daemon's tree now: their column widths are reconciled
-        // across the closes still pending (`noteLandedColumnClose`), not taken from the raw trees.
-        let landed = Set(paneCloses.keys.filter { pane in !newScreens.contains { $0.contains(pane) } })
-        noteLandedCloses(from: previous, to: newScreens, landed: landed) // before the overlay below reads them
-        defer {
-            applyCloseSizing(from: previous, to: newScreens, landed: landed)
-            flushLandedCloseSizes()
-        }
+        // Shown closes leaving the daemon's tree now reconcile column widths across pending closes.
+        let (landed, sizedByDaemon) = LayoutSizingBatch.landedCloses(paneCloses, in: newScreens)
+        LayoutSizingBatch.prepareSync(previous: previous, newScreens: newScreens, landed: landed, in: self)
+        defer { LayoutSizingBatch.finishSync(previous: previous, newScreens: newScreens, landed: landed, sizedByDaemon: sizedByDaemon, in: self) }
         daemonScreens = newScreens
-        resolvePaneCloses(in: newScreens)
+        resolvePaneCloses(in: newScreens); closeFocus.prune(paneCloses)
         splitOverrides = splitOverrides.filter { !$0.value.settled }
         widthOverrides = widthOverrides.filter { !$0.value.settled }
         // Equal screens (the echo of this client's own gesture, a snapshot
@@ -254,8 +281,8 @@ public final class LayoutModel {
         let fallback = focusedPane.flatMap { Self.neighbor(of: $0, in: previous, on: activeScreen) } ?? activeScreen?.layout.panes.first
         if focusedPane != fallback {
             dismissFocusRing() // nobody keyed the stand-in
-            focusedPane = fallback
-        }
+            focusedPane = fallback; closeFocus.noteApplyFallback(fallback)
+        } else { closeFocus.resetPending() }
     }
 
     /// The pane of `screen` nearest before `closed` in its old order (`old`), else the nearest
@@ -295,6 +322,7 @@ public final class LayoutModel {
     func showOverlaid() {
         let shown = overlaid(daemonScreens)
         if shown != screens { screens = shown }
+        closeFocus.noteOverlaid(focused: focusedPane, paneCloses: paneCloses, screens: screens)
         reconcileCanvases() // a canvas draws its own frames: a pane a close hid leaves it now
     }
 
@@ -329,13 +357,9 @@ public final class LayoutModel {
 
     // MARK: Queries
 
-    public var activeScreen: LayoutScreen? {
-        screens.first { $0.id == activeScreenID }
-    }
+    public var activeScreen: LayoutScreen? { screens.first { $0.id == activeScreenID } }
 
-    public func screen(containing pane: PaneID) -> LayoutScreen? {
-        screens.first { $0.contains(pane) }
-    }
+    public func screen(containing pane: PaneID) -> LayoutScreen? { screens.first { $0.contains(pane) } }
 
     /// Shows `screens` as `body` changes them, ahead of the daemon's next snapshot (a floating pane's released frame).
     func showLocally(_ body: (inout [LayoutScreen]) -> Void) {
@@ -347,33 +371,30 @@ public final class LayoutModel {
     // MARK: Focus and screens
 
     /// Focuses `pane` (client-local) and reports `.focus`.
-    public func focus(_ pane: PaneID) {
-        focus(pane, notify: true)
-    }
+    public func focus(_ pane: PaneID) { focus(pane, notify: true) }
 
     /// Focuses `pane` from `source` (a click, a scroll) and emits the intent.
-    public func focus(_ pane: PaneID, source: ColumnFocusSource) {
-        focus(pane, notify: true, source: source)
-    }
+    public func focus(_ pane: PaneID, source: ColumnFocusSource) { focus(pane, notify: true, source: source) }
 
     /// Focuses `pane`. `notify: false` mirrors a focus decided elsewhere
     /// (the app's focus coordinator) without emitting an intent.
     public func focus(_ pane: PaneID, notify: Bool, source: ColumnFocusSource = .programmatic) {
         guard let screen = screen(containing: pane) else { return }
         if activeScreenID != screen.id { activeScreenID = screen.id }
-        if focusedPane == pane {
+        if closeFocus.consumeStandIn(notify: notify, focused: focusedPane, target: pane) {
+            lastFocusSource = source; if focusRingEarned != (source == .keyboard) { focusRingEarned = source == .keyboard }; focusedPane = pane; return
+        }
+        if !closeFocus.consumeProvisional(pane), focusedPane == pane {
             // A pointer or scroll can re-focus the already active pane. Keep the source current
             // so a keyboard ring is dismissed immediately, without letting passive programmatic
             // reveals overwrite that pointer state.
-            if source == .pointer || source == .scroll {
-                lastFocusSource = source
-                dismissFocusRing()
-            }
+            if source == .pointer || source == .scroll { lastFocusSource = source; dismissFocusRing() }
             return
         }
         lastFocusSource = source
         if focusRingEarned != (source == .keyboard) { focusRingEarned = source == .keyboard }
-        focusedPane = pane
+        if focusedPane != pane { focusedPane = pane }
+        enterAttention(pane)
         // A keyboard or programmatic focus on a canvas pans to it; a click or a scroll never does.
         if source != .pointer, source != .scroll { revealOnCanvas(pane, screen: screen.id) }
         // A floating pane that gets the focus comes to the front.
@@ -382,9 +403,7 @@ public final class LayoutModel {
     }
 
     /// Escape, or a click on the focused pane: its ring goes, and focus stays where it is.
-    public func dismissFocusRing() {
-        if focusRingEarned { focusRingEarned = false }
-    }
+    public func dismissFocusRing() { if focusRingEarned { focusRingEarned = false } }
 
     /// Moves focus to the neighboring pane in `direction` on the active screen.
     /// `frames` are content-space pane frames; the view supplies them via
@@ -400,7 +419,7 @@ public final class LayoutModel {
         guard activeScreenID != id, let screen = screens.first(where: { $0.id == id }) else { return }
         activeScreenID = id
         if focusedPane.map({ !screen.contains($0) }) ?? true {
-            dismissFocusRing()
+            dismissFocusRing(); closeFocus.resetPending()
             focusedPane = screen.layout.panes.first
         }
         emit(.selectScreen(id))
@@ -436,11 +455,11 @@ public final class LayoutModel {
         if phase == .ended { expectReply(transaction); emit(.setSplitRatio(split, ratio: ratio, transaction: transaction, phase: phase)) }
     }
 
-    /// Drops the sent (ended) ratio overrides of `splits`: a newer change owns their ratios now. A
-    /// live gesture's or a pending split's override stays.
+    /// Drops sent (ended) ratio overrides and pending split-sizing overrides of `splits`: a newer change owns
+    /// their ratios now. A live pointer drag's override stays.
     func supersedeSentRatios(_ splits: Set<SplitID>) {
         guard !splits.isEmpty else { return }
-        splitOverrides = splitOverrides.filter { !splits.contains($0.key) || !$0.value.ended }
+        splitOverrides = splitOverrides.filter { !splits.contains($0.key) || (!$0.value.ended && $0.value.kind != .pendingSplitSizing) }
     }
 
     /// Drops the sent (ended) width overrides of `columns`: a newer change owns their widths now. A

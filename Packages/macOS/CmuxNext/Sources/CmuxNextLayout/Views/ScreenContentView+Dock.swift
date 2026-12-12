@@ -32,15 +32,26 @@ extension ScreenContentView {
     /// that overlap it (local coordinates), from one walk of the subviews
     /// front to back. Overlaps happen under docked columns and on a canvas;
     /// their headers are see-through, so what is under them is masked out.
+    /// A host a change took out (`isLeaving`) or a move holds under the others (``PaneCommitMotion/underZ``) covers nothing.
     /// Computed once per presentation pass, not once per host (which walked
     /// every subview per host).
+    ///
+    /// A pane that a close or a zoom took out (`isLeaving`) covers nothing: it shows under every other pane until the
+    /// change's motion ends (`PaneCommitMotion.keepUnder`), whatever its place among the subviews, and then hides with
+    /// no pass to clip again. A docked Home's pane, stacked above the strip, cut the pane zoomed beside it to the part
+    /// outside the dock for good (Lawrence 2026-11-19).
     func panesAbove() -> [ObjectIdentifier: [CGRect]] {
         var covers: [ObjectIdentifier: [CGRect]] = [:]
         var front: [CGRect] = []
         for case let host as PaneHostView in subviews.reversed() {
             let overlapping = front.filter { $0.intersection(host.frame).width > 0.5 && $0.intersection(host.frame).height > 0.5 }
             if !overlapping.isEmpty { covers[ObjectIdentifier(host)] = overlapping.reversed() }
-            guard !host.isHidden && host.alphaValue > 0.99 else { continue }
+            // A pane a change took out (`isLeaving`: a zoom's covered panes, a close's departed ones) shows, if at all,
+            // under every pane on screen until it hides (`PaneCommitMotion.keepUnder`), whatever its view order: it
+            // covers nothing. Counted as in front, it cut its place out of the zoomed pane's mask in the pass that
+            // shows the zoom, and the motion's end did not clip again. `isLeaving` is set when the change is applied,
+            // before that pass; `keepUnder`'s `underZ` comes later in the same pass, after the clips.
+            guard !host.isHidden && host.alphaValue > 0.99, !host.isLeaving, host.layer?.zPosition != PaneCommitMotion.underZ else { continue }
             // A floating pane covers what is under its whole card (the card, not the resize band around it).
             front.append(floatState.cards[host.pane]?.cardFrame ?? host.frame)
         }
@@ -148,7 +159,13 @@ extension ScreenContentView {
         case let host as PaneHostView:
             return liveRank(of: host.pane, in: geometry)
         case let divider as DividerHandleView:
-            guard !scrolls(divider.kind) else { return 1 }
+            guard !scrolls(divider.kind) else {
+                // A column edge owns the gap beside its column. Its band can overlap a
+                // split at the end of a full-width column, where the edge must remain
+                // draggable regardless of dictionary insertion order.
+                if case .columnEdge = divider.kind { return 2 }
+                return 1
+            }
             if case let .columnEdge(id) = divider.kind { return 4 + cornerRank(geometry.dock.first { $0.column == id }) }
             return 4 + cornerRank(dock(containing: divider.frame))
         case let backdrop as DockBackdropView:
@@ -197,7 +214,16 @@ extension ScreenContentView {
         guard !isHidden, geometry.dock.contains(where: { $0.cover.contains(local) }) else { return super.hitTest(point) }
         for view in subviews.reversed() where !view.isHidden {
             if let host = view as? PaneHostView, geometry.scrolls(pane: host.pane) { continue }
-            if let divider = view as? DividerHandleView, scrolls(divider.kind) { continue }
+            if let divider = view as? DividerHandleView {
+                if scrolls(divider.kind) {
+                    // A scrolling edge can extend a fraction past the viewport when the
+                    // strip camera is at its end. AppKit rejects a child hit outside its
+                    // parent bounds, but the divider's cursor band remains actionable.
+                    let band = convert(divider.cursorRectInBounds, from: divider)
+                    if band.contains(local) { return divider }
+                    continue
+                }
+            }
             if let hit = view.hitTest(local) { return hit }
         }
         return self

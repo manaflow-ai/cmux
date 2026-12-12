@@ -42,9 +42,13 @@ RUNTIME_NAMED_REQUEST_REFS = {
     "ExpectAgent": "SendExpectAgent",
     "LayoutSizeWire": "LayoutSizeValue",
     "cmd_workspaces::KnownTree": "ListWorkspacesKnown",
+    "list_workspaces_snapshot::SnapshotParam": "ListWorkspacesSnapshot",
+    "list_workspaces_delta::DeltaCursor": "ListWorkspacesSince",
     "frontend_browser_history::FirstTabParams": "WorkspaceFirstTab",
     "crate::command_context::Intent": "TerminalCommandContextIntent",
     "crate::remote_host::AppPermissions": "RemoteHostAppPermissions",
+    "crate::SplitSizingPolicy": "SplitSizingPolicy",
+    "crate::CloseSizingPolicy": "CloseSizingPolicy",
 }
 
 # Request fields the server takes as raw JSON and then decodes element by
@@ -207,7 +211,8 @@ def runtime_command_fields() -> dict[str, dict[str, RuntimeField]]:
     index = 0
     while index < len(lines):
         line = lines[index]
-        unit = re.fullmatch(r"    ([A-Z][A-Za-z0-9]*),", line)
+        # A unit variant, or a struct variant with no fields (`Variant {},`).
+        unit = re.fullmatch(r"    ([A-Z][A-Za-z0-9]*)(?: \{\})?,", line)
         if unit:
             commands[camel_to_kebab(unit.group(1))] = {}
             index += 1
@@ -222,14 +227,16 @@ def runtime_command_fields() -> dict[str, dict[str, RuntimeField]]:
             index += 1
             continue
         # A request struct in a handler module: `Variant(module::Params)`
-        # reads `server/<module>.rs`.
+        # reads `server/<module>.rs`; `Variant(crate::module::Params)` reads
+        # the crate-level `src/<module>.rs`.
         external = re.fullmatch(
-            r"    ([A-Z][A-Za-z0-9]*)\(([a-z_]+)::([A-Z][A-Za-z0-9]*)\),",
+            r"    ([A-Z][A-Za-z0-9]*)\((crate::)?([a-z_]+)::([A-Z][A-Za-z0-9]*)\),",
             line,
         )
         if external:
-            variant, module, request_type = external.groups()
-            module_path = SERVER.with_suffix("") / f"{module}.rs"
+            variant, crate_level, module, request_type = external.groups()
+            module_dir = SERVER.parent if crate_level else SERVER.with_suffix("")
+            module_path = module_dir / f"{module}.rs"
             try:
                 module_source = module_path.read_text(encoding="utf-8")
             except (OSError, UnicodeError) as error:
@@ -239,6 +246,12 @@ def runtime_command_fields() -> dict[str, dict[str, RuntimeField]]:
                 _rust_struct_fields(module_source, request_type),
                 f"Command::{variant}",
             )
+            index += 1
+            continue
+        # A fieldless struct variant: `Variant {},`.
+        empty = re.fullmatch(r"    ([A-Z][A-Za-z0-9]*) \{\s*\},", line)
+        if empty:
+            commands[camel_to_kebab(empty.group(1))] = {}
             index += 1
             continue
         structured = re.fullmatch(r"    ([A-Z][A-Za-z0-9]*) \{", line)
@@ -348,6 +361,8 @@ def _runtime_type_shape(rust_type: str) -> str:
         return f"ref<{sdk_type}>"
     scalars = {
         "String": "string",
+        # A path field is a JSON string on the wire.
+        "PathBuf": "string",
         "bool": "boolean",
         "i32": "int32",
         "u16": "uint16",

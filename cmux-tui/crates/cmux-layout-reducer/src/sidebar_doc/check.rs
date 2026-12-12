@@ -28,9 +28,6 @@ pub(crate) fn touched(
     items: &HashMap<ItemId, Option<Item>>,
     sections: &HashMap<SectionId, Option<Section>>,
 ) -> Result<(), Refusal> {
-    if doc.sections().len() > MAX_SECTIONS || doc.item_count() > MAX_ITEMS {
-        return Err(Refusal::TooMany);
-    }
     if !sections.is_empty() {
         check_sections(doc)?;
         for (id, old) in sections {
@@ -100,7 +97,8 @@ pub(crate) fn touched(
     Ok(())
 }
 
-/// The section rules (at most [`MAX_SECTIONS`] rows, so all of them).
+/// The section rules, over every section (a section change is rare; an
+/// item change does not run this).
 fn check_sections(doc: &Doc) -> Result<(), Refusal> {
     let mut machines = HashSet::new();
     for section in doc.sections() {
@@ -212,9 +210,6 @@ fn check_tree(doc: &Doc, root: &Item) -> Result<(), Refusal> {
 
 /// Check every invariant of the document.
 pub fn check(doc: &Doc) -> Result<(), Refusal> {
-    if doc.sections().len() > MAX_SECTIONS || doc.item_count() > MAX_ITEMS {
-        return Err(Refusal::TooMany);
-    }
     check_sections(doc)?;
     let mut roots = Vec::new();
     for item in doc.items_unordered() {
@@ -334,7 +329,6 @@ pub fn repair(doc: &mut Doc) -> bool {
             None => true,
         }
     });
-    items.truncate(MAX_ITEMS);
     let groups: HashMap<String, String> = items
         .iter()
         .filter(|item| item.body.is_group())

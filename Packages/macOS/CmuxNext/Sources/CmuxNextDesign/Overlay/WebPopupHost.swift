@@ -31,11 +31,10 @@ public final class WebPopupHost {
         public var side: PopupPlacement.Side
         public var trailing: Bool
         public var width: CGFloat
-        /// A tooltip: one row that takes no clicks and draws no check column.
+        /// A tooltip: its one row's text and shortcut show on the app's one tooltip (``TooltipPresenter``).
         public var tooltip: Bool
         /// The page asks for no entrance (`popupHost.ts` sets it on every menu, and on tooltips on
-        /// the New Tab). Menus open in one frame whatever it says; a tooltip without it keeps its
-        /// fade and grow in. Every close still fades.
+        /// the New Tab). Menus and tooltips open in one frame whatever it says; a menu's close still fades.
         public var instant: Bool
 
         /// Reads `{items:[{id,label,shortcut?,checked?,disabled?,separator?}], highlighted?,
@@ -100,7 +99,12 @@ public final class WebPopupHost {
 
     /// The frame the menu is showing at (screen), for tests and `debug.window_list`.
     public var shownFrame: CGRect? {
-        declarationHost?.shownFrame ?? (popup?.isShown == true && model != nil ? popup?.cardFrame : nil)
+        if model?.tooltip == true {
+            let presenter = TooltipPresenter.shared
+            guard presenter.external != nil, presenter.panel.isVisible else { return nil }
+            return presenter.panel.frame.insetBy(dx: TooltipPanel.margin, dy: TooltipPanel.margin)
+        }
+        return declarationHost?.shownFrame ?? (popup?.isShown == true && model != nil ? popup?.cardFrame : nil)
     }
 
     /// Shows the page's menu on the screen; the reply names the side it took and its frame.
@@ -126,12 +130,13 @@ public final class WebPopupHost {
         }
         // An old overflow effect cannot displace an active declarative native popup.
         guard let webView, let window = webView.window, window.isVisible else { return ["shown": false] }
+        if model.tooltip { return showTooltip(model, in: webView, window: window) }
+        if self.model?.tooltip == true { TooltipPresenter.shared.hideExternal() }
         self.model = model
         let popup = self.popup ?? makePopup()
         self.popup = popup
         guard let panel = popup.panel as? WebPopupPanel else { return ["shown": false] }
         panel.ignoresMouseEvents = model.tooltip
-        panel.rows.plain = model.tooltip
         panel.rows.update(model.items, highlighted: model.highlighted)
         let scale = zoom()
         let local = CGRect(x: model.anchor.minX * scale, y: model.anchor.minY * scale,
@@ -141,17 +146,39 @@ public final class WebPopupHost {
         let anchor = window.convertToScreen(webView.convert(flipped, to: nil))
         let size = CGSize(width: model.width * scale, height: panel.rows.contentHeight)
         guard let placed = popup.show(size: size, anchor: anchor, in: window, preferred: model.side,
-                                      trailing: model.trailing,
-                                      tooltipEntrance: model.tooltip && !model.instant) else { return ["shown": false] }
+                                      trailing: model.trailing) else { return ["shown": false] }
         panel.isClosing = false
         let frame = placed.frame
         return ["shown": true, "side": placed.side == .below ? "bottom" : "top",
                 "frame": [frame.minX, frame.minY, frame.width, frame.height]]
     }
 
+    /// A page's tooltip past its window's edge is the app's one tooltip (``TooltipPresenter``): the same
+    /// panel, text and keycap as a view's, never a menu row (Lawrence 2026-11-20: one tooltip, everywhere).
+    private func showTooltip(_ model: Model, in webView: NSView, window: NSWindow) -> [String: Any] {
+        popup?.hide()
+        self.model = model
+        let item = model.items.first { !$0.separator }
+        let scale = zoom()
+        let local = CGRect(x: model.anchor.minX * scale, y: model.anchor.minY * scale,
+                           width: model.anchor.width * scale, height: model.anchor.height * scale)
+        let flipped = webView.isFlipped ? local : CGRect(x: local.minX, y: webView.bounds.height - local.maxY,
+                                                         width: local.width, height: local.height)
+        let anchor = window.convertToScreen(webView.convert(flipped, to: nil))
+        guard let item, let placed = TooltipPresenter.shared.showExternal(text: item.label, shortcut: item.shortcut, anchor: anchor,
+                                                                          preferAbove: model.side == .above, in: webView) else {
+            self.model = nil
+            return ["shown": false]
+        }
+        let frame = placed.frame
+        return ["shown": true, "side": placed.below ? "bottom" : "top",
+                "frame": [frame.minX, frame.minY, frame.width, frame.height]]
+    }
+
     private func makePopup() -> NativePopupHost {
         let popup = NativePopupHost(panel: WebPopupPanel(onPick: { [weak self] id in self?.picked(id) },
                                                          onHover: { [weak self] id in self?.send(["type": "highlight", "id": id]) }))
+        popup.followsOpeningPress = true
         // The page closes its own menu on a click in it.
         popup.keepsOpen = { [weak self] event in
             guard let webView = self?.webView, event.window === webView.window else { return false }
@@ -172,6 +199,12 @@ public final class WebPopupHost {
             declarationHost?.update(declaration)
             return
         }
+        // A tooltip's new text or place shows again; it never has a highlight.
+        if model.tooltip || self.model?.tooltip == true {
+            guard self.model != nil, model != self.model else { return }
+            show(model)
+            return
+        }
         // A menu closing here stays closed: the page may still post an update for it.
         guard self.model != nil, panel?.isVisible == true else { return }
         if model.items != self.model?.items || model.anchor != self.model?.anchor ||
@@ -185,6 +218,7 @@ public final class WebPopupHost {
     public func hide() {
         presentationGeneration += 1
         declarationHost?.hide()
+        if model?.tooltip == true { TooltipPresenter.shared.hideExternal() }
         model = nil
         panel?.isClosing = true
         popup?.hide()
@@ -224,7 +258,7 @@ public final class WebPopupHost {
 
 /// The child panel a page's menu shows in past the window's edge (`debug.window_list` kind
 /// `page-popup`).
-public final class WebPopupPanel: ContentChildPanel {
+public final class WebPopupPanel: ContentChildPanel, PointerPassThroughWindow {
     let rows: WebPopupRows
     /// The rows it shows and the height they take (`debug.page_popup`): a frame shorter than
     /// that scrolls.
@@ -232,6 +266,18 @@ public final class WebPopupPanel: ContentChildPanel {
     public var contentHeight: CGFloat { rows.contentHeight }
     /// Fading out after a hide: gone for the page and for `debug.page_popup`.
     public internal(set) var isClosing = false
+    private let shadowBandForwarder = PopupShadowBandForwarder()
+
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    public override func sendEvent(_ event: NSEvent) {
+        if shadowBandForwarder.forwardIfInShadowBand(event, from: self) { return }
+        super.sendEvent(event)
+    }
+
+    public func passesPointer(atScreen point: CGPoint) -> Bool {
+        !popupCardFrame.contains(point)
+    }
 
     init(onPick: @escaping (String) -> Void, onHover: @escaping (String) -> Void) {
         rows = WebPopupRows(onPick: onPick, onHover: onHover)
@@ -240,6 +286,8 @@ public final class WebPopupPanel: ContentChildPanel {
         setAccessibilityElement(false)
         // Rows the screen cannot fit scroll, as a Mac menu's do.
         let scroll = OverlayScrollView()
+        // Scrolls and resizes reach the rows, which draw only the ones in view.
+        scroll.contentView = PopupClipView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         SystemScrollers.follow(scroll)
@@ -253,130 +301,4 @@ public final class WebPopupPanel: ContentChildPanel {
 
     /// The menu's card (screen), without the shadow band around it.
     public var cardFrame: CGRect { PopupStyle.standard.cardFrame(inWindow: frame) }
-}
-
-/// The menu's rows, each a shared ``PopupRowView`` (a check column, the title, the shortcut);
-/// separators as hairlines. The page owns the one highlight: the pointer reports it (`onHover`).
-final class WebPopupRows: NSView {
-    private let onPick: (String) -> Void
-    private let onHover: (String) -> Void
-    private var items: [WebPopupHost.Item] = []
-    private var rows: [(item: WebPopupHost.Item, view: NSView)] = []
-    var itemCount: Int { items.filter { !$0.separator }.count }
-    private var highlighted: String?
-    /// No check column (a tooltip's text).
-    var plain = false
-    private var builtPlain = false
-    private let style = PopupStyle.standard
-    private static let separatorHeight: CGFloat = 9
-
-    init(onPick: @escaping (String) -> Void, onHover: @escaping (String) -> Void) {
-        self.onPick = onPick
-        self.onHover = onHover
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    nonisolated override var isFlipped: Bool { true }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    var contentHeight: CGFloat {
-        2 * style.padding + items.reduce(0) { $0 + ($1.separator ? Self.separatorHeight : style.rowHeight) }
-    }
-
-    func update(_ items: [WebPopupHost.Item], highlighted: String?) {
-        if plain != builtPlain || rows.isEmpty != items.isEmpty || (items != self.items && !updateLabelsInPlace(items)) {
-            rebuild(items)
-        }
-        self.highlighted = highlighted
-        for (item, view) in rows { (view as? PopupRowView)?.isHighlighted = item.id == highlighted }
-        setFrameSize(NSSize(width: superview?.bounds.width ?? frame.width, height: contentHeight))
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-        scrollToHighlight()
-    }
-
-    /// Keeps native row views when only tooltip labels change; menu structure and state changes
-    /// still rebuild their rows.
-    private func updateLabelsInPlace(_ next: [WebPopupHost.Item]) -> Bool {
-        guard plain, plain == builtPlain, next.count == items.count, rows.count == next.count,
-              zip(items, next).allSatisfy({ old, new in
-                  old.id == new.id && old.shortcut == new.shortcut && old.checked == new.checked &&
-                      old.disabled == new.disabled && old.separator == new.separator
-              }) else { return false }
-        for (index, item) in next.enumerated() {
-            guard let row = rows[index].view as? PopupRowView else { return false }
-            if row.titleLabel.stringValue != item.label {
-                row.titleLabel.stringValue = item.label
-                row.setAccessibilityLabel(item.label)
-                row.needsLayout = true
-            }
-        }
-        self.items = next
-        return true
-    }
-
-    private func rebuild(_ items: [WebPopupHost.Item]) {
-        self.items = items
-        builtPlain = plain
-        rows.forEach { $0.view.removeFromSuperview() }
-        var layout = PopupRowView.Layout()
-        layout.leadingColumn = plain ? 1 : 15
-        layout.hoverFills = false
-        rows = items.map { item -> (item: WebPopupHost.Item, view: NSView) in
-            guard !item.separator else { return (item, WebPopupSeparator()) }
-            let row = PopupRowView(leading: PopupRowView.checkMark(item.checked), title: item.label,
-                                   trailing: item.shortcut.flatMap { $0.isEmpty ? nil : PopupRowView.shortcut($0) },
-                                   layout: layout, interactive: !plain)
-            row.isEnabled = !item.disabled
-            // The page keeps its own menu for accessibility.
-            row.hideFromAccessibility()
-            row.onHover = { [weak self] in self?.hovered(item.id) }
-            row.onActivate = { [weak self] in self?.onPick(item.id) }
-            return (item, row)
-        }
-        for (_, view) in rows {
-            view.translatesAutoresizingMaskIntoConstraints = true
-            addSubview(view)
-        }
-    }
-
-    private func hovered(_ id: String) {
-        guard id != highlighted else { return }
-        highlighted = id
-        for (item, view) in rows { (view as? PopupRowView)?.isHighlighted = item.id == id }
-        onHover(id)
-    }
-
-    override func viewDidMoveToSuperview() {
-        super.viewDidMoveToSuperview()
-        autoresizingMask = [.width]
-    }
-
-    override func layout() {
-        super.layout()
-        var y = style.padding
-        for (item, view) in rows {
-            let height = item.separator ? Self.separatorHeight : style.rowHeight
-            view.frame = CGRect(x: style.padding, y: y, width: max(0, bounds.width - 2 * style.padding), height: height)
-            y += height
-        }
-    }
-
-    private func scrollToHighlight() {
-        guard let highlighted, let row = rows.first(where: { $0.item.id == highlighted })?.view else { return }
-        scrollToVisible(row.frame)
-    }
-}
-
-/// A hairline between groups of a page menu's rows.
-private final class WebPopupSeparator: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        performWithTheme {
-            Palette.separator.setFill()
-            NSRect(x: 6, y: bounds.midY.rounded(.down), width: max(0, bounds.width - 12), height: 1).fill()
-        }
-    }
 }

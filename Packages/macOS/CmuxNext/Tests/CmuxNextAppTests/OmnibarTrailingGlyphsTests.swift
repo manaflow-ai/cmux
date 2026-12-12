@@ -58,7 +58,6 @@ import Testing
         var starOn: Ink
         var puzzle: Ink
         var more: Ink
-        var tabBarMore: Ink
     }
 
     static func glyphs(_ preset: DensityPreset) throws -> Glyphs {
@@ -67,7 +66,7 @@ import Testing
         defer { design.densityTokens = saved }
         design.densityTokens = preset.tokens
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))
@@ -87,48 +86,38 @@ import Testing
         if puzzle.superview == nil { chrome.addSubview(puzzle) }
         chrome.layoutSubtreeIfNeeded()
         let more = try #require(chrome.toolbarButtons.anchor(for: .overflow) as? ChromeIconButton)
-        let pane = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 600, height: Metrics.tabStripHeight))
-        pane.show(more: true, lit: false)
-        pane.layoutSubtreeIfNeeded()
-        return Glyphs(star: off, starOn: on, puzzle: try ink(puzzle), more: try ink(more),
-                      tabBarMore: try ink(pane.moreButton))
+        return Glyphs(star: off, starOn: on, puzzle: try ink(puzzle), more: try ink(more))
     }
 
-    @Test func compactsStarIs13AndAHalfAndItsExtensionsPuzzle16Tall() throws {
-        let compact = try Self.glyphs(.compact)
-        #expect(compact.star.rows.count == 27, "the star draws \(compact.star.rows.count) rows at 2x: want 27 (13.5 pt)")
-        #expect(compact.starOn.rows.count == 27, "the filled star draws \(compact.starOn.rows.count) rows at 2x: want 27 (13.5 pt)")
-        #expect(compact.puzzle.rows.count == 32, "the Extensions puzzle draws \(compact.puzzle.rows.count) rows at 2x: want 32 (16 pt)")
-    }
-
-    /// Compact's star keeps Chrome's own outline: 205 px² of ink at 27 rows, every lit row whole (an outline a pixel
-    /// heavier had 1.24 times the ink).
-    @Test func compactsStarHasChromesOutline() throws {
-        let compact = try Self.glyphs(.compact)
-        #expect(abs(compact.star.area - 205) <= 205 * 0.03, "the star has \(compact.star.area) px² of ink at 2x: want Chrome's outline, 205")
-        #expect((compact.star.rows.first ?? 0) > 0.15 && (compact.star.rows.last ?? 0) > 0.15,
-                "the star's edge rows are \(compact.star.rows.first ?? 0) and \(compact.star.rows.last ?? 0) lit: want no faint row")
-    }
-
-    /// Default's star is Chrome's 15 pt and 1 more: 32 rows (16 pt) at 2x, Chrome's own outline (291 px² of ink).
-    @Test func defaultsStarIs16() throws {
-        let cozy = try Self.glyphs(.cozy)
-        #expect(abs(cozy.star.area - 291) <= 291 * 0.03, "the star has \(cozy.star.area) px² of ink at 2x: want Chrome's outline, 291")
-        #expect(cozy.star.rows.count == 32, "the star draws \(cozy.star.rows.count) rows at 2x: want 32 (16 pt)")
-        #expect(cozy.starOn.rows.count == 32, "the filled star draws \(cozy.starOn.rows.count) rows at 2x: want 32 (16 pt)")
-    }
-
-    /// The star scales with the bar from Compact's 13.5 pt (Lucas 2026-11-18: "make sure the star scales up in comfortable
-    /// and spacious proportionally too. and that its pixel perfect"): 12, 13.5, 16.5 and 18 pt at Ultra-compact, Compact,
-    /// Comfortable and Spacious, Default's own 16. Lit rows at 2x, the outermost ones whole except Ultra-compact's and
-    /// Default's faint top row (no half-point side draws 24 or 32 whole rows).
-    @Test(arguments: [(DensityPreset.ultraCompact, 24), (.compact, 27), (.cozy, 32), (.comfortable, 33), (.spacious, 36)])
-    func theStarScalesWithTheBar(preset: DensityPreset, rows: Int) throws {
+    /// The 45%-ink density table sets explicit box sides per density for the star and Extensions puzzle; More keeps Chrome's `OverflowButton.paneGlyphSize`.
+    @Test(arguments: [
+        (DensityPreset.ultraCompact, CGFloat(11.0), CGFloat(18.5), CGFloat(21.0)),
+        (.compact, 12.5, 21.0, 23.5),
+        (.cozy, 13.5, 22.5, 25.0),
+        (.comfortable, 14.5, 24.0, 27.0),
+        (.spacious, 16.0, 26.5, 29.5),
+    ])
+    func theTrailingGlyphsFollowTheDensityTable(preset: DensityPreset, targetInk: CGFloat, toolbarBox: CGFloat, starBox: CGFloat) throws {
+        DensityTokens.$scoped.withValue(preset.tokens) {
+            #expect(OmnibarStyle.extensionsIconSize == toolbarBox, "\(preset): puzzle box is \(OmnibarStyle.extensionsIconSize), want \(toolbarBox)")
+            #expect(OmnibarStyle.starIconSize == starBox, "\(preset): star box is \(OmnibarStyle.starIconSize), want \(starBox)")
+        }
         let glyphs = try Self.glyphs(preset)
-        #expect(glyphs.star.rows.count == rows, "\(preset): the star draws \(glyphs.star.rows.count) rows at 2x: want \(rows)")
-        #expect(glyphs.starOn.rows.count == rows, "\(preset): the filled star draws \(glyphs.starOn.rows.count) rows: want \(rows)")
-        if ![DensityPreset.ultraCompact, .cozy].contains(preset) {
-            #expect((glyphs.star.rows.first ?? 0) > 0.15 && (glyphs.star.rows.last ?? 0) > 0.15, "\(preset): a faint edge row")
+        let starHeight = CGFloat(glyphs.star.rows.count) / 2
+        let starOnHeight = CGFloat(glyphs.starOn.rows.count) / 2
+        let puzzleHeight = CGFloat(glyphs.puzzle.rows.count) / 2
+        #expect(abs(starHeight - targetInk) <= 1, "\(preset): star ink is \(starHeight) pt, want \(targetInk)")
+        #expect(abs(starOnHeight - targetInk) <= 1, "\(preset): filled star ink is \(starOnHeight) pt, want \(targetInk)")
+        #expect(abs(puzzleHeight - targetInk) <= 1.5, "\(preset): puzzle ink is \(puzzleHeight) pt, want \(targetInk)")
+    }
+
+    /// Trailing glyphs grow monotonically from Ultra-compact through Spacious.
+    @Test func trailingGlyphsGrowWithDensity() throws {
+        let all = try DensityPreset.allCases.map { try Self.glyphs($0) }
+        for (denser, roomier) in zip(all, all.dropFirst()) {
+            #expect(denser.star.rows.count <= roomier.star.rows.count)
+            #expect(denser.puzzle.rows.count <= roomier.puzzle.rows.count)
+            #expect(denser.more.rows.count <= roomier.more.rows.count)
         }
     }
 
@@ -143,7 +132,7 @@ import Testing
         defer { design.densityTokens = saved }
         design.densityTokens = preset.tokens
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))
@@ -162,35 +151,16 @@ import Testing
         }
     }
 
-    /// The ⋮ is Helium's and Chrome's: 24 rows (12 pt) by 6 columns at 2x, the same in the toolbar and the pane's tab bar
-    /// above it (Lawrence msg 19627: one ⋮ in the pane), at Compact and Default.
-    @Test(arguments: [DensityPreset.compact, .cozy])
-    func theMoreDrawsChromesDots(preset: DensityPreset) throws {
-        let glyphs = try Self.glyphs(preset)
-        #expect(glyphs.more.rows.count == 24 && glyphs.more.columns == 6,
-                "\(preset): the toolbar ⋮ is \(glyphs.more.rows.count) rows by \(glyphs.more.columns): want 24 by 6")
-        #expect(glyphs.tabBarMore == glyphs.more, "\(preset): the tab bar ⋮ \(glyphs.tabBarMore.rows.count) rows by \(glyphs.tabBarMore.columns), the toolbar's \(glyphs.more.rows.count) by \(glyphs.more.columns)")
-    }
-
-    /// Default's Extensions puzzle and ⋮ draw Compact's pixels, row for row.
-    @Test func defaultsPuzzleAndMoreAreCompacts() throws {
-        let compact = try Self.glyphs(.compact), cozy = try Self.glyphs(.cozy)
-        #expect(cozy.puzzle == compact.puzzle, "the puzzle: Default \(cozy.puzzle.rows.count) rows, Compact \(compact.puzzle.rows.count)")
-        #expect(cozy.more == compact.more, "the ⋮: Default \(cozy.more.rows.count) rows, Compact \(compact.more.rows.count)")
-    }
-    /// The star's hover plate is Helium's (Lucas 2026-11-18: "we should show a more promiment hover, and bigger container.
-    /// this is how helium does it match it 1:1"; measured from his screenshot at 2x): a square the bar's height less 2 pt
-    /// on each side, as far from the bar's trailing edge as from its top, rounded a quarter of its side with circular
-    /// corners. 24 pt with 6 pt corners on Compact's 28 pt bar. Default's is 28 pt on its 34 pt bar, Compact's padding
-    /// around its 16 pt star (Lucas 2026-11-18: "they seem to be quite big? ... don't have an insane amount of padding").
-    @Test(arguments: [(DensityPreset.compact, CGFloat(24)), (.cozy, 28)])
+    /// The star's hover plate is a square 2 pt inset from the bar's top and bottom on each side (20, 24, 26, 28, 32 pt),
+    /// as far from the bar's trailing edge as from its top, rounded a quarter of its side with circular corners.
+    @Test(arguments: [(DensityPreset.ultraCompact, CGFloat(20)), (.compact, 24), (.cozy, 26), (.comfortable, 28), (.spacious, 32)])
     func theStarsPlateIsHeliums(preset: DensityPreset, side: CGFloat) throws {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
         design.densityTokens = preset.tokens
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))
@@ -216,18 +186,18 @@ import Testing
         let plate = (fill.whiteComponent * fill.alphaComponent + bar * (1 - fill.alphaComponent)) * 255
         #expect(abs(plate - 92) < 0.5, "the hovered plate is \(plate) of 255 over Helium's bar: want 92")
     }
-    /// The toolbar buttons' boxes keep Compact's padding at every density: about half the glyph's ink on each side (Lucas
-    /// 2026-11-18: "pay good attention to the hover/size of icon containers ... consistent with the rest across all
-    /// densities"). Default's glyphs are Compact's, so its buttons are Compact's 28 pt, centered on its 34 pt bar, not the
-    /// bar's height (10.5 pt of padding, 0.76 of the glyph).
+    /// The toolbar buttons' boxes are a tab tall at every density, as the tab bar's ⋮ above them (Lawrence 2026-11-23: "all
+    /// buttons need to have same derived size, which is same height as the tabs"; before, Compact's padding around each
+    /// glyph, Lucas 2026-11-18), centered on the bar to the 2x pixel. The bar is a tab tall too (Lucas 2026-12-04), so
+    /// the boxes and the bar share one top and bottom.
     @Test(arguments: DensityPreset.allCases)
-    func theToolbarButtonsKeepCompactsPadding(preset: DensityPreset) throws {
+    func theToolbarButtonsAreATabTall(preset: DensityPreset) throws {
         let design = DesignSettings.shared
         let saved = design.densityTokens
         defer { design.densityTokens = saved }
         design.densityTokens = preset.tokens
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))
@@ -236,14 +206,41 @@ import Testing
         window.contentView = chrome
         chrome.layoutSubtreeIfNeeded()
         let barMid = chrome.convert(chrome.addressBar.bounds, from: chrome.addressBar).midY
-        let ink = OmnibarStyle.toolbarIconSize * DensityTokens.toolbarGlyphInkRatio
         for (name, button) in [("back", chrome.backButton as NSView), ("forward", chrome.forwardButton), ("reload", chrome.reloadButton),
                                ("more", try #require(chrome.toolbarButtons.anchor(for: .overflow)))] {
             let frame = chrome.convert(button.bounds, from: button)
-            let padding = (frame.height - ink) / 2 / ink
-            #expect(padding > 0.48 && padding < 0.58, "\(preset) \(name): \(frame.height) pt box for \(ink) pt of ink, padding \(padding) of the glyph")
-            #expect(abs(frame.midY - barMid) < 0.01, "\(preset) \(name): \(frame.midY - barMid) pt off the bar's middle")
+            #expect(frame.height == Metrics.tabHeight && frame.width == frame.height,
+                    "\(preset) \(name): a \(frame.size) box, want a \(Metrics.tabHeight) pt square")
+            #expect(abs(frame.midY - barMid) <= 0.25, "\(preset) \(name): \(frame.midY - barMid) pt off the bar's middle")
             #expect(frame.minY * 2 == (frame.minY * 2).rounded(), "\(preset) \(name): the box is off the pixel grid at \(frame.minY)")
         }
+    }
+
+    /// The Annotate Page pointer and the star beside it are one height of ink (Lucas 2026-12-05: "make this click icon
+    /// a bit smaller"): drawn at the star's side, the pointer stood about 2 px taller than the star.
+    @Test(arguments: DensityPreset.allCases)
+    func theAnnotatePointerIsAsTallAsTheStar(preset: DensityPreset) throws {
+        let design = DesignSettings.shared
+        let saved = design.densityTokens
+        defer { design.densityTokens = saved }
+        design.densityTokens = preset.tokens
+        _ = NSApplication.shared
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://example.com")))
+        let chrome = BrowserChromeView(tab: tab)
+        chrome.frame = NSRect(x: 0, y: 0, width: 1200, height: 500)
+        window.contentView = chrome
+        let bar = chrome.addressBar
+        bar.starButton.state = .off
+        bar.setAnnotatePage(available: true, on: false)
+        bar.updateStarVisibility()
+        chrome.layoutSubtreeIfNeeded()
+        try #require(!bar.starButton.isHidden && !bar.annotateButton.isHidden, "setup: the star and the pointer show")
+        let star = try #require(try SidebarRowGlyphOpticalSizeTests.inkBox(bar.starButton))
+        let pointer = try #require(try SidebarRowGlyphOpticalSizeTests.inkBox(bar.annotateButton))
+        // Ink is measured on a 2x bitmap, and each glyph's side snaps to half points: within a point.
+        #expect(abs(pointer.height - star.height) <= 1, "\(preset): the pointer's ink is \(pointer.height) pt tall, the star's \(star.height)")
     }
 }

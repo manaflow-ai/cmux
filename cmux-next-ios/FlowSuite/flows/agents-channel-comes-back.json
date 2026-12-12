@@ -1,0 +1,25 @@
+{
+  "id": "agents-channel-comes-back",
+  "title": "A Mac's agents channel that fails or closes under a live link comes back by itself, New Agent Chat stays offered and a terminal tab's chat face falls back with no \"aren't connected\" toast, and a message sent meanwhile stays on screen (\"Waiting for <Mac>…\") until the Mac records it, even when the chat is rebuilt under it",
+  "source": ["pr:74292"],
+  "kit": [
+    "CmuxMobileLiveTests/MultiMacFeedTests",
+    "CmuxMobileLiveTests/ChatHeldPromptShownTests",
+    "CmuxMobileLiveTests/ChatPromptBlipTests",
+    "CmuxMobileLiveTests/StartOnSendAgentSourceTests",
+    "CmuxMobileWorkspacesTests/ReconnectKeepsFaceChoiceTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AgentsChannelKeeper.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+FeedRetry.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+TerminalChat.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/MultiMacFeedTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ChatHeldPromptShownTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/ReconnectKeepsFaceChoiceTests.swift"
+  ]
+}

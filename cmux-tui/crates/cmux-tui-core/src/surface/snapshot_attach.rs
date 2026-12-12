@@ -31,29 +31,36 @@ pub(crate) const SNAPSHOT_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis
 pub(crate) struct SnapshotStreamPosition {
     offset: AtomicU64,
     generation: AtomicU64,
+    /// The bytes behind `offset`, for `terminal-resume-v1`.
+    pub(super) ring: resume_ring::ResumeRing,
 }
 
 impl SnapshotStreamPosition {
-    pub(super) fn add_output(&self, len: usize) {
-        self.offset.fetch_add(len as u64, Ordering::AcqRel);
+    pub(super) fn add_output(&self, output: &[u8]) {
+        self.ring.append(output);
+        self.offset.fetch_add(output.len() as u64, Ordering::AcqRel);
     }
 
     /// Account one broadcast frame: output advances the offset, a replacement
     /// of the grid (resize, host replay) starts a new generation.
     pub(super) fn observe_frame(&self, frame: &AttachFrame) {
         match frame {
-            AttachFrame::Output(output) | AttachFrame::OutputWithColors { output, .. } => {
-                self.add_output(output.len());
+            AttachFrame::Output(output) => self.add_output(output),
+            AttachFrame::OutputWithColors { output, .. } => {
+                self.add_output(output);
+                self.ring.bump_epoch();
             }
             AttachFrame::Resized { .. } | AttachFrame::ResizedWithColors { .. } => {
                 self.generation.fetch_add(1, Ordering::AcqRel);
+                self.ring.bump_epoch();
             }
-            AttachFrame::ColorsChanged(_) => {}
+            AttachFrame::ColorsChanged(_) => self.ring.bump_epoch(),
         }
     }
 
     pub(super) fn bump_generation(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        self.ring.bump_epoch();
     }
 
     /// `(generation, offset)`.
@@ -99,13 +106,18 @@ pub(crate) struct LocalReadySnapshot {
 }
 
 /// The idle digest: sha256 of [`ghostty_vt::snapshot_digest_input`] of the
-/// host's READY encoding.
+/// host's READY encoding, and the policy-free screen digest of the same
+/// terminal state (`screen`, taken under the same lock), which a mirror that
+/// applies its own colors and cursor can compare with its own screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TerminalSnapshotDigest {
     pub generation: u64,
     pub offset: u64,
     pub version: u16,
     pub sha256: [u8; 32],
+    /// `None` when libghostty-vt could not compute it; the event then goes
+    /// without `screen`, as from an older host.
+    pub screen: Option<ghostty_vt::ScreenDigest>,
 }
 
 /// A snapshot viewer's live queue plus the handle that requests a resync.
@@ -334,6 +346,8 @@ impl Surface {
         };
         let term = pty.term.lock().unwrap();
         let ready = term.encode_snapshot(SnapshotPhase::Ready)?;
+        // The same terminal state as READY: nothing runs between the two.
+        let screen = term.screen_digest();
         let (generation, offset) = pty.snapshot_position.load();
         drop(term);
         Ok(TerminalSnapshotDigest {
@@ -341,6 +355,7 @@ impl Surface {
             offset,
             version: ghostty_vt::snapshot_version(),
             sha256: Sha256::digest(ghostty_vt::snapshot_digest_input(&ready)).into(),
+            screen,
         })
     }
 

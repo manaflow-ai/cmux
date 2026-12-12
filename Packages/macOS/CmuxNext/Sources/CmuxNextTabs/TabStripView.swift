@@ -40,7 +40,10 @@ public final class TabStripView: NSView {
 
     /// Empty strip space in the window's top row acts as a titlebar (`actsAsTitlebar`).
     public var dragsWindowFromEmptySpace = true
-    /// The + button's tooltip ("New Tab (hold for more)"); nil: none.
+    /// The pane touches the window's trailing edge (`PaneContentChrome.setPaneTouchesWindowTrailingEdge`): only then does
+    /// a top-row strip keep the window its drag room past + (`titlebarTrailingRoom`). True until the layout says.
+    public var touchesWindowTrailingEdge = true { didSet { if touchesWindowTrailingEdge != oldValue { needsLayout = true; superview?.needsLayout = true } } }
+    /// The + button's tooltip ("New Tab"); nil: none.
     public var newTabToolTip: String? {
         get { newTabButton.themedToolTip }
         set { newTabButton.themedToolTip = newValue }
@@ -54,19 +57,18 @@ public final class TabStripView: NSView {
     public var opensNewTabMenuOnPress = false {
         didSet {
             newTabButton.showsChevron = opensNewTabMenuOnPress
-            newTabButton.themedToolTip = opensNewTabMenuOnPress ? Strings.axNewTab : Strings.newTabHoldHint
             applyTokens(animated: false)
         }
     }
     /// A separate pane-type chooser beside +; the plus keeps its default-tab action.
     public var showsNewTabMenuButton = false {
         didSet {
-            newTabMenuButton.isHidden = !showsTypeChooser || !model.showsNewTabButton
+            syncNewTabControlsVisibility()
             applyTokens(animated: false)
         }
     }
     /// The trailing controls' look (`TabTunables.trailingButtons`), applied with the design tokens.
-    public internal(set) var trailingButtons = TabTunables.trailingButtons.value
+    public internal(set) var trailingButtons = TabTunables.effectiveTrailingButtons
     /// The Debug looks the cells last drew (`CellLooks`), for change detection.
     var cellLooks = CellLooks()
     /// The pane-type ⌄ shows: the pane asks for it and the trailing look keeps it.
@@ -87,6 +89,9 @@ public final class TabStripView: NSView {
         }
     }
     var windowControlsInset: CGFloat = 0
+    var appliedEdgeLineCover: PaneEdgeLineCover.Insets = .zero
+    /// ``naturalWidth`` as the last layout told the strip's superview (``noteNaturalWidth()``).
+    var reportedNaturalWidth: CGFloat = -1
     /// The tabs' top the last layout applied (``computeTabTop()``); a move in the window that changes it lays out again.
     var appliedTabTop: CGFloat?
     /// Called after the strip's pane moved in the window (``updateWindowControlsAvoidance()``): the pane's toolbar
@@ -105,16 +110,16 @@ public final class TabStripView: NSView {
     /// The selected folder tab's bounds (in the strip) the flush chrome last read, so a selection or a
     /// reflow that moves the folder reports again and the shade's hole under it follows.
     var reportedFolderFrame: CGRect?
-    /// The strip is on the card's top row (the flush chrome's ``setRunsIntoCard(_:)``), so its selected
-    /// tab may run into the card; true until the chrome first says otherwise.
+    /// On the card's top row (``setRunsIntoCard(_:)``): its selected tab may run into the card; true until the chrome says not.
     var runsIntoCard = true
-    /// The strip is inside the card while the top row's tabs are folders (``setTonedInCard(_:)``): it tones its own
-    /// row (``inCardTone``) and its selected tab is a folder into the content below it.
+    /// Inside the card while the top row's tabs are folders (``setTonedInCard(_:)``): tones its row, its selected tab a folder.
     var tonedInCard = false
     /// The toned strip's shade and tab-row divider, made on first use (`TabStripView+CornerFlush`).
     var inCardTone: (shade: CAShapeLayer, divider: CAShapeLayer)?
     /// What ``inCardTone`` was last drawn from: a chrome redraw that changes none of it redraws nothing.
     var inCardToneDrawn: InCardToneKey?
+    /// The gooey tabs' selection blob (`appearance.gooeyTabs`), made when on; nil under off.
+    var goo: TabStripGoo?
     /// The pane's content starts with a toolbar row right under this strip (a browser's omnibar; the pane sets it):
     /// the tab row's divider leaves this pane out, the window's (`CornerFlushChrome`) and this strip's own in-card one,
     /// so the tabs and the omnibar read as one surface (Lawrence, 2026-11-13). A change reports to the window root.
@@ -123,6 +128,22 @@ public final class TabStripView: NSView {
             guard meetsToolbar != oldValue else { return }
             reportedCornerFlush = false // the next report reaches the chrome, which redraws the divider
             reportCornerLead()
+        }
+    }
+    /// Active website chrome color (0xAARRGGBB) from the visible browser tab, or nil for non-website tabs.
+    /// Connected Tab Sheet matches the active folder tab and its fillets to this color.
+    public var activeTabSiteChromeARGB: UInt32? {
+        didSet {
+            guard oldValue != activeTabSiteChromeARGB else { return }
+            applyActiveSiteChrome()
+            if CornerFlush.current.isOn { CornerFlushChrome.stripDidChange(self) }
+        }
+    }
+
+    private func applyActiveSiteChrome() {
+        for (id, cell) in cells {
+            let next = id == model.selectedID ? activeTabSiteChromeARGB : nil
+            if cell.siteChromeARGB != next { cell.siteChromeARGB = next }
         }
     }
 
@@ -189,8 +210,8 @@ public final class TabStripView: NSView {
     var laidOutOneTab: Bool?
     /// `result` indexed by tab (`slotIndex`), built on first use after each layout.
     var slotIndexCache: TabSlotIndex?
-    /// The strip moves whose Core Animation transaction has not completed (`applyFrames`, `moveEnded`).
-    var movesInFlight: Set<Int> = []
+    /// The strip moves whose Core Animation transaction has not completed (`applyFrames`, `moveEnded`); the clock that begins them at their commit.
+    var movesInFlight: Set<Int> = [], moveClock = TabMoveClock()
     /// Work waiting for every strip move to end (``whenStill(_:)``).
     var stillWaiters: [@MainActor () -> Void] = []
     /// Passes over every cell, by kind (`occlusion`, `separators`, `frames`): what a change cost, for
@@ -260,13 +281,13 @@ public final class TabStripView: NSView {
 
     typealias Drag = TabStripDrag
     var press: TabStripPress?
-    var drag: TabStripDrag?
+    var drag: TabStripDrag? { didSet { syncNewTabControlsVisibility() } }
     /// Order shown after a local reorder until the model's order changes.
     var orderOverride: [TabID]?
     let reorderSettle = DemandTimer(owner: "TabStrip.reorderSettle")  // ends a reorder the model never shows
     /// Tab torn out of this strip and handed to the App's drag session. Its
     /// slot stays collapsed until the model drops it or the App restores it.
-    var detachedID: TabID?
+    var detachedID: TabID? { didSet { syncNewTabControlsVisibility() } }
     /// The other selected tabs of a multi-tab drag: hidden while it runs (stacked under the
     /// dragged tab), shown again at the drop.
     var dragCompanions: Set<TabID> = []
@@ -274,9 +295,9 @@ public final class TabStripView: NSView {
     var multiReorderTarget: [TabID]?
     private(set) lazy var selectionEscape = TabSelectionEscapeMonitor(strip: self)
     /// Display index of the phantom gap shown for an external drag.
-    var dropPlaceholderIndex: Int?
+    var dropPlaceholderIndex: Int? { didSet { syncNewTabControlsVisibility() } }
     /// Pointer of the external drag, in view coordinates, for edge autoscroll.
-    var phantomPoint: CGPoint?
+    var phantomPoint: CGPoint? { didSet { syncNewTabControlsVisibility() } }
     private(set) lazy var escapeMonitor = TabDragEscapeMonitor(strip: self)
     /// A dropped tab keeps the placeholder's geometry when it arrives.
     var pendingDrop: (id: TabID, x: CGFloat, width: CGFloat)?
@@ -483,7 +504,7 @@ public final class TabStripView: NSView {
         guard shown != isShownInWindow else { return }
         isShownInWindow = shown
         hoverCards.unregister(hoverCard)
-        windowMain.observe(shown ? window : nil) { [weak self] isMain in self?.cells.values.forEach { $0.isWindowMain = isMain } }
+        windowMain.observe(shown ? window : nil) { [weak self] isMain in self?.cells.values.forEach { $0.isWindowMain = isMain }; PaneTabRowFieldRow.relay(from: self) }
         windowVisibility.observe(shown ? window : nil) { [weak self] visible in self?.cells.values.forEach { $0.isWindowVisible = visible } }
         for cell in cells.values { cell.isStripShown = shown }
         guard shown else {
@@ -563,11 +584,11 @@ public final class TabStripView: NSView {
     func applyTokens(animated: Bool) {
         metrics = customMetrics ?? TabStripMetrics()
         if opensNewTabMenuOnPress { metrics.newTabButtonWidth += Metrics.space4 }
-        trailingButtons = TabTunables.trailingButtons.value
+        trailingButtons = TabTunables.effectiveTrailingButtons
         newTabButton.hoverStyle = trailingButtons.hoverStyle
         newTabButton.splitSegment = showsTypeChooser && trailingButtons == .split
         newTabMenuButton.style = trailingButtons
-        newTabMenuButton.isHidden = !showsTypeChooser || !model.showsNewTabButton
+        syncNewTabControlsVisibility()
         updateChooserReveal()
         hoverCard.tokensChanged()
         geometryDidChange()
@@ -594,14 +615,13 @@ public final class TabStripView: NSView {
         super.layout()
         glassView?.frame = bounds
         if glassView == nil { contentView.frame = bounds }
-        // One gap before the first tab and after the last, the pill's top gap on this screen's pixel grid
-        // (`Metrics.tabStripEndGap`, `TabStripMetrics.endGap(scale:)`).
-        let padding = metrics.endGap(scale: window?.backingScaleFactor ?? 2)
-        let leading = padding
+        let scale = window?.backingScaleFactor ?? 2
+        let edges = PaneEdgeLineCover.stripEdges(for: self, isPaneTabRow: isPaneTabRow, endGap: metrics.endGap(scale: scale), scale: scale)
+        appliedEdgeLineCover = edges.cover
         windowControlsInset = computeWindowControlsInset()
-        appliedTabTop = computeTabTop()
-        let viewport = max(0, bounds.width - leading - padding - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))
-        tabsClip.frame = CGRect(x: leading + windowControlsInset, y: 0, width: viewport, height: bounds.height)
+        let top = computeTabTop(); if top != appliedTabTop { appliedTabTop = top; PaneTabRowFieldRow.relay(from: self) } // a field in the tab row sits on the tabs' top
+        let viewport = max(0, bounds.width - edges.leading - edges.trailing - titlebarTrailingRoom - windowControlsInset - (model.showsNewTabButton ? newTabLeadingGap + newTabControlsWidth : 0))
+        tabsClip.frame = CGRect(x: edges.leading + windowControlsInset, y: 0, width: viewport, height: bounds.height)
         if viewport != lastViewportWidth {
             // FRAME OWNER S1: the width is the pane's of this frame tick (a window resize, a split, a pane spring), so the tabs
             // take it at once, with no move of their own; a close in flight keeps its own move and its closing tab (cx-y2uf5).
@@ -639,5 +659,5 @@ public final class TabStripView: NSView {
     var viewportWidth: CGFloat { tabsClip.bounds.width }
 
     /// The tabs' top as the last layout applied it (``computeTabTop()``), so every frame drawn between layouts agrees.
-    var tabTop: CGFloat { appliedTabTop ?? computeTabTop() }
+    public var tabTop: CGFloat { appliedTabTop ?? computeTabTop() }
 }

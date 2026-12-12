@@ -71,6 +71,27 @@ fn several_incognito_closes_with_no_window_left_ask_without_dont_ask_again() {
 }
 
 #[test]
+fn a_pinned_workspace_asks_without_dont_ask_again() {
+    let one = CloseFacts { count: 1, pinned: ids(&["api"]), ..CloseFacts::default() };
+    let prompt = close_prompt(&one).unwrap();
+    assert_eq!(prompt.title, CloseTitle::One);
+    assert_eq!(prompt.body, CloseBody::Pinned { names: ids(&["api"]), programs: vec![] });
+    assert!(!prompt.suppresses_warning);
+    // A running program joins the pinned question: still one question, still no "Don't ask again".
+    let running = CloseFacts { programs: ids(&["vim", "top", "vim"]), ..one };
+    let prompt = close_prompt(&running).unwrap();
+    assert_eq!(
+        prompt.body,
+        CloseBody::Pinned { names: ids(&["api"]), programs: ids(&["top", "vim"]) }
+    );
+    assert!(!prompt.suppresses_warning);
+    let several = CloseFacts { count: 3, pinned: ids(&["web", "api"]), ..CloseFacts::default() };
+    let prompt = close_prompt(&several).unwrap();
+    assert_eq!(prompt.title, CloseTitle::Count { count: 3 });
+    assert_eq!(prompt.body, CloseBody::Pinned { names: ids(&["web", "api"]), programs: vec![] });
+}
+
+#[test]
 fn each_destructive_action_routes_to_its_question() {
     assert_eq!(confirmation("closeWorkspace", false), Confirmation::InHandler);
     assert_eq!(confirmation("palette.closeOtherWorkspaces", false), Confirmation::BulkClose);
@@ -80,6 +101,8 @@ fn each_destructive_action_routes_to_its_question() {
     assert_eq!(confirmation("workspace.rename", false), Confirmation::None);
     // Roll Back quits into the build this Mac kept; updating again undoes it: it runs on the pick.
     assert_eq!(confirmation("updates.rollback", false), Confirmation::None);
+    // Install or Update on the person's own SSH machine destroys nothing: it runs on the click.
+    assert_eq!(confirmation("remote.install", false), Confirmation::None);
 }
 
 #[test]

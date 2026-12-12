@@ -61,6 +61,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 import pr_status  # noqa: E402
 
 LEGACY_MARKER = "<!-- cmux-red-checks -->"
@@ -73,6 +74,10 @@ TRACKED = (
     # characters cut to 97 and "...", and this one's `name:` is 101: the full name never matched its red.
     ("name", "cmux-next static checks (vt-link-graph, nightly static capabilities, defaults snapshot, page stri..."),
     ("name", "cmux-next checks (god files, concurrency, crash safety, l10n)"),  # cmux-next.yml checks job
+    # cmux-next.yml compile-status job: the PR head's Release compile in the nightly's config (cmux-next/compile).
+    # Marked, not required (Leo 12-05: "i just dont necessarily want to gate, you should still be able to merge if
+    # you really want, but certain ones can be marked"). A merge without its green is recorded (`unverified`).
+    ("name", "cmux-next fleet Release compile"),
 )
 RED = {"failure", "timed_out", "action_required", "startup_failure"}
 # The webview tests' own base comparison (ci-web.yml), and its annotations' title for each new red test.
@@ -82,7 +87,7 @@ NAMED = 3  # new red tests a line names before "(+N more)"
 # Jobs that only gather other jobs' verdicts, each with the jobs it gathers (its `needs`, as check names): never
 # compared with the base on their own. react-apps-check comes first: Web status gathers it too.
 AGGREGATES = {
-    "web / react-apps-check": re.compile(r"^web / (?:react-apps-(?:base-)?check \(\d+\)|react-doctor)$"),
+    "web / react-apps-check": re.compile(r"^web / react-apps-(?:base-)?check \(\d+\)$"),
     "web / Web status": re.compile(r"^web / (?!Web status$)"),  # it needs every routed web job
 }
 # A gathered job that ended with no verdict: the aggregate failed on it, and no base red explains that. Skipped is
@@ -108,6 +113,23 @@ def newest_runs(check_runs):
         if name not in newest or key > newest[name][0]:
             newest[name] = (key, run)
     return {n: r for n, (_, r) in newest.items()}
+
+
+# A marked check's newest run that is a verdict a merge may rest on.
+VERIFIED = {"success", "neutral", "skipped"}
+
+
+def unverified(check_runs):
+    """[(name, state)] of the tracked checks whose newest run is not green: "pending" while it runs, else its
+    conclusion (failure, cancelled when a newer push superseded it, ...). A tracked check with no run is not
+    listed: it was not routed for this change."""
+    out = []
+    for name, run in sorted(newest_runs(check_runs).items()):
+        if run.get("status") != "completed":
+            out.append((name, "pending"))
+        elif run.get("conclusion") not in VERIFIED:
+            out.append((name, run.get("conclusion") or "none"))
+    return out
 
 
 def is_red(run):
@@ -170,8 +192,9 @@ class GitHub:
                                      headers={"Authorization": f"Bearer {self.token}",
                                               "Accept": "application/vnd.github+json",
                                               "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read() or b"null")
+        # A read is asked again on a passing refusal (gh_http); a write is sent once.
+        _, body, _ = gh_http.request(req, 30, raise_errors=True)
+        return json.loads(body or b"null")
 
     def pages(self, path, key=None):
         out, page = [], 1
@@ -373,12 +396,54 @@ def git_head(pr, remote=None):
     """The pull request's head commit from `git ls-remote` (no API call), or None when git cannot say."""
     remote = remote or os.environ.get("PR_HEAD_REMOTE") or "origin"
     try:
+        # pr-head-ref: a ref read (ls-remote), not a fetch
         out = subprocess.run(["git", "ls-remote", remote, f"refs/pull/{int(pr)}/head"], capture_output=True,
                              text=True, timeout=30, check=True).stdout
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     sha = out.split()[0] if out.split() else ""
     return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else None
+
+
+def status_sections(repo, pr):
+    """Every section of the status comment, from one read of the comments."""
+    found = pr_status.bot_comments(pr_status.list_comments(pr_status.http_api, repo, pr), pr_status.MARKER)
+    return pr_status.parse(found[0]["body"]) if found else {}
+
+
+def changed_files(pr, remote=None):
+    """The pull request's changed files from its merge ref, fetched without blobs (no API call), or None."""
+    remote = remote or os.environ.get("PR_HEAD_REMOTE") or "origin"
+    ref = f"refs/ran-line/{int(pr)}"
+    try:
+        from ci_process_tree import run_bounded  # noqa: PLC0415 - a timeout stops git's whole tree
+        shallow = run_bounded(["git", "rev-parse", "--is-shallow-repository"], capture_output=True, text=True,
+                              timeout=60, check=True).stdout.strip() == "true"
+        run_bounded(["git", "fetch", "--quiet", "--no-tags", *(["--depth=2"] if shallow else []), "--filter=blob:none", remote,
+                     f"+refs/pull/{int(pr)}/merge:{ref}"], capture_output=True, timeout=60, check=True)
+        out = run_bounded(["git", "diff", "--no-renames", "--name-only", f"{ref}^1", ref], capture_output=True,
+                          text=True, timeout=30, check=True).stdout
+    except (ImportError, OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return [line for line in out.splitlines() if line]
+
+
+def write_ran_line(gh, pr, sha, existing):
+    """The `ran` line (scripts/ci/pr_ran_line.py): which workflows this diff started and why, written only when it
+    changed and only for the current head. Advisory: anything it cannot read leaves the line as it was."""
+    changed = changed_files(pr)
+    if not changed:
+        return
+    try:
+        import pr_ran_line  # noqa: PLC0415 - reads PyYAML, which only this line needs
+        text = pr_ran_line.ran_line(pr_ran_line.ROOT, os.environ.get("BASE_REF") or "feat-cmux-next", changed)
+    except Exception as err:  # noqa: BLE001 - an advisory line never fails the caller
+        print(f"pr-red-checks: ran line not computed ({str(err)[:200]})", file=sys.stderr)
+        return
+    if text == existing or live_head(gh, pr) != sha:
+        return
+    pr_status.upsert(gh.repo, int(pr), "ran", text)
+    print(f"pr-red-checks: #{pr} {sha[:12]}: {text[:200]}")
 
 
 def live_head(gh, pr):
@@ -394,7 +459,9 @@ def main():
     gh = GitHub(os.environ.get("GITHUB_API_URL", "https://api.github.com"), os.environ["GITHUB_REPOSITORY"],
                 os.environ["GITHUB_TOKEN"])
     pr, sha = os.environ["PR_NUMBER"], os.environ["HEAD_SHA"]
-    current = pr_status.section(gh.repo, int(pr), "checks")
+    sections = status_sections(gh.repo, int(pr))
+    current = sections.get("checks")
+    write_ran_line(gh, pr, sha, sections.get("ran"))
     if os.environ.get("OWN_CHECKS_GREEN") == "true" and (current is None or "red: " not in current):
         # The caller's own tracked checks passed and the line names no red: reading the head's
         # check runs could only find another workflow's red, which that workflow's own call (after
@@ -417,7 +484,18 @@ def main():
     return 0
 
 
+def unverified_main(sha):
+    """`unverified SHA`: print the marked checks a merged pull request's head did not pass, as JSON."""
+    gh = GitHub(os.environ.get("GITHUB_API_URL", "https://api.github.com"), os.environ["GITHUB_REPOSITORY"],
+                os.environ["GITHUB_TOKEN"])
+    runs = commit_runs(gh, sha, prefetch_runs(gh, sha, None))
+    print(json.dumps([{"name": n, "state": s} for n, s in unverified(runs)]))
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["unverified"] and len(sys.argv) == 3:
+        sys.exit(unverified_main(sys.argv[2]))
     try:
         sys.exit(main())
     except urllib.error.HTTPError as err:

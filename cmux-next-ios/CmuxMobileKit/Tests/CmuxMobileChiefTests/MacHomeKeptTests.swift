@@ -42,13 +42,81 @@ import Testing
         #expect(await eventually { feed.rows?.count == 4 })
         #expect(feed.rows?.map(\.id) == read.rows?.map(\.id))
         #expect(feed.isShowingKeptRows)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-1",
-                                  macsMayExist: true, searching: false, failing: false) == .updating)
 
         // The Mac answers: its list, no longer the kept one.
         await feed.connect(link: MockMacLink { _, request in owner.respond(request) }, macID: "mac-1")
         #expect(await eventually { !feed.isShowingKeptRows })
         #expect(feed.rows?.count == 4)
+    }
+
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
+    /// faster/percievably load faster". A relaunch draws the kept rows in the first frame: they
+    /// are on the feed in the same turn as `showKeptRows`, with no await. Before, they came from a
+    /// disk read off the main thread, so Home's first frame said "Connecting to <Mac>…".
+    @Test func aRelaunchHasTheKeptRowsInTheFirstFrame() async throws {
+        let directory = Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let account = Account()
+        let first = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
+        let owner = FakeHomeOwner()
+        let read = Self.feed(first, account: account)
+        await read.connect(link: MockMacLink { _, request in owner.respond(request) }, macID: "mac-1")
+        #expect(await eventually { read.rows?.count == 4 })
+        first.flush()
+
+        let relaunched = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
+        let feed = Self.feed(relaunched, account: account)
+        feed.showKeptRows(of: "mac-1")
+        #expect(feed.rows?.map(\.id) == read.rows?.map(\.id), "the kept rows, in this turn")
+        #expect(feed.isShowingKeptRows)
+    }
+
+    /// The first frame reads only the head: the first `firstScreenRows` of 200 kept rows. The
+    /// whole kept list follows off the main thread and takes their place.
+    @Test func theFirstFrameReadsOnlyTheHeadThenTheWholeKeptList() async throws {
+        let directory = Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = MacHomeRowsCache.key(account: "user-a", macID: "mac-1")
+        let writer = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
+        writer.save(key, rows: HomeKeptRowsTimingTests.rows(200))
+        writer.flush()
+
+        let relaunched = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
+        #expect(relaunched.firstScreen(key)?.count == MacHomeRowsCache.firstScreenRows)
+        let feed = Self.feed(relaunched, account: Account())
+        feed.showKeptRows(of: "mac-1")
+        #expect(feed.rows?.count == MacHomeRowsCache.firstScreenRows)
+        #expect(await eventually { feed.rows?.count == 200 })
+        #expect(feed.isShowingKeptRows)
+    }
+
+    /// Back-compat: a list kept by an app before head files (only `<key>.json` on disk) still
+    /// shows after the update's first launch, read off the main thread as before, and its next
+    /// save writes the head for the launch after.
+    @Test func aListKeptBeforeHeadFilesStillShows() async throws {
+        let directory = Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = MacHomeRowsCache.key(account: "user-a", macID: "mac-1")
+        let writer = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
+        writer.save(key, rows: HomeKeptRowsTimingTests.rows(200))
+        writer.flush()
+        // What an older app left: the list file alone.
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        for head in files where head.lastPathComponent.hasSuffix(".head.json") { try FileManager.default.removeItem(at: head) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).count == 1)
+
+        let relaunched = MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0))
+        #expect(relaunched.firstScreen(key) == nil)
+        let feed = Self.feed(relaunched, account: Account())
+        feed.showKeptRows(of: "mac-1")
+        #expect(await eventually { feed.rows?.count == 200 })
+        #expect(feed.isShowingKeptRows)
+
+        // The next save writes the head too: the launch after draws it in the first frame.
+        relaunched.save(key, rows: HomeKeptRowsTimingTests.rows(199))
+        relaunched.flush()
+        #expect(MacHomeRowsCache(directory: directory, writeDelay: .milliseconds(0)).firstScreen(key)?.count
+                == MacHomeRowsCache.firstScreenRows)
     }
 
     /// Another Mac chosen: that Mac's kept rows at once (from memory), never the last Mac's;
@@ -63,11 +131,9 @@ import Testing
         await feed.connect(link: MockMacLink { _, request in owner.respond(request) }, macID: "mac-1")
         #expect(await eventually { feed.rows?.count == 4 })
 
-        // Mac 2 has nothing kept: no rows (Home says it is connecting), not Mac 1's.
+        // Mac 2 has nothing kept: no rows, not Mac 1's.
         feed.forget(unless: "mac-2")
         #expect(feed.rows == nil)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: false, homeMacID: "mac-2",
-                                  macsMayExist: true, searching: false, failing: false) == .connecting)
 
         // Back to Mac 1 while it is away: its rows in the same turn.
         feed.forget(unless: "mac-1")
@@ -102,22 +168,6 @@ import Testing
         #expect(await MacHomeRowsCache(directory: directory).load(key) == nil)
     }
 
-    /// No Mac yet and nothing kept: Home says it is loading instead of an empty list; with no
-    /// Mac on the account it says nothing.
-    @Test func homeSaysItIsLoadingRatherThanShowingNothing() {
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: nil, macsMayExist: true,
-                                  searching: false, failing: false) == .loading)
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: nil, macsMayExist: false,
-                                  searching: false, failing: false) == .none)
-        #expect(HomeListNote.make(rows: [], showingKept: false, homeMacID: "m", macsMayExist: true,
-                                  searching: false, failing: false) == .none)
-        // A search or the retry note speaks instead.
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: "m", macsMayExist: true,
-                                  searching: true, failing: false) == .none)
-        #expect(HomeListNote.make(rows: nil, showingKept: false, homeMacID: "m", macsMayExist: true,
-                                  searching: false, failing: true) == .none)
-    }
-
     /// A conversation opened from Home shows its kept messages before its channel opens, under
     /// its own key (never the Mac Chief's), and that same session goes live.
     @Test func aMacConversationShowsItsKeptMessagesAndGoesLiveInPlace() async throws {
@@ -143,8 +193,7 @@ import Testing
         let shown = try #require(feed.keptSession(for: route))
         // In the same turn: no spinner, no empty conversation.
         #expect(shown.lastMessage?.id == "m3")
-        // No bar while its channel opens (Leo, 2026-11-16: a reconnect says nothing).
-        #expect(shown.barItem == nil)
+        #expect(shown.unavailableTitle == MacHomeFeed.keptTitle)
         #expect(feed.keptSession(for: route) === shown)
 
         let live = try await feed.session(for: route)

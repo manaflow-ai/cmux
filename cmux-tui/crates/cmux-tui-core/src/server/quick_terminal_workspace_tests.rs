@@ -6,13 +6,20 @@
 //! a request.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// The workspaces of the tree JSON.
 pub(super) fn workspaces(wire: &Wire) -> Vec<Value> {
     handle_command(
         &wire.mux,
         wire.mux.local_test_client(0),
-        Command::ListWorkspaces { known: None, limit: None },
+        Command::ListWorkspaces {
+            known: None,
+            limit: None,
+            after: None,
+            since: None,
+            snapshot: None,
+        },
         &wire.writer,
     )
     .unwrap()["workspaces"]

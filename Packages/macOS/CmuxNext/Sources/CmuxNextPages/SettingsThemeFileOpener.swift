@@ -5,16 +5,19 @@ public import Foundation
 import CmuxNextWakeups
 
 /// Settings > Theme > Open Theme File (`cmux.settings.theme.file.open`): opens the active theme file
-/// (`appearance.themeFile`, `themes/<name>.json` beside the settings file) in the person's default
-/// editor. The theme file logic is the bundled `cmux` (cmux-tui `cli/theme_file.rs`); this only runs it:
+/// (`appearance.themeFile`, `themes/<name>.json` beside the settings file) in cmux's code editor, on
+/// the Settings tab's right (a split right, or a tab in the pane already there), so the person edits
+/// it with Settings in view. The theme file logic is the bundled `cmux` (cmux-tui
+/// `cli/theme_file.rs`); this only runs it:
 ///
 /// - No theme file active: `cmux theme export --save my-look --use` writes the current look as one
 ///   (pixel-identical) and picks it; `my-look-2`, `my-look-3`… when the name is taken.
 /// - A shipped file with no copy of the person's (`harbor`): `cmux theme export --save <name>` writes
 ///   an editable copy that looks the same, which then wins over the shipped one.
 ///
-/// Then the person's file opens off the main thread (Finder shows it when no app opens it). The host
-/// runs it only for the Settings page itself (`SettingsPageProvider.writer`), as Open Ghostty Config.
+/// Then the person's file opens beside the pane read at the click (``beside``); with no pane to open it beside, the system opens it off the
+/// main thread (Finder shows it when no app opens it). The host runs it only for the Settings page
+/// itself (`SettingsPageProvider.writer`), as Open Ghostty Config.
 @MainActor
 public struct SettingsThemeFileOpener {
     /// The app's bundled `cmux`, nil in a build without one.
@@ -23,6 +26,9 @@ public struct SettingsThemeFileOpener {
     let settingsFile: @MainActor () -> URL
     /// The settings as last read (`appearance.themeFile`).
     let root: @MainActor () -> JSONValue
+    /// Read at the click, before any export: what opens the file in cmux beside the Settings tab, or
+    /// nil when no pane is visible to open beside; the closure answers false when it did not open there.
+    let beside: @MainActor () -> (@MainActor (URL) -> Bool)?
 
     nonisolated static let baseName = "my-look"
     /// The names tried for a new file before giving up (`my-look` … `my-look-100`).
@@ -30,14 +36,17 @@ public struct SettingsThemeFileOpener {
     nonisolated static let exportTimeout: Duration = .seconds(20)
 
     public init(cli: @escaping @Sendable () async -> URL?, settingsFile: @escaping @MainActor () -> URL,
-                root: @escaping @MainActor () -> JSONValue) {
+                root: @escaping @MainActor () -> JSONValue, beside: @escaping @MainActor () -> (@MainActor (URL) -> Bool)?) {
         self.cli = cli
         self.settingsFile = settingsFile
         self.root = root
+        self.beside = beside
     }
 
     /// Makes the file when needed, then opens it; `{}`.
     public func open() async throws -> JSONValue {
+        // The pane is read now: a click elsewhere during the export (up to 20 s) does not move the open.
+        let show = beside()
         let settingsFile = settingsFile()
         let configDirectory = settingsFile.deletingLastPathComponent()
         let name: String
@@ -51,6 +60,7 @@ public struct SettingsThemeFileOpener {
             try await export(["theme", "export", "--save", name, "--use"], settingsFile: settingsFile)
         }
         let url = ThemeFileSetting.url(named: name, configDirectory: configDirectory)
+        if show?(url) == true { return .object([:]) }
         NSWorkspace.shared.openInBackground(url) { opened in
             if !opened { NSWorkspace.shared.revealInBackground([url]) }
         }

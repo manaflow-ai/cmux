@@ -28,12 +28,13 @@ nonisolated enum CEFLinkClicks {
     /// Option-click, and NEW_FOREGROUND_TAB for both Shift-Cmd-click and a
     /// plain `target=_blank` link. `click`, the last mouse-up on the
     /// requesting page when it is at most `clickLifetime` old at `now`, is
-    /// read only to tell those two apart; a stale or missing click means a
-    /// plain target=_blank (a selected tab). Every other disposition keeps
-    /// Chromium's meaning, so NEW_BACKGROUND_TAB is `cmdClick` (Chromium
-    /// does not tell a middle click from Cmd-click). A request without a
-    /// user gesture (a script) never follows a modified-click setting: it
-    /// gets Chrome's default for its disposition.
+    /// read only to tell those two apart; a stale or missing click falls back
+    /// to `cmdClick` for compatibility. Every other disposition keeps
+    /// Chromium's meaning, so NEW_BACKGROUND_TAB is `cmdClick` when the
+    /// click record cannot identify a middle click (Chromium does not tell a
+    /// middle click from Cmd-click). A request without a user gesture (a
+    /// script) never follows a modified-click setting: it gets Chrome's
+    /// default for its disposition.
     static func placement(for disposition: CEFDisposition, userGesture: Bool, click: CEFLinkClickRecord?,
                           now: TimeInterval, mapping: BrowserLinkClickMapping) -> CEFLinkPlacement {
         let mapping = userGesture ? mapping : .chrome
@@ -44,7 +45,11 @@ nonisolated enum CEFLinkClicks {
         let gesture: BrowserLinkGesture?
         switch disposition {
         case .newBackgroundTab:
-            gesture = .cmd
+            // CEF reports Cmd-click and middle-click with the same disposition.
+            // The app's recent mouse-up is the only way to preserve their
+            // separate settings (`cmdClick` versus `middleClick`). A missing
+            // or stale click falls back to `cmdClick`.
+            gesture = recent == .middle ? .middle : .cmd
         case .newForegroundTab:
             // Plain target=_blank is not configurable: a selected tab.
             gesture = recent == .cmdShift || recent == .middleShift ? recent : nil
@@ -70,15 +75,18 @@ nonisolated enum CEFLinkClicks {
         }
     }
 
-    /// Pure: the page a mouse-up landed on. Only a click in a page window
-    /// (a child window of the cmux window holding the page's host view)
-    /// counts, inside the host view and outside native UI over it; a click
-    /// in a cmux window itself (`parent` nil) never does.
+    /// Pure: the page a mouse event landed on. For a child-window page (`!target.inTree`), only a click
+    /// in a child window of the cmux window holding the page's host view counts; a click in the cmux
+    /// window itself (`parent` nil) never does. For an in-tree page (`target.inTree`), the page's view
+    /// is inside the cmux window itself, so a click in `target.hostWindow` (`parent` nil) counts when
+    /// AppKit hit-tested the in-tree page container (`inTreePageHit`), outside native UI over it.
     static func browser(clickedIn window: ObjectIdentifier, parent: ObjectIdentifier?, at point: CGPoint,
-                        targets: [CEFClickTarget]) -> Int32? {
-        guard let parent, parent != window else { return nil }
-        return targets.first { target in
-            target.hostWindow == parent && target.frame.contains(point) && !target.occlusions.contains { $0.contains(point) }
+                        targets: [CEFClickTarget], inTreePageHit: Bool = false) -> Int32? {
+        targets.first { target in
+            let matchesWindow = target.inTree
+                ? parent == nil && inTreePageHit && target.hostWindow == window
+                : parent != nil && parent != window && target.hostWindow == parent
+            return matchesWindow && target.frame.contains(point) && !target.occlusions.contains { $0.contains(point) }
         }?.browser
     }
 }

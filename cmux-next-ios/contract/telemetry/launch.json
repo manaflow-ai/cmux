@@ -1,0 +1,67 @@
+{
+  "kind": "launch",
+  "version": 1,
+  "description": "One launch or foreground: time to usable.",
+  "fields": {
+    "population": {
+      "type": "code",
+      "values": [
+        "cold",
+        "warm",
+        "foreground"
+      ]
+    },
+    "ttu_ms": {
+      "type": "number",
+      "max": 600000
+    },
+    "launch_ms": {
+      "type": "number",
+      "max": 600000
+    },
+    "reached_usable": {
+      "type": "flag"
+    },
+    "signed_in": {
+      "type": "flag"
+    },
+    "paired_macs": {
+      "type": "number",
+      "max": 100
+    },
+    "prev_exit": {
+      "type": "code"
+    },
+    "transport": {
+      "type": "code",
+      "values": [
+        "wireguard",
+        "webrtc",
+        "tailscale",
+        "websocket",
+        "unknown"
+      ]
+    },
+    "path": {
+      "type": "code",
+      "values": [
+        "direct",
+        "lan",
+        "tailnet",
+        "turn",
+        "turn_tls",
+        "relay",
+        "unknown"
+      ]
+    },
+    "network": {
+      "type": "code",
+      "values": [
+        "wifi",
+        "cellular",
+        "other",
+        "none"
+      ]
+    }
+  }
+}

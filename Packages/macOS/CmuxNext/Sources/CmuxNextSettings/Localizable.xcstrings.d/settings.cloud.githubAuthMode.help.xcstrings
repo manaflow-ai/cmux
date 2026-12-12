@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.cloud.githubAuthMode.help" : {
+      "comment" : "Settings > Cloud: explanation of Cloud GitHub Auth Mode.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كيفية مصادقة أجهزة Cloud مع GitHub: تطبيق cmux GitHub أو تسجيل دخول GitHub CLI المحلي كخيار احتياطي أو بدون مصادقة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kako se Cloud mašine prijavljuju na GitHub: cmux GitHub App, lokalna GitHub CLI prijava kao rezerva ili bez prijave."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sådan godkender Cloud-maskiner mod GitHub: cmux GitHub App, dit lokale GitHub CLI-login som reserve eller ingen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wie sich Cloud-Maschinen bei GitHub authentifizieren: über die cmux GitHub-App, deinen lokalen GitHub-CLI-Login als Fallback oder gar nicht."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cómo se autentican las máquinas de Cloud con GitHub: la aplicación GitHub de cmux, tu inicio de sesión local de GitHub CLI como respaldo o ninguno."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comment les machines Cloud s’authentifient auprès de GitHub : l’application GitHub cmux, votre connexion locale GitHub CLI en secours ou aucune."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come le macchine Cloud accedono a GitHub: cmux GitHub App, login GitHub CLI locale come fallback o nessuno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud マシンが GitHub に認証する方法を選択します：cmux GitHub アプリ、フォールバックとしてのローカル GitHub CLI ログイン、またはなし。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "របៀបដែលម៉ាស៊ីន Cloud ផ្ទៀងផ្ទាត់ជាមួយ GitHub៖ cmux GitHub App ការចូល GitHub CLI មូលដ្ឋានជាបម្រុង ឬគ្មាន។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 머신이 GitHub에 인증하는 방식입니다: cmux GitHub 앱, 폴백으로 로컬 GitHub CLI 로그인 또는 사용 안 함."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hvordan Cloud-maskiner autentiserer mot GitHub: cmux GitHub App, lokal GitHub CLI-pålogging som reserve eller ingen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sposób uwierzytelniania maszyn Cloud w GitHubie: cmux GitHub App, lokalne logowanie GitHub CLI jako zapasowe lub brak."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Como máquinas Cloud autenticam no GitHub: cmux GitHub App, login local do GitHub CLI como alternativa ou nenhum."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Как машины Cloud входят в GitHub: cmux GitHub App, локальный вход GitHub CLI как резерв или без входа."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วิธีที่เครื่อง Cloud ยืนยันตัวตนกับ GitHub: cmux GitHub App, การลงชื่อเข้าใช้ GitHub CLI ในเครื่องเป็นตัวสำรอง หรือไม่มี"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud makinelerinin GitHub ile kimlik doğrulama şekli: cmux GitHub App, yedek olarak yerel GitHub CLI oturumu veya yok."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Як машини Cloud автентифікуються на GitHub: cmux GitHub App, локальний вхід GitHub CLI як резерв або без входу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cách máy Cloud xác thực với GitHub: cmux GitHub App, đăng nhập GitHub CLI cục bộ làm dự phòng hoặc không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 机器向 GitHub 认证的方式：使用 cmux GitHub 应用、将本地 GitHub CLI 登录作为回退，或不使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud 機器向 GitHub 驗證的方式：使用 cmux GitHub 應用程式、將本機 GitHub CLI 登入作為備援，或不使用。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

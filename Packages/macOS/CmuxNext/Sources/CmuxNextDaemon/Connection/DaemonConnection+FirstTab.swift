@@ -26,10 +26,12 @@ extension DaemonConnection {
     /// Pins workspace `key` of session `session` to room `room` in this home connection before the workspace's create
     /// (``PinWorkspaceRequest/beforeCreate(session:key:room:)``), asking again on a late reply until `giveUp` (nil: the
     /// default budget), so no snapshot shows it in another room. False when there was nothing to pin.
+    /// `acrossReconnect`: also asks again across a reconnect of this connection (``retryingLateReplies(_:until:acrossReconnect:_:)``).
     @discardableResult
-    public func pinWorkspaceBeforeCreate(session: String?, key: WorkspaceKey, to room: ProfileID?, until giveUp: ContinuousClock.Instant? = nil) async throws -> Bool {
+    public func pinWorkspaceBeforeCreate(session: String?, key: WorkspaceKey, to room: ProfileID?, until giveUp: ContinuousClock.Instant? = nil,
+                                         acrossReconnect: Bool = false) async throws -> Bool {
         guard let pin = PinWorkspaceRequest.beforeCreate(session: session, key: key, room: room) else { return false }
-        try await Self.retryingLateReplies(PinWorkspaceRequest.command, until: giveUp) { try await self.pinWorkspace(session: pin.sessionID, key: key, to: pin.profile) }
+        try await Self.retryingLateReplies(PinWorkspaceRequest.command, until: giveUp, acrossReconnect: acrossReconnect) { try await self.pinWorkspace(session: pin.sessionID, key: key, to: pin.profile) }
         return true
     }
 }

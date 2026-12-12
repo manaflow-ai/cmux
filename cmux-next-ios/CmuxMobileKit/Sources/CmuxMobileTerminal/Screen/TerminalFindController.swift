@@ -4,17 +4,20 @@ import UIKit
 
 private let findLog = Logger(subsystem: "dev.cmux.mobile", category: "terminal-find")
 
-/// Find in the terminal (the Mac's Find…, Find Next, Find Previous and Hide Find Bar):
-/// the system find bar (`UIFindInteraction`, Apple HIG "Searching") over the phone's
-/// own copy of the terminal, its scrollback included. Every match is highlighted in
-/// the rows; the selected one is brighter, and the page scrolls to it. The bar's
-/// arrows and Return step through the matches, the count reads "2 of 5", and Done
-/// (or Escape) ends the search and removes the highlights.
+/// Find in the terminal (the Mac's Find…, Find Next, Find Previous and Hide Find Bar) over
+/// the phone's own copy of the terminal, its scrollback included. Every match is highlighted
+/// in the rows; the selected one is brighter, and the page scrolls to it.
+///
+/// The bar is the page's own (`TerminalFindRow`): it takes the composer's place in the dock
+/// until Find ends, so it sits where the composer sits with the keyboard up or down. The
+/// system's find bar (`UIFindInteraction`) is the keyboard's accessory: lowering the keyboard
+/// left it alone at the bottom of the screen, over the composer (Aziz, 2026-12-04: "instead of
+/// being under the composer bar, while find is on it replaces the composer bar until it's away").
 ///
 /// The screen supplies the rows and their geometry (as for ``TerminalSelectionController``):
 /// the whole screen on the shell, the visible screen of a full-screen app.
 @MainActor
-final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelegate {
+final class TerminalFindController {
     /// The rows to search: `rows[i]` is row `firstRow + i`, `wraps[i]` says it goes on
     /// (soft wrapped) on the next row. Nil when nothing can be read now.
     var readRows: () -> (rows: [String], wraps: [Bool], firstRow: Int, columns: Int)? = { nil }
@@ -26,42 +29,37 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
     var highlightHost: () -> UIView? = { nil }
     /// Brings `match` into view.
     var reveal: (TerminalFindResults.Match) -> Void = { _ in }
-    /// The bar closed: give the keyboard back to the terminal when it had it.
-    var ended: (_ restoreFocus: Bool) -> Void = { _ in }
+    /// The matches or the selected one changed: the bar's count follows.
+    var changed: () -> Void = {}
 
     private(set) var results = TerminalFindResults()
-    private var interaction: UIFindInteraction?
     private let highlight = TerminalFindHighlightView()
-    private var restoreFocus = false
 
-    /// The find bar is up.
-    var isActive: Bool { interaction?.isFindNavigatorVisible == true }
+    /// Find is on (its bar is in the composer's place).
+    private(set) var isActive = false
 
-    func install(in view: UIView) {
-        let interaction = UIFindInteraction(sessionDelegate: self)
-        view.addInteraction(interaction)
-        self.interaction = interaction
+    init() {
         highlight.isUserInteractionEnabled = false
         highlight.isHidden = true
     }
 
-    /// Find… (the page menu, Cmd-F): shows the bar with the last query.
-    func present(terminalHadFocus: Bool) {
-        guard let interaction else { return }
-        if !interaction.isFindNavigatorVisible { restoreFocus = terminalHadFocus }
-        interaction.presentFindNavigator(showingReplace: false)
+    func begin() {
+        isActive = true
     }
 
-    /// Find Next / Find Previous (Cmd-G, Shift-Cmd-G): opens the bar first when it is closed.
-    func step(forward: Bool, terminalHadFocus: Bool) {
-        guard let interaction else { return }
-        guard interaction.isFindNavigatorVisible else { return present(terminalHadFocus: terminalHadFocus) }
-        if forward { interaction.findNext() } else { interaction.findPrevious() }
+    /// Find ends: the matches and their highlights go.
+    func end() {
+        guard isActive else { return }
+        isActive = false
+        invalidate()
     }
 
-    /// Hide Find Bar (Escape in the bar does the same).
-    func dismiss() {
-        interaction?.dismissFindNavigator()
+    /// Find Next / Find Previous (the bar's arrows, Return, Cmd-G, Shift-Cmd-G).
+    func step(forward: Bool) {
+        results.step(forward: forward)
+        if let match = results.selectedMatch { reveal(match) }
+        changed()
+        redraw()
     }
 
     // MARK: Searching
@@ -86,7 +84,7 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         if isActive { snapshotStale = true }
     }
 
-    fileprivate func search(_ query: String, revealing: Bool = true, nearRow: Int? = nil) {
+    func search(_ query: String, revealing: Bool = true, nearRow: Int? = nil) {
         if snapshot == nil || snapshotStale, let source = readRows() {
             snapshot = TerminalFindRows(rows: source.rows, wraps: source.wraps, firstRow: source.firstRow, columns: source.columns)
             snapshotStale = false
@@ -98,7 +96,7 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         let droppedAtStart = droppedRows
         guard let rows = snapshot, !query.isEmpty else {
             results = TerminalFindResults()
-            interaction?.updateResultCount()
+            changed()
             redraw()
             return
         }
@@ -115,24 +113,18 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
             if let nearRow { self.results.select(nearestRow: nearRow + moved) }
             findLog.notice("find: \(found.matches.count, privacy: .public) matches in \(rows.rows.count, privacy: .public) rows")
             if revealing, let match = self.results.selectedMatch { self.reveal(match) }
-            self.interaction?.updateResultCount()
+            self.changed()
             self.redraw()
         }
     }
 
-    fileprivate func highlightNext(forward: Bool) {
-        results.step(forward: forward)
-        if let match = results.selectedMatch { reveal(match) }
-        interaction?.updateResultCount()
-        redraw()
-    }
-
-    fileprivate func invalidate() {
+    private func invalidate() {
         searchTask?.cancel()
         searchGeneration += 1
         results = TerminalFindResults()
         query = ""
         snapshot = nil
+        changed()
         redraw()
     }
 
@@ -149,7 +141,7 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         droppedRows += delta
         guard !results.matches.isEmpty else { return }
         results.shiftRows(by: delta)
-        interaction?.updateResultCount()
+        changed()
         redraw()
     }
 
@@ -179,48 +171,6 @@ final class TerminalFindController: NSObject, @MainActor UIFindInteractionDelega
         highlight.isHidden = false
         highlight.setNeedsDisplay()
         host.bringSubviewToFront(highlight)
-    }
-
-    // MARK: UIFindInteractionDelegate
-
-    func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
-        TerminalFindSession(owner: self)
-    }
-
-    func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
-        invalidate()
-        let restore = restoreFocus
-        restoreFocus = false
-        ended(restore)
-    }
-}
-
-/// The find bar's session: the bar asks it to search and step, and reads its count.
-@MainActor
-private final class TerminalFindSession: UIFindSession {
-    private weak var owner: TerminalFindController?
-
-    init(owner: TerminalFindController) {
-        self.owner = owner
-        super.init()
-    }
-
-    override var resultCount: Int { owner?.results.matches.count ?? 0 }
-
-    override var highlightedResultIndex: Int { owner?.results.selected ?? NSNotFound }
-
-    override var supportsReplacement: Bool { false }
-
-    override func performSearch(query: String, options: UITextSearchOptions?) {
-        owner?.search(query)
-    }
-
-    override func highlightNextResult(in direction: UITextStorageDirection) {
-        owner?.highlightNext(forward: direction == .forward)
-    }
-
-    override func invalidateFoundResults() {
-        owner?.invalidate()
     }
 }
 

@@ -69,21 +69,12 @@ enum CloudPresenter {
                        identifier: identifier)
     }
 
-    /// Offers cmux Pro after a refusal Pro lifts, with the server's `message` (its
-    /// localized reason) as the body; `closed(true)` only for the person's click on
-    /// Upgrade. False when nothing was shown (no window); `closed` then never runs.
-    /// A window whose progress page shows the refused creation offers it on the page instead.
-    static func offerPro(_ message: String?, in window: NSWindow?, closed: @escaping (Bool) -> Void) -> Bool {
-        guard let window else { return false }
-        if let page = (window.windowController as? WindowController)?.root.content as? CloudProgressHost,
-           (page.source as? CloudMachineCreation)?.planRefusal != nil {
-            page.provider.ask(CloudProgressAsk(kind: .upgrade, title: CloudStrings.proRequiredTitle, body: message ?? CloudStrings.proRequiredBody,
-                                               button: CloudStrings.proRequiredUpgrade, cancel: CloudStrings.cancel), done: { closed($0) })
-            return true
-        }
-        confirm(CloudStrings.proRequiredTitle, message ?? CloudStrings.proRequiredBody, button: CloudStrings.proRequiredUpgrade,
-                identifier: "cmux.dialog.cloud.proRequired", in: window, done: closed)
-        return true
+    static func planOfferSpec(_ message: String?, plan: String) -> CmuxDialogSpec {
+        let pro = plan == "pro"
+        return confirmSpec(pro ? CloudStrings.proRequiredTitle : CloudStrings.upgradeTitle,
+                           message ?? (pro ? CloudStrings.proRequiredBody : CloudStrings.upgradeRequired),
+                           button: pro ? CloudStrings.proRequiredUpgrade : CloudStrings.upgradeButton,
+                           identifier: "cmux.dialog.cloud.proRequired")
     }
 
     static func copy(_ text: String) {

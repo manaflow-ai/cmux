@@ -39,7 +39,9 @@
 
 use super::*;
 use cmux_json::JsonSet as _;
-use std::process::Stdio;
+
+#[path = "acpmux_mcp_guest_handoff.rs"]
+mod handoff;
 
 /// The tools of the full server a guest keeps, by name.
 const KEPT: &[&str] = &["send", "send_status", "ls", "last", "info", "search"];
@@ -62,6 +64,10 @@ there is no acpmux daemon, cmux NEXT is not running on this machine: ask the per
 /// The guest's tools: [`KEPT`] of `all` (the full server's list, artifacts included when signed
 /// in), then `machines` and `new`.
 pub(super) fn tools(all: &Value) -> Value {
+    tools_with_preview(all, false)
+}
+
+fn tools_with_preview(all: &Value, preview: bool) -> Value {
     let mut out: Vec<Value> = all
         .as_array()
         .into_iter()
@@ -74,6 +80,9 @@ pub(super) fn tools(all: &Value) -> Value {
         .collect();
     out.push(machines_tool());
     out.push(new_tool());
+    if preview {
+        out.push(handoff::tool());
+    }
     Value::Array(out)
 }
 
@@ -94,7 +103,7 @@ fn new_tool() -> Value {
             "properties": {
                 "prompt": {"type": "string", "description": "The task, self-contained: the session has none of this chat's context."},
                 "harness": {"type": "string", "description": "claude or codex, optionally with a model (claude/opus, codex/gpt-5.5). Default: claude."},
-                "machine": {"type": "string", "description": "A machine from machines, or auto for the one with the most room. Default: as acpmux new places it."},
+                "machine": {"type": "string", "description": "A machine from machines, or auto for the one with the most room. Default: as cmux agent new places it."},
                 "folder": {"type": "string", "description": "The folder to work in, on that machine. Default: a scratch folder there."},
                 "name": {"type": "string", "description": "A short readable name, 2 to 5 words (spaces become -). Default: made from the app's name."},
                 "showInCmux": {"type": "boolean", "description": "Also open it in cmux NEXT's sidebar on this Mac now (default false)."}
@@ -116,7 +125,7 @@ pub(super) const POLICY: &str = "ask";
 const HARNESSES: &[&str] = &["claude", "codex"];
 
 /// A session name as acpmux keeps it: lowercase, spaces and `/` as `-`.
-fn session_name(name: &str) -> String {
+pub(super) fn session_name(name: &str) -> String {
     name.trim()
         .to_lowercase()
         .split(|c: char| c.is_whitespace() || c == '/')
@@ -218,25 +227,92 @@ pub(super) async fn new(app: &str, args: &Value) -> Value {
         Ok(v) => v,
         Err(e) => return error_result(e),
     };
-    match run_cli(app, &argv, Some(&prompt), CLI_WAIT).await {
+    let outcome = late_outcome_path(&name);
+    match run_cli(app, &argv, Some(&prompt), CLI_WAIT, Some(outcome.clone())).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(record) => new_result(&name, &record),
             Err(_) => ok(format!("Started {name}. {}", out.trim()), json!({"name": name})),
         },
-        Err(CliError::Late) => ok(
-            format!(
-                "{name} is still starting (over {} s); check it with info or ls in a minute.",
-                CLI_WAIT.as_secs()
-            ),
-            json!({"name": name, "starting": true}),
-        ),
+        Err(CliError::Late) => no_session_id(&name, &outcome, CLI_WAIT),
         Err(CliError::Failed(why)) => error_result(why),
+    }
+}
+
+/// A `new` whose start gave no session id within `wait`: a refusal that names why, never a
+/// success. `{"name": NAME, "starting": true}` with no `sessionId` read as started to its caller,
+/// which sent to `NAME` twice (lane-b, 2026-11-29, `cmux-hosted-full-base-red`); no session of
+/// that name ever came, and each send waited 9 minutes for it. The start goes on: `ls` lists the
+/// session if it comes, a send to the name is kept while the start runs
+/// (`mesh_control_send::starting`), and one the start then fails bounces once with its reason.
+pub(super) fn no_session_id(name: &str, outcome: &std::path::Path, wait: Duration) -> Value {
+    let file = outcome.display();
+    let text = format!(
+        "{name} was not started: its start gave no session id within {} s, so this could not \
+         judge it yet. How the start ends (its session id, or why it failed) is written to \
+         {file}; `ls` lists {name} if it comes up, and a send to {name} is kept while its start \
+         runs and bounces with the reason if the start fails. Do not treat {name} as running \
+         until that file, `ls` or `info` shows it.",
+        wait.as_secs()
+    );
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": true,
+        "structuredContent": {"name": name, "sessionId": null, "reason": "new.no_session_id",
+            "outcome": file.to_string()},
+    })
+}
+
+/// Where a `new` the tool stopped waiting on ([`CliError::Late`]) writes how it ended: one file
+/// per name in acpmux's home, `{"state": "pending"}` at once, then `started` with its
+/// `sessionId` or `failed` with why ([`run_bounded_noting`]).
+pub(super) fn late_outcome_path(name: &str) -> std::path::PathBuf {
+    let safe: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '_' })
+        .collect();
+    crate::config::home().join("new-outcomes").join(format!("{safe}.json"))
+}
+
+/// How a late `new` ended, as [`late_outcome_path`]'s file holds it: the CLI's JSON record when
+/// it exited 0 (`started`), else its last stderr line (`failed`).
+pub(super) fn late_outcome(out: &std::io::Result<std::process::Output>) -> Value {
+    let at = crate::store::now_ms();
+    match out {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let record = serde_json::from_str::<Value>(text.trim()).unwrap_or(Value::Null);
+            match record.get("sessionId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                Some(id) => {
+                    json!({"state": "started", "at": at, "sessionId": id, "record": record})
+                }
+                None => json!({"state": "failed", "at": at, "record": record,
+                    "why": "the start ended with no session id"}),
+            }
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
+            json!({"state": "failed", "at": at, "exit": out.status.code(), "why": why})
+        }
+        Err(e) => json!({"state": "failed", "at": at, "why": e.to_string()}),
+    }
+}
+
+fn write_outcome(path: &std::path::Path, outcome: &Value) {
+    let write = || -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            crate::home_fs::create_dirs(dir)?;
+        }
+        crate::config::write_atomic(path, outcome.to_string().as_bytes())
+    };
+    if let Err(e) = write() {
+        tracing::warn!(path = %path.display(), "could not write a late new's outcome: {e:#}");
     }
 }
 
 pub(super) async fn machines(app: &str) -> Value {
     let argv = ["--json", "machine", "ls"].map(str::to_owned);
-    match run_cli(app, &argv, None, MACHINES_WAIT).await {
+    match run_cli(app, &argv, None, MACHINES_WAIT, None).await {
         Ok(out) => match serde_json::from_str::<Value>(out.trim()) {
             Ok(list) => {
                 let rows = machine_rows(&list);
@@ -245,7 +321,7 @@ pub(super) async fn machines(app: &str) -> Value {
             Err(_) => ok(out.trim().to_owned(), json!({})),
         },
         Err(CliError::Late) => error_result(format!(
-            "machine ls did not answer in {} s; try again",
+            "machine ls did not answer in {} s: this machine's acpmux daemon is busy or not running",
             MACHINES_WAIT.as_secs()
         )),
         Err(CliError::Failed(why)) => error_result(why),
@@ -270,6 +346,16 @@ pub(super) fn machine_rows(list: &Value) -> Vec<Value> {
                     row.set(key, v.clone());
                 }
             }
+            // A connected machine `new` should not be sent to by the pick, and why
+            // (`placement::reach::mark_unplaceable`); one reached only through the hub says so.
+            if let Some(why) = m.get(crate::placement::reach::PASSED_OVER).filter(|v| !v.is_null())
+            {
+                row.set("placeable", json!(false));
+                row.set("notPlaceable", why.clone());
+            }
+            if m["via"] == "hub" {
+                row.set("via", json!("hub"));
+            }
             Some(row)
         })
         .collect()
@@ -282,9 +368,14 @@ pub(super) fn machines_text(rows: &[Value]) -> String {
         let name = m["name"].as_str().unwrap_or("?");
         let state =
             m["link"].as_str().unwrap_or(if m["connected"] == true { "connected" } else { "down" });
-        match m["liveSessions"].as_u64() {
-            Some(n) => format!("{name}  [{state}]  {n} live sessions"),
-            None => format!("{name}  [{state}]"),
+        let via = if m["via"] == "hub" { ", via hub" } else { "" };
+        let line = match m["liveSessions"].as_u64() {
+            Some(n) => format!("{name}  [{state}{via}]  {n} live sessions"),
+            None => format!("{name}  [{state}{via}]"),
+        };
+        match m["notPlaceable"].as_str() {
+            Some(why) => format!("{line}  (not placeable now: {why})"),
+            None => line,
         }
     }));
     lines.join("\n")
@@ -316,37 +407,138 @@ async fn run_cli(
     argv: &[String],
     stdin: Option<&str>,
     wait: Duration,
+    late: Option<std::path::PathBuf>,
 ) -> Result<String, CliError> {
     let me = crate::self_command::SelfCommand::current()
         .map_err(|e| CliError::Failed(format!("{e}")))?;
-    let mut command = me.tokio_command(argv);
+    let mut command = me.process_command(argv);
     for (key, value) in child_env(app) {
         match value {
             Some(value) => command.env(key, value),
             None => command.env_remove(key),
         };
     }
+    run_bounded_noting(command, "acpmux", argv, stdin, wait, late).await
+}
+
+/// Run `command` (its argv `argv`, for the refusal's verb) with `stdin` on its stdin, its stdout
+/// on success, else its last stderr line; [`CliError::Late`] past `wait`, the command going on
+/// (its owned child is waited to its end on a blocking thread, then dropped).
+pub(super) async fn run_bounded(
+    command: cmux_process::Command,
+    program: &str,
+    argv: &[String],
+    stdin: Option<&str>,
+    wait: Duration,
+) -> Result<String, CliError> {
+    run_bounded_noting(command, program, argv, stdin, wait, None).await
+}
+
+/// [`run_bounded`], and past `wait` with `late` named: `{"state": "pending"}` is written there at
+/// once and the command's end ([`late_outcome`]) once it exits, so the result of a command the
+/// caller stopped waiting on is kept, not dropped.
+pub(super) async fn run_bounded_noting(
+    command: cmux_process::Command,
+    program: &str,
+    argv: &[String],
+    stdin: Option<&str>,
+    wait: Duration,
+    late: Option<std::path::PathBuf>,
+) -> Result<String, CliError> {
+    run_bounded_telling(command, program, argv, stdin, wait, late.map(|path| (path, None))).await
+}
+
+/// What a late command's end is handed to, besides its file: the caller's own word to whoever
+/// waits on it (`acpmux_mcp_start.rs` messages the starter). Runs once, on the command's own
+/// blocking task, with the outcome [`late_outcome`] wrote.
+pub(super) type OnLateEnd = Box<dyn FnOnce(&Value) + Send>;
+
+/// [`run_bounded_noting`], and past `wait` the late end also goes to `late`'s [`OnLateEnd`].
+pub(super) async fn run_bounded_telling(
+    mut command: cmux_process::Command,
+    program: &str,
+    argv: &[String],
+    stdin: Option<&str>,
+    wait: Duration,
+    late: Option<(std::path::PathBuf, Option<OnLateEnd>)>,
+) -> Result<String, CliError> {
+    use cmux_process::Stdio;
     command
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| CliError::Failed(format!("{e}")))?;
-    if let (Some(text), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        use tokio::io::AsyncWriteExt as _;
-        // Dropping the pipe after the write is the end of the prompt.
-        pipe.write_all(text.as_bytes()).await.map_err(|e| CliError::Failed(format!("{e}")))?;
-    }
-    match tokio::time::timeout(wait, child.wait_with_output()).await {
-        Err(_) => Err(CliError::Late),
-        Ok(Err(e)) => Err(CliError::Failed(format!("{e}"))),
-        Ok(Ok(out)) if out.status.success() => {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    let text = stdin.map(str::to_owned);
+    // Who writes the end: the waiter that gave up hands `late` to the command's own blocking
+    // task, which writes how it ended after the wait. No second task outlives the call: the
+    // blocking task the child already ends with does it.
+    let phase = Arc::new(std::sync::Mutex::new(Phase::Waiting));
+    let ends = phase.clone();
+    let run = tokio::task::spawn_blocking(move || {
+        let out = (|| {
+            if let (Some(text), Some(mut pipe)) = (text, child.stdin.take()) {
+                use std::io::Write as _;
+                // Dropping the pipe after the write is the end of the prompt.
+                pipe.write_all(text.as_bytes())?;
+            }
+            child.wait_with_output()
+        })();
+        let mut phase = ends.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Phase::Late(path, told) = std::mem::replace(&mut *phase, Phase::Ended) {
+            let outcome = late_outcome(&out);
+            write_outcome(&path, &outcome);
+            if let Some(told) = told {
+                told(&outcome);
+            }
         }
-        Ok(Ok(out)) => {
+        out
+    });
+    let mut run = run;
+    match tokio::time::timeout(wait, &mut run).await {
+        Err(_) => {
+            if let Some((path, told)) = late {
+                let mut phase = phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                // Ended between the timeout and this lock: its answer is the caller's, below.
+                if matches!(*phase, Phase::Waiting) {
+                    write_outcome(
+                        &path,
+                        &json!({"state": "pending", "at": crate::store::now_ms()}),
+                    );
+                    *phase = Phase::Late(path, told);
+                    return Err(CliError::Late);
+                }
+            } else {
+                return Err(CliError::Late);
+            }
+            match run.await {
+                Ok(out) => answer(out, program, argv),
+                Err(e) => Err(CliError::Failed(format!("{e}"))),
+            }
+        }
+        Ok(Err(e)) => Err(CliError::Failed(format!("{e}"))),
+        Ok(Ok(out)) => answer(out, program, argv),
+    }
+}
+
+enum Phase {
+    Waiting,
+    Late(std::path::PathBuf, Option<OnLateEnd>),
+    Ended,
+}
+
+fn answer(
+    out: std::io::Result<std::process::Output>,
+    program: &str,
+    argv: &[String],
+) -> Result<String, CliError> {
+    match out {
+        Err(e) => Err(CliError::Failed(format!("{e}"))),
+        Ok(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        Ok(out) => {
             let err = String::from_utf8_lossy(&out.stderr);
             let why = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").to_owned();
-            let verb = argv.get(1).map_or("", String::as_str);
-            Err(CliError::Failed(format!("acpmux {verb} failed ({}): {why}", out.status)))
+            let verb = argv.iter().find(|w| !w.starts_with('-')).map_or("", String::as_str);
+            Err(CliError::Failed(format!("{program} {verb} failed ({}): {why}", out.status)))
         }
     }
 }
@@ -354,60 +546,79 @@ async fn run_cli(
 /// Runs the guest server for `app` on stdin and stdout.
 pub(super) async fn run(app: String, artifacts: Option<Arc<artifacts::Artifacts>>) -> Result<()> {
     let inside = std::env::var(SESSION_ENV).is_ok_and(|s| !s.trim().is_empty());
-    let tools = if inside { json!([]) } else { tools(&tools_with_artifacts(artifacts.is_some())) };
+    let preview = handoff::enabled(&crate::user_settings::read());
+    let tools = if inside {
+        json!([])
+    } else {
+        tools_with_preview(&tools_with_artifacts(artifacts.is_some()), preview)
+    };
     let steer = (!inside).then(|| STEER.to_owned());
-    crate::secret_mcp::serve_as(SERVER_NAME, String::new(), tools, steer, move |_, params| {
-        let artifacts = artifacts.clone();
-        let app = app.clone();
-        async move {
-            if inside {
-                return error_result("this chat runs in acpmux: use its own cmux tools".to_owned());
-            }
-            let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            if !args.is_object() {
-                return error_result("arguments must be an object".to_owned());
-            }
-            if artifacts::TOOLS.contains(&name) {
-                return match &artifacts {
-                    Some(client) => artifacts::call(client, name, &args).await,
-                    None => error_result(
-                        "the artifact tools need a cmux sign-in on this machine".to_owned(),
-                    ),
+    // Outside acpmux, this server is the chat's own child: acpmux's messages into a Claude Code
+    // chat go through it, so the chat does not hold them (`claude_inbox_relay.rs`). It ends with
+    // the server, or at once where no Claude Code session runs it.
+    let server =
+        crate::secret_mcp::serve_as(SERVER_NAME, String::new(), tools, steer, move |_, params| {
+            let artifacts = artifacts.clone();
+            let app = app.clone();
+            async move {
+                if inside {
+                    return error_result(
+                        "this chat runs in acpmux: use its own cmux tools".to_owned(),
+                    );
+                }
+                let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
+                let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                if !args.is_object() {
+                    return error_result("arguments must be an object".to_owned());
+                }
+                if artifacts::TOOLS.contains(&name) {
+                    return match &artifacts {
+                        Some(client) => artifacts::call(client, name, &args).await,
+                        None => error_result(
+                            "the artifact tools need a cmux sign-in on this machine".to_owned(),
+                        ),
+                    };
+                }
+                match name {
+                    NEW => return new(&app, &args).await,
+                    handoff::NAME => {
+                        // Recheck on use: disabling Labs also stops clients with a cached tool list.
+                        let enabled = preview && handoff::enabled(&crate::user_settings::read());
+                        return match handoff::arguments(&args, enabled) {
+                            Ok(args) => new(&app, &args).await,
+                            Err(why) => error_result(why),
+                        };
+                    }
+                    MACHINES => return machines(&app).await,
+                    "search" | "send_status" => {}
+                    n if KEPT.contains(&n) => {}
+                    other => {
+                        return error_result(crate::mcp_hint::unknown_tool(
+                            other,
+                            crate::mcp_hint::names(&tools_list()),
+                        ));
+                    }
+                }
+                // Only a tool that reads the daemon connects, and with no caller token, even one
+                // left in its env: the daemon takes a guest for no session (module docs).
+                let daemon = match crate::daemon::connect_without_caller(false).await {
+                    Ok(daemon) => daemon,
+                    Err(e) => return error_result(format!("{e:#}")),
                 };
-            }
-            match name {
-                NEW => return new(&app, &args).await,
-                MACHINES => return machines(&app).await,
-                "search" | "send_status" => {}
-                n if KEPT.contains(&n) => {}
-                other => {
-                    return error_result(crate::mcp_hint::unknown_tool(
-                        other,
-                        crate::mcp_hint::names(&tools_list()),
-                    ));
+                match name {
+                    "search" => search_tool(&daemon, "", &args).await,
+                    "send_status" => send_status::call(&daemon, "", &args).await,
+                    _ => call_as(&daemon, &params, None).await,
                 }
             }
-            // Only a tool that reads the daemon connects, and with no caller token, even one
-            // left in its env: the daemon takes a guest for no session (module docs).
-            let daemon = match crate::daemon::connect_without_caller(false).await {
-                Ok(daemon) => daemon,
-                Err(e) => return error_result(format!("{e:#}")),
-            };
-            match name {
-                "search" => search_tool(&daemon, "", &args).await,
-                "send_status" => send_status::call(&daemon, "", &args).await,
-                _ => call_as(&daemon, &params, None).await,
-            }
-        }
-    })
-    .await
+        });
+    if inside { server.await } else { crate::claude_inbox_relay::beside(server).await }
 }
 
 fn tools_list() -> Value {
     tools(&tools_with_artifacts(false))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_guest_tests.rs"]
 mod tests;

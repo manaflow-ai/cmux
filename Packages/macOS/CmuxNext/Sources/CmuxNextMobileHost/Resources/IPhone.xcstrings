@@ -793,127 +793,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "It is signed in as %@. Once allowed, it can open your terminals and agent chats, and approve agent actions with Face ID."
+            "value": "Signed in as %@. Once allowed, it controls cmux on this Mac and can do anything you can. Limit it in Settings > Devices > Full access."
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "إنه مسجّل الدخول باسم %@. بعد السماح له، يمكنه فتح الطرفيات ومحادثات الوكلاء، والموافقة على إجراءات الوكلاء باستخدام Face ID."
+            "state": "translated",
+            "value": "مسجّل الدخول باسم %@. بعد السماح له، يتحكم في cmux على هذا الـ Mac ويمكنه فعل كل ما يمكنك فعله. قيّده من الإعدادات > الأجهزة > وصول كامل."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Prijavljen je kao %@. Kada ga dozvolite, može otvarati vaše terminale i razgovore s agentima te odobravati radnje agenata putem Face ID-a."
+            "state": "translated",
+            "value": "Prijavljen kao %@. Kada ga dozvolite, upravlja cmuxom na ovom Macu i može raditi sve što i vi. Ograničite ga u Postavke > Uređaji > Puni pristup."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Den er logget ind som %@. Når den er tilladt, kan den åbne dine terminaler og agentchats og godkende agenthandlinger med Face ID."
+            "state": "translated",
+            "value": "Logget ind som %@. Når den er tilladt, styrer den cmux på denne Mac og kan gøre alt, hvad du kan. Begræns den under Indstillinger > Enheder > Fuld adgang."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Es ist als %@ angemeldet. Nach dem Erlauben kann es deine Terminals und Agent-Chats öffnen und Agent-Aktionen mit Face ID bestätigen."
+            "state": "translated",
+            "value": "Angemeldet als %@. Nach dem Erlauben steuert es cmux auf diesem Mac und kann alles tun, was du kannst. Einschränken unter Einstellungen > Geräte > Vollzugriff."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Tiene la sesión iniciada como %@. Una vez permitido, podrá abrir tus terminales y chats de agentes, y aprobar acciones de agentes con Face ID."
+            "state": "translated",
+            "value": "Sesión iniciada como %@. Una vez permitido, controla cmux en este Mac y puede hacer todo lo que tú puedes. Limítalo en Ajustes > Dispositivos > Acceso total."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Il est connecté en tant que %@. Une fois autorisé, il peut ouvrir vos terminaux et conversations d’agents, et approuver les actions des agents avec Face ID."
+            "state": "translated",
+            "value": "Connecté en tant que %@. Une fois autorisé, il contrôle cmux sur ce Mac et peut faire tout ce que vous pouvez faire. Limitez-le dans Réglages > Appareils > Accès complet."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ha eseguito l’accesso come %@. Una volta consentito, può aprire i tuoi terminali e le chat degli agenti e approvare le azioni degli agenti con Face ID."
+            "state": "translated",
+            "value": "Accesso eseguito come %@. Una volta consentito, controlla cmux su questo Mac e può fare tutto ciò che puoi fare tu. Limitalo in Impostazioni > Dispositivi > Accesso completo."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%@ としてサインインしています。許可すると、ターミナルやエージェントのチャットを開き、Face ID でエージェントの操作を承認できるようになります。"
+            "state": "translated",
+            "value": "%@ としてサインインしています。許可すると、この Mac の cmux を操作でき、あなたができることをすべて行えます。設定 > デバイス > フルアクセスで制限できます。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "វាបានចូលជា %@។ នៅពេលអនុញ្ញាតហើយ វាអាចបើកទែមីណាល់ និងការជជែកជាមួយភ្នាក់ងាររបស់អ្នក ហើយយល់ព្រមលើសកម្មភាពភ្នាក់ងារដោយប្រើ Face ID។"
+            "state": "translated",
+            "value": "បានចូលជា %@។ នៅពេលអនុញ្ញាតហើយ វាគ្រប់គ្រង cmux នៅលើ Mac នេះ ហើយអាចធ្វើអ្វីៗទាំងអស់ដែលអ្នកអាចធ្វើ។ កំណត់វានៅក្នុង ការកំណត់ > ឧបករណ៍ > សិទ្ធិចូលពេញលេញ។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%@(으)로 로그인되어 있습니다. 허용하면 터미널과 에이전트 채팅을 열고 Face ID로 에이전트 작업을 승인할 수 있습니다."
+            "state": "translated",
+            "value": "%@(으)로 로그인되어 있습니다. 허용하면 이 Mac의 cmux를 제어하고 사용자가 할 수 있는 모든 작업을 할 수 있습니다. 설정 > 기기 > 전체 접근에서 제한하세요."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Den er logget på som %@. Når den er tillatt, kan den åpne terminalene og agentchattene dine og godkjenne agenthandlinger med Face ID."
+            "state": "translated",
+            "value": "Logget på som %@. Når den er tillatt, styrer den cmux på denne Macen og kan gjøre alt du kan. Begrens den under Innstillinger > Enheter > Full tilgang."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Jest zalogowany jako %@. Po zezwoleniu może otwierać Twoje terminale i czaty agentów oraz zatwierdzać działania agentów za pomocą Face ID."
+            "state": "translated",
+            "value": "Zalogowany jako %@. Po zezwoleniu steruje cmux na tym Macu i może robić wszystko, co Ty. Ogranicz go w Ustawienia > Urządzenia > Pełny dostęp."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ele está conectado como %@. Depois de permitido, poderá abrir seus terminais e chats de agentes e aprovar ações de agentes com o Face ID."
+            "state": "translated",
+            "value": "Conectado como %@. Depois de permitido, ele controla o cmux neste Mac e pode fazer tudo o que você pode. Limite-o em Ajustes > Dispositivos > Acesso total."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Выполнен вход как %@. После разрешения устройство сможет открывать ваши терминалы и чаты агентов и подтверждать действия агентов с помощью Face ID."
+            "state": "translated",
+            "value": "Выполнен вход как %@. После разрешения устройство управляет cmux на этом Mac и может делать всё, что можете вы. Ограничить его можно в разделе Настройки > Устройства > «Полный доступ»."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ลงชื่อเข้าใช้เป็น %@ เมื่ออนุญาตแล้ว จะเปิดเทอร์มินัลและแชตเอเจนต์ของคุณได้ และอนุมัติการกระทำของเอเจนต์ด้วย Face ID ได้"
+            "state": "translated",
+            "value": "ลงชื่อเข้าใช้เป็น %@ เมื่ออนุญาตแล้ว จะควบคุม cmux บน Mac เครื่องนี้และทำได้ทุกอย่างที่คุณทำได้ จำกัดได้ใน การตั้งค่า > อุปกรณ์ > เข้าถึงเต็มรูปแบบ"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "%@ olarak giriş yapmış. İzin verildiğinde terminallerinizi ve ajan sohbetlerinizi açabilir, ajan işlemlerini Face ID ile onaylayabilir."
+            "state": "translated",
+            "value": "%@ olarak giriş yapmış. İzin verildiğinde bu Mac’teki cmux’u kontrol eder ve yapabildiğiniz her şeyi yapabilir. Ayarlar > Aygıtlar > Tam erişim’den sınırlayın."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Виконано вхід як %@. Після дозволу пристрій зможе відкривати ваші термінали й чати агентів і схвалювати дії агентів за допомогою Face ID."
+            "state": "translated",
+            "value": "Виконано вхід як %@. Після дозволу пристрій керує cmux на цьому Mac і може робити все, що можете ви. Обмежити його можна в розділі Параметри > Пристрої > «Повний доступ»."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Thiết bị đang đăng nhập là %@. Sau khi được cho phép, thiết bị có thể mở terminal và cuộc trò chuyện với agent, đồng thời duyệt hành động của agent bằng Face ID."
+            "state": "translated",
+            "value": "Đang đăng nhập là %@. Sau khi được cho phép, thiết bị điều khiển cmux trên máy Mac này và làm được mọi điều bạn làm được. Giới hạn trong Cài đặt > Thiết bị > Toàn quyền."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "它以 %@ 的身份登录。允许后，它可以打开你的终端和代理聊天，并通过面容 ID 批准代理操作。"
+            "state": "translated",
+            "value": "以 %@ 的身份登录。允许后，它将控制这台 Mac 上的 cmux，可以执行你能执行的任何操作。可在“设置 > 设备 > 完全访问”中限制它。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "它以 %@ 的身分登入。允許後，它可以開啟你的終端機和代理聊天，並透過 Face ID 核准代理動作。"
+            "state": "translated",
+            "value": "以 %@ 的身分登入。允許後，它將控制這台 Mac 上的 cmux，可以執行你能執行的任何操作。可在「設定 > 裝置 > 完整存取」中限制它。"
           }
         }
       }
@@ -2355,6 +2355,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "中繼 (TURN/TLS)"
+          }
+        }
+      }
+    },
+    "iphone.path.httpsRelay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relayed (cmux over HTTPS)"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "عبر مُرحِّل (cmux, HTTPS)"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Preko releja (cmux, HTTPS)"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Videresendt (cmux, HTTPS)"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Über Relay (cmux, HTTPS)"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Retransmitida (cmux, HTTPS)"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Relayée (cmux, HTTPS)"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tramite relay (cmux, HTTPS)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "中継 (cmux, HTTPS)"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "តាមរយៈការបញ្ជូនត (cmux, HTTPS)"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "중계(cmux, HTTPS)"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Videresendt (cmux, HTTPS)"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Przez przekaźnik (cmux, HTTPS)"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Retransmitida (cmux, HTTPS)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Через ретранслятор (cmux, HTTPS)"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ผ่านรีเลย์ (cmux, HTTPS)"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aktarmalı (cmux, HTTPS)"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Через ретранслятор (cmux, HTTPS)"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Qua chuyển tiếp (cmux, HTTPS)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "中继 (cmux, HTTPS)"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "中繼 (cmux, HTTPS)"
           }
         }
       }
@@ -6940,6 +7071,1578 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "選擇「不允許」後，來自此帳號的新要求會在 10 分鐘內被忽略；同時出現過多要求時也會被忽略。"
+          }
+        }
+      }
+    },
+    "iphone.status.deviceIDTaken": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another account holds this Mac's iPhone connection. Turn it off and on."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "سجّل حساب آخر اتصال iPhone لهذا الـ Mac بالفعل، وتعذّر إعداد اتصال جديد. أوقف اتصالات iPhone ثم شغّلها للمحاولة مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Drugi račun je već registrovao iPhone vezu ovog Maca, a nova se nije mogla postaviti. Isključite i uključite iPhone veze da pokušate ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En anden konto har allerede registreret denne Macs iPhone-forbindelse, og en ny kunne ikke oprettes. Slå iPhone-forbindelser fra og til for at prøve igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ein anderes Konto hat die iPhone-Verbindung dieses Macs bereits registriert, und eine neue konnte nicht eingerichtet werden. Schalte iPhone-Verbindungen aus und wieder ein, um es erneut zu versuchen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otra cuenta ya registró la conexión con iPhone de este Mac y no se pudo configurar una nueva. Desactiva y activa las conexiones con iPhone para volver a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un autre compte a déjà enregistré la connexion iPhone de ce Mac, et une nouvelle n’a pas pu être configurée. Désactivez puis réactivez les connexions iPhone pour réessayer."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Un altro account ha già registrato la connessione iPhone di questo Mac e non è stato possibile configurarne una nuova. Disattiva e riattiva le connessioni iPhone per riprovare."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この Mac の iPhone 接続はすでに別のアカウントで登録されており、新しい接続を設定できませんでした。iPhone 接続をオフにしてからオンにして、もう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គណនីផ្សេងបានចុះឈ្មោះការភ្ជាប់ iPhone របស់ Mac នេះរួចហើយ ហើយមិនអាចរៀបចំការភ្ជាប់ថ្មីបានទេ។ បិទ ហើយបើកការភ្ជាប់ iPhone ឡើងវិញ ដើម្បីសាកល្បងម្តងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "다른 계정이 이미 이 Mac의 iPhone 연결을 등록했으며 새 연결을 설정할 수 없었습니다. iPhone 연결을 껐다가 다시 켜서 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En annen konto har allerede registrert iPhone-tilkoblingen til denne Macen, og en ny kunne ikke settes opp. Slå iPhone-tilkoblinger av og på for å prøve igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Inne konto już zarejestrowało połączenie iPhone’a z tym Makiem, a nowego nie udało się skonfigurować. Wyłącz i włącz połączenia z iPhone’em, aby spróbować ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Outra conta já registrou a conexão com iPhone deste Mac, e não foi possível configurar uma nova. Desative e ative as conexões com iPhone para tentar de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Другая учётная запись уже зарегистрировала подключение iPhone к этому Mac, а новое настроить не удалось. Выключите и снова включите подключения iPhone, чтобы повторить попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "บัญชีอื่นได้ลงทะเบียนการเชื่อมต่อ iPhone ของ Mac เครื่องนี้ไว้แล้ว และไม่สามารถตั้งค่าการเชื่อมต่อใหม่ได้ ปิดแล้วเปิดการเชื่อมต่อ iPhone เพื่อลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Başka bir hesap bu Mac’in iPhone bağlantısını zaten kaydetti ve yenisi kurulamadı. Yeniden denemek için iPhone bağlantılarını kapatıp açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Інший обліковий запис уже зареєстрував підключення iPhone до цього Mac, а нове налаштувати не вдалося. Вимкніть і знову ввімкніть підключення iPhone, щоб спробувати ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Một tài khoản khác đã đăng ký kết nối iPhone của máy Mac này và không thể thiết lập kết nối mới. Tắt rồi bật lại kết nối iPhone để thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一个账户已注册此 Mac 的 iPhone 连接，且无法设置新的连接。请关闭再打开 iPhone 连接以重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "另一個帳號已註冊這台 Mac 的 iPhone 連線，且無法設定新的連線。請關閉再開啟 iPhone 連線以重試。"
+          }
+        }
+      }
+    },
+    "iphone.standby.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting cmux From Your Phone"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تشغيل cmux من هاتفك"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokretanje cmux s telefona"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start cmux fra din telefon"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux vom Telefon starten"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir cmux desde el teléfono"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lancer cmux depuis votre téléphone"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avvio di cmux dal telefono"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "電話からcmuxを起動"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការបើក cmux ពីទូរសព្ទរបស់អ្នក"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "휴대폰에서 cmux 실행"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start cmux fra telefonen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uruchamianie cmux z telefonu"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir o cmux pelo celular"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запуск cmux с телефона"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การเปิด cmux จากโทรศัพท์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux'ı telefondan başlatma"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запуск cmux з телефона"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mở cmux từ điện thoại"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从手机启动 cmux"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "從手機啟動 cmux"
+          }
+        }
+      }
+    },
+    "iphone.standby.on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On. When cmux isn't open, your paired phones can start it in the background."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قيد التشغيل. عندما لا يكون cmux مفتوحًا، يمكن لهواتفك المقترنة تشغيله في الخلفية."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uključeno. Kada cmux nije otvoren, vaši upareni telefoni ga mogu pokrenuti u pozadini."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Til. Når cmux ikke er åben, kan dine parrede telefoner starte den i baggrunden."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An. Ist cmux nicht geöffnet, können deine gekoppelten Telefone es im Hintergrund starten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activado. Cuando cmux no está abierto, tus teléfonos vinculados pueden abrirlo en segundo plano."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activé. Quand cmux n'est pas ouvert, vos téléphones jumelés peuvent le lancer en arrière-plan."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attivo. Quando cmux non è aperto, i telefoni abbinati possono avviarlo in background."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン。cmuxが開いていないとき、ペアリング済みの電話からバックグラウンドで起動できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បើក។ នៅពេល cmux មិនបើក ទូរសព្ទដែលបានផ្គូផ្គងរបស់អ្នកអាចបើកវានៅផ្ទៃខាងក្រោយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "켬. cmux가 열려 있지 않으면 페어링된 휴대폰에서 백그라운드로 실행할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "På. Når cmux ikke er åpen, kan de sammenkoblede telefonene dine starte den i bakgrunnen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Włączone. Gdy cmux nie jest otwarty, sparowane telefony mogą uruchomić go w tle."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ativado. Quando o cmux não está aberto, seus celulares pareados podem abri-lo em segundo plano."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вкл. Когда cmux не открыт, сопряжённые телефоны могут запустить его в фоне."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดอยู่ เมื่อ cmux ไม่ได้เปิด โทรศัพท์ที่จับคู่ไว้เปิดในเบื้องหลังได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Açık. cmux açık değilken eşlenmiş telefonlarınız onu arka planda başlatabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Увімкнено. Коли cmux не відкрито, сполучені телефони можуть запустити його у фоні."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bật. Khi cmux không mở, điện thoại đã ghép đôi có thể mở nó ở chế độ nền."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已开启。cmux 未打开时，已配对的手机可以在后台启动它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已開啟。cmux 未開啟時，已配對的手機可以在背景啟動它。"
+          }
+        }
+      }
+    },
+    "iphone.standby.needsApproval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for you to allow cmux in System Settings > General > Login Items."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "في انتظار سماحك لـ cmux في إعدادات النظام > عام > عناصر تسجيل الدخول."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Čeka se da dozvolite cmux u Postavke sistema > Općenito > Stavke za prijavu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på, at du tillader cmux i Systemindstillinger > Generelt > Login-emner."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wartet darauf, dass du cmux unter Systemeinstellungen > Allgemein > Anmeldeobjekte erlaubst."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esperando a que permitas cmux en Ajustes del Sistema > General > Ítems de inicio."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En attente de votre autorisation pour cmux dans Réglages Système > Général > Ouverture."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In attesa che consenti cmux in Impostazioni di Sistema > Generali > Elementi login."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定 > 一般 > ログイン項目 でcmuxを許可してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "កំពុងរង់ចាំអ្នកអនុញ្ញាត cmux នៅក្នុង System Settings > General > Login Items។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 설정 > 일반 > 로그인 항목에서 cmux를 허용하기를 기다리는 중입니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Venter på at du tillater cmux i Systeminnstillinger > Generelt > Påloggingsobjekter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Czekam, aż zezwolisz na cmux w Ustawieniach systemowych > Ogólne > Rzeczy otwierane podczas logowania."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aguardando você permitir o cmux em Ajustes do Sistema > Geral > Itens de Início."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ожидается, что вы разрешите cmux в Системных настройках > Основные > Объекты входа."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "กำลังรอให้คุณอนุญาต cmux ใน การตั้งค่าระบบ > ทั่วไป > รายการล็อกอิน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux'a Sistem Ayarları > Genel > Giriş Öğeleri'nde izin vermeniz bekleniyor."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Очікується, що ви дозволите cmux у Системних параметрах > Загальні > Обʼєкти входу."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Đang chờ bạn cho phép cmux trong Cài đặt hệ thống > Cài đặt chung > Mục đăng nhập."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你在“系统设置”>“通用”>“登录项”中允许 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你在「系統設定」>「一般」>「登入項目」中允許 cmux。"
+          }
+        }
+      }
+    },
+    "iphone.standby.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not working yet. cmux keeps trying while this setting is on."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يعمل بعد. يواصل cmux المحاولة ما دام هذا الإعداد مفعّلًا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Još ne radi. cmux nastavlja pokušavati dok je ova postavka uključena."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Virker ikke endnu. cmux bliver ved med at prøve, så længe denne indstilling er slået til."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Funktioniert noch nicht. cmux versucht es weiter, solange diese Einstellung an ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aún no funciona. cmux sigue intentándolo mientras este ajuste esté activado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pas encore actif. cmux continue d’essayer tant que ce réglage est activé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Non funziona ancora. cmux continua a provare finché questa impostazione è attiva."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ動作していません。この設定がオンの間、cmux は試行を続けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "មិនទាន់ដំណើរការនៅឡើយ។ cmux បន្តព្យាយាម ខណៈការកំណត់នេះបើក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아직 작동하지 않습니다. 이 설정이 켜져 있는 동안 cmux가 계속 시도합니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Virker ikke ennå. cmux fortsetter å prøve så lenge denne innstillingen er på."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jeszcze nie działa. cmux próbuje dalej, dopóki to ustawienie jest włączone."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ainda não está funcionando. O cmux continua tentando enquanto este ajuste estiver ativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока не работает. cmux продолжает попытки, пока этот параметр включён."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ยังไม่ทำงาน cmux จะพยายามต่อไปตราบที่การตั้งค่านี้เปิดอยู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Henüz çalışmıyor. Bu ayar açık olduğu sürece cmux denemeye devam eder."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ще не працює. cmux продовжує спроби, доки цей параметр увімкнено."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chưa hoạt động. cmux sẽ tiếp tục thử khi cài đặt này đang bật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未生效。只要此设置开启，cmux 会持续尝试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未生效。只要此設定開啟，cmux 會持續嘗試。"
+          }
+        }
+      }
+    },
+    "iphone.standby.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy of cmux can't be started from a phone."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن تشغيل هذه النسخة من cmux من هاتف."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ova kopija cmuxa ne može se pokrenuti s telefona."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kopi af cmux kan ikke startes fra en telefon."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Kopie von cmux kann nicht vom Telefon aus gestartet werden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta copia de cmux no se puede iniciar desde un teléfono."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette copie de cmux ne peut pas être lancée depuis un téléphone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questa copia di cmux non può essere avviata da un telefono."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この cmux はスマートフォンから起動できません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ច្បាប់ចម្លង cmux នេះ មិនអាចចាប់ផ្ដើមពីទូរសព្ទបានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 cmux는 휴대폰에서 시작할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne kopien av cmux kan ikke startes fra en telefon."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tej kopii cmux nie można uruchomić z telefonu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esta cópia do cmux não pode ser iniciada pelo celular."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эту копию cmux нельзя запустить с телефона."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สำเนา cmux นี้เริ่มจากโทรศัพท์ไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux'ın bu kopyası telefondan başlatılamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Цю копію cmux не можна запустити з телефона."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không thể khởi động bản cmux này từ điện thoại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法从手机启动此 cmux 副本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法從手機啟動此 cmux 副本。"
+          }
+        }
+      }
+    },
+    "iphone.standby.lastStarted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last started from “%@”."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "آخر تشغيل من “%@”."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posljednje pokretanje s „%@”."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sidst startet fra “%@”."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zuletzt gestartet von „%@“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Última vez abierto desde “%@”."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dernier lancement depuis « %@ »."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ultimo avvio da “%@”."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最後の起動元:「%@」"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បានបើកចុងក្រោយពី “%@”។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "마지막 실행: “%@”"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sist startet fra «%@»."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ostatnio uruchomiono z „%@”."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aberto pela última vez por “%@”."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Последний запуск: «%@»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิดล่าสุดจาก “%@”"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En son “%@” tarafından başlatıldı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Останній запуск: «%@»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lần mở gần nhất từ “%@”."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次由“%@”启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次由「%@」啟動。"
+          }
+        }
+      }
+    },
+    "iphone.standby.lastRefused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The last request, from “%@”, was refused."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تم رفض الطلب الأخير من “%@”."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Posljednji zahtjev, s „%@”, je odbijen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den seneste anmodning fra “%@” blev afvist."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die letzte Anfrage von „%@“ wurde abgelehnt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se rechazó la última solicitud, de “%@”."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La dernière demande, de « %@ », a été refusée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L'ultima richiesta, da “%@”, è stata rifiutata."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」からの最後のリクエストは拒否されました。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "សំណើចុងក្រោយពី “%@” ត្រូវបានបដិសេធ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@”의 마지막 요청이 거부되었습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Den siste forespørselen, fra «%@», ble avvist."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ostatnie żądanie, z „%@”, zostało odrzucone."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A última solicitação, de “%@”, foi recusada."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Последний запрос от «%@» отклонён."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "คำขอล่าสุดจาก “%@” ถูกปฏิเสธ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” cihazından gelen son istek reddedildi."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Останній запит від «%@» відхилено."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yêu cầu gần nhất, từ “%@”, đã bị từ chối."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来自“%@”的最近一次请求被拒绝。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "來自「%@」的最近一次請求被拒絕。"
+          }
+        }
+      }
+    },
+    "iphone.sleep.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When This Mac Sleeps"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "عندما يكون جهاز Mac هذا في وضع السكون"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kada ovaj Mac spava"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når denne Mac sover"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wenn dieser Mac schläft"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cuando este Mac está en reposo"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quand ce Mac est en veille"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quando questo Mac è in stop"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacがスリープ中のとき"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "នៅពេល Mac នេះដេក"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac이 잠자기 상태일 때"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Når denne Macen sover"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gdy ten Mac jest uśpiony"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quando este Mac está em repouso"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Когда этот Mac спит"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เมื่อ Mac เครื่องนี้หลับ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac uykudayken"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Коли цей Mac спить"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khi máy Mac này ngủ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 睡眠时"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這台 Mac 睡眠時"
+          }
+        }
+      }
+    },
+    "iphone.sleep.noWake": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While this Mac is asleep, your phone can't wake it or start cmux on it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أثناء سكون هذا الـ Mac، لا يستطيع هاتفك إيقاظه أو تشغيل cmux عليه."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dok ovaj Mac spava, vaš telefon ga ne može probuditi niti na njemu pokrenuti cmux."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mens denne Mac sover, kan din telefon ikke vække den eller starte cmux på den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solange dieser Mac im Ruhezustand ist, kann dein Telefon ihn weder wecken noch cmux darauf starten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mientras este Mac está en reposo, tu teléfono no puede activarlo ni iniciar cmux en él."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tant que ce Mac est en veille, votre téléphone ne peut ni le réveiller ni y lancer cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mentre questo Mac è in stop, il telefono non può riattivarlo né avviarvi cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacがスリープ中は、電話から起こすことも cmux を起動することもできません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ខណៈ Mac នេះកំពុងដេក ទូរសព្ទរបស់អ្នកមិនអាចដាស់វា ឬចាប់ផ្ដើម cmux នៅលើវាបានទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 Mac이 잠자기 상태일 때는 휴대폰으로 깨우거나 cmux를 시작할 수 없습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mens denne Mac-en sover, kan ikke telefonen vekke den eller starte cmux på den."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gdy ten Mac jest uśpiony, telefon nie może go wybudzić ani uruchomić na nim cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enquanto este Mac está em repouso, seu celular não consegue despertá-lo nem abrir o cmux nele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока этот Mac в режиме сна, телефон не может разбудить его или запустить на нём cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ขณะที่ Mac เครื่องนี้หลับอยู่ โทรศัพท์ของคุณจะปลุกหรือเริ่ม cmux บนเครื่องไม่ได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu Mac uykudayken telefonunuz onu uyandıramaz veya üzerinde cmux'ı başlatamaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поки цей Mac у режимі сну, телефон не може розбудити його чи запустити на ньому cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Khi máy Mac này đang ngủ, điện thoại của bạn không thể đánh thức nó hoặc mở cmux trên đó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 睡眠时，你的手机无法唤醒它，也无法在上面启动 cmux。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Mac 睡眠時，你的手機無法喚醒它，也無法在上面啟動 cmux。"
+          }
+        }
+      }
+    },
+    "iphone.sleep.wompOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake for network access is on, which helps only devices on the same network."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خيار التنبيه للوصول إلى الشبكة قيد التشغيل، وهو يساعد الأجهزة الموجودة على الشبكة نفسها فقط."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buđenje za mrežni pristup je uključeno, što pomaže samo uređajima na istoj mreži."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vågn op ved netværksadgang er slået til, men det hjælper kun enheder på samme netværk."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Für Netzwerkzugriff aufwachen“ ist an, das hilft aber nur Geräten im selben Netzwerk."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activar para acceso a la red está activado, lo que solo ayuda a dispositivos de la misma red."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Réactiver lors des accès réseau » est activé, ce qui n'aide que les appareils du même réseau."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riattiva per accesso alla rete è attivo, ma aiuta solo i dispositivi sulla stessa rete."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ネットワークアクセスによってスリープを解除」はオンですが、同じネットワーク上のデバイスにしか効きません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake for network access បានបើក ដែលជួយតែឧបករណ៍នៅលើបណ្ដាញតែមួយប៉ុណ្ណោះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "네트워크 접근 시 깨우기가 켜져 있지만, 같은 네트워크의 기기에만 도움이 됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vekk for nettverkstilgang er på, men det hjelper bare enheter på samme nettverk."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Budzenie w celu dostępu sieciowego jest włączone, ale pomaga tylko urządzeniom w tej samej sieci."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Despertar para acesso à rede está ativado, o que ajuda apenas dispositivos na mesma rede."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Выводить из сна для доступа к сети» включено, но это помогает только устройствам в той же сети."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เปิด ปลุกเพื่อเข้าถึงเครือข่าย อยู่ ซึ่งช่วยได้เฉพาะอุปกรณ์ในเครือข่ายเดียวกัน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ağ erişimi için uyandır açık; bu yalnızca aynı ağdaki aygıtlara yardımcı olur."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Пробуджувати для доступу до мережі» увімкнено, але це допомагає лише пристроям у тій самій мережі."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bật lại để truy cập mạng đang bật, nhưng chỉ giúp được các thiết bị trong cùng mạng."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“唤醒以供网络访问”已开启，但只对同一网络中的设备有用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「喚醒以供網路取用」已開啟，但只對同一網路中的裝置有用。"
+          }
+        }
+      }
+    },
+    "iphone.sleep.wompOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake for network access is off."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خيار التنبيه للوصول إلى الشبكة متوقف."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Buđenje za mrežni pristup je isključeno."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vågn op ved netværksadgang er slået fra."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "„Für Netzwerkzugriff aufwachen“ ist aus."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activar para acceso a la red está desactivado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "« Réactiver lors des accès réseau » est désactivé."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riattiva per accesso alla rete è disattivato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ネットワークアクセスによってスリープを解除」はオフです。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake for network access បានបិទ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "네트워크 접근 시 깨우기가 꺼져 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vekk for nettverkstilgang er av."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Budzenie w celu dostępu sieciowego jest wyłączone."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Despertar para acesso à rede está desativado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Выводить из сна для доступа к сети» выключено."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ปิด ปลุกเพื่อเข้าถึงเครือข่าย อยู่"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ağ erişimi için uyandır kapalı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "«Пробуджувати для доступу до мережі» вимкнено."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bật lại để truy cập mạng đang tắt."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“唤醒以供网络访问”已关闭。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「喚醒以供網路取用」已關閉。"
           }
         }
       }

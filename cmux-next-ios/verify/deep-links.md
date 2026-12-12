@@ -23,7 +23,7 @@ The grammar is the Mac's (`Packages/macOS/CmuxNext/Sources/CmuxNextActions/DeepL
 - **Agent links.** As on the Mac (`DeepLink.agentTabs`), an agent link opens the chat bound to the session first. Otherwise it opens a terminal whose agent reports that session under the link's harness, then one whose agent names no known harness. It never opens a terminal running another harness.
 - **Nightly's legacy links.** `workspace/<uuid>` links are not opened: the phone has no stable id to match them by.
 - **Launch restore.** A link decides where the app opens, so the launch restore of the last workspace is dropped. After that it shows "Couldn't find that link on your Macs." and stays on the current screen.
-- **Safety.** A link is an address: it never creates, starts or runs anything. Every query parameter except `message` is ignored. The `cmux://auth-callback` sign-in callback and the `cmux-next://pair` pairing code are not links.
+- **Safety.** A link is an address: it never creates, starts or runs anything. Every query parameter except `message` is ignored. The `cmux://auth-callback` sign-in callback is not a link. The app no longer registers `cmux-next://`: the Mac's pairing code for this phone is retired (2026-11-20), and a phone signed in to the Mac's account pairs on its own.
 
 ## Universal links: the server change still needed
 
@@ -31,10 +31,10 @@ The app claims these domains in simulator builds (`App/CmuxMobileApp-Simulator.e
 
 - `applinks:cmux.com`
 - `applinks:www.cmux.com`
-- `applinks:cloud-api.cmux.dev`
-- `applinks:cloud-api-staging.cmux.dev`
 
-As of 2026-10-27, none of these hosts serves an AASA file: `/.well-known/apple-app-site-association` returns 404 on all four. Until they do, iOS treats https links as web pages. The cmux.com page's **Open in cmux** button still opens the app, through `cmux://`.
+The app no longer claims `cloud-api.cmux.dev` or `cloud-api-staging.cmux.dev` (2026-12-04): their only link, a cloud group's `/g/` page, opens nothing while Cloud is off (`CloudGate`), and the App Store build claims no host it does not handle. Add them back with Cloud.
+
+As of 2026-10-27, none of these hosts serves an AASA file: `/.well-known/apple-app-site-association` returns 404 on all of them. Until they do, iOS treats https links as web pages. The cmux.com page's **Open in cmux** button still opens the app, through `cmux://`.
 
 Each host must serve this at `/.well-known/apple-app-site-association`, with `Content-Type: application/json`, no redirect, over https:
 
@@ -60,7 +60,7 @@ Each host must serve this at `/.well-known/apple-app-site-association`, with `Co
 Where each host serves it:
 
 - **cmux.com**: a route handler at `web/app/.well-known/apple-app-site-association/route.ts`. Add `.well-known` to the `web/proxy.ts` matcher's exclusions so the locale proxy does not redirect it. Also add a `/link/[kind]/[id]` fallback page that hands off to `cmux://<kind>/<id>`, as `/deeplink/agent` does. The site deploys from `main` only.
-- **cloud-api(-staging).cmux.dev**: a `GET /.well-known/apple-app-site-association` route in `backend/apps/api/src/index.ts`, next to the `/g/` page.
+- **cloud-api(-staging).cmux.dev** (when Cloud returns and the app claims them again): a `GET /.well-known/apple-app-site-association` route in `backend/apps/api/src/index.ts`, next to the `/g/` page.
 
 cmux-next ships under the App Store app, so `appIDs` also lists `7WLXT3NR37.com.cmux.app`. Then, for device builds:
 

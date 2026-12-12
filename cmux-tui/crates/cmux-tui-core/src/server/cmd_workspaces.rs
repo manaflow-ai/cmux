@@ -49,31 +49,114 @@ pub(super) struct KnownTree {
 ///
 /// With `known` (`list-workspaces-known-v1`), `{"unchanged": true, ...}` when the client's tree is
 /// current. With `limit` (`list-workspaces-limit-v1`), the first `limit` workspaces in sidebar
-/// order and `total`. Without either, the reply is the same as before they existed, byte for byte.
+/// order and `total`, up to a byte budget, from `after` with `next` (`list-workspaces-page-v1`).
+/// Without either, the reply is the same as before they existed, byte for byte.
 pub(super) fn list_workspaces(
     mux: &Arc<Mux>,
     client: u64,
     lines_written: Option<u64>,
     known: Option<&KnownTree>,
     limit: Option<usize>,
+    after: Option<usize>,
+    shape: super::tree_json::RowShape,
+    snapshot: Option<super::ListSnapshotAsk<'_>>,
 ) -> anyhow::Result<Value> {
-    // A client that sends no `known` holds no tree and asks no second time: its reply reads each
-    // stale git HEAD itself (git_heads.rs). A `known` request leaves them to the refresh.
-    if known.is_none() {
-        mux.read_stale_git_heads();
-    }
+    // `after` pages only with `limit` (`list-workspaces-page-v1`); so does `snapshot`.
+    let after = if limit.is_some() { after.unwrap_or(0) } else { 0 };
+    // Each form of the request draws the git HEADs from the cache, stale or not, and never waits on
+    // a read of one: the watch of the HEAD files keeps them current (git_heads.rs).
     // A remote device that must not see some workspaces (#31210) is answered
     // from the ones it may see: its page, `total` and revision say nothing of
     // the others, all read with one view of them.
     let mut reply = match (known, limit) {
         (Some(known), limit) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            list_workspaces_reply_since(mux, known, limit, view)
+            list_workspaces_reply_since(mux, known, limit, after, view, shape, snapshot)
         })?,
         (None, Some(limit)) => super::incognito_remote::list_with_one_view(mux, client, |view| {
-            Ok(list_workspaces_reply_first(mux, limit, view)?.0)
+            Ok(match (view, snapshot) {
+                // A remote device that must not see some workspaces reads the live tree, as
+                // before: its view is read per page.
+                (None, Some((snapshot, held))) => {
+                    super::list_workspaces_snapshot::list_workspaces_snapshot_page(
+                        mux, held, snapshot, limit, after, shape,
+                    )?
+                    .0
+                }
+                _ => list_workspaces_reply_first(mux, limit, after, view, shape)?.0,
+            })
         })?,
-        (None, None) => list_workspaces_reply(mux)?,
+        (None, None) => {
+            let mut reply = list_workspaces_reply(mux)?;
+            super::shape_rows(&mut reply, shape);
+            reply
+        }
     };
+    if let Some(lines) = lines_written {
+        reply.set("lines_written_before_read", json!(lines));
+    }
+    Ok(reply)
+}
+
+/// The largest whole-tree `list-workspaces` reply a connection that reads snapshot pages
+/// (`list-workspaces-snapshot-v1`) is sent: under the 4 MiB frame cap with room for the response
+/// envelope (handbook: whole-list-reply-near-frame-cap).
+pub(super) const LIST_WORKSPACES_WHOLE_REPLY_BYTES: usize = 4 * 1024 * 1024 - 64 * 1024;
+
+/// A whole-tree reply (`list-workspaces` without `limit`) for a connection that reads snapshot
+/// pages: as it is when it fits [`LIST_WORKSPACES_WHOLE_REPLY_BYTES`], else
+/// `{"too_large": true, "workspaces": [], "total"}` (as `snapshot_expired` and `since_stale` answer),
+/// and the client reads the list as snapshot pages. A client that did not declare the capability (the Mac app, the CLI, an older
+/// phone) is never capped: it has no other way to read the tree.
+pub(super) fn cap_whole_list_reply(reply: Value) -> Value {
+    cap_whole_list_reply_at(reply, LIST_WORKSPACES_WHOLE_REPLY_BYTES)
+}
+
+/// [`cap_whole_list_reply`] at `maximum` bytes.
+pub(super) fn cap_whole_list_reply_at(reply: Value, maximum: usize) -> Value {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    if serde_json::to_writer(&mut count, &reply).is_err() || count.0 <= maximum {
+        return reply;
+    }
+    let total = reply.get("workspaces").and_then(Value::as_array).map_or(0, Vec::len);
+    json!({"too_large": true, "workspaces": [], "total": total})
+}
+
+/// `list-workspaces {since}` (`workspace-list-delta-v1`, list_workspaces_delta.rs): the
+/// entries that changed past the client's cursor, or the whole tree with a fresh cursor. A
+/// remote device that must not see some workspaces gets its whole pruned tree with no cursor
+/// (the ring is the daemon's whole tree), so it never holds one to send.
+pub(super) fn list_workspaces_delta(
+    mux: &Arc<Mux>,
+    client: u64,
+    lines_written: Option<u64>,
+    since: &super::list_workspaces_delta::DeltaCursor,
+    limit: bool,
+    shape: super::tree_json::RowShape,
+    snapshots: &super::list_workspaces_snapshot::ListSnapshots,
+) -> anyhow::Result<Value> {
+    let mut reply = super::incognito_remote::list_with_one_view(mux, client, |view| match view {
+        Some(_) => list_workspaces_reply(mux),
+        None => {
+            let mut reply = super::list_workspaces_delta::list_workspaces_reply_delta(
+                mux, since, limit, shape,
+            )?;
+            if limit {
+                // The catch-up after a snapshot's pages: its order is the pages' (sidebar) order.
+                super::list_workspaces_snapshot::catch_up_order(mux, snapshots, since, &mut reply)?;
+            }
+            Ok(reply)
+        }
+    })?;
     if let Some(lines) = lines_written {
         reply.set("lines_written_before_read", json!(lines));
     }
@@ -87,8 +170,6 @@ pub(super) fn list_workspaces_text(
     writer: &super::MessageWriter,
 ) -> anyhow::Result<super::tree_reply_text::TreeReply> {
     let lines_written_before_read = writer.lines_written();
-    // This is a request with no `known`: see `list_workspaces`.
-    mux.read_stale_git_heads();
     let text = super::tree_reply_text::list_workspaces_reply_text(
         mux,
         &writer.render_service,
@@ -104,6 +185,11 @@ pub(super) fn new_workspace(
     cols: Option<u16>,
     rows: Option<u16>,
 ) -> anyhow::Result<Value> {
+    // Its plain shell may wait for its first need (mux/terminal_respawn/lazy.rs).
+    let _lazy = crate::mux::terminal_respawn::lazy::lazy_create_scope(
+        mux,
+        !crate::mux::terminal_respawn::lazy::actor_shows_what_it_creates(&actor),
+    );
     let surface = mux.new_workspace_as(&actor, name, optional_surface_size(cols, rows))?;
     Ok(json!({ "surface": surface.id }))
 }
@@ -114,6 +200,7 @@ pub(super) fn create_workspace(
     name: Option<String>,
     key: Option<String>,
     first_tab: Option<frontend_browser_history::FirstTabParams>,
+    explicit_name: bool,
     mutation: MutationRequest,
 ) -> anyhow::Result<Value> {
     if let Some(key) = key.as_deref()
@@ -131,6 +218,7 @@ pub(super) fn create_workspace(
         mutation.expected_generation.as_deref(),
         mutation.expected_revision,
         &workspace_mutation,
+        explicit_name,
     )?;
     // `workspace-first-tab-v1`: the first tab in the same request. A replayed
     // create replays a keyed tab and makes no second unkeyed one; a tab that
@@ -207,6 +295,7 @@ pub(super) fn set_workspace_metadata(
     title: Option<Option<String>>,
     pinned: Option<bool>,
     marked_unread: Option<bool>,
+    keep_awake: Option<bool>,
     mutation: MutationRequest,
 ) -> anyhow::Result<Value> {
     let workspace_mutation = workspace_mutation(mux, client, &mutation)?;
@@ -217,6 +306,7 @@ pub(super) fn set_workspace_metadata(
         title,
         pinned,
         marked_unread,
+        keep_awake,
         ..Default::default()
     };
     let result = mux.set_workspace_metadata(
@@ -238,6 +328,7 @@ pub(super) fn set_workspace_metadata(
         "title": record.title,
         "pinned": record.pinned,
         "marked_unread": record.marked_unread,
+        "keep_awake": record.keep_awake,
         "workspace_revision": result.revision,
         "changed": result.changed,
         "replayed": result.replayed,
@@ -504,6 +595,13 @@ pub(super) fn rename_workspace(
     }))
 }
 
+/// `release-workspace-names`: every user-owned workspace name goes back to the
+/// automatic namer in one call. Idempotent: a second call releases nothing.
+pub(super) fn release_workspace_names(mux: &Arc<Mux>, actor: Actor) -> anyhow::Result<Value> {
+    let (released, still_pinned) = mux.release_workspace_names(&actor)?;
+    Ok(json!({"released": released, "still_pinned": still_pinned}))
+}
+
 pub(super) fn rename_provider_managed_workspace(
     mux: &Arc<Mux>,
     actor: Actor,
@@ -528,6 +626,9 @@ pub(super) fn select_workspace(
     delta: Option<isize>,
 ) -> anyhow::Result<Value> {
     mux.select_workspace_as(&actor, index, delta);
+    // Showing a workspace starts its parked tabs, as the app does
+    // (`wakeParkedTabs`; mux/terminal_respawn/lazy.rs).
+    mux.wake_parked_tabs_of_active_workspace();
     Ok(json!({}))
 }
 

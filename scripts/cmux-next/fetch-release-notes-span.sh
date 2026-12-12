@@ -14,6 +14,11 @@
 # Environment: RELEASE_NOTES_FETCH_DEPTH (default 300),
 #              RELEASE_NOTES_DEEPEN_STEP (default 1000), RELEASE_NOTES_DEEPEN_ROUNDS (default 4)
 set -euo pipefail
+# Each fetch runs under net_retry: a transfer under 1 KB/s for 120 s ends and is tried again,
+# into this same repository (nightly run 44232805509 died on a stalled cmux-cua transfer).
+# shellcheck source=scripts/cmux-next/lib/origin-net.sh
+source "$(dirname "$0")/lib/origin-net.sh"
+export GIT_HTTP_LOW_SPEED_LIMIT="${GIT_HTTP_LOW_SPEED_LIMIT:-1}" GIT_HTTP_LOW_SPEED_TIME="${GIT_HTTP_LOW_SPEED_TIME:-120}"
 [[ $# -eq 3 || $# -eq 4 ]] || { echo "usage: $0 <remote> <head_sha> <tag> [<since_sha>]" >&2; exit 64; }
 remote="$1" head="$2" tag="$3" since_sha="${4:-}"
 [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "error: head must be a full commit sha: $head" >&2; exit 64; }
@@ -21,11 +26,39 @@ depth="${RELEASE_NOTES_FETCH_DEPTH:-300}"
 step="${RELEASE_NOTES_DEEPEN_STEP:-1000}"
 rounds="${RELEASE_NOTES_DEEPEN_ROUNDS:-4}"
 
+# The host's full git mirror, when it holds every commit named: the fleet Macs' glaeda mirror and the GCP hosts'
+# (cmuxterm-hq#37400). Fetching the span from it sends github.com nothing (Leo's checkout-429 order: a nightly makes
+# 0 github.com git fetches; nightly run 46207768934's notes span made 2). CMUX_NOTES_GIT_MIRRORS: colon-separated
+# bare repositories, or empty for none.
+host_mirror() {
+  local m sha
+  local IFS=:
+  for m in ${CMUX_NOTES_GIT_MIRRORS-/Users/Shared/cmux-build-fleet/git/cmux.git:/var/lib/cmux-git/cmux.git}; do
+    [[ -n "$m" && -d "$m/objects" && -f "$m/HEAD" ]] || continue
+    for sha in "$@"; do
+      git --git-dir="$m" cat-file -e "$sha^{commit}" 2>/dev/null || continue 2
+    done
+    printf '%s\n' "$m"
+    return 0
+  done
+  return 1
+}
+from_mirror=()
+filter=(--filter=blob:none)
 refspecs=("$head")
 if [[ -n "$since_sha" ]]; then
   [[ "$since_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "error: since must be a full commit sha: $since_sha" >&2; exit 64; }
   refspecs+=("$since_sha")
   tag=""
+  # Both ends are commits, so the mirror alone can serve the span (it keeps no tags, so a tag span still asks
+  # the remote). insteadOf keeps the remote's name, so the fetch stays on the partial clone's promisor remote.
+  if mirror="$(host_mirror "$head" "$since_sha")" && remote_url="$(git remote get-url "$remote" 2>/dev/null)"; then
+    from_mirror=(-c "url.file://$mirror.insteadOf=$remote_url")
+    # Every blob too: it is a local copy, and a blobless span would read its highlight files by lazy fetches
+    # from the remote, outside this rewrite.
+    filter=()
+    echo "the release notes span comes from the host's git mirror $mirror (github.com git fetches: 0)" >&2
+  fi
 elif git ls-remote --exit-code --tags "$remote" "refs/tags/$tag" >/dev/null 2>&1; then
   refspecs+=("+refs/tags/$tag:refs/tags/$tag")
 else
@@ -36,20 +69,32 @@ fi
 # and must stay full: --depth there writes .git/shallow and truncates history
 # for every worktree sharing it. Fetch without a depth and stop.
 if [[ "$(git rev-parse --is-shallow-repository)" != true ]]; then
-  git fetch --no-tags --filter=blob:none "$remote" "${refspecs[@]}"
+  net_retry "fetch the release notes span" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} "$remote" "${refspecs[@]}"
   exit 0
 fi
-git fetch --no-tags --filter=blob:none --depth="$depth" "$remote" "${refspecs[@]}"
+net_retry "fetch the release notes span" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --depth="$depth" "$remote" "${refspecs[@]}"
 if [[ -n "$since_sha" ]]; then
   since="$since_sha"
 else
   [[ -n "$tag" ]] || exit 0
   since="refs/tags/$tag^{commit}"
 fi
+# The span is whole when <since> and the head share history AND no commit between them is a shallow boundary.
+# A shared merge base alone is not enough: a branch merged into the span can still be cut off mid-way, and its
+# cut commit then reads as a root that adds every file in the tree. Build 4485813982701 shipped all 425
+# highlight files ever written that way (depth 300 against a 318-commit span; the real span added 2).
+span_complete() {
+  git merge-base "$since" "$head" >/dev/null 2>&1 || return 1
+  local shallow span
+  shallow="$(git rev-parse --git-path shallow)"
+  [[ -s "$shallow" ]] || return 0
+  span="$(git rev-list "$since..$head")"  # whole, before grep: an early grep -q exit would SIGPIPE it under pipefail
+  ! grep -qxFf "$shallow" < <(printf '%s\n' "$span")
+}
 for ((i = 0; i < rounds; i++)); do
-  git merge-base "$since" "$head" >/dev/null 2>&1 && exit 0
-  git fetch --no-tags --filter=blob:none --deepen="$step" "$remote" "${refspecs[@]}"
+  span_complete && exit 0
+  net_retry "deepen the release notes span" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --deepen="$step" "$remote" "${refspecs[@]}"
 done
-git merge-base "$since" "$head" >/dev/null 2>&1 && exit 0
-echo "${tag:-$since_sha} and $head share no history within the bounded depth; unshallowing the head" >&2
-git fetch --no-tags --filter=blob:none --unshallow "$remote" "${refspecs[@]}"
+span_complete && exit 0
+echo "the span from ${tag:-$since_sha} to $head is not whole within the bounded depth; unshallowing the head" >&2
+net_retry "unshallow the release notes head" git ${from_mirror[@]+"${from_mirror[@]}"} fetch --no-recurse-submodules --no-tags ${filter[@]+"${filter[@]}"} --unshallow "$remote" "${refspecs[@]}"

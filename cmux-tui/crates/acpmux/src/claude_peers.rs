@@ -16,9 +16,18 @@
 //!   read from the registry entry the session wrote, never typed by a sender;
 //! - deliver a prompt into one (`hub/bridge.rs`): the watch then shows the turn it ran.
 //!
-//! Off unless `agents.desktopBridge.enabled` is true in the settings file, or the session itself
-//! asked for a name with `acpmux register NAME` (`hub/register.rs`): that one session is then
-//! bridged whatever the setting says.
+//! Listing is on unless `agents.desktopSessions.enabled` is false in the settings file (Leo,
+//! 2026-12-01: "acpmux/cmux should be able to see the desktop sessoins, at least the top visible
+//! ones/recent ones"): it reads the registry entry and the transcript, never a key or a token.
+//! A listed session takes messages under its own name, as Claude Code sessions take each
+//! other's (Leo, 2026-12-01: "well... can't they tho? cuz you can defo recieve messages from
+//! claude cli sessions. why cant they just/we just/acpmux/cmux just do that?"): with no
+//! registration, the delivery opens with the peer key Claude Code publishes for its peers
+//! ([`delivers`]), the key a Claude CLI session's own `SendMessage` uses. A session that
+//! registered (`acpmux register NAME`, `hub/register.rs`) is reached with its own token instead,
+//! whatever the settings say. `agents.desktopSessions.enabled` false turns listing and delivery
+//! off together; `agents.desktopBridge.enabled` true still adds the entrypoints it names. A
+//! listed session is view only (`bridge.send`) only while neither reaches it.
 //!
 //! Which token a delivery opens with. Claude Code documents the inbox for "a script or hook to
 //! post into a session" (code.claude.com/docs/en/cross-session-messaging, "The session's inbox
@@ -30,21 +39,18 @@
 //! each later delivery opens with it while the same process runs. The message line is the
 //! `{"type":"user","message":{"role":"user","content":...}}` line Claude Code's own `--debug` log
 //! prints for injecting into the inbox, the shape of its documented stream-json input. Without a
-//! registered token (the bridge setting's listing) the delivery opens with the peer key Claude
+//! registered token (a listed session, [`delivers`]) the delivery opens with the peer key Claude
 //! Code publishes beside the registry entry, as before: that file is not documented, so a chat
-//! only the setting bridged says so in `acpmux ls` (`bridge.token=peer-key`).
+//! reached that way says so in `acpmux ls` (`bridge.token=peer-key`).
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The settings key that turns the bridge on.
-pub const ENABLED_KEY: &str = "agents.desktopBridge.enabled";
-/// The settings key listing the entrypoints listed as chats (default: the Claude desktop app's).
-/// Codex threads are listed by originator from the same list: `codex_desktop` (`codex_desktop.rs`)
-/// lists the Codex desktop app's.
-pub const ENTRYPOINTS_KEY: &str = "agents.desktopBridge.entrypoints";
+pub use cmux_config::schema::{
+    DESKTOP_BRIDGE_ENABLED as ENABLED_KEY, DESKTOP_BRIDGE_ENTRYPOINTS as ENTRYPOINTS_KEY,
+};
 /// The entrypoint Claude Code records for a session the Claude desktop app runs.
 pub const DESKTOP_ENTRYPOINT: &str = "claude-desktop";
 
@@ -67,31 +73,88 @@ pub struct Peer {
     pub socket: Option<PathBuf>,
 }
 
+/// The settings key that lists the desktop apps' live sessions as chats (on by default).
+pub const SESSIONS_KEY: &str = "agents.desktopSessions.enabled";
+
+/// The tag a listed session's row carries while nothing acpmux may use reaches it.
+pub const SEND_TAG: &str = "bridge.send";
+/// [`SEND_TAG`]'s value: the row is read, never written to.
+pub const VIEW_ONLY: &str = "view-only";
+
 /// Turns the bridge on for this process's tests, which must not write the settings file.
 #[cfg(test)]
 pub static TEST_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Whether the bridge is on, read from the settings file at each use.
+/// Lets this process's tests list desktop sessions as a default install does. Unset, a test
+/// lists none unless it turns the bridge on: the person's own settings file never decides it.
+#[cfg(test)]
+pub static TEST_LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the bridge is on (delivery with the peer key included), read from the settings file
+/// at each use.
 pub fn enabled() -> bool {
+    bridge_on(&crate::user_settings::read())
+}
+
+/// Whether desktop sessions are listed as chats: the bridge is on, or [`SESSIONS_KEY`] is not
+/// turned off. One read of the settings file.
+pub fn listing_enabled() -> bool {
+    let settings = crate::user_settings::read();
+    bridge_on(&settings) || sessions_on(&settings)
+}
+
+/// Whether a listed Claude Code session takes a message with no registration, opened with the
+/// peer key its registry entry publishes: wherever it is listed. A Claude CLI session reaches
+/// the same session this way with its own `SendMessage`, so acpmux's senders do too (Leo,
+/// 2026-12-01: "why cant they just/we just/acpmux/cmux just do that?"). One read of the
+/// settings file.
+pub fn delivers() -> bool {
+    listing_enabled()
+}
+
+fn bridge_on(settings: &crate::user_settings::Settings) -> bool {
     #[cfg(test)]
     if TEST_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
         return true;
     }
-    match crate::user_settings::read() {
+    match settings {
         crate::user_settings::Settings::Parsed(doc) => {
-            crate::user_settings::value(&doc, ENABLED_KEY).and_then(|v| v.as_bool()) == Some(true)
+            crate::user_settings::value(doc, ENABLED_KEY).and_then(|v| v.as_bool()) == Some(true)
         }
         _ => false,
     }
 }
 
-/// The entrypoints whose sessions are listed (`ENTRYPOINTS_KEY`, else the desktop app's).
+fn sessions_on(settings: &crate::user_settings::Settings) -> bool {
+    #[cfg(test)]
+    if !TEST_LISTED.load(std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    sessions_listed(settings)
+}
+
+/// [`SESSIONS_KEY`] as `settings` holds it: on with no settings file and with a file that does
+/// not say false. A file that cannot be read may say false, so it lists nothing until it reads.
+fn sessions_listed(settings: &crate::user_settings::Settings) -> bool {
+    match settings {
+        crate::user_settings::Settings::Missing => true,
+        crate::user_settings::Settings::Parsed(doc) => {
+            crate::user_settings::value(doc, SESSIONS_KEY).and_then(|v| v.as_bool()) != Some(false)
+        }
+        crate::user_settings::Settings::Unreadable(_) => false,
+    }
+}
+
+/// The entrypoints whose sessions are listed: the two desktop apps' while [`SESSIONS_KEY`] is
+/// on, and the ones `ENTRYPOINTS_KEY` names (else the Claude desktop app's).
 pub fn listed_entrypoints() -> Vec<String> {
-    let doc = match crate::user_settings::read() {
+    let settings = crate::user_settings::read();
+    let sessions = sessions_on(&settings);
+    let doc = match settings {
         crate::user_settings::Settings::Parsed(doc) => doc,
         _ => Value::Null,
     };
-    with_test_listing(entrypoints_of(&doc))
+    with_test_listing(entrypoints_of(&doc, sessions))
 }
 
 #[cfg(not(test))]
@@ -102,19 +165,33 @@ fn with_test_listing(listed: Vec<String>) -> Vec<String> {
 /// The tests that turn the bridge on list the Codex desktop app's threads too.
 #[cfg(test)]
 fn with_test_listing(mut listed: Vec<String>) -> Vec<String> {
-    if TEST_ENABLED.load(std::sync::atomic::Ordering::SeqCst) {
-        listed.push(crate::codex_desktop::DESKTOP_ORIGINATOR.to_owned());
+    let codex = crate::codex_desktop::DESKTOP_ORIGINATOR;
+    if TEST_ENABLED.load(std::sync::atomic::Ordering::SeqCst) && !listed.iter().any(|l| l == codex)
+    {
+        listed.push(codex.to_owned());
     }
     listed
 }
 
-fn entrypoints_of(doc: &Value) -> Vec<String> {
-    let named: Vec<String> = crate::user_settings::value(doc, ENTRYPOINTS_KEY)
+/// What `doc` lists: its named entrypoints (else the Claude desktop app's), and with `sessions`
+/// (the desktop sessions setting on) both desktop apps' whatever it names.
+fn entrypoints_of(doc: &Value, sessions: bool) -> Vec<String> {
+    let mut listed: Vec<String> = crate::user_settings::value(doc, ENTRYPOINTS_KEY)
         .and_then(|v| {
             v.as_array().map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_owned)).collect())
         })
         .unwrap_or_default();
-    if named.is_empty() { vec![DESKTOP_ENTRYPOINT.to_owned()] } else { named }
+    if listed.is_empty() {
+        listed.push(DESKTOP_ENTRYPOINT.to_owned());
+    }
+    if sessions {
+        for app in [DESKTOP_ENTRYPOINT, crate::codex_desktop::DESKTOP_ORIGINATOR] {
+            if !listed.iter().any(|l| l == app) {
+                listed.push(app.to_owned());
+            }
+        }
+    }
+    listed
 }
 
 /// The registry folder of the Claude store at `config` (a `CLAUDE_CONFIG_DIR`).
@@ -170,6 +247,11 @@ pub fn live(config: &Path) -> Vec<Peer> {
     dir.flatten().filter_map(|e| read_entry(&e.path())).collect()
 }
 
+/// The live session registered under `pid` (`<pid>.json`), checked as [`live`] checks each.
+pub fn entry(config: &Path, pid: u32) -> Option<Peer> {
+    read_entry(&registry(config).join(format!("{pid}.json")))
+}
+
 /// The live session registered with Claude Code session id `id`.
 pub fn find(config: &Path, id: &str) -> Option<Peer> {
     live(config).into_iter().find(|p| p.session_id == id)
@@ -184,7 +266,8 @@ pub fn key_file(config: &Path, pid: u32, socket: &Path) -> PathBuf {
 }
 
 /// The two lines a delivery writes: auth (when a token is known), then the message.
-pub fn frames(token: Option<&str>, text: &str, uuid: &str, from: &str) -> String {
+/// `content`: the message's text, or its content blocks (text and images, as stream-json takes them).
+pub fn frames(token: Option<&str>, content: impl Into<Value>, uuid: &str, from: &str) -> String {
     let mut out = String::new();
     if let Some(token) = token {
         out.push_str(&serde_json::json!({"type": "auth", "token": token}).to_string());
@@ -194,7 +277,7 @@ pub fn frames(token: Option<&str>, text: &str, uuid: &str, from: &str) -> String
         "type": "user",
         "uuid": uuid,
         "from": from,
-        "message": {"role": "user", "content": text},
+        "message": {"role": "user", "content": content.into()},
     });
     out.push_str(&msg.to_string());
     out.push('\n');
@@ -439,6 +522,32 @@ pub fn sole_claimant(peer: &Peer, live: &[Peer]) -> bool {
     !live.iter().any(|p| p.pid != peer.pid && p.session_id == peer.session_id)
 }
 
+/// Why a registered chat's conversation has no process its registration reaches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreached {
+    /// No live process runs the conversation: its app is closed.
+    NotRunning,
+    /// One live process runs it, but not the one that registered (Claude Code restarted, or
+    /// resumed the conversation in a new process): that process's token is in its own shell only,
+    /// so only `acpmux register` run there hands it over.
+    Restarted { pid: u32 },
+    /// More than one live process claims it ([`sole_claimant`]): neither is delivered to.
+    Contested { pids: Vec<u32> },
+}
+
+/// Why no process of `live` takes a registered chat's delivery for conversation `session_id`,
+/// asked once none did ([`token_for`] and [`sole_claimant`] both refused or none runs it).
+pub fn unreached(session_id: &str, live: &[Peer]) -> Unreached {
+    let mut pids: Vec<u32> =
+        live.iter().filter(|p| p.session_id == session_id).map(|p| p.pid).collect();
+    pids.sort_unstable();
+    match pids.as_slice() {
+        [] => Unreached::NotRunning,
+        [pid] => Unreached::Restarted { pid: *pid },
+        _ => Unreached::Contested { pids },
+    }
+}
+
 /// The code-signing requirement Claude Code's own binary meets (the CLI and the desktop app's).
 #[cfg(target_os = "macos")]
 const CLAUDE_CODE_REQUIREMENT: &str = "=anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\" and identifier \"com.anthropic.claude-code\"";
@@ -465,26 +574,37 @@ pub fn is_claude_code(_pid: u32) -> bool {
 
 /// Whether the process listening on `socket` is `pid`, run by this daemon's user (the kernel's
 /// peer credentials of a connection to it). A symlink is never followed.
-#[cfg(unix)]
 pub async fn inbox_is(socket: &Path, pid: u32) -> bool {
-    if !std::fs::symlink_metadata(socket).is_ok_and(|m| !m.file_type().is_symlink()) {
-        return false;
+    inbox_proof(socket, pid).await.unwrap_or(false)
+}
+
+/// A definite mismatch is `Ok(false)`. An I/O error leaves ownership unknown, so a
+/// renewal can try again once the inbox answers. Neither result proves ownership.
+#[cfg(unix)]
+pub(crate) async fn inbox_proof(socket: &Path, pid: u32) -> std::io::Result<bool> {
+    use std::os::unix::fs::FileTypeExt;
+    if !std::fs::symlink_metadata(socket)?.file_type().is_socket() {
+        return Ok(false);
     }
-    let Ok(Ok(stream)) =
-        tokio::time::timeout(IO_TIMEOUT, tokio::net::UnixStream::connect(socket)).await
-    else {
-        return false;
-    };
-    let Ok(cred) = stream.peer_cred() else { return false };
+    connected_inbox_is(pid, tokio::net::UnixStream::connect(socket)).await
+}
+
+#[cfg(unix)]
+async fn connected_inbox_is(
+    pid: u32,
+    connect: impl std::future::Future<Output = std::io::Result<tokio::net::UnixStream>>,
+) -> std::io::Result<bool> {
+    let stream = tokio::time::timeout(IO_TIMEOUT, connect).await??;
+    let cred = stream.peer_cred()?;
     // SAFETY: getuid has no preconditions.
     let own = unsafe { libc::getuid() };
-    cred.uid() == own && cred.pid().and_then(|p| u32::try_from(p).ok()) == Some(pid)
+    Ok(cred.uid() == own && cred.pid().and_then(|p| u32::try_from(p).ok()) == Some(pid))
 }
 
 /// No unix sockets here: no inbox is proven.
 #[cfg(not(unix))]
-pub async fn inbox_is(_socket: &Path, _pid: u32) -> bool {
-    false
+pub(crate) async fn inbox_proof(_socket: &Path, _pid: u32) -> std::io::Result<bool> {
+    Ok(false)
 }
 
 /// Removes the token kept for chat `chat_id`, when it has one.
@@ -494,46 +614,63 @@ pub fn forget_token(home: &Path, chat_id: &str) {
 
 /// Delivers `text` into `peer`'s inbox as message `uuid`: connecting and writing take at most
 /// [`IO_TIMEOUT`] together. `child_token` is the session's own registered token ([`token_for`]);
-/// without one, the peer key file is read.
+/// without one, the peer key file is read. When the session runs an inbox relay
+/// (`claude_inbox_relay.rs`), the relay, its own child, writes the same lines instead.
 #[cfg(unix)]
 pub async fn deliver(
     config: &Path,
     peer: &Peer,
-    text: &str,
+    content: impl Into<Value>,
     uuid: &str,
     from: &str,
     child_token: Option<&str>,
 ) -> Result<(), String> {
-    use tokio::io::AsyncWriteExt;
+    let content = content.into();
     let socket = peer.socket.as_deref().ok_or("the session has no messaging socket")?;
     let key = key_file(config, peer.pid, socket);
+    let token = match child_token {
+        Some(token) => token.to_owned(),
+        None => tokio::time::timeout(IO_TIMEOUT, peer_key(&key)).await.unwrap_or_else(|_| {
+            Err(format!("the session's inbox key {} did not read in time", key.display()))
+        })?,
+    };
+    let frames = frames(Some(&token), content, uuid, from);
+    if let Some(relayed) = crate::claude_inbox_relay::deliver(peer.pid, socket, &frames).await {
+        return relayed;
+    }
+    // No relay: this delivery may be held. With agents.claudeCodeInboxRelay on, every Claude
+    // Code session started from now on runs one; off, the daemon logs how to add it.
+    crate::desktop_link::ensure_inbox_relay_once();
+    write_frames(socket, &frames).await
+}
+
+/// The peer token in the key file Claude Code publishes at `key`.
+#[cfg(unix)]
+async fn peer_key(key: &Path) -> Result<String, String> {
+    // Claude Code drops what comes without its token: with no readable key, nothing is sent.
+    // Only a small regular file is read (never a FIFO).
+    let small_file =
+        tokio::fs::metadata(key).await.is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
+    let bytes = if small_file { tokio::fs::read(key).await.ok() } else { None };
+    bytes
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|v| v.get("peerToken").and_then(Value::as_str).map(str::to_owned))
+        .ok_or_else(|| {
+            format!("the session's inbox key {} is missing or unreadable", key.display())
+        })
+}
+
+/// Writes `frames` ([`frames`]) to the inbox at `socket`, within [`IO_TIMEOUT`]: what the daemon
+/// does for a session with no relay, and what the relay does for its own session.
+#[cfg(unix)]
+pub async fn write_frames(socket: &Path, frames: &str) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
     let send = async {
-        let token = match child_token {
-            Some(token) => token.to_owned(),
-            None => {
-                // Claude Code drops what comes without its token: with no readable key, nothing
-                // is sent. Only a small regular file is read (never a FIFO), within the deadline.
-                let small_file = tokio::fs::metadata(&key)
-                    .await
-                    .is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE);
-                let bytes = if small_file { tokio::fs::read(&key).await.ok() } else { None };
-                bytes
-                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-                    .and_then(|v| v.get("peerToken").and_then(Value::as_str).map(str::to_owned))
-                    .ok_or_else(|| {
-                        format!(
-                            "the session's inbox key {} is missing or unreadable",
-                            key.display()
-                        )
-                    })?
-            }
-        };
         // Claude Code refuses to write through a symlink at a peer's socket path; neither does
         // acpmux.
         if std::fs::symlink_metadata(socket).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(format!("the session's inbox {} is a symlink", socket.display()));
         }
-        let frames = frames(Some(&token), text, uuid, from);
         let mut stream = tokio::net::UnixStream::connect(socket).await.map_err(|e| {
             format!("could not reach the session's inbox {}: {e}", socket.display())
         })?;
@@ -553,7 +690,7 @@ pub async fn deliver(
 pub async fn deliver(
     _: &Path,
     _: &Peer,
-    _: &str,
+    _: impl Into<Value>,
     _: &str,
     _: &str,
     _: Option<&str>,
@@ -561,6 +698,6 @@ pub async fn deliver(
     Err("delivering to a Claude Code session is Unix-only".into())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "claude_peers_tests.rs"]
 mod tests;

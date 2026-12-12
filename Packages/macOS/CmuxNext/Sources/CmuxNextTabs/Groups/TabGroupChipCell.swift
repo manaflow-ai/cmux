@@ -172,12 +172,13 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         if let leavingCount { content.countWidth = leavingCount.width }
         let height = min(m.groupChipHeight, bounds.height)
         let isDot = content.isDot
-        let side = isDot ? m.groupChipDotSize : height
-        let width = min(TabGroupChipLayout.pillWidth(content, metrics: m), max(0, bounds.width - 2 * m.groupChipOuterInset))
+        let side = isDot ? min(m.groupChipDotSize, bounds.height) : height
+        let rawWidth = min(TabGroupChipLayout.pillWidth(content, metrics: m), max(0, bounds.width - 2 * m.groupChipOuterInset))
+        let width = isDot ? min(rawWidth, side) : rawWidth
         pill.frame = pixel(CGRect(x: m.groupChipOuterInset, y: (bounds.height - side) / 2, width: width, height: side))
-        // The chip sits on the tab pills' line: concentric with a tab pill there.
+        // The chip sits on the tab pills' line: concentric with a tab pill when named, or a rounded square when empty.
         let tabRow = CGRect(x: 0, y: (bounds.height - m.tabHeight) / 2, width: bounds.width, height: m.tabHeight)
-        pill.cornerRadius = isDot ? side / 2 : m.nestedCornerRadius(pill.frame, in: tabRow)
+        pill.cornerRadius = isDot ? TabStripMetrics.groupSquareCornerRadius(side: side) : m.nestedCornerRadius(pill.frame, in: tabRow)
         pill.opacity = width > 0 ? 1 : 0
         layoutRim(radius: pill.cornerRadius)
 
@@ -196,9 +197,11 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         nameLayer.frame = CGRect(x: pixel(x), y: textY, width: nameWidth, height: lineHeight)
         nameLayer.opacity = nameWidth > 0 ? 1 : 0
         if content.nameWidth > nameWidth, nameWidth > 0 {
-            let fade = min(m.titleFadeWidth, nameWidth / 2)
+            // The tab title's fade (`TitleFadeGeometry`): never ending on a fragment of a word's first glyph.
+            let fade = TitleFadeGeometry(textWidth: content.nameWidth, span: nameWidth, visibleWidth: nameWidth, leadingPadding: 0,
+                                         trailingPadding: 0, fadeWidth: m.titleFadeWidth, wordStarts: nameLayer.wordStarts)
             nameMask.frame = nameLayer.bounds
-            nameMask.locations = [0, NSNumber(value: Double((nameWidth - fade) / nameWidth)), 1]
+            nameMask.locations = [0, fade.fadeStart, fade.fadeEnd].map { NSNumber(value: Double($0 / nameWidth)) }
             nameLayer.mask = nameMask
         } else {
             nameLayer.mask = nil

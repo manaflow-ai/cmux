@@ -38,3 +38,10 @@ export function splitForMiddleTruncation(value: string): [string, string] {
 /// selected should be, like, good as well." test/composer-no-folder-chip.test.tsx keeps the old
 /// placeholder face from coming back.
 export const emptyFolderLabel = CONTEXT_LABELS.noProject;
+
+/// The size name a location menu keeps when the person drags it (ui/PopupResize.tsx), or none. Only a
+/// list that grows with the person's data resizes: the folder list does, the Computer menu (a few
+/// places) keeps its fit, like the other fixed composer menus.
+export function locationMenuResize(kind: "computer" | undefined): { id: string } | undefined {
+  return kind === "computer" ? undefined : { id: "composer.location" };
+}

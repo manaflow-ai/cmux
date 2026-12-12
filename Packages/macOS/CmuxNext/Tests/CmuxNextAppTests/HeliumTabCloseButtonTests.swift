@@ -1,50 +1,55 @@
 import CmuxNextDesign
+@testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import CoreGraphics
 import Testing
 
-/// A tab's x is Helium's at every density, scaled with the row (Lawrence 2026-11-13: "need to match the X icon on
-/// helium in terms of hover too (like roundness of it), should be applied to all densities").
-///
-/// Helium 0.21.3.1 at its 28 pt tab, measured from 2x captures on cmux-lawrence-2 (refs in
-/// plans/cmux-next/helium-density/): the hover square is 14 pt with a 4 pt corner (tab_close_button.cc's
-/// `RoundRectHighlightPathGenerator` radius, not concentric with the pill), its right edge 6 pt inside the pill,
-/// and the x's ink is 8 pt square. Default resolves those shares on its 30 pt reference row, then every density
-/// scales those reference sizes independently of the specified row-height exceptions.
+/// Horizontal tab and screen close buttons match the sidebar workspace row's close button (`SidebarIconButton.rowClose`):
+/// the `controlSize` square (`2/3` of the row height), the proportional continuous corner
+/// (`Metrics.buttonCornerRadius(proportionalTo:)`), the icon-pack glyph at `SidebarStyle.rowSymbolSide`, and even
+/// trailing padding inside the tab pill at every density.
 @MainActor @Suite(.serialized) struct HeliumTabCloseButtonTests {
     nonisolated static let presets = DensityPreset.allCases
 
-    private func withDensity(_ preset: DensityPreset, _ body: (TabStripMetrics, CGFloat) -> Void) {
+    private func withDensity(_ preset: DensityPreset, sidebarDensity: SidebarDensity = .compact,
+                             textSize: SidebarTextSize = .standard, _ body: (TabStripMetrics, CGFloat) -> Void) {
         let design = DesignSettings.shared
-        let saved = design.densityTokens
-        defer { design.densityTokens = saved }
+        let saved = (design.densityTokens, design.sidebarSections.density, design.sidebarSections.textSize)
+        defer { (design.densityTokens, design.sidebarSections.density, design.sidebarSections.textSize) = saved }
         design.densityTokens = preset.tokens
+        design.sidebarSections.density = sidebarDensity
+        design.sidebarSections.textSize = textSize
         body(TabStripMetrics.standard, Metrics.tabHeight)
     }
 
-    private static func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
-
+    /// Horizontal tab close geometry matches the workspace row close button at every density and sidebar setting.
     @Test(arguments: presets)
-    func theXIsHeliumsShareOfTheRow(_ preset: DensityPreset) {
-        withDensity(preset) { m, row in
-            let scale = CGFloat(preset.scaleFactor)
-            #expect(m.closeButtonSize == Self.half(15 * scale), "\(preset): hover square \(m.closeButtonSize) on a \(row) pt tab")
-            #expect(m.contentTrailingInset == Self.half(6.5 * scale), "\(preset): x to the pill's end \(m.contentTrailingInset)")
-            #expect(m.closeGlyphInk == Self.half(8.5 * scale), "\(preset): x ink \(m.closeGlyphInk)")
-            #expect(m.closeCornerRadius == Self.half(m.closeButtonSize * 4 / 14), "\(preset): hover corner \(m.closeCornerRadius)")
+    func theXMatchesWorkspaceRowCloseMetrics(_ preset: DensityPreset) {
+        for (density, text) in [(SidebarDensity.compact, SidebarTextSize.standard), (.comfortable, .large)] {
+            withDensity(preset, sidebarDensity: density, textSize: text) { m, row in
+                let expectedSide = SidebarStyle.controlSize
+                let expectedCorner = Metrics.buttonCornerRadius(proportionalTo: expectedSide)
+                let expectedGlyph = SidebarStyle.rowSymbolSide
+                let expectedTrailing = (row - expectedSide) / 2
+                #expect(abs(m.closeButtonSize - expectedSide) < 0.01, "\(preset)/\(density)/\(text): square \(m.closeButtonSize), workspace row \(expectedSide)")
+                #expect(abs(m.closePlateSide - expectedSide) < 0.01, "\(preset)/\(density)/\(text): plate \(m.closePlateSide), workspace row \(expectedSide)")
+                #expect(abs(m.closeCornerRadius - expectedCorner) < 0.01, "\(preset)/\(density)/\(text): corner \(m.closeCornerRadius), workspace row \(expectedCorner)")
+                #expect(abs(m.closeGlyphSize - expectedGlyph) <= 0.5, "\(preset)/\(density)/\(text): glyph \(m.closeGlyphSize), workspace row \(expectedGlyph)")
+                #expect(abs(m.contentTrailingInset - expectedTrailing) < 0.01, "\(preset)/\(density)/\(text): trailing \(m.contentTrailingInset), expected \(expectedTrailing)")
+            }
         }
     }
 
-    /// Helium's hover corner is the x's own, not nested in the pill: Default's 15 pt square rounds 4.5 pt.
-    @Test func theHoverCornerIsTheXsOwnAtDefault() {
+    /// Default (30 pt row): 20 pt square with its proportional corner and 5 pt even trailing padding.
+    @Test func theDefaultX() {
         withDensity(.cozy) { m, row in
             #expect(row == 30)
-            #expect(m.closeButtonSize == 15)
-            #expect(m.closeCornerRadius == 4.5)
+            #expect(m.closeButtonSize == 20 && m.closePlateSide == 20 && m.contentTrailingInset == 5)
+            #expect(m.closeCornerRadius == Metrics.buttonCornerRadius(proportionalTo: 20))
         }
     }
 
-    /// A smaller x keeps Apple's 20 x 20 pt click target around it.
+    /// The click target keeps Apple's 20 x 20 pt minimum around the x.
     @Test(arguments: presets)
     func theClickTargetStaysTwentyPoints(_ preset: DensityPreset) {
         withDensity(preset) { m, _ in

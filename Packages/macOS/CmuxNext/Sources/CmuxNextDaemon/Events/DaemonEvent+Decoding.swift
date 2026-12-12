@@ -27,15 +27,15 @@ extension DaemonEvent {
             case "agent-inventory-changed", "agent-inventory-watch-ended":
                 return .unknown(name: name, payload: AgentInventoryWatchEvent.decode(name: name, line: line)?.payload ?? .null)
             case "screen-device-changed": return .screenDeviceChanged(try d(EventPayload.ScreenDeviceChanged.self).id)
-            case "workspace-added": return .workspaceAdded(try d(WorkspaceDelta.self))
+            case "workspace-added": return .workspaceAdded(try decodeWorkspaceDelta(line, decoder: decoder))
             case "workspace-closed": return .workspaceClosed(try d(WorkspaceDelta.self))
-            case "workspace-renamed": return .workspaceRenamed(try d(WorkspaceDelta.self))
-            case "workspace-moved": return .workspaceMoved(try d(WorkspaceDelta.self))
-            case "workspace-changed": return .workspaceChanged(try d(WorkspaceDelta.self))
-            case "screen-added": return .screenAdded(try d(ScreenDelta.self))
+            case "workspace-renamed": return .workspaceRenamed(try decodeWorkspaceDelta(line, decoder: decoder))
+            case "workspace-moved": return .workspaceMoved(try decodeWorkspaceDelta(line, decoder: decoder))
+            case "workspace-changed": return .workspaceChanged(try decodeWorkspaceDelta(line, decoder: decoder))
+            case "screen-added": return .screenAdded(try decodeScreenDelta(line, decoder: decoder))
             case "screen-closed": return .screenClosed(try d(ScreenDelta.self))
-            case "screen-renamed": return .screenRenamed(try d(ScreenDelta.self))
-            case "screen-changed": return .screenChanged(try d(ScreenDelta.self))
+            case "screen-renamed": return .screenRenamed(try decodeScreenDelta(line, decoder: decoder))
+            case "screen-changed": return .screenChanged(try decodeScreenDelta(line, decoder: decoder))
             case "pane-added": return .paneAdded(try d(PaneDelta.self))
             case "pane-closed": return .paneClosed(try d(PaneDelta.self))
             case "tab-added": return .tabAdded(try d(TabDelta.self))
@@ -81,6 +81,8 @@ extension DaemonEvent {
                 return .historyChanged(revision: e.revision, kinds: e.kinds ?? [])
             case "keybindings-changed":
                 return .keybindingsChanged(revision: try d(EventPayload.KeybindingsChanged.self).revision)
+            case "agent-session-share-changed":
+                return .agentSessionShareChanged(session: try d(EventPayload.SessionField.self).session)
             case "conversation-changed": return .conversationChanged(try d(ConversationEvent.self))
             case "conversation-typing": return .conversationTyping(try d(ConversationTyping.self))
             case "conversation-draft": return .conversationDraft(try d(ConversationDraft.self))
@@ -114,10 +116,45 @@ extension DaemonEvent {
             return .unknown(name: name, payload: payload())
         }
     }
+    private static func decodeScreenDelta(_ line: Data, decoder: JSONDecoder) throws -> ScreenDelta {
+        var delta = try decoder.decode(ScreenDelta.self, from: line)
+        if let envelope = try? decoder.decode(EventPayload.ScreenEntityRevision.self, from: line) {
+            delta.entity.layoutRevision = envelope.entity?.layoutRevision
+        }
+        return delta
+    }
+
+    private static func decodeWorkspaceDelta(_ line: Data, decoder: JSONDecoder) throws -> WorkspaceDelta {
+        var delta = try decoder.decode(WorkspaceDelta.self, from: line)
+        if let screens = (try? decoder.decode(EventPayload.WorkspaceEntityRevisions.self, from: line))?.entity?.screens {
+            delta.entity.screens = delta.entity.screens.enumerated().map { index, screen in
+                var copy = screen
+                copy.layoutRevision = screens.dropFirst(index).first?.layoutRevision
+                return copy
+            }
+        }
+        return delta
+    }
 }
 
 /// Minimal payload shapes for events whose fields map onto enum cases.
 private enum EventPayload {
+    struct ScreenRevisionValue: Decodable {
+        var layoutRevision: UInt64?
+        enum CodingKeys: String, CodingKey { case layoutRevision = "layout_revision" }
+    }
+
+    struct ScreenEntityRevision: Decodable {
+        var entity: ScreenRevisionValue?
+    }
+
+    struct WorkspaceScreensRevision: Decodable {
+        var screens: [ScreenRevisionValue]?
+    }
+
+    struct WorkspaceEntityRevisions: Decodable {
+        var entity: WorkspaceScreensRevision?
+    }
     struct ScreenDeviceChanged: Decodable {
         var id: String?
         enum CodingKeys: String, CodingKey { case id = "screen_device_id" }
@@ -142,6 +179,10 @@ private enum EventPayload {
 
     struct KeybindingsChanged: Decodable {
         var revision: UInt64
+    }
+
+    struct SessionField: Decodable {
+        var session: String
     }
 
     struct BookmarksChanged: Decodable {

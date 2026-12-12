@@ -38,18 +38,16 @@ final class ScreenContentView: NSView {
     var scrollSyncIsStructural = false
     /// The dim over the other panes around a zoom of this screen.
     let zoomDim = PaneZoomDim()
-    /// The terminals of this screen keep their grids until its panes land (`LayoutViewContext.gridHoldScreens`).
-    /// Nothing sets it now: a split or a close shows in one frame, and its terminals take their grids with that
-    /// frame. It stays, with its observers, until its own removal.
-    var holdsGrids = false {
-        didSet {
-            guard holdsGrids != oldValue else { return }
-            if holdsGrids { context.gridHoldScreens.insert(screenID) } else { context.gridHoldScreens.remove(screenID) }
-        }
-    }
+    /// The pane a whole-pane drag carries (RFD 0022 item 2) and how far the pointer moved it from rest: its real host
+    /// follows the pointer at full size with its live content, placed in `applyPresentation` (never a snapshot).
+    var lift: (pane: PaneID, offset: CGVector)?
     /// A divider released with this pointer velocity (pt/s along its axis): the next layout's
     /// spring starts from it (`SplitMotion.seed`).
     var releasedDivider: (kind: DividerHandleView.Kind, velocity: CGFloat, time: CFTimeInterval, sharedEdges: Bool)?
+    /// The frames are landing a divider's release (set with its `SplitMotion.seed`): they move on
+    /// ``releaseSpring`` until they land or a key resize press moves them again. A drag caught mid-landing keeps it: its
+    /// catch reads the same spring (`currentFrameSpring`).
+    var releaseLanding = false
     /// Column scroll rules and state (`ColumnScrollState.reduce`).
     var scrollState = ColumnScrollState()
     /// Each column whose rows overflow scrolls vertically with its own
@@ -76,6 +74,15 @@ final class ScreenContentView: NSView {
     var resizeGesture = PaneResizeGesturePhase.idle
     /// The pane contents that heard the drag start; the end goes to them.
     var resizeGestureListeners: [PaneResizeGestureListener] = []
+    /// The pane contents that follow a person's live resize of the window as they follow a divider drag
+    /// (`ScreenContentView+WindowLiveResize`); nil outside one.
+    var windowResizeListeners: [PaneResizeGestureListener]?
+    /// The window resize mode above was started by the window's chrome resizing the content area (the sidebar's
+    /// width motion, ``contentAreaMotionBegan()``), not by a person's live resize: only that motion's end ends it.
+    var holdsForContentAreaMotion = false
+    /// A presentation during the window's live resize kept a pane out of the viewport at its old size
+    /// (`applyPresentation`, `ScreenContentView+WindowLiveResize`): the resize's end lays it out at its final one.
+    var deferredOffscreenLayout = false
     /// The pane views a resize drag or a key resize's spring moves post no frame notice until it ends
     /// (``FrameNoticeHold``): no titlebar drag-shape walk in each of its frames' commits.
     let paneFrameNotices = FrameNoticeHold()
@@ -103,6 +110,8 @@ final class ScreenContentView: NSView {
     var dropGeometryComputes = 0
     /// The room checks and edge previews of this layout, viewport and style: a pointer move inside one zone computes none.
     var dropAnswers = DropAnswerMemo()
+    /// The drop rules' screen for this layout (`dropScreen()`), built once per layout, not per drag move.
+    var dropScreens = DropScreen.Cache()
     /// The screen's floating panes, their cards and a pointer's move or resize of one (ScreenContentView+Floating).
     var floatState = FloatingPanesState()
     init(screenID: ScreenID, layout: ScreenLayout, context: LayoutViewContext) {
@@ -122,16 +131,24 @@ final class ScreenContentView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    var scale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+    var scale: CGFloat { window?.backingScaleFactor ?? WindowlessScale.current ?? 2 }
 
     override func setFrameSize(_ newSize: NSSize) {
         let changed = newSize != frame.size
+        let liveResize = window?.inLiveResize == true
+        let keepsCameraMotion = liveResize && !isUserScrolling && (scroll.value != scroll.target || scroll.velocity != 0)
         super.setFrameSize(newSize)
         // Never laid out: its first pass (the root's sync, `update(layout:)`) lays out at this size, once.
         guard changed, reconciledScale != nil else { return }
         // A hidden screen (another of the workspace's screens shows) lays out once, when it shows:
         // each live-resize tick re-ran its full geometry, pane and divider reconcile.
-        if isHidden { needsReconcileOnShow = true } else { reconcileAndScroll(keepsMotion: hasMotion && window?.inLiveResize != true) }
+        if isHidden {
+            needsReconcileOnShow = true
+        } else {
+            reconcileAndScroll(keepsMotion: hasMotion && !liveResize, keepsCameraMotion: keepsCameraMotion)
+            // A sidebar toggle's slide resizes the screen: its first frame, or a move of a transition settling.
+            noteTimedResize()
+        }
     }
 
     /// Resized while hidden: reconcile when it shows.
@@ -186,10 +203,12 @@ final class ScreenContentView: NSView {
     /// A window resize: frames snap (or, `keepsMotion`, a running spring is carried into the new size: each frame and
     /// its target move together, `AnimatedFrame.rebase`, so the panes follow the resize in this frame and only what
     /// the spring had left still springs), and the scroll keeps the focused column in place on screen, then fits it (L7).
-    fileprivate func reconcileAndScroll(keepsMotion: Bool = false) {
+    /// A live resize may pass `keepsCameraMotion` to carry an already-moving strip camera while its panes snap.
+    fileprivate func reconcileAndScroll(keepsMotion: Bool = false, keepsCameraMotion: Bool = false) {
         zoomDim.end() // the screen's size changed: the dim was placed for the old one
         reconcile(animated: keepsMotion, rebasing: keepsMotion, presents: false)
-        if !(syncScroll(focused: lastFocused, source: .programmatic, mode: context.model.centerFocusedColumn, animated: keepsMotion) && hasMotion) { holdsContentForKeyResize = false } // a snap
+        if !(syncScroll(focused: lastFocused, source: .programmatic, mode: context.model.centerFocusedColumn,
+                        animated: keepsMotion, stripAnimated: keepsCameraMotion) && hasMotion) { holdsContentForKeyResize = false } // a snap
     }
 
     // MARK: Model updates
@@ -218,7 +237,12 @@ final class ScreenContentView: NSView {
         let zooming = !self.zoomed && zoomed
         // A newer change, or a second zoom key, ends a dim that still shows; a zoom whose pane moves gets one with the move.
         // The dim hears the tiled layout's change only: a floating pane that comes or goes brings no dim and ends none.
-        zoomDim.layoutWillChange(on: self, to: layout, zoomed: zoomed, structural: tiledChange, onCanvas: canvasState.canvas != nil || canvas != nil, waitsForFrame: snapWaitsForFrame)
+        // A plain right split is timed (`right_split_open`) from the key press or click in this turn to its first commit.
+        let rightSplit = tiledChange && isRightSplit(to: layout, zoomed: zoomed, canvas: canvas)
+        // Every other split, close, zoom and unzoom is timed the same way (`ScreenContentView+FrameTiming`).
+        timeChange(to: layout, tiledChange: tiledChange, rightSplit: rightSplit, zooming: zooming, unzooming: unzooming)
+        zoomDim.layoutWillChange(on: self, to: layout, zoomed: zoomed, structural: tiledChange, onCanvas: canvasState.canvas != nil || canvas != nil,
+                                 waitsForFrame: snapWaitsForFrame)
         // Into or out of a canvas, frames change coordinate space (the camera is the bounds): they snap.
         let animated = updateCanvas(canvas, animated: animated) && animated
         #if DEBUG
@@ -241,7 +265,7 @@ final class ScreenContentView: NSView {
         let moving = reconcile(animated: animated, structural: structural, zooming: zooming, floatsOnly: floatsOnly, presents: false,
                                snapWaitsForFrame: snapWaitsForFrame)
         // A structural change took the screen over from a key resize's spring: its pane views post again.
-        if structural { releasePaneFrameNoticesIfSettled() }
+        if structural { releasePaneFrameNoticesIfSettled() }; showTrailingEdge() // and each pane hears whether it touches the right edge
         #if DEBUG
         if let shapeBefore { columnWidths.noteChange(from: shapeBefore, to: restColumns, viewportWidth: bounds.width) }
         #endif
@@ -271,7 +295,10 @@ final class ScreenContentView: NSView {
         // A structural change (a split, a close, a zoom, an unzoom, a pane moved) is one commit: its end is known when
         // it starts, so no pane and no divider of it shows between the two layouts. Every frame snaps to its place in
         // the new layout, and the screen shows them all in one pass (`ScreenContentView+SnapFrame`).
-        let animate = animated && !context.reduceMotion && bounds.width > 0 && !structural
+        // Ratio/width echoes arriving while a structural Core Animation commit motion is active must not start
+        // overlapping CPU `AnimatedFrame` springs that fight the in-flight CA spring.
+        let commitMotionActive = (zoomDim.motion.inFlight || zoomDim.motion.acts) && !holdsContentForKeyResize && releasedDivider == nil && !rebasing
+        let animate = animated && !context.reduceMotion && bounds.width > 0 && !structural && !commitMotionActive
         // `ui.paneAnimations` (default on): a released divider springs only with it on.
         let splits = animate && context.animatesPaneLayout
         let targetsBefore = (panes: paneFrames.mapValues(\.targetRect), dividers: dividerFrames.mapValues(\.targetRect)) // M4
@@ -369,7 +396,8 @@ final class ScreenContentView: NSView {
                 addSubview(view)
                 dividerViews[kind] = view
             }
-            view.lineThickness = style.dividerThickness
+            view.lineThickness = style.dividerThickness(for: target.axis)
+            view.isShellIslandSplit = style.shellIslands
             view.showsIdleLine = showsIdleLine(kind)
             view.showsActiveLine = style.showsDividerFeedback
             if var frame = dividerFrames[kind] {
@@ -404,6 +432,7 @@ final class ScreenContentView: NSView {
         if let released = releasedDivider {
             releasedDivider = nil
             if animateFrames, splits, let divider = dividerFrames[released.kind] {
+                releaseLanding = true
                 SplitMotion.seed(velocity: released.velocity, along: dividerViews[released.kind]?.axis ?? .horizontal, divider: divider,
                                  panes: &paneFrames, dividers: &dividerFrames, moved: Set(paneFrames.keys.filter { targetsBefore.panes[$0] != paneFrames[$0]?.targetRect }),
                                  movedDividers: Set(dividerFrames.keys.filter { targetsBefore.dividers[$0] != dividerFrames[$0]?.targetRect }), edges: released.sharedEdges ? targetsBefore : nil)
@@ -425,9 +454,7 @@ final class ScreenContentView: NSView {
         if holdsSnap { zoomDim.sizesWillChange(on: self); _ = holdsSnapForContent(keyPress: keySnap) } // a zoom's sizes too: no dim comes before them
         if !frameInput.snapWaitsForContent, !context.holdsPresentations { beginShowingChange() }
         if presents { applyPresentation() }
-        let moving = (animate || floatsOnly) && hasMotion
-        if !(moving && holdsGrids) { holdsGrids = false }
-        return moving
+        return (animate || floatsOnly) && hasMotion
     }
 
     fileprivate var firstDividerView: NSView? {
@@ -446,7 +473,6 @@ final class ScreenContentView: NSView {
         endDrag()
         finishResizeGesture()
         paneFrameNotices.release()
-        holdsGrids = false
         for pane in paneFrames.keys where !context.livePanes.contains(pane) {
             context.release(pane)
         }

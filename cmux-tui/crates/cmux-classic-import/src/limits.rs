@@ -24,10 +24,13 @@ const MAX_JSON_NODES: usize = 100_000;
 const MAX_ENCODED_JSON_TOKENS: usize = 200_000;
 const MAX_JSON_DEPTH: usize = 128;
 const MAX_METADATA_STRING_BYTES: usize = 64 * 1024;
-const MAX_ENCODED_STRING_BYTES: usize = 4 * 1024 * 1024;
+const MAX_ENCODED_STRING_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TOTAL_ENCODED_STRING_BYTES: usize = 160 * 1024 * 1024;
 pub const MAX_SCROLLBACK_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_TOTAL_SCROLLBACK_BYTES: usize = 128 * 1024 * 1024;
+/// Opaque base64 blobs Classic writes that cmux NEXT does not read (e.g. WKWebView.interactionState).
+pub const MAX_OPAQUE_BLOB_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_TOTAL_OPAQUE_BLOB_BYTES: usize = 128 * 1024 * 1024;
 
 /// What one decode has spent so far.
 #[derive(Default)]
@@ -36,6 +39,21 @@ pub struct Budget {
     layout_nodes: usize,
     json_nodes: usize,
     scrollback_bytes: usize,
+    opaque_blob_bytes: usize,
+}
+
+fn is_opaque_blob_key(key: Option<&str>) -> bool {
+    matches!(
+        key,
+        Some(
+            "interactionState"
+                | "interaction_state"
+                | "sessionState"
+                | "session_state"
+                | "faviconData"
+                | "favicon_data"
+        )
+    )
 }
 
 /// `value`'s array when every element is an object; none otherwise (a
@@ -111,6 +129,14 @@ pub fn validate_json(root: &Value, budget: &mut Budget) -> Result<(), Error> {
                     }
                     budget.scrollback_bytes += text.len();
                     if budget.scrollback_bytes > MAX_TOTAL_SCROLLBACK_BYTES {
+                        return too_complex();
+                    }
+                } else if is_opaque_blob_key(key) {
+                    if text.len() > MAX_OPAQUE_BLOB_BYTES {
+                        return too_complex();
+                    }
+                    budget.opaque_blob_bytes += text.len();
+                    if budget.opaque_blob_bytes > MAX_TOTAL_OPAQUE_BLOB_BYTES {
                         return too_complex();
                     }
                 } else if text.len() > MAX_METADATA_STRING_BYTES {
@@ -248,27 +274,5 @@ pub fn read_capped(path: &Path, maximum: usize) -> Result<Option<Vec<u8>>, Error
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_byte_scan_refuses_nul_unclosed_strings_and_deep_nesting() {
-        assert_eq!(validate_encoded(b"{\"a\":1}", 100), Ok(()));
-        assert_eq!(validate_encoded(b"{\"a\0\":1}", 100), Err(Error::NotASnapshot));
-        assert_eq!(validate_encoded(b"{\"a", 100), Err(Error::NotASnapshot));
-        assert_eq!(validate_encoded(b"{\"a\\", 100), Err(Error::NotASnapshot));
-        assert_eq!(validate_encoded(&b"["[..].repeat(129), 1000), Err(Error::TooComplex));
-        assert_eq!(validate_encoded(&b"["[..].repeat(128), 1000), Ok(()));
-        assert_eq!(validate_encoded(b"{}", 1), Err(Error::TooLarge { actual: 2, maximum: 1 }));
-    }
-
-    #[test]
-    fn a_capped_read_stops_one_byte_past_its_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("f.json");
-        std::fs::write(&file, b"0123456789").unwrap();
-        assert_eq!(read_capped(&file, 10).unwrap().unwrap().len(), 10);
-        assert_eq!(read_capped(&file, 4), Err(Error::TooLarge { actual: 5, maximum: 4 }));
-        assert_eq!(read_capped(&dir.path().join("none"), 4), Ok(None));
-    }
-}
+#[path = "limits_tests.rs"]
+mod tests;

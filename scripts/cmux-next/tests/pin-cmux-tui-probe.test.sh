@@ -20,7 +20,7 @@ source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
 git_q init "$TMP/src"
 mkdir -p "$TMP/src/cmux-tui" "$TMP/src/scripts/cmux-next" "$TMP/src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$TMP/src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$TMP/src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$TMP/src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$TMP/src/scripts/cmux-next/"
 echo reducer > "$TMP/src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$TMP/src"
@@ -137,14 +137,14 @@ probe() {
   state=$(awk -F= '$1 == "tree_state" { print $2 }' "$TMP/gh-output")
   reason=$(awk -F= '$1 == "tree_reason" { sub(/^[^=]*=/, ""); print }' "$TMP/gh-output")
 }
-fail() { printf '%s (exit %s, %ss, state %s), output:\n%s\n' "$1" "$status" "$took" "${state:-none}" "$(tail -n 12 <<<"$out")" >&2; exit 1; }
+fail() { printf '%s (exit %s, %ss, state %s), output:\n%s\n' "$1" "$status" "$took" "${state:-none}" "$(tail -n 12 < <(printf '%s\n' "$out"))" >&2; exit 1; }
 expect() { # <case> <event> <state> [reason text]
   probe "$2"
   [[ "$status" == 0 ]] || fail "$1: probe exited non-zero"
   (( took < 10 )) || fail "$1: probe waited"
   [[ "$state" == "$3" ]] || fail "$1: expected tree_state=$3"
   grep -qxF "tree_key=$key" "$TMP/gh-output" || fail "$1: no tree_key output"
-  if [[ -n "${4:-}" ]]; then grep -qF "$4" <<<"$reason" || fail "$1: reason lacks '$4': $reason"; fi
+  if [[ -n "${4:-}" ]]; then grep -qF "$4" < <(printf '%s\n' "$reason") || fail "$1: reason lacks '$4': $reason"; fi
 }
 
 active='{"total_count":1,"workflow_runs":[{"id":1,"status":"in_progress","conclusion":null,"html_url":"u1","pull_requests":[{"number":7}]}]}'
@@ -157,8 +157,37 @@ set_runs "$active"
 expect "push, publisher active" push deferred
 set_head "$newer"; set_runs "$cancelled"
 expect "push, superseded" push superseded "$newer"
+# A tip daemon suite (CMUX_TUI_TREE_TIP_SUITE): no newer run tests this exact commit, so a cancelled
+# publisher defers to the tree's next publish instead of skipping daemon-test (2026-11-27).
+CMUX_TUI_TREE_TIP_SUITE=daemon expect "tip suite, publisher cancelled by a newer push" workflow_dispatch deferred "tip suite tests this exact commit"
 set_head "$sha"; set_runs "$failed_run"
 expect "push, publish failed" push failed "failure: u3"
+# A coalesced push (base-coalesce.yml: the window's build ran on an earlier push) ends success with
+# its tree preflight skipped: deferred to the tree's next publish, not a red (run 44988509777).
+coalesced_run='{"total_count":1,"workflow_runs":[{"id":4,"status":"completed","conclusion":"success","html_url":"u4","pull_requests":[]}]}'
+mkdir -p "$TMP/api/repos/o/r/actions/runs/4"
+printf '%s\n' '{"jobs":[{"name":"coalesce / coalesce","conclusion":"success"},{"name":"cmux-tui tree preflight","conclusion":"skipped"}]}' \
+  > "$TMP/api/repos/o/r/actions/runs/4/jobs"
+set_runs "$coalesced_run"
+expect "push, coalesced" push deferred "was coalesced"
+# A success whose preflight ran and still published nothing stays a red.
+printf '%s\n' '{"jobs":[{"name":"coalesce / coalesce","conclusion":"success"},{"name":"cmux-tui tree preflight","conclusion":"success"}]}' \
+  > "$TMP/api/repos/o/r/actions/runs/4/jobs"
+expect "push, success without a tree" push failed "success: u4"
+# A coalesced run whose channel keeper the next push's run cancelled ends cancelled, not success:
+# still coalesced, so deferred (run 46270917871 at dff8aab4, 2026-11-29). Its preflight ran: a red.
+coalesced_cancelled='{"total_count":1,"workflow_runs":[{"id":4,"status":"completed","conclusion":"cancelled","html_url":"u4","pull_requests":[]}]}'
+printf '%s\n' '{"jobs":[{"name":"coalesce / coalesce","conclusion":"success"},{"name":"cmux-tui tree preflight","conclusion":"skipped"},{"name":"keep the feat-cmux-next channel on the newest tested tree","conclusion":"cancelled"}]}' \
+  > "$TMP/api/repos/o/r/actions/runs/4/jobs"
+set_runs "$coalesced_cancelled"
+expect "push, coalesced and its channel keeper cancelled" push deferred "was coalesced"
+printf '%s\n' '{"jobs":[{"name":"coalesce / coalesce","conclusion":"success"},{"name":"cmux-tui tree preflight","conclusion":"cancelled"}]}' \
+  > "$TMP/api/repos/o/r/actions/runs/4/jobs"
+expect "push, cancelled after its preflight started" push failed "cancelled: u4"
+set_runs "$coalesced_run"
+# Unreadable jobs: not proven coalesced, so a red as before.
+rm -f "$TMP/api/repos/o/r/actions/runs/4/jobs"
+expect "push, coalesced run's jobs unreadable" push failed "success: u4"
 set_runs "$none"
 expect "push, no artifacts run" push failed "no cmux-tui artifacts run"
 rm -f "$runs_dir/runs"
@@ -183,10 +212,10 @@ refuse_body "$primary_body"
 refuse 1 403 x-ratelimit-limit:\ 5000 x-ratelimit-remaining:\ 0 "x-ratelimit-reset: $(( $(date +%s) + 30 ))"
 probe push
 [[ "$status" == 0 && "$state" == deferred ]] || fail "(r1) a rate-limited runs read must wait and then defer to the active publisher"
-grep -qF "active cmux-tui artifacts run ($sha)" <<<"$reason" || fail "(r1) reason must name the resolved publisher: $reason"
+grep -qF "active cmux-tui artifacts run ($sha)" < <(printf '%s\n' "$reason") || fail "(r1) reason must name the resolved publisher: $reason"
 (( took == 31 )) || fail "(r1) must wait until the reset (31s), waited ${took}s"
 [[ "$(refusals)" == 1 ]] || fail "(r1) expected one refused read, got $(refusals)"
-grep -qF "GitHub API rate limit (HTTP 403)" <<<"$out" || fail "(r1) the wait must be logged"
+grep -qF "GitHub API rate limit (HTTP 403)" < <(printf '%s\n' "$out") || fail "(r1) the wait must be logged"
 # (r2) A 429 with Retry-After: wait exactly that long, then read the runs: a
 # real result (here a failed publish) after the wait is reported as before.
 refuse_body '{"message":"Too Many Requests"}'
@@ -194,7 +223,7 @@ refuse 1 429 "retry-after: 7"
 set_runs "$failed_run"
 probe push
 [[ "$status" == 0 && "$state" == failed ]] || fail "(r2) after the wait the failed publish must be reported"
-grep -qF "failure: u3" <<<"$reason" || fail "(r2) reason: $reason"
+grep -qF "failure: u3" < <(printf '%s\n' "$reason") || fail "(r2) reason: $reason"
 (( took == 7 )) || fail "(r2) must wait the Retry-After (7s), waited ${took}s"
 # (r3) The secondary limit: a 403 with no rate-limit headers whose message
 # names it waits 60s (it names no reset) when the wait allows it.
@@ -220,6 +249,18 @@ expect "push, permission 403" push failed "could not read"
 refuse_body '{"message":"Server Error"}'
 refuse always 502
 expect "push, 5xx" push failed "could not read"
+# (r6) RATE_LIMIT_MOVES_TO_A_SPARE: the token's hour spent (reset 50 min out) with a
+# spare in GH_TOKEN_SPARES reads again at once on the spare, no wait, no "unknown"
+# (nightly 46095639816 answered unknown for 25 min on github.token alone).
+set_runs "$active"
+refuse_body "$primary_body"
+refuse 1 403 x-ratelimit-remaining:\ 0 "x-ratelimit-reset: $(( $(date +%s) + 3000 ))"
+GH_TOKEN_SPARES="test-token pool-spare" probe push
+[[ "$status" == 0 && "$state" == deferred ]] || fail "(r6) a spare token must read the runs"
+grep -qF "active cmux-tui artifacts run ($sha)" < <(printf '%s\n' "$reason") || fail "(r6) reason must name the resolved publisher: $reason"
+(( took == 0 )) || fail "(r6) must not wait with a spare token (${took}s)"
+[[ "$(refusals)" == 1 ]] || fail "(r6) expected one refused read, got $(refusals)"
+grep -qF "reading again on spare token 2 of 2" < <(printf '%s\n' "$out") || fail "(r6) the move to the spare must be logged (and GH_TOKEN itself skipped)"
 rm -f "$TMP/refuse-count"
 
 # A pull request whose merge keeps the base's cmux-tui waits for the base push's publisher.
@@ -303,7 +344,7 @@ export CMUX_TUI_TREE_DISPATCH=1 REFUSE_WRITES=1 CMUX_TUI_TREE_PUBLISHER_WAIT_SEC
 fake_clock_at 2 "printf '%s\\n' '$active' > '$runs_dir/runs'"
 probe pull_request
 [[ "$status" == 0 && "$state" == deferred ]] || fail "(d) a publish started from main must be waited for"
-grep -qF "active cmux-tui artifacts run" <<<"$reason" || fail "(d) reason: $reason"
+grep -qF "active cmux-tui artifacts run" < <(printf '%s\n' "$reason") || fail "(d) reason: $reason"
 # No publish appears: the bounded wait ends and the check fails as before.
 set_runs "$none"
 probe pull_request
@@ -436,7 +477,7 @@ refuse 1 403 x-ratelimit-remaining:\ 0 "x-ratelimit-reset: $(( $(date +%s) + 9 )
 eval "$(dev_probe_environment tree)"
 probe workflow_dispatch
 [[ "$status" == 0 && "$state" == deferred ]] || fail "scheduled dev: a rate-limited runs read must wait, then defer to the same-key owner"
-grep -qF "$owner_sha" <<<"$reason" || fail "scheduled dev: reason must name the owner $owner_sha: $reason"
+grep -qF "$owner_sha" < <(printf '%s\n' "$reason") || fail "scheduled dev: reason must name the owner $owner_sha: $reason"
 (( took == 10 )) || fail "scheduled dev: must wait until the reset (10s), waited ${took}s"
 rm -f "$TMP/refuse-count"
 set_runs "$none"

@@ -25,7 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXT = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
+from nightly_workflow_text import nightly_text  # noqa: E402  (decide's script lives in scripts/ci/nightly-steps/decide.cjs)
+
+TEXT = nightly_text()
 DOC = yaml.safe_load(TEXT)
 JOBS = DOC["jobs"]
 failures: list[str] = []
@@ -48,21 +50,51 @@ else:
             failures.append(f"retry-nightly-next must run only after a failed nightly-next build ({term})")
     if (retry.get("permissions") or {}).get("actions") != "write":
         failures.append("retry-nightly-next dispatches nightly.yml: it needs actions: write")
+    steps = retry.get("steps", [])
+    mint_index = next((i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"), None)
+    if mint_index is None:
+        failures.append("retry-nightly-next must mint a release App token before dispatching")
+    else:
+        mint = steps[mint_index]
+        if mint.get("uses") != "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1":
+            failures.append("retry-nightly-next must use the pinned release App token action")
+        token_permissions = mint.get("with") or {}
+        if token_permissions.get("permission-actions") != "write":
+            failures.append("retry-nightly-next's release App token needs actions: write")
+        if token_permissions.get("permission-contents") != "read":
+            failures.append("retry-nightly-next's release App token needs contents: read")
+    install_index = next((i for i, step in enumerate(steps) if "gh_app_token.sh --install" in str(step.get("run", ""))), None)
+    if install_index is None:
+        failures.append("retry-nightly-next must install the release App gh wrapper")
+    elif mint_index is not None and install_index <= mint_index:
+        failures.append("retry-nightly-next must install the release App gh wrapper after minting it")
+    else:
+        install_env = steps[install_index].get("env") or {}
+        if "steps.retry-gh-app-token.outputs.token" not in str(install_env.get("GH_APP_TOKEN", "")):
+            failures.append("retry-nightly-next must pass the minted release App token to the gh wrapper")
+        if install_env.get("GH_FALLBACK_TOKEN") != "${{ github.token }}":
+            failures.append("retry-nightly-next must keep github.token as the gh wrapper fallback")
     body = "\n".join(str(step.get("run", "")) for step in retry.get("steps", []))
     # The step's run block lives in scripts/ci/nightly-steps/ (nightly.yml's size budget).
     for script in re.findall(r"scripts/ci/nightly-steps/[\w.-]+\.sh", body):
         body += "\n" + (ROOT / script).read_text()
-    for piece in ("git/ref/heads/nightly-next", '"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=",
-                  "gh workflow run nightly.yml"):
+    # The head read may be the API ref, the step's ref_sha helper (git ls-remote, then the API) or cmux-gh's cache.
+    if not any(read in body for read in ("git/ref/heads/nightly-next", "ref_sha nightly-next", "cmux-gh")):
+        failures.append("retry-nightly-next must check the head, cap at two and dispatch (read the nightly-next head)")
+    for piece in ('"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=", "gh workflow run nightly.yml"):
         if piece not in body:
             failures.append(f"retry-nightly-next must check the head, cap at two and dispatch ({piece})")
     # A push can land between the head check and the dispatch and lose its pending place to the retry;
     # the retry then runs at that newer head, so resuming this run's unsigned app would publish the older one.
     if "nightly_next_unsigned_run" in body:
         failures.append("retry-nightly-next must build the head again, never resume this run's unsigned app")
+    # #80377: it holds the release App key, so it takes the reserved Linux label (cmux-need-xl), as
+    # publish-nightly-next-github does; only a fork falls back to GitHub-hosted Ubuntu.
     runs_on = workflow_jobs.single_runs_on(retry)
-    if "blacksmith" in runs_on.lower() or "ubuntu-24.04' ||" in runs_on.replace("'ubuntu-24.04' || vars", ""):
-        failures.append("retry-nightly-next stays on the nightly mini")
+    manaflow = runs_on.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", "", 1)
+    if ("blacksmith" in runs_on.lower() or "ubuntu-24.04" in manaflow or "nightly-only" in manaflow
+            or "cmux-need-xl" not in manaflow):
+        failures.append("retry-nightly-next stays on our reserved Linux label, never a shared mini or a hosted runner")
 
 # A loop run's group ends at the GitHub release: the deltas, notes and comments are dispatched.
 dispatch = JOBS.get("dispatch-published-in")
@@ -102,14 +134,17 @@ if "github.ref == 'refs/heads/nightly-next'" not in leave_if:
     failures.append("only nightly-next runs leave the build slot")
 
 
-def leave_slot(heads: list[str], tip: str, *, feat: str = "", created_min_ago: float = 0.5, **env_extra) -> str:
+def leave_slot(heads: list[str], tip: str, *, feat: str = "", created_min_ago: float = 0.5,
+               started_min_ago: float = 0.0, job_queue_seconds: int = 0, **env_extra) -> str:
     """Runs resolve-leave-build-slot.sh with a gh whose nightly-next ref answers `heads` in turn (the last one
-    repeats), feat-cmux-next answers `feat` and the run was created `created_min_ago` minutes ago."""
+    repeats), feat-cmux-next answers `feat`, the run was created `created_min_ago` minutes ago, its first job was
+    queued `started_min_ago` minutes ago and its started jobs sat `job_queue_seconds` in their queues."""
     import datetime as dt
     import os
     import subprocess
     import tempfile
-    created = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=created_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ago = lambda minutes: (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    created, started = ago(created_min_ago), ago(started_min_ago)
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "heads").write_text("\n".join(heads) + "\n")
         fake = Path(tmp) / "gh"
@@ -118,6 +153,7 @@ case "$2" in
   */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
                         echo $((n + 1)) > {tmp}/n ;;
   */heads/feat-cmux-next) echo {feat} ;;
+  */actions/runs/*/jobs*) echo "{started} {job_queue_seconds}" ;;
   */actions/runs/*) echo {created} ;;
 esac
 """)
@@ -152,14 +188,28 @@ if leave_slot([OLD_HEAD], OLD_HEAD, LOOP_RETRY="1").strip() != "superseded=false
 if leave_slot([""], OLD_HEAD, LOOP_RETRY="1").strip() != "superseded=false":
     failures.append("an unread nightly-next ref keeps the build slot")
 # The a22a4eb1 case: the run is stale and feat-cmux-next moved; the tick promotes a newer commit while it waits.
-if leave_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=23).strip() != "superseded=true":
-    failures.append("a push run that waited 23 min in the group must wait for the tick's promotion and leave to it")
-if leave_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, LOOP_RETRY="1").strip() != "superseded=true":
-    failures.append("a loop retry must wait for the tick to promote a newer buildable commit and leave to it")
+if leave_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=23).strip() != "superseded=true":
+    failures.append("a push run that waited 23 min in the group leaves to an already promoted head, with one read and no wait")
+if leave_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, LOOP_RETRY="1").strip() != "superseded=true":
+    failures.append("a loop retry leaves to an already promoted newer commit")
 if leave_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=1).strip() != "superseded=false":
     failures.append("a fresh push run never waits for a promotion")
 if leave_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=23, YIELD_MINUTES="0").strip() != "superseded=false":
-    failures.append("a stale run with nothing promoted in YIELD_MINUTES builds its own commit")
+    failures.append("a stale run with nothing promoted builds its own commit at once")
+# Run 44893172356 of 89a0aaea (2026-11-21): created 7 min before this step, but its first job started at once; its
+# own decide and tree-pending steps are not a wait in the group, so it builds now instead of waiting YIELD_MINUTES.
+import time
+began = time.monotonic()
+if leave_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=7, started_min_ago=6.9,
+              YIELD_MINUTES="6").strip() != "superseded=false" or time.monotonic() - began > 60:
+    failures.append("a push run whose own jobs took 7 min, with no wait before its first job, builds at once")
+# A resolve job queued 6 min for a busy nightly mini did wait for the slot.
+if leave_slot([NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=8, started_min_ago=7.9,
+              job_queue_seconds=360).strip() != "superseded=true":
+    failures.append("a push run whose jobs sat 6 min in their runner queues is stale and leaves to the promotion")
+if leave_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, created_min_ago=8, started_min_ago=7.9, job_queue_seconds=-1,
+              YIELD_MINUTES="6").strip() != "superseded=false":
+    failures.append("an unreadable jobs list keeps the slot")
 
 decide = "\n".join(str(step.get("with", {}).get("script", "")) for step in JOBS["decide"].get("steps", []))
 if "resumeOutsideLoop" not in decide or "if (resumeOutsideLoop) shouldBuild = false;" not in decide:
@@ -167,7 +217,8 @@ if "resumeOutsideLoop" not in decide or "if (resumeOutsideLoop) shouldBuild = fa
 if "LOOP_RETRY" not in decide:
     failures.append("decide must validate nightly_next_loop_retry")
 
-if failures:
-    print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next single loop")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next single loop\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next single loop")

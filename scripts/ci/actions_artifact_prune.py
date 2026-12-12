@@ -150,7 +150,7 @@ class GitHub:
         except urllib.error.HTTPError as error:
             if error.code not in (404, 410):  # already gone is done
                 raise
-        time.sleep(DELETE_INTERVAL)
+        time.sleep(DELETE_INTERVAL)  # sleep-ok: rate pacing between artifact DELETE calls
 
 
 def created(artifact: dict) -> dt.datetime:
@@ -222,11 +222,17 @@ def prune_name(api, name, cutoff, now, since, protected, row, summary, *, delete
 def drop_run(api, run_id: int, *, delete: bool) -> dict:
     """Delete one run's own large build outputs, largest first; every other name stays."""
     names = run_drop_names()
-    mine = [a for a in api.run_artifacts(run_id)
+    try:
+        listed, capped = api.run_artifacts(run_id), False
+    except SlowDown as error:
+        # The token's hour is spent (the cmux-bot App's is shared): the artifacts keep their retention.
+        print(f"stopping: {error}", file=sys.stderr)
+        listed, capped = [], True
+    mine = [a for a in listed
             if a.get("name") in names and not a.get("expired")
             and (a.get("workflow_run") or {}).get("id", run_id) == run_id]
     summary = {"run": run_id, "candidates": len(mine), "deleted": 0, "deleted_bytes": 0,
-               "candidate_bytes": sum(int(a.get("size_in_bytes") or 0) for a in mine), "capped": False}
+               "candidate_bytes": sum(int(a.get("size_in_bytes") or 0) for a in mine), "capped": capped}
     for artifact in sorted(mine, key=lambda a: -int(a.get("size_in_bytes") or 0)):
         if not delete:
             continue
@@ -276,6 +282,10 @@ def main(argv: list[str] | None = None) -> int:
     api = GitHub(args.repo, token)
     if args.run_id:
         summary = drop_run(api, args.run_id, delete=args.delete)
+        if summary["capped"] and not summary["candidates"]:
+            print(f"run {args.run_id}: its artifact list was not read (the API hour is spent); they keep their retention")
+            print(f"API calls: {api.calls}")
+            return 0
         gib = summary["deleted_bytes" if args.delete else "candidate_bytes"] / 1024 ** 3
         print(f"run {args.run_id}: {'deleted' if args.delete else 'would delete'} "
               f"{summary['deleted'] if args.delete else summary['candidates']} of {summary['candidates']} "

@@ -11,7 +11,7 @@ fn under(pid: u32, ppid: u32, args: &str) -> Under {
 fn identity(argv: Vec<String>) -> Identity {
     let first = argv.first().cloned().unwrap_or_default();
     let exe = if first.contains('/') { first } else { format!("/usr/local/bin/{first}") };
-    Identity { exe: exe.into(), argv, cwd: None }
+    Identity { exe: exe.into(), argv, cwd: None, exec: None }
 }
 
 /// [`classify`] with harness 10 run as `claude`, each process's argv its `ps` line split on
@@ -177,6 +177,230 @@ fn a_launchers_relayed_harness_and_its_helpers_let_it_end() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// gemini-cli relaunches itself with interpreter options (`node --max-old-space-size=N
+/// .../bin/gemini --experimental-acp`), and that child is the agent. It was refused as other
+/// work, so an orphaned Gemini host never ended: 58 ran for days on one Mac and held 504 of its
+/// 511 pseudo-terminals (https://github.com/manaflow-ai/cmux/issues/76980).
+#[test]
+fn a_launcher_relaunched_with_interpreter_options_lets_it_end() {
+    let (root, node) = node_on_path();
+    let script = root.join("lib/node_modules/@google/gemini-cli/bundle/gemini.js");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "").unwrap();
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::os::unix::fs::symlink(&script, root.join("bin/gemini")).unwrap();
+    let gemini = root.join("bin/gemini").to_string_lossy().into_owned();
+    let leader = format!("node {gemini} --experimental-acp");
+    let relaunch = format!("{node} --max-old-space-size=18432 {gemini} --experimental-acp");
+    let run = |found: &[Under], other_node: Option<&str>| {
+        let split = |pid: u32| {
+            let line = if pid == 10 {
+                leader.as_str()
+            } else {
+                found.iter().find(|p| p.pid == pid)?.args.as_str()
+            };
+            let mut who = identity(line.split(' ').map(str::to_owned).collect());
+            if pid == 10 {
+                who.exe = node.clone().into();
+            } else if let Some(other) = other_node {
+                who.exe = other.into();
+            }
+            Some(who)
+        };
+        classify(found, 10, &[], Some(&root.to_string_lossy()), split)
+    };
+    // The relaunch alone: idle, it ends.
+    let idle = [under(11, 10, &relaunch)];
+    assert!(matches!(run(&idle, None), Census::Clear));
+    // What runs under the relaunched agent is still judged on its own.
+    let busy = [under(11, 10, &relaunch), under(12, 11, "/usr/bin/python3 -m http.server 8000")];
+    assert!(matches!(run(&busy, None), Census::Busy { pid: 12, .. }));
+    // Not a relaunch: other args, another script, no interpreter options, an option whose value
+    // stands apart (`-r FILE`), another interpreter file, or a grandchild.
+    for other in [
+        format!("{node} --max-old-space-size=18432 {gemini} --other"),
+        format!("{node} --max-old-space-size=18432 /tmp/gemini --experimental-acp"),
+        format!("{node} {gemini} --experimental-acp"),
+        format!("{node} -r /tmp/hook.js {gemini} --experimental-acp"),
+    ] {
+        let found = [under(11, 10, &other)];
+        assert!(matches!(run(&found, None), Census::Busy { pid: 11, .. }), "{other}");
+    }
+    let found = [under(11, 10, &relaunch)];
+    assert!(matches!(run(&found, Some("/tmp/elsewhere/node")), Census::Busy { pid: 11, .. }));
+    let nested = [under(11, 10, "/bin/sleep 1000"), under(12, 11, &relaunch)];
+    assert!(matches!(run(&nested, None), Census::Busy { pid: 11, .. }));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex session whose leader is the native program itself (npm's launcher gone), with its MCP
+/// servers and its `codex-code-mode-host` beside it: idle, it ends. 29 of 42 idle sessions on one
+/// lane VM stayed up for hours, each refused for its own `codex-code-mode-host`.
+#[test]
+fn a_native_leaders_own_helper_lets_it_end() {
+    let servers = from_json(Some(&json!({
+        "acpmux": {"command": "/home/u/.local/bin/acpmux", "args": ["acpmux-mcp"]},
+    })));
+    let (root, _) = node_on_path();
+    let (_, bin, outside) = npm_codex(&root);
+    let leader = format!("{bin}/codex -c agents.max_depth=16 app-server");
+    let idle = vec![
+        under(11, 10, "/home/u/.local/bin/acpmux acpmux-mcp"),
+        under(12, 10, &format!("{bin}/codex-code-mode-host --listen grpc+stdio://")),
+    ];
+    assert!(matches!(census_of(&idle, &leader, &servers), Census::Clear));
+
+    // What runs under the helper, a helper outside the leader's folder, or another program
+    // beside it still keeps it up.
+    for extra in [
+        under(13, 12, "/usr/bin/node /tmp/sandbox.js"),
+        under(13, 10, "/tmp/elsewhere/codex-code-mode-host"),
+        under(13, 10, &format!("{bin}/other-code-mode-host")),
+        under(13, 10, "/usr/bin/python3 -m http.server 8000"),
+    ] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(
+            matches!(census_of(&found, &leader, &servers), Census::Busy { pid: 13, .. }),
+            "{:?}",
+            found.last()
+        );
+    }
+
+    // A native leader outside an npm install (a shared `bin`) has no helpers.
+    let shared = format!("{outside} -c agents.max_depth=16 app-server");
+    let helper = format!("{}-code-mode-host", outside);
+    std::fs::write(&helper, "").unwrap();
+    let found = [under(11, 10, &helper)];
+    assert!(matches!(census_of(&found, &shared, &servers), Census::Busy { pid: 11, .. }));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex session started through the link Codex's own installer leaves on PATH
+/// (`~/.local/bin/codex` -> `.../packages/standalone/releases/<version>/bin/codex`): its
+/// `codex-code-mode-host` runs from the release folder, not the link's, and is still the
+/// harness's own helper, so the idle chat ends with its MCP servers. Another program beside the
+/// link, or a helper in a folder that is not a release, still keeps it up.
+#[test]
+fn a_standalone_installs_helper_lets_a_linked_leader_end() {
+    let servers = from_json(Some(&json!({
+        "acpmux": {"command": "/home/u/.local/bin/acpmux", "args": ["acpmux-mcp"]},
+    })));
+    let (root, _) = node_on_path();
+    let release = root.join("packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin");
+    let shared = root.join("local-bin");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    for name in ["codex", "codex-code-mode-host"] {
+        std::fs::write(release.join(name), "").unwrap();
+    }
+    let link = shared.join("codex");
+    std::os::unix::fs::symlink(release.join("codex"), &link).unwrap();
+    let release = std::fs::canonicalize(&release).unwrap();
+    let helper = format!("{}/codex-code-mode-host --listen grpc+stdio://", release.display());
+    let leader = format!("{} -c agents.max_depth=16 app-server", link.display());
+    let idle = vec![under(11, 10, "/home/u/.local/bin/acpmux acpmux-mcp"), under(12, 10, &helper)];
+    assert!(matches!(census_of(&idle, &leader, &servers), Census::Clear));
+
+    let beside_link = format!("{}/codex-code-mode-host", shared.display());
+    std::fs::write(&beside_link, "").unwrap();
+    for extra in [under(13, 12, "/usr/bin/node /tmp/sandbox.js"), under(13, 10, &beside_link)] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(
+            matches!(census_of(&found, &leader, &servers), Census::Busy { pid: 13, .. }),
+            "{:?}",
+            found.last()
+        );
+    }
+    assert!(standalone_install(&release.join("codex")));
+    assert!(!standalone_install(&shared.join("codex")));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Codex session from Homebrew's cask (`/opt/homebrew/bin/codex` ->
+/// `.../Caskroom/codex/<version>/bin/codex`, `codex-package.json` beside `bin`), and the same
+/// install after a healer renamed the running binary (`bin/codex` -> `codex.heal-<new>`, the
+/// leader still running `codex.heal-<old>`): its `codex-code-mode-host` is the harness's own, so
+/// the idle session ends. Before, neither was: 17 idle sessions stayed resident on one Mac against
+/// a cap of 16, and `session pause` refused each `not_idle` for its helper.
+#[test]
+fn a_package_installs_helper_lets_a_cask_or_healed_leader_end() {
+    let servers = from_json(Some(&json!({
+        "acpmux": {"command": "/home/u/.local/bin/acpmux", "args": ["acpmux-mcp"]},
+    })));
+    let (root, _) = node_on_path();
+    let root = std::fs::canonicalize(&root).unwrap();
+    let install = root.join("Caskroom/codex/0.175.0");
+    let bin = install.join("bin");
+    let shared = root.join("homebrew-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    let (old, new) = ("codex.heal-20261209T191405Z", "codex.heal-20261210T175524Z");
+    for name in ["codex-code-mode-host", old, new] {
+        std::fs::write(bin.join(name), "").unwrap();
+    }
+    std::fs::write(install.join("codex-package.json"), r#"{"entrypoint": "bin/codex"}"#).unwrap();
+    let link = shared.join("codex");
+    std::os::unix::fs::symlink(bin.join("codex"), &link).unwrap();
+    let text = |p: &Path| p.to_string_lossy().into_owned();
+    let helper = format!("{}/codex-code-mode-host --listen grpc+stdio://", bin.display());
+    let idle = vec![under(11, 10, "/home/u/.local/bin/acpmux acpmux-mcp"), under(12, 10, &helper)];
+    // The leader by the link it was started from: `exe` the file it runs (`bin/codex`, or the
+    // older heal copy the link no longer names), `exec` the link as the kernel recorded it.
+    let run = |found: &[Under], exe: &Path| {
+        let split = |pid: u32| {
+            if pid == 10 {
+                return Some(Identity {
+                    exe: exe.to_path_buf(),
+                    argv: vec![text(&link), "-c".into(), "agents.max_depth=16".into()],
+                    cwd: None,
+                    exec: Some(link.clone()),
+                });
+            }
+            let line = found.iter().find(|p| p.pid == pid)?.args.as_str();
+            Some(identity(line.split(' ').map(str::to_owned).collect()))
+        };
+        classify(found, 10, &servers, None, split)
+    };
+
+    // The cask as installed: `bin/codex` is the program.
+    std::fs::write(bin.join("codex"), "").unwrap();
+    assert!(matches!(run(&idle, &bin.join("codex")), Census::Clear));
+    // Healed: `bin/codex` links to the newer copy while the leader runs the older one.
+    std::fs::remove_file(bin.join("codex")).unwrap();
+    std::os::unix::fs::symlink(new, bin.join("codex")).unwrap();
+    assert!(matches!(run(&idle, &bin.join(old)), Census::Clear));
+
+    // What runs under the helper, a helper beside the link, or another program beside the
+    // leader's still keeps it up.
+    let beside_link = format!("{}/codex-code-mode-host", shared.display());
+    std::fs::write(&beside_link, "").unwrap();
+    std::fs::write(bin.join("other-code-mode-host"), "").unwrap();
+    for extra in [
+        under(13, 12, "/usr/bin/node /tmp/sandbox.js"),
+        under(13, 10, &beside_link),
+        under(13, 10, &format!("{}/other-code-mode-host", bin.display())),
+    ] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(
+            matches!(run(&found, &bin.join(old)), Census::Busy { pid: 13, .. }),
+            "{:?}",
+            found.last()
+        );
+    }
+
+    // Without the package's manifest the folder is any `bin`: its `codex-*` is not the harness's.
+    std::fs::remove_file(install.join("codex-package.json")).unwrap();
+    assert!(matches!(run(&idle, &bin.join(old)), Census::Busy { pid: 12, .. }));
+    assert!(!package_install(&bin.join(old)));
+    assert!(!package_install(&link));
+    assert_eq!(program_stem(old), "codex");
+    assert_eq!(program_stem("codex"), "codex");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// The relayed harness and its helpers are told by exact argv and the kernel's executable, as
 /// servers are: a child that names itself the native program or a helper (`exec -a`) is
 /// neither, a leader is a launcher only when it runs the interpreter its argv names (a bare
@@ -194,6 +418,7 @@ fn a_relay_or_helper_is_its_executable_not_its_argv() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let launch = |exe: &str, interp: &str| who(exe, &[interp, &launcher, "app-server"]);
     let relayed = who(&native, &[&native, "app-server"]);
@@ -338,6 +563,68 @@ fn a_native_wrappers_numbered_agent_name_relays_to_the_agent() {
     }
 }
 
+/// `sr2 claude2 --autocompact N --app ARGS` consumes its own flags: its `claude` carries ARGS but
+/// not that run, and a tree of only that `claude` and its MCP server stayed up for good.
+#[test]
+fn a_wrappers_own_flags_need_not_reach_its_agent() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let args = "-p --session-id S --mcp-config /home/u/.acpmux/run/mcp/S.json";
+    let sr2 = &format!("/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app {args}");
+    let claude = format!("/home/u/.local/bin/claude --settings /tmp/s.json {args}");
+    let idle = vec![under(11, 10, &claude), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&idle, sr2, &servers), Census::Clear));
+    // Another session's claude shares only the wrapper's own flags: still other work.
+    let other = "/home/u/.local/bin/claude --autocompact 157125 --app -p --session-id OTHER";
+    let found = vec![under(11, 10, other), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&found, sr2, &servers), Census::Busy { pid: 11, .. }));
+    // A wrapper whose args are only its own flags has nothing to tell its agent by.
+    let bare = "/home/u/.local/bin/sr2 claude2 --autocompact 157125 --app";
+    let agent = vec![under(11, 10, "/home/u/.local/bin/claude --settings /tmp/s.json")];
+    assert!(matches!(census_of(&agent, bare, &servers), Census::Busy { pid: 11, .. }));
+}
+
+/// A `<defunct>` child runs nothing: it never keeps a harness up (`proc_table.rs` skips it).
+#[test]
+fn a_zombie_child_never_keeps_a_harness_up() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let table = "10 1 10 S claude -p\n11 10 10 S /home/u/cmux mcp serve\n\
+                 12 10 10 Z (zsh) <defunct>\n13 12 10 Z (ugrep) <defunct>\n";
+    let found = crate::agent_host::tree::under_in(table, 10, 1).unwrap();
+    assert!(found.iter().all(|p| p.pid == 11));
+    assert!(matches!(census(&found, &servers), Census::Clear));
+}
+
+/// Bash-tool shells left by a finished turn (and what runs under them) do not keep a harness up;
+/// any other program under the harness still does.
+#[test]
+fn leftover_bash_tool_shells_let_a_harness_end() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let idle = vec![
+        under(11, 10, "/home/u/cmux mcp serve"),
+        under(
+            12,
+            10,
+            "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null",
+        ),
+        under(13, 12, "ugrep -r x ."),
+        under(14, 10, "/bin/bash -c fifo=$1 out=$2 limit=$3 cat"),
+        under(15, 14, "tail -f /tmp/out"),
+    ];
+    assert!(matches!(census(&idle, &servers), Census::Clear));
+    for extra in [
+        under(16, 10, "/usr/bin/python3 -m http.server 8000"),
+        under(16, 10, "/bin/zsh -c echo hi"),
+        under(16, 10, "/bin/zsh -c source /tmp/not-a-snapshot.sh"),
+    ] {
+        let mut found = idle.clone();
+        found.push(extra);
+        assert!(matches!(census(&found, &servers), Census::Busy { pid: 16, .. }));
+    }
+}
+
 /// A Python framework build (Homebrew's, python.org's) runs a script as
 /// `.../Python.framework/Versions/X/Resources/Python.app/Contents/MacOS/Python SCRIPT ARGS`, not as
 /// the `python3` its `#!` line names. The census took every Python MCP server (agent-memory,
@@ -387,6 +674,7 @@ fn a_native_wrapper_or_its_agent_is_its_executable_not_its_argv() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let (sr2, claude) = ("/home/u/.local/bin/sr2", "/opt/homebrew/bin/claude");
     let leader = who(sr2, &[sr2, "claude", "-p", "--session-id", "S"]);
@@ -406,6 +694,117 @@ fn a_native_wrapper_or_its_agent_is_its_executable_not_its_argv() {
     assert!(matches!(census(&leader, &spoofed), Census::Busy { pid: 11, .. }));
     let spoofed = who("/usr/bin/python3", &[sr2, "claude", "-p", "--session-id", "S"]);
     assert!(matches!(census(&spoofed, &agent), Census::Busy { pid: 11, .. }));
+}
+
+/// An update moves the file a running wrapper or agent was started from: sr2's own update renames
+/// the old binary (`sr2` runs as `sr2.prev`), and Claude Code's relinks its launcher (`claude`, a
+/// link to `versions/2.1.334` at the start, is a script now). The executable then no longer is the
+/// file argv names, but the kernel's exec path, the path the process was started from, still is.
+/// Before, every such harness stayed up idle for good: 1,147 of 2,521 "idle harness stays up" lines
+/// on Leo's Mac named the agent itself, and 107 harnesses were resident against a cap of 16
+/// (2026-12-06).
+#[test]
+fn a_wrapper_or_agent_whose_file_an_update_moved_is_still_known_by_its_exec_path() {
+    let servers = from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp"]}})));
+    let who = |exe: &str, argv: &[&str], exec: Option<&str>| Identity {
+        exe: exe.into(),
+        argv: argv.iter().map(|w| w.to_string()).collect(),
+        cwd: None,
+        exec: exec.map(Into::into),
+    };
+    let (sr2, claude) = ("/home/u/bin/sr2", "/home/u/.local/bin/claude");
+    let args = ["--settings", "x", "-p", "--session-id", "S"];
+    let leader = |exe: &str, exec| who(exe, &[sr2, "claude2", "-p", "--session-id", "S"], exec);
+    let agent = |exe: &str, exec| who(exe, &[&[claude][..], &args[..]].concat(), exec);
+    let server = who("/home/u/cmux", &["/home/u/cmux", "mcp"], None);
+    let found = [under(11, 10, "claude"), under(12, 11, "cmux")];
+    let census = |leader: &Identity, agent: &Identity| {
+        classify(&found, 10, &servers, None, |pid| match pid {
+            10 => Some(leader.clone()),
+            11 => Some(agent.clone()),
+            12 => Some(server.clone()),
+            _ => None,
+        })
+    };
+    let (moved_sr2, old_claude) =
+        ("/home/u/bin/sr2.prev", "/home/u/.local/share/claude/versions/2.1.334");
+    // Started from the files argv names, which an update moved since: the harness may end.
+    assert!(matches!(
+        census(&leader(moved_sr2, Some(sr2)), &agent(old_claude, Some(claude))),
+        Census::Clear
+    ));
+    // No exec path read (Linux, an older reader): as before, the moved files are not known.
+    assert!(matches!(
+        census(&leader(moved_sr2, None), &agent(sr2, Some(sr2))),
+        Census::Busy { .. }
+    ));
+    assert!(matches!(
+        census(&leader(sr2, Some(sr2)), &agent(old_claude, None)),
+        Census::Busy { pid: 11, .. }
+    ));
+    // Started from another file: argv only names the agent (`exec -a`), still not the agent.
+    assert!(matches!(
+        census(&leader(sr2, Some(sr2)), &agent("/usr/bin/python3", Some("/usr/bin/python3"))),
+        Census::Busy { pid: 11, .. }
+    ));
+}
+
+/// The kernel's side of the rule above, with real processes: a program started through a link,
+/// which an update then points at a new version (Claude Code's `~/.local/bin/claude`), and one
+/// whose file an update renamed (`sr2` to `sr2.prev`). Its executable is no longer the file argv
+/// names, and it is still known by the path it was started from.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_running_program_whose_link_or_file_an_update_moved_is_still_the_file_it_started_from() {
+    use crate::agent_host::tree;
+    let root = std::env::temp_dir().join(format!("census-moved-{}", uuid::Uuid::now_v7()));
+    let versions = root.join("versions");
+    std::fs::create_dir_all(&versions).unwrap();
+    for v in ["1", "2"] {
+        std::fs::copy("/bin/sleep", versions.join(v)).unwrap();
+    }
+    let link = root.join("agent");
+    std::os::unix::fs::symlink(versions.join("1"), &link).unwrap();
+    let wrapper = root.join("wrapper");
+    std::fs::copy("/bin/sleep", &wrapper).unwrap();
+    let mut linked = std::process::Command::new(&link).arg("30").spawn().unwrap();
+    let mut renamed = std::process::Command::new(&wrapper).arg("30").spawn().unwrap();
+    // The process has exec'd once its argv reads as the program's.
+    let read = |pid: u32, file: &Path| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(who) =
+                tree::identity(pid).filter(|w| w.argv.first().map(Path::new) == Some(file))
+            {
+                return who;
+            }
+            assert!(std::time::Instant::now() < deadline, "no identity for {pid}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    read(linked.id(), &link);
+    read(renamed.id(), &wrapper);
+    // The updates: the link moves to version 2, the wrapper's file is renamed and replaced.
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(versions.join("2"), &link).unwrap();
+    std::fs::rename(&wrapper, root.join("wrapper.prev")).unwrap();
+    std::fs::copy("/bin/sleep", &wrapper).unwrap();
+    for (child, file) in [(&linked, &link), (&renamed, &wrapper)] {
+        let who = read(child.id(), file);
+        assert!(
+            !same_file(file, &who.exe),
+            "{file:?} still is the running file: no update to test"
+        );
+        assert_eq!(who.exec.as_deref(), Some(file.as_path()), "{who:?}");
+        assert!(runs_file(&who, file.to_str().unwrap()), "{who:?}");
+        // Another file argv could name is still not it.
+        assert!(!runs_file(&who, versions.join("2").to_str().unwrap()), "{who:?}");
+    }
+    for child in [&mut linked, &mut renamed] {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -516,6 +915,7 @@ fn a_rewritten_argv_does_not_make_a_server() {
         exe: exe.into(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: None,
+        exec: None,
     };
     let cases = [
         (who("/opt/cmux/bin/cmux", &["/opt/cmux/bin/cmux", "mcp", "serve"]), true),
@@ -526,6 +926,89 @@ fn a_rewritten_argv_does_not_make_a_server() {
         (who("/opt/devserver", &["node", "/opt/fetch/server.js", "--stdio"]), false),
         // A file named like an interpreter that is not the script's.
         (who("/tmp/node", &["/tmp/node", "/opt/fetch/server.js", "--stdio"]), false),
+    ];
+    for (identity, server) in cases {
+        let found = [under(11, 10, &identity.argv.join(" "))];
+        let census = classify(&found, 10, &servers, None, |_| Some(identity.clone()));
+        assert_eq!(matches!(census, Census::Clear), server, "{identity:?}");
+    }
+}
+
+/// A server that re-executes itself through a script of its own (`lane-gh mcp` becomes
+/// `/usr/bin/python3 .../lane_gh_shared.py .../lane-gh mcp`, same pid) is still that server. On
+/// one lane VM it kept 22 of 23 idle Claude sessions, about 4.3 GB, up for hours.
+#[test]
+fn a_server_reexecuted_through_its_own_script_is_still_the_server() {
+    let servers = from_json(Some(&json!({
+        "github": {"command": "/opt/tools/lane-gh", "args": ["mcp"]},
+        "cmux": {"command": "/opt/cmux/bin/cmux", "args": ["mcp", "serve"]},
+    })));
+    let who = |exe: &str, argv: &[&str]| Identity {
+        exe: exe.into(),
+        argv: argv.iter().map(|w| w.to_string()).collect(),
+        cwd: None,
+        exec: None,
+    };
+    let cases = [
+        (
+            who(
+                "/usr/bin/python3.12",
+                &["/usr/bin/python3", "/opt/tools/lane_gh_shared.py", "/opt/tools/lane-gh", "mcp"],
+            ),
+            true,
+        ),
+        (
+            who(
+                "/usr/bin/python3.12",
+                &["python3", "/opt/tools/proxy.py", "--x", "/opt/cmux/bin/cmux", "mcp", "serve"],
+            ),
+            true,
+        ),
+        // Other args after the server's program.
+        (
+            who(
+                "/usr/bin/python3.12",
+                &[
+                    "/usr/bin/python3",
+                    "/opt/tools/lane_gh_shared.py",
+                    "/opt/tools/lane-gh",
+                    "mcp",
+                    "--x",
+                ],
+            ),
+            false,
+        ),
+        // The server named by a bare word, or by a script given by a relative path.
+        (
+            who(
+                "/usr/bin/python3.12",
+                &["/usr/bin/python3", "/opt/tools/lane_gh_shared.py", "lane-gh", "mcp"],
+            ),
+            false,
+        ),
+        (
+            who(
+                "/usr/bin/python3.12",
+                &["/usr/bin/python3", "notes.py", "/opt/tools/lane-gh", "mcp"],
+            ),
+            false,
+        ),
+        // `exec -a`: an executable that is no interpreter.
+        (
+            who(
+                "/opt/devserver",
+                &["/usr/bin/python3", "/opt/tools/lane_gh_shared.py", "/opt/tools/lane-gh", "mcp"],
+            ),
+            false,
+        ),
+        // Another program's path in the server's place.
+        (
+            who(
+                "/usr/bin/python3.12",
+                &["/usr/bin/python3", "/opt/tools/lane_gh_shared.py", "/tmp/lane-gh", "mcp"],
+            ),
+            false,
+        ),
     ];
     for (identity, server) in cases {
         let found = [under(11, 10, &identity.argv.join(" "))];
@@ -596,6 +1079,7 @@ fn a_relative_server_is_the_one_in_the_harnesss_folder() {
         exe: exe.to_path_buf(),
         argv: argv.iter().map(|w| w.to_string()).collect(),
         cwd: cwd.map(Path::to_path_buf),
+        exec: None,
     };
     let script = ["node", "./server.js", "--port", "0"];
     let cases = [
@@ -667,6 +1151,58 @@ async fn a_claude_wrapper_profile_reads_claude_codes_configs() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// A start whose config read missed its budget (a busy machine) keeps what the read needs, and
+/// the idle pass's retry reads the servers then, so the harness can hibernate. Before, `Unknown`
+/// kept it up for good (cmux NIGHTLY, 2026-11-25: 244 sessions "are not known").
+#[tokio::test]
+async fn a_launch_read_that_missed_its_budget_is_read_again() {
+    let root = std::env::temp_dir().join(format!("idle-census-{}", uuid::Uuid::now_v7()));
+    let (home, cwd) = (root.join("home"), root.join("work"));
+    for d in [&home, &cwd] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let user =
+        json!({"mcpServers": {"yab": {"command": "/Applications/yab.app/yab", "args": ["mcp"]}}});
+    std::fs::write(home.join(".claude.json"), user.to_string()).unwrap();
+    let launch = crate::agent::Launch {
+        args: vec!["/Users/me/.local/bin/claude-sr2".into()],
+        env: [("HOME".to_string(), home.to_string_lossy().into_owned())].into_iter().collect(),
+        cwd: cwd.clone(),
+    };
+    // What `read` keeps when its budget passes.
+    let read = |running: bool| LaunchRead {
+        launch: launch.clone(),
+        family: "claude-sr2".into(),
+        kind: crate::config::HarnessKind::ClaudeStdio,
+        running: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(running)),
+    };
+    // While the start's read still runs (a hung mount), no second read starts.
+    assert!(LaunchServers::Unknown(Box::new(read(true))).retry().await.is_none());
+    let missed = LaunchServers::Unknown(Box::new(read(false)));
+    let exit = crate::agent_host::OrphanExit {
+        idle_ms: 1,
+        servers: Vec::new(),
+        path: String::new(),
+        cwd: std::path::PathBuf::new(),
+    };
+    assert!(missed.orphan_exit(Some(exit)).is_none(), "unknown servers give no orphan exit");
+    let Some(LaunchServers::Known { servers, cwd: read_cwd, .. }) = missed.retry().await else {
+        panic!("the retry did not read the configs")
+    };
+    assert_eq!(read_cwd, cwd);
+    assert_eq!(
+        servers.iter().map(|s| s.command.as_str()).collect::<Vec<_>>(),
+        ["/Applications/yab.app/yab"]
+    );
+    // Servers already known are not read again.
+    let known = LaunchServers::Known { servers, path: String::new(), cwd };
+    assert!(known.retry().await.is_none());
+    // The retry's own read marked itself running, and cleared it when it ended.
+    let LaunchServers::Unknown(kept) = &missed else { unreachable!() };
+    assert!(!kept.running.load(std::sync::atomic::Ordering::Acquire));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// What the census knew of a hosted harness's servers is kept in its session's meta and comes
 /// back unchanged after a restart, so the daemon that adopts the host judges the same servers
 /// (cmux NIGHTLY, 2026-10-30: about 150 adopted agents never hibernated after a crash).
@@ -704,4 +1240,109 @@ fn the_kept_servers_survive_the_session_file() {
     let back: crate::store::SessionMeta =
         serde_json::from_value(serde_json::to_value(&meta).unwrap()).unwrap();
     assert_eq!(back.idle_launch, Some(stored));
+}
+
+/// A reviewer harness runs Codex in a bubblewrap box: `python3 BOX ARGS` -> `bwrap ... -- python3
+/// INNER -- codex.js ARGS` -> bwrap's pid-namespace child (`bwrap`, the same argv) -> what the
+/// box's command became (`node codex.js ARGS`) -> the native program and its helper, with a fork
+/// of the box's command (its forwarder) under the launcher. The census took the `bwrap` for work
+/// the harness left running, so an idle reviewer never ended (34 refusals on one lane host,
+/// 2026-11-21, 8 processes and about 104 MB each). The box is the harness's own; what runs in it
+/// that is not the agent still keeps it up.
+#[test]
+fn a_sandbox_the_leader_runs_its_agent_in_lets_it_end() {
+    let (root, node) = node_on_path();
+    let path = root.to_string_lossy().into_owned();
+    let bwrap = root.join("bwrap").to_string_lossy().into_owned();
+    std::fs::copy(&node, &bwrap).unwrap();
+    let (launcher, bin, _) = npm_codex(&root);
+    let args = ["-c", "agents.max_depth=16", "app-server"];
+    let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+    let who = |exe: &str, argv: Vec<String>| {
+        Some(Identity { exe: exe.into(), argv, cwd: None, exec: None })
+    };
+    let python = "/usr/bin/python3.12";
+    let leader = [&["python3", "/home/u/tools/box"][..], &args].concat();
+    let command = [&[python, "-I", "/run/box/box", "__inner", "--", &launcher][..], &args].concat();
+    let options = ["bwrap", "--unshare-all", "--clearenv", "--setenv", "PATH", &path, "--"];
+    let sandbox = [&options[..], &command].concat();
+    let (native, helper) = (format!("{bin}/codex"), format!("{bin}/codex-code-mode-host"));
+    let inner_node = [&["node", &launcher][..], &args].concat();
+    let native_argv = [&[native.as_str()][..], &args].concat();
+    let idle = vec![
+        under(11, 10, "bwrap outer"),
+        under(12, 11, "bwrap inner"),
+        under(13, 12, "node codex.js"),
+        under(14, 13, "python3 forwarder"),
+        under(15, 13, "codex"),
+        under(16, 15, "codex-code-mode-host"),
+    ];
+    let extra: std::cell::RefCell<Option<(u32, Identity)>> = Default::default();
+    let census = |found: &[Under], bwrap_exe: &str| {
+        classify(found, 10, &[], Some(&path), |pid| match pid {
+            10 => who("/usr/bin/python3", words(&leader)),
+            11 | 12 => who(bwrap_exe, words(&sandbox)),
+            13 => who(&node, words(&inner_node)),
+            14 => who(python, words(&command)),
+            15 => who(&native, words(&native_argv)),
+            16 => who(&helper, vec![helper.clone()]),
+            _ => extra.borrow().as_ref().filter(|(p, _)| *p == pid).map(|(_, w)| w.clone()),
+        })
+    };
+    assert!(matches!(census(&idle, &bwrap), Census::Clear));
+    // `exec -a bwrap`: another program naming itself the box is not one.
+    assert!(matches!(census(&idle, "/tmp/devserver"), Census::Busy { pid: 11, .. }));
+
+    // Work in the box still keeps it up: under the agent, beside it in the box, a command the
+    // agent runs in a sandbox of its own (even one naming the leader's args), and a sandbox
+    // under the leader whose command is not the agent.
+    let own_box = [&["bwrap", "--ro-bind", "/", "/", "--", "/usr/bin/make"][..], &args].concat();
+    for (parent, argv) in [
+        (15, words(&["/usr/bin/sleep", "1000"])),
+        (12, words(&["/bin/sh", "-c", "make"])),
+        (13, words(&["/usr/bin/python3", "-m", "http.server"])),
+        (15, words(&own_box)),
+        (10, words(&["bwrap", "--", "/usr/bin/sleep", "1000"])),
+        (12, words(&["node", &launcher, "exec", "run-this"])),
+    ] {
+        let exe = if argv[0] == "bwrap" { bwrap.clone() } else { argv[0].replace("node", &node) };
+        *extra.borrow_mut() =
+            Some((17, Identity { exe: exe.into(), argv: argv.clone(), cwd: None, exec: None }));
+        let mut found = idle.clone();
+        found.push(under(17, parent, "work"));
+        assert!(matches!(census(&found, &bwrap), Census::Busy { pid: 17, .. }), "{argv:?}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A server a wrapper adds to the leader's argv (`--mcp-config FILE` after acpmux read the launch)
+/// counts once the census reads the leader's argv; a process the file does not name still does not.
+#[test]
+fn servers_a_wrapper_adds_to_the_leaders_argv_count() {
+    let (root, node) = node_on_path();
+    let config = root.join("hands.json");
+    let server = json!({"mcpServers": {"hands": {"command": node.clone(), "args": ["-I", "/opt/hands.py"]}}});
+    std::fs::write(&config, server.to_string()).unwrap();
+    let leader_line = format!("/usr/local/bin/claude -p --mcp-config {}", config.display());
+    let leader = identity(leader_line.split(' ').map(str::to_owned).collect());
+    let added = with_leader_configs(Vec::new(), &leader, None);
+    assert_eq!(added.len(), 1, "the wrapper's server is read from the leader's argv");
+    assert_eq!(with_leader_configs(added.clone(), &leader, None), added, "no repeats");
+    let found = [under(11, 10, &format!("{node} -I /opt/hands.py"))];
+    let by = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { found[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&found, 10, &[], None, by), Census::Busy { pid: 11, .. }));
+    assert!(matches!(classify(&found, 10, &added, None, by), Census::Clear));
+    let other = [under(11, 10, &format!("{node} -I /opt/other.py"))];
+    let by_other = |pid: u32| {
+        let line = if pid == 10 { leader_line.clone() } else { other[0].args.clone() };
+        Some(identity(line.split(' ').map(str::to_owned).collect()))
+    };
+    assert!(matches!(classify(&other, 10, &added, None, by_other), Census::Busy { pid: 11, .. }));
+    // A relative file with no known folder is not read.
+    let relative = identity(vec!["claude".into(), "--mcp-config".into(), "hands.json".into()]);
+    assert!(with_leader_configs(Vec::new(), &relative, None).is_empty());
+    let _ = std::fs::remove_dir_all(root);
 }

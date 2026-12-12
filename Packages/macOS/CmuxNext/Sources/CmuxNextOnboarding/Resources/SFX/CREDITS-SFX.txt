@@ -1,0 +1,13 @@
+Real keyboard typing & text-break samples:
+
+- typing-splash.wav, keystroke-01.wav .. keystroke-08.wav, key-return.wav:
+  Sourced from Pixabay typing-sound-effect-336781 (u_a4gfvwagf1), Pixabay Content License
+  (royalty-free for commercial and non-commercial use, no attribution required).
+  Trimmed from 2409 ms to remove leading silence, resampled to 48 kHz 16-bit PCM WAV,
+  and peak-normalized.
+
+- text-break.wav:
+  Sourced from Pixabay / freesound_community dominos-owi-83453, Pixabay Content License
+  (royalty-free for commercial and non-commercial use, no attribution required).
+  Trimmed from 538 ms to 1490 ms (952 ms cascade), resampled to 48 kHz stereo 16-bit PCM WAV,
+  and peak-normalized.

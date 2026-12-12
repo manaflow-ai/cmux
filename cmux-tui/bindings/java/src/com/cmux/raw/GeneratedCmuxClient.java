@@ -343,6 +343,21 @@ public abstract class GeneratedCmuxClient {
         return Wire.immutableJson(result);
     }
 
+    public final Object computerUseApprovals(ComputerUseApprovalsRequest request) throws CmuxException {
+        Object result = execute(Commands.COMPUTER_USE_APPROVALS, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
+    public final Object computerUseConfig(ComputerUseConfigRequest request) throws CmuxException {
+        Object result = execute(Commands.COMPUTER_USE_CONFIG, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
+    public final Object computerUseEndpoint() throws CmuxException {
+        Object result = execute(Commands.COMPUTER_USE_ENDPOINT, Map.of());
+        return Wire.immutableJson(result);
+    }
+
     public final ConversationAgentTokenResult conversationAgentToken(ConversationAgentTokenRequest request) throws CmuxException {
         Object result = execute(Commands.CONVERSATION_AGENT_TOKEN, request.toWire());
         return ConversationAgentTokenResult.fromWire(result);
@@ -431,6 +446,16 @@ public abstract class GeneratedCmuxClient {
     public final ConversationRunsResult conversationRuns(ConversationRunsRequest request) throws CmuxException {
         Object result = execute(Commands.CONVERSATION_RUNS, request.toWire());
         return ConversationRunsResult.fromWire(result);
+    }
+
+    public final ConversationScheduledListResult conversationScheduledList(ConversationScheduledListRequest request) throws CmuxException {
+        Object result = execute(Commands.CONVERSATION_SCHEDULED_LIST, request.toWire());
+        return ConversationScheduledListResult.fromWire(result);
+    }
+
+    public final ConversationScheduledOpResult conversationScheduledOp(ConversationScheduledOpRequest request) throws CmuxException {
+        Object result = execute(Commands.CONVERSATION_SCHEDULED_OP, request.toWire());
+        return ConversationScheduledOpResult.fromWire(result);
     }
 
     public final ConversationSearchResult conversationSearch(ConversationSearchRequest request) throws CmuxException {
@@ -598,6 +623,11 @@ public abstract class GeneratedCmuxClient {
         return Wire.immutableJson(result);
     }
 
+    public final FlushLaunchSnapshotResult flushLaunchSnapshot() throws CmuxException {
+        Object result = execute(Commands.FLUSH_LAUNCH_SNAPSHOT, Map.of());
+        return FlushLaunchSnapshotResult.fromWire(result);
+    }
+
     public final FocusDirectionResult focusDirection(FocusDirectionRequest request) throws CmuxException {
         Object result = execute(Commands.FOCUS_DIRECTION, request.toWire());
         return FocusDirectionResult.fromWire(result);
@@ -749,6 +779,11 @@ public abstract class GeneratedCmuxClient {
 
     public final Tree listWorkspaces() throws CmuxException {
         return listWorkspaces(ListWorkspacesRequest.builder().build());
+    }
+
+    public final Object liveAuto(LiveAutoRequest request) throws CmuxException {
+        Object result = execute(Commands.LIVE_AUTO, request.toWire());
+        return Wire.immutableJson(result);
     }
 
     public final MachineListeningTcpResult machineListeningTcp() throws CmuxException {
@@ -936,6 +971,11 @@ public abstract class GeneratedCmuxClient {
         return NotifyResult.fromWire(result);
     }
 
+    public final PhoneLinkOfferResult offerLinkToPhone(OfferLinkToPhoneRequest request) throws CmuxException {
+        Object result = execute(Commands.OFFER_LINK_TO_PHONE, request.toWire());
+        return PhoneLinkOfferResult.fromWire(result);
+    }
+
     public final Object pageCredential(PageCredentialRequest request) throws CmuxException {
         Object result = execute(Commands.PAGE_CREDENTIAL, request.toWire());
         return Wire.immutableJson(result);
@@ -971,9 +1011,19 @@ public abstract class GeneratedCmuxClient {
         return PingResult.fromWire(result);
     }
 
+    public final Object processCensus() throws CmuxException {
+        Object result = execute(Commands.PROCESS_CENSUS, Map.of());
+        return Wire.immutableJson(result);
+    }
+
     public final ProcessInfoResult processInfo(ProcessInfoRequest request) throws CmuxException {
         Object result = execute(Commands.PROCESS_INFO, request.toWire());
         return ProcessInfoResult.fromWire(result);
+    }
+
+    public final ProgramResumeRecordsResult programResumeRecords(ProgramResumeRecordsRequest request) throws CmuxException {
+        Object result = execute(Commands.PROGRAM_RESUME_RECORDS, request.toWire());
+        return ProgramResumeRecordsResult.fromWire(result);
     }
 
     public final Object putBlob(PutBlobRequest request) throws CmuxException {
@@ -1011,6 +1061,11 @@ public abstract class GeneratedCmuxClient {
         return ReattachViewResult.fromWire(result);
     }
 
+    public final Object recordNotificationDelivery(RecordNotificationDeliveryRequest request) throws CmuxException {
+        Object result = execute(Commands.RECORD_NOTIFICATION_DELIVERY, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final BrowserProviderSnapshot registerBrowserProvider(RegisterBrowserProviderRequest request) throws CmuxException {
         Object result = execute(Commands.REGISTER_BROWSER_PROVIDER, request.toWire());
         return BrowserProviderSnapshot.fromWire(result);
@@ -1024,6 +1079,11 @@ public abstract class GeneratedCmuxClient {
     public final EmptyResult releaseSurfaceSize(ReleaseSurfaceSizeRequest request) throws CmuxException {
         Object result = execute(Commands.RELEASE_SURFACE_SIZE, request.toWire());
         return EmptyResult.fromWire(result);
+    }
+
+    public final ReleaseWorkspaceNamesResult releaseWorkspaceNames() throws CmuxException {
+        Object result = execute(Commands.RELEASE_WORKSPACE_NAMES, Map.of());
+        return ReleaseWorkspaceNamesResult.fromWire(result);
     }
 
     public final ReloadConfigResult reloadConfig() throws CmuxException {
@@ -1191,9 +1251,9 @@ public abstract class GeneratedCmuxClient {
         return SetCellPixelsResult.fromWire(result);
     }
 
-    public final EmptyResult setClientInfo(SetClientInfoRequest request) throws CmuxException {
+    public final SetClientInfoResult setClientInfo(SetClientInfoRequest request) throws CmuxException {
         Object result = execute(Commands.SET_CLIENT_INFO, request.toWire());
-        return EmptyResult.fromWire(result);
+        return SetClientInfoResult.fromWire(result);
     }
 
     public final EmptyResult setClientSizing(SetClientSizingRequest request) throws CmuxException {
@@ -1393,6 +1453,11 @@ public abstract class GeneratedCmuxClient {
         return TerminalEventsResult.fromWire(result);
     }
 
+    public final Object terminalFind(TerminalFindRequest request) throws CmuxException {
+        Object result = execute(Commands.TERMINAL_FIND, request.toWire());
+        return Wire.immutableJson(result);
+    }
+
     public final TerminalHistoryPagesResult terminalHistory(TerminalHistoryRequest request) throws CmuxException {
         Object result = execute(Commands.TERMINAL_HISTORY, request.toWire());
         return TerminalHistoryPagesResult.fromWire(result);
@@ -1520,6 +1585,11 @@ public abstract class GeneratedCmuxClient {
 
     public final CmuxStream<ProtocolEvent> urlOpenSubscribe(UrlOpenSubscribeRequest request) throws CmuxException {
         return openStream(Commands.URL_OPEN_SUBSCRIBE, request.toWire());
+    }
+
+    public final Object vaultEnv(VaultEnvRequest request) throws CmuxException {
+        Object result = execute(Commands.VAULT_ENV, request.toWire());
+        return Wire.immutableJson(result);
     }
 
     public final VtStateResult vtState(VtStateRequest request) throws CmuxException {

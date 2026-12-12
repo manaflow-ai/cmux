@@ -21,7 +21,8 @@ public final class DividerMouseCatchers {
     private var panels: [String: DividerMousePanel] = [:]
     /// Panels whose divider left (a workspace switch releases one plane and adopts another in the same turn):
     /// still children of the window, parked (no size, no mouse), and reused for the next divider, so a switch moves a
-    /// panel and makes no window. At most ``maxSpares``; more leave the window.
+    /// panel and makes no window. At most ``maxSpares``; more leave the window. Mode off only: with in-tree pages on
+    /// (``InTreePages``) an update that wants no panel closes them (``update(_:active:)``).
     private var spares: [DividerMousePanel] = []
     private static let maxSpares = 8
     /// Called with (divider id, hovered) for the divider's hover line.
@@ -116,9 +117,18 @@ public final class DividerMouseCatchers {
             }
             if panel.parent !== window { window.addChildWindow(panel, ordered: .above) }
         }
-        // No divider wants the spares now (no page window, or fewer dividers): only the newest stay parked.
-        if wanted.isEmpty, !active || !window.isVisible { for panel in spares { remove(panel) }; spares.removeAll() }
-        while spares.count > Self.maxSpares { remove(spares.removeFirst()) }
+        // With the mode off, only the newest spares stay parked. An update with no page window or no divider (`active`
+        // false) keeps them: a workspace switch passes through one (the old workspace's pages hide before the new one's
+        // show), and closing the spares there made a new window for every divider of every switch, 6 for one switch away
+        // and back over 3 panes (Leo's NIGHTLY, 2026-11-22 04:14:49Z, two minutes before his clicks into a chat's
+        // composer stopped landing, #49788). A parked spare has no size and takes no mouse; ``teardown()`` closes them.
+        //
+        // With in-tree pages on, no divider catcher is a window of its own. A page window shows only for a moment (the
+        // turn Chromium makes it, before the page's view joins its pane at the end of that turn) or for a page the fork
+        // refused, so an update that wants no panel keeps no spare: parked, the panels of that moment stayed zero-size
+        // children of the window for its whole life (dev build 58, `debug.layers` `child_windows`).
+        let keep = InTreePages.shared.isActive && wanted.isEmpty ? 0 : Self.maxSpares
+        while spares.count > keep { remove(spares.removeFirst()) }
     }
 
     /// A shown panel between a press in it and the release, while the button is still down (a release that never
@@ -156,6 +166,15 @@ public final class DividerMouseCatchers {
         // No press holds a panel.
         for panel in panels.values { panel.catcher.resetForReuse() }
         update([], active: false)
+        for panel in spares { remove(panel) }
+        spares.removeAll()
+    }
+
+    /// The panels that take the mouse now and where (screen coordinates): every one must sit on a divider area of the
+    /// last update. A test reads it; `input.clicks` names a panel that took a click.
+    var mouseTakingFrames: [CGRect] {
+        (window.childWindows ?? []).compactMap { $0 as? DividerMousePanel }
+            .filter { $0.isVisible && !$0.ignoresMouseEvents && $0.frame.width > 0 && $0.frame.height > 0 }.map(\.frame)
     }
 
     private func makePanel(id: String) -> DividerMousePanel {
@@ -177,7 +196,7 @@ public final class DividerMouseCatchers {
 
 /// A transparent panel that takes the mouse over a divider's hit area. It sits under the overlay panel
 /// (``UnderOverlayWindow``): a toast over the divider takes the pointer, not this panel.
-final class DividerMousePanel: NSPanel, UnderOverlayWindow {
+final class DividerMousePanel: NSPanel, UnderOverlayWindow, FullScreenFollowingChild {
     let catcher = DividerMouseCatcherView()
     /// The divider this panel takes the mouse for now (a parked panel keeps its last one until reused).
     var areaID = ""
@@ -339,6 +358,8 @@ final class DividerMouseCatcherView: NSView {
                   context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure
               )
         else { return }
+        // `cmux app clicks` names the window a press over a divider went on to (its view, never a page under it).
+        WindowOverlayHost.existingHost(for: parent)?.clickTrace.forwarded(event, to: parent)
         parent.sendEvent(forwarded)
     }
 }

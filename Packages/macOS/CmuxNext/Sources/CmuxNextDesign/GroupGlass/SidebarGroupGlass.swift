@@ -1,7 +1,7 @@
 public import CmuxNextDesignTokens
 
 /// How much of its color a group header's glass takes (`sidebar.groupGlass`). Leo 2026-11-05: "We can afford to put
-/// glass here, so why the f*** do we not have glass for this? ... still keeping the colors, it's just, like, but just
+/// glass here, so why do we not have glass for this? ... still keeping the colors, it's just, like, but just
 /// make it glassier", "Why is it just one solid opaque block? Why does it not have any sort of rim at all?" The glass
 /// itself is the shared `group` surface role (`SurfaceRole.group`: its veil over the sidebar's glass, `GlassRimView`'s
 /// rim, the opaque Reduce Transparency fallback); this choice sets only how strongly the group's color, raised in chroma
@@ -18,16 +18,32 @@ public nonisolated enum SidebarGroupGlass: String, Sendable, CaseIterable, Hasha
     /// The opaque bar before (cx-qno.22).
     case solid
 
-    /// The share of the color over the role's veil, dark and light; 1 for the solid bar.
+    /// The share of the color over the role's veil, dark and light; 1 for the solid bar (`tokens.group_glass_tint`).
     public func tint(dark: Bool) -> Double {
-        switch self {
-        case .glass: dark ? 0.30 : 0.22
-        case .vivid: dark ? 0.44 : 0.34
-        case .frost: dark ? 0.16 : 0.12
-        case .solid: 1
-        }
+        (dark ? Self.darkTints : Self.lightTints)[self] ?? 1
     }
 
+    /// Every choice's share, dark and light, resolved once (1, the solid bar, when the op does not answer).
+    private nonisolated static let darkTints = tints(dark: true)
+    private nonisolated static let lightTints = tints(dark: false)
+
+    private nonisolated static func tints(dark: Bool) -> [SidebarGroupGlass: Double] {
+        Dictionary(uniqueKeysWithValues: allCases.map { glass in
+            (glass, DesignCore.value("tokens.group_glass_tint", Request(glass: glass.rawValue, dark: dark),
+                                     as: Reply.self, else: Reply(tint: 1)).tint)
+        })
+    }
+
+    private nonisolated struct Request: Encodable {
+        let glass: String
+        let dark: Bool
+    }
+
+    private nonisolated struct Reply: Decodable, Sendable {
+        let tint: Double
+    }
+
+    // The title stays here with every other tunable's (`TunableChoice`): it is the settings UI's text.
     public var tunableTitle: String {
         switch self {
         case .glass: "Tinted glass"

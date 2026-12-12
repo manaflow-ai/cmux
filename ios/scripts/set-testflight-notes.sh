@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 # Push a TestFlight build's "What to Test" notes from ios/CHANGELOG.md.
 #
@@ -141,7 +142,9 @@ else
 
   if [[ ! -s "$NOTES_FILE" ]]; then
     TOP_VER="$(grep -m1 '^## \[' "$CHANGELOG" || true)"
-    echo "error: no '### ${AUDIENCE^}' bullet items found in the top entry ($TOP_VER) of $CHANGELOG" >&2
+    # The heading's word, capitalized as the awk above reads it (not ${AUDIENCE^}: macOS /bin/bash 3.2 has no case change).
+    HEADING="$(printf '%s' "$AUDIENCE" | awk '{ print toupper(substr($0, 1, 1)) tolower(substr($0, 2)) }')"
+    echo "error: no '### $HEADING' bullet items found in the top entry ($TOP_VER) of $CHANGELOG" >&2
     exit 1
   fi
 fi

@@ -781,14 +781,54 @@ fn a_cold_commit_waits_for_the_forks_history_write() {
             committed.unwrap()
         })
     };
-    let heard =
-        heard.recv_timeout(arrive).expect("the commit never reached its wait for `dropping`");
-    assert_eq!(heard, "waits", "the commit waits for the history's write");
+    let heard = heard.recv_timeout(arrive).expect("the commit never answered");
+    assert_eq!(heard, "done", "the commit leaves the log at once, never queued for `dropping`");
+    assert!(!commit.join().unwrap(), "the history's write holds `dropping`: no commit now");
     release.send(()).unwrap();
     delete.join().unwrap();
-    assert!(!commit.join().unwrap(), "the log changed since it was staged");
     assert!(!view.is_cold("fork"));
     assert!(view.load("fork").unwrap().unwrap().history_from.is_none());
+    assert_eq!(seqs(&view.events("fork", 0, usize::MAX).unwrap()), expected(20, 4));
+}
+
+/// A long read holds `dropping` (an export's history pack, minutes on a loaded Mac). A cold
+/// commit then leaves the log rather than wait, so no writer stands in front of the reads that
+/// come after it: on macOS each would queue behind that writer, and every delivery and page read
+/// did, for 5 min (2026-11-27). With nothing held, the next pass commits.
+#[test]
+fn a_cold_commit_behind_a_long_read_leaves_the_log_and_queues_no_reader() {
+    let dir = tempfile::tempdir().unwrap().keep();
+    let view =
+        std::sync::Arc::new(forked(Box::new(LocalStore::new(dir, 1 << 20).unwrap()), 30, 20, 4));
+    view.close_log("fork");
+    let wait = std::time::Duration::from_secs(30);
+    let (held_tx, held) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    let reader = {
+        let view = view.clone();
+        std::thread::spawn(move || {
+            let _read = view.shared();
+            held_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        })
+    };
+    held.recv_timeout(wait).expect("the long read never took `dropping`");
+    let staged = view.stage_cold("fork").unwrap().expect("the fork has a log to archive");
+    assert!(!view.commit_cold("fork", staged).unwrap(), "a read holds `dropping`: no commit now");
+    // Another read still runs while the long one holds: no writer waits in front of it.
+    let (read_tx, read) = std::sync::mpsc::channel();
+    let other = {
+        let view = view.clone();
+        std::thread::spawn(move || read_tx.send(seqs(&view.events("fork", 0, usize::MAX).unwrap())))
+    };
+    assert_eq!(read.recv_timeout(wait).expect("a read queued behind the commit"), expected(20, 4));
+    other.join().unwrap().unwrap();
+    release.send(()).unwrap();
+    reader.join().unwrap();
+    assert!(!view.is_cold("fork"));
+    let staged = view.stage_cold("fork").unwrap().expect("the fork has a log to archive");
+    assert!(view.commit_cold("fork", staged).unwrap(), "with nothing held, the commit lands");
+    assert!(view.is_cold("fork"));
     assert_eq!(seqs(&view.events("fork", 0, usize::MAX).unwrap()), expected(20, 4));
 }
 
@@ -801,7 +841,7 @@ fn a_cold_commit_waits_for_the_forks_history_write() {
 fn the_fork_view_forwards_every_store_method() {
     // Not forwarded yet; each row is to be forwarded or given its reason.
     const DEFAULT_STANDS: &[&str] = &["audit_dir"];
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let root = crate::manifest_path("/src");
     let fns = |text: &str, from: &str| -> Vec<String> {
         let body = text.split(from).nth(1).unwrap_or_default();
         let body = body.split("\n}\n").next().unwrap_or_default();
@@ -821,4 +861,121 @@ fn the_fork_view_forwards_every_store_method() {
     let stale: Vec<&&str> =
         DEFAULT_STANDS.iter().filter(|m| forwarded.iter().any(|f| f == *m)).collect();
     assert!(stale.is_empty(), "forwarded now, take them out of DEFAULT_STANDS: {stale:?}");
+}
+
+/// A delete that finds a fork of the chat reserved and not saved yet waits for that save (moments
+/// later, under the same lock) instead of refusing the person (Leo, 2026-11-22: vacuous "try
+/// again"s are just done); the fork keeps the history.
+#[test]
+fn a_delete_waits_for_a_fork_still_being_saved() {
+    let view = std::sync::Arc::new(ForkView::new(Box::new(MemoryStore::default())));
+    view.save(&meta("chat", None)).unwrap();
+    for seq in 1..=4 {
+        view.append("chat", &record(seq, "agent_message_chunk")).unwrap();
+    }
+    let reference = HistoryRef { session: "chat".into(), through_seq: 4 };
+    view.reserve_reference("fork", &reference).unwrap();
+    let saver = {
+        let view = view.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            view.save(&meta("fork", Some(reference))).unwrap();
+        })
+    };
+    view.delete("chat").unwrap();
+    saver.join().unwrap();
+    assert!(view.load("chat").unwrap().is_none());
+    assert_eq!(seqs(&view.events("fork", 0, usize::MAX).unwrap()), [1, 2, 3, 4]);
+}
+
+/// The measurement of `scripts/measure/fork-lock-contention.sh` (not a check, so ignored): a
+/// background checkpoint's scan of a large chat holds `dropping` about 1.3 s every 1.8 s (1 ms a
+/// record, as a cold segment's reads), a chat is stopped (deleted) every 300 ms, and 16 readers
+/// page their chats' logs as attaches do. Prints one `FORK-LOCK {json}` line: each read's and
+/// each stop's ms (Leo's NIGHTLY, 2026-12-09 04Z: attach p50 15 s behind a stop queued on a
+/// checkpoint's scan).
+#[test]
+#[ignore = "a measurement: scripts/measure/fork-lock-contention.sh"]
+fn contention_under_stop_and_checkpoint() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    let seconds: u64 =
+        std::env::var("FORK_LOCK_SECONDS").ok().and_then(|s| s.parse().ok()).unwrap_or(15);
+    let view = ForkView::new(Box::new(MemoryStore::default()));
+    view.save(&meta("big", None)).unwrap();
+    for seq in 1..=2000 {
+        let kind = if seq % 3 == 0 { "status" } else { "agent_message_chunk" };
+        view.append("big", &record(seq, kind)).unwrap();
+    }
+    for i in 0..16 {
+        let id = format!("r{i}");
+        view.save(&meta(&id, None)).unwrap();
+        for seq in 1..=50 {
+            view.append(&id, &record(seq, "agent_message_chunk")).unwrap();
+        }
+    }
+    let done = AtomicBool::new(false);
+    let quantile = |v: &mut Vec<f64>, q: f64| {
+        v.sort_by(f64::total_cmp);
+        v.get(((v.len().max(1) - 1) as f64 * q) as usize).copied().unwrap_or(-1.0)
+    };
+    let (mut reads, mut stops) = std::thread::scope(|sc| {
+        sc.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                crate::qos::background(|| {
+                    view.scan_kinds("big", &["agent_message_chunk"], &mut |_| {
+                        std::thread::sleep(Duration::from_millis(1));
+                        !done.load(Ordering::SeqCst)
+                    })
+                })
+                .unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        let stopper = sc.spawn(|| {
+            let mut took = Vec::new();
+            for n in 0.. {
+                if done.load(Ordering::SeqCst) {
+                    break;
+                }
+                let id = format!("gone{n}");
+                view.save(&meta(&id, None)).unwrap();
+                let t = Instant::now();
+                view.delete(&id).unwrap();
+                took.push(t.elapsed().as_secs_f64() * 1000.0);
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            took
+        });
+        let readers: Vec<_> = (0..16)
+            .map(|i| {
+                let (view, done) = (&view, &done);
+                sc.spawn(move || {
+                    let (id, mut took) = (format!("r{i}"), Vec::new());
+                    while !done.load(Ordering::SeqCst) {
+                        let t = Instant::now();
+                        assert_eq!(view.events(&id, 0, 50).unwrap().len(), 50);
+                        took.push(t.elapsed().as_secs_f64() * 1000.0);
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    took
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_secs(seconds));
+        done.store(true, Ordering::SeqCst);
+        let reads: Vec<f64> = readers.into_iter().flat_map(|r| r.join().unwrap()).collect();
+        (reads, stopper.join().unwrap())
+    });
+    let line = serde_json::json!({
+        "seconds": seconds,
+        "attaches": reads.len(),
+        "attach_p50_ms": quantile(&mut reads, 0.5),
+        "attach_p95_ms": quantile(&mut reads, 0.95),
+        "attach_max_ms": quantile(&mut reads, 1.0),
+        "stops": stops.len(),
+        "stop_p50_ms": quantile(&mut stops, 0.5),
+        "stop_max_ms": quantile(&mut stops, 1.0),
+    });
+    println!("FORK-LOCK {line}");
 }

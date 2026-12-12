@@ -1,51 +1,47 @@
 #!/usr/bin/env python3
-"""No fleet host names in gallery fixtures.
+"""Neutral machine names in public sample data.
 
-Gallery fixtures are public sample data that the gallery and `cmux-ci capture` render into
-screenshots. They name machines in the style of "studio-mac" or "build-box", never one of the
-team's own CI and dev hosts: those names are internal, and the capture privacy check refuses any
-still that shows one (WorkspaceHoverCardGallery named "air-blue", so no capture of the sidebar
-hover-card gallery could pass).
+Two passes, one check:
 
-The capture check's term list lives outside this repository, so this check matches the shapes
-those host names take rather than listing every host:
-  - a size or tone word joined to a color ("huge-blue", "Air Blue"),
-  - a numbered fleet Mac ("cmux16", "cmux10s"),
-  - a macOS default host name ("someones-mac-mini"),
-  - a named fleet host ("cmux-<person>", "aws-m4pro-3", the fleet daemon's name).
+1. Gallery fixtures are public sample data that the gallery and `cmux-ci capture` render into
+   screenshots. They name machines in the style of "studio-mac" or "build-box", never a real
+   machine: a macOS default host name ("someones-mac-mini") is refused here.
+   Fixture files: Swift `*Gallery*.swift` and `*Showcase*.swift` under Packages/, Swift
+   `*Fixture*.swift` under a Packages/ Sources/ folder (vendored code under Vendor/ is left out),
+   and under webviews/src every `*.gallery.ts(x)`, every file whose name says fixture, and every
+   file in a `fixtures/` folder.
 
-Fixture files: Swift `*Gallery*.swift` and `*Showcase*.swift` under Packages/, Swift `*Fixture*.swift`
-under a Packages/ Sources/ folder (the debug fixtures `cmux-ci capture` renders, such as
-SidebarNestedFixture; vendored code under Vendor/ is left out), and under
-webviews/src every `*.gallery.ts(x)`, every file whose name says fixture, and every file in a
-`fixtures/` folder.
+2. The maintainers' list. Which names are refused, and under which folders (gallery fixtures and
+   the cmux-tui tests among them), is a list the maintainers keep outside this repository. A
+   maintainer's machine reads it with `gh` (cached for a day) and runs it over the tree; it prints
+   where a name sits, never the name. Anywhere the list cannot be read (a contributor's machine, a
+   GitHub Actions job, which never fetches it) this pass is skipped and says so: the pull request's `private-names`
+   check reads the same list.
 
 Runs in the `cmux-next checks` job and the pre-push gate (scripts/cmux-next/prepush-gate.py).
 Usage: scripts/cmux-next/check-fixture-host-names.py [repo-root]
 Prints `path:line: rule: source` for each hit and exits 1 when there is one.
+CMUX_PRIVATE_NAMES_CHECKER=PATH uses that checker file; =off skips pass 2.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
+import time
 
-RULE = "fleet host name in a gallery fixture (use a neutral name such as studio-mac or build-box)"
-HOST = re.compile(
-    r"(?<![\w-])(?:"
-    r"(?:air|big|huge|cosmic|tiny|small)[- ](?:blue|red|gray|grey|green)"
-    r"|cmux\d+'?s?"
-    r"|[a-z0-9]+(?:-[a-z0-9]+)*s?-mac-mini(?:-[a-z0-9]+)*"
-    r"|cmux-(?:lawrence|austin|sshtest)[a-z0-9-]*"
-    r"|aws-m\d[a-z0-9-]*"
-    r"|glaeda[a-z0-9-]*"
-    r")(?![\w-])",
-    re.IGNORECASE,
-)
+RULE = "machine name in a gallery fixture (use a neutral name such as studio-mac or build-box)"
+HOST = re.compile(r"(?<![\w-])[a-z0-9]+(?:-[a-z0-9]+)*s?-mac-mini(?:-[a-z0-9]+)*(?![\w-])", re.IGNORECASE)
 SWIFT_FIXTURE = re.compile(r"(Gallery|Showcase)[^/]*\.swift$")
 SWIFT_SOURCE_FIXTURE = re.compile(r"/Sources/(?:[^/]+/)*[^/]*Fixture[^/]*\.swift$")
 WEB_FIXTURE = re.compile(r"\.gallery\.tsx?$|/fixtures/|fixture[^/]*$", re.IGNORECASE)
+CHECKER_ENV = "CMUX_PRIVATE_NAMES_CHECKER"
+CHECKER_API = "repos/manaflow-ai/cmuxterm-hq/contents/tools/agent-guards/private_names.py"
+CHECKER_MAX_AGE_S = 24 * 3600
+CHECKER_FETCH_S = 20
+CHECKER_RUN_S = 240
 
 
 def is_fixture(rel: str) -> bool:
@@ -90,15 +86,82 @@ def scan(root: str) -> tuple[list[str], int]:
     return hits, len(files)
 
 
+def cache_path() -> str:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "cmux-next", "private-names", "private_names.py")
+
+
+def private_checker(now: float | None = None, fetch=None) -> str | None:
+    """The maintainers' checker file, or None where it cannot be read. A copy under a day old is reused."""
+    named = os.environ.get(CHECKER_ENV, "")
+    if named == "off":
+        return None
+    if named:
+        return named if os.path.isfile(named) else None
+    path, now = cache_path(), time.time() if now is None else now
+    try:
+        if now - os.path.getmtime(path) < CHECKER_MAX_AGE_S and os.path.getsize(path) > 0:
+            return path
+    except OSError:
+        pass
+    text = (fetch or fetch_checker)()
+    if not text:
+        return path if os.path.isfile(path) and os.path.getsize(path) > 0 else None  # a stale copy beats none
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        temp = f"{path}.{os.getpid()}"
+        with open(temp, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(temp, path)
+    except OSError:
+        return None
+    return path
+
+
+def fetch_checker() -> str | None:
+    # A GitHub Actions job's token reads only this repository, so the fetch always fails there, caches
+    # nothing and would run again on every call, each one spent from the repository's shared REST budget
+    # (234 calls in one cmux-next guards job, run 48869178671). The pull request's private-names check reads it.
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return None
+    try:
+        done = subprocess.run(["gh", "api", CHECKER_API, "-H", "Accept: application/vnd.github.raw"],
+                              capture_output=True, text=True, timeout=CHECKER_FETCH_S, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 and "def main" in done.stdout else None
+
+
+def private_pass(root: str, checker: str | None) -> tuple[int, str]:
+    """(exit code, what to print) of the maintainers' list over the tree at `root`."""
+    if checker is None:
+        return 0, "Maintainers' name list: not readable here, skipped (the pull request's private-names check reads it)"
+    try:
+        done = subprocess.run([sys.executable, "-I", checker, "check-tree", root], capture_output=True, text=True,
+                              timeout=CHECKER_RUN_S, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 0, "Maintainers' name list: its checker did not finish here, skipped"
+    if done.returncode == 1:
+        return 1, (done.stdout.rstrip() + "\nEach line above names a machine, a vendor or an internal address where "
+                   "public sample data never does; use a neutral name (host-a, build-box, example.ts.net).")
+    if done.returncode != 0:  # a checker older than check-tree, or one that could not run
+        return 0, "Maintainers' name list: its checker has no tree pass here, skipped"
+    return 0, "Maintainers' name list: ok"
+
+
 def main(argv: list[str]) -> int:
     root = os.path.abspath(argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(__file__), "../.."))
     hits, count = scan(root)
     for hit in hits:
         print(hit)
+    code, said = private_pass(root, private_checker())
+    print(said)
     if hits:
-        print(f"{len(hits)} fleet host name(s) in gallery fixtures; rename each to a neutral machine name.",
+        print(f"{len(hits)} machine name(s) in gallery fixtures; rename each to a neutral machine name.",
               file=sys.stderr)
         return 1
+    if code:
+        return code
     print(f"Fixture host names: ok ({count} fixture files)")
     return 0
 

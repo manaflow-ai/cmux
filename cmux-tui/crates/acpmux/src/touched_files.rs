@@ -282,6 +282,8 @@ pub struct Candidate {
     pub pull_requests: Vec<String>,
     pub updated_at: u64,
     pub files: Vec<TouchedFile>,
+    /// The session that answers for this one (its `session.reply_to` tag), when it is not itself.
+    pub reply_to: Option<String>,
 }
 
 /// Words that say nothing about a topic.
@@ -364,6 +366,7 @@ pub fn row(q: &Query, c: &Candidate, now: u64) -> Option<Value> {
         "name": c.name,
         "title": c.title,
         "harness": c.harness,
+        "replyTo": c.reply_to,
         "status": c.status,
         "live": live,
         "cwd": c.cwd,
@@ -448,12 +451,23 @@ pub fn row_line(r: &Value) -> String {
     if r.get("sameBranch").and_then(Value::as_bool) == Some(true) {
         what.push("on this branch".to_owned());
     }
-    if let Some(words) = r.get("topicWords").and_then(Value::as_array).filter(|w| !w.is_empty()) {
-        let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
-        what.push(format!("topic: {}", words.join(", ")));
+    // A topic match says what the session works on, never the matched words (Leo, 2026-11-21, on
+    // "topic: above, background, message, rows, summary, tasks, wait": "we cannot afford to have
+    // this kind of formatting").
+    if r.get("topicWords").and_then(Value::as_array).is_some_and(|w| !w.is_empty()) {
+        let title = s("title").trim();
+        what.push(if title.is_empty() {
+            "working on something similar".to_owned()
+        } else {
+            format!("working on \"{title}\"")
+        });
     }
     let ago = r.get("agoMs").and_then(Value::as_u64).unwrap_or(0);
-    format!("{} ({}): {}; {}", s("name"), about.join(", "), what.join("; "), ago_text(ago))
+    let name = match s("replyTo") {
+        "" => s("name").to_owned(),
+        answerer => format!("{} → {answerer}", s("name")),
+    };
+    format!("{name} ({}): {}; {}", about.join(", "), what.join("; "), ago_text(ago))
 }
 
 /// `now`, `12m ago`, `3h ago`, `2d ago`.
@@ -467,6 +481,6 @@ pub fn ago_text(ms: u64) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "touched_files_tests.rs"]
 mod tests;

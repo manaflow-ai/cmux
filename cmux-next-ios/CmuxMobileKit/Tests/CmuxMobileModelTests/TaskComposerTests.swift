@@ -41,20 +41,29 @@ import Testing
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
         let five = (1...5).map { TaskAgentPick(harness: "a\($0)") }
         #expect(creator.taskBlocker(TaskDraft(prompt: "go", picks: five)) == .tooManyAgents)
-        // No agents connected on the only Mac: no Mac takes tasks.
+        // No agents connected on the only Mac: no Mac takes tasks, and New Task says to set one
+        // up there (I37: the button stays; it no longer hides).
         backend.options = WorkspaceCreationOptions(directories: true, agents: [], browser: true)
         #expect(creator.taskMacs.isEmpty)
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noAgentSetUp)
+        #expect(TaskStartBlocker.noAgentSetUp.message == "Set up an agent in cmux on your Mac to start tasks from your iPhone.")
+        // No Mac online at all: that is what it says.
+        backend.creatable = []
         #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noMac)
     }
 
-    @Test func homeIsNeverATaskFolderAndANoFolderMacSaysSo() {
+    /// T45 (Aziz: "Everything should be allowed by default."): the home folder is a task folder
+    /// too; a project folder is only the default a plain start picks.
+    @Test func homeIsATaskFolderTooAndAProjectFolderIsOnlyTheDefault() {
         let (store, creator, _) = make()
         #expect(!creator.taskFolders(on: "mac-studio").isEmpty)
-        #expect(!creator.taskFolders(on: "mac-studio").contains("~"))
-        // A Mac whose only workspaces sit in home has no folder for a task.
+        #expect(creator.taskFolder(for: TaskDraft(prompt: "go"), on: "mac-studio").map(WorkspaceCreator.isProjectFolder) == true)
+        // A Mac whose only workspaces sit in home: the task starts there.
         store.workspaces = store.workspaces.map { var ws = $0; ws.directory = "~"; return ws }
-        #expect(creator.taskFolders(on: "mac-studio").isEmpty)
-        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == .noFolder)
+        #expect(creator.taskFolders(on: "mac-studio").contains("~"))
+        #expect(creator.taskFolder(for: TaskDraft(prompt: "go"), on: "mac-studio") == "~")
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go")) == nil)
+        #expect(creator.taskBlocker(TaskDraft(prompt: "go", directory: "~")) == nil)
     }
 
     @Test func startMakesOneOpenedWorkspaceWithTheTaskAndClearsThePrompt() async throws {
@@ -335,6 +344,11 @@ import Testing
         return WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: backend, defaults: defaults, taskDrafts: drafts)
     }
 
+    /// The drafts list's rows: every saved draft but the one the composer holds.
+    static func otherDrafts(_ creator: WorkspaceCreator) async -> [UUID] {
+        await creator.taskDrafts.page(after: nil, limit: 1_000, excluding: creator.taskDraft.id).drafts.map(\.id)
+    }
+
     static func png(_ byte: UInt8) -> TaskImage {
         TaskImage(data: Data([0x89, 0x50, 0x4E, 0x47] + Array(repeating: byte, count: 12)))
     }
@@ -380,11 +394,13 @@ import Testing
         creator.newTaskDraft()
         creator.taskDraft.prompt = "B"
         let b = creator.taskDraft.id
-        #expect(creator.otherTaskDrafts.map(\.id) == [a])
+        #expect(await Self.otherDrafts(creator) == [a])
+        #expect(creator.otherTaskDraftCount == 1)
         #expect(await creator.resumeTaskDraft(a))
         #expect(creator.taskDraft.prompt == "A")
         #expect(Set(creator.taskDrafts.drafts.map(\.id)) == [a, b])
-        #expect(creator.otherTaskDrafts.map(\.id) == [b])
+        #expect(await Self.otherDrafts(creator) == [b])
+        #expect(creator.otherTaskDraftCount == 1)
     }
 
     @Test func startTakesTheDraftOffTheList() async throws {
@@ -476,6 +492,17 @@ import Testing
         #expect(AgentTask(prompt: "Fix it", launch: .terminal, family: "codex").terminalLine() == "codex -- $'Fix it'\n")
         #expect(AgentTask(prompt: "Fix it", model: "default", launch: .terminal, family: "claude").terminalLine() == "claude -- $'Fix it'\n")
         #expect(AgentTask(prompt: "Fix it", launch: .terminal, family: "opencode").terminalLine() == nil)
+    }
+
+    /// The picked mode goes to Claude Code as its own flag, the effort to Codex as its config
+    /// override; each value one quoted word.
+    @Test func modeAndEffortGoAsEachCLIsOwnFlags() {
+        #expect(AgentTask(prompt: "Fix it", model: "opus", launch: .terminal, family: "claude", effort: "high", mode: "plan").terminalLine()
+            == "claude --model=$'opus' --effort=$'high' --permission-mode=$'plan' -- $'Fix it'\n")
+        #expect(AgentTask(prompt: "Fix it", launch: .terminal, family: "codex", effort: "high").terminalLine()
+            == "codex -c $'model_reasoning_effort=high' -- $'Fix it'\n")
+        #expect(AgentTask(prompt: "x", launch: .terminal, family: "claude", mode: "pl'an; rm").terminalLine()
+            == "claude --permission-mode=$'pl\\'an; rm' -- $'x'\n")
     }
 
     @Test func thePromptIsOneQuotedWordWhateverItHolds() {
@@ -662,5 +689,112 @@ import Testing
 
     @Test func filesCountAsSomethingToSave() {
         #expect(!TaskDraft(files: [TaskFile(name: "a", data: Data([1]))]).isEmpty)
+    }
+}
+
+/// New Task's pickers start on the person's last picks for each agent, when the Mac still offers
+/// them, else the Mac's own defaults; Start sends what they show and remembers it.
+@MainActor @Suite struct AgentSettingsTests {
+    let defaults: UserDefaults
+    init() throws { defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.agentSettings.\(UUID().uuidString)")) }
+
+    var claude: AgentHarnessChoice {
+        AgentHarnessChoice(id: "claude", name: "Claude Code", family: "claude", isDefault: true,
+                           models: [AgentModelChoice(id: "opus", name: "Opus", efforts: ["low", "high", "max"], defaultEffort: "high"),
+                                    AgentModelChoice(id: "sonnet", name: "Sonnet", efforts: ["low", "medium"], defaultEffort: "medium")],
+                           defaultModel: "opus",
+                           reportedModes: [AgentSettingChoice(id: "default", name: "Manual"), AgentSettingChoice(id: "acceptEdits", name: "Accept edits"),
+                                           AgentSettingChoice(id: "plan", name: "Plan"), AgentSettingChoice(id: "bypassPermissions", name: "Bypass permissions")],
+                           configOptions: [AgentConfigChoice(id: "fast-mode", name: "Fast mode",
+                                                             choices: [AgentSettingChoice(id: "off", name: "Off"), AgentSettingChoice(id: "on", name: "On")])])
+    }
+
+    func make() -> (WorkspaceCreator, ScriptedBackend, AgentCatalog) {
+        let backend = ScriptedBackend()
+        backend.creatable = ["mac-studio"]
+        backend.options = WorkspaceCreationOptions(directories: true, agents: [""], browser: true)
+        let creator = WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: backend, defaults: defaults)
+        return (creator, backend, AgentCatalog(harnesses: [claude]))
+    }
+
+    @Test func withNoLastPickTheMacsDefaultsShow() {
+        let (creator, _, catalog) = make()
+        let pick = creator.settled(TaskAgentPick(harness: "claude"), harness: claude, catalog: catalog)
+        // No mode picked: the Mac's own start mode, as its New Agent Chat starts (no phone floor).
+        #expect(pick.model == "opus" && pick.effort == "high" && pick.mode == nil && pick.options == nil)
+    }
+
+    /// T45: a remembered Bypass permissions is kept, as any mode the agent reports.
+    @Test func aRememberedBypassPermissionsIsKept() {
+        let (creator, _, catalog) = make()
+        creator.rememberAgentSettings([TaskAgentPick(harness: "claude", model: "opus", mode: "bypassPermissions")])
+        let pick = creator.settled(TaskAgentPick(harness: "claude"), harness: claude, catalog: catalog)
+        #expect(pick.mode == "bypassPermissions")
+        #expect(claude.modes.map(\.id) == ["default", "acceptEdits", "plan", "bypassPermissions"])
+    }
+
+    @Test func startSendsThePicksAndTheNextTaskStartsOnThem() async {
+        let (creator, backend, catalog) = make()
+        let pick = TaskAgentPick(harness: "claude", model: "opus", effort: "max", mode: "plan", options: ["fast-mode": "on"])
+        creator.startTask(TaskDraft(prompt: "Go", picks: [pick], launch: .chat))
+        await creator.settle()
+        let task = backend.requests.first?.task
+        #expect(task?.effort == "max" && task?.mode == "plan" && task?.options == ["fast-mode": "on"])
+        let next = creator.settled(TaskAgentPick(harness: "claude"), harness: claude, catalog: catalog)
+        #expect(next.model == "opus" && next.effort == "max" && next.mode == "plan" && next.options == ["fast-mode": "on"])
+    }
+
+    @Test func aLastPickTheMacNoLongerOffersFallsBack() {
+        let (creator, _, catalog) = make()
+        creator.rememberAgentSettings([TaskAgentPick(harness: "claude", model: "gone", effort: "max", mode: "removed-mode",
+                                                     options: ["fast-mode": "turbo", "removed": "x"])])
+        let pick = creator.settled(TaskAgentPick(harness: "claude"), harness: claude, catalog: catalog)
+        #expect(pick.model == "opus" && pick.effort == "max" && pick.mode == nil && pick.options == nil)
+    }
+
+    @Test func anotherModelTakesItsOwnEfforts() {
+        let (creator, _, catalog) = make()
+        // Max is Opus's; Sonnet's levels are low and medium: its default shows.
+        let pick = creator.settled(TaskAgentPick(harness: "claude", model: "sonnet", effort: "max"), harness: claude, catalog: catalog)
+        #expect(pick.effort == "medium")
+    }
+}
+
+/// New Task keeps everything from its last use, also after the app quits: its agents, Mac,
+/// folder and Chat or Terminal (and each agent's model, effort, mode and options, per agent).
+@MainActor @Suite struct TaskSetupKeptTests {
+    @Test func theNextLaunchStartsWhereTheLastTaskLeftOff() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.setup.\(UUID().uuidString)"))
+        let backend = ScriptedBackend()
+        backend.creatable = ["mac-studio"]
+        backend.options = WorkspaceCreationOptions(directories: true, agents: [""], browser: true)
+        let store = AppStore.mock(tabMemory: .inMemory())
+        let creator = WorkspaceCreator(store: store, backend: backend, defaults: defaults)
+        let pick = TaskAgentPick(harness: "claude", model: "opus", name: "Claude Code", family: "claude", effort: "max", mode: "plan")
+        let folder = try #require(creator.taskFolders(on: "mac-studio").first)
+        creator.startTask(TaskDraft(prompt: "Go", picks: [pick], macID: "mac-studio", directory: folder, launch: .chat))
+        await creator.settle()
+
+        // The app quits and comes back: a new creator on the same defaults.
+        let again = WorkspaceCreator(store: store, backend: backend, defaults: defaults)
+        #expect(again.taskDraft.prompt.isEmpty)
+        #expect(again.taskDraft.picks.map(\.harness) == ["claude"])
+        #expect(again.taskDraft.macID == "mac-studio" && again.taskDraft.directory == folder)
+        #expect(again.taskDraft.launch == .chat)
+        let kept = again.lastAgentSettings("claude")
+        #expect(kept?.model == "opus" && kept?.effort == "max" && kept?.mode == "plan")
+    }
+
+    @Test func leavingWithoutStartingKeepsTheSetupToo() throws {
+        let defaults = try #require(UserDefaults(suiteName: "cmuxMobile.tests.setup.\(UUID().uuidString)"))
+        let backend = ScriptedBackend()
+        backend.creatable = ["mac-studio"]
+        let store = AppStore.mock(tabMemory: .inMemory())
+        let creator = WorkspaceCreator(store: store, backend: backend, defaults: defaults)
+        creator.taskDraft.picks = [TaskAgentPick(harness: "codex", name: "Codex", family: "codex")]
+        creator.taskDraft.launch = .chat
+        creator.leaveTaskComposer(keep: false)
+        let again = WorkspaceCreator(store: store, backend: backend, defaults: defaults)
+        #expect(again.taskDraft.picks.map(\.harness) == ["codex"] && again.taskDraft.launch == .chat)
     }
 }

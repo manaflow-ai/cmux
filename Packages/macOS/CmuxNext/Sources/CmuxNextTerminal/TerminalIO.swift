@@ -76,9 +76,10 @@ public nonisolated protocol TerminalIO: Sendable {
     func reconnectRequested() async
 
     /// The surface's mirror cannot be trusted any more (a local-history
-    /// restore did not match the owner's check): a daemon IO asks for a full
-    /// snapshot. Ordered with `write`.
-    func resyncRequested() async
+    /// restore did not match the owner's check, or the screen differs from
+    /// the owner's idle screen digest): a daemon IO asks for a full snapshot
+    /// with `reason`. Ordered with `write`.
+    func resyncRequested(reason: TerminalResyncReason) async
 
     /// The name the typing probe gives this IO's terminal (``TypingLatencyProbe/Source``): the same one
     /// the attachment that sends its keys uses, so an echo counts only for the terminal that typed.
@@ -95,16 +96,16 @@ public nonisolated protocol TerminalIO: Sendable {
 public extension TerminalIO {
     nonisolated var uploadsPasteboardFiles: Bool { false }
     nonisolated func pasteFiles(_ pasteboard: TerminalFilePaste) async throws { throw CocoaError(.featureUnsupported) }
-    var answersTerminalQueries: Bool { true }
+    nonisolated var answersTerminalQueries: Bool { true }
     @MainActor func appliesViewGrid(reporting: Bool) -> Bool { false }
     @MainActor var linkGrids: TerminalLinkGrids? { nil }
     @MainActor func resizeOnMain(cols: Int, rows: Int, window: NSWindow?) -> Bool { false }
     func focusGained() async {}
     func takeOverSize(setLatest: Bool) async {}
     func reconnectRequested() async {}
-    func resyncRequested() async {}
+    func resyncRequested(reason: TerminalResyncReason) async {}
     nonisolated var typingProbeSource: TypingLatencyProbe.Source? { nil }
-    var predictsEcho: Bool { false }
+    nonisolated var predictsEcho: Bool { false }
 }
 
 /// One event from a ``TerminalIO``.
@@ -138,6 +139,12 @@ public nonisolated enum TerminalIOEvent: Sendable, Equatable {
     /// Another view sets the terminal's grid and it does not fit this one: the view says for whom
     /// and offers Take over. Nil clears it.
     case sizedFor(TerminalSizedFor?)
+    /// Every view of the terminal and how its grid is sized (the Connected Devices popover, the
+    /// tab's Connected Devices…). Nil: no size state (a daemon without shared sizing).
+    case sizeSharing(TerminalSizeSharing?)
+    /// The owner's idle screen digest at this point of the stream: the session compares the surface's own
+    /// screen with it and asks for a snapshot when they differ (``TerminalScreenDigestCheck``).
+    case screenDigest(TerminalScreenDigestScreen)
 }
 
 /// "Sized for <device> · cols×rows" over a terminal whose grid another view sets
@@ -157,16 +164,27 @@ public nonisolated struct TerminalSizedFor: Sendable, Equatable {
     /// size (`smallest`, `largest`, `fixed`) or by rank (`priority` with a ranked view counting),
     /// so a claim alone would not move the grid (plans/cmux-next/sync-ux/DESIGN.md 2.6).
     public var takeOverSetsLatest: Bool
+    /// The SF Symbol the dimensions chip leads with: the owner's device (the App reads it from the
+    /// shared device-kind table), another window, or a fixed size.
+    public var symbol: String
 
     public init(deviceName: String?, deviceKind: String?, sameDevice: Bool, grid: TerminalGridSize,
-                fixedSize: Bool = false, takeOverSetsLatest: Bool = false) {
+                fixedSize: Bool = false, takeOverSetsLatest: Bool = false, symbol: String = TerminalSizedFor.genericSymbol) {
         self.deviceName = deviceName
         self.deviceKind = deviceKind
         self.sameDevice = sameDevice
         self.grid = grid
         self.fixedSize = fixedSize
         self.takeOverSetsLatest = takeOverSetsLatest
+        self.symbol = symbol
     }
+
+    /// A device the shared table does not name.
+    public static let genericSymbol = "display"
+    /// Another window of this Mac sets the grid.
+    public static let anotherWindowSymbol = "macwindow"
+    /// Nobody sets the grid: the terminal has a fixed size.
+    public static let fixedSymbol = "lock"
 }
 
 /// Kitty graphics state that accompanies a replay (daemon `vt-state` /

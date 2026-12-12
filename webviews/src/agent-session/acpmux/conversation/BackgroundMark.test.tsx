@@ -13,7 +13,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { translate } from "../i18n";
 import type { AcpmuxActivity, AcpmuxBackgroundState, AcpmuxBackgroundTask } from "../model";
-import { BackgroundTaskNote } from "./BackgroundTaskNote";
+import { BackgroundTaskNote, OPEN_HOLD_MS } from "./BackgroundTaskNote";
 import { SubagentNavContext } from "../subagents/subagentGroupModel";
 import {
   BACKGROUND_TAIL_BYTES,
@@ -26,6 +26,7 @@ import {
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { CommandRow } from "./CommandRow";
 import { ToolRow } from "./ToolRow";
+import { tagWord } from "./tagWord";
 import { settleReact } from "../../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -34,7 +35,11 @@ const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
 
 function installDom(): HTMLElement {
-  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
+    url: "http://localhost/",
+    // Frames for the Shell card's own watches (sideways.ts), which every opened note now draws.
+    pretendToBeVisual: true,
+  });
   for (const key of [
     "window",
     "document",
@@ -103,7 +108,26 @@ for (const [name, Row] of [
   ["CommandRow", CommandRow],
   ["ToolRow", ToolRow],
 ] as const) {
-  test(`${name}: running in the background shimmers its words, with no mark at the edge and no time`, async () => {
+  for (const [title, command, description] of [
+    ["Bash", "timeout 30 acpmux session inbox session-id", "Read the three non-notice inbox threads"],
+    ["exec_command", "git status --short", "Check the worktree before merging"],
+  ] as const) {
+    for (const status of ["in_progress", "completed"]) {
+      test(`${name}: opening a ${status} ${title} row reveals its full command`, async () => {
+        const item = call();
+        item.tool = { ...item.tool!, title, command, status, description };
+        const container = await render(<Row item={item} />);
+        const label = container.querySelector('button[aria-expanded="false"]')!;
+        expect(label.textContent).toContain(description);
+        expect(container.textContent).not.toContain(command);
+        await click(label);
+        expect(label.getAttribute("aria-expanded")).toBe("true");
+        expect(container.querySelector(".cv-shell__command")?.textContent).toBe(`$ ${command}`);
+      });
+    }
+  }
+
+  test(`${name}: running in the background shimmers its words, with no mark at the edge and no hover time`, async () => {
     const container = await render(<Row item={call({ state: "running" })} />);
     const mark = container.querySelector(".cv-command__bg-state")!;
     expect(mark.getAttribute("title")).toBe(translate("tools.background.running"));
@@ -125,10 +149,11 @@ for (const [name, Row] of [
     expect(container.querySelector(".cv-command__time")).toBeNull();
   });
 
-  test(`${name}: failed says so to screen readers only; stopped draws no mark`, async () => {
+  test(`${name}: a failed call has an accessible mark and a stopped call names its state inline`, async () => {
     const failed = await render(<Row item={call({ state: "failed", endedAt: STARTED + 1_000 })} />);
-    // Clipped away on screen (conversation.css `.cv-tool .cv-command__failed`), read aloud.
-    expect(failed.querySelector(".cv-command__failed")!.textContent).toBe(translate("tools.failed"));
+    // Clipped away on screen (conversation.css `.cv-tool .cv-command__failed`), read aloud. It draws
+    // as a status tag, first letter up (tagWord.ts).
+    expect(failed.querySelector(".cv-command__failed")!.textContent).toBe(tagWord(translate("tools.failed")));
     await act(async () => root!.unmount());
     root = undefined;
     const stopped = await render(
@@ -136,7 +161,7 @@ for (const [name, Row] of [
     );
     expect(stopped.querySelector(".cv-command__stopped")).toBeNull();
     expect(stopped.querySelector('[title="Stopped by the agent"]')).toBeNull();
-    expect(stopped.textContent).not.toContain(translate("bgTask.state.stopped"));
+    expect(stopped.textContent).toContain(` · ${translate("bgTask.state.stopped")}`);
   });
 }
 
@@ -145,36 +170,46 @@ test("a command that never went to the background draws as before", async () => 
   expect(container.querySelector(".cv-tool__meta")).toBeNull();
 });
 
-test("a background task's end without its call keeps the raw command visible", async () => {
-  const command =
-    'export PATH="/Applications/cmux NIGHTLY.app/Contents/Resources/bin:$PATH"; B=~/Projects/leo-workspace; cmux browser open https://example.com';
+test("an unrecognized background command is shown as code when no description was supplied", async () => {
+  const command = "./opaque-tool --quiet";
   const container = await render(<BackgroundTaskNote task={{ toolCallId: "bg9", command, state: "completed" }} />);
   const note = container.querySelector(".cv-bgtask")!;
-  expect(note.textContent).toContain(command);
-  expect(note.textContent).toContain(translate("bgTask.completedLead"));
-  // No tooltip: the whole command is one click away, in the opened note.
-  expect(note.getAttribute("title")).toBeNull();
+  expect(note.querySelector("code")?.textContent).toBe(command);
+  expect(note.textContent).toBe(`${command} · ${translate("bgTask.state.completed")}`);
 });
 
-// Leo, 2026-11-05, on a note reading "Background command completed hold": "what are you even holding
-// for?". An agent's Monitor named "hold" reads as the tray reads it, what it does, then its name.
-test("a background task an agent named reads as what it does, then its name", async () => {
+test("an explicit description stays prose and wins over a recognized background command", async () => {
+  const command = "sleep 840; echo t";
   const container = await render(
-    <BackgroundTaskNote
-      task={{ toolCallId: "bg-hold", command: "sleep 840; echo t", description: "hold", state: "completed" }}
-    />,
+    <BackgroundTaskNote task={{ toolCallId: "bg9", command, description: "Wait for the build", state: "completed" }} />,
   );
-  const named = container.querySelector<HTMLElement>(".cv-bgtask__title")!;
-  expect(named.textContent).toBe("Waiting 14m · hold");
-  expect(named.title).toBe("sleep 840; echo t");
-  expect(container.querySelector(".cv-bgtask__command")).toBeNull();
+  const note = container.querySelector("button.cv-bgtask")!;
+  expect(note.querySelector("span.cv-bgtask__title")?.textContent).toBe("Wait for the build");
+  expect(note.textContent).toBe("Wait for the build · Finished");
+  expect(note.querySelector("code")).toBeNull();
+  await click(note);
+  expect(container.querySelector(".cv-shell__command")?.textContent).toBe(`$ ${command}`);
+});
+
+test("a description-only completion stays prose throughout disclosure", async () => {
+  const task: AcpmuxBackgroundTask = {
+    toolCallId: "bg-description",
+    command: "",
+    description: "Create worktree for lane",
+    state: "completed",
+  };
+  const container = await render(<BackgroundTaskNote task={task} />);
+  const note = container.querySelector("button.cv-bgtask")!;
+  expect(note.textContent).toBe("Create worktree for lane · Finished");
+  await click(note);
+  expect(container.querySelector("code")).toBeNull();
 });
 
 test("a background task names and links its owner, and keeps its duration in the details", async () => {
   const opened: string[] = [];
   const task: AcpmuxBackgroundTask = {
     toolCallId: "bg-owner",
-    command: "sleep 299; echo t",
+    command: "sleep 299",
     ownerId: "chat/helper-1",
     ownerTitle: "Cut create overhead",
     startedAt: STARTED,
@@ -189,12 +224,14 @@ test("a background task names and links its owner, and keeps its duration in the
   const owner = container.querySelector<HTMLElement>('.cv-bgtask__owner[role="link"]')!;
   expect(owner.textContent).toBe("Cut create overhead");
   expect(owner.dataset.deeplink).toBe("#subagent:chat/helper-1");
-  expect(container.textContent).toContain("sleep 299; echo t");
+  expect(container.querySelector(".cv-bgtask__title")?.textContent).toContain("Waiting");
+  expect(container.textContent).not.toContain(task.command);
   await click(owner);
   expect(opened).toEqual(["chat/helper-1"]);
   expect(container.querySelector("button.cv-bgtask")?.getAttribute("aria-expanded")).toBe("false");
   await click(container.querySelector("button.cv-bgtask")!);
   expect(container.textContent).toContain("6s");
+  expect(container.textContent).toContain(task.command);
 });
 
 test("a background task without an owner title does not show the owner id", async () => {
@@ -251,7 +288,7 @@ const settle = () => act(async () => await new Promise((resolve) => setTimeout(r
 const LONG =
   'export PATH="/Applications/cmux NIGHTLY.app/Contents/Resources/bin:$PATH"; cd ~/src/app && cargo watch -x test';
 
-test("a task with no output opens its command details and terminal action without a card", async () => {
+test("a task with no output opens to its Shell card with the command and the terminal action", async () => {
   const container = await render(<BackgroundTaskNote task={{ toolCallId: "bg1", command: LONG, state: "failed" }} />);
   const posted = recordNative();
   const note = container.querySelector<HTMLButtonElement>("button.cv-bgtask")!;
@@ -264,13 +301,17 @@ test("a task with no output opens its command details and terminal action withou
   expect(note.querySelector(".cv-rotor.is-open")).not.toBeNull();
   // A disclosure the transcript holds in place while it opens (foldAnchor.ts FOLD_TOGGLE).
   expect(note.matches("button.is-toggle[aria-expanded]")).toBe(true);
-  const details = container.querySelector(".cv-bgtask__details")!;
+  // The same card a task with output opens to (Leo, 2026-12-09: "what the hell loading happened here").
+  const details = container.querySelector(".cv-shell")!;
   expect(details.id).toBe(note.getAttribute("aria-controls")!);
-  expect(details.querySelector(".cv-bgtask__raw-command")!.textContent).toBe(LONG);
-  expect(container.querySelector(".cv-shell")).toBeNull();
+  expect(details.querySelector(".cv-shell__command")!.textContent).toBe(`$ ${LONG}`);
+  expect(container.querySelector(".cv-bgtask__details")).toBeNull();
+  // No reader, nothing to wait for: no placeholder, no reserved box.
+  expect(container.querySelector(".cv-shell__pending")).toBeNull();
+  expect(container.querySelector(".cv-shell__body[data-reserve]")).toBeNull();
   // A failure keeps its red mark open.
   expect(note.dataset.state).toBe("failed");
-  const open = container.querySelector<HTMLButtonElement>(".cv-bgtask__details button.cv-bgtask__open")!;
+  const open = container.querySelector<HTMLButtonElement>(".cv-shell button.cv-bgtask__open")!;
   expect(open.textContent).toBe(translate("shell.openInTerminal"));
   await click(open);
   expect(terminals(posted)).toEqual([{ toolCallId: "bg1" }]);
@@ -322,9 +363,9 @@ test("the opened note shows the exit code and the harness's words on the end", a
   };
   const container = await render(<BackgroundTaskNote task={task} />);
   await click(container.querySelector("button.cv-bgtask")!);
-  expect(container.querySelector(".cv-shell__exit")).toBeNull();
-  expect(container.textContent).toContain("2 tests failed");
-  expect(container.textContent).toContain("Exit code 2");
+  // In the Shell card, where a task with output shows it.
+  expect(container.querySelector(".cv-shell__exit")!.textContent).toBe("Exit code 2");
+  expect(container.querySelector(".cv-bgtask__foot")!.textContent).toContain("2 tests failed");
 });
 
 /// A process registry that lists `records` for chat `s1` and answers every tail with `text`.
@@ -392,7 +433,7 @@ test("a Codex task shows the registry's exit code and stays a quiet details row"
   await settle();
   expect(asked.map((ask) => ask.method)).toEqual(["list"]);
   expect(container.textContent).toContain("Exit code 101");
-  expect(container.querySelector(".cv-bgtask__details")).not.toBeNull();
+  expect(container.querySelector(".cv-shell")).not.toBeNull();
   expect(container.querySelector(".cv-shell__output")).toBeNull();
 });
 
@@ -419,7 +460,7 @@ test("a task the registry does not list still opens with its command and nothing
   );
   await click(container.querySelector("button.cv-bgtask")!);
   await settle();
-  expect(container.querySelector(".cv-bgtask__raw-command")!.textContent).toBe("pytest -x");
+  expect(container.querySelector(".cv-shell__command")!.textContent).toBe("$ pytest -x");
   expect(container.querySelector(".cv-shell__output")).toBeNull();
   expect(container.querySelector(".cv-shell__exit")).toBeNull();
 });
@@ -534,6 +575,98 @@ test("a click after a read-ahead that failed reads again and opens the output", 
   await click(container.querySelector("button.cv-bgtask")!);
   await settle();
   expect(container.querySelector(".cv-shell__output")!.textContent).toContain("back again");
+});
+
+test("opened before its read answers, the note draws its final card and the output lands without moving it", async () => {
+  // Leo, 2026-12-09, a note that opened to a loose column of words and then reflowed into the Shell
+  // card: "what the hell loading happened here … like the laoded is good but idk".
+  const bytes = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  let answer: (() => void) | undefined;
+  const reader: BackgroundTaskOutputReader = {
+    sessionId: "s-slow",
+    source: {
+      listProcesses: () =>
+        new Promise((resolve) => {
+          answer = () =>
+            resolve({
+              processes: [{ id: "s-slow/p", toolCallId: "bg-slow", harness: "claude", state: "exited", exitCode: 2 }],
+            });
+        }),
+      tailProcess: async () => ({ data: bytes("running detached\nSTILL RUNNING\n"), fromByte: 0 }),
+    },
+  };
+  const summary = 'Background command "sleep 1; false" failed with exit code 2';
+  const container = await render(
+    <BackgroundTaskOutputContext.Provider value={reader}>
+      <BackgroundTaskNote task={{ toolCallId: "bg-slow", command: "", state: "failed", summary }} />
+    </BackgroundTaskOutputContext.Provider>,
+  );
+  await click(container.querySelector("button.cv-bgtask")!);
+  // The daemon is slow: the click's hold runs out and the note opens with what it has.
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, OPEN_HOLD_MS + 50)));
+  const card = container.querySelector(".cv-shell")!;
+  expect(card).not.toBeNull();
+  expect(container.querySelector(".cv-bgtask__details")).toBeNull();
+  const body = card.querySelector(".cv-shell__body")!;
+  const exit = card.querySelector(".cv-shell__exit")!;
+  const foot = card.querySelector(".cv-bgtask__foot")!;
+  // The card's final parts, in their final order: the held exit line, the reserved output box with a
+  // quiet placeholder, then the harness's words and Open in terminal in its last line.
+  expect(body.hasAttribute("data-reserve")).toBe(true);
+  expect(body.getAttribute("aria-busy")).toBe("true");
+  expect(body.querySelector(".cv-shell__pending")).not.toBeNull();
+  expect(exit.hasAttribute("data-held")).toBe(true);
+  expect(foot.textContent).toContain(summary);
+  expect([...card.children].map((child) => child.className.split(" ")[0])).toEqual([
+    "cv-shell__label",
+    "cv-shell__exit",
+    "cv-shell__body",
+    "cv-bgtask__foot",
+  ]);
+  // The read answers: the same card and box take the output and the code, nothing added or taken out.
+  await act(async () => answer!());
+  await settle();
+  await settle();
+  expect(container.querySelector(".cv-shell")).toBe(card);
+  expect(card.querySelector(".cv-shell__body")).toBe(body);
+  expect(card.querySelector(".cv-bgtask__foot")).toBe(foot);
+  expect(body.hasAttribute("data-reserve")).toBe(true);
+  expect(body.hasAttribute("aria-busy")).toBe(false);
+  expect(body.querySelector(".cv-shell__pending")).toBeNull();
+  expect(body.querySelector(".cv-shell__output")!.textContent).toContain("STILL RUNNING");
+  expect(card.querySelector(".cv-shell__exit")!.textContent).toBe(translate("shell.exit", { code: 2 }));
+  expect([...card.children].map((child) => child.className.split(" ")[0])).toEqual([
+    "cv-shell__label",
+    "cv-shell__exit",
+    "cv-shell__body",
+    "cv-bgtask__foot",
+  ]);
+});
+
+test("opened on a read that failed, the note keeps its box but draws no endless placeholder", async () => {
+  const reader: BackgroundTaskOutputReader = {
+    sessionId: "s-down",
+    source: {
+      listProcesses: async () => {
+        throw new Error("daemon busy");
+      },
+      tailProcess: async () => ({ data: "", fromByte: 0 }),
+    },
+  };
+  const container = await render(
+    <BackgroundTaskOutputContext.Provider value={reader}>
+      <BackgroundTaskNote task={{ toolCallId: "bg-down", command: "make", state: "failed" }} />
+    </BackgroundTaskOutputContext.Provider>,
+  );
+  await click(container.querySelector("button.cv-bgtask")!);
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, OPEN_HOLD_MS + 50)));
+  await settle();
+  const body = container.querySelector(".cv-shell__body")!;
+  // Still unsettled (the hook reads again, a bounded number of times), so the room stays held...
+  expect(body.hasAttribute("data-reserve")).toBe(true);
+  // ...but the answer came, so no bars pulse for an output that may never come.
+  expect(body.querySelector(".cv-shell__pending")).toBeNull();
+  expect(body.hasAttribute("aria-busy")).toBe(false);
 });
 
 test("a drag across the note's line does not open it", async () => {

@@ -40,16 +40,29 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "onboarding-demo", args: ["-cmux-mobile-demo", "onboarding"], env: Self.signedOut, signedIn: false, settle: 0,
                   frames: [("onboarding-welcome", 1.5), ("onboarding-email", 3.5), ("onboarding-code", 6.5),
-                           ("onboarding-team", 10), ("onboarding-notifications", 14), ("onboarding-shell", 19)]),
+                           ("onboarding-intro", 11.5), ("onboarding-team", 14), ("onboarding-notifications", 16),
+                           ("onboarding-shell", 20)]),
             Scene(group: g, id: "setup-teams-loading", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
-                  env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "60"], signedIn: false, settle: 3),
+                  env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "60"], signedIn: false, settle: 3) { app in
+                // Setup opens on the intro; Skip leaves it for the next step.
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
+                    { C.wait(C.any(app, "setup.teams.loading"), "teams loading") },
+                ])
+            },
             Scene(group: g, id: "setup-teams-choose", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
                   env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, settle: 3) { app in
-                C.wait(app.scrollViews["setup.teams.choose"], "team chooser")
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
+                    { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
+                ])
             },
             Scene(group: g, id: "setup-create-team", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
                   env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, settle: 3) { app in
-                C.tap(C.any(app, "setup.teams.create"), "Create team row")
+                C.steps([
+                    { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
+                    { C.tap(C.any(app, "setup.teams.create"), "Create team row") },
+                ])
             },
             Scene(group: g, id: "setup-signout-confirm", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
                   env: ["CMUX_MOBILE_MOCK_AUTH": "1"], signedIn: false, settle: 3) { app in
@@ -74,11 +87,11 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
                     { C.wait(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch, "system permission alert", timeout: 8) },
                 ])
             },
-            Scene(group: g, id: "machine-invite-sheet", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "machine-invite-sheet", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "https://cmux.com/pair?i=abcde-i2345"]) { app in
                 C.wait(app.staticTexts["machineInvite.code"], "machine invite code")
             },
-            Scene(group: g, id: "machine-invite-copied", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "machine-invite-copied", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "https://cmux.com/pair?i=abcde-i2345"]) { app in
                 C.tap(app.buttons["machineInvite.copyLine"], "copy line")
             },
@@ -89,14 +102,17 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
     func testShell() {
         let g = "2 Shell: tab bar, team sidebar, toasts, banners"
         var scenes: [Scene] = [
-            Scene(group: g, id: "tab-home", args: ["-cmux-mobile-tab", "home"]),
+            Scene(group: g, id: "tab-chief", args: ["-cmux-mobile-tab", "chief"]),
             Scene(group: g, id: "tab-workspaces", args: ["-cmux-mobile-tab", "workspaces"]),
-            Scene(group: g, id: "tab-feed", args: ["-cmux-mobile-tab", "feed"]),
+            Scene(group: g, id: "tab-feed", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"]),
             Scene(group: g, id: "tab-settings", args: ["-cmux-mobile-tab", "settings"]),
             Scene(group: g, id: "sidebar-open", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open"]),
             Scene(group: g, id: "sidebar-transparent-teams", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open", "-cmux-mobile-team-transparent"]),
             Scene(group: g, id: "sidebar-add-team-menu", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open"]) { app in
                 C.tap(app.buttons["Add team"].firstMatch, "Add team")
+            },
+            Scene(group: g, id: "sidebar-invite-tapped", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open"]) { app in
+                C.tap(app.buttons["sidebar.invite"], "drawer Invite")
             },
             Scene(group: g, id: "alert-create-team", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-sidebar-open"]) { app in
                 C.steps([
@@ -151,16 +167,19 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "compact-list-on", args: ["-cmux-mobile-tab", "settings", "-cmuxMobile.settings.compactWorkspaceList", "YES"]),
         ]
         let pages = ["account", "team", "transport", "devices", "terminal", "terminalSizing", "composer", "notifications",
-                     "acknowledgements", "chiefCalls", "screenSharing", "accentColor", "automations", "longPressMenus"]
+                     "acknowledgements", "chiefCalls", "accentColor", "longPressMenus"]
+        // Chief Calls and Long-Press Menus are hidden for v1 (UnfinishedFeature): captured with their switch on.
+        let switched = ["chiefCalls": "chiefCalls", "longPressMenus": "longPressMenus"]
         for page in pages {
-            scenes.append(Scene(group: g, id: "page-\(page)", args: ["-cmux-mobile-settings-page", page], settle: 3.5))
+            let on = switched[page].map { ["-devswitch.features.\($0)", "on"] } ?? []
+            scenes.append(Scene(group: g, id: "page-\(page)", args: ["-cmux-mobile-settings-page", page] + on, settle: 3.5))
         }
         scenes += [
             Scene(group: g, id: "page-transport-details", args: ["-cmux-mobile-settings-page", "transport", "-cmux-mobile-transport-details", "YES"], settle: 3.5),
             Scene(group: g, id: "devices-remove-this-phone", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
                 C.steps([{ C.scrollDown(app, times: 3) }, { C.tap(C.any(app, "settings.removeThisPhone"), "Remove this iPhone") }])
             },
-            Scene(group: g, id: "devices-mac-row-menu", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
+            Scene(group: g, id: "devices-mac-row-menu", args: ["-cmux-mobile-settings-page", "devices", "-devswitch.features.longPressMenus", "on"], settle: 3.5) { app in
                 C.longPress(C.label(app, contains: "Mac Studio"), "Mac Studio row")
             },
             Scene(group: g, id: "devices-mac-row-swipe", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
@@ -169,7 +188,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "devices-pair-scanner", args: ["-cmux-mobile-settings-page", "devices"], settle: 3.5) { app in
                 C.steps([{ C.scrollDown(app, times: 1) }, { C.tap(C.any(app, "settings.scanMacCode"), "Scan QR row") }])
             },
-            Scene(group: g, id: "chief-calls-key-typed", args: ["-cmux-mobile-settings-page", "chiefCalls"], settle: 3.5) { app in
+            Scene(group: g, id: "chief-calls-key-typed", args: ["-cmux-mobile-settings-page", "chiefCalls", "-devswitch.features.chiefCalls", "on"], settle: 3.5) { app in
                 C.steps([
                     { C.showKeyboard(app, field: C.any(app, "settings.chiefCalls.keyField"), "key field") },
                     { app.typeText("sk-demo-0000000000000000"); return nil },

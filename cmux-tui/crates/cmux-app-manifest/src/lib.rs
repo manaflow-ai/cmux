@@ -6,7 +6,8 @@
 //! Structure comes from the JSON Schema (`cmux-app-host/schema/v2`); the
 //! semantic rules a schema cannot express (publisher ownership, native code
 //! tiers, interface names and options, scope classes, package paths, the
-//! catalog fragment, CLI names and MCP tool names) live in [`rules`],
+//! catalog fragment, CLI names, MCP tool names and `contributes.wallpapers`,
+//! checked with cmux-wallpaper) live in [`rules`],
 //! [`catalog`], [`cli`] and [`package`].
 
 // The crash ratchet keeps this crate at zero production panics
@@ -31,6 +32,8 @@ mod deploy;
 pub mod hidden;
 mod interfaces;
 mod issue;
+pub mod keybindings;
+mod menus;
 pub mod module_store;
 mod package;
 mod presentation;
@@ -38,6 +41,7 @@ mod rules;
 mod scopes;
 mod toolbar;
 mod web_pane;
+pub mod whats_new;
 
 pub use capabilities::{
     Capabilities, OpCapability, OpClass, OpScope, scope_info, scope_reaches_out,
@@ -49,6 +53,7 @@ pub use cli::{
 };
 pub use interfaces::{KNOWN_HOST_CAPABILITIES, KNOWN_INTERFACES, interface_files};
 pub use issue::{Issue, Severity};
+pub use menus::MENU_TARGETS;
 pub use package::{PackageReport, validate_package, validate_package_file};
 pub use scopes::{SCOPE_CLASSES, ScopeClass, ScopeInfo};
 pub use toolbar::{OVERRIDABLE_TOOLBAR_ITEMS, SIDEBAR_TOGGLE_ITEM, TOOLBAR_VISIBLE_APP_ITEMS};
@@ -61,8 +66,10 @@ use jsonschema::error::ValidationErrorKind;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-/// The manifest v2 JSON Schema, embedded so every consumer validates identically.
-pub const SCHEMA: &str = include_str!("../../cmux-app-host/schema/v2/cmux-app.schema.json");
+/// The manifest v2 JSON Schema, embedded so every consumer validates identically. A
+/// re-export, not `static SCHEMA: &str = ...`: a static initialized from another crate's
+/// static gets its own copy of the bytes (rustc re-emits the allocation per crate).
+pub use cmux_config::schema::APP_MANIFEST_SCHEMA as SCHEMA;
 
 /// Compiles an embedded JSON Schema. The embedded schemas have unit tests
 /// that they compile, so an `Err` means a broken build; callers then refuse

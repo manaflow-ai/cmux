@@ -35,9 +35,9 @@ public enum WorkspacesLaunchState: Equatable, Sendable {
         }
     }
 
-    /// The navigation subtitle may say "Updating…" only over rows: on the
-    /// first load the page itself says it is loading (one indicator, not two).
-    public var allowsUpdatingSubtitle: Bool {
+    /// The top toast may say "Updating…" only over rows: on the first load
+    /// the page itself says it is loading (one indicator, not two).
+    public var allowsUpdatingNotice: Bool {
         if case .content(refreshFailed: false) = self { return true }
         return false
     }

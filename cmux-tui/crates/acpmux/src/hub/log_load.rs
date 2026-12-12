@@ -39,6 +39,16 @@ pub(crate) struct LoadPlan {
 }
 
 impl Hub {
+    /// [`Self::catch_up`] for a log load, whose strict scans read the log next: its read back
+    /// makes copies they take (`Store::scan_back_checked`), so a load reads the segment being
+    /// written once, not once for the read back and again for each strict scan.
+    pub(super) fn catch_up_for_load(&self, session: &Session) {
+        #[cfg(test)]
+        catch_up_note(&NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
+        let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.catch_up_locked(session, true);
+    }
+
     /// The logs of the chats whose agent host still runs, before adoption reattaches them.
     pub fn load_live_logs(self: &Arc<Self>) {
         let started = std::time::Instant::now();
@@ -149,7 +159,9 @@ impl Hub {
             adopted.as_mut().enable();
             {
                 let plan = self.load_plan.lock().unwrap_or_else(|e| e.into_inner());
-                if !plan.adopting.contains(id) || plan.adopted.contains(id) {
+                if plan.adopted.contains(id)
+                    || (!plan.adopting.contains(id) && (!plan.listed || *ready.borrow()))
+                {
                     return;
                 }
             }
@@ -256,7 +268,7 @@ impl Hub {
             // crash-allow: debug-build test seam; the test asks for this panic, like a corrupt log
             panic!("ACPMUX_TEST_PANIC_IN_LOAD_LOGS");
         }
-        self.catch_up(session);
+        self.catch_up_for_load(session);
         if !session.caught_up.load(Ordering::SeqCst) {
             // What an earlier run kept on disk did not read (`take_back_kept`): nothing recovers
             // or rebuilds its queue without it (review of #37284 at 23e76b07, F2). The log stays
@@ -266,6 +278,9 @@ impl Hub {
             loaded.2 = true;
             return;
         }
+        // Seed prompt/inbox dedupe once while the log is already cold-loading. Resends then join
+        // these records in memory instead of reopening cold segments for every request.
+        self.load_prompt_dedupe_index(session);
         // A plain load's folds begin past the last quiet load's seq, from what it carried, or at
         // the log's start (`restore_point.rs`); `read_to` is the seq they read through. A load
         // for a journal restore reads the whole log: its recovery runs later, on the records the
@@ -290,13 +305,22 @@ impl Hub {
         let hosted =
             self.load_plan.lock().unwrap_or_else(|e| e.into_inner()).hosted.contains(&session.id);
         let quiet = self.recover_log(session, None, point.as_ref());
+        // Read here, off the first prompt's start (`seed_prompt_stops`). Records kept apart from
+        // the journal are left to that prompt's read, which reads them too.
+        if !Self::keeps_unstored(session) {
+            self.seed_prompt_stops(
+                session,
+                point.as_ref().map_or(0, |p| p.seq),
+                point.as_ref().and_then(|p| p.prompt_stops.as_deref()),
+            );
+        }
         // Quiet: every fold read through `read_to` and ended with nothing waiting, nothing was
         // appended meanwhile, and nothing is kept apart from the journal. The next load begins
         // there.
         if let (Some(ownership_epoch), Some(transfer_authority), Some(queue)) =
             (epoch, authority, quiet)
             && read_to > 0
-            && !session.meta().subagent_retry_open
+            && !session.read_meta(|m| m.subagent_retry_open)
             && point.as_ref().is_none_or(|p| p.seq < read_to)
             && self.settled_seq(session) == read_to
             && !Self::keeps_unstored(session)
@@ -308,6 +332,7 @@ impl Hub {
                     ownership_epoch,
                     transfer_authority,
                     queue,
+                    prompt_stops: self.prompt_stops_carry(session),
                     ..Default::default()
                 },
             );
@@ -325,6 +350,11 @@ impl Hub {
             });
         }
         self.resume_loaded(session, hosted);
+        // Where the next adoption of a host started on it reads from; an adopted host's own
+        // adoption saves its own (`hosts.rs` `adopt_held`).
+        if !hosted {
+            self.checkpoint_after_load(session);
+        }
     }
 
     /// Whether `session` holds records apart from its journal (`kept_unstored`): a restore point
@@ -392,9 +422,13 @@ impl Hub {
         // it is a watched chat's, the other app's). Read for a hosted chat too: a restore point
         // is saved only where no turn is open.
         let closed = session.status() == SessionStatus::Closed;
-        let open = if closed { None } else { self.open_turn(session, after) };
+        // A closed chat's is read too, only to know it ended with none: its restore point then
+        // lets the next start skip its log, and a chat reopened later has no turn behind the point.
+        let open = self.open_turn(session, after);
         let continued = match &open {
-            Some(Some(turn)) if !hosted && session.meta().watching.is_none() => {
+            Some(Some(turn))
+                if !closed && !hosted && session.read_meta(|m| m.watching.clone()).is_none() =>
+            {
                 self.settle_open_turn(session, turn.clone(), from_copy.is_some())
             }
             _ => None,
@@ -431,7 +465,7 @@ impl Hub {
         if tokio::runtime::Handle::try_current().is_ok() {
             self.start_watch(session);
         }
-        let open_quiet = !closed && matches!(open, Some(None));
+        let open_quiet = matches!(open, Some(None));
         (from_copy.is_none() && written && open_quiet).then_some(carry).flatten()
     }
 
@@ -638,7 +672,7 @@ impl Hub {
                 self.save_meta(session);
             }
         } else if kept {
-            self.set_status(session, SessionStatus::Idle);
+            self.set_status(session, NotWaiting::Idle);
             self.save_meta(session);
         }
         // A log read before adoption kept its cut turn for the host: settle it now, and queue
@@ -752,7 +786,7 @@ impl Hub {
                 "trigger":"system", "quiet":false, "reason":"exit"
             }));
         }
-        let mut result = json!({"status": "failed", "detail": "outcome_unknown", "turnSeq": seq, "turnId": turn_id, "promptId":prompt_id, "trigger":trigger, "error": error, "errorText": error});
+        let mut result = json!({"status": "failed", "detail": "outcome_unknown", "stopCause": super::stop_cause::StopCause::Restart.as_str(), "turnSeq": seq, "turnId": turn_id, "promptId":prompt_id, "trigger":trigger, "error": error, "errorText": error});
         if rerun && let Some(fields) = result.as_object_mut() {
             fields.insert(super::open_delivery::RERUN_ON_RESEND.into(), Value::Bool(true));
         }
@@ -845,4 +879,22 @@ struct OpenTurn {
     prompt_id: Value,
     trigger: bool,
     hidden: bool,
+}
+
+/// Ends the startup log load (`Hub::load_logs`) however it stops. A load that panicked
+/// leaves the daemon on the session list and whatever the load finished before the panic
+/// (the logs on disk are untouched; the next start reads them again), and says so in the
+/// daemon log: an answer from that state beats `attach` and prompts that never answer.
+struct LogsReady<'a>(&'a tokio::sync::watch::Sender<bool>);
+
+impl Drop for LogsReady<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            tracing::error!(
+                "reading the chat logs panicked; chats answer from the session list without \
+                 the rest of the load (queues, cut-off turns, log tails)"
+            );
+        }
+        self.0.send_replace(true);
+    }
 }

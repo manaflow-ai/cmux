@@ -73,7 +73,14 @@ import Testing
 
     private static func ids(_ names: [String]) -> [SidebarItem] { names.map { .workspace(WorkspaceID($0)) } }
 
-    /// Runs `body` with `sidebar.groupRowLimit` at `limit` (Done folds are always on), then restores it.
+    /// A model with the Done fold on (`SidebarModel.foldsDone`, off in the app).
+    private static func folding(sections: [SidebarSection], activeWorkspaceID: WorkspaceID? = nil) -> SidebarModel {
+        let model = SidebarModel(sections: sections, activeWorkspaceID: activeWorkspaceID)
+        model.foldsDone = true
+        return model
+    }
+
+    /// Runs `body` with `sidebar.groupRowLimit` at `limit`, then restores it. Models made by `folding` fold Done rows.
     private static func withFolds(limit: Double = 0, _ body: () throws -> Void) rethrows {
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all) // an unregistered tunable keeps its default
@@ -86,7 +93,7 @@ import Testing
 
     @Test func aDoneMemberFoldedIntoItsGroupIsNoNumberStop() {
         Self.withFolds {
-            let order = SidebarModel(sections: Self.doneSections(Self.withDone)).itemOrder
+            let order = Self.folding(sections: Self.doneSections(Self.withDone)).itemOrder
             #expect(order.rows == Self.ids(["top", "work-1", "work-3", "below"]))
             #expect(order.pick(3, Self.numbers) == .workspace(WorkspaceID("work-3")))
             #expect(order.pick(4, Self.numbers) == .workspace(WorkspaceID("below")))
@@ -95,9 +102,9 @@ import Testing
 
     @Test func selectingTheDoneMemberChangesNoNumberAndStepsFromItsPlace() {
         Self.withFolds {
-            let shown = SidebarModel(sections: Self.doneSections(Self.withDone), activeWorkspaceID: WorkspaceID("work-2"))
+            let shown = Self.folding(sections: Self.doneSections(Self.withDone), activeWorkspaceID: WorkspaceID("work-2"))
             let order = shown.itemOrder
-            #expect(order.rows == SidebarModel(sections: Self.doneSections(Self.withDone)).itemOrder.rows)
+            #expect(order.rows == Self.folding(sections: Self.doneSections(Self.withDone)).itemOrder.rows)
             #expect(order.stop(for: .workspace(WorkspaceID("work-2"))) == nil, "the folded Done member is a number stop")
             // The selected Done member draws in its place: the walk goes on from there.
             #expect(shown.step(from: .workspace(WorkspaceID("work-2")), by: 1, Self.numbers) == .workspace(WorkspaceID("work-3")))
@@ -109,7 +116,7 @@ import Testing
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
         try Self.withFolds {
-            let model = SidebarModel(sections: Self.doneSections(Self.withDone))
+            let model = Self.folding(sections: Self.doneSections(Self.withDone))
             let sidebar = SidebarView(model: model, design: DesignSettings())
             sidebar.frame = NSRect(x: 0, y: 0, width: 240, height: 400)
             let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 240, height: 400), styleMask: [.titled],
@@ -129,7 +136,7 @@ import Testing
     @Test func rowsBehindShowMoreAreNoNumberStops() {
         Self.withFolds(limit: 2) {
             let members = (1...4).map { Self.row("work-\($0)") }
-            let order = SidebarModel(sections: Self.doneSections(members)).itemOrder
+            let order = Self.folding(sections: Self.doneSections(members)).itemOrder
             #expect(order.rows == Self.ids(["top", "work-1", "work-2", "below"]))
         }
     }
@@ -140,7 +147,7 @@ import Testing
     /// the stops in number order from it too, so repeated presses visit every row once and never come back.
     @Test func anOpenedDoneFoldsRowStepsInNumberOrder() throws {
         try Self.withFolds {
-            let model = SidebarModel(sections: Self.doneSections(Self.withDone))
+            let model = Self.folding(sections: Self.doneSections(Self.withDone))
             let section = try #require(model.sections.first?.id)
             model.openDoneFolds = [SidebarDoneFoldID(section: section, group: Self.work)]
             let order = model.itemOrder
@@ -167,7 +174,7 @@ import Testing
             var group = SidebarGroup(id: Self.work, name: "Work", color: .red, isCollapsed: false, workspaces: Self.withDone)
             group.items = [SidebarGroupItem(item: link, after: WorkspaceID("work-1"))]
             let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
-            let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
+            let model = Self.folding(sections: [SidebarSection(kind: .machine(machine), nodes: [
                 .workspace(Self.row("top")), .group(group), .workspace(Self.row("below")),
             ])])
             let order = model.itemOrder
@@ -183,20 +190,20 @@ import Testing
         }
     }
 
-    /// An archived workspace sits in the closed Archive section at the bottom, but selected it draws in its place:
-    /// Next and Previous are the rows around that place, not the ends of the list.
-    @Test func aSelectedArchivedRowStepsFromItsPlace() {
+    /// An archived workspace draws dimmed at the end of its list (`sinksArchived`), selected or not, so it is a stop
+    /// there: Previous is the last live row above it and Next wraps to the first.
+    @Test func aSelectedArchivedRowStepsFromTheEndOfItsList() {
         Self.withFolds {
             var archived = Self.row("old")
             archived.isArchived = true
             let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
-            let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
+            let model = Self.folding(sections: [SidebarSection(kind: .machine(machine), nodes: [
                 .workspace(Self.row("first")), .workspace(archived), .workspace(Self.row("second")), .workspace(Self.row("third")),
             ])])
-            #expect(model.itemOrder.rows == Self.ids(["first", "second", "third"]))
+            #expect(model.itemOrder.rows == Self.ids(["first", "second", "third", "old"]))
             let selected = SidebarItem.workspace(WorkspaceID("old"))
-            #expect(model.step(from: selected, by: 1, Self.numbers) == .workspace(WorkspaceID("second")))
-            #expect(model.step(from: selected, by: -1, Self.numbers) == .workspace(WorkspaceID("first")))
+            #expect(model.step(from: selected, by: -1, Self.numbers) == .workspace(WorkspaceID("third")))
+            #expect(model.step(from: selected, by: 1, Self.numbers) == .workspace(WorkspaceID("first")))
         }
     }
 
@@ -205,7 +212,7 @@ import Testing
     @Test func aFilterKeepsDoneRowsAsTheirOwnStops() {
         Self.withFolds {
             let members = [Self.done("work-1"), Self.done("work-2"), Self.done("work-3")]
-            let model = SidebarModel(sections: Self.doneSections(members))
+            let model = Self.folding(sections: Self.doneSections(members))
             model.filterText = "work"
             let order = model.itemOrder
             #expect(order.rows == Self.ids(["work-1", "work-2", "work-3"]))
@@ -219,7 +226,7 @@ import Testing
     @Test func aRowBehindShowMoreStepsBeforeAnOpenedDoneFold() throws {
         try Self.withFolds(limit: 1) {
             let members = [Self.row("work-1"), Self.done("work-2"), Self.row("work-3"), Self.row("work-4")]
-            let model = SidebarModel(sections: Self.doneSections(members))
+            let model = Self.folding(sections: Self.doneSections(members))
             let section = try #require(model.sections.first?.id)
             model.openDoneFolds = [SidebarDoneFoldID(section: section, group: Self.work)]
             #expect(!model.itemOrder.rows.contains(.workspace(WorkspaceID("work-3"))), "work-3 is behind Show more")
@@ -229,20 +236,19 @@ import Testing
         }
     }
 
-    /// An archived link the opened Archive lists at the bottom is no stop before a Done row above it: from the
-    /// selected Done row, Previous and Next are the rows drawn around it.
-    @Test func anArchivedItemIsNoAnchorForADoneRowAboveIt() {
+    /// An archived link draws dimmed in its place (`sinksArchived` moves only workspaces), so with every item a stop
+    /// Previous from the selected Done row below it is the link, and Next is the row drawn after the Done row.
+    @Test func anArchivedLinkDrawnInPlaceIsAStopAboveADoneRow() {
         Self.withFolds {
             var link = SidebarListItem(id: "old-link", ref: .url("https://example.com"), title: "Example")
             link.isArchived = true
             let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
-            let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
+            let model = Self.folding(sections: [SidebarSection(kind: .machine(machine), nodes: [
                 .workspace(Self.row("first")), .item(link), .workspace(Self.done("finished")), .workspace(Self.row("second")),
             ])])
-            model.openDoneFolds = [.archive]
             let all = SidebarNavigationSettings(numbering: .allItems, stepping: .allItems)
             let selected = SidebarItem.workspace(WorkspaceID("finished"))
-            #expect(model.step(from: selected, by: -1, all) == .workspace(WorkspaceID("first")))
+            #expect(model.step(from: selected, by: -1, all) == .topItem(LayoutItemID("old-link")))
             #expect(model.step(from: selected, by: 1, all) == .workspace(WorkspaceID("second")))
         }
     }
@@ -254,7 +260,7 @@ import Testing
             let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
             let shut = SidebarGroup(id: Self.work, name: "Work", color: .red, isCollapsed: true,
                                     workspaces: [Self.done("work-1"), Self.row("work-2")])
-            let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: [
+            let model = Self.folding(sections: [SidebarSection(kind: .machine(machine), nodes: [
                 .workspace(Self.row("top")), .group(shut), .workspace(Self.row("below")),
             ])])
             let selected = SidebarItem.workspace(WorkspaceID("work-1"))

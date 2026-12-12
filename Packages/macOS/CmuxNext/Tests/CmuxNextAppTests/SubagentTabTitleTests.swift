@@ -200,7 +200,7 @@ struct SubagentTabTitleTests {
         titles.name("s/t2", of: "s", title: "Review", tone: 2, mark: "codex")
         titles.bind("s/t2", of: "s", toTab: "tab2")
         #expect(titles.icon(ofTab: "tab2") == .harness("codex"))
-        #expect(TabItemMapping.subagentIcon(harness: "codex") == .agentMark("codex"))
+        #expect(TabItemMapping.subagentIcon(harness: "codex") == .agentMark("openai"), "Codex draws the OpenAI mark, as AgentBrandCatalog maps it")
         // A harness cmux lists no mark for draws the subagent mark, as the row's fallback does.
         #expect(TabItemMapping.subagentIcon(harness: "no-such-harness") == .icon(.taskAi))
 
@@ -228,5 +228,52 @@ struct SubagentTabTitleTests {
         let codex = AgentPaneRequest(body: ["method": "chat.subagentPane", "params": ["subagent": "a", "mark": "codex"]])
         guard case .subagentPane(_, _, _, _, let named) = codex else { Issue.record("not decoded: \(codex)"); return }
         #expect(named == "codex")
+    }
+
+    @Test func rekeyMovesProvisionalIdentityWithoutClobberingLiveState() {
+        let titles = SubagentTabTitles()
+        titles.name("agent-1", of: "s", title: "NIGHTLY hand-off", tone: 2, mark: "claude")
+        titles.bind("agent-1", of: "s", toTab: "pending_tab_1")
+        titles.showFacts(SubagentTabFacts(state: .running, since: nil, model: "claude-opus-5-5"), inTab: "pending_tab_1")
+
+        titles.rekey("pending_tab_1", to: "tab_real")
+        #expect(titles.title(ofTab: "pending_tab_1") == nil)
+        #expect(titles.tone(ofTab: "pending_tab_1") == nil)
+        #expect(titles.title(ofTab: "tab_real") == "NIGHTLY hand-off")
+        #expect(titles.tone(ofTab: "tab_real") == 2)
+        #expect(titles.icon(ofTab: "tab_real") == .harness("claude"))
+        #expect(titles.facts(ofTab: "tab_real")?.state == .running)
+
+        // Existing live state on the real tab wins over stale provisional state.
+        titles.name("agent-2", of: "s", title: "Stale provisional", tone: 4)
+        titles.bind("agent-2", of: "s", toTab: "pending_tab_2")
+        titles.rekey("pending_tab_2", to: "tab_real")
+        #expect(titles.title(ofTab: "pending_tab_2") == nil)
+        #expect(titles.title(ofTab: "tab_real") == "NIGHTLY hand-off")
+        #expect(titles.tone(ofTab: "tab_real") == 2)
+
+        titles.clear("tab_real")
+        #expect(titles.title(ofTab: "tab_real") == nil)
+        #expect(titles.tone(ofTab: "tab_real") == nil)
+        #expect(titles.facts(ofTab: "tab_real") == nil)
+    }
+
+    @Test func subagentShownPreservesParentRecordedTone() async {
+        let session = "s-tone-\(UUID().uuidString)"
+        let agent = "agent-\(UUID().uuidString)"
+        SubagentTabTitles.shared.name(agent, of: session, title: "Reviewer", tone: 3, mark: "claude")
+        #expect(SubagentTabTitles.shared.tone(of: agent, of: session) == 3)
+
+        var recordedTones: [Int?] = []
+        let model = AgentPaneModel(host: NoHost(), sessionId: session)
+        model.header = AgentPaneHeaderHooks(run: { _, _ in }, tabState: { AgentPaneHeaderState() }, showsSubagent: { _, tone, _, _ in
+            recordedTones.append(tone)
+        })
+        // A fresh WebView computed an uncoordinated hash tone (0); the host keeps the parent's tone (3).
+        _ = await model.respondToHeader(AgentPaneRequest(body: ["method": "chat.subagentShown", "params": ["subagent": agent, "title": "Reviewer", "tone": 0]]))
+        // A workflow (no tone) and returning to the chat still clear the tone to nil.
+        _ = await model.respondToHeader(AgentPaneRequest(body: ["method": "chat.subagentShown", "params": ["subagent": "workflow:r1/a1"]]))
+        _ = await model.respondToHeader(AgentPaneRequest(body: ["method": "chat.subagentShown", "params": [String: Any]()]))
+        #expect(recordedTones == [3, nil, nil])
     }
 }

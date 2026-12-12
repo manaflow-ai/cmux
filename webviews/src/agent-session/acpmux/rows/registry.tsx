@@ -3,14 +3,13 @@ import { QUESTION_RECORD } from "../question/record";
 import { PERMISSION_RECORD } from "../permissions/record";
 import { TASK_LINE } from "../conversation/taskLineKind";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
-import { ACTIVITY_LINE, DATE, NEXT_STEP, RENDER, THINKING, WALKTHROUGH, WORKED, WORKING } from "../conversation/turns";
+import { DATE, NEXT_STEP, RENDER, THINKING, WALKTHROUGH, WORKED, WORKING } from "../conversation/turns";
 import { SHELL_ROW } from "../shell/shellRuns";
 import { SUBAGENTS } from "../subagents/subagentFold";
 import { SubagentEmptyRow } from "../subagents/SubagentEmptyRow";
 import {
   SUBAGENT_DONE,
   SUBAGENT_EMPTY,
-  SUBAGENT_OF,
   SUBAGENT_ROW,
   SUBAGENT_STARTED,
   WORKFLOW_CARD,
@@ -21,6 +20,8 @@ import { BtwAside } from "../aside/BtwAside";
 import { OFFER_RESULT } from "../offer/offersShown";
 import { STARTED_SESSIONS } from "../started/startedSessions";
 import { PLAN_BUILD_KIND } from "../planBuild/planBuild";
+import { HOOK_RUN } from "../conversation/hookRun";
+import { HookRunRow } from "./HookRunRow";
 import { type NativeRegistry } from "./rowProps";
 import { MessageRow } from "./MessageRow";
 import { QueuedMessageRow } from "./QueuedMessageRow";
@@ -31,21 +32,18 @@ import { MessageRunRow } from "./MessageRunRow";
 import { DateRow } from "./DateRow";
 import { ThinkingRow } from "./ThinkingRow";
 import { WorkingRow } from "./WorkingRow";
-import { ActivityLineRow } from "./ActivityLineRow";
 import { NextStepRow } from "./NextStepRow";
 import { WalkthroughRow } from "./WalkthroughRow";
 import { ReadOnlyNextStepRow } from "./ReadOnlyNextStepRow";
 import { RenderRow } from "./RenderRow";
 import { SummaryRow } from "./SummaryRow";
-import { PlanRow } from "./PlanRow";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
 import { CompactionRow } from "./CompactionRow";
 import { FailoverRow } from "./FailoverRow";
+import { MovedRow } from "./MovedRow";
 import { ReadOnlyRecapRow, ReadOnlySinceRow, RecapRow, SinceRow } from "./RecapRow";
 import { MemoryOfferRow } from "./MemoryOfferRow";
 import { MEMORY_OFFER } from "../conversation/memoryInbox";
-import { PromptCoachRow } from "./PromptCoachRow";
-import { PROMPT_COACH } from "../conversation/promptCoach";
 import { PresetApprovalRow } from "./PresetApprovalRow";
 import { PRESET_APPROVAL } from "../conversation/presetApproval";
 import { PolicyUnenforcedRow } from "./PolicyUnenforcedRow";
@@ -60,7 +58,6 @@ import { SubagentRow } from "./SubagentRow";
 import { SubagentDoneRow } from "./SubagentDoneRow";
 import { SubagentStartedRow } from "./SubagentStartedRow";
 import { WorkflowCardRow } from "./WorkflowCardRow";
-import { SubagentOfPillRow } from "./SubagentOfPillRow";
 import { EditedFilesRow } from "./EditedFilesRow";
 import { PendingMessagesRow } from "./PendingMessagesRow";
 import { LaneNoticeBatchRow } from "./LaneNoticeBatchRow";
@@ -72,6 +69,7 @@ import { PlanBuildRow } from "./PlanBuildRow";
 import { ReadOnlyPermissionRow } from "./ReadOnlyPermissionRow";
 import { ReadOnlyQueuedMessageRow } from "./ReadOnlyQueuedMessageRow";
 import { ReadOnlyAgentPairRow } from "./ReadOnlyAgentPairRow";
+import { NoRow } from "./NoRow";
 
 export const defaultRegistry: NativeRegistry = {
   btw: ({ row }) => {
@@ -87,23 +85,22 @@ export const defaultRegistry: NativeRegistry = {
   [DATE]: DateRow,
   [THINKING]: ThinkingRow,
   [WORKING]: WorkingRow,
-  [ACTIVITY_LINE]: ActivityLineRow,
   [NEXT_STEP]: NextStepRow,
   [WALKTHROUGH]: WalkthroughRow,
   [RENDER]: RenderRow,
   editedFiles: EditedFilesRow,
   turnSummary: SummaryRow,
   notice: NoticeRow,
-  plan: PlanRow,
   backgroundTask: BackgroundTaskRow,
   compaction: CompactionRow,
   failover: FailoverRow,
+  moved: MovedRow,
   recap: RecapRow,
   [SINCE_DIVIDER]: SinceRow,
   [MEMORY_OFFER]: MemoryOfferRow,
-  [PROMPT_COACH]: PromptCoachRow,
   [PRESET_APPROVAL]: PresetApprovalRow,
   policyUnenforced: PolicyUnenforcedRow,
+  [HOOK_RUN]: HookRunRow,
   agentPair: AgentPairRow,
   sessionStart: SessionStartRow,
   sessionOffer: SessionOfferRow,
@@ -123,7 +120,6 @@ export const defaultRegistry: NativeRegistry = {
   [SUBAGENT_ROW]: SubagentRow,
   [SUBAGENT_DONE]: SubagentDoneRow,
   [SUBAGENT_STARTED]: SubagentStartedRow,
-  [SUBAGENT_OF]: SubagentOfPillRow,
   [SUBAGENT_EMPTY]: SubagentEmptyRow,
   [WORKFLOW_CARD]: WorkflowCardRow,
 };
@@ -133,8 +129,6 @@ export const defaultRegistry: NativeRegistry = {
 /// line (the guest page says who answers it); another agent's waiting message as its received line;
 /// a paused agent pair without Resume. Suggested tasks, started chats, a turn's local page and its
 /// render frame are the owner's own and draw nothing.
-const NoRow = () => null;
-
 export const readOnlyRegistry: NativeRegistry = {
   ...defaultRegistry,
   permission: ReadOnlyPermissionRow,
@@ -144,8 +138,6 @@ export const readOnlyRegistry: NativeRegistry = {
   [SINCE_DIVIDER]: ReadOnlySinceRow,
   // An offer to write the owner's instructions file is the owner's own.
   [MEMORY_OFFER]: NoRow,
-  // How the owner could have prompted better is feedback for the owner, not for a guest.
-  [PROMPT_COACH]: NoRow,
   // Approving one of the owner's presets is the owner's too.
   [PRESET_APPROVAL]: NoRow,
   sessionOffer: NoRow,

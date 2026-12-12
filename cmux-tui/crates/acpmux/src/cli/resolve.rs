@@ -5,13 +5,59 @@
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::{age, print_json, short};
+use crate::errors::{AppError, Code};
+use crate::output::{age, print_json, short};
 use crate::rpc::method;
 
 /// Resolve a lifecycle operation once, before sending it to the owning daemon. A name is
 /// only a lookup key; every subsequent request carries the stable id and its peer route.
 pub(crate) async fn control_id(client: &crate::client::Client, key: &str) -> Result<String> {
+    let (id, _) = control_route(client, key).await?;
+    Ok(id)
+}
+
+/// A purge names one machine's copy, but a chat that moved leaves its id on the machines it passed
+/// through, and a purge there has reached the copy that is running (2026-12-10: purging the closed
+/// source record deleted the moved chat on its new host). Two machines holding the id: refuse, list
+/// them, and name `--all-hosts` as the way to mean it.
+pub(crate) async fn refuse_shared_purge(
+    client: &crate::client::Client,
+    key: &str,
+    routed: &str,
+) -> Result<()> {
+    let bare = routed.rsplit_once('/').map_or(routed, |(_, id)| id);
+    let reply = client.request(method::MUX_RESOLVE, json!({"query": bare})).await?;
+    let cards = reply["matches"].as_array().map(Vec::as_slice).unwrap_or_default();
+    match shared_hosts(cards) {
+        Some(hosts) => Err(AppError::new(
+            Code::Usage,
+            "purge_shared_id",
+            format!(
+                "{key:?} is a session id held on {} machines: {}; a purge there can delete the \
+                 copy that is running. Nothing was deleted; add --all-hosts to delete it anyway",
+                hosts.len(),
+                hosts.join(", ")
+            ),
+        )
+        .into()),
+        None => Ok(()),
+    }
+}
+
+/// The hosts of `resolve` cards when more than one machine holds the session, else None.
+pub(crate) fn shared_hosts(cards: &[Value]) -> Option<Vec<String>> {
+    let mut hosts: Vec<String> =
+        cards.iter().filter_map(|c| c["host"].as_str()).map(str::to_owned).collect();
+    hosts.sort();
+    hosts.dedup();
+    (hosts.len() > 1).then_some(hosts)
+}
+
+/// The stable id from this daemon’s own or mirrored list, and whether its row is current.
+pub(crate) async fn control_route(
+    client: &crate::client::Client,
+    key: &str,
+) -> Result<(String, bool)> {
     let query = crate::cli::orchestrate::expand_session_key(key)?;
     let reply =
         client.request(method::MUX_RESOLVE, json!({"query": query})).await.map_err(|e| {
@@ -26,14 +72,27 @@ pub(crate) async fn control_id(client: &crate::client::Client, key: &str) -> Res
     let matches = reply["matches"]
         .as_array()
         .ok_or_else(|| anyhow!("resolve returned no session matches for {query:?}"))?;
-    routed_id(one_match(&query, matches)?)
+    let card = one_match(&query, matches)?;
+    Ok((routed_id(card)?, card["stale"] != true))
 }
 
 /// The one session of `resolve`'s cards a control command acts on: the one live card, else (none
 /// live) the one closed card; several are refused (`hub/key_route.rs`).
 fn one_match<'a>(query: &str, matches: &'a [Value]) -> Result<&'a Value, AppError> {
-    let live: Vec<&Value> = matches.iter().filter(|s| s["status"] != "closed").collect();
-    let choices: Vec<&Value> = if live.is_empty() { matches.iter().collect() } else { live };
+    // `HOST/NAME` names that host's copy. A chat that moved leaves its id on each machine it
+    // passed through, and `resolve` answers with every copy; taking "the one live card" then chose
+    // the running copy on another machine, so `session stop --purge SOURCE/NAME` deleted the
+    // chat on the machine it runs on (2026-12-10).
+    let named = query
+        .split_once('/')
+        .map(|(host, _)| host)
+        .filter(|h| matches.iter().any(|s| s["host"].as_str() == Some(*h)));
+    let matches: Vec<&Value> = match named {
+        Some(host) => matches.iter().filter(|s| s["host"].as_str() == Some(host)).collect(),
+        None => matches.iter().collect(),
+    };
+    let live: Vec<&Value> = matches.iter().copied().filter(|s| s["status"] != "closed").collect();
+    let choices: Vec<&Value> = if live.is_empty() { matches } else { live };
     match choices.as_slice() {
         [] => Err(AppError::no_session(query)),
         [session] => Ok(session),
@@ -141,7 +200,9 @@ pub async fn run(query: String, json_out: bool) -> Result<()> {
 /// One session as `resolve` prints it.
 fn card(s: &Value) -> String {
     let text = |k: &str| s[k].as_str().unwrap_or_default().to_owned();
-    let mut out = format!("{}  ({}, {})\n", text("name"), text("host"), text("status"));
+    let name = text("name");
+    let name = s["handle"].as_str().map_or_else(|| name.clone(), |h| format!("{h} · {name}"));
+    let mut out = format!("{name}  ({}, {})\n", text("host"), text("status"));
     let mut row = |label: &str, value: String| {
         if !value.is_empty() {
             out.push_str(&format!("  {label:<9} {value}\n"));
@@ -153,7 +214,7 @@ fn card(s: &Value) -> String {
     let branch = s["gitBranch"].as_str().map(|b| format!("  [{b}]")).unwrap_or_default();
     row("cwd", format!("{}{branch}", text("cwd")));
     if s["movedTo"].is_object() {
-        row("moved", crate::cli::session_move_plan::moved_to_text(&s["movedTo"]));
+        row("moved", crate::session_move_plan::moved_to_text(&s["movedTo"]));
     }
     let lane = &s["lane"];
     if let Some(state) = lane["state"].as_str() {
@@ -188,73 +249,28 @@ fn model(v: &Value) -> String {
         .to_owned()
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "resolve_tests.rs"]
+mod tests;
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod shared_purge_tests {
     use super::*;
 
-    /// The refusal names each choice as the command to run, the ambiguous key swapped for it.
+    /// The 2026-12-10 case: the chat's id on the machine it left and on the one it runs on.
     #[test]
-    fn an_ambiguous_name_prints_the_exact_command_for_each_host() {
-        let data = json!({"reason": "session_ambiguous", "session": "review", "choices": [
-            {"use": "mac-a/review"}, {"use": "hb/0199aaaa-1111"},
-        ]});
-        let args: Vec<String> =
-            ["/usr/local/bin/acpmux", "send", "review", "ship it"].map(String::from).into();
-        assert_eq!(
-            choice_commands(&args, &data),
-            ["acpmux send mac-a/review 'ship it'", "acpmux send hb/0199aaaa-1111 'ship it'"]
-        );
-        let other: Vec<String> = ["acpmux", "ls"].map(String::from).into();
-        assert!(choice_commands(&other, &data).is_empty());
-        // An option whose value is the key too keeps it.
-        let from: Vec<String> =
-            ["acpmux", "send", "--from", "review", "review", "hi"].map(String::from).into();
-        assert_eq!(choice_commands(&from, &data)[0], "acpmux send --from review mac-a/review hi");
-    }
-
-    /// `resolve`'s cards: a closed session counts only when no live one matches.
-    #[test]
-    fn resolve_cards_skip_closed_sessions_and_refuse_several_live_ones() {
-        let closed = json!({"name": "review", "host": "mac-a", "status": "closed",
-                            "qualifiedSessionId": "local/m1"});
-        let live = json!({"name": "hb/review", "host": "hb", "status": "idle",
-                          "qualifiedSessionId": "hb/m3"});
-        let other = json!({"name": "cmux16/review", "host": "cmux16", "status": "running",
-                           "qualifiedSessionId": "cmux16/m5"});
-        let one = [closed.clone(), live.clone()];
-        assert_eq!(one_match("review", &one).unwrap()["qualifiedSessionId"], "hb/m3");
-        let only_closed = [closed.clone()];
-        assert_eq!(one_match("review", &only_closed).unwrap()["qualifiedSessionId"], "local/m1");
-        let e = one_match("review", &[closed, live, other]).unwrap_err();
-        assert_eq!(e.detail, crate::hub::key_route::AMBIGUOUS);
-        assert_eq!(
-            e.message,
-            "\"review\" names 2 sessions: hb/review, cmux16/review; name one of them"
-        );
-        assert_eq!(e.data.unwrap()["choices"][1]["use"], "cmux16/review");
+    fn two_hosts_holding_one_id_are_listed() {
+        let cards = [
+            json!({"host": "source-box", "status": "closed", "sessionId": "01a2"}),
+            json!({"host": "target-box", "status": "idle", "sessionId": "01a2"}),
+        ];
+        assert_eq!(shared_hosts(&cards), Some(vec!["source-box".into(), "target-box".into()]));
     }
 
     #[test]
-    fn a_card_prints_the_latest_reply_not_the_prompt() {
-        let s = json!({
-            "name": "b/review", "host": "b", "status": "idle",
-            "qualifiedSessionId": "b/m1", "sessionId": "m1",
-            "harness": "claude", "agentSessionId": "a1", "model": {"modelId": "opus"},
-            "cwd": "/w", "gitBranch": "main",
-            "lane": {"state": "idle", "title": "fix it"},
-            "pullRequests": ["https://github.com/o/r/pull/1"],
-            "lastTurn": {"status": "completed", "stopReason": "end_turn"},
-            "lastPrompt": "do the thing",
-            "lastMessage": {"role": "agent", "text": "done: #1"},
-            "link": "https://cmux.com/deeplink/agent?harness=claude&session=a1&host=b",
-        });
-        let text = card(&s);
-        assert!(text.starts_with("b/review  (b, idle)\n"), "{text}");
-        assert!(text.contains("  last      done: #1\n"), "{text}");
-        assert!(!text.contains("do the thing"), "{text}");
-        assert!(text.contains("  model     opus\n"), "{text}");
-        assert!(text.contains("  cwd       /w  [main]\n"), "{text}");
-        assert!(text.contains("  PRs       https://github.com/o/r/pull/1\n"), "{text}");
-        assert!(text.contains("  last turn end_turn\n"), "{text}");
+    fn one_host_is_not_shared() {
+        let cards = [json!({"host": "a"}), json!({"host": "a"})];
+        assert_eq!(shared_hosts(&cards), None);
+        assert_eq!(shared_hosts(&[]), None);
     }
 }

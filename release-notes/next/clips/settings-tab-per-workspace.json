@@ -1,0 +1,15 @@
+{
+  "caption": "Each workspace opens its own Settings tab with Cmd-, and stays where you are.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A first workspace", "cmux": ["workspace", "new", "--name", "Docs"], "shot": false},
+    {"title": "Show it", "cmux": ["workspace", "name:Docs", "focus"], "wait": 1.5},
+    {"title": "Settings in Docs", "rpc": {"method": "action.run", "params": {"action": "openSettings", "focus": true}}, "wait": 2},
+    {"title": "A second workspace", "cmux": ["workspace", "new", "--name", "Site"], "shot": false},
+    {"title": "Show it", "cmux": ["workspace", "name:Site", "focus"], "wait": 1.5, "clip": true},
+    {"title": "Cmd-, opens Settings here, in Site", "rpc": {"method": "action.run", "params": {"action": "openSettings", "focus": true}}, "wait": 2.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0, 0, 1, 0.6]
+}

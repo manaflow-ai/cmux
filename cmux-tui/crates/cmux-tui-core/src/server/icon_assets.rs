@@ -53,19 +53,3 @@ pub(super) fn get(mux: &Mux, params: GetParams) -> anyhow::Result<Value> {
     let blob = mux.with_icon_registry(|registry| registry.get_blob(&params.blob))?;
     Ok(blob.to_json(true))
 }
-
-impl Mux {
-    /// Run one icon asset operation on the workspace registry. A poisoned
-    /// lock is a refused request, not a panic.
-    #[track_caller]
-    pub(crate) fn with_icon_registry<T>(
-        &self,
-        operation: impl FnOnce(&mut crate::workspace_registry::WorkspaceRegistry) -> anyhow::Result<T>,
-    ) -> anyhow::Result<T> {
-        let mut registry = self
-            .workspace_registry
-            .lock()
-            .map_err(|_| anyhow::anyhow!("the workspace registry lock is poisoned"))?;
-        operation(&mut registry)
-    }
-}

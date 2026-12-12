@@ -237,7 +237,7 @@ pub async fn follow(
                     return Ok(());
                 }
                 let p = params.unwrap_or(Value::Null);
-                let mine = crate::cli::resolve::routed_id(&p).ok().as_deref() == Some(id);
+                let mine = crate::resolve::routed_id(&p).ok().as_deref() == Some(id);
                 // The attach's own records; its `permission_pending` beside each ask says the same.
                 let changes = m == method::MUX_EVENT
                     && p.get("kind").and_then(Value::as_str).is_some_and(|k| KINDS.contains(&k));
@@ -375,6 +375,6 @@ fn read_line_within_250ms() -> Read {
 #[cfg(not(unix))]
 async fn stdin_lines(_asking: watch::Receiver<bool>, _tx: mpsc::Sender<String>) {}
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "resume_here_ask_tests.rs"]
 mod tests;

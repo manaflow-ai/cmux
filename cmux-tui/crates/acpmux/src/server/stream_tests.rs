@@ -231,7 +231,8 @@ async fn an_http_upgrade_with_the_carrier_header_ends_the_connection() {
 fn v2_upgrade_grants_the_named_surfaces_that_are_on() {
     let (hub, writer) = acpmux_core::hub::Hub::new(SummaryIndex::new());
     let v2 = V2::with_surfaces(hub, writer, ["list".to_owned()].into_iter().collect());
-    let granted = |surfaces| v2_upgrade(&upgrade_line(surfaces), &v2).map(|(_, granted)| granted);
+    let granted =
+        |surfaces| v2_upgrade(&upgrade_line(surfaces), &v2).map(|(_, granted, _)| granted);
     assert_eq!(granted(json!(["list"])), Some(vec!["list".to_owned()]));
     // `chat` is off: the upgrade is granted for `list` alone, not answered as v1.
     assert_eq!(granted(json!(["list", "chat"])), Some(vec!["list".to_owned()]));
@@ -240,6 +241,23 @@ fn v2_upgrade_grants_the_named_surfaces_that_are_on() {
     // Nothing granted: the v1 answer.
     assert_eq!(granted(json!(["chat"])), None);
     assert_eq!(granted(json!(["act"])), None);
+}
+
+#[test]
+fn v2_upgrade_picks_the_newest_protocol_both_ranges_hold() {
+    let (hub, writer) = acpmux_core::hub::Hub::new(SummaryIndex::new());
+    let v2 = V2::with_surfaces(hub, writer, ["list".to_owned()].into_iter().collect());
+    let line =
+        |params: serde_json::Value| crate::rpc::Message::request(1, "_acpmux/v2", params).to_line();
+    let picked = |params| v2_upgrade(&line(params), &v2).map(|(_, _, protocol)| protocol);
+    // A client from before ranges, and one that speaks only this build's protocol.
+    assert_eq!(picked(json!({"protocol": 2, "surfaces": ["list"]})), Some(2));
+    // A client a release ahead whose range still holds 2: it is served, at 2.
+    assert_eq!(picked(json!({"protocol": 3, "minProtocol": 2, "surfaces": ["list"]})), Some(2));
+    // Ranges that do not meet stay on v1.
+    assert_eq!(picked(json!({"protocol": 3, "surfaces": ["list"]})), None);
+    assert_eq!(picked(json!({"protocol": 1, "surfaces": ["list"]})), None);
+    assert_eq!(picked(json!({"protocol": 70000, "minProtocol": 2, "surfaces": ["list"]})), None);
 }
 
 fn upgrade_line(surfaces: serde_json::Value) -> String {
@@ -464,7 +482,7 @@ async fn trigger_admission_cannot_be_followed_by_an_upgrade() {
 fn upgrade_canonicalizes_repeated_surfaces() {
     let (hub, writer) = acpmux_core::hub::Hub::new(acpmux_book::index::SummaryIndex::new());
     let v2 = V2::with_surfaces(hub, writer, ["list".into(), "chat".into()].into_iter().collect());
-    let (_, surfaces) =
+    let (_, surfaces, _) =
         v2_upgrade(&upgrade_line(json!(["chat", "list", "chat", "list"])), &v2).unwrap();
     assert_eq!(surfaces, ["list", "chat"]);
 }
@@ -739,4 +757,38 @@ async fn a_pipe_is_asked_for_on_the_first_line_only() {
         assert_eq!(rx.recv().await.as_deref(), Some(pipe));
     });
     assert!(taken.is_none() && !piped.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+/// A legacy caller may try a pipe on a fresh socket without checking capabilities.
+#[cfg(unix)]
+#[tokio::test]
+async fn remote_pipe_on_a_fresh_socket_reports_carrier_or_param_errors() {
+    use crate::rpc::{Message, method};
+    use tokio::io::AsyncBufReadExt;
+
+    let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+    let task = tokio::spawn(super::serve_stream(
+        memory_v1(),
+        server,
+        None,
+        false,
+        crate::sender_harness::SocketPeer::Unknown,
+        None,
+    ));
+    let request = Message::request(42, method::MUX_REMOTE_PIPE, json!({}));
+    client.write_all(request.to_line().as_bytes()).await.unwrap();
+    let mut line = String::new();
+    tokio::time::timeout(WAIT, tokio::io::BufReader::new(client).read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["id"], 42);
+    if cfg!(feature = "hub-carrier") {
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    } else {
+        assert_eq!(reply["error"]["code"], -32000, "{reply}");
+        assert_eq!(reply["error"]["data"]["reason"], "carrier.off", "{reply}");
+    }
+    task.await.unwrap();
 }

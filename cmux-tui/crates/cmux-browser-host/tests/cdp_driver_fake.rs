@@ -52,6 +52,10 @@ struct Browser {
     /// The page's `navigator.maxTouchPoints`: above 0 under touch emulation,
     /// also one DevTools device mode turned on (cx-3ny35).
     max_touch_points: i64,
+    /// A release (mouse, touch or key up) closes its tab before Chromium
+    /// answers it: the page's handler called `window.close()`, and the reply
+    /// is dropped with the tab's session.
+    close_on_release: bool,
 }
 
 struct FakeWire {
@@ -133,6 +137,21 @@ impl FakeWire {
                     json!({"method": "Target.targetDestroyed", "params": {"targetId": target}}),
                 );
                 json!({"success": true})
+            }
+            "Input.dispatchMouseEvent" | "Input.dispatchTouchEvent" | "Input.dispatchKeyEvent"
+                if browser.close_on_release
+                    && matches!(
+                        params["type"].as_str(),
+                        Some("mouseReleased" | "touchEnd" | "keyUp")
+                    ) =>
+            {
+                let target = target_of(&session);
+                browser.tabs.remove(&target);
+                events.push(json!({"method": "Target.detachedFromTarget", "params": {"sessionId": session}}));
+                events.push(
+                    json!({"method": "Target.targetDestroyed", "params": {"targetId": target}}),
+                );
+                return (Value::Null, events);
             }
             "Page.enable" if browser.fail_setup => {
                 return (
@@ -764,6 +783,39 @@ fn mouse_clicks_track_pressed_buttons_and_modifiers() {
     assert_eq!(events[4]["type"], "mouseWheel");
     assert_eq!((events[4]["x"].as_f64(), events[4]["y"].as_f64()), (Some(15.0), Some(25.0)));
     assert_eq!(events[4]["deltaY"], 120.0);
+}
+
+/// A page that closes itself on the release (a popup's close button):
+/// the release succeeds though its reply never comes (run 47624495865).
+#[test]
+fn a_release_that_closes_its_tab_is_delivered() {
+    for (method, down, up) in [
+        (
+            "input.mouse",
+            json!({"type": "down", "x": 5, "y": 5, "button": "left", "clickCount": 1}),
+            json!({"type": "up", "x": 5, "y": 5, "button": "left", "clickCount": 1}),
+        ),
+        (
+            "input.key",
+            json!({"type": "down", "key": "Enter", "code": "Enter"}),
+            json!({"type": "up", "key": "Enter", "code": "Enter"}),
+        ),
+    ] {
+        let h = Harness::with_browser(Browser { close_on_release: true, ..Browser::default() });
+        let target = h.open(None);
+        let with_target = |mut p: Value| {
+            p["targetId"] = json!(target);
+            p
+        };
+        h.call(method, with_target(down));
+        let started = std::time::Instant::now();
+        let reply = h.driver.call(method, &with_target(up));
+        assert_eq!(reply, Ok(Value::Null), "{method}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{method} waited for its deadline"
+        );
+    }
 }
 
 #[test]
@@ -1442,7 +1494,8 @@ fn headless_tabs_get_the_hidden_tab_viewport() {
 }
 
 /// RequestKind (5c): a main-frame document is Document, an iframe's document
-/// SubframeDocument, everything else Subresource.
+/// SubframeDocument, a named passive asset Asset, everything else
+/// Subresource.
 #[test]
 fn request_kinds_tell_main_frame_documents_from_iframes() {
     use cmux_browser_host::driver::RequestKind;
@@ -1461,19 +1514,25 @@ fn request_kinds_tell_main_frame_documents_from_iframes() {
         ("r1", main.as_str(), "Document"),
         ("r2", "CROSS", "Document"),
         ("r3", main.as_str(), "Script"),
+        ("r4", main.as_str(), "XHR"),
     ] {
         h._conn.receive(&json!({"sessionId": session, "method": "Fetch.requestPaused", "params": {
             "requestId": id, "frameId": frame, "request": {"url": "https://a.test/x", "method": "GET", "headers": {}},
             "resourceType": kind}}).to_string());
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while seen.lock().unwrap().len() < 3 {
+    while seen.lock().unwrap().len() < 4 {
         assert!(std::time::Instant::now() < deadline, "the filter saw {:?}", seen.lock().unwrap());
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(
         *seen.lock().unwrap(),
-        vec![RequestKind::Document, RequestKind::SubframeDocument, RequestKind::Subresource]
+        vec![
+            RequestKind::Document,
+            RequestKind::SubframeDocument,
+            RequestKind::Asset,
+            RequestKind::Subresource
+        ]
     );
 }
 

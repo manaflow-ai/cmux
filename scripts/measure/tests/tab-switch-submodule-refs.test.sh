@@ -5,14 +5,18 @@
 # GhosttyKit download that stops it right after the check: a fetchable pointer passes; a pointer the fork lacks, a
 # host mirror older than the pointer, and an unreachable remote each exit 3 with a TSW line naming which.
 set -euo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../cmux-next/tests/lib/git-fixture.sh"  # drops inherited GIT_DIR/GIT_CONFIG redirects; turns off background maintenance
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../tab-switch.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/tab-switch-submodule-refs.XXXXXX")"
-trap 'rm -rf -- "$tmp"' EXIT
+git_fixture_trap_exit 'rm -rf -- "$tmp"'
 
 home="$tmp/home"
 mkdir -p "$home"
-export HOME="$home" GIT_CONFIG_NOSYSTEM=1
+# The global config is this fake HOME's own file: a runner that exports GIT_CONFIG_GLOBAL=/dev/null (the fleet
+# pool) would otherwise send `git config --global` to /dev/null ("could not lock config file /dev/null").
+export HOME="$home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$home/.gitconfig"
 git config --global user.email t@example.invalid
 git config --global user.name t
 git config --global protocol.file.allow always
@@ -20,18 +24,18 @@ git config --global init.defaultBranch main
 
 # The fork: serves any commit by id (as GitHub does) and partial clones.
 fork="$tmp/fork.git"
-git init -q "$tmp/fork-work"
+git_fixture_init "$tmp/fork-work"
 git -C "$tmp/fork-work" commit -q --allow-empty -m one
 pushed="$(git -C "$tmp/fork-work" rev-parse HEAD)"
 git -C "$tmp/fork-work" commit -q --allow-empty -m two
 newer="$(git -C "$tmp/fork-work" rev-parse HEAD)"
-git clone -q --bare "$tmp/fork-work" "$fork"
+git_fixture_clone --bare "$tmp/fork-work" "$fork"
 git -C "$fork" config uploadpack.allowAnySHA1InWant true
 git -C "$fork" config uploadpack.allowFilter true
 unpushed=0123456789abcdef0123456789abcdef01234567
 # A mirror that stopped before the newer commit.
 mirror="$tmp/mirror.git"
-git clone -q --bare "$tmp/fork-work" "$mirror"
+git_fixture_clone --bare "$tmp/fork-work" "$mirror"
 git -C "$mirror" update-ref refs/heads/main "$pushed"
 git -C "$mirror" reflog expire --expire=now --all
 git -C "$mirror" gc -q --prune=now
@@ -42,6 +46,7 @@ superproject() { # NAME POINTER URL: a repository whose HEAD records ghostty and
   local repo="$tmp/$1"
   mkdir -p "$repo/scripts/measure"
   cp "$script" "$repo/scripts/measure/tab-switch.sh"
+  cp "$(dirname "$script")/remove-scratch.sh" "$repo/scripts/measure/"  # tab-switch.sh sources it
   printf '#!/usr/bin/env bash\necho PAST_CHECK >&2\nexit 97\n' >"$repo/scripts/download-prebuilt-ghosttykit.sh"
   chmod +x "$repo/scripts/download-prebuilt-ghosttykit.sh"
   git -C "$repo" init -q

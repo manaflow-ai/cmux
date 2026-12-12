@@ -48,6 +48,15 @@ final class TerminalEchoPredictor {
         refresh()
     }
 
+    /// Turns prediction on or off (``TerminalSession/predictsLocalEcho``): a fresh engine either way. Off draws
+    /// nothing and takes away what was drawn now; on starts listening again, knowing whether a full-screen program
+    /// owns the screen.
+    func setEnabled(_ enabled: Bool) {
+        engine.set(enabled: enabled, remote: true)
+        if enabled, let surfaceView { engine.seedAlternateScreen(surfaceView.isAlternateScreen) }
+        refresh()
+    }
+
     /// The grid changed under the glyphs (a new PTY grid) with no output lost: what is drawn goes.
     func gridChanged() {
         engine.layoutChanged()
@@ -83,8 +92,12 @@ final class TerminalEchoPredictor {
         }
         let was = drawnLayout
         let colors = colors()
-        overlay.show(layout, cursorCell: cursor.cell, foreground: colors.map { NSColor($0.foreground) } ?? .textColor,
-                     background: colors.map { NSColor($0.background) } ?? .textBackgroundColor)
+        let foreground = colors.map { NSColor($0.foreground) } ?? .textColor
+        let background = colors.map { NSColor($0.background) } ?? .textBackgroundColor
+        let cursorColor = colors?.cursor.map { NSColor($0) } ?? foreground
+        let cursorStyle = engine.cursorStyleOverride ?? GhosttyRuntime.shared.cursorDefaults?.style ?? "block"
+        overlay.show(layout, cursorCell: cursor.cell, foreground: foreground, background: background,
+                     cursorColor: cursorColor, cursorStyle: cursorStyle)
         engine.setDrawing(true)
         if was != layout { onDrawChange?(layout) }
         armExpiry()
@@ -107,6 +120,8 @@ final class TerminalPredictionOverlayView: NSView {
     private var cellWidth: CGFloat = 0
     private var foreground: NSColor = .textColor
     private var background: NSColor = .textBackgroundColor
+    private var cursorColor: NSColor = .textColor
+    private var cursorStyle: String = "block"
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -129,15 +144,18 @@ final class TerminalPredictionOverlayView: NSView {
     }
 
     /// `cursorCell`: the live cursor's cell in the surface view's coordinates.
-    func show(_ layout: TerminalEchoPrediction.Layout, cursorCell: CGRect, foreground: NSColor, background: NSColor) {
+    func show(_ layout: TerminalEchoPrediction.Layout, cursorCell: CGRect, foreground: NSColor, background: NSColor,
+              cursorColor: NSColor, cursorStyle: String) {
         let frame = CGRect(x: cursorCell.minX + CGFloat(layout.leadingOffset) * cursorCell.width, y: cursorCell.minY,
                            width: CGFloat(layout.cellCount) * cursorCell.width, height: cursorCell.height)
         let same = !isHidden && self.layout == layout && self.frame == frame && self.foreground == foreground
-            && self.background == background
+            && self.background == background && self.cursorColor == cursorColor && self.cursorStyle == cursorStyle
         guard !same else { return }
         self.layout = layout
         self.foreground = foreground
         self.background = background
+        self.cursorColor = cursorColor
+        self.cursorStyle = cursorStyle
         cellWidth = cursorCell.width
         self.frame = frame
         isHidden = false
@@ -157,8 +175,21 @@ final class TerminalPredictionOverlayView: NSView {
             (String(UnicodeScalar(glyph.character)) as NSString).draw(at: CGPoint(x: x, y: baseline), withAttributes: attributes)
         }
         if let caret = layout.caretOffset {
-            context.setFillColor(foreground.cgColor)
-            context.fill(CGRect(x: CGFloat(caret - layout.leadingOffset) * cellWidth, y: 0, width: cellWidth, height: bounds.height))
+            let x = CGFloat(caret - layout.leadingOffset) * cellWidth
+            context.setFillColor(cursorColor.cgColor)
+            switch cursorStyle {
+            case "bar":
+                let width = max(1.5, min(2, cellWidth * 0.2))
+                context.fill(CGRect(x: x, y: 0, width: width, height: bounds.height))
+            case "underline":
+                context.fill(CGRect(x: x, y: 0, width: cellWidth, height: 2))
+            case "block_hollow":
+                context.setStrokeColor(cursorColor.cgColor)
+                context.setLineWidth(1)
+                context.stroke(CGRect(x: x + 0.5, y: 0.5, width: max(0, cellWidth - 1), height: max(0, bounds.height - 1)))
+            default:
+                context.fill(CGRect(x: x, y: 0, width: cellWidth, height: bounds.height))
+            }
         }
     }
 

@@ -68,14 +68,17 @@ scanners judged, through guardrails; own_pair). A push rebased onto origin/feat-
 counts from where HEAD meets it, a second push from its old remote head. Everything others landed is in that
 base, so it never refuses a push, never cancels the push's own rise (an upstream drop that came in through a
 merge is not the push's) and never lends the push an exception. The count rule, the record rule, the
-exceptions the push adds and every rule module read that one range.
+exceptions the push adds and every rule module read that one range. A branch stacked on another open PR
+(push_range.stacked_parents; #77041 on #77011, 2026-12-07) counts from its base with the parent's head merged in
+(stacked_base), so growth it carries as the parent has it is the parent's and its own still refuses; when that
+merge conflicts, the parent's own refusals are taken off word for word (take_off_stacked).
 
 When a count drops, it passes, and prints `lower plans/cmux-next/arch-ratchet.json:
 scripts/cmux-next/arch-ratchet.py --update` with the rows the pushed json leaves stale, judged over the
 range (none when the push carries an `--update` measured after the drop; see
 stale_rows for the one case it can still name wrongly). An internal error prints a warning and lets the
-push through (fail open). Never runs
-under GitHub Actions (Lawrence 2026-10-23: no new CI gates, nothing that slows pushes). Its cost is the files
+push through (fail open). Never runs under GitHub Actions (Lawrence 2026-10-23: no new CI gates and nothing that slows
+pushes; the CI part was lifted 2026-11-18). Its cost is the files
 it reads: the changed files, and for a type lookup the declaring and mentioning files, each analyzed once per
 content (arch_counts.FactsCache); the report prints the count. Measured 2026-10-23 at load 50-70 (method v3,
 before the v4 observer count): an 80-file cross-package move about 2 s warm, 8 s on the first run after
@@ -103,7 +106,8 @@ ran the installer (a `wt` mirror, a lane VM, whose `git push` goes through lane-
 landed on feat-cmux-next: 60 "base red" arch fixes in the 7 days to 2026-11-05, each a lane moving another PR's
 App lines out (#35386 took back +26 from #35294, pushed from a lane VM; the ratchet refuses that commit in 7 s).
 The fleet's global pre-push hook (leo-workspace tools/git-hooks/pre-push) runs `--pre-push` for a push to
-manaflow-ai/cmux when the clone has no cmux pre-push hook of its own. Still no CI job (Lawrence 2026-10-23).
+manaflow-ai/cmux when the clone has no cmux pre-push hook of its own. Still no CI job (Lawrence 2026-10-23,
+since lifted).
 """
 
 from __future__ import annotations
@@ -123,7 +127,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RULES_DIR = HERE / "arch_rules"
-UPSTREAM = "origin/feat-cmux-next"
+# The full remote-tracking name, never `origin/feat-cmux-next`: git reads a short name as a local branch of that
+# name (refs/heads/origin/feat-cmux-next, which some tool creates) when one exists (push_range.UPSTREAM).
+UPSTREAM = "refs/remotes/origin/feat-cmux-next"
+
+
+def shown(ref: str) -> str:
+    """REF as messages print it: `refs/remotes/origin/x` -> `origin/x`."""
+    return ref.removeprefix("refs/remotes/")
+
+
 UPDATE_HINT = "lower plans/cmux-next/arch-ratchet.json: scripts/cmux-next/arch-ratchet.py --update"
 RECORD_ROW = "arch_ratchet_json"  # the refusal id of rule 2 (the record's own totals)
 # One dated exception per file (<id>.json), read with the json's `exceptions` list as one list: two pushes that each
@@ -321,7 +334,9 @@ def own_pair(own) -> tuple[str, str]:
     OWN.before (what the branch's old remote head already had, which the gate and guardrails take off a merge)
     is not taken off here: commits of the pushed branch that an earlier push sent count again in a merge push,
     as they do after a rebase (3f25c6b0fc2: the branch lands as one change, and a rule module's refusal has no
-    key to match across ranges)."""
+    key to match across ranges). A stacked parent PR's range (OWN.stacked) is the one exception: push_refusals
+    counts from the base with the parent's head merged in (stacked_base), else takes the parent's refusals off
+    word for word (take_off_stacked)."""
     return own.base, own.head
 
 
@@ -930,11 +945,67 @@ def push_refusals(repo: Path, ranges: list,
     never a gate) reads the refusals from here to name each one as a warning."""
     rules, warnings = load_rules()
     refusals, notes = [], [f"arch-ratchet: WARNING: {w}" for w in warnings]
-    for own in load_push_range().as_own_ranges(repo, ranges, upstream_ref):
-        got, extra = check_own(repo, *own_pair(own), rules, upstream_ref)
+    push_range = load_push_range()
+    for own in push_range.as_own_ranges(repo, ranges, upstream_ref):
+        base, head = own_pair(own)
+        stacked = tuple(getattr(own, "stacked", ()) or ())
+        merged = stacked_base(repo, base, stacked) if stacked else None
+        if merged:
+            notes.append(f"arch-ratchet: counted over {base[:11]} with the stacked parent's "
+                         + ", ".join(tip[:11] for _, tip in stacked) + f" merged in ({merged[:11]})")
+        got, extra = check_own(repo, merged or base, head, rules, upstream_ref)
+        if stacked and not merged:
+            got, extra = take_off_stacked(repo, own, got, extra, rules, upstream_ref, push_range)
         refusals += got
         notes += extra
     return refusals, notes
+
+
+def stacked_base(repo: Path, base: str, stacked) -> str | None:
+    """A commit (never a ref) whose tree is BASE with the head of every stacked parent range (OwnRange.stacked)
+    merged in, by `git merge-tree --write-tree`: counted from it, a branch stacked on another PR owns what it adds
+    over the parent's head and the upstream together, so a file it carries as the parent has it counts zero and its
+    own growth counts in full. None when a merge conflicts or git cannot say (take_off_stacked answers then). Its
+    author, committer and dates are fixed, so the same merge is the same commit (the facts cache keys by it)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    env.update(GIT_AUTHOR_NAME="arch-ratchet", GIT_AUTHOR_EMAIL="arch-ratchet@localhost",
+               GIT_COMMITTER_NAME="arch-ratchet", GIT_COMMITTER_EMAIL="arch-ratchet@localhost",
+               GIT_AUTHOR_DATE="1700000000 +0000", GIT_COMMITTER_DATE="1700000000 +0000")
+    merged = base
+    for _start, tip in stacked:
+        tree = subprocess.run(["git", "-C", str(repo), "merge-tree", "--write-tree", "--no-messages", merged, tip],
+                              capture_output=True, text=True, env=env)
+        lines = tree.stdout.split()
+        if tree.returncode != 0 or not lines:
+            return None
+        commit = subprocess.run(["git", "-C", str(repo), "commit-tree", lines[0], "-p", merged, "-p", tip,
+                                 "-m", "arch-ratchet: the base with a stacked parent merged in"],
+                                capture_output=True, text=True, env=env)
+        if commit.returncode != 0 or not commit.stdout.strip():
+            return None
+        merged = commit.stdout.strip()
+    return merged if merged != base else None
+
+
+def take_off_stacked(repo: Path, own, got: list[tuple[str, str]], notes: list[str], rules, upstream_ref: str,
+                     push_range) -> tuple[list[tuple[str, str]], list[str]]:
+    """GOT (the refusals over OWN's base..head) less those its stacked parent PR's own range gives word for word
+    (OwnRange.stacked, push_range.stacked_parents): a parent's growth that HEAD carries as the parent has it is the
+    parent's, judged on its push. A refusal matches only when its row, count and every site line are the same, so
+    the push's own growth in the same row (a larger count, another site) still refuses, with the parent's sites
+    shown beside it."""
+    stacked = tuple(getattr(own, "stacked", ()) or ())
+    if not got or not stacked:
+        return got, notes
+    parents: list[tuple[str, str]] = []
+    for base, head in stacked:
+        parents += check_own(repo, base, head, rules, upstream_ref)[0]
+    kept = push_range.less(got, [parents])
+    if len(kept) < len(got):
+        notes = notes + [f"arch-ratchet: {len(got) - len(kept)} refusal(s) are the stacked parent's own (what "
+                         + ", ".join(f"{h[:11]} adds over {b[:11]}" for b, h in stacked)
+                         + "), not this push's"]
+    return kept, notes
 
 
 def run_push(repo: Path, ranges: list, upstream_ref: str = UPSTREAM,
@@ -1015,6 +1086,22 @@ def commit_rises(repo: Path, sha: str, rows: set[str]) -> dict[str, int] | None:
     return {row: delta.total(row) for row in rows}
 
 
+def prefetch_range(repo: Path, since: str, until: str, paths: list[str]) -> int:
+    """Fetch every blob raised_by's walk of SINCE..UNTIL reads in one fetch, and return how many the clone lacked:
+    each commit's changed files under PATHS at both ends (`log --raw`) and PATHS at SINCE. Read commit by commit, a
+    blobless checkout fetched them one at a time, a pack each, into the host's shared wt mirror (fs-agent-lane-10,
+    2026-11-24: 2372 packs in an hour)."""
+    blobs: set[str] = set()
+    code, raw = git(repo, "log", "--no-merges", "--raw", "--no-abbrev", "--format=", f"{since}..{until}", "--", *paths)
+    if code == 0:
+        blobs |= {oid for line in raw.splitlines() if line.startswith(":") for oid in line.split()[2:4]}
+    code, listed = git(repo, "ls-tree", "-r", "--format=%(objecttype) %(objectname)", since, "--",
+                       *[p for p in paths if not p.startswith(":(")])  # ls-tree takes no pathspec magic
+    if code == 0:
+        blobs |= {line.split()[1] for line in listed.splitlines() if line.startswith("blob ")}
+    return load_counts().Git(repo).fetch_missing(blobs)
+
+
 def raised_by(repo: Path, since: str, until: str, rows: set[str]) -> dict[str, list[tuple[str, int, str]]]:
     """{row: [(sha, rise, "author: subject")]} of the non-merge commits in SINCE..UNTIL that raised a row.
 
@@ -1038,6 +1125,8 @@ def raised_by(repo: Path, since: str, until: str, rows: set[str]) -> dict[str, l
     code, out = git(repo, "log", "--no-merges", "--reverse", "--format=%H%x1f%an%x1f%s", f"{since}..{until}", "--", *paths)
     if code != 0:
         return found
+    if counts.Git(repo).remote():
+        prefetch_range(repo, since, until, paths)
     for line in out.splitlines():
         sha, author, subject = (line.split("\x1f") + ["", ""])[:3]
         rises = commit_rises(repo, sha, rows)
@@ -1089,7 +1178,7 @@ def audit_lines(result: dict) -> list[str]:
     if result.get("orphaned"):
         anchor = result.get("anchored_at")
         escapes = [f"arch-ratchet audit at {result['sha'][:11]}: measured_sha {str(result['recorded_sha'])[:11]} is not "
-                   f"on {UPSTREAM} (a squash orphaned it), so --update refuses; rerun it with "
+                   f"on {shown(UPSTREAM)} (a squash orphaned it), so --update refuses; rerun it with "
                    + (f"--anchor {anchor}" if anchor else "an --anchor it names")] + escapes
     if not result["over"]:
         return [f"arch-ratchet audit at {result['sha'][:11]}: every ratcheted row is at or under arch-ratchet.json "
@@ -1100,7 +1189,7 @@ def audit_lines(result: dict) -> list[str]:
         lines.append(f"arch-ratchet audit at {result['sha'][:11]}: {row_id} {entry['now']} over the recorded "
                      f"{entry['recorded']} (+{entry['now'] - entry['recorded']} since "
                      f"{str(result['recorded_sha'])[:11]}"
-                     + (f", not on {UPSTREAM}: counted from {result['anchored_at'][:11]}" if result.get("anchored_at") else "")
+                     + (f", not on {shown(UPSTREAM)}: counted from {result['anchored_at'][:11]}" if result.get("anchored_at") else "")
                      + f"); raised by {by}")
     return lines
 
@@ -1273,25 +1362,32 @@ def update(repo: Path, rev: str = "HEAD", upstream_ref: str = UPSTREAM, anchor: 
     reanchor = None
     if anchor is not None or unreachable_record(repo, since, sha, upstream_ref):
         if not since or not unreachable_record(repo, since, sha, upstream_ref):
-            print(f"arch-ratchet: --update refused: --anchor is only for a measured_sha that is not on {upstream_ref}; "
+            print(f"arch-ratchet: --update refused: --anchor is only for a measured_sha that is not on {shown(upstream_ref)}; "
                   f"{str(since)[:11]} is (or there is no record): rerun without --anchor")
             return 1
         if anchor is not None and not counts.SHA.fullmatch(anchor):  # a ref name; a full sha is never looked up
             anchor = git(repo, "rev-parse", "--verify", "--quiet", f"{anchor}^{{commit}}")[1] or anchor
+        if anchor is None:
+            # The refusal's own first candidate is the deterministic next step: take it instead of printing it
+            # (Leo, 2026-12-06: "what if we just had more automated routing"; cmux#74929 stalled on this rerun).
+            anchor = next((candidate for candidate, _ in anchor_candidates(repo, since, upstream_ref)
+                           if valid_anchor(repo, since, candidate, upstream_ref)), None)
+            if anchor:
+                print(f"arch-ratchet: no --anchor given: taking {anchor[:11]}, the first commit to count from")
         if anchor is None or not valid_anchor(repo, since, anchor, upstream_ref):
             print(f"arch-ratchet: --update refused: {path.name} not written. Its measured_sha {since} is not a "
-                  f"commit of {upstream_ref} (a squash or rebase orphaned the commit --update measured), so no rise "
-                  "since it can be attributed" + (f"; --anchor {anchor} is not a commit of {upstream_ref} whose json "
+                  f"commit of {shown(upstream_ref)} (a squash or rebase orphaned the commit --update measured), so no rise "
+                  "since it can be attributed" + (f"; --anchor {anchor} is not a commit of {shown(upstream_ref)} whose json "
                                                    "records it, nor their merge base" if anchor else "") + ". Recover "
                   "by counting from a commit that carries those totals:")
             options = anchor_candidates(repo, since, upstream_ref)
             for candidate, why in options:
                 print(f"  scripts/cmux-next/arch-ratchet.py --update --rev {rev} --anchor {candidate}   # {why}")
             if not options:
-                print(f"  none found: no commit of {upstream_ref} records it. Fetch {upstream_ref} and retry; failing "
+                print(f"  none found: no commit of {shown(upstream_ref)} records it. Fetch {shown(upstream_ref)} and retry; failing "
                       "that, tell the Performance Lead (the record must be re-measured by hand review)")
             return 1
-        print(f"arch-ratchet: measured_sha {since[:11]} is not on {upstream_ref}: counting from {anchor[:11]} "
+        print(f"arch-ratchet: measured_sha {since[:11]} is not on {shown(upstream_ref)}: counting from {anchor[:11]} "
               "(--anchor), recorded in `reanchor`")
         reanchor, since = {"measured_sha": since, "at": anchor}, anchor_boundary(repo, since, anchor)
     # A blocking escape is never recorded as someone else's debt: a rise needs a reviewed exception, wherever it landed.
@@ -1302,11 +1398,11 @@ def update(repo: Path, rev: str = "HEAD", upstream_ref: str = UPSTREAM, anchor: 
     if local:
         culprits = raised_by(repo, since, sha, set(local)) if since else {}
         print(f"arch-ratchet: --update refused: {path.name} not written. These ratcheted totals rose past "
-              f"the pending exceptions in commits that are not on {upstream_ref}:")
+              f"the pending exceptions in commits that are not on {shown(upstream_ref)}:")
         for row_id, n in sorted(local.items()):
             was, total = uncovered[row_id]
             print(f"  {row_id}: recorded {was} at {str(since)[:11]}, now {total} (+{total - was}; pending exceptions "
-                  f"allow {allow.get(row_id, 0)}" + (f", {landed[row_id]} already on {upstream_ref}" if landed.get(row_id) else "")
+                  f"allow {allow.get(row_id, 0)}" + (f", {landed[row_id]} already on {shown(upstream_ref)}" if landed.get(row_id) else "")
                   + ")")
             for c, r, t in culprits.get(row_id, []):
                 print(f"    raised by {c[:11]} +{r} {t}")
@@ -1318,11 +1414,11 @@ def update(repo: Path, rev: str = "HEAD", upstream_ref: str = UPSTREAM, anchor: 
     today = datetime.date.today().isoformat()
     for row_id, n in sorted(excess.items()):
         shas = [c for c, _, _ in named[row_id]]
-        print(f"arch-ratchet: WARNING: {row_id} rose {n} past the record in commits already on {upstream_ref} "
+        print(f"arch-ratchet: WARNING: {row_id} rose {n} past the record in commits already on {shown(upstream_ref)} "
               f"(not this push's debt; recorded with a generated entry): "
               + "; ".join(f"{c[:11]} +{r} {t[:60]}" for c, r, t in named[row_id]))
         exceptions.append({"date": today, "row": row_id, "allow": n,
-                           "why": f"generated by --update: the rise landed on {upstream_ref} past the hook",
+                           "why": f"generated by --update: the rise landed on {shown(upstream_ref)} past the hook",
                            "raised_by": shas, "applied_sha": sha})
     data = counts.record(sha, now, lay, exceptions, escape_reviews_of(old))
     if reanchor:
@@ -1379,6 +1475,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="judge the refs of git's pre-push stdin (REMOTE: the hook's first argument)")
     args = parser.parse_args(argv)
     repo = Path(args.repo).resolve() if args.repo else Path(git(Path.cwd(), "rev-parse", "--show-toplevel")[1])
+    # `--upstream origin/x` names the remote-tracking ref even beside a local branch `origin/x` (see UPSTREAM).
+    if not args.upstream.startswith("refs/") and git(
+            repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/{args.upstream}^{{commit}}")[0] == 0:
+        args.upstream = f"refs/remotes/{args.upstream}"
     if args.list_rules:
         counts = load_counts()
         for row in counts.ROWS:
@@ -1408,7 +1508,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         push_range = load_push_range()
         own = (push_range.given_range(repo, args.base, head) if args.base
-               else push_range.manual_range(repo, head, args.upstream))
+               else push_range.manual_range(repo, head, args.upstream, local_ref=args.head))
     except ValueError as error:
         print(f"arch-ratchet: {error}", file=sys.stderr)
         return 2

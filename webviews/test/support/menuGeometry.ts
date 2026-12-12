@@ -1,8 +1,8 @@
 // l10n-allow-file: browser test diagnostics, not shipped UI.
 // The geometry of every open menu in a page, measured in a real browser, and the menu rule it is held
 // to (leo-workspace design/menus.md; design/grid.md 5.3; schemas/menu-metrics). Leo, 2026-10-30:
-// "look for wastage"; 2026-10-22: "THERE'S SO MUCH BULLSHIT PADDING AND WHATNOT LIKE ALL OVER THE
-// FUCKIGN PLACE"; 2026-10-29: "misaligned checkmark :( can we all audit the checkmarks and whatnot".
+// "look for wastage"; 2026-10-22: "There's so much nonsense padding and whatnot like all over the
+// PLACE"; 2026-10-29: "misaligned checkmark :( can we all audit the checkmarks and whatnot".
 //
 // - One text line per menu: every row's label starts at the same x, from the popup's left edge.
 // - That x is AppKit's: 15 (no state column, no icons), 22 (a state column), or the icon column + 20

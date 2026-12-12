@@ -9,7 +9,7 @@ viewport (`debug.surfaces` text) and the daemon's screen and history (`cmux term
 `history read`). It also presses Cmd-=, Cmd-0, Cmd-Up and Cmd-Shift-G in the terminal and prints
 which owner took each key (`debug.key` handled_by / action / trace), checks the keys the terminal
 shortcut audit fixed (Cmd-Return, Cmd-Option-W, Cmd-Option-Shift-W, Cmd-C with and without a
-selection, Cmd-[ / Cmd-] focus history; plans/cmux-next/terminal-shortcuts.md) and lists the owner of every other terminal key
+selection, Cmd-[ / Cmd-] with no default; plans/cmux-next/terminal-shortcuts.md) and lists the owner of every other terminal key
 of that table (OWNER lines).
 
 On exit it quits the app with the debug.quit end-sessions fixture, stops the tag's cmux-tui session and kills any
@@ -20,6 +20,7 @@ Usage: terminal-keys-e2e.py --tag <tag> --app PATH [--out DIR]
 import argparse, glob, json, os, re, signal, socket, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
+from state_wait import wait_stable  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -117,6 +118,12 @@ def numbers(text):
     return {int(n) for n in re.findall(r"(?m)^\s*(\d{1,3})\s*$", text)}
 
 
+def shell_prompts():
+    """Every terminal pane shows its shell prompt (some text)."""
+    if not wait(lambda: all(viewport(p["pane"]).strip() for p in panes() if p.get("kind") == "terminal"), 20, step=0.1):
+        print("a terminal shows no shell prompt", flush=True)
+
+
 def key(name, modifiers):
     return rpc("debug.key", {"key": name, "modifiers": modifiers})
 
@@ -141,7 +148,8 @@ def clear_check(label, ref):
     screen_before, history_before = daemon_text(ref) if ref else ("", "")
     before = numbers(viewport(key_))
     reply = key("k", ["cmd"])
-    time.sleep(1.5)  # test harness: let the clear render and reach the daemon
+    # The clear renders and reaches the daemon: no numbered lines left in the viewport or the daemon's text.
+    wait(lambda: not numbers(viewport(key_)) and not (ref and any(numbers(text) for text in daemon_text(ref))), 10, step=0.1)
     after_view = numbers(viewport(key_))
     screen_after, history_after = daemon_text(ref) if ref else ("", "")
     print(f"--- {label}: debug.key {json.dumps(reply)[:400]}", flush=True)
@@ -189,7 +197,7 @@ def shortcut_checks():
         reply = key(name, mods)
         row(f"terminal {label}", "the program gets it (no action, no Ghostty binding)", owner(reply),
             not reply.get("action") and "Ghostty binding no" in str(reply.get("trace")))
-    time.sleep(1)  # test harness: a close would land now
+    time.sleep(1)  # sleep-ok: an observation window for something that must not happen (a close would land now)
     row("nothing closed", f"{windows} windows, {tabs} panes",
         f"{len((rpc('debug.windows') or {}).get('windows') or [])} windows, {len(panes())} panes",
         len((rpc("debug.windows") or {}).get("windows") or []) == windows and len(panes()) == tabs)
@@ -203,15 +211,19 @@ def shortcut_checks():
     print("Cmd-A:", owner(reply), flush=True)
     reply = key("c", ["cmd"])
     row("terminal Cmd-C after Cmd-A", "action terminalCopy", owner(reply), reply.get("action") == "terminalCopy")
-    # Cmd-[ / Cmd-]: focus history Back / Forward in a terminal (chief decision, as the shipping
-    # cmux); Ghostty's goto_split default and the browser-only consume no longer take them.
-    for name, label, action in [("[", "Cmd-[", "focusHistoryBack"), ("]", "Cmd-]", "focusHistoryForward")]:
+    # Cmd-[ / Cmd-]: no default in a terminal (Lawrence 2026-12-06). Not Go Back / Go Forward since
+    # 2026-12-02 (Opt-Cmd-, / . are), and cmux unbinds Ghostty's super+[ / super+] goto_split defaults.
+    for name, label in [("[", "Cmd-["), ("]", "Cmd-]")]:
         report, text = resolve("cmd+" + name)
         print(f"resolve {label}: {text}", flush=True)
+        before = (focused_pane() or {}).get("pane")
         reply = key(name, ["cmd"])
-        row(f"terminal {label}", f"{action} (run, or refused when the trail has no step)", owner(reply),
-            action in (reply.get("action"), reply.get("refused_action")))
-        time.sleep(1)  # test harness: a focus move settles
+        taken = {reply.get("action"), reply.get("refused_action")} - {None}
+        # Ghostty's goto_split runs inside the terminal surface and sets no action: the focused pane
+        # is what shows it. A move would show within the bound; none must come.
+        moved = wait(lambda: (focused_pane() or {}).get("pane") != before, 1, step=0.1)
+        row(f"terminal {label}", "no default action and no pane focus move", f"{owner(reply)}, moved={moved}",
+            not taken and not moved)
     # Owner listing (no assertion): what takes each terminal key today, for the audit table.
     for name, mods, label in [
         ("a", ["cmd"], "Cmd-A"), ("k", ["cmd", "shift"], "Cmd-Shift-K"),
@@ -300,7 +312,7 @@ def main():
             break
     if not wait(lambda: (focused_pane() or {}).get("kind") == "terminal", 30):
         print("panes:", json.dumps(panes())[:1500], flush=True)
-    time.sleep(2)  # test harness: shell prompt
+    shell_prompts()
     clear_check("single terminal", terminal.group(1) if terminal else "")
     before = terminal_ids()
     print("splitRight:", rpc("action.run", {"action": "splitRight"}), flush=True)
@@ -310,12 +322,14 @@ def main():
         print("newSurface in split:", rpc("action.run", {"action": "newSurface"}), flush=True)
         new = wait(lambda: terminal_ids() - before, 20)
     wait(lambda: (focused_pane() or {}).get("kind") == "terminal" and len(panes()) >= 2, 30)
-    time.sleep(2)  # test harness: shell prompt
+    shell_prompts()
     # Automation never moves focus: the original terminal keeps it, now inside a split.
     clear_check("split terminal (left, focused)", terminal.group(1) if terminal else "")
     # The user's Cmd-Option-Right moves focus to the new split; Cmd-K clears that one.
+    left = (focused_pane() or {}).get("pane")
     print("focus right:", key("right", ["cmd", "option"]).get("action"), flush=True)
-    time.sleep(1)  # test harness: focus settles
+    if not wait(lambda: (focused_pane() or {}).get("pane") not in (None, left), 10, step=0.1):
+        print("focus did not move off the left split", flush=True)
     clear_check("split terminal (right)", sorted(new)[0] if new else "")
     for name, mods, label in [("=", ["cmd"], "Cmd-="), ("0", ["cmd"], "Cmd-0"), ("up", ["cmd"], "Cmd-Up"),
                               ("g", ["cmd", "shift"], "Cmd-Shift-G"), ("left", ["option"], "Option-Left")]:
@@ -326,14 +340,17 @@ def main():
         row(f"terminal {label}", "the terminal (Ghostty, or terminal.*FontSize) gets it", owner, ok)
     shortcut_checks()
     print("newAgentChat:", rpc("action.run", {"action": "palette.newAgentChat"}), flush=True)
-    time.sleep(2)  # test harness: a new chat may open in a new workspace (L3)
+    # A new chat may open in a new workspace (L3): the loop below looks there when it is not focused here.
+    wait(lambda: (focused_pane() or {}).get("kind") == "agent", 5, step=0.1)
     for index in range(1, 10):
         if (focused_pane() or {}).get("kind") == "agent":
             break
         rpc("action.run", {"action": "selectWorkspaceByNumber", "args": {"index": index}})
         wait(lambda: (focused_pane() or {}).get("kind") == "agent", 3)
     wait(lambda: (focused_pane() or {}).get("kind") not in (None, "terminal"), 30)
-    time.sleep(3)  # test harness: the agent page loads
+    # The agent page loads: the focused pane stops changing.
+    wait_stable(lambda: json.dumps(focused_pane(), sort_keys=True), "the agent page", timeout=15, interval=0.25, reads=6,
+                raise_on_timeout=False)
     pane = focused_pane() or {}
     reply = key("k", ["cmd"])
     row("agent composer Cmd-K", "no cmux action", f"focused={pane.get('kind')} handled_by={reply.get('handled_by')} action={reply.get('action')}",

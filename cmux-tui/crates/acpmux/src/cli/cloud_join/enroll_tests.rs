@@ -203,7 +203,7 @@ async fn a_copied_home_enrolls_as_itself_and_never_revokes_the_original() {
     let home = tempfile::tempdir().unwrap();
     joined(home.path(), |r| r.host_fingerprint = Some("box-original".into()));
     let original_key =
-        crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap().public_key_b64();
+        crate::mesh_node_key::load_or_create_at(home.path()).unwrap().public_key_b64();
     let port = FakeHub::at(home.path());
     // The original box's live row carries the copied key.
     *port.rows.lock().unwrap() = vec![("machine_old".into(), original_key.clone(), false)];
@@ -277,7 +277,7 @@ async fn a_join_in_another_team_stays_unless_signing_in_made_it_and_the_token_na
 #[tokio::test]
 async fn only_the_row_a_sign_out_left_is_revoked_before_enrolling() {
     let home = tempfile::tempdir().unwrap();
-    let key = crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap().public_key_b64();
+    let key = crate::mesh_node_key::load_or_create_at(home.path()).unwrap().public_key_b64();
     let port = FakeHub::at(home.path());
     *port.rows.lock().unwrap() = vec![
         ("machine_lost".into(), "old-key".into(), false),
@@ -413,6 +413,26 @@ fn pending_join_as(home: &Path, credential: &str, joined_by: Option<&str>, finge
         true,
     )
     .unwrap();
+}
+
+#[tokio::test]
+async fn a_sign_in_sets_aside_another_accounts_pending_join_before_redeeming() {
+    // user_me's proposal is left pending (its sign-out never reached acpmux); user_other signs in.
+    let home = tempfile::tempdir().unwrap();
+    pending_join(home.path(), Some(JOINED_BY_SIGN_IN), "box-a");
+    let port = FakeHub::at(home.path());
+    let outcome =
+        enroll_at(home.path(), HUB, "box", Some("user_other"), Some("box-a"), &port).await;
+    assert_eq!(outcome, EnrollOutcome::Joined);
+    assert!(!home.path().join("machine-join.pending.json").exists());
+    assert_eq!(queued_credentials(home.path()), vec!["cmm_pending".to_owned()]);
+    // The same account's own proposal is left for its join to finish.
+    let home = tempfile::tempdir().unwrap();
+    pending_join(home.path(), Some(JOINED_BY_SIGN_IN), "box-a");
+    let port = FakeHub::at(home.path());
+    assert_eq!(enroll(home.path(), &port).await, EnrollOutcome::Joined);
+    assert!(home.path().join("machine-join.pending.json").exists());
+    assert!(queued_credentials(home.path()).is_empty());
 }
 
 #[tokio::test]
@@ -805,7 +825,7 @@ async fn a_join_credential_relay_for_another_hub_survives_a_sign_out_of_the_auto
 async fn a_node_key_from_before_sign_in_survives_sign_out_and_a_restart() {
     let key = |home: &Path| std::fs::read(home.join("node.wg.key")).ok();
     let home = tempfile::tempdir().unwrap();
-    crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap();
+    crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
     let before = key(home.path());
     let port = FakeHub::at(home.path());
     assert_eq!(enroll(home.path(), &port).await, EnrollOutcome::Joined);

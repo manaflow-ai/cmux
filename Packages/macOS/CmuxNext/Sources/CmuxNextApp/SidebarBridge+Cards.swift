@@ -19,7 +19,7 @@ extension SidebarBridge {
         let priority = SidebarPriorityFeed(services: services).start(container.sidebarView, approvals: SidebarApprovals(environment: QuitAgents.environment(services)))
         let updateButton = SidebarCardFeed.followAvailableUpdate(container.sidebarView, updater: services.updater)
         let document: @MainActor @Sendable () -> SidebarDocStore? = { [weak services] in services?.sidebarDoc.store }
-        cardsObservation = SidebarCardFeed.start(model: model, updater: services.updater, window: state, document: document, registry: services.registry, settings: services.settings, asks: services.machineAsks, restoring: { [weak services] in services?.daemon.recovery.restoringText })
+        cardsObservation = SidebarCardFeed.start(model: model, updater: services.updater, window: state, document: document, registry: services.registry, settings: services.settings, asks: services.machineAsks, restoring: { [weak services] in services?.daemon.recovery.restoringCardText })
             .cancelling(nowPlaying).cancelling(priority).cancelling(updateButton)
     }
 }
@@ -44,35 +44,28 @@ enum SidebarCardFeed {
     /// `document`): one task, so the bridge cancels both together. `registry` gives the tip card its action's shortcut.
     static func start(model: SidebarModel, updater: UpdaterService, window: WindowState?,
                       document: @escaping @MainActor @Sendable () -> SidebarDocStore?, registry: ActionRegistry? = nil,
-                      settings: SettingsController? = nil, asks: SidebarAsks? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil) -> Task<Void, Never> {
+                      settings: SettingsController? = nil, asks: SidebarAsks? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil, additionalTopItems: @escaping @MainActor @Sendable () -> [SidebarTransientItem] = { [] }) -> Task<Void, Never> {
         let cards = start(model: model, updater: updater, registry: registry, asks: asks, restoring: restoring)
         guard window != nil else { return cards }
-        let whatsNew = model.followTopItems(document: document)
+        let whatsNew = model.followTopItems(document: document, additional: additionalTopItems)
         return Task { await withTaskCancellationHandler { await cards.value } onCancel: { cards.cancel(); whatsNew.cancel() } }
     }
 
     static func start(model: SidebarModel, updater: UpdaterService, registry: ActionRegistry? = nil, asks: SidebarAsks? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil) -> Task<Void, Never> {
-        model.updatedCard = updatedCard(updater) // before the window's first frame (relaunch layout shifts)
-        return Task {
-            for await (card, updated, notice) in ObservationStream({ () -> (SidebarUpdateCard?, SidebarUpdatedCard?, SidebarNoticeCard?) in
-                (updateCard(updater), updatedCard(updater), asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0, withDetails: true) } ?? noticeCard(updater, registry: registry))
-            }) {
-                if model.updateCard != card { model.updateCard = card }
-                if model.updatedCard != updated { model.updatedCard = updated }
-                if model.noticeCard != notice { model.noticeCard = notice }
-            }
-        }
+        let (initial, later) = ObservationStream.current { (updateCard(updater), updatedCard(updater), asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0) } ?? noticeCard(updater, registry: registry)) }
+        applyCards(initial, to: model)
+        return Task { for await next in later { applyCards(next, to: model) } }
+    }
+
+    private static func applyCards(_ next: (SidebarUpdateCard?, SidebarUpdatedCard?, SidebarNoticeCard?), to model: SidebarModel) {
+        if model.updateCard != next.0 { model.updateCard = next.0 }; if model.updatedCard != next.1 { model.updatedCard = next.1 }; if model.noticeCard != next.2 { model.noticeCard = next.2 }
     }
 
     /// The sidebar footer's quiet Update Available button (``UpdaterService/availableButton``) on `view`
     /// until the task is cancelled (the window's sidebar bridge owns it).
     static func followAvailableUpdate(_ view: SidebarView, updater: UpdaterService) -> Task<Void, Never> {
-        // task-owner: the sidebar bridge (cancelled with the cards); event-driven (Observation).
-        Task { [weak view] in
-            for await button in ObservationStream({ updater.availableButton }) {
-                view?.showUpdateAvailable(button?.label)
-            }
-        }
+        let (initial, later) = ObservationStream.current { updater.availableButton }; view.showUpdateAvailable(initial?.label)
+        return Task { [weak view] in for await button in later { view?.showUpdateAvailable(button?.label) } }
     }
 
     /// The bottom-left cards' intents (UPDATE-CARD, BOTTOM-LEFT-CARDS K1): the
@@ -91,7 +84,7 @@ enum SidebarCardFeed {
         case .noticeAction(UpdaterService.starCardID, let action): services.updater.starCardAction(action)
         case .dismissNotice(UpdaterService.starCardID): services.updater.starPromptFinished(starred: false)
         case .noticeAction(let card, let action) where !services.machineAsks.answer(card, action: action):
-            noticeAction(card, action, updater: services.updater, open: { openUpdateLink($0, services: services) })
+            noticeAction(card, action, updater: services.updater, registry: services.registry, open: { openUpdateLink($0, services: services) })
         case .dismissNotice(let card) where !services.machineAsks.answer(card, action: nil): dismissNotice(card, updater: services.updater)
         case .openWhatsNew, .dismissUpdated: route(intent, registry: services.registry, updater: services.updater)
         // The media card's x runs the menu's and the palette's Hide (one action, u2437).
@@ -139,16 +132,26 @@ enum SidebarCardFeed {
 
     /// A notice button: the update status's actions (Release Notes is a link `open` shows like a popover
     /// link), the update cards' x menu, Use Real Feed, an announcement's Try It, a tip's Try It and x menu.
-    static func noticeAction(_ card: String, _ action: String, updater: UpdaterService, open: (URL) -> Void) {
+    /// An update card's Hide and right-click choices run the palette's Snooze Update Card… (`updates.snooze`).
+    static func noticeAction(_ card: String, _ action: String, updater: UpdaterService, registry: ActionRegistry, open: (URL) -> Void) {
         let option = UpdateCardCloseOption(rawValue: action), cardAction = UpdateCardAction(rawValue: action) // routed by `SidebarBridgeRules.noticeAction`
         switch SidebarBridgeRules().noticeAction(card: card, action: action, closeOption: option != nil, cardAction: cardAction != nil,
                                                  tryIt: PageDescriptor.changelogTryItActions.contains(action)) {
-        case .closeUpdate: if let option { updater.closeUpdateCard(option) }
+        case .closeUpdate:
+            if let option { registry.perform("updates.snooze", invocation: ActionInvocation(arguments: ["option": .string(option.rawValue)], origin: .user)) }
         case .updateAction:
+            // Cancel, Details and Release Notes run their palette rows (``UpdateHandlers/noticeRows``); where the
+            // row does not run, the button acts itself, as before.
+            if let row = UpdateHandlers.noticeRows.first(where: { $0.1 == cardAction }),
+               registry.perform(row.0, invocation: ActionInvocation(origin: .user)) { return }
             if cardAction == .releaseNotes, let url = updater.cardReleaseNotesURL { open(url) } else if let cardAction { updater.performCardAction(cardAction) }
         case .useRealFeed: try? updater.useTestFeed(nil, pinned: false)
         case .announcementTry: updater.runAllowListedAction?(action)
-        case .tip(let tip): updater.tipCardAction(tip, action)
+        case .tip(let tip):
+            // Mute Tips for 1 Day or 1 Week run their palette rows (``UpdateHandlers/tipRows``), else act here.
+            if let row = UpdateHandlers.tipRows.first(where: { $0.1.rawValue == action }),
+               registry.perform(row.0, invocation: ActionInvocation(origin: .user)) { return }
+            updater.tipCardAction(tip, action)
         case .none: break
         }
     }
@@ -170,8 +173,9 @@ enum SidebarCardFeed {
     /// "Did you know" tip. Nil while the staged update card shows;
     /// announcements and the tip also wait for the "cmux Updated!" card.
     static func noticeCard(_ updater: UpdaterService, registry: ActionRegistry?) -> SidebarNoticeCard? {
+        if let back = updater.revertNotice { return .status(id: updateCardID, title: back.title, detail: back.detail, fraction: back.fraction, working: back.working, dismissLabel: UpdaterService.cardDismissLabel) }
         guard updater.readyCard == nil else { return nil }
-        if let shown = updater.cardPresentation { return notice(shown, asked: updater.flow.userAsked) }
+        if let shown = updater.cardPresentation { return notice(shown, asked: updater.cardWaitsOnPerson) }
         if let text = updater.testFeedCardText {
             return SidebarNoticeCard(id: testFeedCardID, symbol: "testtube.2", title: text.title, detail: text.detail,
                                      actions: [SidebarNoticeCard.Action(id: useRealFeedActionID, title: text.useRealFeed)])
@@ -189,7 +193,7 @@ enum SidebarCardFeed {
                                open: SidebarNoticeCard.Action(id: UpdaterService.starOpenAction, title: StarPromptCenter.openTitle),
                                dismissLabel: UpdaterService.cardDismissLabel, shownAction: UpdaterService.tipShownAction)
         }
-        guard let tip = updater.tip else { return nil }
+        guard let tip = updater.shownTip else { return nil }
         return SidebarNoticeCard(id: tipPrefix + tip.id, eyebrow: UpdaterService.tipEyebrow, title: tip.title, detail: tip.benefit,
                                  actions: [SidebarNoticeCard.Action(id: tryActionID, title: UpdaterService.announcementActionTitle)],
                                  shortcut: registry?.shortcutDisplay(for: ActionID(rawValue: tip.action)), dismissLabel: UpdaterService.tipMenuLabel,

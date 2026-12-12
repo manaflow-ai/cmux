@@ -16,7 +16,9 @@ extension TabItemMapping {
             guard let ref = tab.agentSession else { return (facts, nil) }
             facts.kind = .agentChat
             let detail = turns.detail(for: ref)
-            facts.model = detail?.model
+            let cloudV2 = CloudChatTabMark.isCloudV2(harness: ref.harness)
+            // A Cloud v2 chat's model rides with the bridge's agent prefix; the card names the model alone.
+            facts.model = cloudV2 ? detail?.model.map(CloudChatTabMark.cloudV2ModelID) : detail?.model
             facts.activity = switch detail?.laneState {
             case "working"?: .working
             case "input"?: .needsInput
@@ -25,7 +27,14 @@ extension TabItemMapping {
             default: nil
             }
             facts.since = detail?.laneSinceMs.map(SidebarMapping.date(ms:))
-            return (facts, detail?.cwd.map(SidebarMapping.shared.abbreviate))
+            // What the chat is on: the turn's prompt while one runs (never acpmux's inbox notice), else its last message.
+            let prompt = detail.flatMap { $0.promptIsNotice || $0.turnStartedAtMs == nil ? nil : $0.prompt }
+            facts.latest = [prompt, turns.lastMessage(for: ref)].lazy.compactMap { $0 }
+                .first { !$0.allSatisfy(\.isWhitespace) }
+            // Who the chat was before its rename; a tab the person named reads as their name only.
+            if tab.name?.isEmpty ?? true { facts.formerName = turns.formerName(for: ref) }
+            // A Cloud v2 chat runs on its machine: this Mac's folder is not where it works, so the card and subtitle name none.
+            return (facts, cloudV2 ? nil : detail?.cwd.map(SidebarMapping.shared.abbreviate))
         case .pty:
             facts.kind = .terminal
             facts.branch = tab.gitBranch.flatMap { $0.isEmpty || tab.gitDetached ? nil : $0 }

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileModel
 
-/// Send Message… to the Chief about a workspace or a tab, and New Agent Chat from Shortcuts.
+/// Mention in Chief… about a workspace or a tab, and New Agent Chat from Shortcuts.
 @MainActor
 @Suite struct ChatRowsParityModelTests {
     @Test func messageAboutStartsWithTheMacsLinkChip() {

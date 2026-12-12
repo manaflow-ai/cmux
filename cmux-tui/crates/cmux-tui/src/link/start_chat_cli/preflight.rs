@@ -46,12 +46,48 @@ pub(super) fn run(local: &str) -> Value {
     } else {
         estimate.bytes
     };
+    let projected = super::super::sync_cli::project::enabled();
+    let footprint = projected.then(|| footprint_size(&estimate)).flatten();
     json!({
         "ok": true,
         "estimate": estimate.json(),
         "estimate_bytes": bytes,
         "needed_size": needed_size(bytes),
+        "projected": projected,
+        "footprint_size": footprint,
     })
+}
+
+/// A projected folder's entries ([`footprint_size`]) past which the machine's own work (the mounted
+/// listing, the agent, its builds) wants `md`'s 8 GB: about 110 bytes of listing a file held in
+/// memory, plus what the reads cache beside it.
+const MD_FILES: u64 = 200_000;
+/// Past which it wants `lg`'s 16 GB: a 1M-entry listing is about 110 MB resident and twice that while
+/// a head's listing is swapped for the whole one.
+const LG_FILES: u64 = 1_000_000;
+/// The folder's bytes past which `md`, and `lg`: the reads and the background copy (capped by
+/// cmux-projection `overlay_bulk`) work in proportion to them.
+const MD_BYTES: u64 = 8 * GIB;
+const LG_BYTES: u64 = 20 * GIB;
+
+/// The least size a chat's machine wants for a folder that is projected (`sync_cli::project`), not
+/// copied: the whole folder is mounted and read on demand, so the machine holds `folder_files` and
+/// `folder_bytes`, not what a first pass sends ([`run`]'s `estimate_bytes`, which sizes the disk).
+/// None for a folder an `sm` machine serves (an ordinary repository: a start keeps the warm spare's
+/// fast path); `md` past [`MD_FILES`] files or [`MD_BYTES`]; `lg` past [`LG_FILES`] or [`LG_BYTES`],
+/// or a listing cut short by its time bound or file limit (more than it counted). Never above `lg`,
+/// the largest size Pro, Team and Plus give; the App holds it within the plan's largest too.
+pub(super) fn footprint_size(
+    estimate: &super::super::sync_cli::estimate::Estimate,
+) -> Option<&'static str> {
+    let (files, bytes) = (estimate.folder_files, estimate.folder_bytes);
+    if !estimate.complete || files > LG_FILES || bytes > LG_BYTES {
+        Some("lg")
+    } else if files > MD_FILES || bytes > MD_BYTES {
+        Some("md")
+    } else {
+        None
+    }
 }
 
 /// The least disk that holds `bytes` of folder at all: the folder and [`RESERVED_BYTES`]. The rule every refusal
@@ -74,13 +110,20 @@ fn plan_index(plan_max: Option<&str>) -> Option<usize> {
     plan_max.and_then(|plan_max| LADDER.iter().position(|(name, _)| *name == plan_max))
 }
 
+/// The size name at ladder index `index`; None off the ladder.
+fn size_name(index: usize) -> Option<&'static str> {
+    LADDER.get(index).map(|(name, _)| *name)
+}
+
 /// The largest disk a plan whose largest size is ladder index `plan` gives: `lg` (cmux NEXT Pro and the classic plans
 /// below Max) 128 GiB, `2xl` (Max) [`LARGEST_DISK`], another size its own disk.
 fn plan_disk(plan: usize) -> u64 {
-    match LADDER[plan].0 {
-        "lg" => 128 * GIB,
-        "2xl" => LARGEST_DISK,
-        _ => LADDER[plan].1,
+    match LADDER.get(plan) {
+        Some(("lg", _)) => 128 * GIB,
+        Some(("2xl", _)) => LARGEST_DISK,
+        Some((_, own)) => *own,
+        // `plan` comes from `plan_index`, so it is always on the ladder.
+        None => 0,
     }
 }
 
@@ -105,18 +148,18 @@ pub(super) fn needed_size(bytes: u64) -> Option<&'static str> {
 /// [`LARGEST_DISK`]. The App's `CloudChatSize.planned(bytes:planMax:)`.
 pub(super) fn planned_size(bytes: u64, plan_max: Option<&str>) -> Option<&'static str> {
     let fit = floor_index(bytes);
-    let Some(plan) = plan_index(plan_max) else { return fit.map(|index| LADDER[index].0) };
+    let Some(plan) = plan_index(plan_max) else { return fit.and_then(size_name) };
     if let Some(index) = fit.filter(|index| *index <= plan) {
-        return Some(LADDER[index].0);
+        return size_name(index);
     }
     let floor = floor_disk(bytes);
     if floor > LARGEST_DISK {
         return None;
     }
     if floor <= plan_disk(plan) {
-        return Some(LADDER[plan].0);
+        return size_name(plan);
     }
-    Some(fit.map_or("2xl", |index| LADDER[index].0))
+    Some(fit.and_then(size_name).unwrap_or("2xl"))
 }
 
 /// The disk in GiB a start asks beyond `size`'s own (the ensure body's `disk_gib`) under a plan known by its largest
@@ -153,7 +196,7 @@ pub(super) fn outgrown_plan(
     machine: &Machine<'_>,
 ) -> Option<Value> {
     let plan = plan_index(plan_max)?;
-    let (largest, _) = LADDER[plan];
+    let largest = size_name(plan)?;
     if size != Some(largest) {
         return None;
     }
@@ -166,7 +209,7 @@ pub(super) fn outgrown_plan(
         return None;
     }
     let needed = floor_index(bytes).or_else(|| (plan + 1 < LADDER.len()).then_some(plan + 1))?;
-    let (needed, _) = LADDER[needed];
+    let needed = size_name(needed)?;
     let mut line = super::refused(
         SIZE_LOCKED,
         format!(

@@ -8,7 +8,10 @@
 //! (`env.key_refused`, naming the key); there is no prefix rule, because some
 //! `CMUX_` variables name sockets. It is merged over the preset env, recorded
 //! in the session meta (so a restart and a respawn keep it), and never copied
-//! to a fork or a handoff: those set it again or run without it.
+//! to a fork or a handoff: those set it again or run without it. One key is
+//! set by the daemon itself, never a client: a chat a peer daemon started here
+//! records that Mac's answer to cmux's tools (`hub/cmux_tools_answer.rs`), and
+//! its forks and sub-sessions keep it.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +29,11 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // agent hooks inside it target that workspace (the same variable a cmux
     // terminal carries). Validated as a workspace id.
     "CMUX_WORKSPACE_ID",
+    // A terminal agent can be located even though its tab has no conversation.
+    // The current and legacy tab identifiers are data only, never socket paths.
+    "CMUX_TAB_ID",
+    "CMUX_TUI_TERMINAL_ID",
+    "CMUX_SURFACE_ID",
     // A Chief turn's seal (optchat-chief chief_profile.rs TURN_KEY_ENV): the
     // Chief host gives it to its own turn session only, never a subagent's,
     // so its tools socket answers the `chiefs` tool (make and edit other
@@ -38,12 +46,41 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // CLI on the same socket whatever it names. Validated as `agent_` and
     // `[A-Za-z0-9_-]`.
     "CMUX_CHIEF_PARTICIPANT",
+    // The hosted MCP servers a Cloud chat gets (`hosted_mcp_select.rs`; the
+    // composer's Cloud options, sent by cmux-tui's `agent-session-start` on
+    // the caller's own Cloud VM). It only narrows `cmux-hosted`'s tools: the
+    // bridge still lists what the platform answers for this machine's own
+    // sign-in, so no value reaches a server the account lacks. Validated as a
+    // comma list of ids.
+    crate::hosted_mcp_select::SESSION_SERVERS_ENV,
 ];
+
+/// The key the daemon itself sets on an ephemeral session (`server/ephemeral.rs`,
+/// `session/new`), never a client: not in [`ALLOWED_KEYS`]. Its one-shot hooks read it, and
+/// the summary's `ephemeral` ([`ephemeral`]) comes from it, so the mark survives a restart.
+pub const EPHEMERAL: &str = "ACPMUX_SESSION_EPHEMERAL";
+
+/// Whether `env` (a session's stored env) marks an ephemeral session.
+pub fn ephemeral(env: &BTreeMap<String, String>) -> bool {
+    env.get(EPHEMERAL).is_some_and(|v| v == "1")
+}
 
 /// Most keys one request may set.
 pub const MAX_KEYS: usize = 8;
 /// Longest value, in bytes.
 pub const MAX_VALUE_BYTES: usize = 256;
+/// Longest [`crate::hosted_mcp_select::SESSION_SERVERS_ENV`] value: 64 ids of at most 128 bytes, comma-joined.
+pub const MAX_HOSTED_MCP_BYTES: usize = 64 * 129;
+
+/// A hosted MCP server list: empty (none), or up to 64 comma-separated ids of 1 to 128 of `[A-Za-z0-9_.-]`.
+pub(crate) fn is_hosted_mcp_list(value: &str) -> bool {
+    value.is_empty()
+        || (value.split(',').count() <= 64
+            && value.split(',').all(|id| {
+                (1..=128).contains(&id.len())
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+            }))
+}
 
 fn refusal(reason: &str, message: String, key: Option<&str>) -> RpcError {
     let mut data = json!({"reason": reason});
@@ -79,6 +116,29 @@ pub(crate) fn is_workspace_id(value: &str) -> bool {
             .iter()
             .zip([8, 4, 4, 4, 12])
             .all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+const TERMINAL_KEYS: [&str; 3] = ["CMUX_TAB_ID", "CMUX_TUI_TERMINAL_ID", "CMUX_SURFACE_ID"];
+
+fn valid_placement(key: &str, value: &str) -> bool {
+    if key == "CMUX_TUI_TERMINAL_ID" {
+        return value
+            .strip_prefix("term_")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    crate::workspace_roster::tab_id(value) == Ok(value)
+}
+
+/// The placement inherited by a foreground terminal agent. Do not copy
+/// other process variables, including socket paths or credentials.
+pub(crate) fn terminal_placement(
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<(String, String, String)> {
+    let workspace = get("CMUX_WORKSPACE_ID").filter(|id| is_workspace_id(id))?;
+    TERMINAL_KEYS.into_iter().find_map(|key| {
+        let id = get(key).filter(|id| valid_placement(key, id))?;
+        Some((workspace.clone(), key.to_owned(), id))
+    })
 }
 
 /// The session env of `meta` (`_meta.acpmux.env`): empty when absent or
@@ -121,10 +181,19 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
                 Some(key),
             ));
         };
-        if value.len() > MAX_VALUE_BYTES || value.contains(['\0', '\n', '\r']) {
+        let hosted_mcp = key == crate::hosted_mcp_select::SESSION_SERVERS_ENV;
+        let max = if hosted_mcp { MAX_HOSTED_MCP_BYTES } else { MAX_VALUE_BYTES };
+        if value.len() > max || value.contains(['\0', '\n', '\r']) {
             return Err(refusal(
                 "env.value_refused",
-                format!("env.{key} must be at most {MAX_VALUE_BYTES} bytes with no NUL or newline"),
+                format!("env.{key} must be at most {max} bytes with no NUL or newline"),
+                Some(key),
+            ));
+        }
+        if hosted_mcp && !is_hosted_mcp_list(value) {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} must be a comma list of MCP server ids"),
                 Some(key),
             ));
         }
@@ -132,6 +201,13 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
             return Err(refusal(
                 "env.value_refused",
                 format!("env.{key} must be a workspace id (a UUID)"),
+                Some(key),
+            ));
+        }
+        if TERMINAL_KEYS.contains(&key.as_str()) && !valid_placement(key, value) {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} has an invalid terminal or tab identifier"),
                 Some(key),
             ));
         }
@@ -198,6 +274,30 @@ pub fn workspace_id(
     }
 }
 
+/// The env keys a session pool key never weighs (`hub/pool` `key_env`): the sr2 person mark says
+/// who made the chat, and the workspace (`CMUX_WORKSPACE_ID`) where it shows, not what its agent
+/// runs. A pooled agent starts before any chat names a workspace, and `cmux agents chat new` names
+/// it where New Agent Chat sends `workspaceId`: counted, every Chief-started chat started cold
+/// (cmux#74099).
+pub const POOL_KEY_IGNORES: [&str; 2] = [crate::sr2_priority::PERSON_ENV, "CMUX_WORKSPACE_ID"];
+
+/// `env` with no key the pool weighs but the workspace's ([`POOL_KEY_IGNORES`]).
+fn weighed(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let ignored = |k: &str| k == "CMUX_WORKSPACE_ID";
+    env.iter().filter(|(k, _)| !ignored(k)).map(|(k, v)| (k.clone(), v.clone())).collect()
+}
+
+/// Whether a chat's session env leaves it a plain pool shape: none but its workspace.
+pub fn bare(env: &BTreeMap<String, String>) -> bool {
+    weighed(env).is_empty()
+}
+
+/// Whether a chat's session env still fits a pooled agent: its workspace and a Claude auth choice
+/// at most (`claude_cloud_auth::only_auth_choice`, which keys its own entry).
+pub fn pool_shape_ok(env: &BTreeMap<String, String>) -> bool {
+    crate::claude_cloud_auth::only_auth_choice(&weighed(env))
+}
+
 /// Keys whose value is a secret: never shown back (`_acpmux/info`).
 const SECRET_KEYS: &[&str] = &["OPTCHAT_TURN_SEAL"];
 
@@ -216,3 +316,7 @@ pub fn shown(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 pub fn present(meta: Option<&Value>) -> bool {
     meta.and_then(|m| m.get("env")).is_some_and(|v| !v.is_null())
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "session_env_roster_tests.rs"]
+mod workspace_roster_tests;

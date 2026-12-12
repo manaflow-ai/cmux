@@ -1,21 +1,8 @@
 //! Small daemon pieces lower modules use without the daemon itself (`daemon.rs` re-exports
 //! them): the host binary's `daemon run` prefix, the first-run
-//! dashboard address, the not-dumpable switch (`daemon/person_key.rs`) and an agent host's
-//! end of the router owner FIFO (`daemon/router_owner/fifo.rs`).
+//! dashboard address, and the not-dumpable switch (`daemon/person_key.rs`).
 
-static DAEMON_PREFIX: std::sync::OnceLock<Vec<std::ffi::OsString>> = std::sync::OnceLock::new();
-
-/// Arguments placed before `daemon run` when a client starts the daemon, for
-/// a host binary that runs acpmux under a subcommand (`cmux acp daemon run`).
-/// Set once, before the first `connect`.
-pub fn set_daemon_prefix(prefix: Vec<std::ffi::OsString>) {
-    let _ = DAEMON_PREFIX.set(prefix);
-}
-
-/// The prefix set by [`set_daemon_prefix`]; agent hosts start with it too.
-pub fn daemon_prefix() -> Vec<std::ffi::OsString> {
-    DAEMON_PREFIX.get().cloned().unwrap_or_default()
-}
+pub use acpmux_sandbox::daemon_parts::{daemon_prefix, set_daemon_prefix};
 
 /// The fixed dashboard port belongs to the shared daemon (`~/.acpmux`). Any other home (a
 /// tagged dev build's, `ACPMUX_HOME`) listens on a free port and never saves the fixed one,
@@ -60,16 +47,4 @@ pub(crate) fn not_dumpable() -> std::io::Result<()> {
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(crate) fn not_dumpable() -> std::io::Result<()> {
     Ok(())
-}
-
-/// An agent host's owner end of the local router: held for the host's
-/// whole life (close-on-exec, so the harness never inherits it). None when
-/// no router runs (no reader: the open fails at once) or there is no FIFO.
-#[cfg(unix)]
-pub(crate) fn open_router_owner(fifo: &std::path::Path) -> Option<std::fs::File> {
-    use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-    if !std::fs::symlink_metadata(fifo).ok()?.file_type().is_fifo() {
-        return None;
-    }
-    std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(fifo).ok()
 }

@@ -111,7 +111,13 @@ export function SiteDataWindow({
               </div>
             ))}
         <div className="piw-footer">
-          <DialogButton dialogKey="return" type="submit" className="ui-btn" data-variant="solid" data-size="md">
+          <DialogButton
+            dialogKey="return"
+            type="submit"
+            className="ui-button ui-btn"
+            data-variant="solid"
+            data-size="md"
+          >
             {t("pageInfo.done")}
           </DialogButton>
         </div>

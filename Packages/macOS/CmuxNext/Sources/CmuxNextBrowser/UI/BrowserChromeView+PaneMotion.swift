@@ -16,3 +16,14 @@ extension BrowserChromeView: PaneMotionHoldFollowing {
         needsLayout = true
     }
 }
+
+/// A layout change that shows in one commit (a split, a close, a zoom, an unzoom) asks the shown page whether it takes
+/// part in that commit: a Chromium page does (``CEFTabContentView`` as ``PaneCommitSurface``): it takes its new size
+/// ahead and reports at once, so the change shows at its own tick and the page trails: its old frame top-left, beside
+/// its backdrop, until its frame at the new size comes. A WebKit page and one with no Chromium content take no part.
+extension BrowserChromeView: PaneCommitSurfaceHosting {
+    public var commitSurfaces: [any PaneCommitSurface] {
+        guard let page = tab.contentView as? any PaneCommitSurface, page.superview != nil, !page.isHidden else { return [] }
+        return [page]
+    }
+}

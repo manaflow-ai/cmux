@@ -1,0 +1,4 @@
+# A changed test file listed here is reported, not run, by changed-tests.yml (scripts/ci/changed_test_files.py):
+# one per line, `path # why it cannot run on a Linux runner`; a line ending in / allows a folder.
+scripts/ci/ios-kit-sim-mac-test.sh # a runner, not a test: xcodebuild on a Mac's iPhone simulator, run from cmux-next-ios/CmuxMobileKit (cmux-next-ios-kit.yml)
+scripts/ci/ios-sim-linux-test.sh # a runner, not a test: needs a pool phone (FLEET_PHONE_CLI) and build-for-testing products (ios-sim-linux-build.yml)

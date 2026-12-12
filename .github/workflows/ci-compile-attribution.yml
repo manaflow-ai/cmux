@@ -4,12 +4,10 @@ name: CI compile attribution
 # author and merger with the exact compiler errors, and fix forward (or open a
 # revert). Nothing here gates or slows a merge: it all happens after one.
 #
-# The compile itself is seed-derived-data.yml, which already builds every
-# push's app-host test product (the app and cmuxTests, build-for-testing) on
-# the trusted warm minis and Blacksmith. Its first seed job whose Build fails
-# dispatches this workflow at once; its completion, and each
-# main-compile-probe.yml completion, runs it again. Every run re-derives the
-# state from main's head, so a missed or duplicate trigger is harmless.
+# The compile is main-compile-probe.yml (this branch's copy of
+# seed-derived-data.yml went in #53395: it cannot fire off main); each of its
+# completions runs this. Every run re-derives the state from main's head, so a
+# missed or duplicate trigger is harmless.
 #
 #   analyze   read-only: the newest known compile, and where each of its
 #             errors first appeared (scripts/ci/main_compile_attribution.py)
@@ -17,13 +15,12 @@ name: CI compile attribution
 #             dispatches probes for skipped commits in an ambiguous range. Its
 #             job name is the headline ci-dash reads from the webhook feed.
 #   fix       when main's head is still red, a culprit is named and no open
-#             pull request already fixes it: a Claude run that may only read
-#             and edit files makes a mechanical fix-forward, opened with
-#             auto-merge (its own CI is the check); when it declines, a revert
-#             of a confirmed culprit, labeled compile-revert, for a person.
+#             pull request already fixes it: a revert of a confirmed culprit,
+#             labeled compile-revert, for a person. No model writes a
+#             fix-forward: no LLM is called in CI/CD (Lawrence, 2026-12-03).
 on:
   workflow_run:
-    workflows: ["Seed DerivedData", "Main compile probe"]
+    workflows: ["Main compile probe"]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -39,7 +36,9 @@ on:
         type: boolean
 
 env:
-  SOURCE_WORKFLOW_PATHS: .github/workflows/seed-derived-data.yml .github/workflows/main-compile-probe.yml
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  SOURCE_WORKFLOW_PATHS: .github/workflows/main-compile-probe.yml
 
 permissions: {}
 
@@ -50,15 +49,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ci-compile-attribution
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   analyze:
     name: Analyze
     environment:
       name: ci-attribution-agent
       deployment: false
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && contains(fromJSON('[".github/workflows/seed-derived-data.yml",".github/workflows/main-compile-probe.yml"]'), github.event.workflow_run.path)) }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.head_branch == 'main' && contains(fromJSON('["push","workflow_dispatch"]'), github.event.workflow_run.event) && github.event.workflow_run.path == '.github/workflows/main-compile-probe.yml') }}
     # Analysis only reads trusted main history and the Actions/PR APIs. It
     # needs no secret or write token, so use the shared Linux runner pool.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     permissions:
       actions: read
@@ -69,6 +75,7 @@ jobs:
       state: ${{ steps.analyze.outputs.state }}
       probes: ${{ steps.analyze.outputs.probes }}
       fix: ${{ steps.analyze.outputs.fix }}
+    needs: ci-infra-overlay
     steps:
       - name: Mint the cmux-bot token
         id: cmux-bot-token
@@ -86,7 +93,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Checkout main with history
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 60
           filter: blob:none
@@ -96,6 +103,12 @@ jobs:
             !/cmux-next-ios/verify/
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Analyze
         id: analyze
         env:
@@ -105,7 +118,7 @@ jobs:
           set -euo pipefail
           args=(analyze --out "$RUNNER_TEMP/compile-report.json" --summary-out "$RUNNER_TEMP/summary.md")
           if [ -n "${HEAD_INPUT:-}" ]; then
-            git fetch --no-tags --filter=blob:none --depth=60 origin "$HEAD_INPUT"
+            git fetch --no-recurse-submodules --no-tags --filter=blob:none --depth=60 origin "$HEAD_INPUT"
             args+=(--head "$HEAD_INPUT")
           fi
           python3 scripts/ci/main_compile_attribution.py "${args[@]}"
@@ -116,7 +129,7 @@ jobs:
         with:
           name: compile-report
           path: ${{ runner.temp }}/compile-report.json
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   report:
     environment:
@@ -126,7 +139,7 @@ jobs:
     name: ${{ needs.analyze.outputs.headline || 'report' }}
     needs: analyze
     if: ${{ needs.analyze.outputs.state == 'red' || needs.analyze.outputs.state == 'green' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["ubuntu-24.04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: attribution must follow a failed compile within a minute; CI_TRUSTED_RUNNER picks Blacksmith (default) or GitHub-hosted
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: attribution must follow a failed compile within a minute
     timeout-minutes: 10
     permissions:
       actions: write # dispatches main-compile-probe.yml
@@ -150,7 +163,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -162,6 +175,13 @@ jobs:
           name: compile-report
           path: ${{ runner.temp }}/compile-report
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.analyze.outputs.state == 'red'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Comment on the culprits
         if: ${{ needs.analyze.outputs.state == 'red' }}
         env:
@@ -180,8 +200,8 @@ jobs:
           PROBES: ${{ needs.analyze.outputs.probes }}
           # The PR pool's root label (compile admission's), then the Blacksmith
           # pool whose seeds match its width.
-          OWNED: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_COMPILE_PROBE_POOL || 'glaeda-root-std-xcode-26.6' }}
-          OVERFLOW: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-12vcpu-macos-26') }}
+          OWNED: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_COMPILE_PROBE_POOL || 'mac-std' }}
+          OVERFLOW: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || 'cmux-mac' }}
         run: |
           set -euo pipefail
           since="$(date -u -d '-30 seconds' +%Y-%m-%dT%H:%M:%SZ)"
@@ -205,7 +225,7 @@ jobs:
       deployment: false
     needs: [analyze, report]
     if: ${{ needs.analyze.outputs.state == 'red' && needs.analyze.outputs.fix == 'true' && !inputs.dry_run && !inputs.head }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["ubuntu-24.04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds the Claude token and the fix PR App key; CI_TRUSTED_RUNNER picks Blacksmith (default) or GitHub-hosted
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: holds the revert PR App key
     timeout-minutes: 30
     concurrency:
       group: ci-compile-attribution-fix
@@ -231,9 +251,9 @@ jobs:
           permission-pull-requests: write
 
       - name: Checkout main's head
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: main
+          ref: refs/heads/main
           fetch-depth: 60
           persist-credentials: false
 
@@ -267,58 +287,11 @@ jobs:
             echo "current=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # Read and Edit only: no shell, no network, no GitHub token. Its diff is
-      # checked below and becomes a pull request whose own CI compiles it.
-      - name: Ask the fixer for a mechanical fix
-        id: fixer
-        if: ${{ steps.head.outputs.current == 'true' }}
-        continue-on-error: true
-        timeout-minutes: 15
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          REPORT: ${{ runner.temp }}/compile-report/compile-report.json
-        run: |
-          set -euo pipefail
-          npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.284 >/dev/null
-          python3 scripts/ci/main_compile_attribution.py prompt --report "$REPORT" --out "$RUNNER_TEMP/prompt.txt"
-          schema='{"type":"object","properties":{"mechanical":{"type":"boolean"},"summary":{"type":"string"}},"required":["mechanical","summary"]}'
-          claude -p "$(cat "$RUNNER_TEMP/prompt.txt")" \
-            --allowedTools "Read,Edit,Glob,Grep" --disallowedTools "Bash,WebFetch,WebSearch" \
-            --max-turns 40 --output-format json --json-schema "$schema" > "$RUNNER_TEMP/fixer.json"
-          python3 - "$RUNNER_TEMP/fixer.json" <<'PY' >> "$GITHUB_OUTPUT"
-          import json, sys
-          data = json.load(open(sys.argv[1]))
-          out = data.get("structured_output") or {}
-          if not out:
-              try:
-                  out = json.loads(data.get("result") or "{}")
-              except ValueError:
-                  out = {}
-          # No structured answer is no decision: neither a fix nor a revert.
-          print(f"decided={'true' if isinstance(out.get('mechanical'), bool) else 'false'}")
-          print(f"mechanical={'true' if out.get('mechanical') else 'false'}")
-          print("summary=" + " ".join(str(out.get("summary") or "").split())[:400])
-          PY
-
-      # A fixer that did not finish (no token, an outage) decides nothing:
-      # no fix and no revert, and the culprit comment still stands.
-      - name: Keep only a small mechanical diff
+      # A revert only: no model proposes a fix-forward (no LLM in CI/CD, Lawrence 2026-12-03).
+      - name: Choose a revert
         id: diff
-        if: ${{ steps.head.outputs.current == 'true' && steps.fixer.outcome == 'success' && steps.fixer.outputs.decided == 'true' }}
-        env:
-          MECHANICAL: ${{ steps.fixer.outputs.mechanical }}
-        run: |
-          set -euo pipefail
-          changed="$(git diff --numstat | awk '{s += $1 + $2} END {print s + 0}')"
-          files="$(git diff --name-only | wc -l | tr -d ' ')"
-          echo "The fixer changed $changed lines in $files files (mechanical: ${MECHANICAL:-unknown})." >> "$GITHUB_STEP_SUMMARY"
-          if [ "${MECHANICAL:-}" = true ] && [ "$changed" -gt 0 ] && [ "$changed" -le 80 ] && [ "$files" -le 8 ] \
-             && ! git diff --name-only | grep -qvE '^(Sources|cmuxTests|cmuxUITests|CLI|Packages)/'; then
-            echo "kind=fix" >> "$GITHUB_OUTPUT"
-          else
-            git checkout -- .
-            echo "kind=revert" >> "$GITHUB_OUTPUT"
-          fi
+        if: ${{ steps.head.outputs.current == 'true' }}
+        run: echo "kind=revert" >> "$GITHUB_OUTPUT"
 
       - name: Mint the fix PR token
         id: app-token
@@ -327,14 +300,21 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.app-token.outputs.token != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Pushed and opened by the org's App so the pull request's CI runs. A
       # fix-forward merges itself when its checks pass; a revert only of a
       # confirmed culprit, and never by itself.
@@ -344,14 +324,13 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           KIND: ${{ steps.diff.outputs.kind }}
-          SUMMARY: ${{ steps.fixer.outputs.summary }}
           REPORT: ${{ runner.temp }}/compile-report/compile-report.json
           # The label main_compile_attribution.py names (REVERT_LABEL).
           REVERT_LABEL: compile-revert
         run: |
           set -euo pipefail
           python3 scripts/ci/main_compile_attribution.py pr-text --report "$REPORT" --kind "$KIND" \
-            --summary "${SUMMARY:-}" --out "$RUNNER_TEMP/pr.json"
+            --summary "" --out "$RUNNER_TEMP/pr.json"
           field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$RUNNER_TEMP/pr.json" "$1"; }
           branch="$(field branch)"
           git config user.name "cmux compile attribution"
@@ -392,7 +371,9 @@ jobs:
           else
             gh label create "$REVERT_LABEL" --repo "$GITHUB_REPOSITORY" --color B60205 \
               --description "Reverts a merge that broke main's compile (ci-compile-attribution.yml)" 2>/dev/null || true
-            gh pr edit "$url" --add-label "$REVERT_LABEL" || true
+            # REST, not `gh pr edit` (it reads Projects (classic) fields GitHub refuses, so the label never landed).
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues/${url##*/}/labels" -f "labels[]=$REVERT_LABEL" >/dev/null \
+              || echo "::warning::could not label $url"
             echo "revert=$url" >> "$GITHUB_OUTPUT"
           fi
           echo "$KIND pull request: $url" >> "$GITHUB_STEP_SUMMARY"

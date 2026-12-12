@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::server::orphan_shutdown::MuxOrphanShutdownExt;
 use crate::server::*;
 
 fn mux(label: &str) -> Arc<Mux> {
@@ -14,7 +15,7 @@ fn connect(mux: &Arc<Mux>) -> u64 {
         outbound: Arc::new(BoundedOutbound::default()),
         control: None,
     });
-    mux.control_clients.register(ClientTransport::Unix, writer)
+    mux.control_clients().register(ClientTransport::Unix, writer)
 }
 
 #[test]
@@ -48,10 +49,10 @@ fn an_orphan_exit_never_stops_an_owner_with_a_client_connected() {
     let client = connect(&mux);
     assert!(!stop_orphaned_owner(&mux, || panic!("checked with a client connected")));
     assert!(!mux.daemon_shutdown_requested());
-    assert!(mux.control_clients.contains(client));
+    assert!(mux.control_clients().contains(client));
     // No fence stays behind: new clients still register.
     let later = connect(&mux);
-    assert!(mux.control_clients.contains(later));
+    assert!(mux.control_clients().contains(later));
 }
 
 #[test]
@@ -60,7 +61,7 @@ fn a_failed_recheck_keeps_the_owner_and_releases_the_fence() {
     assert!(!stop_orphaned_owner(&mux, || false));
     assert!(!mux.daemon_shutdown_requested());
     let later = connect(&mux);
-    assert!(mux.control_clients.contains(later), "the fence was left behind");
+    assert!(mux.control_clients().contains(later), "the fence was left behind");
 }
 
 #[test]
@@ -72,7 +73,7 @@ fn a_panicking_recheck_releases_the_fence() {
     assert!(caught.is_err());
     assert!(!mux.daemon_shutdown_requested());
     let later = connect(&mux);
-    assert!(mux.control_clients.contains(later), "the fence was left behind");
+    assert!(mux.control_clients().contains(later), "the fence was left behind");
 }
 
 #[test]
@@ -91,5 +92,5 @@ fn an_orphan_exit_stops_the_owner_and_leaves_every_terminal_running() {
     assert!(mux.daemon_shutdown_requested());
     assert!(alive(&mux), "the orphan exit must not end a terminal");
     let late = connect(&mux);
-    assert!(!mux.control_clients.contains(late), "a client arriving during the exit is refused");
+    assert!(!mux.control_clients().contains(late), "a client arriving during the exit is refused");
 }

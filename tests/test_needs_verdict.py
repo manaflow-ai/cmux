@@ -10,6 +10,7 @@ a result with success itself; `test_no_summary_job_is_skipped_or_fed_by_a_needs_
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -58,6 +60,14 @@ TABLE = (
 
 # Steps that read needs results but are not a merge gate's summary, each with why the rule does not apply.
 NOT_MERGE_GATES = {
+    ("backend.yml", "vitest-affected-shadow"): "a measurement shadow: it always exits 0 and only writes the step summary",
+    ("cmux-next-fast-gates.yml", "merged-past-red"): "a kick: when a merged PR's gates went red it dispatches the "
+                                                     "post-merge batch; it judges nothing",
+    ("cmux-next-post-merge.yml", "judge"): "its needs read only picks which suites to skip (judge-early success); the "
+                                           "verdict is post_merge_batch.py judge's own, so its job `if:` on "
+                                           "needs.plan.result skips no verdict",
+    ("cmux-tui-artifacts.yml", "notify-unpublished-tree"): "a tree-key hand-off to a deferred run "
+                                                           "(cmux_tui_tree_handoff.py --fault-result), not a gate",
     ("ci-macos.yml", "macos-status"): "classic main CI only (called from ci.yml); classic is frozen",
     ("ci.yml", "macos-admission-gate"): "an admission, not a verdict: only a concluded failure declines",
     ("ci.yml", "linux-preflight"): "classic main CI only; skips feat-cmux-next",
@@ -82,8 +92,40 @@ NOT_MERGE_GATES = {
     ("nightly.yml", "prepare-nightly-variant"): "nightly, not a merge gate",
     ("nightly.yml", "publish-nightly"): "nightly, not a merge gate",
     ("nightly.yml", "report-nightly-failure"): "nightly report, not a merge gate",
-    ("sdk-release-cut.yml", "summarize"): "release cut, not a merge gate",
+    ("nightly.yml", "nightly-shipping-summary"): "an advisory report explaining publication evidence for one run attempt",
     ("stable-next.yml", "report"): "stable release report, not a merge gate",
+    ("billing-nightly.yml", "alert"): "a nightly's issue, not a merge gate",
+    ("cloudflare-relay.yml", "deploy-staging"): "a deploy: the migration approval's result picks a flag, after the merge",
+    ("cloudflare-relay.yml", "deploy-production"): "a deploy: the migration approval's result picks a flag, after the "
+                                                   "merge",
+    ("cmux-next-base-autofix.yml", "action-exports"): "a base autofix on push: the Linux result only says why the Mac "
+                                                      "makes the exports",
+    ("cmux-next-degenerate-lab.yml", "report"): "the merged LAB-FAIL status (steps.merge) decides; the run result only "
+                                                "explains a skipped matrix",
+    ("cmux-next-guards.yml", "tooling-tests-verdict"): "push-only verdict record on feat-cmux-next, after the merge",
+    ("cmux-next-ios-kit.yml", "kit-sim-pool"): "push of its own file and workflow_dispatch only; the kit result only "
+                                               "says whether the Mac's build is there",
+    ("cmux-next-pr-autofix.yml", "action-exports"): "a Mac fallback: the Linux results route it; its verdict is its own "
+                                                    "exporter steps' outcomes",
+    ("cmux-next-tab-switch.yml", "verdict"): "push-only after the merge (no pull_request trigger, #48515)",
+    ("cmux-next-web-bundle-publish.yml", "publish"): "a publish: the cas result picks the pointer's source, not a gate",
+    ("cmux-next.yml", "swift-canary"): "a Mac fallback: the fleet result only says why it runs; its verdict is its own",
+    ("cmux-next.yml", "generated-files"): "a Mac fallback: the Linux result is logged; its verdict is its own",
+    ("cmux-next.yml", "release-compile-fast"): "the compile status result routes a gateway runner; its verdict is its own",
+    ("cmux-next.yml", "release-compile"): "a Mac fallback: the fleet result only says why it runs; its verdict is its own",
+    ("cmux-next.yml", "cmux-scheme-compile"): "a Mac fallback: the fleet result picks the fleet's app or a Mac build; "
+                                              "its verdict is its own",
+    ("cmux-tui-artifacts.yml", "sign-nightly-linux-release"): "a nightly publish, not a merge gate",
+    ("cmux-tui-artifacts.yml", "point-machine-channel"): "a channel publish, not a merge gate",
+    ("ios-fast-verdict-dispatch.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error "
+                                                          "(no verdict), never failure",
+    ("pr-router.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error (no verdict), "
+                                          "never failure",
+    ("nightly.yml", "nightly-next-hedge-verdict"): "nightly, not a merge gate",
+    ("nightly.yml", "nightly-next-one"): "nightly, not a merge gate: its slot step reads nightly-next-build's "
+                                         "result only to reuse a prebuilt app",
+    ("screen-share-remote-commands-timing.yml", "comment"): "a workflow_dispatch timing comment, not a gate",
+    ("screen-stream-eval.yml", "gate-fallback"): "a workflow_dispatch eval, not a merge gate",
 }
 
 
@@ -98,33 +140,46 @@ MARKER_STEPS = {
 JOB_IF_READS = {
     ("cmux-next.yml", "crash-ends-app"): "a skipped compile is a route that asked for no app build; the compile's own "
                                          "check says so",
+    ("backend-migrations.yml", "gate"): "skipped only when the plan succeeded with no migration change, the one result "
+                                        "that is a pass; a failed or cancelled plan still runs it and fails (main's "
+                                        "copy since #48999)",
+    ("cmux-next-size-budget.yml", "size-budget"): "skipped only when the plan job did not succeed, and the plan's own "
+                                                  "check is then red or carries no verdict",
 }
+
+
+@functools.lru_cache(maxsize=1)
+def workflow_inventory(directory: Path) -> dict[str, dict]:
+    """The immutable checkout's jobs, parsed once per guard invocation.
+
+    All consumers in this suite read these jobs; synthetic mutation cases
+    construct their own dictionaries. A different checkout gets a fresh scan.
+    """
+    return {path.name: yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+            for path in sorted(directory.glob("*.yml"))}
 
 
 def summary_jobs():
     """(workflow file, job id, job) for every job with a step that reads a needs result, or a `with:` that does."""
-    for path in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for job_id, job in (doc.get("jobs") or {}).items():
+    for workflow, jobs in workflow_inventory(WORKFLOWS).items():
+        for job_id, job in jobs.items():
             if NEEDS_RESULT.search(json.dumps(job.get("with") or {})) or any(
                     NEEDS_RESULT.search(json.dumps(step.get("env") or {})) or NEEDS_RESULT.search(step.get("run") or "")
                     for step in job.get("steps") or []):
-                yield path.name, job_id, job
+                yield workflow, job_id, job
 
 
 def summary_steps():
     """(workflow file, job id, step) for every step that reads a needs result."""
-    for path in sorted(WORKFLOWS.glob("*.yml")):
-        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for job_id, job in (doc.get("jobs") or {}).items():
+    for workflow, jobs in workflow_inventory(WORKFLOWS).items():
+        for job_id, job in jobs.items():
             for step in job.get("steps") or []:
                 if NEEDS_RESULT.search(json.dumps(step.get("env") or {})) or NEEDS_RESULT.search(step.get("run") or ""):
-                    yield path.name, job_id, step
+                    yield workflow, job_id, step
 
 
 def step(workflow: str, job: str, name: str) -> dict:
-    doc = yaml.safe_load((WORKFLOWS / workflow).read_text(encoding="utf-8"))
-    return next(s for s in doc["jobs"][job]["steps"] if s.get("name") == name)
+    return next(s for s in workflow_inventory(WORKFLOWS)[workflow][job]["steps"] if s.get("name") == name)
 
 
 def run_bash(body: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -132,6 +187,37 @@ def run_bash(body: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]
         # A CI run's own push event never reaches a step under test: superseded_push would read the live branch head.
         full = {**os.environ, "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary"), "GITHUB_EVENT_NAME": "", **env}
         return subprocess.run(["bash", "-e", "-c", body], env=full, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+
+class WorkflowInventory(unittest.TestCase):
+    def test_all_readers_share_one_parse_per_workflow(self):
+        workflow_inventory.cache_clear()
+        self.addCleanup(workflow_inventory.cache_clear)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.yml").write_text(json.dumps({"jobs": {
+                "plain": {"steps": [{"name": "plain", "run": "true"}]},
+                "reader": {"steps": [{"name": "judge", "env": {"RESULT": "needs.build.result"}, "run": "echo result"}]},
+                "reusable": {"with": {"result": "needs.build.result"}},
+            }}), encoding="utf-8")
+            (root / "b.yml").write_text(json.dumps({"jobs": {
+                "reader": {"steps": [{"name": "judge", "run": "echo needs.test.result"}]},
+            }}), encoding="utf-8")
+            with mock.patch(__name__ + ".WORKFLOWS", root), \
+                    mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as parse:
+                self.assertEqual([(w, j) for w, j, _ in summary_jobs()],
+                                 [("a.yml", "reader"), ("a.yml", "reusable"), ("b.yml", "reader")])
+                self.assertEqual([(w, j, s["name"]) for w, j, s in summary_steps()],
+                                 [("a.yml", "reader", "judge"), ("b.yml", "reader", "judge")])
+                self.assertEqual(step("a.yml", "reader", "judge")["run"], "echo result")
+                self.assertEqual(list(rule_jobs()), [])
+                self.assertEqual(list(workflow_inventory(root)), ["a.yml", "b.yml"])
+                self.assertEqual(parse.call_count, 2)
+                other = root / "other"
+                other.mkdir()
+                (other / "a.yml").write_text('jobs: {different: {}}', encoding="utf-8")
+                self.assertEqual(workflow_inventory(other), {"a.yml": {"different": {}}})
+                self.assertEqual(parse.call_count, 3)
 
 
 class Rule(unittest.TestCase):
@@ -205,6 +291,8 @@ class Copies(unittest.TestCase):
                 left = [line.strip() for line in own.splitlines() if SUCCESS_TEST.search(line)]
                 self.assertEqual(left, [], "a step on the rule still compares a result with success itself: give the "
                                            "rule every result (and the jobs that may skip) instead")
+        # A reusable-workflow call has no steps: its `with:` is what reads the results.
+        listed |= {(w, j) for w, j, _ in summary_jobs() if (w, j) in NOT_MERGE_GATES}
         self.assertEqual(listed, set(NOT_MERGE_GATES), "a NOT_MERGE_GATES entry that no longer exists")
         self.assertEqual(marked, set(MARKER_STEPS), "a MARKER_STEPS entry that no longer exists")
 
@@ -249,17 +337,20 @@ def rule_jobs():
 
 
 WEB_SCOPE = {"result": "success", "outputs": {name: "true" for name in (
-    "db", "diff_sidecar", "instant", "production_build", "react_apps", "typecheck", "unit_tests")}}
+    "db", "diff_sidecar", "instant", "production_build", "react_apps", "agent_pane", "typecheck", "unit_tests")}}
 # For every rule job: the step's env with one needed job abandoned and another failed. The failure wins: exit 1.
 MIXED = {
     ("ios-reliability-matrix.yml", "report", "Matrix table"): {"PROTOCOL_RESULT": "abandoned", "IOS_RESULT": "failure"},
     ("rust-workspaces.yml", "summary", "Every planned workspace passed"): {"PLAN": "abandoned", "WORKSPACES": "failure"},
+    ("cmux-next-size-budget.yml", "size-budget", "Check the size budget"): {
+        "TOOL": "true", "WEB": "true", "WEB_BASE_FROM_PLAN": "false", "WEB_BASE_RESULT": "abandoned",
+        "WEB_HEAD_RESULT": "failure"},
     ("ios-e2e.yml", "ios-e2e-status", "Aggregate"): {
         "IS_FORK": "false", "RUN_E2E": "", "RUN_CLIENTS": "", "BACKEND_TAG": "", "ROUTE_RESULT": "abandoned",
         "BACKEND_RESULT": "failure", "MAC_IOS_RESULT": "skipped"},
     ("test-ios.yml", "ios-tests", "Check iOS test routing"): {"IOS_NEEDS": json.dumps({
         "detect-ios-changes": {"result": "abandoned"}, "runner": {"result": "failure"},
-        "package-conventions-lint": {"result": "skipped"}, "mobile-core-package": {"result": "skipped"},
+        "package-conventions-lint": {"result": "skipped"}, "mobile-core-linux": {"result": "skipped"},
         "ios-simulator-build": {"result": "skipped"}})},
     ("ci-guards.yml", "guard-status", "Check routed guard jobs"): {
         "GUARD_INPUTS": json.dumps({"submodule_forward_only": "true", "linux_guard_tests": "true",
@@ -271,14 +362,14 @@ MIXED = {
                                        "workflow-guard-history", "workflow-guard-cli-scripts",
                                        "workflow-guard-source-lints")}})},
     ("ci-web.yml", "react-apps-check", "Check webview test shards"): {
-        "WEB_INPUTS": json.dumps({"web": "true"}),
+        "WEB_INPUTS": json.dumps({"web": "true"}), "GITHUB_EVENT_NAME": "pull_request",
         "WEB_NEEDS": json.dumps({"web-subarea-scope": WEB_SCOPE, "react-apps-check-shard": {"result": "abandoned"},
-                                 "react-doctor": {"result": "failure"}, "react-apps-base-check": {"result": "skipped"}})},
+                                 "react-apps-base-check": {"result": "failure"}})},
     ("ci-web.yml", "web-status", "Check routed web jobs"): {
         "WEB_INPUTS": json.dumps({"web": "true", "macos": "false", "agent_session_web": "false"}),
         "WEB_NEEDS": json.dumps({"web-subarea-scope": {"result": "abandoned"}, "web-tests": {"result": "failure"},
                                  **{job: {"result": "skipped"} for job in (
-                                     "web-typecheck", "web-production-build", "web-instant-navigation",
+                                     "web-typecheck", "webviews-typecheck", "web-production-build", "web-instant-navigation",
                                      "react-apps-check", "agent-pane-real-acpmux", "diff-sidecar-check",
                                      "web-db-migrations")}})},
 }
@@ -286,6 +377,7 @@ MIXED = {
 SINGLE_RESULT = {
     ("backend-migrations.yml", "gate", "Plan succeeded"): "the plan job alone",
     ("cmux-tui.yml", "valgrind-leak-check", "Require every Valgrind shard"): "the shard matrix's one result",
+    ("backend.yml", "test", "Fail on the API Worker shards"): "the api-workerd shard matrix's one result",
 }
 
 
@@ -333,7 +425,7 @@ class Summaries(unittest.TestCase):
             with self.subTest(protocol=protocol, ios=ios), tempfile.TemporaryDirectory() as tmp:
                 done = subprocess.run(["bash", "-e", "-c", body], cwd=tmp, capture_output=True, text=True,
                                       env={**os.environ, "GITHUB_STEP_SUMMARY": str(Path(tmp) / "s"),
-                                           "PROTOCOL_RESULT": protocol, "IOS_RESULT": ios})
+                                           "PROTOCOL_RESULT": protocol, "IOS_RESULT": ios}, stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, code, done.stdout + done.stderr)
                 self.assertEqual("::error::no verdict: " in done.stdout, code == 3)
 
@@ -428,12 +520,12 @@ class Superseded(unittest.TestCase):
     def test_every_copy_is_verbatim_and_listed(self):
         first = nv.SUPERSEDED_RULE.splitlines()[0]
         carrying = set()
-        for path in sorted(WORKFLOWS.glob("*.yml")):
-            for job_id, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+        for workflow, jobs in workflow_inventory(WORKFLOWS).items():
+            for job_id, job in jobs.items():
                 for st in job.get("steps") or []:
                     body = st.get("run") or ""
                     if SUPERSEDED_CALL.search(body):
-                        carrying.add((path.name, job_id, st.get("name")))
+                        carrying.add((workflow, job_id, st.get("name")))
                         with self.subTest(job=job_id):
                             self.assertIn(first, body, "call superseded_push only beside its verbatim copy")
                             self.assertIn(nv.SUPERSEDED_RULE, body, "the copy drifted from needs_verdict.SUPERSEDED_RULE")
@@ -444,11 +536,12 @@ class Superseded(unittest.TestCase):
         (needs_verdict.push_queue_jobs) carries SUPERSEDED_RULE, so a new summary cannot turn the replacement into a
         base red. Each such step is also in SUPERSEDED_STEPS, whose rows run it."""
         readers = set()
-        for path in sorted(WORKFLOWS.glob("*.yml")):
-            jobs = yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}
+        for workflow, jobs in workflow_inventory(WORKFLOWS).items():
             for job_id, name, read, carries in nv.push_queue_readers(jobs):
-                readers.add((path.name, job_id, name))
-                with self.subTest(workflow=path.name, job=job_id, step=name):
+                if (workflow, job_id) in NOT_MERGE_GATES and not carries:
+                    continue  # not a summary: the result only routes or explains (NOT_MERGE_GATES says why)
+                readers.add((workflow, job_id, name))
+                with self.subTest(workflow=workflow, job=job_id, step=name):
                     self.assertTrue(carries, f"reads the result of push-queue job(s) {sorted(read)}, which a newer push "
                                              "replaces while it waits: copy needs_verdict.SUPERSEDED_RULE into the step "
                                              "and call superseded_push for a cancelled result")

@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- No tracking, no ad or analytics SDKs, no tracking domains. -->
+	<!-- No tracking, no ad or analytics SDKs, no tracking domains. The one third-party SDK is Sentry
+	     (sentry-cocoa, crash reporting only; its own PrivacyInfo.xcprivacy ships in its framework). -->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
@@ -14,10 +15,25 @@
 	     conversation: its messages and the photos attached to them
 	     (ChiefCloudBackend, /v1/home/attachments). Messages, terminal bytes,
 	     photos and audio for an agent on the user's own Mac go over the
-	     end-to-end encrypted link and are not collected. Voice notes become
-	     text on the phone. Connectivity records stay in an on-device journal
-	     (sent only by Copy Logs). No crash or analytics SDK.
-	     Keep in lockstep with the App Store Connect privacy label. -->
+	     end-to-end encrypted link and are not collected. Connectivity records stay in an on-device journal
+	     (sent only by Copy Logs).
+	     Diagnostics and usage (CmuxTelemetryUplink, docs/OBSERVABILITY.md) go to cmux's own backend, which stores
+	     them in Axiom, and crash, hang and out-of-memory reports go to Sentry (CmuxMobileSentry). Together they are
+	     CrashData, PerformanceData and OtherDiagnosticData (App Functionality) and ProductInteraction (per-feature
+	     foreground time and session counts; Analytics), plus the per-install diagnostic code (DeviceID) and, for cmux
+	     team accounts, the account's user id (UserID, Analytics). They are declared LINKED to the user because team
+	     records carry that id; an App Store person's records carry only the random per-install code. Never used for
+	     tracking, no free text, no terminal, message, file or screen content (Sentry's MobileSentryEventGate also
+	     strips the user). Sent for cmux team accounts and TestFlight always, and for an App Store person until
+	     they turn off Settings, About, Help, Diagnostics, Share diagnostics (TelemetryPreference.appStoreDefaultOn is
+	     true).
+	     No analytics SDK.
+	     Sentry also derives an approximate location (country, region, city: the event's user.geo) from the connection's
+	     network address and keeps it with each crash report, so CoarseLocation is declared too (linked, no tracking;
+	     the app never asks the device for location and never sends a precise one).
+	     Keep in lockstep with the App Store Connect privacy label (web only): Crash Data, Performance Data, Other
+	     Diagnostic Data, Product Interaction, Device ID, User ID and Coarse Location, linked, no tracking, with Analytics on
+	     Product Interaction, Device ID, User ID and Coarse Location. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
@@ -54,6 +70,7 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 			</array>
 		</dict>
 		<dict>
@@ -66,6 +83,7 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 			</array>
 		</dict>
 		<dict>
@@ -92,6 +110,67 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCrashData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypePerformanceData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
 	</array>
 
 	<!-- Required-reason APIs, first-party use only. -->
@@ -104,6 +183,8 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>CA92.1</string>
+				<!-- 1C8F.1: the push preferences in the App Group defaults, shared with the notification extensions. -->
+				<string>1C8F.1</string>
 			</array>
 		</dict>
 		<dict>
@@ -120,7 +201,9 @@
 		<dict>
 			<!-- Artifact previews check free space before a download writes the
 			     file (CmuxMobileArtifacts PreviewStorage,
-			     volumeAvailableCapacityForImportantUsage). -->
+			     volumeAvailableCapacityForImportantUsage). The resource sampler
+			     (CmuxMobileResources) reads it too, but only in builds that are
+			     not App Store builds: E174.1 does not cover telemetry. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
@@ -130,7 +213,9 @@
 		</dict>
 		<dict>
 			<!-- ProcessInfo.systemUptime times key taps and long presses
-			     (terminal sticky modifiers, message press gestures). -->
+			     (terminal sticky modifiers, message press gestures). The
+			     resource sampler's ContinuousClock measures the time between its
+			     own ticks (CmuxMobileResources): the same in-app timing. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategorySystemBootTime</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>

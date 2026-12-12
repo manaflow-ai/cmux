@@ -117,9 +117,9 @@ pub fn of_send(
     walk: impl FnOnce() -> Chain,
 ) -> (Option<String>, Option<Value>) {
     let on_purpose =
-        named.is_some() || env(crate::cli::sender::FROM_ENV).is_some_and(|v| !v.trim().is_empty());
+        named.is_some() || env(crate::sender_env::FROM_ENV).is_some_and(|v| !v.trim().is_empty());
     let claim = if on_purpose { None } else { detect(env, walk) };
-    (named.or_else(|| crate::cli::sender::implicit(env, host)), claim)
+    (named.or_else(|| crate::sender::implicit(env, host)), claim)
 }
 
 /// [`of_this_process`] over `env`, with `walk` read only when needed.
@@ -137,7 +137,7 @@ pub fn detect(
 /// In an acpmux session, whose caller token proves where a send came from.
 fn in_session(env: &impl Fn(&str) -> Option<String>) -> bool {
     let set = |key: &str| env(key).is_some_and(|v| !v.trim().is_empty());
-    set("ACPMUX_SESSION_ID") && set(crate::hub::person::CALLER_TOKEN_ENV)
+    set("ACPMUX_SESSION_ID") && set(crate::person_tokens::CALLER_TOKEN_ENV)
 }
 
 /// Claude Code's or Codex's markers. With both (a Codex run from a Claude shell inherits
@@ -248,19 +248,13 @@ pub fn from_mcp_client(client_info: &Value) -> Option<Value> {
     Some(claim)
 }
 
-static MCP_CLIENT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
-
-/// Keep the `clientInfo` of this MCP server's `initialize`: one client per server process.
-pub fn note_mcp_client(params: &Value) {
-    if let Some(info) = params.get("clientInfo").filter(|i| i.is_object()) {
-        let _ = MCP_CLIENT.set(info.clone());
-    }
-}
+/// Moved to `tools_mcp.rs`, the MCP server that reads it; kept here by its old path.
+pub use crate::tools_mcp::note_mcp_client;
 
 /// The claim an MCP tool's send makes: the environment's, else the MCP client's.
 pub fn of_this_mcp_server() -> Option<Value> {
-    let env = |key: &str| std::env::var(key).ok();
-    of_mcp(&env, || chain(lookup, std::process::id()), MCP_CLIENT.get())
+    let env = crate::tool_env::var;
+    of_mcp(&env, || chain(lookup, std::process::id()), crate::tools_mcp::mcp_client())
 }
 
 /// [`of_this_mcp_server`] over `env`, with `walk` read only when needed.
@@ -415,10 +409,8 @@ pub async fn stamp_checked(prompt: &mut Value, peer_pid: Option<u32>, carried: b
         mux.remove(CHECKED_KEY);
     }
     let (Some(pid), true) = (peer_pid, mux.contains_key(META_KEY)) else { return };
-    let found = tokio::task::spawn_blocking(move || checked(&chain(lookup, pid), pid, signer))
-        .await
-        .ok()
-        .flatten();
+    let found =
+        crate::stamp_pool::run(move || checked(&chain(lookup, pid), pid, signer)).await.flatten();
     if let (Some(found), Some(mux)) =
         (found, prompt.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut))
     {
@@ -509,6 +501,11 @@ fn ancestors_in(lookup: impl Fn(u32) -> Option<Proc>, pid: u32) -> Vec<u32> {
 /// The parent of `pid`, read for that pid alone (`sender_program.rs` walks the same chain).
 pub(crate) fn parent(pid: u32) -> Option<u32> {
     lookup(pid).map(|p| p.ppid)
+}
+
+/// The executable of `pid`, read for that pid alone (`hub/register.rs` names who asked).
+pub(crate) fn exe(pid: u32) -> Option<String> {
+    lookup(pid).map(|p| p.exe)
 }
 
 /// Where an app bundle keeps its own code: its main executable, its frameworks and helper apps
@@ -713,6 +710,6 @@ fn parse_signer(codesign: &str) -> Option<String> {
         .map(|a| a.trim().chars().take(MAX_FIELD_CHARS).collect())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "sender_harness_tests.rs"]
 mod tests;

@@ -1,3 +1,6 @@
+import { SETTLING_SCROLLER_ATTRIBUTE, markScrolling } from "../../scrollers";
+import { growthPending } from "./composer/fieldGrowthEvent";
+
 // The composer box's trailing actions (Codex's bolt, steer's ↵, Stop, the mic and Send), measured
 // onto the box as `--acpmux-actions-width` (composerLocation.css): the prompt in Claude's inline box
 // spans the actions' column too, so its scrollbar runs down the box's own right edge, and this width
@@ -54,5 +57,68 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     observer.disconnect();
     mutations?.disconnect();
     box.style.removeProperty(PROPERTY);
+  };
+}
+
+// The draft's thumb shows only for a moment (scrollers.ts MINIMAL_SCROLLER_CSS; Leo 2026-11-23: "it
+// should only appear briefly when the length changes, or when you scroll. not all the time. never
+// all the time."). A scroll marks the field itself (scrollers.ts installScrollingMarks); this marks it
+// when the draft's length changes while it overflows: a line typed, pasted or deleted past the cap,
+// or a rewrap after the pane is resized. The field's box and its text are observed: past the cap the
+// box keeps its height and only the text's grows. Nothing is marked as the field first lays out (a
+// restored draft does not flash) or while the draft fits (it has nothing to scroll). The fade in and
+// out is the shown scroller's (MarkdownField.tsx followShownScrollerFade).
+
+// The frames a length change waits for a pending growth to start (fieldGrowth.ts waits two for the edit).
+const PENDING_FRAMES = 6;
+
+/** Marks `field` scrolling when its draft's length changes while it overflows; returns the cleanup. */
+export function flashThumbOnLength(field: HTMLElement): () => void {
+  let length = -1;
+  let waiting = 0;
+  const observer = new ResizeObserver(() => {
+    const now = field.scrollHeight;
+    const first = length < 0;
+    if (now === length) return;
+    length = now;
+    if (first) return;
+    // A field growing to a height its draft fits (composer/fieldGrowth.ts, settling) overflows only the
+    // motion's height: a line typed is not past the cap. An edit whose growth has yet to start is decided
+    // once the growth (which waits frames for the edit to settle) took the field or not: checked each
+    // frame while it is still pending, a few frames at most.
+    // Marked, its thumb faded in under the growth and lingered after it landed (Leo, 2026-12-08: "the
+    // scroll thumb flickers intermittently").
+    const pastCap = () =>
+      field.scrollHeight > field.clientHeight + 1 && !field.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+    if (!growthPending(field)) {
+      if (pastCap()) markScrolling(field);
+      return;
+    }
+    if (typeof requestAnimationFrame !== "function") return;
+    if (waiting) cancelAnimationFrame(waiting);
+    let frames = 0;
+    const decide = () => {
+      waiting = 0;
+      if (!field.isConnected) return;
+      if (growthPending(field) && ++frames < PENDING_FRAMES) {
+        waiting = requestAnimationFrame(decide);
+        return;
+      }
+      if (pastCap()) markScrolling(field);
+    };
+    waiting = requestAnimationFrame(decide);
+  });
+  observer.observe(field);
+  const watchText = () => {
+    for (const child of field.children) if (child instanceof HTMLElement) observer.observe(child);
+  };
+  watchText();
+  // The editor mounts after the field (MarkdownField.tsx): its element is observed once it is there.
+  const children = typeof MutationObserver === "function" ? new MutationObserver(watchText) : undefined;
+  children?.observe(field, { childList: true });
+  return () => {
+    if (waiting) cancelAnimationFrame(waiting);
+    observer.disconnect();
+    children?.disconnect();
   };
 }

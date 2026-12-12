@@ -27,18 +27,17 @@ public struct WarmSetBudget: Hashable, Sendable {
     /// not free in CPU either (SWITCH FRAMES SF-2, SF-5).
     public static let terminalCostBytes: UInt64 = 48 << 20
 
-    /// 1/64 of physical memory for hidden terminal surfaces (8 to 24: the
-    /// envelope the surfaces and the parked workspaces' panes had together
-    /// before parked workspaces stopped having their own budget). Under a
-    /// pressure warning 6; critical keeps only what shows.
+    /// 1/64 of physical memory for hidden terminal surfaces, tightened to 4...8 (immediate volatile
+    /// reclamation on hide keeps cold reveals fast without holding hundreds of MB of GPU drawables).
+    /// Under a pressure warning 2; critical keeps only what shows.
     public static func forMemory(physicalBytes: UInt64, pressure: MemoryPressureLevel) -> WarmSetBudget {
         switch pressure {
         case .critical:
             return WarmSetBudget(terminalCapacity: 0)
         case .warning:
-            return WarmSetBudget(terminalCapacity: 6)
+            return WarmSetBudget(terminalCapacity: 2)
         case .normal:
-            return WarmSetBudget(terminalCapacity: min(24, max(8, Int((physicalBytes / 64) / terminalCostBytes))))
+            return WarmSetBudget(terminalCapacity: min(8, max(4, Int((physicalBytes / 64) / terminalCostBytes))))
         }
     }
 

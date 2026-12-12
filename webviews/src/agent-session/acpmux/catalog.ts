@@ -1,5 +1,5 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useContext, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
@@ -110,15 +110,38 @@ export function harnessCatalogKey(clientId: number, cwd?: string) {
 /// (every chat folder's) stale, so an open picker re-reads `_acpmux/harnesses` and `_acpmux/models`
 /// at once. Event-driven: no polling, no reconnect.
 export function followHarnessChanges(
-  client: { onHarnessesChanged?: () => void },
+  client: { onHarnessesChanged?: () => void; onCatalogChanged?: () => void },
   queryClient: QueryClient,
   clientId: number,
+  onCatalogChanged?: () => void,
 ): void {
   client.onHarnessesChanged = () => {
-    void queryClient.invalidateQueries({ queryKey: harnessCatalogKey(clientId) });
+    void rereadHarnesses(queryClient, harnessCatalogKey(clientId));
     // A machine's agents are read again with this Mac's: a profile written or a list refreshed.
     void queryClient.invalidateQueries({ queryKey: peerHarnessesKey(clientId) });
   };
+  client.onCatalogChanged = onCatalogChanged;
+}
+
+// Invalidation alone joins an in-flight first fetch when there is no cached data.
+// Its snapshot can predate the notice, so retire it before requesting the new list.
+export function rereadHarnesses(client: QueryClient, queryKey: readonly unknown[] = ["acpmux", "harnesses"]) {
+  void client.cancelQueries({ queryKey, fetchStatus: "fetching" });
+  return client.invalidateQueries({ queryKey });
+}
+
+// A pane can stay focused across a model release. A normal read lets acpmux decide
+// which probes are due, without forcing every CLI to launch on every open.
+export function useRefreshOnPickerOpen(shown: boolean) {
+  const client = useContext(QueryClientContext);
+  useEffect(() => {
+    if (shown) {
+      void client?.refetchQueries(
+        { queryKey: ["acpmux", "harnesses"], type: "active", stale: true },
+        { cancelRefetch: false },
+      );
+    }
+  }, [client, shown]);
 }
 
 /** Key per direct client and machine (never under `harnessCatalogKey`: `useHarnessesListed` reads
@@ -176,7 +199,11 @@ export function useHarnessCatalog(
 ): HarnessCatalog {
   const query = useQuery({
     queryKey: harnessCatalogKey(source?.id ?? 0, cwd),
-    queryFn: async () => cache.merge(await source!.client.harnesses(cwd), Date.now()),
+    queryFn: async ({ signal }) => {
+      const entries = await source!.client.harnesses(cwd);
+      // The socket request can still answer after cancellation. Keep it out of the shared cache.
+      return signal.aborted ? entries : cache.merge(entries, Date.now());
+    },
     enabled: source !== undefined,
     staleTime: HARNESS_CATALOG_STALE_MS,
     // The cached catalog draws at once and counts as stale, so every client fetches its own.
@@ -211,8 +238,14 @@ export function useHarnessesListed(): boolean {
   // A page drawn with no query client (a gallery entry, a unit test of the New Tab page) has heard
   // no listing: false, as before the fetch lands.
   const client = useContext(QueryClientContext);
+  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      client?.getQueryCache().subscribe(notifyManager.batchCalls(listener)) ?? (() => undefined),
+    [client],
+  );
   return useSyncExternalStore(
-    (listener) => client?.getQueryCache().subscribe(notifyManager.batchCalls(listener)) ?? (() => undefined),
+    subscribe,
     () =>
       client
         ?.getQueryCache()

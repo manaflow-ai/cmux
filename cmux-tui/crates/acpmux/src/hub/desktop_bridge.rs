@@ -1,9 +1,20 @@
 //! Claude desktop sessions and Codex desktop threads listed as chats (`claude_peers.rs`,
-//! `codex_desktop.rs`): with `agents.desktopBridge.enabled`, each live Claude Code session the
-//! registry lists with an entrypoint of `agents.desktopBridge.entrypoints` (the desktop app's,
-//! `claude-desktop`, by default), and each live Codex thread whose originator that list names
-//! (`codex_desktop`, the Codex desktop app's, when listed), gets a watched chat (`watch.rs`), so
-//! it shows in `acpmux ls` and the cmux sidebar and takes prompts (`bridge.rs`). A Claude desktop
+//! `codex_desktop.rs`; Leo, 2026-12-01: "acpmux/cmux should be able to see the desktop sessoins,
+//! at least the top visible ones/recent ones", "for claude and codex and antigravity alike").
+//! Unless `agents.desktopSessions.enabled` is false, each live Claude Code session the registry
+//! lists with the desktop app's entrypoint (`claude-desktop`, and any
+//! `agents.desktopBridge.entrypoints` names), and each live Codex thread the Codex desktop app
+//! started (originator `codex_desktop`), gets a watched chat (`watch.rs`), so it shows in
+//! `acpmux ls`, the cmux sidebar and the MCP tools. Each app is one [`DesktopApp`]: the folder
+//! whose entries change when one of its sessions opens or closes, and its live sessions read
+//! from the app's own plain record of them. An app with no such record on disk has none here.
+//!
+//! What takes a prompt (`bridge.rs`): a Codex thread, through Codex's own queue; a Claude Code
+//! session that registered (`acpmux register`, the token Claude Code documents), and any other
+//! listed one by the peer key, as a Claude CLI session's `SendMessage` reaches it (Leo,
+//! 2026-12-01: "cuz you can defo recieve messages from claude cli sessions. why cant they
+//! just/we just/acpmux/cmux just do that?"). Its name is the chat's own ([`name_of`]). A Claude
+//! session neither reaches is view only and its row says so (tag `bridge.send=view-only`). A Claude desktop
 //! chat and a Codex desktop chat so reach each other: each one's `acpmux send` to the other is
 //! bound to its own bridged chat ([`Hub::stamp_bridged_sender`]) and delivered into the other app.
 //!
@@ -13,156 +24,275 @@
 //! `bridge=codex`, `origin=<originator>`, `origin.version`. A session already shown by a chat (watched, adopted, or this
 //! daemon's own harness) gets none.
 //!
-//! The loop reads the registry folder only when its modification time changed, and of it only
-//! the `<pid>.json` entries whose pid runs, so its cost follows the live sessions, not the
-//! thousands of stale entries a busy machine keeps; a session it could not list yet (no
-//! transcript before its first turn) makes the next scan read the folder again. Codex's writer-lock folder is read the same
-//! way: only when it changed (a thread opened or closed), and of it only the held locks; a thread
-//! with no rollout yet is tried again at each scan until it is listed. While the setting is off it
-//! sets no timer: it waits for the settings watch (`settings_watch.rs`) to see the settings file
-//! change (written in place, created later, replaced by rename) and then rereads the setting. It
-//! used to reread it every 15 s, which woke an idle daemon 4 times a minute. It ends when the
-//! daemon shuts down.
+//! No polling (`desktop_watch.rs`): the loop waits for an entry of an app's folder to change (a
+//! session opened or closed), for the settings file to change, or, only while a live session
+//! could not be listed yet (no transcript before its first turn, which rewrites its entry in
+//! place and changes no folder entry), for a retry that backs off from 2 s to a minute. It used
+//! to stat both folders every 2 s while on. A wake reads a folder only when its modification
+//! time changed, and of it only the entries whose process runs (Claude) or whose lock is held
+//! (Codex), so its cost follows the live sessions, not the thousands of stale entries a busy
+//! machine keeps. While listing is off it watches nothing and waits for the settings watch
+//! (`settings_watch.rs`). It ends when the daemon shuts down.
+
+#[path = "desktop_watch.rs"]
+mod desktop_watch;
 
 use super::Hub;
+use crate::adopt::HarnessHomes;
 use crate::claude_peers::Peer;
 use crate::codex_desktop::Thread;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, SystemTime};
 
-/// How often the registry folder's modification time is checked while the bridge is on.
+/// How long the loop waits for the daemon's start to settle, and the first retry of a live
+/// session that could not be listed yet.
 const SCAN: Duration = Duration::from_secs(2);
+/// The longest wait between retries of a live session that cannot be listed yet.
+const RETRY_MAX: Duration = Duration::from_secs(60);
+/// How long a burst of folder events gathers before one scan.
+const SETTLE: Duration = Duration::from_millis(250);
+
+/// One live session of a desktop app, as the app's own record names it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Row {
+    pub(super) harness: &'static str,
+    pub(super) agent_session_id: String,
+    pub(super) cwd: Option<PathBuf>,
+    /// Its name, and what follows it when another chat has that name.
+    pub(super) base: String,
+    pub(super) suffix: String,
+    pub(super) tags: Value,
+}
+
+impl Row {
+    fn listing(&self) -> Listing<'_> {
+        Listing {
+            harness: self.harness,
+            agent_session_id: &self.agent_session_id,
+            cwd: self.cwd.clone(),
+            base: &self.base,
+            suffix: &self.suffix,
+            tags: self.tags.clone(),
+        }
+    }
+}
+
+/// A desktop agent app whose live sessions are listed as chats. It reads only the app's own
+/// plain record of them (never a credential, a token or a keychain) and writes nothing there.
+pub(super) trait DesktopApp: Send + Sync {
+    /// The app, as the log names it.
+    fn name(&self) -> &'static str;
+    /// The folder whose entries change when one of its sessions opens or closes.
+    fn folder(&self, homes: &HarnessHomes) -> PathBuf;
+    /// Its live sessions that `listed` (the entrypoints or originators the settings list) names.
+    /// `peer_key`: a Claude session takes prompts unregistered ([`crate::claude_peers::delivers`]).
+    /// Blocking: it reads the app's files.
+    fn live(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> Vec<Row>;
+}
+
+/// The Claude desktop app's Code sessions: Claude Code's session registry (`claude_peers.rs`).
+pub(super) struct ClaudeDesktop;
+
+impl DesktopApp for ClaudeDesktop {
+    fn name(&self) -> &'static str {
+        "Claude"
+    }
+
+    fn folder(&self, homes: &HarnessHomes) -> PathBuf {
+        crate::claude_peers::registry(&homes.claude)
+    }
+
+    fn live(&self, homes: &HarnessHomes, listed: &[String], peer_key: bool) -> Vec<Row> {
+        crate::claude_peers::live(&homes.claude)
+            .into_iter()
+            .filter(|p| p.entrypoint.as_ref().is_some_and(|e| listed.contains(e)))
+            .map(|peer| {
+                let mut tags = tags_of(&peer);
+                // Unregistered and no peer-key delivery: nothing acpmux may use reaches it.
+                if let (false, Some(map)) = (peer_key, tags.as_object_mut()) {
+                    map.insert(
+                        crate::claude_peers::SEND_TAG.to_owned(),
+                        json!(crate::claude_peers::VIEW_ONLY),
+                    );
+                }
+                Row {
+                    harness: "claude",
+                    base: name_of(&peer),
+                    suffix: peer.pid.to_string(),
+                    agent_session_id: peer.session_id,
+                    cwd: peer.cwd,
+                    tags,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The Codex desktop app's threads: Codex's writer locks and state database
+/// (`codex_desktop.rs`). They take prompts through Codex's own queue, so none is view only.
+pub(super) struct CodexDesktop;
+
+impl DesktopApp for CodexDesktop {
+    fn name(&self) -> &'static str {
+        "Codex"
+    }
+
+    fn folder(&self, homes: &HarnessHomes) -> PathBuf {
+        crate::codex_desktop::lock_dir(&homes.codex)
+    }
+
+    fn live(&self, homes: &HarnessHomes, listed: &[String], _peer_key: bool) -> Vec<Row> {
+        crate::codex_desktop::live(&homes.codex, listed)
+            .into_iter()
+            .map(|thread| Row {
+                harness: "codex",
+                base: codex_name_of(&thread),
+                suffix: thread.id.chars().take(8).collect(),
+                tags: codex_tags_of(&thread),
+                agent_session_id: thread.id,
+                cwd: thread.cwd,
+            })
+            .collect()
+    }
+}
+
+/// Every app listed here: the two whose live sessions write a transcript acpmux can follow
+/// (`watch.rs`). An app that keeps only a record of its conversations (titles, folders, times)
+/// and no transcript a watch reads is rows for the chat index (`cmux-chat-index` adapters), not
+/// a watched chat.
+pub(super) static APPS: [&dyn DesktopApp; APP_COUNT] = [&ClaudeDesktop, &CodexDesktop];
+const APP_COUNT: usize = 2;
 
 impl Hub {
     /// Lists live desktop sessions as watched chats until the daemon shuts down.
     pub async fn desktop_bridge_loop(hub: Weak<Hub>) {
-        let mut seen: Option<SystemTime> = None;
-        let mut codex_seen: Option<SystemTime> = None;
+        let mut seen: [Option<SystemTime>; APP_COUNT] = [None; APP_COUNT];
         let Some(mut settings) = hub.upgrade().map(|h| h.settings_changes.subscribe()) else {
             return;
         };
+        let (signal, mut wake) = super::harness_watch::wake_slot();
+        let mut watch = desktop_watch::DesktopWatch::new(signal);
         let mut was_on = false;
+        let mut retry = SCAN;
+        let mut since_revive: u32 = 0;
         loop {
             let Some(h) = hub.upgrade() else { return };
             if h.shutting_down() {
                 return;
             }
-            // Marked seen before the read: a change after it ends the wait below at once.
+            // Marked seen before the read: a change after it ends the wait below at once. A
+            // changed file may list other apps, or reach a session it did not: every folder is
+            // read again.
+            if settings.has_changed().unwrap_or(false) {
+                seen = [None; APP_COUNT];
+            }
             settings.borrow_and_update();
-            let on =
-                tokio::task::spawn_blocking(crate::claude_peers::enabled).await.unwrap_or(false);
+            let on = tokio::task::spawn_blocking(crate::claude_peers::listing_enabled)
+                .await
+                .unwrap_or(false);
             if on != was_on {
                 was_on = on;
                 tracing::info!("desktop bridge: {}", if on { "on" } else { "off" });
             }
             if !on {
-                seen = None;
-                codex_seen = None;
+                seen = [None; APP_COUNT];
+                watch.stop();
                 drop(h);
-                // No timer while off: the next settings file change, or the hub's end.
+                // No timer and no watch while off: the next settings file change, or the hub's end.
                 if settings.changed().await.is_err() {
                     return;
                 }
                 continue;
             }
             if !h.startup_settled() {
-                seen = None;
-                codex_seen = None;
+                seen = [None; APP_COUNT];
                 drop(h);
                 tokio::time::sleep(SCAN).await;
                 continue;
             }
-            let config = h.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).claude.clone();
-            let registry = crate::claude_peers::registry(&config);
-            let modified = std::fs::metadata(&registry).and_then(|m| m.modified()).ok();
-            if modified.is_none() || modified != seen {
-                seen = modified;
-                let peers = tokio::task::spawn_blocking(move || {
-                    let listed = crate::claude_peers::listed_entrypoints();
-                    crate::claude_peers::live(&config)
-                        .into_iter()
-                        .filter(|p| p.entrypoint.as_ref().is_some_and(|e| listed.contains(e)))
-                        .collect::<Vec<_>>()
-                })
-                .await
-                .unwrap_or_default();
-                // A session with no transcript yet (no turn so far) is not found: it is tried
-                // again at the next scan. Its first turn rewrites its entry in place, which leaves
-                // the folder's modification time as it was (seen in the Codex rehearsal).
-                for peer in peers {
-                    if let Err(e) = h.list_desktop_session(&peer).await {
-                        seen = None;
-                        tracing::debug!(
-                            "desktop bridge: Claude session {} not listed yet: {e}",
-                            peer.session_id
-                        );
+            let homes = h.harness_homes();
+            // Armed before the scan, and the wakes so far dropped: a change after this point
+            // ends the wait below.
+            watch.follow(&APPS.map(|app| app.folder(&homes)));
+            while wake.try_recv().is_ok() {}
+            let mut pending = false;
+            for (app, seen) in APPS.iter().copied().zip(seen.iter_mut()) {
+                pending |= h.scan_desktop_app(app, &homes, seen).await;
+            }
+            since_revive = since_revive.saturating_add(1);
+            if since_revive >= super::live_chat::REVIVE_EVERY_SCANS {
+                let claude = homes.claude.clone();
+                let live = tokio::task::spawn_blocking(move || crate::claude_peers::live(&claude))
+                    .await
+                    .unwrap_or_default();
+                h.revive_live_chats(&live);
+                since_revive = 0;
+            }
+            drop(h);
+            if !pending {
+                retry = SCAN;
+            }
+            tokio::select! {
+                woke = wake.recv() => {
+                    if woke.is_none() {
+                        return;
+                    }
+                    tokio::time::sleep(SETTLE).await;
+                }
+                changed = settings.changed() => {
+                    if changed.is_err() {
+                        return;
                     }
                 }
+                () = tokio::time::sleep(retry), if pending => {
+                    retry = (retry * 2).min(RETRY_MAX);
+                }
             }
-            h.scan_codex_desktop(&mut codex_seen).await;
-            drop(h);
-            tokio::time::sleep(SCAN).await;
         }
     }
 
-    /// Lists the live Codex desktop threads, when the lock folder changed since `seen`. A thread
-    /// that could not be listed yet (no rollout before its first turn) leaves `seen` unset, so
-    /// the next scan tries again.
-    async fn scan_codex_desktop(self: &Arc<Self>, seen: &mut Option<SystemTime>) {
-        let home = self.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).codex.clone();
-        let locks = crate::codex_desktop::lock_dir(&home);
-        let modified = std::fs::metadata(&locks).and_then(|m| m.modified()).ok();
-        if modified.is_some() && modified == *seen {
-            return;
+    /// Lists `app`'s live sessions, when its folder changed since `seen`. True when one could
+    /// not be listed yet (no transcript or rollout before its first turn): `seen` is then left
+    /// unset, so the retry reads the folder again.
+    async fn scan_desktop_app(
+        self: &Arc<Self>,
+        app: &'static dyn DesktopApp,
+        homes: &HarnessHomes,
+        seen: &mut Option<SystemTime>,
+    ) -> bool {
+        // No folder: the app has no session (or is not installed).
+        let Ok(modified) = std::fs::metadata(app.folder(homes)).and_then(|m| m.modified()) else {
+            *seen = None;
+            return false;
+        };
+        if *seen == Some(modified) {
+            return false;
         }
-        *seen = modified;
-        let (listed, threads) = tokio::task::spawn_blocking(move || {
-            let listed = crate::claude_peers::listed_entrypoints();
-            let threads = crate::codex_desktop::live(&home, &listed);
-            (listed.iter().any(|l| l == crate::codex_desktop::DESKTOP_ORIGINATOR), threads)
+        *seen = Some(modified);
+        let rows = tokio::task::spawn_blocking({
+            let homes = homes.clone();
+            move || {
+                let listed = crate::claude_peers::listed_entrypoints();
+                app.live(&homes, &listed, crate::claude_peers::delivers())
+            }
         })
         .await
         .unwrap_or_default();
-        // Not listed: the setting is read again at the next scan, so listing it takes effect.
-        if !listed {
-            *seen = None;
-        }
-        for thread in threads {
-            if let Err(e) = self.list_codex_thread(&thread).await {
+        let mut pending = false;
+        for row in rows {
+            if let Err(e) = self.list_bridged(row.listing()).await {
                 *seen = None;
-                tracing::debug!("desktop bridge: Codex thread {} not listed yet: {e}", thread.id);
+                pending = true;
+                tracing::debug!(
+                    "desktop bridge: {} session {} not listed yet: {e}",
+                    app.name(),
+                    row.agent_session_id
+                );
             }
         }
-    }
-
-    /// A watched chat for Codex `thread`, unless a chat already shows its conversation.
-    async fn list_codex_thread(self: &Arc<Self>, thread: &Thread) -> Result<(), String> {
-        let base = codex_name_of(thread);
-        let suffix = thread.id.chars().take(8).collect::<String>();
-        let listing = Listing {
-            harness: "codex",
-            agent_session_id: &thread.id,
-            cwd: thread.cwd.clone(),
-            base: &base,
-            suffix: &suffix,
-            tags: codex_tags_of(thread),
-        };
-        self.list_bridged(listing).await
-    }
-
-    /// A watched chat for `peer`, unless a chat already shows its conversation.
-    async fn list_desktop_session(self: &Arc<Self>, peer: &Peer) -> Result<(), String> {
-        let (base, suffix) = (name_of(peer), peer.pid.to_string());
-        let listing = Listing {
-            harness: "claude",
-            agent_session_id: &peer.session_id,
-            cwd: peer.cwd.clone(),
-            base: &base,
-            suffix: &suffix,
-            tags: tags_of(peer),
-        };
-        self.list_bridged(listing).await
+        pending
     }
 
     /// A watched chat for `listing`'s conversation, created as a script's, unless a chat (watched,
@@ -184,12 +314,17 @@ impl Hub {
                 &stores,
                 listing.harness,
                 listing.agent_session_id,
-            )
-            .is_some();
+            );
             let taken = |n: &str| sessions.values().any(|s| s.read_meta(|m| m.name == n));
             (shown, unique_name(listing.base, listing.suffix, taken))
         };
-        if shown {
+        // The listed process runs the conversation: its chat reads disconnected once it exits
+        // (`app_exit.rs`), a new process (a restarted app) included.
+        let pid =
+            listing.tags.get("origin.pid").and_then(Value::as_str).and_then(|p| p.parse().ok());
+        if let Some(shown) = shown {
+            self.follow_app(&shown, pid);
+            self.refresh_send_tag(&shown, &listing);
             return Ok(None);
         }
         let req = super::NewRequest {
@@ -202,6 +337,7 @@ impl Hub {
                 if_live: crate::adopt::IfLive::Refuse,
                 cwd_map: Vec::new(),
                 watch: true,
+                ends_terminal: None,
             }),
             created_by: Some(crate::store::CreatedBy {
                 kind: crate::store::CreatorKind::Script,
@@ -212,7 +348,39 @@ impl Hub {
         };
         let session = self.new_session(req).await.map_err(|e| e.message)?;
         self.set_tags(&session, listing.tags.as_object(), &[], None);
+        self.follow_app(&session, pid);
         Ok(Some(session))
+    }
+}
+
+impl Hub {
+    /// Keeps a listed chat's `bridge.send` tag true to the settings as they are now: set while
+    /// nothing reaches the session (`listing` says view only), gone once peer-key delivery is
+    /// on or the session registered. Only a chat the bridge listed for this app carries it.
+    fn refresh_send_tag(&self, shown: &super::Session, listing: &Listing<'_>) {
+        let tag = crate::claude_peers::SEND_TAG;
+        let (bridged, now) = shown.read_meta(|m| {
+            let bridged = m.watching.is_some()
+                && m.tags.get("bridge").is_some_and(|t| t.value == listing.harness);
+            (bridged, m.tags.get(tag).map(|t| t.value.clone()))
+        });
+        if !bridged {
+            return;
+        }
+        let want = listing
+            .tags
+            .get(tag)
+            .and_then(Value::as_str)
+            .filter(|_| !super::register::is_registered(shown));
+        match want {
+            Some(value) if now.as_deref() != Some(value) => {
+                let mut set = serde_json::Map::new();
+                set.insert(tag.to_owned(), json!(value));
+                self.set_tags(shown, Some(&set), &[], None);
+            }
+            None if now.is_some() => self.set_tags(shown, None, &[tag.to_owned()], None),
+            _ => {}
+        }
     }
 }
 
@@ -297,10 +465,10 @@ impl Hub {
             return;
         }
         let homes = self.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let found = tokio::task::spawn_blocking(move || {
+        let found = crate::stamp_pool::run(move || {
             // A registered chat (`register.rs`) is bound whatever the setting says; with the
             // setting off, only registered chats are.
-            let on = crate::claude_peers::enabled();
+            let on = crate::claude_peers::listing_enabled();
             let (claude, codex): (Vec<_>, Vec<_>) = if on {
                 (claude, codex)
             } else {
@@ -346,7 +514,6 @@ impl Hub {
             crate::codex_desktop::find(&homes.codex, &thread, &listed).map(|_| id.clone())
         })
         .await
-        .ok()
         .flatten();
         if let (Some(id), Some(mux)) =
             (found, prompt.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut))
@@ -446,111 +613,6 @@ pub(super) fn codex_tags_of(thread: &Thread) -> Value {
     tags
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    fn peer(name: Option<&str>) -> Peer {
-        Peer {
-            pid: 42,
-            session_id: "sid".into(),
-            cwd: Some(PathBuf::from("/Users/leo/fun/cmux")),
-            entrypoint: Some("claude-desktop".into()),
-            kind: Some("interactive".into()),
-            name: name.map(str::to_owned),
-            version: Some("2.1.310".into()),
-            socket: None,
-        }
-    }
-
-    #[test]
-    fn a_chat_is_named_by_the_session_else_its_folder() {
-        assert_eq!(name_of(&peer(Some("fix the sidebar"))), "fix the sidebar");
-        assert_eq!(name_of(&peer(None)), "desktop cmux");
-        assert_eq!(name_of(&peer(Some("  "))), "desktop cmux");
-    }
-
-    #[test]
-    fn a_name_another_chat_has_gets_the_pid() {
-        assert_eq!(unique_name("desktop cmux", "42", |_| false), "desktop cmux");
-        assert_eq!(unique_name("desktop cmux", "42", |n| n == "desktop cmux"), "desktop cmux (42)");
-        let both = |n: &str| n == "desktop cmux" || n == "desktop cmux (42)";
-        assert_eq!(unique_name("desktop cmux", "42", both), "desktop cmux (42) 2");
-    }
-
-    fn thread(name: Option<&str>) -> Thread {
-        Thread {
-            id: "01a1bf30-e092-7232-aca1-16444234c40f".into(),
-            originator: "codex_desktop".into(),
-            cwd: Some(PathBuf::from("/Users/leo/fun/cmux")),
-            name: name.map(str::to_owned),
-            title: Some("fix the sidebar".into()),
-            version: Some("0.164.0".into()),
-        }
-    }
-
-    #[test]
-    fn a_codex_chat_is_named_by_the_thread_else_its_folder_and_tagged_from_its_row() {
-        assert_eq!(codex_name_of(&thread(Some("sidebar"))), "sidebar");
-        assert_eq!(codex_name_of(&thread(None)), "codex cmux");
-        assert_eq!(
-            codex_tags_of(&thread(None)),
-            json!({"bridge": "codex", "origin": "codex_desktop", "origin.version": "0.164.0"})
-        );
-    }
-
-    #[test]
-    fn a_send_is_bound_only_to_the_chat_whose_live_app_is_its_ancestor() {
-        let chats = vec![("chat-1".to_owned(), "sid".to_owned())];
-        let live = vec![peer(None)];
-        let listed = vec!["claude-desktop".to_owned()];
-        let none = |_: &str, _: &Peer| false;
-        // acpmux (50) under bash (45) under the desktop session's claude (42).
-        assert_eq!(
-            bound_chat(&[50, 45, 42, 1], &chats, &live, &listed, &[], none).as_deref(),
-            Some("chat-1")
-        );
-        // Another process tree: nothing.
-        assert_eq!(bound_chat(&[50, 45, 7], &chats, &live, &listed, &[], none), None);
-        // An entrypoint the setting does not list: nothing.
-        assert_eq!(bound_chat(&[50, 42], &chats, &live, &["cli".to_owned()], &[], none), None);
-        // A live app with no chat the bridge made: nothing.
-        let other = vec![("chat-2".to_owned(), "other".to_owned())];
-        assert_eq!(bound_chat(&[50, 42], &other, &live, &listed, &[], none), None);
-        // A chat its session registered is bound whatever its entrypoint, by the process its
-        // registration recorded.
-        let recorded = |id: &str, p: &Peer| id == "chat-1" && p.pid == 42;
-        let registered = ["chat-1".to_owned()];
-        assert_eq!(
-            bound_chat(&[50, 42], &chats, &live, &["cli".to_owned()], &registered, recorded)
-                .as_deref(),
-            Some("chat-1")
-        );
-        // Repro: another process writes an entry naming the registered chat's session id; with
-        // the setting off it is not the recorded process, so its sends are not that chat's.
-        let forged = |_: &str, p: &Peer| p.pid == 99;
-        assert_eq!(
-            bound_chat(&[50, 42], &chats, &live, &["cli".to_owned()], &registered, forged),
-            None
-        );
-        // Repro: the forged entry names the default listed entrypoint (claude-desktop, the one
-        // `listed` holds here); a registered chat still binds only its recorded process.
-        assert_eq!(bound_chat(&[50, 42], &chats, &live, &listed, &registered, forged), None);
-    }
-
-    #[test]
-    fn a_bridged_sender_is_read_from_the_daemon_stamp() {
-        let params = json!({"_meta": {"acpmux": {BRIDGED_KEY: "chat-1"}}});
-        assert_eq!(bridged_sender(&params), Some("chat-1"));
-        assert_eq!(bridged_sender(&json!({})), None);
-    }
-
-    #[test]
-    fn provenance_tags_come_from_the_registry_entry() {
-        assert_eq!(
-            tags_of(&peer(None)),
-            json!({"bridge": "claude", "origin": "claude-desktop", "origin.pid": "42", "origin.version": "2.1.310"})
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "desktop_bridge_tests.rs"]
+mod tests;

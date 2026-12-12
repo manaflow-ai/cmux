@@ -48,6 +48,8 @@ import zipfile
 from pathlib import Path
 
 import yaml
+import sys as _nwt_sys; _nwt_sys.path.insert(0, str(Path(__file__).resolve().parent))  # noqa: E702
+from nightly_workflow_text import nightly_text  # noqa: E402
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -58,7 +60,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
-JOBS = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+JOBS = yaml.safe_load(nightly_text())["jobs"]
 WARM_STEP = "Checkout build ref (warm nightly-next builder)"
 LEAN_PATTERNS = json.loads((ROOT / ".github/checkout-lean.json").read_text())["sparse_checkout"]
 KEPT_TARGET = "cmux-tui/target/release/kept.o"
@@ -149,7 +151,8 @@ class WarmCheckoutTest(unittest.TestCase):
 
     def after_the_signer(self) -> None:
         options = step("build-sign-notarize-nightly", "Checkout build ref")["with"]
-        self.assertEqual(options["sparse-checkout"].split(), LEAN_PATTERNS)
+        # The lean patterns, then the /scripts/ci/ every non-cone nightly checkout carries for the steps it runs (#79972).
+        self.assertEqual(options["sparse-checkout"].split(), [*LEAN_PATTERNS, "/scripts/ci/"])
         self.actions_checkout(options, self.old)
 
     def after_the_deltas_job(self) -> None:
@@ -174,7 +177,12 @@ class WarmCheckoutTest(unittest.TestCase):
         script = self.temp / "runner-temp/warm-checkout.sh"
         script.write_text(warm["run"])
         env = {**self.env, "BUILD_SHA": self.new, "WORKFLOW_SHA": self.new, "REPO_URL": str(self.origin),
-               "GITHUB_WORKSPACE": str(self.ws), "RUNNER_TEMP": str(self.temp / "runner-temp"), "GITHUB_REPOSITORY": "o/r"}
+               "GITHUB_WORKSPACE": str(self.ws), "RUNNER_TEMP": str(self.temp / "runner-temp"), "GITHUB_REPOSITORY": "o/r",
+               "GITHUB_SERVER_URL": "https://github.com",
+               # No mirror here: the step fetches from origin, which it does only with the release App's token.
+               "FETCH_TOKEN": "test-token",
+               "GLAEDA_GIT_MIRROR_DIR": str(self.temp / "no-fleet-git"), "CHECKOUT_MIRROR_WAIT_SECONDS": "0",
+               "CHECKOUT_FETCH_BACKOFF_SECONDS": "0", "GLAEDA_GIT_MIRROR_TOOL": str(self.temp / "no-mirror-tool")}
         # The runner's default for a `run:` step with no `shell:` is `bash -e {0}`.
         return subprocess.run(["bash", "-e", str(script)], cwd=self.temp, env=env, capture_output=True, text=True)
 

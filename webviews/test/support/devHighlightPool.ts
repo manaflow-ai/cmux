@@ -12,7 +12,10 @@ import {
   registerAgentDiffTheme,
 } from "../../src/agent-session/acpmux/diffTheme";
 import { MAX_TOKENIZED_LINE } from "../../src/agent-session/acpmux/conversation/highlightLimits";
-import type { HighlightLineDiffType } from "../../src/agent-session/acpmux/conversation/highlightPool";
+import {
+  HIGHLIGHT_CACHE_ENTRIES,
+  type HighlightLineDiffType,
+} from "../../src/agent-session/acpmux/conversation/highlightPool";
 
 export * from "../../src/agent-session/acpmux/conversation/highlightPool";
 
@@ -27,7 +30,7 @@ export function paneHighlightPool(
   if (!pool) {
     registerAgentDiffTheme();
     pool = new WorkerPoolManager(
-      { workerFactory: () => new PierreWorker(), poolSize: 2 },
+      { workerFactory: () => new PierreWorker(), poolSize: 2, totalASTLRUCacheSize: HIGHLIGHT_CACHE_ENTRIES },
       {
         langs: language === "text" ? [] : [language as SupportedLanguages],
         lineDiffType,

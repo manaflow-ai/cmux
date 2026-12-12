@@ -3534,6 +3534,37 @@ fn frontend_projection_is_durable_cas_and_exactly_once() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// After a rollback an older build reads a newer build's projection (a higher
+/// schema) as empty and would save its empty document over it. The daemon keeps
+/// the newer document instead (RFD persisted-format-migrations, ask-a2bdf9afb5).
+#[test]
+fn an_older_schema_never_writes_over_a_newer_frontend_projection() {
+    let root = temp_root("projection-newer-schema");
+    let mut registry = WorkspaceRegistry::open(&root, "session").unwrap();
+    let put = |registry: &mut WorkspaceRegistry, id: &str, schema: u32, body: &Value| {
+        registry.put_frontend_projection(
+            &WorkspaceMutation::daemon(id, "cmux-app").unwrap(),
+            "cmux-app",
+            "hidden-history",
+            "main",
+            schema,
+            None,
+            body,
+        )
+    };
+    put(&mut registry, "newer", 2, &json!({"hidden":["a","b"]})).unwrap();
+    let error = put(&mut registry, "older", 1, &json!({})).unwrap_err().to_string();
+    assert!(error.contains("has schema 2, newer than this build's 1"), "{error}");
+    let kept =
+        registry.get_frontend_projection("cmux-app", "hidden-history", "main").unwrap().unwrap();
+    assert_eq!(kept.schema_version, 2);
+    assert_eq!(kept.projection, json!({"hidden":["a","b"]}));
+    // The same build and a newer one still write.
+    put(&mut registry, "same", 2, &json!({"hidden":["a"]})).unwrap();
+    put(&mut registry, "upgrade", 3, &json!({"hidden":[]})).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
 /// The app saves its window and sidebar documents again on many events with
 /// nothing changed. An identical save under a new mutation id is no change:
 /// no revision and no change event (`replayed`), which woke every subscriber
@@ -6357,3 +6388,63 @@ mod terminal_journal_append;
 mod terminal_keep_tests;
 mod terminal_resume_tests;
 mod terminal_unplaced_tests;
+
+/// Registries created before Keep Awake (`workspace-keep-awake-v1`) gain the column on open;
+/// existing rows keep their pin and are not kept awake until the app mirrors its set.
+#[test]
+fn registries_created_before_keep_awake_gain_the_column_not_kept() {
+    let root = temp_root("workspace-keep-awake-column-migration");
+    {
+        let mut registry = WorkspaceRegistry::open(&root, "session").unwrap();
+        seed_workspace(&mut registry, "one");
+    }
+
+    let session_dir = root.join(session_storage_component("session"));
+    let connection = Connection::open(session_dir.join("workspace-registry.sqlite3")).unwrap();
+    connection
+        .execute_batch(
+            "DROP TABLE workspace_presentation;
+             CREATE TABLE workspace_presentation (
+               workspace_key TEXT PRIMARY KEY NOT NULL,
+               group_id TEXT,
+               color TEXT,
+               icon TEXT,
+               title TEXT,
+               pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+               marked_unread INTEGER NOT NULL DEFAULT 0 CHECK(marked_unread IN (0,1)),
+               description TEXT,
+               task_status TEXT
+             );
+             INSERT INTO workspace_presentation(workspace_key, pinned) VALUES('one', 1);",
+        )
+        .unwrap();
+    drop(connection);
+
+    let mut registry = WorkspaceRegistry::open(&root, "session").unwrap();
+    let record = registry.presentation_snapshot().unwrap().workspace("one").cloned().unwrap();
+    assert!(record.pinned);
+    assert!(!record.keep_awake);
+
+    let update = WorkspacePresentationUpdate { keep_awake: Some(true), ..Default::default() };
+    registry
+        .commit_workspace_presentation(
+            &WorkspaceMutation::daemon("keep-one", "test").unwrap(),
+            &json!({"op":"set-workspace-metadata","key":"one","keep_awake":true}),
+            None,
+            None,
+            "workspace-changed",
+            "one",
+            &[workspace(1, "one", "Workspace")],
+            Some(&workspace(1, "one", "Workspace").public_id),
+            &update,
+            &json!({"key":"one"}),
+        )
+        .unwrap();
+    drop(registry);
+    let registry = WorkspaceRegistry::open(&root, "session").unwrap();
+    let record = registry.presentation_snapshot().unwrap().workspace("one").cloned().unwrap();
+    assert!(record.pinned);
+    assert!(record.keep_awake, "Keep Awake survives a restart");
+    drop(registry);
+    fs::remove_dir_all(root).unwrap();
+}

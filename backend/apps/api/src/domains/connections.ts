@@ -10,6 +10,7 @@ import {
   type Connection,
   type TeamIntegrationPolicy
 } from "@cmux/protocol"
+import { MAX_LINKED_REPOS } from "../integrations/provider-core.ts"
 import { admit, decodeParams, reject, requirePersonalTeamAdmin } from "./common.ts"
 import { personalTeamIdFor } from "./user.ts"
 
@@ -101,11 +102,19 @@ const merged = (base: TeamIntegrationPolicy, f: PolicyFields, source: TeamIntegr
 })
 
 export const MAX_CONNECTIONS = 50
+
+/** A pending connection past its lifetime reads as expired even before the expiry alarm commits it: no page is behind it. */
+export const asSeen = (c: Connection, now: number): Connection =>
+  c.status === "pending" && now >= c.created_at + PENDING_CONNECTION_TTL_MS ? { ...c, status: "expired" } : c
 const internalByName = new Map(connectionInternalOps.map((d) => [d.name, d]))
 
 /** Whether the team policy allows this connection's provider (checked on every use, not only at link time). */
 export const providerAllowed = (policy: TeamIntegrationPolicy, provider: Connection["provider"]) =>
   policy.allowed_providers === null || policy.allowed_providers.includes(provider)
+
+/** Whether the team policy allows personal Mac GitHub login proxying (default true when absent). */
+export const personalLoginProxyAllowed = (policy: TeamIntegrationPolicy): boolean =>
+  policy.github.allow_personal_login_proxy !== false
 
 /** Who may see and use a connection: private ones only their creator; team ones every member. */
 export const mayUse = (c: Connection, p: Principal) => c.sharing === "team" || c.created_by === p.user
@@ -141,7 +150,12 @@ export const connectionsDomain: Domain<ConnectionsState> = {
         // Reuse before asking: a connection this person may use already covers the repository, so there is nothing to approve.
         const reused = d.value.repo === undefined ? undefined : githubConnectionFor(state, p, d.value.repo)
         if (reused) return { ok: true, state, value: reused, changed: false }
-        if (Object.values(state.connections).filter((c) => c.status !== "revoked" && c.status !== "expired").length >= MAX_CONNECTIONS) {
+        // One pending connect per person and provider: a new Connect ends the earlier one, whose page the person no
+        // longer has (an install cancelled on GitHub, a relaunch); a callback for it is then refused as expired.
+        const superseded = Object.values(state.connections)
+          .filter((x) => x.status === "pending" && x.provider === d.value.provider && x.created_by === p.user)
+          .map((x): Connection => ({ ...x, status: "expired", updated_at: ctx.now }))
+        if (Object.values(state.connections).filter((c) => c.status !== "revoked" && c.status !== "expired").length - superseded.length >= MAX_CONNECTIONS) {
           return reject("integration.limit", `at most ${MAX_CONNECTIONS} connections per team`)
         }
         const c: Connection = {
@@ -157,7 +171,8 @@ export const connectionsDomain: Domain<ConnectionsState> = {
           created_at: ctx.now,
           updated_at: ctx.now
         }
-        return { ok: true, state: { ...state, owner, connections: { ...state.connections, [c.id]: c } }, value: c, outbox: [outbox(c)] }
+        const connections = { ...state.connections, ...Object.fromEntries(superseded.map((x) => [x.id, x])), [c.id]: c }
+        return { ok: true, state: { ...state, owner, connections }, value: c, outbox: [...superseded.map(outbox), outbox(c)] }
       }
 
       case "integration.revoke": {
@@ -195,6 +210,38 @@ export const connectionsDomain: Domain<ConnectionsState> = {
         return { ok: true, state: { ...state, connections: { ...state.connections, [c.id]: clean } }, value: clean, outbox: [outbox(clean)] }
       }
 
+      case "connection.github.discovered": {
+        type Discovered = { connection: string; created_by: string; account: { key: string; name: string; url?: string }; scopes_granted: Array<string>; resources?: { repos: Array<string> | null; linked_by_github_id?: number } }
+        const d = decodeParams<Discovered>(internalByName.get(op)!, params)
+        if (!d.ok) return d
+        if (!state.owner) return reject("validation.invalid", "this team has no connections")
+        if (!providerAllowed(policyOf(state), "github")) return reject("policy.denied", "the team policy does not allow github")
+        // One connection per person and installation: one they already hold (in any live status) is the answer, and so
+        // is one they disconnected (their disconnect stands until they Connect again).
+        const held = Object.values(state.connections).find((c) =>
+          c.provider === "github" && c.created_by === d.value.created_by && c.account?.key === d.value.account.key && (c.status === "active" || c.status === "needs_reauth" || c.status === "error" || c.status === "revoked"))
+        if (held) return { ok: true, state, value: held, changed: false }
+        if (state.connections[d.value.connection]) return reject("validation.invalid", "connection id in use")
+        if (Object.values(state.connections).filter((c) => c.status !== "revoked" && c.status !== "expired").length >= MAX_CONNECTIONS) {
+          return reject("integration.limit", `at most ${MAX_CONNECTIONS} connections per team`)
+        }
+        const c: Connection = {
+          id: d.value.connection,
+          owner: state.owner,
+          created_by: d.value.created_by,
+          provider: "github",
+          account: d.value.account,
+          scopes_requested: [],
+          scopes_granted: d.value.scopes_granted,
+          status: "active",
+          sharing: "private",
+          ...(d.value.resources ? { resources: d.value.resources } : {}),
+          created_at: ctx.now,
+          updated_at: ctx.now
+        }
+        return { ok: true, state: { ...state, connections: { ...state.connections, [c.id]: c } }, value: c, outbox: [outbox(c)] }
+      }
+
       case "connection.status": {
         const d = decodeParams<{ connection: string; status: "active" | "needs_reauth" | "error"; detail?: string }>(internalByName.get(op)!, params)
         if (!d.ok) return d
@@ -204,6 +251,36 @@ export const connectionsDomain: Domain<ConnectionsState> = {
         if (c.status === d.value.status && c.status_detail === d.value.detail) return { ok: true, state, value: c, changed: false }
         const { status_detail: _old, ...rest } = c
         const next: Connection = { ...rest, status: d.value.status, ...(d.value.detail ? { status_detail: d.value.detail } : {}), updated_at: ctx.now }
+        return { ok: true, state: { ...state, connections: { ...state.connections, [c.id]: next } }, value: next, outbox: [outbox(next)] }
+      }
+
+      case "connection.github.sync": {
+        const d = decodeParams<{ connection: string; scopes_granted?: Array<string>; repos_removed?: Array<string>; repos_added?: Array<string> }>(internalByName.get(op)!, params)
+        if (!d.ok) return d
+        const c = state.connections[d.value.connection]
+        if (!c) return reject("selector.not_found", "connection not found")
+        if (c.provider !== "github" || c.status === "revoked" || c.status === "pending" || c.status === "expired") return { ok: true, state, value: c, changed: false }
+        const gone = new Set((d.value.repos_removed ?? []).map((r) => r.toLowerCase()))
+        const repos = c.resources?.repos
+        // A recorded list loses the repositories that left the installation and gains the ones the linking
+        // user added (deduped case-insensitively, sorted, never past MAX_LINKED_REPOS); `null` (the whole installation) stays.
+        let kept = Array.isArray(repos) ? repos.filter((r) => !gone.has(r.toLowerCase())) : repos
+        if (Array.isArray(kept) && d.value.repos_added?.length) {
+          const have = new Set(kept.map((r) => r.toLowerCase()))
+          const added: Array<string> = []
+          for (const r of d.value.repos_added) {
+            if (kept.length + added.length >= MAX_LINKED_REPOS) break
+            if (have.has(r.toLowerCase()) || gone.has(r.toLowerCase())) continue
+            have.add(r.toLowerCase())
+            added.push(r)
+          }
+          if (added.length > 0) kept = [...kept, ...added].sort()
+        }
+        const scopes = d.value.scopes_granted ? [...d.value.scopes_granted].sort() : c.scopes_granted
+        const sameScopes = scopes.length === c.scopes_granted.length && scopes.every((s, i) => s === c.scopes_granted[i])
+        const sameRepos = kept === repos || (Array.isArray(kept) && Array.isArray(repos) && kept.length === repos.length && kept.every((r, i) => r === repos[i]))
+        if (sameScopes && sameRepos) return { ok: true, state, value: c, changed: false }
+        const next: Connection = { ...c, scopes_granted: scopes, ...(c.resources ? { resources: { ...c.resources, repos: kept ?? null } } : {}), updated_at: ctx.now }
         return { ok: true, state: { ...state, connections: { ...state.connections, [c.id]: next } }, value: next, outbox: [outbox(next)] }
       }
 

@@ -30,7 +30,11 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Invocation {
     Help,
-    Token { team: Option<String> },
+    Token {
+        team: Option<String>,
+    },
+    /// `--machine-routes`: a token for the team the app's Cloud machines are in (acpmux's Auto mode).
+    MachineRoutesToken,
 }
 
 /// One `auth.token` answer for a process of this cmux (the link's Cloud tunnel,
@@ -45,15 +49,13 @@ pub(crate) struct AppToken {
 /// token for `team`. `Err` names why there is none: no app answers, `not_signed_in`, or another
 /// refusal. Blocks up to the app's own mint limit; nothing here logs the token.
 pub(crate) fn app_token(team: &str) -> Result<AppToken, String> {
-    let global = GlobalArgs::default();
-    let mut stream = super::app::connect_command(&global).map_err(|error| {
-        error.get("code").and_then(Value::as_str).unwrap_or("app.unreachable").to_owned()
-    })?;
-    let answer =
-        super::app::request(&mut stream, "auth.token", json!({"team": team}), AUTH_TOKEN_TIMEOUT)?;
-    let value = answer.map_err(|error| {
-        error.get("code").and_then(Value::as_str).unwrap_or("refused").to_owned()
-    })?;
+    app_token_in(Some(team))
+}
+
+/// [`app_token`] for `team`, or for the app's current team when `None` (`cmux spill`'s Cloud
+/// machine whose row names no team).
+pub(crate) fn app_token_in(team: Option<&str>) -> Result<AppToken, String> {
+    let value = app_token_answer(team)?;
     let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let token = text("access_token").filter(|token| !token.trim().is_empty());
     match (token, text("team"), text("api_origin")) {
@@ -64,10 +66,33 @@ pub(crate) fn app_token(team: &str) -> Result<AppToken, String> {
     }
 }
 
+/// The app's whole `auth.token` answer for `team` (the app's current team when `None`): what
+/// `cmux --json auth token` prints, expiry included. `Err` as [`app_token_in`].
+pub(crate) fn app_token_answer(team: Option<&str>) -> Result<Value, String> {
+    let global = GlobalArgs::default();
+    let mut stream = super::app::connect_command(&global).map_err(|error| {
+        error.get("code").and_then(Value::as_str).unwrap_or("app.unreachable").to_owned()
+    })?;
+    let answer = super::app::request(
+        &mut stream,
+        "auth.token",
+        Value::Object(request(team)),
+        AUTH_TOKEN_TIMEOUT,
+    )?;
+    answer
+        .map_err(|error| error.get("code").and_then(Value::as_str).unwrap_or("refused").to_owned())
+}
+
 /// `cmux auth …`. `None` for any other command.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command_args) = super::parse_globals(args).ok()?;
     let rest = split(&command_args)?;
+    // `cmux auth handoff …` (auth_handoff.rs) has its own verbs and help.
+    #[cfg(unix)]
+    if let Some(("handoff", handoff)) = rest.split_first().map(|(verb, tail)| (verb.as_str(), tail))
+    {
+        return Some(super::auth_handoff::run(&global, handoff));
+    }
     Some(match parse(rest) {
         Ok(invocation) => run(&global, invocation),
         Err(error) => {
@@ -93,6 +118,34 @@ pub(super) fn account_alias(args: &[String]) -> Option<Vec<String>> {
     rewritten.extend(["vm".to_owned(), verb.to_owned()]);
     rewritten.extend(args.get(index + 1..)?.iter().cloned());
     Some(rewritten)
+}
+
+/// `cmux login --help` (or `logout`): the line naming the verb it is, printed before that verb's
+/// help, which alone never names `login` (the Cloud and remote command matrix).
+pub(super) fn account_alias_help_note(args: &[String]) -> Option<String> {
+    let (_, command) = super::parse_globals(args).ok()?;
+    let (first, rest) = command.split_first()?;
+    let verb = match first.as_str() {
+        "login" => "sign-in",
+        "logout" => "sign-out",
+        _ => return None,
+    };
+    rest.iter()
+        .take_while(|word| *word != "--")
+        .any(|word| matches!(word.as_str(), "-h" | "--help"))
+        .then(|| {
+            let japanese = crate::localization::catalog().is_japanese();
+            let device = match (first.as_str(), japanese) {
+                ("login", true) => "cmux アプリが応答しない時（または `--device`）は、リンクでサインインして CMUX_TOKEN を出力します（`cmux login --device --help`）。\n",
+                ("login", false) => "With no cmux app answering (or with `--device`), it signs in by link and prints a CMUX_TOKEN (`cmux login --device --help`).\n",
+                _ => "",
+            };
+            if japanese {
+                format!("`cmux {first}` は `cmux vm {verb}` と同じです。\n{device}\n")
+            } else {
+                format!("`cmux {first}` is `cmux vm {verb}`.\n{device}\n")
+            }
+        })
 }
 
 /// `cmux whoami [--json]`. `None` for any other command.
@@ -208,8 +261,13 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         }
     };
     let mut team = None;
+    let mut machine_routes = false;
     let mut args = tail.iter();
     while let Some(arg) = args.next() {
+        if arg == "--machine-routes" {
+            machine_routes = true;
+            continue;
+        }
         let value = if let Some(value) = arg.strip_prefix("--team=") {
             value.to_owned()
         } else if arg == "--team" {
@@ -221,7 +279,23 @@ pub(super) fn parse(rest: &[String]) -> Result<Invocation, UsageError> {
         };
         team = Some(value.trim().to_owned()).filter(|team| !team.is_empty());
     }
-    Ok(Invocation::Token { team })
+    match (machine_routes, team) {
+        (true, Some(_)) => {
+            Err(UsageError::new(app.unexpected_argument.replace("{value}", "--team")))
+        }
+        (true, None) => Ok(Invocation::MachineRoutesToken),
+        (false, team) => Ok(Invocation::Token { team }),
+    }
+}
+
+/// The app method's params for `--machine-routes`: a token for the team the app makes and lists
+/// this Mac's Cloud machines in, not the active one (`CloudAccessToken.machineRoutesTeam`). Auto
+/// mode's store finds the person's Cloud machine in the token's team (chat-move readback, run
+/// 46827880157: the active team had none, the personal team 18). An app before this ignores it.
+pub(super) fn machine_routes_request() -> Map<String, Value> {
+    let mut params = Map::new();
+    params.insert("purpose".into(), json!("machine-routes"));
+    params
 }
 
 /// The app method's params.
@@ -251,20 +325,21 @@ pub(super) fn token_line(value: &Value) -> Option<String> {
 
 pub(super) fn run(global: &GlobalArgs, invocation: Invocation) -> i32 {
     let messages = &crate::localization::catalog().auth_token;
-    let team = match invocation {
+    let params = match invocation {
         Invocation::Help => {
             let mut stdout = std::io::stdout().lock();
             let _ = stdout.write_all(messages.usage.as_bytes());
             let _ = stdout.flush();
             return 0;
         }
-        Invocation::Token { team } => team,
+        Invocation::Token { team } => request(team.as_deref()),
+        Invocation::MachineRoutesToken => machine_routes_request(),
     };
     let mut stream = match super::app::connect_command(global) {
         Ok(stream) => stream,
         Err(error) => return super::wire::print_local_error(&error, global.output, 3),
     };
-    let params = Value::Object(request(team.as_deref()));
+    let params = Value::Object(params);
     match super::app::request(&mut stream, "auth.token", params, AUTH_TOKEN_TIMEOUT) {
         Ok(Ok(value)) => match global.output {
             OutputMode::Quiet => 0,

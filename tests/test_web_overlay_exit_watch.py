@@ -28,6 +28,9 @@ SCRIPT = ROOT / "scripts/cmux-next/web-overlay.sh"
 _process_gone_spec = importlib.util.spec_from_file_location("process_gone", ROOT / "tests" / "process_gone.py")
 process_gone = importlib.util.module_from_spec(_process_gone_spec)
 _process_gone_spec.loader.exec_module(process_gone)
+_group_reaper_spec = importlib.util.spec_from_file_location("group_reaper", ROOT / "tests" / "group_reaper.py")
+group_reaper = importlib.util.module_from_spec(_group_reaper_spec)
+_group_reaper_spec.loader.exec_module(group_reaper)
 
 # `bun run dev` serves agent-pane/index.html on CMUX_WEBVIEWS_DEV_PORT until its server child exits;
 # every other bun command (gen-strings) does nothing. It names itself `bun` (prctl), as web-overlay.sh
@@ -39,6 +42,7 @@ if sys.argv[1:2] == ["install"] and os.path.exists(os.environ["FAKE_BUN_FAIL"]):
     sys.exit(1)  # an install that fails
 if sys.argv[1:3] == ["run", "dev"] and os.path.exists(os.environ["FAKE_BUN_FAIL"]):
     import time; time.sleep(float(open(os.environ["FAKE_BUN_FAIL"]).read() or 0))
+    sys.stderr.write(os.environ.get("FAKE_BUN_SAY", ""))  # what the failing script and bun print
     sys.exit(1)  # a server that dies before it serves
 if sys.argv[1:3] == ["run", "dev"]:
     os.makedirs("agent-pane", exist_ok=True)
@@ -80,6 +84,12 @@ class WebOverlayExitWatchTests(unittest.TestCase):
             "FAKE_BUN_FAIL": str(self.tmp / "fail"),
         }
         self.group = None
+        # The server runs in its own group and outlives this test by design; a run killed before tearDown
+        # (a runner timeout) left it at PPID 1 for weeks. The reaper kills every group it was told about,
+        # and the one dev-server.pid names, when this process ends any way at all.
+        self.reaper = group_reaper.Reaper()
+        self.reaper.pidfile(self.state / "dev-server.pid")
+        self.reaper.remove(self.tmp)
 
     def tearDown(self):
         if self.group:
@@ -87,6 +97,7 @@ class WebOverlayExitWatchTests(unittest.TestCase):
                 os.killpg(self.group, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        self.reaper.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_script(self, *args: str) -> None:
@@ -96,6 +107,7 @@ class WebOverlayExitWatchTests(unittest.TestCase):
     def start(self) -> None:
         self.run_script("server", "--local", "--worktree", str(self.tree), "--port", str(self.port))
         self.group = int((self.state / "dev-server.pid").read_text())
+        self.reaper.group(self.group)
         self.assertEqual(json.loads(self.web_dev.read_text())["server"], f"http://127.0.0.1:{self.port}/")
 
     def group_gone(self, group=None) -> bool:
@@ -114,6 +126,9 @@ class WebOverlayExitWatchTests(unittest.TestCase):
         self.start()
         os.kill(int((self.tmp / "child.pid").read_text()), signal.SIGKILL)  # the server crashes
         self.assertTrue(self.wait_for(lambda: "server" not in json.loads(self.web_dev.read_text())))
+        # watch_exit clears web-dev.json's server, then writes the note: wait for it as for the clear (on base 0774d850
+        # this read came first in 2 of 6 Linux runs).
+        self.assertTrue(self.wait_for(lambda: (self.state / "dev-server.exit").exists()))
         note = (self.state / "dev-server.exit").read_text()
         self.assertIn(f"it served port {self.port}", note)
         self.assertFalse((self.state / "dev-server.pid").exists())
@@ -194,6 +209,22 @@ class WebOverlayExitWatchTests(unittest.TestCase):
         self.assertNotEqual(a.wait(timeout=120), 0)
         self.group = old_group
         self.assertEqual(json.loads(self.web_dev.read_text())["server"], "http://127.0.0.1:2/")
+
+    def test_a_start_that_fails_in_codegen_says_the_generators_reason(self):
+        # `bun run dev` runs protocol:codegen first. A generator that fails says why in words that need not
+        # include "error"; bun then prints only its exit lines. hot-verify's look of cmux#79690 (2026-12-10)
+        # showed those two lines alone, and the log went with the look's side copy.
+        (self.tmp / "fail").write_text("")
+        reason = "gen-github-refs-wasm: /t/cmux-tui/crates/cmux-github-refs/src is not in this checkout"
+        self.env["FAKE_BUN_SAY"] = (f"$ bun scripts/gen-github-refs-wasm.mjs\n{reason}\n"
+                                    'error: script "protocol:codegen" exited with code 1\n'
+                                    'error: script "dev" exited with code 1\n')
+        result = subprocess.run(["bash", str(SCRIPT), "server", "--local", "--worktree", str(self.tree), "--port", str(self.port)],
+                                env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        self.assertNotEqual(result.returncode, 0)
+        line = next(l for l in result.stderr.splitlines() if "the dev server did not start" in l)
+        self.assertIn(f"the dev server did not start: {reason} | ", line)
+        self.assertIn('script "protocol:codegen" exited with code 1', line)
 
     def test_a_failed_install_leaves_no_dead_pick(self):
         self.start()

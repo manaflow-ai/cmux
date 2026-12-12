@@ -134,6 +134,23 @@ function personProof(key: string, transport: string, nonce: string, connection: 
   return mac.digest("hex");
 }
 
+/**
+ * Makes the daemon's state directory and its config.json, both owner-only whatever the umask. acpmux refuses
+ * a state directory or a state file another account may write (config.rs validate_private_state_dir and
+ * validate_private_state_file), and under a umask of 002 (the cmux-linux runners) a plain mkdir leaves 775
+ * and a plain write 664: the base web-browser leg failed on the directory on 2026-11-29 (run 46219264227)
+ * and "Agent pane on real acpmux" on config.json on 2026-12-01 (run 46553659118, job 142323756311).
+ * test/real-acpmux-home-private.test.ts holds it.
+ */
+export function writeAcpmuxHome(home: string, config: unknown): void {
+  mkdirSync(home, { recursive: true });
+  chmodSync(home, 0o700);
+  const file = path.join(home, "config.json");
+  writeFileSync(file, JSON.stringify(config, null, 2), { mode: 0o600 });
+  // The mode option is only read when the file is made: one already there keeps its bits.
+  chmodSync(file, 0o600);
+}
+
 export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealAcpmux> {
   const bin = acpmuxBinary();
   if (!bin) throw new Error("no acpmux binary: set ACPMUX_BIN or build cmux-tui's acpmux");
@@ -142,7 +159,7 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
   const userHome = path.join(scratch, "home");
   const cwd = path.join(scratch, "work", "uploader");
   const binDir = path.join(scratch, "bin");
-  for (const dir of [home, userHome, cwd, binDir]) mkdirSync(dir, { recursive: true });
+  for (const dir of [userHome, cwd, binDir]) mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(cwd, "README.md"), "# uploader\n");
   const python = Bun.which("python3");
   if (!python) throw new Error("python3 is needed for acpmux's stand-in agents");
@@ -163,7 +180,7 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
     autoResumeDelaysMs: [],
     ...options.config,
   };
-  writeFileSync(path.join(home, "config.json"), JSON.stringify(config, null, 2));
+  writeAcpmuxHome(home, config);
   if (options.settings) writeFileSync(path.join(userHome, "cmux.json"), JSON.stringify(options.settings, null, 2));
   const catalog = path.join(scratch, "codex-catalog.json");
   writeFileSync(catalog, JSON.stringify(CODEX_CATALOG));
@@ -174,7 +191,11 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
   let daemon: ReturnType<typeof Bun.spawn> | undefined;
   let logText = "";
   const env: Record<string, string> = {
-    PATH: [path.dirname(python), "/usr/bin", "/bin"].join(":"),
+    // The stand-ins first: acpmux finds `codex` and `claude` on PATH for more than the profiles'
+    // argv (the live model list runs `codex` by name, hub/live_models.rs). A machine's real Codex
+    // beside python3 (/usr/local/bin on the Linux runners) otherwise listed its own models, so
+    // GPT-6.1 Sol was gone from the picker and its chip read "Sign in to Codex".
+    PATH: [binDir, path.dirname(python), "/usr/bin", "/bin"].join(":"),
     HOME: userHome,
     TMPDIR: os.tmpdir(),
     ACPMUX_HOME: home,
@@ -210,7 +231,10 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
         for await (const chunk of stream) logText += decoder.decode(chunk);
       })();
     }
-    const deadline = Date.now() + 30_000;
+    // A loaded CI runner starts acpmux slowly: on cmux#55911's web-browser (run 45569957948) the restarted
+    // daemon logged its first line 15 s after its spawn and opened its socket at 24 s, past a 30 s bound.
+    // The tests' own timeout is 360 s; a daemon that never listens still fails here, with its log.
+    const deadline = Date.now() + 90_000;
     while (Date.now() < deadline) {
       if (daemon.exitCode !== null) throw new Error(`acpmux exited ${daemon.exitCode}:\n${logText}`);
       const open = await fetch(`http://127.0.0.1:${daemonPort}/`).then(
@@ -280,8 +304,8 @@ export async function startRealAcpmux(options: RealAcpmuxOptions): Promise<RealA
       (socket as any).sendFirst = (frame: Frame) => {
         stage = "init";
         frame.params = frame.params ?? {};
-        frame.params._meta = { ...(frame.params._meta ?? {}) };
-        frame.params._meta.acpmux = { ...(frame.params._meta.acpmux ?? {}), localAppToken };
+        frame.params._meta = { ...frame.params._meta };
+        frame.params._meta.acpmux = { ...frame.params._meta.acpmux, localAppToken };
         socket.send(JSON.stringify(frame));
       };
     });

@@ -111,7 +111,7 @@
             "text": "Feed notices show among the Chief's messages. The Chief does not read them."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "chief",
             "feed",
@@ -280,6 +280,31 @@
             "photos"
           ],
           "swift_owner": "HomeKeepLocationSetting"
+        },
+        {
+          "key": "home.clipboardHistory",
+          "title": {
+            "key": "settings.home.clipboardHistory",
+            "text": "Clipboard History in the + Menu"
+          },
+          "help": {
+            "key": "settings.home.clipboardHistory.help",
+            "text": "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "clipboard",
+            "pasteboard",
+            "copy",
+            "paste",
+            "history",
+            "privacy",
+            "attachments",
+            "chief",
+            "plus"
+          ],
+          "swift_owner": "HomeClipboardHistorySetting"
         }
       ]
     },
@@ -317,191 +342,44 @@
       ]
     },
     {
-      "name": "chiefPet",
-      "section": "home",
-      "group": {
-        "key": "settings.group.chiefPet",
-        "text": "Chief Pet"
-      },
-      "rows": [
-        {
-          "key": "home.chiefPetEnabled",
-          "title": {
-            "key": "settings.home.chiefPetEnabled",
-            "text": "Show Chief Pet"
-          },
-          "help": {
-            "key": "settings.home.chiefPetEnabled.help",
-            "text": "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box."
-          },
-          "kind": "toggle",
-          "default": false,
-          "keywords": [
-            "chief",
-            "pet",
-            "mascot",
-            "floating",
-            "notifications",
-            "reply",
-            "dock"
-          ],
-          "swift_owner": "HomeChiefPetSetting"
-        },
-        {
-          "key": "home.chiefPetMascot",
-          "name": "mascot",
-          "note": "The characters' ids in the picker's order (ChiefPetMascot, webviews ChiefMascot): Series 1 without the orbs, the animated sets, Series 2, then the orbs. A pick is kept by id, so the order moves no one's character, and the default stays orb wherever it sits in the list.",
-          "title": {
-            "key": "settings.home.chiefPetMascot",
-            "text": "Character"
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "fox",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.fox",
-                "text": "Fox"
-              }
-            },
-            {
-              "value": "machine",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.machine",
-                "text": "Machine"
-              }
-            },
-            {
-              "value": "machine-cyan",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.machine-cyan",
-                "text": "Cyan Machine"
-              }
-            },
-            {
-              "value": "machine-blue",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.machine-blue",
-                "text": "Blue Machine"
-              }
-            },
-            {
-              "value": "moon",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.moon",
-                "text": "Moon"
-              }
-            },
-            {
-              "value": "moon-blue",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.moon-blue",
-                "text": "Blue Moon"
-              }
-            },
-            {
-              "value": "mochi",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.mochi",
-                "text": "Mochi"
-              }
-            },
-            {
-              "value": "captain",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.captain",
-                "text": "Captain"
-              }
-            },
-            {
-              "value": "sprout",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.sprout",
-                "text": "Sprout"
-              }
-            },
-            {
-              "value": "bolt",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.bolt",
-                "text": "Bolt"
-              }
-            },
-            {
-              "value": "fox-arctic",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.fox-arctic",
-                "text": "Arctic Fox"
-              }
-            },
-            {
-              "value": "machine-violet",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.machine-violet",
-                "text": "Violet Machine"
-              }
-            },
-            {
-              "value": "machine-gold",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.machine-gold",
-                "text": "Gold Machine"
-              }
-            },
-            {
-              "value": "moon-rose",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.moon-rose",
-                "text": "Rose Moon"
-              }
-            },
-            {
-              "value": "orb",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.orb",
-                "text": "Orb"
-              }
-            },
-            {
-              "value": "orb-spark",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.orb-spark",
-                "text": "Orb Spark"
-              }
-            },
-            {
-              "value": "orb-hood",
-              "title": {
-                "key": "settings.choice.chiefPetMascot.orb-hood",
-                "text": "Hooded Orb"
-              }
-            }
-          ],
-          "default": "orb",
-          "keywords": [
-            "chief",
-            "pet",
-            "mascot",
-            "character",
-            "avatar",
-            "pixel"
-          ],
-          "swift_owner": {
-            "type": "HomeChiefPetSetting",
-            "prefixed": true
-          }
-        }
-      ]
-    },
-    {
       "name": "chiefDock",
       "section": "home",
       "group": {
         "key": "settings.group.chiefDock",
         "text": "Chief Dock"
       },
-      "note": "The Chief panel (user 2026-11-06): the edge the Chief docks at when the person docks it, and whether a link clicked in the Chief opens its workspace with the Chief floating over it.",
+      "note": "The Chief panel (user 2026-11-06): whether every window keeps it as a side panel, the edge the Chief docks at when the person docks it, and whether a link clicked in the Chief opens its workspace with the Chief floating over it.",
       "rows": [
+        {
+          "key": "home.chiefDock.sidePanel",
+          "note": "On: every window keeps the Chief docked as a side panel at the Dock Edge beside the workspace it shows (never over Home), and the sidebar's Chief row opens it there. Off by default: the Chief floats only on Cmd-I (David Beyer's feedback, 2026-11-20).",
+          "title": {
+            "key": "settings.home.chiefDockSidePanel",
+            "text": "Chief in Side Panel"
+          },
+          "help": {
+            "key": "settings.home.chiefDockSidePanel.help",
+            "text": "Keeps the Chief docked beside every workspace. Cmd-I hides or shows it."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "chief",
+            "dock",
+            "side",
+            "panel",
+            "sidebar",
+            "pane",
+            "window",
+            "docked",
+            "always",
+            "home"
+          ],
+          "swift_owner": {
+            "type": "ChiefDockSetting",
+            "prefixed": true
+          }
+        },
         {
           "key": "home.chiefDock.edge",
           "note": "Left: most people keep the Chief on the left.",
@@ -636,35 +514,6 @@
             "panel",
             "bubble",
             "minimal",
-            "home"
-          ],
-          "swift_owner": {
-            "type": "ChiefDockSetting",
-            "prefixed": true
-          }
-        },
-        {
-          "key": "home.chiefPanel.seesScreen",
-          "note": "On: the eye in the panel shows it, and a click turns it off (user 2026-11-07, default picked by the Chief).",
-          "title": {
-            "key": "settings.home.chiefPanelSeesScreen",
-            "text": "Chief Sees Your Screen When It Opens"
-          },
-          "help": {
-            "key": "settings.home.chiefPanelSeesScreen.help",
-            "text": "The floating Chief takes one look at your screen when it opens. The eye turns it off."
-          },
-          "kind": "toggle",
-          "default": true,
-          "keywords": [
-            "chief",
-            "screen",
-            "see",
-            "context",
-            "screenshot",
-            "eye",
-            "floating",
-            "privacy",
             "home"
           ],
           "swift_owner": {

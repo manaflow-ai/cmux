@@ -1,0 +1,33 @@
+{
+  "id": "browser-keyboard-height-only",
+  "title": "A streamed browser page changes only its height when the keyboard shows or hides; with the horizontal tabs its bottom row is the old bar's [‹ ›] [address] [Keyboard] on one line, never one over another at any width (I61); the key bar floats as glass",
+  "source": [
+    "regression:28"
+  ],
+  "kit": [
+    "CmuxMobileBrowserStreamTests/StreamVideoFrameTests",
+    "CmuxMobileBrowserStreamTests/StreamedBrowserControlsTests",
+    "CmuxMobileWorkspacesTests/BrowserBottomRowTests",
+    "CmuxMobileBrowserStreamTests/DecoderTests"
+  ],
+  "ui": [
+    "BrowserKeyboardResizeUITests",
+    "BrowserRowNoOverlapUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamKeyBar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/BrowserVideoDecoder.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabAccessory.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserBottomRow.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/TabsKitHistoryStyle.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PageMenu.swift",
+    "cmux-next-ios/UITests/BrowserKeyboardResizeUITests.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsKitTab.swift",
+    "cmux-next-ios/UITests/BrowserRowNoOverlapUITests.swift"
+  ]
+}

@@ -60,7 +60,7 @@ fn link_serving(same_key: bool, linked: bool) -> LinkServing {
     use cmux_link::key_holder::{KeyFile, KeyHolder};
     let home = tempfile::tempdir().unwrap();
     let link_dir = tempfile::tempdir().unwrap();
-    crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap();
+    crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
     let node = std::fs::read(KeyFile::Node.path_in(home.path())).unwrap();
     let link_key = if same_key { node } else { vec![9; 32] };
     let b64 = base64::engine::general_purpose::STANDARD;
@@ -89,6 +89,7 @@ fn link_serving(same_key: bool, linked: bool) -> LinkServing {
             peer_token: None,
             vm_boundary: false,
             github_broker: false,
+            group: None,
         },
     );
     LinkServing { home, link_dir: Some(link_dir), _lock: Some(lock), cfg }
@@ -165,6 +166,7 @@ async fn a_joined_daemon_with_the_transports_lock_lists_the_hub_path() {
         team_messaging: true,
         credential: Some("join".into()),
         control_from: Vec::new(),
+        direct_send: false,
     });
     let (wireguard, vias, _machine) = machine.start().await;
     let wireguard = wireguard.expect("acpmux's WireGuard stepped down for another key's link");

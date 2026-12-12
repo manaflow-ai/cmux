@@ -1,4 +1,5 @@
 #if os(iOS)
+import Observation
 import SwiftUI
 
 extension View {
@@ -29,7 +30,11 @@ private struct ToastDismissModifier: ViewModifier {
         dragged(content)
             .accessibilityAction(named: Text("Dismiss")) { onDismiss() }
             .onAppear {
-                if let announcement { AccessibilityNotification.Announcement(announcement).post() }
+                guard let announcement else { return }
+                AccessibilityNotification.Announcement(announcement).post()
+                #if DEBUG
+                ToastAnnouncementsBoard.shared?.record(announcement)
+                #endif
             }
     }
 
@@ -63,4 +68,40 @@ private struct ToastDismissModifier: ViewModifier {
         }
     }
 }
+#if DEBUG
+/// What the toasts asked VoiceOver to say, in order, for a UI test to read
+/// (`CMUX_MOBILE_ANNOUNCEMENT_PROBE=1`, DEBUG only): an announcement is posted once when a toast
+/// appears, so a toast that stays up must add one entry, not one per redraw.
+@MainActor
+@Observable
+public final class ToastAnnouncementsBoard {
+    public static let shared: ToastAnnouncementsBoard? =
+        ProcessInfo.processInfo.environment["CMUX_MOBILE_ANNOUNCEMENT_PROBE"] == "1" ? ToastAnnouncementsBoard() : nil
+
+    /// The announcements, joined by " | ".
+    public private(set) var text = ""
+
+    func record(_ announcement: String) {
+        text = text.isEmpty ? announcement : text + " | " + announcement
+    }
+}
+
+/// The board as a nearly transparent label (`debug.announcements`), over the app's root.
+public struct ToastAnnouncementsProbe: View {
+    public init() {}
+
+    public var body: some View {
+        if let board = ToastAnnouncementsBoard.shared {
+            Text(board.text.isEmpty ? "-" : board.text)
+                .lineLimit(1)
+                .frame(width: 4, height: 4)
+                .clipped()
+                .opacity(0.02)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("debug.announcements")
+                .accessibilityLabel(board.text.isEmpty ? "-" : board.text)
+        }
+    }
+}
+#endif
 #endif

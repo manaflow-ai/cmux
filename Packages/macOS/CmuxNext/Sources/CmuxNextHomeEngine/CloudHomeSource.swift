@@ -1,5 +1,6 @@
 public import CmuxHomeCore
 public import CmuxNextDaemon
+import CmuxNextHomeModel
 import CmuxNextWakeups
 public import Foundation
 import CmuxNextCompat
@@ -26,14 +27,12 @@ public nonisolated final class CloudHomeSource: HomeSource {
     /// Everything this source keeps, under one lock. Internal (not private)
     /// only so the `CloudHomeSource+*.swift` extensions reach it.
     let state = Mutex(CloudHomeState())
-    static let eventBuffer = 1024
+    /// Cloud page and run events carry message arrays; keep a stalled subscriber
+    /// from retaining an unbounded amount of duplicated projection data.
+    static let eventBuffer = 128
     /// Pages of 200 one inbox read follows at most (`allPages`).
     static let inboxPages = 50
     static let hydrationWidth = 4
-    /// How long an edit made outside a transcript keeps its conversation
-    /// subscribed for its echo after its op answered (or was refused and
-    /// may not be resent) before the subscription ends anyway.
-    static let editEchoDeadline: Duration = .seconds(30)
     /// The local user's participant in this store (`CloudIdentity.localID`).
     let me: Participant
     /// Paces the edit echo deadline (tests pass a manual clock).
@@ -224,20 +223,21 @@ public nonisolated final class CloudHomeSource: HomeSource {
     /// a resync, an inbox change) without one is refused; a socket state or
     /// an inbox reset without one carries no data and is kept.
     static func isForAccount(_ event: CloudConversationsEvent, cloudID: String?) -> Bool {
-        let account: String?
-        switch event {
-        case .changed(let changed): account = changed.account
-        case .resynced(let resynced): account = resynced.account
-        case .inboxChanged(let changed): account = changed.account
-        case .inboxReset(_, let named): return named.map { cloudID == CloudIdentity.cloudID(stackUserID: $0) } ?? true
-        case .subscriptionState(let report): return report.account.map { cloudID == CloudIdentity.cloudID(stackUserID: $0) } ?? true
-        case .sessionNeeded, .hostReplicaNeeded: return true
-        case .live(let live): account = live.account
-        case .runChanged(let changed): account = changed.account
-        case .typing(let typing): account = typing.account
+        let (kind, account): (String, String?) = switch event {
+        case .changed(let changed): ("changed", changed.account)
+        case .resynced(let resynced): ("resynced", resynced.account)
+        case .inboxChanged(let changed): ("inboxChanged", changed.account)
+        case .inboxReset(_, let named): ("inboxReset", named)
+        case .subscriptionState(let report): ("subscriptionState", report.account)
+        case .sessionNeeded: ("sessionNeeded", nil)
+        case .hostReplicaNeeded: ("hostReplicaNeeded", nil)
+        case .live(let live): ("live", live.account)
+        case .runChanged(let changed): ("runChanged", changed.account)
+        case .typing(let typing): ("typing", typing.account)
         }
-        guard let account else { return false }
-        return cloudID == CloudIdentity.cloudID(stackUserID: account)
+        // The rule is cmux-home-rules' `cloud.source_for_account`; no answer keeps nothing.
+        let request = HomeRules.SourceForAccountRequest(event: .init(kind: kind, account: account), cloudId: cloudID)
+        return (try? HomeRules.call("cloud.source_for_account", request) as [String: Bool])?["keep"] ?? false
     }
 
     /// The account this source acts as (its cloud id), leased or not.

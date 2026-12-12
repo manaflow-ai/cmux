@@ -19,6 +19,7 @@ import {
   MARKDOWN_EDITED_OP,
   MARKDOWN_HISTORY_OP,
   MARKDOWN_LOAD_REMOTE_IMAGES_OP,
+  MARKDOWN_RENAME_OP,
   MARKDOWN_SAVE_OP,
   MARKDOWN_SET_PREFERENCE_OP,
   isMarkdownConfig,
@@ -28,6 +29,7 @@ import {
   type MarkdownConflict,
   type MarkdownLook,
   type MarkdownReadOnlyReason,
+  type MarkdownRenameResult,
   type MarkdownSaveResult,
 } from "./host";
 
@@ -64,6 +66,10 @@ export interface MarkdownState {
   navigationFailed: string | null;
   /** Why the file did not open, as the host says it (its machine is offline); null: the generic message. */
   failure: string | null;
+  /** The failed read may clear by reading again (a lost link, a machine offline: a retryable refusal); the
+   *  page reads again on its own and says nothing until it lasts. False: the file cannot open (not found,
+   *  too large, not allowed), said at once. */
+  transient: boolean;
   /** The file's machine stopped answering (the host's reason); the page keeps what it last read. */
   unavailable: string | null;
 }
@@ -133,6 +139,7 @@ export class MarkdownStore {
     navigating: null,
     navigationFailed: null,
     failure: null,
+    transient: false,
     unavailable: null,
   };
   private history: { entries: HistoryEntry[]; index: number } = { entries: [], index: -1 };
@@ -157,6 +164,8 @@ export class MarkdownStore {
   /** Reading Settings values not yet written, by `markdown.*` key, and their pending writes. */
   private readonly unsentPreferences = new Map<string, { value: unknown; cancel: () => void }>();
   private started = false;
+  /** Run once the first screen is in (`firstScreen`). */
+  private readonly firstScreenWaiters: (() => void)[] = [];
   private readonly reporter;
 
   constructor(
@@ -198,6 +207,32 @@ export class MarkdownStore {
     // Text not on disk holds the page against app health's repair reloads (pageHealth.ts).
     if ("status" in patch) markUnsavedEdits(this.state.status !== "saved");
     for (const listener of this.listeners) listener();
+    this.noteFirstScreen();
+  }
+
+  /**
+   * Settles once the page's first screen is in: the file in the editor, or a state that shows no file (the
+   * empty state, a file that did not open, no link to the app). The page holds its first frame report on it
+   * (`holdFirstPaint`): its pane keeps the tab before it until that report, so the frame the page is shown
+   * with is the file. It reported at once before, and the pane showed the page's row over an empty editor
+   * or "Loading…" for 1 to 4 refreshes (films of a bench build, 2026-12-08, a Markdown tab selected and reopened).
+   */
+  firstScreen(): Promise<void> {
+    if (this.firstScreenIn()) return Promise.resolve();
+    return new Promise((resolve) => this.firstScreenWaiters.push(resolve));
+  }
+
+  /** A file that loaded waits for the editor that shows it (`attachEditor`); any other answer shows as it is. */
+  private firstScreenIn(): boolean {
+    const { phase } = this.state;
+    return phase !== "loading" && (phase !== "ready" || this.editor !== null);
+  }
+
+  /** Called where the phase or the editor changed. A load gives the editor its text in the same task as it
+      sets the phase (`loadConfig`), so the text is in before a waiter runs. */
+  private noteFirstScreen(): void {
+    if (this.firstScreenWaiters.length === 0 || !this.firstScreenIn()) return;
+    for (const waiter of this.firstScreenWaiters.splice(0)) waiter();
   }
 
   /** The host reports the owner link: back up while the page is disconnected, it reads again (a
@@ -210,7 +245,9 @@ export class MarkdownStore {
   async start(): Promise<void> {
     const client = this.client;
     if (!client) return this.set({ phase: "disconnected" });
-    this.set({ phase: "loading" });
+    // Reading again after a failure keeps the failed state until the answer, so the page's automatic
+    // asks never flash the loading frame.
+    if (this.state.phase !== "failed" && this.state.phase !== "disconnected") this.set({ phase: "loading" });
     let config: MarkdownConfig;
     try {
       const value = await client.call<unknown>(MARKDOWN_CONFIG_OP, {});
@@ -229,6 +266,7 @@ export class MarkdownStore {
       return this.set({
         phase: isPageError(error) && error.code === "cmux.protocol.closed" ? "disconnected" : "failed",
         failure: isPageError(error) && error.code === MARKDOWN_UNAVAILABLE ? error.message : null,
+        transient: isPageError(error) && (error.retryable || error.code.startsWith("cmux.protocol.")),
       });
     }
     await this.loadConfig(client, config);
@@ -371,6 +409,7 @@ export class MarkdownStore {
     if (!editor || this.state.phase !== "ready") return;
     editor.setReadOnly(this.state.readOnly);
     editor.load(this.state.mode === "source" ? this.state.source : (this.recovered ?? this.savedText));
+    this.noteFirstScreen();
   }
 
   /** The document as the current mode holds it. */
@@ -383,7 +422,8 @@ export class MarkdownStore {
   edited(): void {
     if (this.state.readOnly || this.state.phase !== "ready") return;
     this.reporter.edited();
-    if (this.state.status !== "saving") this.set({ status: "edited" });
+    // Only a change of status: a set on each keystroke rendered the whole page again (5 ms a key).
+    if (this.state.status !== "saving" && this.state.status !== "edited") this.set({ status: "edited" });
     this.cancelAutosave?.();
     if (this.state.conflict) return;
     this.cancelAutosave = this.schedule(() => {
@@ -471,6 +511,43 @@ export class MarkdownStore {
       if (!this.state.conflict && this.state.status !== "saved") await this.save();
     } else if (this.state.status === "edited" && !this.state.conflict) {
       this.edited();
+    }
+  }
+
+  /**
+   * Renames the current file inside its folder (Google Docs-style inline title rename). Flushes
+   * unsaved edits first so the renamed file has the latest content, then updates `config.path`
+   * and the active history entry.
+   */
+  async rename(name: string): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+    const config = this.state.config;
+    if (!config || !this.client || this.state.readOnly || this.state.conflict) {
+      return { ok: false, error: "File cannot be renamed right now" };
+    }
+    const trimmed = name.trim();
+    if (!trimmed) return { ok: false, error: "File name cannot be empty" };
+    if (this.currentText() !== this.savedText) {
+      await this.save();
+      if (this.state.conflict || this.state.status === "failed") {
+        return { ok: false, error: "Save failed before renaming" };
+      }
+    }
+    try {
+      const result = await this.client.call<MarkdownRenameResult>(MARKDOWN_RENAME_OP, {
+        path: config.path,
+        name: trimmed,
+      });
+      if (this.state.config?.path !== config.path) {
+        return { ok: true, path: result.path };
+      }
+      const nextConfig: MarkdownConfig = { ...this.state.config, path: result.path };
+      const current = this.history.entries[this.history.index];
+      if (current && current.path === config.path) current.path = result.path;
+      this.set({ config: nextConfig });
+      return { ok: true, path: result.path };
+    } catch (error) {
+      const message = isPageError(error) ? error.message : String(error);
+      return { ok: false, error: message };
     }
   }
 

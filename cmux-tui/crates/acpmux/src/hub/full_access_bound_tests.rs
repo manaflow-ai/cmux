@@ -60,7 +60,7 @@ fn each_form_of_full_access_is_found() {
 /// probe looks.
 #[tokio::test]
 async fn an_off_ends_a_probe_though_an_unset_follows_it() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config =
         serde_json::from_value(json!({"harnesses": {"fake": {"argv": ["python3", fake]}}}))
             .unwrap();
@@ -274,9 +274,9 @@ async fn a_report_queued_across_nine_ends_is_not_the_next_agents() {
         hub.end_managed_full_access(&chat).await;
     }
     let last = hub.child_for(&chat).await.expect("an agent");
-    chat.inbound_tx.send(report).await.unwrap();
+    chat.inbound_tx().send(report).await.unwrap();
     let (done, drained) = tokio::sync::oneshot::channel();
-    chat.inbound_tx.send(Inbound::Barrier(done)).await.unwrap();
+    chat.inbound_tx().send(Inbound::Barrier(done)).await.unwrap();
     drained.await.unwrap();
     assert_ne!(
         crate::web_modes::mode_of(&chat.meta()).as_deref(),
@@ -308,9 +308,9 @@ async fn a_report_of_an_agent_a_cap_stopped_is_not_the_next_agents() {
     hub.stop_full_access_agent(&chat, true).await;
     let next = hub.child_for(&chat).await.expect("an agent");
     assert_ne!(first.generation, next.generation, "the stopped agent was handed out again");
-    chat.inbound_tx.send(report).await.unwrap();
+    chat.inbound_tx().send(report).await.unwrap();
     let (done, drained) = tokio::sync::oneshot::channel();
-    chat.inbound_tx.send(Inbound::Barrier(done)).await.unwrap();
+    chat.inbound_tx().send(Inbound::Barrier(done)).await.unwrap();
     drained.await.unwrap();
     assert_ne!(
         crate::web_modes::mode_of(&chat.meta()).as_deref(),
@@ -360,9 +360,9 @@ async fn a_cap_stop_after_an_unset_during_its_mode_change_retires_the_agent() {
     assert!(!hub.full_access_managed_off(), "the unset did not land first");
     let next = hub.child_for(&chat).await.expect("an agent");
     assert_ne!(first.generation, next.generation, "the stopped agent was handed out again");
-    chat.inbound_tx.send(report).await.unwrap();
+    chat.inbound_tx().send(report).await.unwrap();
     let (done, drained) = tokio::sync::oneshot::channel();
-    chat.inbound_tx.send(Inbound::Barrier(done)).await.unwrap();
+    chat.inbound_tx().send(Inbound::Barrier(done)).await.unwrap();
     drained.await.unwrap();
     assert_ne!(
         crate::web_modes::mode_of(&chat.meta()).as_deref(),
@@ -392,9 +392,9 @@ async fn a_stop_for_the_persons_own_off_retires_nothing() {
     assert_eq!(chat.floor.retired_through.load(Ordering::SeqCst), 0, "a stop retired an agent");
     assert_eq!(chat.floor.report_epoch.load(Ordering::SeqCst), epoch, "a stop moved the epoch");
     hub.child_for(&chat).await.expect("an agent");
-    chat.inbound_tx.send(report).await.unwrap();
+    chat.inbound_tx().send(report).await.unwrap();
     let (done, drained) = tokio::sync::oneshot::channel();
-    chat.inbound_tx.send(Inbound::Barrier(done)).await.unwrap();
+    chat.inbound_tx().send(Inbound::Barrier(done)).await.unwrap();
     drained.await.unwrap();
     assert_eq!(
         crate::web_modes::mode_of(&chat.meta()).as_deref(),
@@ -529,7 +529,7 @@ async fn a_left_hosts_read_back_takes_a_blank_session_id_for_no_session() {
 /// and `fails_over` or not.
 async fn two_chats_on(env: &[&str], fails_over: bool) -> (Arc<Hub>, Arc<Session>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut argv = vec!["/usr/bin/env"];
     argv.extend(env);
     argv.extend(["python3", fake]);

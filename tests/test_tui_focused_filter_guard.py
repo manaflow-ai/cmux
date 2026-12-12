@@ -101,7 +101,7 @@ def _run_focused_with_output(
                 "RUNNER_TEMP": str(root),
                 "GITHUB_OUTPUT": str(github_output),
                 **(extra_env or {}),
-            },
+            }, stdin=subprocess.DEVNULL
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
         outputs = github_output.read_text(encoding="utf-8")
@@ -161,7 +161,7 @@ def _run_gate(**env_overrides: str) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "gate.sh"
         script.write_text(step["run"], encoding="utf-8")
-        run = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True)
+        run = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     return run.returncode, run.stdout + run.stderr
 
 
@@ -284,7 +284,7 @@ fi
                 str(ignored_names),
                 str(runnable_names),
             ],
-            check=False,
+            check=False, stdin=subprocess.DEVNULL
         )
 
     assert result.returncode == 17
@@ -360,14 +360,16 @@ def _run_full_step(
         script.write_text(steps["cargo test"]["run"], encoding="utf-8")
         work = root / "cmux-tui"
         work.mkdir()
-        # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail`.
+        # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail`. The step first sources
+        # $GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh (#66625), so GITHUB_WORKSPACE is this checkout, as on a runner.
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
             check=False,
             capture_output=True,
             text=True,
             cwd=work,
-            env={"PATH": f"{root}:/usr/bin:/bin", "MODE": "full", "TEST_FILTER": "", "RUNNER_TEMP": str(root)},
+            env={"PATH": f"{root}:/usr/bin:/bin", "MODE": "full", "TEST_FILTER": "", "RUNNER_TEMP": str(root),
+                 "GITHUB_WORKSPACE": str(ROOT)}, stdin=subprocess.DEVNULL
         )
         calls = log.read_text(encoding="utf-8") if log.exists() else ""
     return result.returncode, calls
@@ -441,7 +443,8 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
     test_commands = "\n".join(str(step.get("run", "")) for step in test["steps"])
     gate_commands = "\n".join(str(step.get("run", "")) for step in gate["steps"])
 
-    assert lint["needs"] == "validate-inputs"
+    # ci-infra-overlay lays cmux-infra scripts/ci before lint reads it (RFD 0284).
+    assert sorted([lint["needs"]] if isinstance(lint["needs"], str) else lint["needs"]) == ["ci-infra-overlay", "validate-inputs"], lint["needs"]
     assert lint["name"] == "lint (${{ matrix.os }})"
     assert lint["strategy"]["fail-fast"] is False
     [row] = lint["strategy"]["matrix"]["include"]
@@ -493,7 +496,7 @@ def test_lint_matrix_runs_clippy_with_each_host_cfg() -> None:
         assert len(linux_dependency_steps) == 1
         assert linux_dependency_steps[0]["if"] == "runner.os == 'Linux'"
         if runner_os == "Linux":
-            assert "ubuntu-2404" in entry["runner"]
+            assert entry["runner"].endswith("'cmux-linux' }}")
 
         clippy_steps = [step for step in steps if step.get("name") == "cargo clippy"]
         assert len(clippy_steps) == 1
@@ -582,10 +585,13 @@ def test_focused_dogfood_builds_the_macos_target_on_linux() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     build = workflow["jobs"]["build-artifacts"]["with"]
 
-    assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac' || 'linux' }}"
+    assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac-arm64' || 'linux' }}"
     assert build["build_agent_plugin"] == "${{ inputs.mode == 'full' }}"
-    assert build["package_npm"] == "${{ inputs.mode == 'full' }}"
-    assert build["package_pypi"] == "${{ inputs.mode == 'full' }}"
+    # No Intel Mac slice in the dogfood gate: npm/PyPI need it, so they run
+    # only in the release workflows.
+    assert build["package_npm"] is False
+    assert build["package_pypi"] is False
+    assert build["target_set"] == "${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}"
 
 
 def test_hosted_verification_gate_reports_every_selected_job_before_failing() -> None:
@@ -601,7 +607,7 @@ def test_hosted_verification_gate_reports_every_selected_job_before_failing() ->
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "gate.sh"
         script.write_text(step["run"], encoding="utf-8")
-        run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+        run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     output = run.stdout + run.stderr
     assert run.returncode == 1, output
     assert "lint finished with result 'failure'" in output, output
@@ -635,5 +641,55 @@ def main() -> int:
     return 1 if failed else 0
 
 
+def test_the_windows_filter_runs_the_windows_job_alone() -> None:
+    """A Windows change's tests (the cmux-process job trees, #59060 and #59099)
+    ran only in full mode, the whole cross-platform gate with its Mac groups, so
+    they merged untested on Windows. test_filter windows runs the Windows job
+    alone: no Mac runner, no Linux tests, and the gate requires only it."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    jobs = workflow["jobs"]
+    assert jobs["test-windows"]["if"] == "inputs.mode == 'full' || inputs.test_filter == 'windows'"
+    for name in ("macos", "test"):
+        assert jobs[name]["if"] == "inputs.mode == 'full' || inputs.test_filter != 'windows'", name
+
+    # The skipped Mac and Linux jobs do not fail it; the Windows job does.
+    skipped = {"MACOS_RESULT": "skipped", "TEST_RESULT": "skipped"}
+    code, output = _run_gate(TEST_FILTER="windows", **skipped)
+    assert code == 0, output
+    code, output = _run_gate(TEST_FILTER="windows", WINDOWS_TEST_RESULT="failure", **skipped)
+    assert code == 1 and "Windows Rust tests" in output, output
+    # Any other filter still requires the Mac and Linux tests and not Windows.
+    code, output = _run_gate(MACOS_RESULT="skipped")
+    assert code == 1 and "macOS lint and tests" in output, output
+    code, output = _run_gate(WINDOWS_TEST_RESULT="skipped")
+    assert code == 0, output
+    # Full mode requires all three.
+    code, output = _run_gate(MODE="full", TEST_FILTER="", WINDOWS_TEST_RESULT="failure")
+    assert code == 1 and "Windows Rust tests" in output, output
+
+
+
+
+def test_hosted_verify_help_names_every_reserved_filter() -> None:
+    # The dispatch wrapper's help is how an agent learns the reserved filters;
+    # one the workflow gates on but the help leaves out goes unused (cmux#59347).
+    script = ROOT / "scripts" / "verify-cmux-tui-hosted.sh"
+    result = subprocess.run(["bash", str(script), "--help"], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0
+    for reserved in ("chatmux_relay", "windows"):
+        assert f"--filter {reserved}" in result.stdout
+        assert f"`{reserved}` filter" in result.stdout
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    import unittest
+
+    unittest.main()

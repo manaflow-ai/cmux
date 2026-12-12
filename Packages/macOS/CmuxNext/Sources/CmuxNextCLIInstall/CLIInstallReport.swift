@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Where an install of `name` goes, read from ``CLIPathCheck``: `cmux` goes
@@ -58,6 +59,14 @@ public nonisolated enum CLIInstallReport: Equatable, Sendable {
     case offerDangling(entry: String, target: String)
     /// At launch: `entry` runs another cmux app's CLI, from `bundle`.
     case offerOther(entry: String, bundle: String, classic: Bool)
+
+    /// Whether `bundleID` may show the once-per-channel CLI install toast at launch: shipping builds only,
+    /// never Debug compiles, DEV/tagged-staging builds, side instances (`*.side-*`), or unbundled processes.
+    public static func allowsLaunchOffer(bundleID: String?, isDebugBuild: Bool) -> Bool {
+        guard !isDebugBuild, let bundleID, !bundleID.isEmpty else { return false }
+        return !BuildIdentity(bundleID: bundleID, bundledTag: nil).needsBuildSpace
+            && !OtherAppContainers.isSideInstance(bundleID: bundleID)
+    }
 
     /// The launch offer for `check`, with its button and whether that button
     /// replaces; nil when `cmux` already runs this app or is not a cmux app's
@@ -135,12 +144,14 @@ public nonisolated enum CLIInstallReport: Equatable, Sendable {
         case .bundledCLIMissing(let path):
             return format("cli.error.bundledCLIMissing", "The bundled cmux CLI was not found at %@.", path)
         case .bundleNotInstalled(let path):
+            // retry-prompt-ok: installing the CLI writes a link into PATH; the person moves the app first
             return format("cli.error.bundleNotInstalled", "cmux is running from its disk image (%@). Move it to Applications, open it from there, and try again.", path)
         case .destinationParentNotDirectory(let path):
             return format("cli.error.parentNotDirectory", "%@ is not a folder.", path)
         case .destinationInsideApp(let path):
             return format("cli.error.destinationInsideApp", "%@ is inside an app, so it was left alone.", path)
         case .destinationIsDirectory(let path):
+            // retry-prompt-ok: the person must remove or rename their own folder before the install replaces it
             return format("cli.error.destinationIsDirectory", "%@ is a folder. Remove or rename it and try again.", path)
         case .installVerificationFailed(let path):
             return format("cli.error.installVerificationFailed", "The symlink at %@ does not point to the bundled cmux CLI.", path)
@@ -165,7 +176,7 @@ public nonisolated enum CLIInstallReport: Equatable, Sendable {
     }
 
     static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "CLIInstall", bundle: .module)
+        String(localized: key, defaultValue: value, table: "CLIInstall", bundle: .localizedModule)
     }
 
     static func format(_ key: StaticString, _ value: String.LocalizationValue, _ arguments: any CVarArg...) -> String {

@@ -1,50 +1,26 @@
-//! `cmux link sync push --socket PATH LOCAL REMOTE`: copies a folder (a git
-//! working copy with its repository) to a Cloud machine's home through the
-//! machine daemon's `fs-v1` ops (Move to Cloud, cmuxterm-hq#1874 slice 2).
-//! `--socket` is the machine daemon's socket as this Mac reaches it (the
-//! machine link's local socket); `REMOTE` is an absolute folder under the
-//! machine's home. What goes is in [`local`]; git's loose objects go as
-//! packs ([`packs`]). `cmux link sync pull` brings
-//! it back by a three-way merge against the push ([`pull`]).
+//! `cmux link sync push --socket PATH LOCAL REMOTE`: copies a folder (and its
+//! git repo) to a Cloud machine's home via the daemon's `fs-v1` ops (Move to
+//! Cloud, cmuxterm-hq#1874 slice 2). `--socket`: the machine link's local
+//! socket. What goes: [`local`]; loose objects as [`packs`]. [`pull`] merges back.
 //!
-//! A manifest on the machine (`REMOTE/.git/cmux-sync.json` in a git
-//! working copy, else `REMOTE/.cmux-sync.json`) records each pushed file's
-//! SHA-256, permissions and the revision the machine gave it, and in git
-//! the branch, HEAD commit and staged changes the push left
-//! ([`git_back::GitBase`]). A file
-//! whose hash, permissions and revision still match is not written again,
-//! and a file the manifest lists but the folder no longer has is deleted
-//! while the machine still has it as this push left it. Files the machine
-//! made or changed itself are never deleted. This Mac keeps a copy of the
-//! manifest ([`base`]); a pull trusts only that copy.
+//! Manifest (`REMOTE/.git/cmux-sync.json`, else `REMOTE/.cmux-sync.json`): per
+//! file SHA-256, mode, revision; git branch, HEAD, staged ([`git_back::GitBase`]).
+//! Matches are skipped; files gone here are deleted only if still as pushed;
+//! machine-changed files are never deleted or overwritten (`kept`). Pull
+//! trusts this Mac's copy ([`base`]). In-folder symlinks stay ([`links`]);
+//! others, or all without `fs-symlink-v1`, are skipped and named.
+//! Small files batch over [`CONNECTIONS`] (`CMUX_SYNC_PUSH_CONNECTIONS`,
+//! [`small_writes`]); over [`ALONE_BYTES`]: after, alone. First failure stops
+//! new writes; running ones finish, recorded. Saves every [`SAVE_EVERY_FILES`]
+//! or [`SAVE_EVERY_BYTES`], so a cut push resumes.
 //!
-//! A symlink whose target stays inside the folder is kept as a symlink both
-//! ways, its text in the manifest's `links` ([`links`]); one pointing
-//! outside, at nothing or into a repository folder is skipped and named.
-//! A machine without `fs-symlink-v1` gets none, each named as skipped.
-//!
-//! Small files are written several at once, each on a connection of its
-//! own ([`CONNECTIONS`], `CMUX_SYNC_PUSH_CONNECTIONS`), each sending a few
-//! of them before reading their answers ([`small_writes`]), so a folder of
-//! many small files costs a round trip of the link per batch, not per file;
-//! a file over [`ALONE_BYTES`] is written after them, alone. The first
-//! failed write stops new ones; those under way finish and are recorded.
-//!
-//! The manifest is also saved as a push goes (every [`SAVE_EVERY_FILES`]
-//! files or [`SAVE_EVERY_BYTES`] written), so a push cut off partway is
-//! resumed by the next one into the same folder: what already landed is
-//! not written again.
-//!
-//! Output: one JSON line on stdout, `{"ok":true,"written":N,"unchanged":N,
-//! "deleted":N,"skipped":N,"bytes":N,"skipped_files":[{"path","kind","why"}],
-//! "skipped_counts":{KIND:N}}` (a pull adds `fast_forwarded` and `head`),
-//! exit 0; on failure `{"ok":false,"error":...,"error_code":...}` on stdout
-//! (a pull's conflict adds `"conflicts":[paths]` under `sync_conflict`; a
-//! full disk on the machine is `disk_full`), exit 1; bad usage exits 64. A
-//! push also prints its progress on stderr as JSON lines
-//! (`{"progress":{"files_done","files_total","bytes_done","bytes_total"}}`):
-//! the totals before anything is written, then at most every
-//! [`PROGRESS_EVERY`], and the end. Unix only, like the link.
+//! Stdout: `{"ok":true,"written":N,"unchanged":N,"deleted":N,"kept":N,
+//! "skipped":N,"bytes":N,"skipped_files":[{"path","kind","why"}],
+//! "skipped_counts":{KIND:N}}` (pull: +`fast_forwarded`, `head`), exit 0; else
+//! `{"ok":false,"error","error_code"}` (`disk_full`; pull `sync_conflict`
+//! adds `"conflicts":[paths]`, see [`pull`]), exit 1; usage 64. Push stderr:
+//! `{"progress":{"files_done","files_total","bytes_done","bytes_total"}}`:
+//! totals, ≤ every [`PROGRESS_EVERY`], end. Unix only.
 
 use cmux_json::JsonSet as _;
 
@@ -52,13 +28,16 @@ mod base;
 pub(super) mod fence;
 pub(super) mod fetch;
 mod git_back;
+mod hashes;
 mod history;
 mod left_note;
+mod push_start;
 mod summary;
 pub(super) use summary::Summary;
 mod links;
 mod listed;
 mod local;
+pub(crate) mod memory;
 mod merge;
 mod names;
 mod packs;
@@ -69,8 +48,20 @@ mod relay;
 pub(super) use relay::relay;
 mod fresh;
 mod remote;
+mod roots;
+/// A promotion candidate's or promoted folder's store root, kept alive with no push (RFD 0206
+/// option 3, step 4; [`roots::keep_alive`]).
+pub(in crate::link) use roots::keep_alive as keep_root_alive;
+
+/// Seconds since 1970, 0 on a clock before it.
+pub(in crate::link) fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
 mod seed_pull;
 mod small_writes;
+pub(crate) mod sync_back;
 mod timings;
 
 /// `cmux link seed pull`'s engine ([`super::seed_cli`] is its CLI).
@@ -79,7 +70,14 @@ pub(super) use seed_pull::{
     failure_code as seed_pull_failure_code, is_sha, seed_pull, still_as_recorded,
 };
 pub(crate) mod estimate;
+pub(crate) mod live;
+pub(crate) mod offload;
 pub(crate) mod project;
+pub(crate) mod project_back;
+mod project_hot;
+mod project_kept;
+pub(crate) mod project_pin;
+mod project_sync;
 pub(crate) mod size_cap;
 pub(crate) mod skips;
 mod store;
@@ -101,8 +99,7 @@ use remote::{Remote, RemoteEntry};
 
 const USAGE: &str = "usage: cmux link sync push|pull --socket PATH [--store PLATFORM|default] [--allow-large] LOCAL_FOLDER REMOTE_FOLDER\n       (--store: through the content-addressed store, the cmux credential on stdin;\n        --allow-large: a push past 20 GB or 500,000 files, refused without it, for a day)\n       cmux link sync relay --from-socket SOURCE_LINK --socket TARGET_LINK SOURCE_FOLDER TARGET_FOLDER\n       cmux link sync history|undo LOCAL_FOLDER REMOTE_FOLDER\n       cmux link sync restore LOCAL_FOLDER REMOTE_FOLDER SNAPSHOT";
 
-/// What the machine holds of earlier pushes; this Mac keeps a copy
-/// ([`base`]), which is what a pull trusts.
+/// Pushed state; pulls trust the [`base`] copy.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Manifest {
     version: u32,
@@ -110,15 +107,21 @@ struct Manifest {
     /// The git state the push left; None outside git and from older pushes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     git: Option<git_back::GitBase>,
-    /// The symlinks kept as symlinks ([`links`]), by path; none from older
-    /// pushes.
+    /// Kept symlinks ([`links`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     links: BTreeMap<String, Linked>,
+    /// Made by projection ([`project`]): no machine record until Bring Back;
+    /// unread files go by stat ([`project::stand_in`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    projected: bool,
+    /// Git state per inner repo (RFD 0007 hard case 12) for [`pull`]; empty
+    /// from older pushes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    repos: BTreeMap<String, git_back::GitBase>,
 }
 
-/// A symlink the sync keeps: its text on the machine, relative and inside
-/// the folder, and this Mac's own text when that differs (an absolute one
-/// the push wrote relative), which is what a pull compares this Mac's with.
+/// Kept symlink: machine target (relative) and this Mac's if it differs,
+/// for pulls.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 struct Linked {
     target: String,
@@ -133,8 +136,7 @@ struct Pushed {
     revision: String,
 }
 
-/// How far a push is: files and bytes done (written or found unchanged)
-/// against the totals.
+/// Push progress: done (written or unchanged).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Progress {
     pub(super) files_done: u64,
@@ -156,14 +158,11 @@ impl Progress {
 
 /// Least time between two progress lines.
 pub(super) const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
-/// The manifest is saved after this many files written since its last save
-/// (or a twentieth of the push's files, when that is more: a big record is
-/// not rewritten every few hundred files)...
+/// Save after this many files written (or 1/20 of the push if more)...
 const SAVE_EVERY_FILES: u64 = 500;
 /// ...or this many bytes written.
 const SAVE_EVERY_BYTES: u64 = 256 * 1024 * 1024;
-/// Connections a push writes small files on at once, unless
-/// `CMUX_SYNC_PUSH_CONNECTIONS` says otherwise (1 to [`MOST_CONNECTIONS`]).
+/// Default; `CMUX_SYNC_PUSH_CONNECTIONS` sets 1..=[`MOST_CONNECTIONS`].
 const CONNECTIONS: usize = 8;
 const MOST_CONNECTIONS: usize = 64;
 /// A file bigger than this is written alone, after the small ones.
@@ -185,8 +184,7 @@ struct Job {
     file: LocalFile,
     sha256: String,
     bytes: u64,
-    /// What is at the target, from its folder's listing, when every write
-    /// is no-follow; None: asked right before the write.
+    /// Listed target (no-follow); None: checked at write.
     found: Option<Option<String>>,
 }
 
@@ -223,8 +221,14 @@ impl Tally<'_> {
         self.step(bytes);
     }
 
-    /// Records a file that landed as `revision`, and saves the record
-    /// partway when it is due ([`save_partway`]).
+    /// Machine-changed file: left as is; record keeps the last push for pulls.
+    fn kept(&mut self, relative: &str, pushed: &Pushed, bytes: u64) {
+        self.summary.kept = self.summary.kept.saturating_add(1);
+        self.next.files.insert(relative.to_string(), pushed.clone());
+        self.step(bytes);
+    }
+
+    /// Records a landed file; may [`save_partway`].
     fn written(
         &mut self,
         job: Job,
@@ -247,11 +251,8 @@ impl Tally<'_> {
     }
 }
 
-/// Writes `jobs` on up to `connections` connections of their own, each
-/// opened on its first job; `landed` hears each write's outcome, on this
-/// thread, as it comes. The first error `landed` answers stops new writes,
-/// the ones under way finish (and are still heard), and that error is the
-/// answer.
+/// `jobs` on ≤ `connections` lazy connections; `landed` hears each result
+/// here. Its first error stops new writes and returns.
 fn write_parallel(
     socket: &Path,
     remote_root: &str,
@@ -262,13 +263,10 @@ fn write_parallel(
     write_parallel_heard(socket, remote_root, jobs, connections, landed, None)
 }
 
-/// How long a folder upload's small writes may go without a word to the
-/// app: well under its 90 s idle deadline, so one slow file below
-/// [`ALONE_BYTES`] (which sends no part by part progress) does not hit it.
+/// Max silence for small writes, well under the app's 90 s idle deadline.
 const QUIET_AT_MOST: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// [`write_parallel`], and with `idle` `(every, heard)`, `heard` is called
-/// whenever `every` goes by with no write landing.
+/// [`write_parallel`]; `heard` runs each idle `every`.
 fn write_parallel_heard(
     socket: &Path,
     remote_root: &str,
@@ -322,9 +320,7 @@ fn write_parallel_heard(
     })
 }
 
-/// Hands each item of `results` to `each` until every sender is gone; with
-/// `idle` `(every, heard)`, `heard` is called each time `every` goes by with
-/// no item.
+/// `results` to `each` until senders drop; `heard` each idle `every`.
 fn drain_heard<T>(
     results: &std::sync::mpsc::Receiver<T>,
     idle: Option<(std::time::Duration, &mut dyn FnMut())>,
@@ -346,10 +342,8 @@ fn drain_heard<T>(
     }
 }
 
-/// Writes `job` on `remote`, connecting it first when it is not yet.
-/// Writes `job` on `remote`, connecting it first when it is not yet;
-/// `seen` is that connection's own record of which folders below
-/// `remote_root` are symlinks ([`write_checked`]).
+/// Writes `job`, connecting first; `seen`: that connection's symlink
+/// folders ([`write_checked`]).
 fn write_on(
     remote: &mut Option<Remote>,
     seen: &mut BTreeMap<String, bool>,
@@ -364,9 +358,8 @@ fn write_on(
     write_checked(remote, seen, remote_root, job)
 }
 
-/// Writes `job` unless a folder on the way to it below `remote_root` is a
-/// symlink on the machine ([`LinkInTheWay`]): checked on the connection
-/// that writes, right before its first write into each folder.
+/// Fails if a parent is a machine symlink ([`LinkInTheWay`]); checked
+/// once per folder.
 fn write_checked(
     remote: &mut Remote,
     seen: &mut BTreeMap<String, bool>,
@@ -385,10 +378,8 @@ fn write_checked(
     write_with_progress(remote, &job.target, &job.file, &mut ignored)
 }
 
-/// A step before the writes (`prepare`: looking at each file; `folders`: making the new
-/// folders) as a seed's progress line on stderr, `{"progress":{"phase","objects",
-/// "objects_total"}}`, at most every [`PROGRESS_EVERY`] once it took that long: the card
-/// shows the step moving instead of "0 of N files" (`moves::seed` hands it on).
+/// Throttled ([`PROGRESS_EVERY`]) seed progress for `prepare`/`folders` on stderr,
+/// `{"progress":{"phase","objects","objects_total"}}`, not "0 of N files" (`moves::seed`).
 #[derive(Default)]
 struct Throttled {
     last: Option<std::time::Instant>,
@@ -412,8 +403,7 @@ impl Throttled {
     }
 }
 
-/// Prints a push's progress on stderr as JSON lines, at most every
-/// [`PROGRESS_EVERY`]; the first and the last always go.
+/// Throttled stderr JSON progress; first, last always go.
 pub(super) fn progress_printer() -> impl FnMut(Progress) {
     let mut last: Option<std::time::Instant> = None;
     move |progress: Progress| {
@@ -426,9 +416,14 @@ pub(super) fn progress_printer() -> impl FnMut(Progress) {
     }
 }
 
-/// A failed push's error code and message: the machine's full disk is
-/// `disk_full` in plain words, a refusal of the machine its own code.
+/// Error code and message: `disk_full`, or a refusal's own code.
 pub(super) fn push_failure(error: &anyhow::Error) -> (String, String) {
+    if let Some(missing) = error.downcast_ref::<SourceFolderMissing>() {
+        return (SOURCE_FOLDER_MISSING.to_string(), missing.to_string());
+    }
+    if let Some(promoted) = error.downcast_ref::<SeedPromoted>() {
+        return (SEED_PROMOTED.to_string(), promoted.to_string());
+    }
     if let Some(too_big) = error.downcast_ref::<TooBig>() {
         return ("folder_too_big".to_string(), too_big.to_string());
     }
@@ -481,7 +476,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         return 1;
     }
     if action == Action::Pull {
-        return finish_pull(pull::pull(&socket, &local, &remote));
+        return finish_pull(pull::pull_per_file(&socket, &local, &remote));
     }
     match push(&socket, &local, &remote) {
         Ok(summary) => {
@@ -510,16 +505,14 @@ pub(super) enum Back {
     },
 }
 
-/// A pull of `remote_root` back into `local` ([`pull`]), for `cmux link
-/// access`: a new file of the machine `keep_new` refuses stays there.
+/// [`pull`] for `cmux link access`; `keep_new` refusals stay.
 pub(super) fn pull_back(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     keep_new: &dyn Fn(&str) -> bool,
 ) -> Back {
-    // A copy pushed files only: in git its pull would take the machine's
-    // staged paths into this Mac's index.
+    // Files-only: a git pull would take the remote index.
     if in_git(local) {
         return Back::Failed {
             code: "grant_folder_changed".into(),
@@ -535,8 +528,7 @@ pub(super) fn pull_back(
     }
 }
 
-/// A pull of `remote_root` into `local`, as `cmux link sync pull` does: for `cmux link agent move
-/// --sync pull`, which pulls the last changes of a chat it froze.
+/// `sync pull` for `agent move --sync pull` (a frozen chat's last changes).
 pub(super) fn pull_into(socket: &Path, local: &Path, remote_root: &str) -> Back {
     match pull::pull(socket, local, remote_root) {
         Ok(pull::Pulled::Done(summary)) => Back::Done(summary),
@@ -547,8 +539,7 @@ pub(super) fn pull_into(socket: &Path, local: &Path, remote_root: &str) -> Back 
     }
 }
 
-/// Whether `error` is the machine daemon's own refusal (an `ok: false`
-/// answer), not a connection that failed.
+/// Daemon `ok: false` refusal, not a connection failure.
 pub(super) fn is_refusal(error: &anyhow::Error) -> bool {
     remote::refusal_code(error).is_some()
 }
@@ -563,8 +554,7 @@ pub(super) fn push_failure_code(error: &anyhow::Error) -> String {
     push_failure(error).0
 }
 
-/// One request on the machine daemon's socket: its `data`, or its refusal
-/// (whose code [`push_failure_code`] tells).
+/// Daemon call: `data` or refusal ([`push_failure_code`]).
 pub(super) fn machine_call(
     socket: &Path,
     cmd: &str,
@@ -573,8 +563,7 @@ pub(super) fn machine_call(
     Remote::connect(socket)?.call(cmd, params)
 }
 
-/// What is at `path` on the machine (`file`, `dir`, ...); None when nothing.
-/// The sync base kept for `local` at `from_root` is the one for `to_root` ([`base::carry`]).
+/// Moves `local`'s sync base from `from_root` to `to_root` ([`base::carry`]).
 pub(super) fn carry_base(local: &Path, from_root: &str, to_root: &str) -> anyhow::Result<bool> {
     base::carry(local, from_root, to_root)
 }
@@ -588,15 +577,13 @@ pub(super) fn remote_read(socket: &Path, path: &str) -> anyhow::Result<Option<Ve
     Remote::connect(socket)?.read(path)
 }
 
-/// Copies the one regular file at `local` (never through a symlink) to
-/// `target` on the machine, making its folder.
+/// Copies a regular file (no symlink), making its folder.
 pub(super) fn copy_file(socket: &Path, local: &Path, target: &str) -> anyhow::Result<()> {
     let mut ignored = || {};
     copy_file_with_progress(socket, local, target, &mut ignored)
 }
 
-/// Copies one file and invokes `progress` after each remote fs write. Upload
-/// uses this to keep the CLI's bounded idle deadline alive for slow links.
+/// `progress` per remote write keeps the CLI's idle deadline alive.
 pub(super) fn copy_file_with_progress(
     socket: &Path,
     local: &Path,
@@ -615,9 +602,8 @@ pub(super) fn copy_file_with_progress(
     write_with_progress(&mut remote, target, &file, progress).map(|_| ())
 }
 
-/// Uploads the regular file at `local` (never through a symlink) to
-/// `target` on the machine as 0600, making its folder; `progress` hears the
-/// bytes read so far as the parts go (`cmux link seed push`'s bundle).
+/// 0600 upload, no symlink, folder made; `progress`: bytes read
+/// (`cmux link seed push`).
 pub(super) fn upload(
     socket: &Path,
     local: &Path,
@@ -656,15 +642,10 @@ pub(super) fn upload(
     Ok(())
 }
 
-/// [`upload`] through the content-addressed store ([`store`]), when one is
-/// configured and the machine fetches from it: this Mac uploads the file's
-/// blobs over HTTPS, several at once, and the machine fetches them over the
-/// data-centre network. Over the link a part is one request the forwarder
-/// buffers whole, so a seed bundle crossed at about 200 KB/s (DEV
-/// 36050-cloud-multiplayer, 2026-11-13: 76 MB in 6 minutes). True when the
-/// machine wrote the file; false leaves it to the link, which nothing has
-/// written to. A fetch that may still be running fails the upload, as it
-/// does a push.
+/// [`upload`] via [`store`] (if configured and fetched): HTTPS blobs in parallel, fetched over
+/// the data-centre network; the link's forwarder buffers parts whole, ~200 KB/s (DEV
+/// 36050-cloud-multiplayer, 2026-11-13: 76 MB in 6 minutes). False: link writes, nothing
+/// written yet. A fetch maybe still running fails it.
 fn upload_through_store(
     socket: &Path,
     remote: &mut Remote,
@@ -697,28 +678,21 @@ fn upload_through_store(
     }
 }
 
-/// Copies the folder at `local` once to `target` on the machine (a
-/// person's upload of a folder, [`super::access_cli`]): the regular files
-/// `keep` takes (by path relative to the folder, and whether it is a git
-/// working copy), never a symlink, small files several at once and big ones
-/// after them; `progress` hears each write and each part of a big file. No
-/// record is kept, since an upload is never synced again. A symlink the
-/// machine has on the way to a file leaves that file out. A folder `enter`
-/// refuses (by its path relative to the folder) is never listed: none of
-/// its files could go, and it may be one this Mac's user cannot read. Answers
-/// the files written and the ones left out.
+/// One-time copy of a folder to `target` ([`super::access_cli`] upload; no record kept):
+/// regular files `keep` takes (relative path, git-or-not), no symlinks, small files in
+/// parallel then big ones; `progress` hears each write and part. Files behind a machine
+/// symlink are left out; folders `enter` refuses are never listed (maybe unreadable here).
+/// Answers files written and left out.
 pub(super) fn copy_folder_with_progress(
     socket: &Path,
     local: &Path,
     identity: (u64, u64),
     target: &str,
-    enter: &dyn Fn(&str) -> bool,
+    enter: &(dyn Fn(&str) -> bool + Sync),
     keep: &dyn Fn(&str, bool) -> bool,
     progress: &mut dyn FnMut(),
 ) -> anyhow::Result<(u64, u64)> {
-    // `local` is the canonical folder the caller authorized, `identity` its
-    // device and inode then: another folder or a symlink swapped in since is
-    // refused, never followed.
+    // `local` is canonical, `identity` its dev/inode: a swap is refused.
     let unmoved = || {
         use std::os::unix::fs::MetadataExt as _;
         std::fs::canonicalize(local).is_ok_and(|now| now == local)
@@ -736,10 +710,8 @@ pub(super) fn copy_folder_with_progress(
     let before = set.files.len();
     set.files.retain(|relative, _| keep(relative, git));
     let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-    // Every path left out counts: the ones listing named (a symlink that
-    // leads out, a socket, FIFO or device, a name the machine cannot hold),
-    // the ones counted without a name, the ones `keep` refused, and the
-    // symlinks a sync would have kept.
+    // All skips count: named (outward link, special file, bad name), unnamed,
+    // `keep` refusals, symlinks.
     let mut skipped = set
         .skips
         .total()
@@ -753,14 +725,11 @@ pub(super) fn copy_folder_with_progress(
     for (relative, file) in set.files {
         // Each file's checks are round trips too: the app's idle deadline hears them.
         progress();
-        // The folder is checked again before each file, so a folder swapped
-        // in while copying stops the copy.
+        // Rechecked per file; a swap stops the copy.
         if !unmoved() {
             anyhow::bail!("{} changed while it was sent; the rest was not sent", local.display());
         }
-        // Reached one name at a time with no symlink followed, and held to
-        // the file it is now: a folder on its way swapped for a symlink, now
-        // or before it is read, reads nothing outside ([`open`]).
+        // Walked without following symlinks and held: a swap reads nothing outside ([`open`]).
         let checked =
             if local::below(&relative) { place::open_beneath(local, &relative).ok() } else { None };
         let Some((_, found, root)) = checked else {
@@ -806,8 +775,7 @@ pub(super) fn copy_folder_with_progress(
     if !unmoved() {
         return Err(changed());
     }
-    // The landing writes and the quiet stretches between them both keep the
-    // app's idle deadline alive.
+    // Writes and gaps keep the idle deadline alive.
     let beat = std::cell::RefCell::new(&mut *progress);
     let mut quiet = || (*beat.borrow_mut())();
     write_parallel_heard(
@@ -841,8 +809,7 @@ pub(super) fn copy_folder_with_progress(
     Ok((written, skipped))
 }
 
-/// Deletes the folder at `path` on the machine whose daemon `socket`
-/// reaches; one already gone is fine.
+/// Deletes a remote folder; already gone is fine.
 pub(super) fn delete_remote(socket: &Path, path: &str) -> anyhow::Result<()> {
     Remote::connect(socket)?.delete(&[path.to_string()])
 }
@@ -850,9 +817,10 @@ pub(super) fn delete_remote(socket: &Path, path: &str) -> anyhow::Result<()> {
 /// Prints a pull's answer line and returns its exit code.
 fn finish_pull(pulled: anyhow::Result<pull::Pulled>) -> i32 {
     let line = match pulled {
+        // A per-file pull with a conflict applied the rest and says `"ok":false`.
         Ok(pull::Pulled::Done(summary)) => {
             println!("{summary}");
-            return 0;
+            return if summary.get("ok") == Some(&json!(false)) { 1 } else { 0 };
         }
         Ok(pull::Pulled::Conflict(conflicts, reasons, merge_files)) => {
             let mut error = format!(
@@ -872,8 +840,7 @@ fn finish_pull(pulled: anyhow::Result<pull::Pulled>) -> i32 {
     1
 }
 
-/// `history`, `undo` and `restore`: this Mac's snapshots of a synced
-/// folder ([`history`]); no machine is reached. None for another action.
+/// Local snapshot actions ([`history`]); None for others.
 fn run_history(args: &[String]) -> Option<i32> {
     let [action, rest @ ..] = args else { return None };
     if !matches!(action.as_str(), "history" | "undo" | "restore") {
@@ -926,10 +893,8 @@ enum Action {
     Pull,
 }
 
-/// Turns the store on for this process ([`store::configure`]): `platform`
-/// is the cmux platform's origin, or `default` for the usual one
-/// ([`crate::cli::platform_origin`]); the cmux credential is the first line
-/// of `stdin`.
+/// [`store::configure`]; `platform` or `default`
+/// ([`crate::cli::platform_origin`]); credential: stdin line 1.
 pub(crate) fn store_from_stdin(
     platform: &str,
     stdin: &mut dyn std::io::BufRead,
@@ -973,51 +938,60 @@ fn parse(args: &[String]) -> Option<Parsed> {
     Some((action, socket?, PathBuf::from(local), remote.trim_end_matches('/').to_string(), store))
 }
 
-/// A chat's copy (`cmux link sync push`, `cmux link start-chat copy`), its
-/// progress on stderr ([`progress_printer`]).
+/// Chat copy (`sync push`, `start-chat copy`); stderr progress.
 pub(super) fn push(socket: &Path, local: &Path, remote_root: &str) -> anyhow::Result<Summary> {
+    // The person kept the Cloud copy as the source (RFD 0206 option 3): this Mac no longer
+    // writes over it, even from a folder back at the old path.
+    if let Some(refused) = super::seed_cli::promote_refusal(local, remote_root) {
+        return Err(refused);
+    }
     let mut printer = progress_printer();
-    push_inner(socket, local, remote_root, &|_, _| true, false, None, Some(&mut printer))
+    push_inner(socket, local, remote_root, &|_, _| true, false, false, None, Some(&mut printer))
 }
 
-/// [`push`] of only the files in the head of a chat opened at `subpath`
-/// (`cmux_git::harness_head::in_head`), and every symlink with what it points
-/// at: what the held copy sends before the machine marks the head
-/// (`seed_cli`). The [`push`] after it finds these unchanged.
+/// [`push`] that deletes nothing on the machine: a file gone here stays there with its record,
+/// counted `kept`. The resume of a partial copy (RFD 0206 goal 5, "nothing is deleted on either
+/// side") goes this way: the machine folder may hold what the chat wrote there, which a pull
+/// into another folder (`seed fetch --adopt`) recorded as if this Mac had pushed it.
+pub(super) fn push_sparing(
+    socket: &Path,
+    local: &Path,
+    remote_root: &str,
+) -> anyhow::Result<Summary> {
+    if let Some(refused) = super::seed_cli::promote_refusal(local, remote_root) {
+        return Err(refused);
+    }
+    let mut printer = progress_printer();
+    push_inner(socket, local, remote_root, &|_, _| true, false, true, None, Some(&mut printer))
+}
+
+/// [`push`] of the head's files at `subpath` (`cmux_git::harness_head::in_head`), its links
+/// and targets, before the head is marked (`seed_cli`); lists only their folders. With
+/// `spare_gone` it deletes nothing on the machine, as [`push_sparing`].
 pub(super) fn push_head(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     subpath: &str,
+    spare_gone: bool,
 ) -> anyhow::Result<Summary> {
     let mut printer = progress_printer();
     let in_head = |relative: &str| cmux_git::harness_head::in_head(relative, subpath);
     let head = |relative: &str, _: bool| in_head(relative);
-    push_inner(socket, local, remote_root, &head, false, Some(&in_head), Some(&mut printer))
+    push_inner(
+        socket,
+        local,
+        remote_root,
+        &head,
+        false,
+        spare_gone,
+        Some(&in_head),
+        Some(&mut printer),
+    )
 }
 
-/// The files the head links (`head`) of the folder `top` end at, read through every link
-/// on the way on this disk: what the machine must have before it makes them.
-fn link_targets(
-    top: &Path,
-    set: &local::LocalSet,
-    head: &dyn Fn(&str) -> bool,
-) -> BTreeSet<String> {
-    set.links
-        .keys()
-        .filter(|path| head(path))
-        .filter_map(|path| {
-            let real = std::fs::canonicalize(top.join(path)).ok()?;
-            let relative = real.strip_prefix(top).ok()?.to_str()?.to_owned();
-            set.files.contains_key(&relative).then_some(relative)
-        })
-        .collect()
-}
-
-/// Whether `folder` is in a git working copy (its top folder or below it).
-/// The heavy folder an untracked file `relative` of the repository at `top`
-/// is in, and why it stays on this Mac, as a copy leaves it out: the seed
-/// leaves out the same folders.
+/// The heavy folder holding untracked `relative` under `top`, and why it stays here
+/// (the seed skips the same).
 pub(super) fn heavy_folder(top: &Path, relative: &str) -> Option<(String, &'static str)> {
     local::heavy_folder(top, relative)
         .map(|folder| (format!("{folder}/"), skips::Why::Heavy.text()))
@@ -1027,10 +1001,8 @@ pub(super) fn in_git(folder: &Path) -> bool {
     !matches!(local::GitDirs::of(folder), Ok(None))
 }
 
-/// The top folder of the git working copy `folder` is in; None outside git
-/// or above `ceiling` (`GIT_CEILING_DIRECTORIES`). For a folder a Cloud
-/// machine named: no system config, no bare repository found by discovery,
-/// no fsmonitor.
+/// Git top or None (also past `ceiling`); machine-named path, so no
+/// system config, bare discovery, fsmonitor.
 pub(super) fn git_top(folder: &Path, ceiling: &std::ffi::OsStr) -> Option<PathBuf> {
     let output = std::process::Command::new("git")
         .args(["-c", "safe.bareRepository=explicit", "-c", "core.fsmonitor=false", "-C"])
@@ -1051,52 +1023,55 @@ pub(super) fn is_dotgit(name: &str) -> bool {
     names::is_dotgit(name)
 }
 
-/// A push of a folder's files only, for `cmux link access`
-/// ([`super::access_cli`]): every file `keep` refuses (by its path relative
-/// to the folder, and whether the folder is a git working copy) is left out
-/// and counted as skipped, the record is `REMOTE/.cmux-sync.json` even in
-/// git, and it records no git state (such a copy is never pulled in git).
+/// Files-only push for `cmux link access` ([`super::access_cli`]): `keep` refusals are
+/// skipped; record at `REMOTE/.cmux-sync.json` even in git, no git state (never pulled in git).
 pub(super) fn push_kept(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     keep: &dyn Fn(&str, bool) -> bool,
 ) -> anyhow::Result<Summary> {
-    push_inner(socket, local, remote_root, keep, true, None, None)
+    push_inner(socket, local, remote_root, keep, true, false, None, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_inner(
     socket: &Path,
     local: &Path,
     remote_root: &str,
     keep: &dyn Fn(&str, bool) -> bool,
     files_only: bool,
-    head_links: Option<&dyn Fn(&str) -> bool>,
+    spare_gone: bool,
+    head_links: Option<&(dyn Fn(&str) -> bool + Sync)>,
     mut progress: Option<&mut dyn FnMut(Progress)>,
 ) -> anyhow::Result<Summary> {
     let mut stages = timings::Stages::new();
-    let local =
-        std::fs::canonicalize(local).with_context(|| format!("cannot open {}", local.display()))?;
+    let local = match std::fs::canonicalize(local) {
+        Ok(local) => local,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(SourceFolderMissing(local.to_owned()).into());
+        }
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot open {}", local.display()));
+        }
+    };
     let rules = if files_only { local::Rules::Share } else { local::Rules::Copy };
-    // A chat's copy stops at its limits before it sends anything, unless `--allow-large` said so.
-    let cap = (rules == local::Rules::Copy && !size_cap::allowed(&local)).then(size_cap::Cap::new);
-    let mut set = local::collect(&local, rules, cap)?;
-    // A fresh chat copy that would take longer than the start's budget on this link goes as a
-    // first pass too, as its start said before any machine (estimate.rs). A re-push (a base is
-    // kept for the machine folder) never does: it would delete what a whole copy left there.
-    if head_links.is_none()
-        && !base::kept(&local, remote_root)
-        && let Some(estimate) = estimate::for_copy(&local, &mut set)
-    {
+    // No head, no base: goes as its start decided.
+    let fresh_copy = head_links.is_none() && !base::kept(&local, remote_root);
+    let (mut set, targets) = push_start::list(&local, rules, fresh_copy, head_links)?;
+    // Over the start's budget: a first pass (estimate.rs). Not a re-push: it
+    // would delete a whole copy's files.
+    if fresh_copy && let Some(estimate) = estimate::for_copy(&local, &mut set) {
         eprintln!("{}", json!({ "estimate": estimate.json() }));
     }
-    let before = set.files.len();
+    let before = set.files.len() + set.links.len();
     let in_git = set.git;
-    // A head link's file goes with it: the machine makes no link to nothing (`CLAUDE.md` to
-    // a `docs/` file not sent yet). One that still lands short is counted ([`Summary`]).
-    let targets = head_links.map(|head| link_targets(&local, &set, head)).unwrap_or_default();
     set.files.retain(|relative, _| keep(relative, in_git) || targets.contains(relative));
-    set.skipped += (before - set.files.len()) as u64;
+    // Only the head's symlinks; the copy after sends the rest (slow, one round trip each).
+    if let Some(head) = head_links {
+        set.links.retain(|relative, _| head(relative));
+    }
+    set.skipped += (before - set.files.len() - set.links.len()) as u64;
     // A share of files (`cmux link access`) takes no symlink.
     if files_only {
         for relative in std::mem::take(&mut set.links).into_keys() {
@@ -1133,75 +1108,36 @@ fn push_inner(
     }
     set.skips.unnamed(set.skipped);
     stages.mark("list");
-    // The send's own time, for the link's rate (estimate.rs): everything after the listing.
+    // Send time, for estimate.rs's rate.
     let sending = std::time::Instant::now();
     let (skipped_files, skipped_counts) = set.skips.json();
     let mut summary =
         Summary { skipped: set.skips.total(), skipped_files, skipped_counts, ..Summary::default() };
+    // What a pull compares the machine's branch and staged changes with.
+    let git = if git_record { Some(git_back::base_of(&local)?) } else { None };
+    // And each repository's inside it, which a pull brings back one by one.
+    let repos = git_back::nested_bases(&local, set.files.keys());
+    // Hashing runs on threads while the machine is asked; joined before use.
+    let manifest_path = format!("{remote_root}/{manifest_name}");
+    let (asked, mut hashed) =
+        hashes::beside(&set.files, || push_start::ask(socket, remote_root, &manifest_path));
+    let push_start::Asked { mut remote, mut fresh, left, fetch_served, previous, mut listings } =
+        asked?;
+    stages.hashed(hashed.took);
     let done = Progress {
         files_total: set.files.len() as u64,
-        bytes_total: set.files.values().map(|file| size(file).unwrap_or(0)).sum(),
+        bytes_total: set.files.keys().map(|relative| hashed.size(relative)).sum(),
         ..Progress::default()
     };
     if let Some(report) = progress.as_mut() {
         report(done);
     }
-    // What a pull compares the machine's branch and staged changes with.
-    let git = if git_record { Some(git_back::base_of(&local)?) } else { None };
-    let mut remote = Remote::connect_negotiated(socket)?;
-    let mut fresh = fresh::Fresh::make_root(&mut remote, remote_root)?;
-    // A store fetch of an earlier push may still be running there: it stops
-    // before this push deletes or writes anything.
-    let served = store::fetch_served(socket);
-    let left = match served {
-        Some(true) => store::fence(&mut remote, remote_root)?,
-        Some(false) => store::Left::default(),
-        None => store::fence_unknown(&mut remote, remote_root)?,
-    };
-    let fetch_served = served == Some(true);
-    let manifest_path = format!("{remote_root}/{manifest_name}");
-    let mut previous: Manifest = remote
-        .read(&manifest_path)?
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    // A key that is not a plain relative path (empty, absolute, `.` or `..`
-    // parts) names nothing this push made: it is dropped, never deleted.
-    previous.files.retain(|relative, _| plain_relative(relative));
-    previous.links.retain(|relative, _| plain_relative(relative));
-    let mut listings = Listings::default();
-    // A file an earlier store fetch wrote may be in no manifest (its push
-    // failed after the fetch wrote). One the machine still has as that fetch
-    // left it counts as this push's, so one gone from the tree is deleted
-    // below and one still in it is rewritten. One the manifest has at a
-    // revision a fetch left is already recorded; one changed since (a later
-    // link write, or the machine's own edit) is not taken over.
-    let prefix = format!("{remote_root}/");
-    for (path, revisions) in &left.written {
-        let Some(relative) = path.strip_prefix(&prefix) else { continue };
-        if !plain_relative(relative)
-            || previous
-                .files
-                .get(relative)
-                .is_some_and(|pushed| revisions.contains(&pushed.revision))
-        {
-            continue;
-        }
-        let Some(current) = listings.revision(&mut remote, path)? else { continue };
-        if revisions.contains(&current) {
-            previous.files.insert(
-                relative.to_owned(),
-                Pushed { sha256: String::new(), permissions: 0, revision: current },
-            );
-        }
-    }
-    // A folder too big for the machine stops here, before any file goes. A
-    // file the machine already holds is rewritten in place and needs no new
-    // room; a daemon too old to name its free space is not asked.
+    // Too big stops here. Held files are rewritten in place; old daemons aren't asked.
     let needed = set
         .files
-        .iter()
-        .filter(|(relative, _)| !previous.files.contains_key(*relative))
-        .map(|(_, file)| size(file).unwrap_or(0))
+        .keys()
+        .filter(|relative| !previous.files.contains_key(*relative))
+        .map(|relative| hashed.size(relative))
         .fold(0, u64::saturating_add);
     if let Some(free) = remote
         .stat(remote_root)?
@@ -1212,23 +1148,30 @@ fn push_inner(
     }
     let mut links = LinkSync::default();
 
-    // Deletes first, so a file that became a folder (or the reverse) is out
-    // of the way. Only a file still as this push left it goes; one the
-    // machine changed since stays.
+    // Deletes first (file/folder swaps). A file changed remotely stays, keeping
+    // its record so a pull flags the conflict; with `spare_gone` ([`push_sparing`]) every file
+    // gone here stays that way.
+    let mut spared: Vec<(String, Pushed)> = Vec::new();
     for (relative, pushed) in &previous.files {
         if set.files.contains_key(relative) {
             continue;
         }
         let target = format!("{remote_root}/{relative}");
-        if listings.revision(&mut remote, &target)?.as_deref() == Some(pushed.revision.as_str()) {
-            remote.delete(std::slice::from_ref(&target))?;
-            summary.deleted += 1;
+        match listings.revision(&mut remote, &target)? {
+            Some(revision) if revision == pushed.revision && !spare_gone => {
+                remote.delete(std::slice::from_ref(&target))?;
+                summary.deleted += 1;
+            }
+            Some(_) => {
+                summary.kept = summary.kept.saturating_add(1);
+                spared.push((relative.clone(), pushed.clone()));
+            }
+            None => {}
         }
         let (parent, name) = remote::split(&target)?;
         remote.delete(&[format!("{parent}/.{name}.cmux-sync-part")])?;
     }
-    // A symlink this push made that is gone here (or points elsewhere now)
-    // goes, while the machine still has it as this push left it.
+    // Remove our stale symlinks still as we left them.
     for (relative, linked) in &previous.links {
         if set.links.get(relative).map(|kept| &kept.target) == Some(&linked.target) {
             continue;
@@ -1245,21 +1188,25 @@ fn push_inner(
 
     let mut made: BTreeSet<String> = BTreeSet::new();
     let mut folder_links: BTreeMap<String, bool> = BTreeMap::new();
-    // How far the look at each file before the first write is: its hash and, outside
-    // folders this push makes, what the machine has there.
+    // Pre-write check: hash, remote state outside fresh folders.
     let mut checking = Throttled::default();
     let checking_total = set.files.len() as u64;
     let mut tally = Tally {
         summary,
-        next: Manifest { version: 1, files: BTreeMap::new(), git, links: BTreeMap::new() },
+        next: Manifest {
+            version: 1,
+            // A path this Mac made a link has the link's record, never a spared file's too.
+            files: spared.into_iter().filter(|(path, _)| !set.links.contains_key(path)).collect(),
+            git,
+            repos,
+            ..Manifest::default()
+        },
         save_every_files: SAVE_EVERY_FILES.max(done.files_total / 20),
         since_save: (0, 0),
         done,
         progress,
     };
-    // What is unchanged is settled here; what is not becomes a write, its
-    // folder made first (once each). Through the store, the writes are
-    // gathered and the machine fetches them after the loop.
+    // Unchanged settles; changed becomes a write (folder made once). Store writes go after.
     let via_store = store::usable(fetch_served);
     let (mut small, mut alone, mut deferred) = (Vec::new(), Vec::new(), Vec::new());
     for (checked, (relative, file)) in set.files.iter().enumerate() {
@@ -1268,31 +1215,44 @@ fn push_inner(
         }
         let target = format!("{remote_root}/{relative}");
         let (parent, _) = remote::split(&target)?;
-        let sha256 = stages.hashing(|| hash(file))?;
-        let bytes = size(file)?;
-        if let Some(pushed) = previous.files.get(relative)
-            && pushed.sha256 == sha256
-            && pushed.permissions == file.permissions
-            && listings.revision(&mut remote, &target)?.as_deref() == Some(pushed.revision.as_str())
-        {
-            tally.unchanged(relative, pushed, bytes);
-            continue;
+        let (sha256, bytes) = match hashed.take(relative) {
+            Some(hashed) => hashed?,
+            None => hash_sized(file)?,
+        };
+        if let Some(pushed) = previous.files.get(relative) {
+            let there = listings.revision(&mut remote, &target)?;
+            let mut pushed = pushed.clone();
+            let mut as_pushed = there.as_deref() == Some(pushed.revision.as_str());
+            // Revision is size+mtime; a new one with pushed bytes (touch, checkout) is
+            // recorded so local edits still go.
+            if !as_pushed
+                && let Some(revision) = there
+                && remote.sha256(&target)?.as_deref() == Some(pushed.sha256.as_str())
+            {
+                pushed.revision = revision;
+                as_pushed = true;
+            }
+            // Changed remotely since: kept, record unchanged so a pull sees both sides.
+            // A `files_only` (`cmux link access`) share rewrites it.
+            if !as_pushed && !files_only {
+                tally.kept(relative, &pushed, bytes);
+                continue;
+            }
+            if as_pushed && pushed.sha256 == sha256 && pushed.permissions == file.permissions {
+                tally.unchanged(relative, &pushed, bytes);
+                continue;
+            }
         }
-        // A symlink of the machine's on the way to it: the write would
-        // land wherever that link points, so this Mac's file stays.
-        // Below a folder this push made, nothing is the machine's ([`fresh`]), as long as the
-        // machine refuses a write through a symlink swapped in since: with no-follow writes it
-        // does; without them each folder is still checked, as before.
+        // A machine symlink on the path would redirect the write; skip it. Under
+        // [`fresh`] folders, with no-follow writes, nothing is theirs; else check each.
         let ours = remote.no_follow() && fresh.covers(parent);
         if !ours && through_link(&mut remote, remote_root, parent, &mut folder_links)? {
             set.skips.note(relative, skips::Why::SymlinkTaken);
             tally.step(bytes);
             continue;
         }
-        // With no-follow writes the folder's listing says what is in the
-        // way (one fs.list a folder, not one fs.stat a file): a symlink put
-        // there since is refused by the machine itself. Otherwise the
-        // connection that writes asks right before its write.
+        // No-follow: one fs.list per folder (not fs.stat per file); new symlinks are
+        // refused remotely. Else the writer asks.
         let found = match (remote.no_follow(), ours) {
             (false, _) => None,
             (true, true) => Some(None),
@@ -1314,8 +1274,8 @@ fn push_inner(
     // The new folders, several to a round trip, before anything is written in them.
     fresh.flush(&mut remote)?;
     stages.mark("prepare");
-    // Through the store, the machine fetches first; what it did not write
-    // goes over the link below, like every other write.
+    // Store fetch first; leftovers go over the link.
+    let mut cut = roots::Chunks::new();
     let fetched = if via_store {
         Some(send_through_store(
             &mut remote,
@@ -1323,14 +1283,14 @@ fn push_inner(
             &deferred,
             tally.done,
             &mut tally.progress,
+            &mut cut,
         )?)
     } else {
         None
     };
     let saving = Saving { manifest_path: &manifest_path, previous: &previous, listed: &set.files };
     let named = &mut set.skips;
-    // What became of one write: recorded, or (a symlink of the machine's at
-    // its path, which a file written there would go through) skipped.
+    // A write's outcome: recorded, or skipped for a machine symlink.
     let mut landed = |job: Job, written: anyhow::Result<String>, remote: &mut Remote| match written
     {
         Ok(revision) => tally.written(job, revision, remote, &saving),
@@ -1341,8 +1301,7 @@ fn push_inner(
         }
         Err(error) => Err(error),
     };
-    // Small files go several at once, each connection its own write
-    // stream; big ones after them, one at a time.
+    // Small files parallel; big ones after, serially.
     write_parallel(socket, remote_root, small, connections(), &mut |job, written| {
         landed(job, written, &mut remote)
     })?;
@@ -1364,15 +1323,14 @@ fn push_inner(
         )?),
         None => None,
     };
+    let used_store = store_part.as_ref().is_some_and(|part| part["used"] == true);
     let Tally { mut summary, mut next, .. } = tally;
     summary.store = store_part;
-    // A copy into a folder the machine had nothing of sent every byte it counted: its rate is the
-    // link's (a re-push spends most of its time on files it finds unchanged).
+    // Only an empty-target copy measures link rate; re-pushes mostly check.
     if previous.files.is_empty() {
         estimate::record_rate(summary.bytes, sending.elapsed());
     }
-    // A link whose target is a link not made yet waits for the next pass;
-    // passes go on while one makes something.
+    // Links to unmade links retry; loop while passes progress.
     let mut waiting: Vec<(&String, &Linked)> = set.links.iter().collect();
     let mut skipped: Vec<(String, skips::Why)> = Vec::new();
     loop {
@@ -1415,6 +1373,7 @@ fn push_inner(
         }
         set.skips.note(&relative, why);
     }
+    stages.mark("links");
     // Links skipped since the summary began are named too.
     let (skipped_files, skipped_counts) = set.skips.json();
     summary.skipped = set.skips.total();
@@ -1425,8 +1384,7 @@ fn push_inner(
     remote
         .write(&manifest_path, &mut manifest.as_slice(), 0o600)
         .context("cannot save the sync manifest")?;
-    // A first pass names what stayed on this Mac at the copy's top, for the chat's agent; a copy
-    // sent whole takes away a note an earlier first pass left (cmuxterm-hq#11697).
+    // First pass notes what stayed here; a whole copy removes it (cmuxterm-hq#11697).
     let note_path = format!("{remote_root}/{}", left_note::NAME);
     match set.left.as_ref() {
         Some(left_here) => {
@@ -1439,31 +1397,77 @@ fn push_inner(
         None => {}
     }
     store::forget(&mut remote, &left.jobs);
+    stages.mark("record");
     // A pull's base is this copy, never the machine's.
     base::save(&local, remote_root, &next).context("cannot keep the sync record on this Mac")?;
-    // What this push left, for `cmux link sync undo`: every file's blob this
-    // Mac does not keep yet, and a snapshot ([`history`]). Neither can fail
-    // the push. A head ([`push_head`]) leaves none: it is part of the whole
-    // copy after it, and an undo to it would delete every file it left out.
+    // Blobs + snapshot ([`history`]) for `sync undo`; never fails the push. A head
+    // ([`push_head`]) skips it: undo would delete the rest.
     if head_links.is_none() {
         snapshot_push(&local, remote_root, &next, &set.files, git_record);
+        // GC roots for the store ([`roots`]); heads skip. Never fails.
+        roots::register_after_push(&local, remote_root, &next, &cut, used_store);
     }
     stages.mark("finish");
     stages.print();
     Ok(summary)
 }
 
-/// Has the machine fetch the `deferred` files through the store
-/// ([`store::send`]). Answers the summary's `store` part and what the machine
-/// wrote (`None` when it wrote nothing: the store failed before it did, or
-/// the files are too few bytes to be worth it); [`finish_deferred`] sends the
-/// rest over the link.
+/// Source root gone pre-listing; remote kept for restore/re-point.
+const SOURCE_FOLDER_MISSING: &str = "source_folder_missing";
+
+#[derive(Debug)]
+struct SourceFolderMissing(PathBuf);
+
+/// The [`SOURCE_FOLDER_MISSING`] refusal for `local`, as a push of a deleted folder answers it.
+pub(super) fn source_folder_missing(local: &Path) -> anyhow::Error {
+    SourceFolderMissing(local.to_owned()).into()
+}
+
+impl std::fmt::Display for SourceFolderMissing {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "The source folder {} is missing. Restore it locally or re-point the chat. The Cloud copy is still intact",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for SourceFolderMissing {}
+
+/// RFD 0206 option 3: the pair's seed record says the Cloud copy is the source
+/// (`cmux link seed promote`), so a push from this Mac refuses before it dials.
+pub(super) const SEED_PROMOTED: &str = "seed.promoted";
+
+#[derive(Debug)]
+struct SeedPromoted(PathBuf);
+
+/// The [`SEED_PROMOTED`] refusal for `local`.
+pub(super) fn promoted_error(local: &Path) -> anyhow::Error {
+    SeedPromoted(local.to_owned()).into()
+}
+
+impl std::fmt::Display for SeedPromoted {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "The Cloud copy of {} is now the source. Bring it back to a new folder, or push this folder to a new machine folder.",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for SeedPromoted {}
+
+/// Store fetch of `deferred` ([`store::send`]): `store` summary and what was written
+/// (`None`: failed or too small); rest via [`finish_deferred`].
 fn send_through_store(
     remote: &mut Remote,
     remote_root: &str,
     deferred: &[Job],
     base: Progress,
     progress: &mut Option<&mut dyn FnMut(Progress)>,
+    cut: &mut roots::Chunks,
 ) -> anyhow::Result<(serde_json::Value, Option<BTreeMap<String, String>>)> {
     let total: u64 = deferred.iter().map(|job| job.bytes).sum();
     if total < STORE_MIN_BYTES {
@@ -1496,25 +1500,26 @@ fn send_through_store(
         other => other,
     };
     Ok(match sent {
-        Ok(sent) => (
-            json!({"used": true, "uploaded_bytes": sent.uploaded, "reused_bytes": sent.reused,
-                   "fetched_files": sent.written.len()}),
-            Some(sent.written),
-        ),
+        Ok(mut sent) => {
+            cut.append(&mut sent.chunks);
+            (
+                json!({"used": true, "uploaded_bytes": sent.uploaded, "reused_bytes": sent.reused,
+                       "fetched_files": sent.written.len()}),
+                Some(sent.written),
+            )
+        }
         Err(error) => (json!({"used": false, "error": format!("{error:#}")}), None),
     })
 }
 
-/// Below this many bytes to write, a push goes over the link: the store's
-/// plan, grant and fetch round trips cost more than the bytes themselves.
+/// Below this, store round trips cost more than the bytes.
 const STORE_MIN_BYTES: u64 = 1024 * 1024;
 
 /// What becomes of one write: recorded, or skipped for a symlink in its way.
 type Landed<'a> = dyn FnMut(Job, anyhow::Result<String>, &mut Remote) -> anyhow::Result<()> + 'a;
 
-/// Records each deferred file: its revision on the machine when the store
-/// wrote it (`written`, the revision its write left), or a write over the
-/// link when it did not (`written` is `None` when the store wrote nothing).
+/// Records deferred files: store revision from `written`, else a link write
+/// (all when `None`).
 fn finish_deferred(
     remote: &mut Remote,
     remote_root: &str,
@@ -1569,11 +1574,8 @@ fn snapshot_push(
     );
 }
 
-/// Saves the manifest of a push still going on the machine: what it wrote
-/// so far, and the earlier push's record of the files it has not reached
-/// (still listed here), so a push cut off after this is resumed by the next
-/// one: a file whose hash, permissions and revision match is not written
-/// again. The git state stays the earlier push's until the push ends.
+/// Mid-push manifest: written files plus earlier records of unreached ones, so a
+/// cut push resumes skipping matches. Git state waits for the end.
 fn save_partway(
     remote: &mut Remote,
     manifest_path: &str,
@@ -1588,8 +1590,14 @@ fn save_partway(
         .map(|(relative, pushed)| (relative.clone(), pushed.clone()))
         .collect();
     files.extend(next.files.iter().map(|(relative, pushed)| (relative.clone(), pushed.clone())));
-    let partway =
-        Manifest { version: 1, files, git: previous.git.clone(), links: previous.links.clone() };
+    let partway = Manifest {
+        version: 1,
+        files,
+        git: previous.git.clone(),
+        links: previous.links.clone(),
+        projected: false,
+        repos: previous.repos.clone(),
+    };
     let bytes = serde_json::to_vec(&partway)?;
     remote
         .write(manifest_path, &mut bytes.as_slice(), 0o600)
@@ -1605,8 +1613,7 @@ enum Placed {
     Skipped(skips::Why),
 }
 
-/// The symlinks of one push on the machine, through `fs-symlink-v1`; once
-/// the machine shows it lacks those ops, every symlink is skipped with why.
+/// Push symlinks via `fs-symlink-v1`; without it, all skip with why.
 #[derive(Default)]
 struct LinkSync {
     unsupported: bool,
@@ -1628,8 +1635,7 @@ impl LinkSync {
         }
     }
 
-    /// Makes the symlink `target` with `text` on the machine, unless it is
-    /// there already. Something else there (the machine's own) stays.
+    /// Makes symlink unless present; machine's own entry stays.
     fn place(&mut self, remote: &mut Remote, target: &str, text: &str) -> anyhow::Result<Placed> {
         if self.unsupported {
             return Ok(Placed::Skipped(skips::Why::SymlinkUnsupported));
@@ -1667,24 +1673,21 @@ impl LinkSync {
     }
 }
 
-/// Writes `file` to `target`. An empty folder in the way (left by a folder
-/// that became a file) is removed first; a folder with anything in it stays
-/// and the write fails; a symlink there is [`LinkInTheWay`].
+/// Removes an empty folder in the way, fails on a full one; a symlink is
+/// [`LinkInTheWay`].
 fn write_with_progress(
     remote: &mut Remote,
     target: &str,
     file: &LocalFile,
     progress: &mut dyn FnMut(),
 ) -> anyhow::Result<String> {
-    // Asked right before each write, never from a listing read earlier: a
-    // symlink the machine put there since must stop this file.
+    // Fresh stat, not a listing: a new symlink must stop it.
     let found = remote.kind(target)?;
     write_found(remote, target, found.as_deref(), file, progress)
 }
 
-/// [`write_with_progress`] with what is at `target` already known: from an
-/// `fs.stat` just now, or, when every write is no-follow, from the folder's
-/// listing (the machine then refuses a symlink that came since).
+/// [`write_with_progress`] with `target` known: fresh `fs.stat`, or the listing
+/// under no-follow.
 fn write_found(
     remote: &mut Remote,
     target: &str,
@@ -1692,8 +1695,7 @@ fn write_found(
     file: &LocalFile,
     progress: &mut dyn FnMut(),
 ) -> anyhow::Result<String> {
-    // A folder from a listing is asked again before it goes: a symlink
-    // swapped in since (to an empty folder, say) must not be deleted.
+    // Recheck listed folders: never delete a swapped-in symlink.
     let fresh = match found {
         Some("dir") if remote.no_follow() => remote.kind(target)?,
         found => found.map(str::to_string),
@@ -1714,8 +1716,7 @@ fn write_found(
     }
 }
 
-/// Whether a folder of `parent` below `remote_root` is a symlink on the
-/// machine (each folder looked at once per push, in `seen`).
+/// Whether `parent` passes a machine symlink (cached in `seen`).
 fn through_link(
     remote: &mut Remote,
     remote_root: &str,
@@ -1746,8 +1747,7 @@ fn through_link(
     Ok(false)
 }
 
-/// A symlink on the machine where a file would be written: never written
-/// through.
+/// Symlink at target; never followed.
 #[derive(Debug)]
 struct LinkInTheWay;
 
@@ -1772,14 +1772,12 @@ struct Listings(BTreeMap<String, Listed>);
 enum Listed {
     /// Its entries; None when the folder is missing.
     Entries(Option<BTreeMap<String, RemoteEntry>>),
-    /// Too many entries to list (`fs.too_large`): each target is asked with
-    /// `fs.stat` instead.
+    /// `fs.too_large`: `fs.stat` each target.
     TooLarge,
 }
 
 impl Listings {
-    /// The revision of the file at `target`; None when it is missing or not
-    /// a file.
+    /// None if missing or not a file.
     fn revision(&mut self, remote: &mut Remote, target: &str) -> anyhow::Result<Option<String>> {
         Ok(self
             .entry(remote, target)?
@@ -1787,8 +1785,7 @@ impl Listings {
             .and_then(|entry| entry.revision))
     }
 
-    /// The kind of the entry at `target` (`file`, `dir`, `symlink`, ...);
-    /// None when it is missing.
+    /// Entry kind; None if missing.
     fn kind(&mut self, remote: &mut Remote, target: &str) -> anyhow::Result<Option<String>> {
         Ok(self.entry(remote, target)?.map(|entry| entry.kind))
     }
@@ -1825,8 +1822,7 @@ impl Listings {
     }
 }
 
-/// Opens `file` without following a symlink or blocking on a FIFO swapped
-/// in since it was listed; anything but a regular file is refused.
+/// No symlink follow, no FIFO block; regular files only.
 fn open(file: &LocalFile) -> anyhow::Result<Box<dyn std::io::Read>> {
     Ok(match &file.source {
         Source::File(path) => Box::new(local::open_listed(path, file.id)?),
@@ -1865,17 +1861,16 @@ impl std::fmt::Display for TooBig {
 
 impl std::error::Error for TooBig {}
 
-/// What a chat's copy of `local` will send (`cmux link sync push`, by its rules and its limits, as `push_inner`
-/// lists it): its files and their bytes. A folder past the limits counts only its first pass, `.git` left out; an
-/// `--allow-large` folder counts whole. The listing is the copy's own, bounded at its file limit ([`size_cap`]), and
-/// a folder sent whole is summed from it with no file opened again (`link start-chat preflight`, a seed's refusal).
+/// Files and bytes a chat copy of `local` sends (as `push_inner` lists): past limits the
+/// first pass sans `.git`, `--allow-large` whole; capped at [`size_cap`], no reopen
+/// (`link start-chat preflight`, seed refusal).
 pub(super) fn copy_estimate(local: &Path) -> anyhow::Result<(u64, u64)> {
     let local =
         std::fs::canonicalize(local).with_context(|| format!("cannot open {}", local.display()))?;
     let cap = (!size_cap::allowed(&local)).then(size_cap::Cap::new);
     let set = local::collect(&local, local::Rules::Copy, cap)?;
     let files = u64::try_from(set.files.len()).unwrap_or(u64::MAX);
-    // A first pass (its cap taken: at most `FIRST_FILES` files) or an `--allow-large` folder is summed file by file.
+    // Capped or `--allow-large`: summed per file.
     let bytes = match &set.cap {
         Some(cap) => cap.bytes(),
         None => set.files.values().map(|file| size(file).unwrap_or(0)).fold(0, u64::saturating_add),
@@ -1896,8 +1891,7 @@ pub(super) fn files_text(files: u64) -> String {
     if files == 1 { "1 file".to_string() } else { format!("{grouped} files") }
 }
 
-/// `bytes` in decimal units as Finder shows them: "980 bytes", "12 kB",
-/// "12.8 GB".
+/// Finder decimal: "12 kB", "12.8 GB".
 pub(super) fn bytes_text(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
     if bytes < 1000 {
@@ -1926,93 +1920,31 @@ fn size(file: &LocalFile) -> anyhow::Result<u64> {
     })
 }
 
-fn hash(file: &LocalFile) -> anyhow::Result<String> {
+/// `file`'s SHA-256 and the bytes it was read from, from one read of it.
+fn hash_sized(file: &LocalFile) -> anyhow::Result<(String, u64)> {
     let mut hasher = Sha256::new();
     let mut reader = open(file)?;
     let mut buffer = vec![0u8; 1 << 20];
+    let mut bytes = 0u64;
     loop {
         let read = reader.read(&mut buffer)?;
         if read == 0 {
             break;
         }
+        bytes = bytes.saturating_add(read as u64);
         hasher.update(&buffer[..read]);
     }
-    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok((hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect(), bytes))
+}
+
+fn hash(file: &LocalFile) -> anyhow::Result<String> {
+    hash_sized(file).map(|(sha256, _)| sha256)
 }
 
 #[cfg(test)]
-mod checked_source_tests {
-    use std::os::unix::fs::MetadataExt as _;
-
-    use super::{LocalFile, Source, local, open};
-
-    /// A checked file whose folder was swapped for a symlink to another
-    /// folder holding a file of the same name is never read.
-    #[test]
-    fn a_checked_file_reached_through_a_swapped_folder_is_not_read() {
-        let dir = tempfile::tempdir().unwrap();
-        let (inside, outside) = (dir.path().join("pick/docs"), dir.path().join("outside"));
-        std::fs::create_dir_all(&inside).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(inside.join("app.toml"), "mine\n").unwrap();
-        std::fs::write(outside.join("app.toml"), "secret\n").unwrap();
-        let root = dir.path().join("pick");
-        let (meta, top) = (
-            std::fs::metadata(inside.join("app.toml")).unwrap(),
-            std::fs::metadata(&root).unwrap(),
-        );
-        let file = LocalFile {
-            source: Source::Checked(local::Checked {
-                root,
-                relative: "docs/app.toml".into(),
-                root_identity: (top.dev(), top.ino()),
-                identity: (meta.dev(), meta.ino()),
-            }),
-            permissions: 0o644,
-            id: None,
-        };
-        assert!(open(&file).is_ok());
-        std::fs::rename(&inside, dir.path().join("moved")).unwrap();
-        std::os::unix::fs::symlink(&outside, &inside).unwrap();
-        assert!(open(&file).is_err(), "the swapped folder's file was read");
-    }
-}
+#[path = "sync_cli_checked_source_tests.rs"]
+mod checked_source_tests;
 
 #[cfg(test)]
-mod drain_tests {
-    use std::time::Duration;
-
-    use super::drain_heard;
-
-    /// A slow write with nothing else landing still lets the app hear from
-    /// the upload: the quiet stretch is reported while the result waits.
-    #[test]
-    fn a_quiet_stretch_with_no_result_is_heard() {
-        let (send, results) = std::sync::mpsc::channel::<u32>();
-        let slow = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
-            send.send(7).unwrap();
-        });
-        let (mut heard, mut got) = (0, Vec::new());
-        let mut idle = || heard += 1;
-        drain_heard(&results, Some((Duration::from_millis(50), &mut idle)), &mut |item| {
-            got.push(item);
-        });
-        slow.join().unwrap();
-        assert_eq!(got, vec![7]);
-        assert!(heard >= 2, "the quiet stretch was heard {heard} times");
-    }
-
-    /// Without an idle beat every result is still handed on, then it ends.
-    #[test]
-    fn every_result_is_handed_on_without_a_beat() {
-        let (send, results) = std::sync::mpsc::channel::<u32>();
-        for item in 0..3 {
-            send.send(item).unwrap();
-        }
-        drop(send);
-        let mut got = Vec::new();
-        drain_heard(&results, None, &mut |item| got.push(item));
-        assert_eq!(got, vec![0, 1, 2]);
-    }
-}
+#[path = "sync_cli_drain_tests.rs"]
+mod drain_tests;

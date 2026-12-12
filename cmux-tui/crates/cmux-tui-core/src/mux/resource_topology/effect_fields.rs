@@ -131,6 +131,9 @@ pub(super) fn validate_effect_fields(
         | ResourceOperation::ScreenCreate => {
             let _ = effect_cell_size(fields)?;
             let _ = optional_effect_command(fields)?;
+            if operation == ResourceOperation::TabCreateTerminal {
+                validate_public_after(fields)?;
+            }
         }
         ResourceOperation::PaneSplit => {
             let direction = required_str(fields, "direction")?;
@@ -187,6 +190,12 @@ pub(super) fn validate_effect_fields(
                     "invalid viewport pane width"
                 );
             }
+            if let Some(sizing) = fields.get(crate::state::layout_sizing::SPLIT_SIZING_FIELD) {
+                anyhow::ensure!(
+                    sizing.as_str().and_then(crate::SplitSizingPolicy::parse_str).is_some(),
+                    "bad request: sizing must be \"even\" or \"halve\""
+                );
+            }
             rows::validate_row_height_field(fields, direction)?;
             pane_browser::validate_pane_browser_fields(fields)?;
             let _ = effect_cell_size(fields)?;
@@ -202,8 +211,20 @@ pub(super) fn validate_effect_fields(
                 matches!(dimensions, (None, None) | (Some(_), Some(_))),
                 "browser pixel dimensions must be paired"
             );
+            validate_public_after(fields)?;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// `after` of a `tab.create_browser` or `tab.create_terminal` is a tab id.
+fn validate_public_after(fields: &Map<String, Value>) -> anyhow::Result<()> {
+    if let Some(after) = fields.get(browser_tab_create::PUBLIC_AFTER_FIELD) {
+        anyhow::ensure!(
+            after.as_str().is_some_and(|tab| !tab.is_empty()),
+            "bad request: after must be a tab id"
+        );
     }
     Ok(())
 }

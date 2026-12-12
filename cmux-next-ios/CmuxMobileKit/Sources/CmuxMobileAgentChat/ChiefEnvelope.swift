@@ -46,6 +46,7 @@ struct ChiefContextRow: View {
     /// The transcript's key for the person's choice (its rows are reused cells).
     let id: String
     @State private var localOpen = false
+    @State private var copied = false
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
 
@@ -74,17 +75,27 @@ struct ChiefContextRow: View {
                     .frame(minHeight: 44)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.cmuxPressFill)
+                .buttonStyle(.cmuxPressLine)
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 Button {
                     UIPasteboard.general.string = context
+                    // The glyph morphs to a checkmark and back, as the answer's copy does.
+                    withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = true }
+                    Task {
+                        try? await Task.sleep(for: CopyMorph.hold)
+                        withAnimation(.cmuxMobileSnap.crossfadeUnderReduceMotion) { copied = false }
+                    }
                 } label: {
-                    Image(systemName: "doc.on.doc").font(.footnote).foregroundStyle(.tertiary)
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc").font(.footnote).foregroundStyle(.tertiary)
+                        .copyMorphTransition()
                         .frame(width: 32, height: 44)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
-                .accessibilityLabel("Copy context")
+                .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: copied) { _, new in
+                    new && CmuxMobileTheme.standard.haptics.isEnabled
+                }
+                .accessibilityLabel(copied ? "Copied" : "Copy context")
             }
             .padding(.vertical, -10)
             if open {

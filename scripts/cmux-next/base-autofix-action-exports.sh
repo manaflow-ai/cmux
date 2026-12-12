@@ -74,7 +74,7 @@ main() {
 }
 
 read_tip() {
-  git fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "refs/heads/$branch" >&2 || return 1
+  git fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "refs/heads/$branch" >&2 || return 1
   git rev-parse FETCH_HEAD
 }
 
@@ -86,8 +86,8 @@ moved() { # <from> <to>
   # A re-pin of CCmuxAppFFI moves the exports too (base-autofix-ffi-pin.sh); both commits are fetched.
   if changed="$(git diff --name-only --no-renames "$1" "$2")" \
     && changed+=$'\n'"$(bash "$work/ffi-pin.sh" "$1" "$2")" \
-    && areas="$("$work/areas.sh" <<<"$changed")"; then
-    grep -qx 'actions=true' <<<"$areas"
+    && areas="$("$work/areas.sh" < <(printf '%s\n' "$changed"))"; then
+    grep -qx 'actions=true' < <(printf '%s\n' "$areas")
   else
     echo "::warning::cannot read what ${1:0:12}..${2:0:12} changed; counting the action exports' inputs as moved" >&2
     return 0

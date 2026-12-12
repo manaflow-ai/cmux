@@ -8,7 +8,7 @@
 //   the phase's agents still running or waiting, each saying in words what it does
 //   (summary/workflowView.ts `agentLine`), never its last shell command. A phase no agent has
 //   started is a row like the others, in its pending state, with no label saying it comes next
-//   (Leo, 2026-10-29: "I fucking hate it when you guys narrate so much bullshit");
+//   (Leo, 2026-10-29: "I hate it when you guys narrate so much nonsense");
 // - the commands its agents started under the agent that started them (`attributeCommands`);
 // - "N finished": the agents that ended, out of the running list, the latest first, each opening
 //   to its output drawn as Markdown, never raw JSON (`outputMarkdown`).
@@ -17,6 +17,8 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
 import { compactTokens } from "../conversation/compactionNoteModel";
 import { Spinner } from "../conversation/icons";
+import { CountLine } from "../summary/LiveCount";
+import { type CountPart } from "../summary/countParts";
 import { Markdown } from "../conversation/Markdown";
 import { formatDuration, spanDuration } from "../conversation/turns";
 import { useT, type Translate } from "../i18n";
@@ -35,7 +37,7 @@ import {
   sharedModel,
   type WorkflowCommands,
 } from "../summary/workflowView";
-import { commandLabel, sendLabel, type BackgroundCommand } from "./processes";
+import { commandLabel, sendLabel, stopId, type BackgroundCommand } from "./processes";
 import { StopButton } from "./TasksSection";
 import { COMMAND_STATE } from "./tasksSectionModel";
 import { TASK_ICONS } from "./taskIcons";
@@ -43,6 +45,8 @@ import "./sessionInfo.css";
 import "./WorkflowTasks.css";
 import "../summary/workflowDots.css";
 import { WindowedRows } from "./WindowedRows";
+import { orderedCountParts } from "./subagentsSectionModel";
+import { StateMark } from "../summary/StateMark";
 import { Clock } from "../../../ui/Typography";
 
 const ROW_ICON = rowIconSize(12);
@@ -94,13 +98,11 @@ export function WorkflowTasks({
       {/* One keyed list preserves phase disclosure and row identity across lifecycle changes. */}
       {[...running, ...finished].map((workflow, index) => (
         <Fragment key={workflow.id}>
-          {/* Only mixed groups need headings; the section already counts what runs. */}
-          {running.length > 0 && finished.length > 0 && (index === 0 || index === running.length) && (
-            <h4 className="acpmux-workflow-tasks__group">
-              {index === 0
-                ? t("rail.running", { count: running.length })
-                : t("rail.finished", { count: finished.length })}
-            </h4>
+          {/* Only mixed groups need a heading, and only the finished one: the running ones lead the
+              list and need no word (Leo, 2026-11-23: ""running" doesn't need text. it can usually just
+              be."); the section already counts what runs. */}
+          {running.length > 0 && finished.length > 0 && index === running.length && (
+            <h4 className="acpmux-workflow-tasks__group">{t("rail.finished", { count: finished.length })}</h4>
           )}
           <WorkflowTask
             workflow={workflow}
@@ -119,14 +121,13 @@ export function WorkflowTasks({
   );
 }
 
-/// "1 running · 2 queued · 3 done": each count that is not zero.
-function countLine(t: Translate, counts: Tally): string[] {
-  return [
-    counts.running > 0 && t("summary.subagents.running", { n: counts.running }),
-    counts.queued > 0 && t("workflow.queued", { n: counts.queued }),
-    counts.done > 0 && t("summary.subagents.done", { n: counts.done }),
-    counts.failed > 0 && t("summary.subagents.failed", { n: counts.failed }),
-  ].filter((part): part is string => typeof part === "string");
+/// "1 failed · (mark) 1 · 2 queued · 3 done": each count that is not zero, in the shared order, the
+/// running ones as their mark and number (LiveCount.tsx).
+function countLine(t: Translate, counts: Tally): CountPart[] {
+  return orderedCountParts(
+    { failed: counts.failed, running: counts.running, queued: counts.queued, done: counts.done },
+    t,
+  );
 }
 
 const tokensLabel = (t: Translate, tokens: number) =>
@@ -171,7 +172,7 @@ function WorkflowTask({
         ? undefined
         : t("bgTask.state.completed")
       : stateWord(t, workflow.state);
-  const meta = running
+  const meta: CountPart[] = running
     ? [...countLine(t, counts), ...tokens, ...model]
     : [...(status ? [status] : []), t("subagents.pill", { n: counts.total }), ...tokens, ...model];
   const phases = workflow.phases;
@@ -185,12 +186,12 @@ function WorkflowTask({
         {elapsed !== undefined && <span className="acpmux-session-info-task__time">{formatDuration(elapsed)}</span>}
         {running && onStop && <StopButton id={workflow.id} name={workflow.title} stop={onStop} solid />}
       </div>
-      {meta.length > 0 && <p className="acpmux-workflow-task__meta">{meta.join(" · ")}</p>}
-      {workflow.description && (
-        <p className="acpmux-workflow-task__description" title={workflow.description}>
-          {workflow.description}
+      {meta.length > 0 && (
+        <p className="acpmux-workflow-task__meta">
+          <CountLine parts={meta} />
         </p>
       )}
+      {workflow.description && <p className="acpmux-workflow-task__description">{workflow.description}</p>}
       {phases.length > 0 && (
         <ul className="acpmux-session-info-list acpmux-workflow-task__phases">
           {phases.map((phase) => (
@@ -412,14 +413,13 @@ function CommandList({
             key={command.toolCallId ?? command.id}
             className="acpmux-session-info-task acpmux-workflow-command"
             data-state={command.state}
-            title={command.command}
           >
             <Icon name={TASK_ICONS.command.web} size={ROW_ICON} row fit className="acpmux-row-glyph" />
             <span className="acpmux-session-info-task__command">{label}</span>
             {time !== undefined && <Clock className="acpmux-session-info-task__time" text={time} />}
             {!running && <span className="acpmux-session-info-task__state">{t(COMMAND_STATE[command.state])}</span>}
-            {running && command.processId && onStop && (
-              <StopButton id={command.processId} name={command.command} stop={onStop} solid />
+            {running && stopId(command) && onStop && (
+              <StopButton id={stopId(command)!} name={command.command} stop={onStop} solid />
             )}
           </li>
         );
@@ -504,13 +504,9 @@ export function WorkflowAgentRow({
           <span className="acpmux-workflow-agent__name">{agent.name}</span>
           {modelLabel && <span className="acpmux-workflow-agent__model">{modelLabel}</span>}
         </span>
-        {message && (
-          <span className="acpmux-workflow-agent__doing" title={message}>
-            {message}
-          </span>
-        )}
+        {message && <span className="acpmux-workflow-agent__doing">{message}</span>}
       </span>
-      <span className="acpmux-workflow-agent__state">{state}</span>
+      <StateMark className="acpmux-workflow-agent__state" state={agent.state} label={state} />
       <span className="acpmux-session-info-task__time">{time}</span>
     </>
   );

@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 // Another agent's message in the real agent pane is one message line where it arrived
-// (conversation/IncomingMessageCard.tsx on the one message row, AgentMessageRow.tsx; Leo, 2026-10-29: "why the
-// fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE"):
+// (conversation/IncomingMessageCard.tsx on the one message row, AgentMessageRow.tsx; Leo, 2026-10-29: "why
+// did you guys ellipsis everything with no way to expand what was said to see"):
 //
 // - A 40-paragraph message draws as one 26px line, closed. Its toggle opens all of it: the last
 //   paragraph is there, nothing in the panel is clipped by an ellipsis, and its text box hides
@@ -15,6 +15,7 @@
 // The page is the pane's dev entry (vite.config.acpmux-pane.mjs) talking JSON-RPC over a WebSocket
 // to a stand-in acpmux daemon (as agent-pane-suggested-tasks.test.ts). Real Chromium from
 // Playwright; CI fails the file when it cannot launch (requireBrowserLane).
+import { ROW_METRIC } from "../src/agent-session/acpmux/rowMetric";
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
@@ -271,8 +272,10 @@ await requireBrowserLane("incoming-message-disclosure-browser.test.ts", async ()
       await row.waitFor({ timeout: 10_000 });
       expect(await row.count()).toBe(1);
       // Closed: one line on the tool rows' 22px line, the sender and the first line, nothing under it.
-      expect(await row.evaluate((el) => Math.round(el.getBoundingClientRect().height))).toBe(22);
-      expect(await row.locator(".cv-agentmsg__line").evaluate((el) => el.getBoundingClientRect().height)).toBe(22);
+      expect(await row.evaluate((el) => Math.round(el.getBoundingClientRect().height))).toBe(ROW_METRIC.height);
+      expect(await row.locator(".cv-agentmsg__line").evaluate((el) => el.getBoundingClientRect().height)).toBe(
+        ROW_METRIC.height,
+      );
       expect(await row.locator(".cv-received__from").innerText()).toBe("Grid fix");
       expect(await row.locator(".cv-received__preview").innerText()).toBe(
         "Paragraph 1 of the landing report: every check on the grid lane passed on this run.",
@@ -676,7 +679,7 @@ await requireBrowserLane("incoming-message-disclosure-browser.test.ts", async ()
     );
     try {
       // One collapsed group after the running turn, with no "Read after this turn" (Leo,
-      // 2026-10-29: "why the fuck do you guys keep doing this fucking bullshit with the red after
+      // 2026-10-29: "why do you guys keep doing this nonsense with the red after
       // this turn?"); opened, a line per message in the queue's order.
       const toggle = page.locator(".cv-pending__toggle");
       await toggle.waitFor({ timeout: 10_000 });

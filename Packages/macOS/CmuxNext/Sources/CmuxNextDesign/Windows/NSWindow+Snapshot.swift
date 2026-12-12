@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import Darwin
 
 /// How ``NSWindow/snapshotImage()`` captured a window.
@@ -11,9 +12,8 @@ public nonisolated enum WindowSnapshotMethod: String, Sendable {
 }
 
 extension NSWindow {
-    /// Encodes an immutable capture as PNG and writes it atomically, off the
-    /// main actor: AppKit capture stays on the main actor, the compression
-    /// and the file write do not.
+    /// Encodes an immutable capture as PNG and writes it atomically, off the main actor:
+    /// AppKit capture stays on the main actor, the compression and the file write do not.
     public static func encodeSnapshotPNG(_ image: CGImage, to url: URL) async throws {
         try await Task.detached(priority: .userInitiated) {
             guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
@@ -82,6 +82,16 @@ extension NSWindow {
         guard let primary = NSScreen.screens.first else { return nil }
         return WindowCapturePlan(numbers: ([self] + children).map(\.windowNumber),
                                  frame: Self.globalRect(of: frame, primaryHeight: primary.frame.maxY))
+    }
+
+    /// What ``capture(_:)`` takes of this window alone over `rect` (this window's coordinates): the window as the
+    /// window server composited it there (its backdrop art, tint and glass, and the views over them), with no child
+    /// window (a Chromium page's window, a hover card's panel); nil when the window is not on screen or `rect` is empty.
+    /// A hover card's picture of a see-through chat lays the page over it, so the card shows the background the chat
+    /// shows (Leo, 2026-11-27: "the thumbnail be fixed to reflect the actual bg instead of black screen").
+    public func ownCapturePlan(of rect: NSRect) -> WindowCapturePlan? {
+        guard windowNumber > 0, isVisible, rect.width >= 1, rect.height >= 1, let primary = NSScreen.screens.first else { return nil }
+        return WindowCapturePlan(numbers: [windowNumber], frame: Self.globalRect(of: convertToScreen(rect), primaryHeight: primary.frame.maxY))
     }
 
     /// The window server's image for `plan`, nil when it gives none or a blank one. Any thread.
@@ -346,8 +356,9 @@ extension NSWindow {
     // kCGWindowImageBoundsIgnoreFraming | kCGWindowImageBestResolution.
     private nonisolated static let imageOptions: UInt32 = (1 << 0) | (1 << 3)
 
-    /// One window's image (`CGWindowListCreateImage`, kCGWindowListOptionIncludingWindow).
-    private nonisolated static func windowServerImage(of windowNumber: Int) -> CGImage? {
+    /// One window's image (`CGWindowListCreateImage`, kCGWindowListOptionIncludingWindow). Any thread;
+    /// this process's own window needs no Screen Recording grant. The launch image store captures with it.
+    public nonisolated static func windowServerImage(of windowNumber: Int) -> CGImage? {
         typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard windowNumber > 0, let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else {
             return nil

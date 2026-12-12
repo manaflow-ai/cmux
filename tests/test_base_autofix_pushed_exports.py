@@ -28,6 +28,8 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
@@ -41,6 +43,7 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import step_run  # noqa: E402
 
 PACK_SCRIPT = ROOT / "scripts/cmux-next/base-autofix-exports-pack.sh"
 AUTOFIX = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
@@ -600,7 +603,7 @@ class PackScript(unittest.TestCase):
         # A stale export the checks left in the checkout, for the job's later steps.
         (self.repo / NAMES[0]).write_text("left by the checks\n")
         result = subprocess.run(["bash", "scripts/cmux-next/base-autofix-exports-pack.sh", str(out)],
-                                cwd=self.repo, env=env, capture_output=True, text=True)
+                                cwd=self.repo, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return result, out
 
     def test_every_export_is_packed_with_its_digest_and_the_checkout_is_put_back(self):
@@ -668,12 +671,12 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             for run in range(1, 10):
                 primary = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/base-autofix-mac-busy.sh"), str(run)],
                                          env={**common, "GH_TOKEN": "unavailable-job-token"},
-                                         capture_output=True, text=True)
+                                         capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(primary.stdout, "mac_busy=false\n")
                 out = work / f"output-{run}"
                 done = subprocess.run(["bash", "-c", step.get("run", "")], cwd=ROOT,
                                       env={**common, "GH_TOKEN": "app-read-token", "GITHUB_RUN_ID": str(run),
-                                           "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True)
+                                           "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 deferred = "mac_busy=true" in (out.read_text() if out.exists() else "")
                 admitted += not deferred
@@ -683,7 +686,7 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             out = work / "disabled-output"
             done = subprocess.run(["bash", "-c", step.get("run", "")], cwd=ROOT,
                                   env={**common, "GH_TOKEN": "app-read-token", "GITHUB_RUN_ID": "9",
-                                       "COALESCE": "0", "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True)
+                                       "COALESCE": "0", "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(out.read_text(), "mac_busy=false\n")
 
@@ -699,7 +702,7 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             out = Path(tmp) / "out"
             env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(event_path),
                    "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}
-            result = subprocess.run(["bash", "-c", step["run"]], cwd=tmp, env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", step["run"]], cwd=tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             return out.read_text() if out.exists() else ""
 
@@ -731,7 +734,8 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertIn("steps.carrier.outputs.mac_busy != 'true'", step["if"])
         carrier = next(s for s in job["steps"] if s.get("id") == "carrier")
         self.assertEqual(carrier["env"]["GH_TOKEN"], step["env"]["GH_TOKEN"])
-        mint = next(s for s in job["steps"] if s.get("id") == "read-token")
+        # read-token joins a CI pool token and the routing App's mint (cmux#69728); the mint reads only.
+        mint = next(s for s in job["steps"] if s.get("id") == "read-token-mint")
         self.assertEqual(mint["with"]["permission-actions"], "read")
         self.assertTrue(step["continue-on-error"])
         self.assertIn("--wait 2700", step["run"])
@@ -795,7 +799,8 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
         self.assertEqual(steps[names.index(pack["name"]) + 1]["name"], px.UPLOAD_STEP)
         self.assertEqual(NEXT["jobs"]["daemon-test"]["name"], px.DAEMON_JOB)
-        self.assertEqual(NEXT["jobs"]["generated-files"]["name"], px.GENERATED_JOB)
+        # The fleet Linux job holds the name; the Mac job is its logged fallback.
+        self.assertEqual(NEXT["jobs"]["generated-files-linux"]["name"], px.GENERATED_JOB)
 
     def test_both_workflows_start_on_changes_to_the_scripts(self):
         autofix_paths = AUTOFIX[True]["push"]["paths"]
@@ -877,7 +882,7 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
 
     def lookup(self, api, **kw):
         return px.pr_lookup(api, MERGE, MERGE_TREE, PR_HEAD, PR_NUMBER, ENV, NAMES, self.into, poll=60,
-                            first_run_grace=kw.get("grace", 0))
+                            first_run_grace=kw.get("grace", 0), defer=kw.get("defer", False))
 
     def done_api(self, blob: bytes, **overrides) -> FakePrApi:
         return FakePrApi(runs=[pr_run(5, **overrides)], jobs={5: [generated_job("completed", "failure")]},
@@ -981,6 +986,18 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("within the wait", str(caught.exception))
         self.assertLessEqual(api.now, 600)
 
+    def test_a_zero_wait_looks_once_takes_a_pack_already_there_and_never_sleeps(self):
+        # The PR autofix passes --wait 0: the producer takes 20-39 minutes and starts with this run.
+        api = self.done_api(pack_zip(MERGE_TREE, 5, MERGE))
+        api.deadline = 0.0
+        self.assertEqual(self.lookup(api)["hit"], "true")
+        for jobs in ([generated_job("queued")], []):
+            api = FakePrApi(runs=[pr_run(5)], jobs={5: jobs}, wait=0)
+            with self.assertRaises(px.Miss) as caught:
+                self.lookup(api, grace=180)
+            self.assertIn("within the wait", str(caught.exception))
+            self.assertEqual(api.now, 0.0)
+
     def test_only_the_wanted_exports_that_differ_from_the_merge_commit_reach_the_artifact(self):
         repo = Path(self.tmp.name) / "repo"
         for rel in NAMES:
@@ -1007,8 +1024,10 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", pack["if"])
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pack["if"])
         self.assertTrue(pack["continue-on-error"])
-        self.assertIn("git archive HEAD^1 scripts/cmux-next", pack["run"])
-        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', pack["run"])
+        # cmux#67334 moved the block into a step script (cmux-next.yml's size budget): read what the step runs.
+        run = step_run(pack)
+        self.assertIn("git archive HEAD^1 scripts/cmux-next", run)
+        self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', run)
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
         self.assertLess(names.index(pack["name"]), names.index("Regenerate stale files"))
         upload = steps[names.index(pack["name"]) + 1]
@@ -1016,13 +1035,29 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertEqual(upload["with"]["name"], "${{ steps.pr-exports.outputs.name }}")
 
     def test_the_mac_job_is_skipped_when_a_matching_pack_exists_and_runs_otherwise(self):
+        for name in ("action-exports-linux", "settings-exports-linux"):
+            self.assertEqual(PR_AUTOFIX["jobs"][name]["outputs"]["fallback"],
+                             "${{ steps.regenerate.outcome == 'failure' && 'true' || 'false' }}", name)
         mac = PR_AUTOFIX["jobs"]["action-exports"]
         self.assertIn("generated-exports", mac["needs"])
         condition = mac["if"].removeprefix("${{ ").removesuffix(" }}")
+        # The draft-head term (tests/test_head_tier.py) is tested there; this test is about the pack.
+        # Cut at the job's own term: the tier term holds ") && " pairs of its own (ready-to-land with
+        # CI_LAND_FULL_PER_PR), so the first ") && " no longer ends it.
+        condition = condition[condition.index("(!cancelled()"):]
+        # So is the label guard (tests/test_ci_label_events_skip_full_ci.py).
+        condition = condition.split(" && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref", 1)[0]
 
-        def runs(hit: str, result: str = "success", actions: str = "true") -> bool:
-            values = {"needs.generated-exports.outputs.hit": hit, "needs.action-areas.result": result,
-                      "needs.action-areas.outputs.actions": actions, "needs.action-areas.outputs.settings": "false"}
+        def runs(hit: str, result: str = "success", actions: str = "true", coming: str = "false",
+                 linux: str = "success", fallback: str = "true") -> bool:
+            values = {"needs.generated-exports.outputs.hit": hit, "needs.generated-exports.outputs.coming": coming,
+                      "needs.action-areas.result": result,
+                      "needs.action-areas.outputs.actions": actions, "needs.action-areas.outputs.settings": "false",
+                      # action-exports-linux's exporter ran and could not decide: this Mac job is its fallback.
+                      "needs.action-exports-linux.result": linux,
+                      "needs.action-exports-linux.outputs.fallback": fallback,
+                      "needs.settings-exports-linux.result": "skipped",
+                      "needs.settings-exports-linux.outputs.fallback": "false"}
             expression = condition.replace("!cancelled()", "True")
             for key, value in values.items():
                 expression = expression.replace(key, repr(value))
@@ -1032,14 +1067,30 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertTrue(runs(""))  # generated-exports skipped (a fork) or failed: the Mac job regenerates
         self.assertFalse(runs("false", actions="false"))
         self.assertFalse(runs("false", result="failure"))
+        # This head's generated-files job regenerates the same exports: no second Mac build.
+        self.assertFalse(runs("false", coming="true"))
+        self.assertTrue(runs("", coming=""))  # generated-exports skipped (a fork): the Mac job regenerates
+        # Leo, 2026-11-26: "How about freeing up the Mac's from doing things that don't need Mac's asap?" The Mac
+        # makes the action exports only when the Linux exporter ran and could not decide, or the Linux job did not
+        # run (CMUX_ACTION_EXPORTS_LINUX=0). A Linux job that failed before its exporter (the pool's GitHub fetch
+        # stalling) leaves the exports unverified, and the Mac, which failed the same way in 282 of 290 runs
+        # (2026-11-25), stays free.
+        self.assertTrue(runs("false", linux="skipped", fallback=""))
+        self.assertFalse(runs("false", linux="failure", fallback="false"))
+        self.assertFalse(runs("false", linux="success", fallback="false"))
+        self.assertTrue(runs("false", linux="success", fallback="true"))
 
     def test_the_consumer_reads_only_waits_on_the_app_token_and_feeds_repair(self):
         job = PR_AUTOFIX["jobs"]["generated-exports"]
         self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", job["if"])
         lookup = next(s for s in job["steps"] if s.get("id") == "lookup")
-        self.assertEqual(lookup["env"]["GH_TOKEN"], "${{ steps.read-token.outputs.token }}")
+        # cmux-bot's read token first (its own installation budget), the routing App's when it is not minted.
+        self.assertEqual(lookup["env"]["GH_TOKEN"],
+                         "${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}")
         self.assertIn("pr-lookup", lookup["run"])
+        # One look, no wait: a 10-minute wait hit 1 of 224 lookups (2026-11-20 21:30Z to 11-21 19:40Z).
+        self.assertIn("--wait 0 ", lookup["run"])
         self.assertLess(int(lookup["timeout-minutes"]), int(job["timeout-minutes"]))
         for step in job["steps"]:
             self.assertTrue(step.get("continue-on-error"), step.get("name") or step.get("uses"))
@@ -1052,6 +1103,66 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         download = next(s for s in repair["steps"] if s.get("name") == "Download the regenerated action exports")
         self.assertIn("needs.generated-exports.outputs.exports == 'true'", download["if"])
         self.assertIn("generated-exports", PR_AUTOFIX["jobs"]["push"]["needs"])
+
+
+class PrAutofixLeavesTheExportsToAComingGeneratedFilesJob(unittest.TestCase):
+    """A pull request's cmux-next generated-files job takes 20-70 min and starts with the PR autofix, so the
+    10-minute lookup missed on nearly every head (74 of 74, 2026-11-21 14:30-20:31Z) and action-exports
+    built the same package again on a second Mac (~20 min each, 124-174 runner-h/day), only for a copy in
+    pr-autofix-patch: push never runs for a pull_request event. With --defer-to-producer a coming
+    generated-files job ends the lookup at once and the Mac job does not run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.into = Path(self.tmp.name) / "staged"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def lookup(self, api, defer=True, grace=0):
+        return px.pr_lookup(api, MERGE, MERGE_TREE, PR_HEAD, PR_NUMBER, ENV, NAMES, self.into, poll=60,
+                            first_run_grace=grace, defer=defer)
+
+    def test_a_queued_running_or_unlisted_job_is_coming_at_once(self):
+        for jobs in ([generated_job("queued")], [generated_job("in_progress")], []):
+            with self.subTest(jobs=jobs):
+                api = FakePrApi(runs=[pr_run(5)], jobs={5: jobs})
+                out = self.lookup(api)
+                self.assertEqual((out["hit"], out["coming"], out["source_run_id"]), ("false", "true", "5"))
+                self.assertEqual(api.now, 0)
+                self.assertFalse(any("/artifacts" in call for call in api.calls))
+
+    def test_a_finished_pack_is_still_taken(self):
+        api = FakePrApi(runs=[pr_run(5)], jobs={5: [generated_job("in_progress", uploaded=True)]},
+                        artifacts={5: [pr_artifact(5, 50)]}, blobs={50: pack_zip(MERGE_TREE, 5, MERGE)})
+        out = self.lookup(api)
+        self.assertEqual(out["hit"], "true")
+        self.assertNotIn("coming", out)
+
+    def test_a_job_that_will_not_regenerate_is_still_a_miss(self):
+        for jobs, status in (([generated_job("completed", "skipped")], "in_progress"), ([], "completed"),
+                             ([generated_job("completed", "success")], "completed")):
+            with self.subTest(status=status, jobs=jobs):
+                with self.assertRaises(px.Miss):
+                    self.lookup(FakePrApi(runs=[pr_run(5, status=status)], jobs={5: jobs}))
+
+    def test_no_run_listed_yet_waits_its_grace_then_misses(self):
+        with self.assertRaises(px.Miss):
+            self.lookup(FakePrApi(), grace=180)
+
+    def test_without_defer_it_waits_as_before(self):
+        api = FakePrApi(runs=[pr_run(5)], jobs={5: [generated_job("queued")]}, wait=600)
+        with self.assertRaises(px.Miss):
+            self.lookup(api, defer=False)
+        self.assertGreater(api.now, 0)
+
+    def test_the_workflow_defers_only_with_a_base_lookup_that_knows_the_flag(self):
+        job = PR_AUTOFIX["jobs"]["generated-exports"]
+        lookup = next(s for s in job["steps"] if s.get("id") == "lookup")
+        self.assertIn("vars.CMUX_NEXT_PR_EXPORTS_DEFER", lookup["env"]["DEFER"])
+        self.assertIn("grep -q -- '--defer-to-producer' \"$lookup\"", lookup["run"])
+        self.assertIn("steps.lookup.outputs.coming == 'true'", job["outputs"]["coming"])
+        self.assertIn("needs.generated-exports.outputs.coming != 'true'", PR_AUTOFIX["jobs"]["action-exports"]["if"])
 
 
 if __name__ == "__main__":

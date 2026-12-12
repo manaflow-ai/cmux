@@ -30,6 +30,22 @@ enum DaemonLaunchRules {
         return environment as? [String: String]
     }
 
+    /// The runtime scope of an app whose HOME is `home` (`runtime_scope`): nil on the account's own HOME, else the
+    /// word the owner's socket directory carries, so an app on another HOME never reaches another app's owner.
+    static func runtimeScope(home: String?) -> String? {
+        guard let home, !home.isEmpty else { return nil }
+        return call("runtime_scope", ["home": home]) as? String
+    }
+
+    /// Whether `socket`, a socket `DaemonSocketMemory` kept, is in the owner directory of an app whose HOME is `home`
+    /// (`remembered_socket_fits`). The defaults domain is the account's whatever HOME is, so an app on another HOME
+    /// read the account app's socket and used that owner instead of starting its own (2026-11-29).
+    static func rememberedSocketFits(_ socket: String, home: String?) -> Bool {
+        var request: [String: Any] = ["socket": socket]
+        if let home, !home.isEmpty { request["home"] = home }
+        return call("remembered_socket_fits", request) as? Bool ?? false
+    }
+
     private static func reply(_ body: (UnsafeMutablePointer<CmuxDaemonLaunchBytes>) -> Int32) -> Any? {
         var out = CmuxDaemonLaunchBytes(ptr: nil, len: 0)
         let code = body(&out)

@@ -1,7 +1,7 @@
-// Leo, 2026-11-05, on Claude desktop's "Needs your input" pill: "there's a little animation that plays.
-// It, like, shrinks the thing, the circle into the Thinking... portion afterwards which is cute". While
-// the chat waits on the person the live line is a pill with the attention dot; once answered, the
-// Thinking line that replaces it starts with that dot shrinking away, and the dot goes after.
+// The live line while the chat waits on the person: the words alone, in the line's own tone under the
+// live spot's shimmer, as the fold's "Waiting for you" line and the question card's muted header draw
+// it. No coloured dot before them, no tinted pill behind them, and no dot left over once answered
+// (Lucas, 2026-11-28: one needs-you look, the question card's).
 import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { readFileSync } from "node:fs";
@@ -38,7 +38,7 @@ const { createRoot } = await import("react-dom/client");
 const { Thinking } = await import("../src/agent-session/acpmux/conversation/Thinking");
 const { WaitingOnContext } = await import("../src/agent-session/acpmux/conversation/waitingOn");
 
-test("the waiting line is a pill with the dot; once answered the dot shrinks before Thinking, then goes", async () => {
+test("the waiting line is its words alone: no dot or pill while waiting, none once answered", async () => {
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
   const draw = (waiting: WaitingOn | undefined) =>
@@ -49,49 +49,67 @@ test("the waiting line is a pill with the dot; once answered the dot shrinks bef
         </WaitingOnContext>,
       ),
     );
-  // Thinking before any ask: no dot.
   await draw(undefined);
-  expect(host.querySelector(".cv-needs-input-glyph")).toBeNull();
+  expect(host.textContent).toContain("Thinking");
 
   await draw("permission");
-  const pill = host.querySelector(".cv-waiting")!;
-  expect(pill.textContent).toBe("Waiting for you: allow this?");
-  expect(pill.querySelector(".cv-needs-input-glyph:not(.is-answered)")).not.toBeNull();
-  // The ringed dot sits before the pill, outside it, as Claude desktop's "Needs your input".
-  expect(pill.querySelector(".cv-waiting__pill")?.textContent).toBe("Waiting for you: allow this?");
-  expect(pill.querySelector(".cv-waiting__pill .cv-needs-input-glyph")).toBeNull();
+  const line = host.querySelector(".cv-waiting")!;
+  expect(line.textContent).toBe("Waiting for you: allow this?");
+  // The words sit straight in the shimmer row, as "Thinking" does: no glyph, no pill.
+  expect(line.querySelector(":scope > .cv-shimmer__row")).not.toBeNull();
+  expect(line.querySelectorAll(":scope > *").length).toBe(1);
+  expect(host.querySelector(".cv-needs-input-glyph, .cv-waiting__pill")).toBeNull();
 
-  // Answered: Thinking, led by the shrinking dot.
+  // Answered: Thinking again, with nothing before its words.
   await draw(undefined);
   expect(host.querySelector(".cv-waiting")).toBeNull();
-  const dot = host.querySelector(".cv-shimmer__row > .cv-needs-input-glyph.is-answered")!;
-  expect(dot).not.toBeNull();
-  expect(dot.getAttribute("aria-hidden")).toBe("true");
-  expect(host.textContent).toContain("Thinking");
-  // The shrink's end takes it away.
-  await act(async () => void dot.dispatchEvent(new dom.window.Event("animationend", { bubbles: true })));
   expect(host.querySelector(".cv-needs-input-glyph")).toBeNull();
-
-  // With no animation (motion off) it still goes, within its fallback time (SETTLE_MS, 400 ms).
-  jest.useFakeTimers();
-  try {
-    await draw("question");
-    await draw(undefined);
-    expect(host.querySelector(".cv-needs-input-glyph.is-answered")).not.toBeNull();
-    await act(async () => void jest.advanceTimersByTime(399));
-    expect(host.querySelector(".cv-needs-input-glyph.is-answered")).not.toBeNull();
-    await act(async () => void jest.advanceTimersByTime(1));
-    expect(host.querySelector(".cv-needs-input-glyph")).toBeNull();
-  } finally {
-    jest.useRealTimers();
-  }
+  expect(host.textContent).toContain("Thinking");
   await act(async () => root.unmount());
 });
 
-// Review (gpt-6-astra) at 888717437c8: the pill's look is the Thinking line's alone. The activity and
-// Worked-for lines (ActivityLine.tsx, WorkingFor.tsx) also mark a waiting turn with `cv-waiting`, as
-// bare text, so the shared class keeps its old full-text-colour look and the pill rule names Thinking.
-test("only the Thinking line draws the pill; the other waiting lines keep plain text", () => {
+test("under a running turn's header the live line says nothing while waiting: the header says it once", async () => {
+  const host = dom.window.document.getElementById("root")!;
+  const root = createRoot(host);
+  for (const wait of ["permission", "trust", "secret", "question"] as WaitingOn[]) {
+    await act(async () =>
+      root.render(
+        <WaitingOnContext value={wait}>
+          <Thinking since={1_000} now={() => 5_000} below headed />
+        </WaitingOnContext>,
+      ),
+    );
+    expect(host.querySelector(".cv-waiting")).toBeNull();
+    expect(host.textContent).toBe("");
+  }
+  // At the turn's foot with no header over it (another clock arm, a background turn), the line is
+  // the only place that says it, so it keeps the words.
+  for (const wait of ["permission", "trust", "secret"] as WaitingOn[]) {
+    await act(async () =>
+      root.render(
+        <WaitingOnContext value={wait}>
+          <Thinking since={1_000} now={() => 5_000} below />
+        </WaitingOnContext>,
+      ),
+    );
+    expect(host.querySelector(".cv-waiting")?.textContent).toMatch(/^Waiting for you/);
+  }
+  // Not waiting, the line under the rows reads Thinking as before.
+  await act(async () =>
+    root.render(
+      <WaitingOnContext value={undefined}>
+        <Thinking since={1_000} now={() => 5_000} below />
+      </WaitingOnContext>,
+    ),
+  );
+  expect(host.textContent).toContain("Thinking");
+  await act(async () => root.unmount());
+});
+
+// The activity and Worked-for lines (ActivityLine.tsx, WorkingFor.tsx) also mark a waiting turn with
+// `cv-waiting`, as bare text; the Thinking line now matches them. No waiting line takes a colour of
+// its own (Leo, 2026-11-22), and the dot and pill styles are gone.
+test("no waiting line draws a dot or pill, or has a colour of its own", () => {
   const css = readFileSync(
     new URL("../src/agent-session/acpmux/conversation/conversation.css", import.meta.url),
     "utf8",
@@ -101,7 +119,10 @@ test("only the Thinking line draws the pill; the other waiting lines keep plain 
     expect(at).toBeGreaterThanOrEqual(0);
     return css.slice(at, css.indexOf("}", at));
   };
-  expect(rule(".cv-waiting")).toContain("color: var(--cv-text)");
-  expect(rule(".cv-waiting")).not.toContain("inline-flex");
-  expect(rule(".cv-thinking.cv-waiting")).toContain("var(--acpmux-needs-you-mark)");
+  // No waiting line is white any more (Leo, 2026-11-22: "this is still white. stop having white
+  // things"): the bare `.cv-waiting` rule is gone, so no line takes a colour from it.
+  expect(css.indexOf("\n.cv-waiting {")).toBe(-1);
+  expect(rule(".cv-thinking.cv-waiting")).not.toContain("color:");
+  expect(css).not.toContain(".cv-needs-input-glyph");
+  expect(css).not.toContain(".cv-waiting__pill");
 });

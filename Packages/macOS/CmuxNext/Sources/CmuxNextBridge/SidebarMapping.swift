@@ -12,7 +12,7 @@ public struct SidebarMapping {
     /// This Mac's home folder as a native string, read once: `NSHomeDirectory()` hands back a bridged
     /// NSString, and comparing or appending to it on every call copied it through `getBytes` (a 2.7 s
     /// NIGHTLY hang in a row flush, 2026-10-29).
-    let home: String
+    public let home: String
     /// `home` followed by "/".
     private let homeFolderPrefix: String
 
@@ -39,20 +39,31 @@ public struct SidebarMapping {
     /// another computer's home gives its workspace, the account's name, not the work. Only a shell's: a tab the person
     /// named, a chat, a terminal running an agent, or one whose shell or program set its own title (OSC 0/2) keeps a
     /// label that happens to be that word. A title that is only the folder's path or the shell's name (`zsh`) is the
-    /// shell saying where it is.
-    static func namesHome(_ label: String?, tab: TabModel?) -> Bool {
-        guard let label, let tab, let cwd = tab.cwd.map(Self.trimmingSlash), abbreviateRemote(cwd) == "~",
+    /// shell saying where it is. The rule is the machine's (`homeNamesAccount`), not the folder's: a Cloud Mac's
+    /// `/Users/admin` names its account as this Mac's own home does. `home`, when given (this Mac's), is the one home
+    /// that counts: another account's `/Users/someone` on this Mac is a folder like any other.
+    static func namesHome(_ label: String?, tab: TabModel?, home: String? = nil) -> Bool {
+        guard let label, let tab, let cwd = tab.cwd.map(Self.trimmingSlash),
+              home.map { cwd == Self.trimmingSlash($0) } ?? (abbreviateRemote(cwd) == "~"),
               tab.kind == .pty || tab.kind == .remoteTerminal, tab.name?.isEmpty ?? true,
               tab.titleText.isEmpty || TerminalTitle.isBareShell(tab.titleText) || Self.trimmingSlash(tab.titleText) == cwd,
               tab.agent == nil, tab.agentSession == nil else { return false }
-        return label == URL(fileURLWithPath: cwd).lastPathComponent || Self.trimmingSlash(label) == cwd
+        return label == (cwd as NSString).lastPathComponent || Self.trimmingSlash(label) == cwd
     }
+
+    /// Whether an idle shell at a machine's home names its account there, not the work: this Mac (a new Mac's first
+    /// terminal read "admin", its login name; first-run findings row 19) and a Cloud machine ("cmux", #36283). Such a
+    /// workspace reads `terminalTitle` ("Terminal"). An SSH computer or a paired server keeps its folder: the account
+    /// there names which computer it is.
+    public static func homeNamesAccount(_ kind: SidebarMachine.Kind) -> Bool { kind == .local || kind == .cloud }
 
     /// `title` when `workspace` is unnamed and `label`, the name its face tab `face` gives it, is only its shell's home
     /// (`namesHome`), else nil: the one rule the sidebar row and the titlebar, palette and rename prompt
     /// (`WorkspaceAutoNameReader.titlebarName`) both read, so a Cloud home shell reads "Terminal" on all of them.
-    public static func homeShellName(_ title: String?, workspace: WorkspaceModel, label: String?, face: TabModel?) -> String? {
-        title.flatMap { workspace.isUnnamed && namesHome(label, tab: face) ? $0 : nil }
+    /// `home`: this Mac's home folder when the workspace is on this Mac (`namesHome`), nil on another machine.
+    public static func homeShellName(_ title: String?, workspace: WorkspaceModel, label: String?, face: TabModel?,
+                                     home: String? = nil) -> String? {
+        title.flatMap { workspace.isUnnamed && namesHome(label, tab: face, home: home) ? $0 : nil }
     }
     /// Supplies a row in place of mapping it now: the workspace, its machine, and the mapping to run later (a row of
     /// the pass's face batch: the feed maps every row it remaps in a turn in one call).
@@ -69,18 +80,14 @@ public struct SidebarMapping {
         /// The page's sound (a browser tab playing sound or muted); the row
         /// merges its tabs' (`SidebarWorkspaceAudio.merge`).
         public var audio: SidebarWorkspaceAudio?
-        /// The front tab is a New Tab page whose Send starts a Cloud chat (``AgentCloudStartTitles``): the row's cloud mark.
-        public var startsInCloud = false
-        /// A cmux page's own icon (`cmux://remote-view` of a Cloud machine: the Cloud icon), in place of a favicon:
+        /// A cmux page's own icon (`cmux://remote-view` of a Cloud machine: the display icon), in place of a favicon:
         /// a cmux page is no site, so its row never wears the no-favicon globe.
         public var icon: IconName?
 
-        public init(title: String? = nil, favicon: SidebarFavicon? = nil, audio: SidebarWorkspaceAudio? = nil, startsInCloud: Bool = false,
-                    icon: IconName? = nil) {
+        public init(title: String? = nil, favicon: SidebarFavicon? = nil, audio: SidebarWorkspaceAudio? = nil, icon: IconName? = nil) {
             self.title = title
             self.favicon = favicon
             self.audio = audio
-            self.startsInCloud = startsInCloud
             self.icon = icon
         }
     }
@@ -108,12 +115,13 @@ public struct SidebarMapping {
     /// (for example, an acpmux session that was purged while its tab lingers).
     /// `listing`, when given, answers whether each workspace lists (the Home rule and `workspaceFilter`) from its own
     /// observation, so the pass reads no workspace's tabs (`SidebarRowFeed`).
-    /// `terminalTitle` (localized by the App) names a Cloud machine's unnamed workspace whose shell idles at its home.
+    /// `terminalTitle` (localized by the App) names an unnamed workspace whose shell idles at its home on this Mac or a
+    /// Cloud machine (`homeNamesAccount`).
     public func sections(_ daemonSections: [DaemonSidebarSection], machine: SidebarMachine,
                                 collapsedGroups: Set<String> = [],
-                                hidesHomeWorkspace: Bool = true,
                                 showsUnread: Bool = true,
                                 muted: Set<String> = [],
+                                isMuted: ((String) -> Bool)? = nil,
                                 statusLine: @escaping (String) -> String? = { _ in nil },
                                 selectedTab: @escaping (PaneModel) -> String? = { _ in nil },
                                 focusedPane: @escaping (WorkspaceModel) -> String? = { _ in nil },
@@ -133,20 +141,21 @@ public struct SidebarMapping {
             machine: machine.id, showsUnread: showsUnread, selectedTab: selectedTab, focusedPane: focusedPane,
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
-            homeShellTitle: machine.kind == .cloud ? terminalTitle : nil, faces: faces))
-        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are what
-        // the Home item in the top section shows; neither is also a workspace row (nxdog28)
-        // while that item is in the layout (`hidesHomeWorkspace`).
+            homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
+        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
+        // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
+        // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
+        // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
         let listed = daemonSections.map { section in
             section.workspaces.filter { workspace in
-                let lists = { (!hidesHomeWorkspace || !workspace.isAnyHome) && workspaceFilter(workspace) }
+                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
                 return listing?(workspace, lists) ?? lists()
             }
         }
         let workspaces = Array(listed.joined())
         let makes = workspaces.map { workspace in
             batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: muted.contains(workspace.id),
+                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
                                newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
             }
         }
@@ -234,47 +243,60 @@ public struct SidebarMapping {
         return rows
     }
 
-    /// The band items (pinned tiles, top rows) of `workspaces`, in order: each row as `rows` maps it with `pageFace`,
-    /// the face the list's rows read (`AppServices.sidebarPageFace`), no unread state and its shell's folder as the label.
-    /// Pinning moves a row and never renames it: an item shows the title its list row shows, the workspace's own name
-    /// or the auto name the face gives one nobody named (Lawrence 2026-11-07: "i pinned a workspace and it's name
-    /// disappeared and went back to workspace-936"; the favicon-only face it read fell back to the daemon's name).
-    public func tileInfos(_ workspaces: [(workspace: WorkspaceModel, machine: MachineID)],
-                          pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace,
-                          homeShellTitle: (MachineID) -> String?, faces: SidebarFaceBatch? = nil) -> [SidebarItemInfo] {
-        let mapped = self.rows(workspaces, showsUnread: false, pageFace: pageFace,
-                               homeShellTitle: homeShellTitle, foldersLabel: true, faces: faces)
-        return zip(workspaces, mapped).map { item, row in
-            var info = SidebarItemInfo(workspaceRow: row, color: color(item.workspace.color))
-            info.activity = row.activity
-            info.activityStyle = row.activityStyle
-            (info.workspace, info.workspaceRow) = (row.id, row) // the row's hover card reads `workspaceRow`
-            return info
-        }
-    }
-
-    /// Automatic agent names prefer the chat title, then its task gist. Explicit workspace
-    /// and chat names retain their original text; the rendered row label is not naming provenance.
+    /// Automatic agent names prefer the name given to the session (acpmux `displayName`, "Mango"), then the
+    /// chat title, then its task gist. Explicit workspace and chat (tab) names retain their original text and
+    /// win over the given name; the rendered row label is not naming provenance.
     public static func agentRowTitle(workspaceTitle: String, workspaceName: String? = nil,
                                     workspaceNameSource: WorkspaceNameSource = .user, workspaceNameRevision: UInt64 = 0,
-                                    explicitWorkspaceTitle: String? = nil, sessionName: String?, chatTitle: String?,
-                                    explicitChatTitle: String? = nil, taskSummary: String?) -> String {
+                                    explicitWorkspaceTitle: String? = nil, sessionName: String?, displayName: String? = nil,
+                                    formerSessionNames: [String] = [],
+                                    chatTitle: String?, explicitChatTitle: String? = nil, taskSummary: String?) -> String {
         if let explicitWorkspaceTitle, !explicitWorkspaceTitle.isEmpty { return workspaceTitle }
         let originalName = workspaceName ?? workspaceTitle
         // A rename remains authoritative even when the user chose a default-looking name or
-        // the session name. Revision zero also supports launcher-named workspaces.
-        if workspaceNameSource == .user, workspaceNameRevision > 0 { return workspaceTitle }
+        // the session name. Revision zero also supports launcher-named workspaces. A name the chat
+        // had before its own rename is not one: the chat's rename is newer (`isFormerSessionName`).
+        if workspaceNameSource == .user, workspaceNameRevision > 0,
+           !isFormerSessionName(originalName, sessionName: sessionName, displayName: displayName,
+                                formerSessionNames: formerSessionNames) { return workspaceTitle }
         let machineNamed = workspaceNameSource == .auto || WorkspaceModel.isDefaultName(originalName)
-            || originalName == sessionName || originalName == shortSessionName(sessionName)
+            || isSessionNamed(originalName, sessionName: sessionName, displayName: displayName,
+                              formerSessionNames: formerSessionNames)
         guard machineNamed else { return workspaceTitle }
         if let explicitChatTitle, !explicitChatTitle.isEmpty { return explicitChatTitle }
-        for candidate in [chatTitle, taskSummary] {
-            guard let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
-                  value.caseInsensitiveCompare(sessionName ?? "") != .orderedSame,
-                  value.caseInsensitiveCompare(shortSessionName(sessionName) ?? "") != .orderedSame else { continue }
-            return value
-        }
+        if let displayName, !displayName.isEmpty { return displayName }
+        // A real chat title counts even when it reads as the session name: a chat renamed "mango"
+        // is titled "Mango" (`AgentTurnStates.isRenamed`), and skipping it left the row on its old name.
+        if let value = chatTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty { return value }
+        if let value = taskSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
+           value.caseInsensitiveCompare(sessionName ?? "") != .orderedSame,
+           value.caseInsensitiveCompare(shortSessionName(sessionName) ?? "") != .orderedSame { return value }
         return workspaceTitle
+    }
+
+    /// Whether a workspace's `name` is only a name its agent had: its session name now, its given name, or a name
+    /// it had before a rename (acpmux `formerNames`). Such a workspace was named by its launcher, not forced by a
+    /// person or agent, so it keeps following the agent's name as that changes (Leo, 2026-11-24: "if it wasn't
+    /// manually adjusted and forecd by the user or agent to be a particular way, can keep being like... the main
+    /// one's name. which can change").
+    public static func isSessionNamed(_ name: String, sessionName: String?, displayName: String? = nil,
+                                      formerSessionNames: [String] = []) -> Bool {
+        guard !name.isEmpty else { return false }
+        return ([sessionName, displayName] + formerSessionNames.map(Optional.some)).contains { candidate in
+            guard let candidate, !candidate.isEmpty else { return false }
+            return name == candidate || name == shortSessionName(candidate)
+        }
+    }
+
+    /// Whether a workspace's `name` is a name its chat had before a rename (acpmux `formerNames`) and has no longer.
+    /// `agents chat new --name` pins the workspace to the chat's name (user, revision 1, #56422); renaming the chat
+    /// later moves that name into `formerNames`, and the workspace follows the rename (Leo, 2026-11-22: "RENAMES
+    /// NEED TO BE PROPAGATED TO THE VISIBLE AREAS AND IT SHOULD ALL BE REFLECTED"). A name the chat still has
+    /// stays pinned, so its first-prompt title never replaces it.
+    public static func isFormerSessionName(_ name: String, sessionName: String?, displayName: String? = nil,
+                                           formerSessionNames: [String]) -> Bool {
+        isSessionNamed(name, sessionName: nil, formerSessionNames: formerSessionNames)
+            && !isSessionNamed(name, sessionName: sessionName, displayName: displayName)
     }
 
     /// Peers qualify session names for routing; the sidebar already shows the host separately.

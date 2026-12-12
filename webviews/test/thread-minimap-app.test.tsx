@@ -1,10 +1,9 @@
-// The Chat Minimap setting overrides the experiment live: full draws every message under the
-// viewport box, compact draws the rail, and off hides both. Clearing the key restores the
-// experiment. The host display event carries the key into an already open chat.
+// The Chat Minimap setting overrides the experiment live: compact draws the rail and off hides it.
+// A stored Full Map (removed 2026-12-08) and the old toggle's on draw the rail. Clearing the key
+// restores the experiment. The host display event carries the key into an already open chat.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -43,6 +42,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport in a pane wide enough for any rail (1040 px).
 const VIEWPORT = 600;
@@ -84,11 +84,12 @@ const chat = (count: number) =>
     { ...row(`t${index}-end`, "turnSummary"), status: "completed", durationMs: 1_000 },
   ]).flat();
 
-test("the Chat Minimap key is unset by default and only an arm, or the old toggle's value, sets it", () => {
+test("the Chat Minimap key is unset by default and only an arm, or an old value, sets it", () => {
   expect(resolveThreadMinimapArm({})).toBeNull();
-  expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: "full" })).toBe("full");
-  // The old toggle: on was the full map, off left the chat to the experiment.
-  expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: true })).toBe("full");
+  // Full Map is removed (Leo, 2026-12-08: "let's get rid of it for now as a setting"): a stored
+  // `full` reads as the rail, and so does the old toggle's on, which was the full map.
+  expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: "full" })).toBe("compact");
+  expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: true })).toBe("compact");
   expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: false })).toBeNull();
   expect(resolveThreadMinimapArm({ [MINIMAP_KEY]: "yes" })).toBeNull();
 });
@@ -104,14 +105,14 @@ test("switching the thread minimap preserves the transcript's measured look", ()
 });
 
 for (const arm of ["off", "compact"] as const)
-  test(`the setting draws the full-height map in an open chat and takes it away again (experiment ${arm})`, async () => {
+  test(`a stored Full Map or the old toggle draws the rail in an open chat, never a map (experiment ${arm})`, async () => {
     (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": arm };
     setChatDisplay({});
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
     const map = () => host.querySelector(".acpmux-scrollmap");
-    const rail = () => host.querySelector(".acpmux-minimap__rail:not(.acpmux-scrollmap)");
+    const rail = () => host.querySelector(".acpmux-minimap__rail");
     try {
       await act(async () =>
         root.render(
@@ -123,23 +124,20 @@ for (const arm of ["off", "compact"] as const)
           />,
         ),
       );
-      // Off by default: what the experiment shows, and no map.
+      // Unset: what the experiment shows.
       expect(map()).toBeNull();
       expect(rail() !== null).toBe(arm === "compact");
-      // Choose Full Map: the host sends the key, and the map has marks and the viewport box.
+      // A file that still holds Full Map: the rail.
       await act(async () => setChatDisplay({ [MINIMAP_KEY]: "full" }));
-      expect(map()).not.toBeNull();
-      expect(host.querySelectorAll(".acpmux-scrollmap__mark").length).toBeGreaterThan(0);
-      expect(host.querySelector(".acpmux-scrollmap__view")).not.toBeNull();
-      expect(rail()).toBeNull();
-      // A settings file the old toggle wrote (`true`) still draws the map.
-      await act(async () => setChatDisplay({ [MINIMAP_KEY]: true }));
-      expect(map()).not.toBeNull();
-      expect(rail()).toBeNull();
-      // The row's other value: the rail where the experiment shows none, nothing where it shows the rail.
-      await act(async () => setChatDisplay({ [MINIMAP_KEY]: arm === "compact" ? "off" : "compact" }));
       expect(map()).toBeNull();
-      expect(rail() !== null).toBe(arm !== "compact");
+      expect(rail()).not.toBeNull();
+      // A settings file the old toggle wrote (`true`, once the map): the rail too.
+      await act(async () => setChatDisplay({ [MINIMAP_KEY]: true }));
+      expect(map()).toBeNull();
+      expect(rail()).not.toBeNull();
+      // Off: nothing at the chat's edge.
+      await act(async () => setChatDisplay({ [MINIMAP_KEY]: "off" }));
+      expect(rail()).toBeNull();
       // Clear the setting: back to what the experiment shows.
       await act(async () => setChatDisplay({}));
       expect(map()).toBeNull();

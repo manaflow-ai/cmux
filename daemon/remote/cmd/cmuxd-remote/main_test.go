@@ -67,6 +67,27 @@ func (b *notifyingBuffer) String() string {
 	return b.buffer.String()
 }
 
+// waitForLogContaining waits until the buffer holds want. A notify only says something was written: the daemon logs
+// connection_accepted before a rejection's reason, so reading the buffer on the first notify raced the reason line
+// (cmux#77716's linux job, 2026-12-08: log = "event=connection_accepted\n").
+func waitForLogContaining(t *testing.T, output *notifyingBuffer, want string, timeout time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		if log := output.String(); strings.Contains(log, want) {
+			return log
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			t.Fatalf("daemon log = %q, want %q", output.String(), want)
+		}
+		select {
+		case <-output.notify:
+		case <-time.After(remaining):
+		}
+	}
+}
+
 func waitForRPCResponseID(t *testing.T, output *notifyingBuffer, id float64, timeout time.Duration) map[string]any {
 	t.Helper()
 	deadline := time.NewTimer(timeout)
@@ -934,14 +955,7 @@ func TestPersistentDaemonRejectsBadToken(t *testing.T) {
 	if got := errObj["code"]; got != "unauthorized" {
 		t.Fatalf("bad token error code = %v, want unauthorized; frame=%v", got, frame)
 	}
-	select {
-	case <-stderr.notify:
-	case <-time.After(time.Second):
-		t.Fatalf("persistent daemon did not log authentication rejection")
-	}
-	if log := stderr.String(); !strings.Contains(log, "authentication token is invalid") {
-		t.Fatalf("daemon log = %q, want invalid-token reason", log)
-	} else if strings.Contains(log, "bad-token") {
+	if log := waitForLogContaining(t, stderr, "authentication token is invalid", 2*time.Second); strings.Contains(log, "bad-token") {
 		t.Fatalf("daemon log leaked the supplied authentication token: %q", log)
 	}
 }
@@ -985,14 +999,7 @@ func TestPersistentDaemonLogsAuthMethodRejectionReason(t *testing.T) {
 				t.Fatalf("auth method error code = %v, want unauthorized; frame=%v", got, frame)
 			}
 
-			select {
-			case <-stderr.notify:
-			case <-time.After(time.Second):
-				t.Fatalf("persistent daemon did not log authentication rejection")
-			}
-			if log := stderr.String(); !strings.Contains(log, test.wantReason) {
-				t.Fatalf("daemon log = %q, want reason %q", log, test.wantReason)
-			} else if test.method != "" && strings.Contains(log, test.method) {
+			if log := waitForLogContaining(t, stderr, test.wantReason, 2*time.Second); test.method != "" && strings.Contains(log, test.method) {
 				t.Fatalf("daemon log leaked the supplied authentication method: %q", log)
 			}
 		})

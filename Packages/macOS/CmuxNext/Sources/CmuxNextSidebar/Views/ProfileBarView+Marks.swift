@@ -15,8 +15,14 @@ extension ProfileBarView {
         profile.color != nil && profile.icon == nil && profile.image == nil ? 1 : markAlpha(active: active, hovered: hovered)
     }
 
-    func draw(profile: SidebarProfile, in rect: NSRect, active: Bool, hovered: Bool, compact: Bool) {
-        let color = profileColor(profile, active: active).withAlphaComponent(Self.dotAlpha(profile, active: active, hovered: hovered))
+    /// `emphasis`: while a swipe moves the chip, how close it is to this dot (1: on it), which sets the dot's
+    /// alpha between its other-space and current-space look (`PagingChip.emphasis`); nil draws the state as it is.
+    func draw(profile: SidebarProfile, in rect: NSRect, active: Bool, hovered: Bool, compact: Bool, emphasis: CGFloat? = nil) {
+        let alpha = emphasis.map { e in
+            let other = Self.dotAlpha(profile, active: false, hovered: false)
+            return other + (Self.dotAlpha(profile, active: true, hovered: false) - other) * e
+        } ?? Self.dotAlpha(profile, active: active, hovered: hovered)
+        let color = profileColor(profile, active: active).withAlphaComponent(alpha)
         if compact {
             // Too many spaces for full marks: a small dot in the space's color.
             color.setFill()
@@ -83,9 +89,9 @@ extension ProfileBarView {
 
 /// One pressable dot for VoiceOver.
 nonisolated final class ProfileDotElement: NSAccessibilityElement {
-    private let onPress: @MainActor @Sendable () -> Void
+    private let onPress: @MainActor @Sendable () -> Bool
 
-    init(label: String, frame: NSRect, parent: Any, onPress: @escaping @MainActor @Sendable () -> Void) {
+    init(label: String, frame: NSRect, parent: Any, onPress: @escaping @MainActor @Sendable () -> Bool) {
         self.onPress = onPress
         super.init()
         setAccessibilityRole(.button)
@@ -97,6 +103,11 @@ nonisolated final class ProfileDotElement: NSAccessibilityElement {
     /// Faults from a press that arrives off the main thread.
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "sidebar.accessibility")
 
+    /// AXEnabled: CuaDriver (0.32.0) indexes an NSAccessibilityElement, so a client can press it, only when it
+    /// answers AXEnabled, though AppKit lists its AXPress either way (goal agent-shortcut-found, repro on
+    /// a fleet Mac 2026-11-26: the same link with this override indexed, without it not).
+    override func isAccessibilityEnabled() -> Bool { true }
+
     override func accessibilityPerformPress() -> Bool {
         // AppKit calls accessibility actions on the main thread; anywhere else, refuse.
         guard Thread.isMainThread else {
@@ -104,8 +115,7 @@ nonisolated final class ProfileDotElement: NSAccessibilityElement {
             return false
         }
         let onPress = onPress
-        MainActor.assumeIsolated { onPress() } // main-proof: guarded by Thread.isMainThread above
-        return true
+        return MainActor.assumeIsolated { onPress() } // main-proof: guarded by Thread.isMainThread above
     }
 }
 

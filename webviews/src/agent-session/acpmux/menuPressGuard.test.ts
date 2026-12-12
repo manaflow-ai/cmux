@@ -1,6 +1,6 @@
 // A press outside an open composer menu only closes it (menuPressGuard.ts). A chip that still says
 // its menu is open when no menu is on screen must not take every press in the composer (Leo,
-// 2026-10-21: "WHY THE FUCK CANT I CLICK THESE BUTTONS"). The queued rows' buttons always pass, so
+// 2026-10-21: "Why cant I click these buttons"). The queued rows' buttons always pass, so
 // these presses land on the field, which the guard swallows whenever a chip's menu is on screen.
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";

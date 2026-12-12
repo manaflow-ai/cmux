@@ -10,14 +10,15 @@ import CmuxNextHome
 @MainActor
 public enum HomePageMenus {
     /// The menu around the conversations: New Message, New Chief, New Channel, Invite and Invite to Team,
-    /// each its catalog action (the toolbar's compose button runs New Message), then, when the
-    /// account has more than one team, Switch Active Team with each team (the active one checked):
-    /// Home lists one team's people at a time, and this switches which.
+    /// each its catalog action (the toolbar's compose button runs New Message, the button beside it
+    /// makes a new Chief), then, when the account has more than one team, Switch Active Team with
+    /// each team (the active one checked): Home lists one team's people at a time, and this
+    /// switches which.
     public static func backgroundMenu(registry: ActionRegistry) -> NSMenu {
         let menu = NSMenu()
         for (id, symbol) in composeItems {
-            // Invite to Team needs a signed-in account with a team (its reason says why not).
-            if id == "home.inviteToTeam", registry.unavailableReason(for: id) != nil { continue }
+            // Skip actions disabled by Debug Settings or missing prerequisites (e.g. Invite to Team, New Chief).
+            if registry.unavailableReason(for: id) != nil { continue }
             guard let title = registry.descriptor(for: id)?.title else { continue }
             menu.addItem(HomeMenuTarget.item(title: title, symbol: symbol) {
                 _ = registry.perform(id, invocation: ActionInvocation(origin: .user))
@@ -45,29 +46,6 @@ public enum HomePageMenus {
     /// Every action ``composeEntries(registry:)`` may offer.
     public static var composeActions: Set<ActionID> {
         Set(composeItems.map(\.0)).union(["home.showHiddenConversations", "openTeamPicker"])
-    }
-
-    /// ``backgroundMenu(registry:)`` as entries, for a page that draws its own menu: the teams come
-    /// flat after a separator, the active one checked.
-    public static func composeEntries(registry: ActionRegistry) -> [HomeMenuEntry] {
-        var entries: [HomeMenuEntry] = []
-        for (id, _) in composeItems {
-            if id == "home.inviteToTeam", registry.unavailableReason(for: id) != nil { continue }
-            guard let title = registry.descriptor(for: id)?.title else { continue }
-            entries.append(HomeMenuEntry(action: id, title: title))
-        }
-        if let title = registry.descriptor(for: "home.showHiddenConversations")?.title {
-            entries.append(HomeMenuEntry(action: "home.showHiddenConversations", title: title, separatorBefore: !entries.isEmpty))
-        }
-        let action: ActionID = "openTeamPicker"
-        let teams = registry.argumentSuggestions?(ActionSuggestions.cloudTeams) ?? []
-        guard teams.count > 1, registry.descriptor(for: action) != nil, registry.unavailableReason(for: action) == nil else { return entries }
-        let active = registry.choiceState?(action, nil)
-        for (index, team) in teams.enumerated() {
-            entries.append(HomeMenuEntry(action: action, title: team.title, arguments: ["team": .string(team.value)],
-                                         separatorBefore: index == 0, checked: team.value == active))
-        }
-        return entries
     }
 
     /// Switch Active Team (`openTeamPicker`, the palette's and the CLI's one path) as a submenu

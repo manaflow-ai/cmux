@@ -40,10 +40,14 @@ concurrency:
   group: notarization-recovery-${{ inputs.channel }}-${{ inputs.variant }}
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
   resume:
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
     timeout-minutes: 180
     # Secrets and the job token are set only on the steps that use them, so the
     # steps that verify the recovered artifact do not inherit them.
@@ -55,7 +59,7 @@ jobs:
       REQUESTED_VARIANT: ${{ inputs.variant }}
     steps:
       - name: Checkout trusted continuation tools
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -63,10 +67,29 @@ jobs:
       - name: Select pinned Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
+
       - name: Set up Node for recovered DMG packaging
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .build/node-pin/.node-version-22
 
       - name: Install recovered DMG packaging tools
         env:
@@ -157,18 +180,6 @@ jobs:
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
           done < "$RUNNER_TEMP/recovery.env"
 
-      # Only a recovered Computer Use helper needs a keychain before the wait:
-      # the helper re-seals the app. notarize-nightly-dmg.sh deletes it after
-      # the outer DMG signature. The DMG around the stapled app is signed with
-      # a keychain that resume-stapled-app-notarization.sh makes just before
-      # that signature.
-      - name: Import signing certificate for recovered DMG
-        if: env.RECOVERY_KIND == 'computer-use-helper'
-        env:
-          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-        run: ./scripts/ci/signing-keychain.sh create
-
       # The step limit leaves the job time to stage the outer submission below.
       - name: Wait, staple, and validate exact submitted DMG
         id: wait-staple
@@ -186,36 +197,23 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p verified
-          if [ "${RECOVERY_KIND:-dmg}" = "computer-use-helper" ]; then
-            outer_state="$RUNNER_TEMP/cmux-outer-dmg-notarization.state"
-            CMUX_CHANNEL="$REQUESTED_CHANNEL" \
-            NIGHTLY_VARIANT="$REQUESTED_VARIANT" \
-            CHANNEL_RELEASE_TAG="$REQUESTED_CHANNEL" \
-            CHANNEL_DMG_PREFIX="cmux-$REQUESTED_CHANNEL-macos" \
-            CMUX_OUTER_NOTARY_WAIT_TIMEOUT=25m \
-            CMUX_STAPLED_APP_NOTARY_WAIT_TIMEOUT=20m \
-            ./scripts/ci/resume-helper-notarization.sh \
-              "$HELPER_STATE_FILE" "$APP_PATH" "$DMG_RELEASE" "verified/$IMMUTABLE_NAME" \
-              "${APP_ENTITLEMENTS:-cmux.$REQUESTED_CHANNEL.entitlements}" "$APPLE_SIGNING_IDENTITY" "$outer_state"
-          else
-            # A state with stapled_app=true (an outer continuation artifact)
-            # is only continued; any other one gets the DMG around its stapled app.
-            outer_state="$RUNNER_TEMP/cmux-outer-dmg-notarization.state"
-            CMUX_CHANNEL="$REQUESTED_CHANNEL" \
-            NIGHTLY_VARIANT="$REQUESTED_VARIANT" \
-            CHANNEL_RELEASE_TAG="$REQUESTED_CHANNEL" \
-            CHANNEL_DMG_PREFIX="cmux-$REQUESTED_CHANNEL-macos" \
-            CMUX_NOTARY_WAIT_TIMEOUT=2m \
-            CMUX_NOTARY_EVIDENCE_FILE="$EVIDENCE_FILE" \
-            CMUX_STAPLED_APP_NOTARY_WAIT_TIMEOUT=40m \
-            ./scripts/ci/resume-stapled-app-notarization.sh \
-              "$STATE_FILE" "$APP_PATH" "$DMG_RELEASE" "verified/$IMMUTABLE_NAME" \
-              "${APP_ENTITLEMENTS:-cmux.$REQUESTED_CHANNEL.entitlements}" "$outer_state"
-          fi
+          # A state with stapled_app=true (an outer continuation artifact)
+          # is only continued; any other one gets the DMG around its stapled app.
+          outer_state="$RUNNER_TEMP/cmux-outer-dmg-notarization.state"
+          CMUX_CHANNEL="$REQUESTED_CHANNEL" \
+          NIGHTLY_VARIANT="$REQUESTED_VARIANT" \
+          CHANNEL_RELEASE_TAG="$REQUESTED_CHANNEL" \
+          CHANNEL_DMG_PREFIX="cmux-$REQUESTED_CHANNEL-macos" \
+          CMUX_NOTARY_WAIT_TIMEOUT=2m \
+          CMUX_NOTARY_EVIDENCE_FILE="$EVIDENCE_FILE" \
+          CMUX_STAPLED_APP_NOTARY_WAIT_TIMEOUT=40m \
+          ./scripts/ci/resume-stapled-app-notarization.sh \
+            "$STATE_FILE" "$APP_PATH" "$DMG_RELEASE" "verified/$IMMUTABLE_NAME" \
+            "${APP_ENTITLEMENTS:-cmux.$REQUESTED_CHANNEL.entitlements}" "$outer_state"
 
       # A submission still at Apple after the bounded waits is kept for the
       # next manual run (artifact_run_id = this run): the DMG around the
-      # stapled app when it exists, else a recovered helper's outer DMG.
+      # stapled app when it exists.
       - name: Prepare outer DMG recovery after bounded wait
         id: prepare-outer
         if: always() && steps.wait-staple.outcome == 'failure'
@@ -223,10 +221,6 @@ jobs:
           set -euo pipefail
           outer_state="$RUNNER_TEMP/cmux-outer-dmg-notarization.state"
           require=(--require-stapled-app)
-          if [ ! -s "$outer_state" ] && [ "${RECOVERY_KIND:-dmg}" = computer-use-helper ]; then
-            outer_state="$outer_state.first"
-            require=()
-          fi
           if [ ! -s "$outer_state" ]; then
             if grep -Fxq 'stapled_app=true' "${STATE_FILE:-/dev/null}"; then
               # A continued stapled-app DMG that is still pending before its
@@ -255,7 +249,7 @@ jobs:
           path: outer-recovery-staging/*
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Upload verified recovery artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -265,13 +259,13 @@ jobs:
             recovery
             verified
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       - name: Cleanup keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
           rm -f /tmp/cert.p12
 
   verify-stapled:
@@ -285,7 +279,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout trusted continuation tools
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: refs/heads/main
@@ -298,7 +292,6 @@ jobs:
         with:
           name: cmux-${{ inputs.channel }}-notarization-verified-${{ inputs.variant }}-${{ github.run_id }}
           path: recovered
-
       - name: Verify the exact stapled DMG artifact
         env:
           REQUESTED_CHANNEL: ${{ inputs.channel }}

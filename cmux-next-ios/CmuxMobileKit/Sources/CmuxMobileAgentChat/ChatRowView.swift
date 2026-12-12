@@ -3,6 +3,7 @@ import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
+import CmuxSpinner
 import SwiftUI
 import UIKit
 
@@ -13,21 +14,44 @@ import UIKit
 final class ChatRowContext {
     let store: AgentChatStore
     let surface: AgentChatSurface
+    /// The turns the transcript shows (the store's, or a subagent's transcript).
+    let turns: () -> [AgentTurn]
     var openDiff = OpenDiffAction { _, _ in }
     var openFile = OpenFileAction { _, _ in }
     var attachmentLoader = AttachmentLoader { _ in nil }
-    var openURL = OpenURLAction { _ in .systemAction }
+    /// Override for opening a link in a transcript row (used by tests); nil routes via `ChatLinkRouter`
+    /// (`cmux://` in-app, `FileLink` in preview, `http(s)` / system schemes via `UIApplication.shared.open`).
+    var openLink: ((URL) -> ChatLinkRouter.Outcome)?
+
+    @discardableResult
+    func open(_ url: URL) -> ChatLinkRouter.Outcome {
+        if let openLink { return openLink(url) }
+        return ChatLinkRouter.open(url, openFile: { [openFile] path, line in
+            openFile(path, line: line)
+        })
+    }
+
+    var openURL: OpenURLAction {
+        OpenURLAction { [weak self] url in
+            guard let self else { return .discarded }
+            return self.open(url) == .ignored ? .discarded : .handled
+        }
+    }
     /// A tapped disclosure holds its line while it opens or closes (the dock sets it).
     var foldHold = TranscriptFoldHold(begin: {}, end: {})
+    /// A subagent row tapped in a nested-subagent card: the chat pushes its transcript (the
+    /// surface's parity route); a subagent's own transcript pushes the nested one itself.
+    var openSubagent: ((String) -> Void)?
 
-    init(store: AgentChatStore, surface: AgentChatSurface) {
+    init(store: AgentChatStore, surface: AgentChatSurface, turns: (() -> [AgentTurn])? = nil) {
         self.store = store
         self.surface = surface
+        self.turns = turns ?? { [unowned store] in store.turns }
     }
 
     /// The agent message's whole text now (a block's Copy and Share take the message).
     func messageText(_ messageID: String) -> String {
-        for turn in store.turns.reversed() {
+        for turn in turns().reversed() {
             for case .message(let id, let markdown) in turn.items where id == messageID { return markdown }
         }
         return ""
@@ -36,7 +60,7 @@ final class ChatRowContext {
     /// A user bubble's Edit and Resend: the message goes into the composer to edit and is
     /// sent from there. A draft already in the composer is never replaced without asking.
     func editAndResend(turnID: String) {
-        guard let turn = store.turns.last(where: { $0.id == turnID }) else { return }
+        guard let turn = turns().last(where: { $0.id == turnID }) else { return }
         if surface.editAndResend(turn, store: store) { return }
         ChatReplaceDraft.present { [self] copyFirst in
             if copyFirst { UIPasteboard.general.string = surface.text }
@@ -47,19 +71,19 @@ final class ChatRowContext {
     /// Whether an earlier prompt's Edit and Resend is offered: a workspace tab's chat that
     /// can fork before it (the Mac's Edit and Resend, cx-ncc.60).
     func canEditEarlier(turnID: String) -> Bool {
-        guard surface.tabActions != nil, let turn = store.turns.last(where: { $0.id == turnID }) else { return false }
+        guard surface.tabActions != nil, let turn = turns().last(where: { $0.id == turnID }) else { return false }
         return store.editForkSeq(for: turn) != nil
     }
 
     /// An earlier prompt's Edit and Resend: its own sheet (the composer's draft stays).
     func editEarlier(turnID: String) {
-        guard let turn = store.turns.last(where: { $0.id == turnID }) else { return }
+        guard let turn = turns().last(where: { $0.id == turnID }) else { return }
         surface.editEarlier(turn, store: store)
     }
 
     /// The turn's changes when a diff opens (cached, else computed for the tap).
     func changeSet(turnID: String, fallbackID: String) async -> DiffChangeSet {
-        guard let turn = store.turns.last(where: { $0.id == turnID }) else {
+        guard let turn = turns().last(where: { $0.id == turnID }) else {
             return DiffChangeSet(id: fallbackID, title: "Changes", subtitle: "", files: [])
         }
         return await store.diffs.changeSetReady(for: turn) ?? DiffChangeSet(id: fallbackID, title: "Changes", subtitle: "", files: [])
@@ -95,11 +119,8 @@ struct ChatRowView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 20)
         case .prompt(let text, let attachments, let at, let isLast):
-            let turnID = row.turnID
-            UserBubble(prompt: text, attachments: attachments, promptAt: at, isLast: isLast,
-                       editAndResend: { context.editAndResend(turnID: turnID) },
-                       editEarlier: context.canEditEarlier(turnID: turnID) ? { context.editEarlier(turnID: turnID) } : nil,
-                       polish: ChatPolishMenuButtons(store: context.store, turnID: turnID, prompt: text))
+            UserBubble(prompt: text, attachments: attachments, foldKey: PromptFold.key(rowID: row.id),
+                       menu: UserBubbleMenu(text: text, at: at, turnID: row.turnID, isLast: isLast, context: context))
                 .frame(maxWidth: .infinity, alignment: .trailing)
         case .chiefContext(let text, let lines):
             ChiefContextRow(context: text, lines: lines, id: row.id)
@@ -109,14 +130,16 @@ struct ChatRowView: View {
             if let incoming = message.incoming {
                 AgentIncomingCard(incoming: incoming, attachments: message.attachments, at: message.at)
             } else {
-                UserBubble(prompt: message.text, attachments: message.attachments, promptAt: message.at, isLast: false,
-                           editAndResend: {})
+                UserBubble(prompt: message.text, attachments: message.attachments, foldKey: PromptFold.key(rowID: row.id),
+                           menu: UserBubbleMenu(text: message.text, at: message.at, context: context))
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
-        case .block(let messageID, let block):
-            MarkdownBlockRow(block: block) { context.messageText(messageID) }
+        case .block(_, let block):
+            MarkdownBlockRow(block: block)
         case .thought(let text, let isLive):
             ThoughtRow(text: text, isLive: isLive, id: row.id)
+        case .worked(let line):
+            WorkedLine(line: line)
         case .tool(let call):
             ToolRowView(call: call)
         case .toolGroup(let calls, let turnRunning):
@@ -128,8 +151,6 @@ struct ChatRowView: View {
                 let turnID = row.turnID
                 DiffSnippet(call: call, previews: files) { await context.changeSet(turnID: turnID, fallbackID: call.id) }
             }
-        case .plan(let entries):
-            PlanCard(entries: entries)
         case .permission(let record, let offersChoices):
             let surface = context.surface
             PermissionCard(record: record, agentName: store.summary.agentName,
@@ -147,16 +168,35 @@ struct ChatRowView: View {
             }
         case .subagents(let ids):
             let surface = context.surface
-            SubagentGroupCard(ids: ids, store: store) { surface.parityRoute = .subagent($0) }
+            let open = context.openSubagent
+            SubagentGroupCard(ids: ids, store: store) { id in
+                if let open { open(id) } else { surface.parityRoute = .subagent(id) }
+            }
         case .working(let label, let since):
-            WorkingLabel(label, since: since)
-                .frame(minHeight: 28)
+            // The thinking indicator beside the shimmering label, as the Chief's status line draws
+            // its typing dots: the turn's first token has not come yet.
+            HStack(spacing: 8) {
+                CmuxSpinner(size: 22, role: .thinking)
+                WorkingLabel(label, since: since)
+            }
+            .frame(minHeight: 28)
         case .editedFiles(let changes):
             EditedFilesCard(changeSet: changes)
         case .stopped:
             Text("Stopped").font(.footnote).foregroundStyle(.tertiary)
+        case .subagentOf(let parent):
+            SubagentOfPill(parent: parent)
+        case .subagentFooter(let footer):
+            HStack(spacing: 8) {
+                SubagentStateGlyph(state: footer.glyph)
+                Text(footer.text)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("chat.subagent.footer")
+            }
+            .padding(.top, 4)
         case .failed(_, let errorText):
-            let failure = TurnFailureCopy(message: errorText, harness: store.summary.harness, harnessName: store.summary.agentName)
+            let failure = TurnFailureCopy.cached(message: errorText, harness: store.summary.harness, harnessName: store.summary.agentName)
             let turn = store.turns.last { $0.id == row.turnID }
             // The latest failed turn retries through acpmux (its input and context kept).
             FailureCard(title: "Agent stopped", message: failure.sentence, detail: failure.detail,
@@ -173,9 +213,14 @@ struct ChatRowView: View {
             }
         case .whoElse(let id, let call):
             WhoElseCard(id: id, call: call, open: openWhoElse)
+        case .notice(let notice):
+            NoticeLine(notice: notice)
+        case .backgroundLine(let line):
+            BackgroundTaskLine(line: line)
         case .actions(let turn, let isLast):
             AnswerActionRow(turn: turn, isLast: isLast, insetsTargets: false, retryWith: RetryModelChoice(store: store, turn: turn),
-                            polish: ChatPolishMenuButtons(store: store, turnID: turn.id, prompt: nil)) {
+                            polish: ChatPolishMenuButtons(store: store, turnID: turn.id, prompt: nil),
+                            prompt: PromptMenuButtons(turn: turn, isLast: isLast, context: context)) {
                 store.retry(turn)
             }
         }
@@ -192,19 +237,125 @@ struct ChatRowView: View {
     }
 }
 
-/// One block of an agent message. Copy and Share take the whole message, read when chosen.
+/// One block of an agent message. A hold selects its text; the message's Copy and Share are the
+/// answer's action row (no agent row has a long-press menu, Aziz 2026-12-03). Math, which the web
+/// renderer draws, has no text to select a range of: a hold selects the block whole, with Copy
+/// (its TeX) and Share.
 struct MarkdownBlockRow: View {
     let block: MarkdownBlock
-    let message: () -> String
 
     var body: some View {
         MarkdownBlockView(block: block, margin: 20)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message() }
-                Button("Select Text", systemImage: "selection.pin.in.out") { ChatSelectText.present(message()) }
-                Button("Share", systemImage: "square.and.arrow.up") { ChatShare.present(message()) }
+            .textSelection(.enabled)
+            .overlay {
+                if let source = Self.wholeBlockSource(block.kind) { WholeBlockSelection(text: source) }
             }
+    }
+
+    /// The text a hold on a web-drawn block copies: display math as the message wrote it, a
+    /// paragraph with inline math as its markdown. nil: the block's text selects in place.
+    static func wholeBlockSource(_ kind: MarkdownBlock.Kind) -> String? {
+        guard kind.needsWebRenderer else { return nil }
+        switch kind {
+        case .math(let tex): return "$$\n\(tex)\n$$"
+        case .paragraph(let text): return text
+        default: return nil
+        }
+    }
+}
+
+/// A hold on a block drawn without selectable text (math): the block is selected whole, tinted as
+/// a selection is, with the edit menu's Copy and Share. A tap elsewhere or a scroll ends it.
+struct WholeBlockSelection: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> WholeBlockSelectionView { WholeBlockSelectionView() }
+
+    func updateUIView(_ view: WholeBlockSelectionView, context: Context) { view.text = text }
+}
+
+@MainActor
+final class WholeBlockSelectionView: UIView, @MainActor UIEditMenuInteractionDelegate {
+    static let identifier = "chat.wholeBlockSelection"
+    var text = ""
+    /// Where Copy writes (tests hand in a named one).
+    var pasteboard: UIPasteboard = .general
+    private lazy var menu = UIEditMenuInteraction(delegate: self)
+    private let press = UILongPressGestureRecognizer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        layer.cornerRadius = 6
+        layer.cornerCurve = .continuous
+        addInteraction(menu)
+        press.minimumPressDuration = InPlaceTextSelection.pressDuration
+        press.addTarget(self, action: #selector(pressed(_:)))
+        addGestureRecognizer(press)
+        // The web view under it reads the math to VoiceOver.
+        isAccessibilityElement = false
+        accessibilityIdentifier = Self.identifier
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var isSelected: Bool { backgroundColor != .clear }
+
+    @objc private func pressed(_ press: UILongPressGestureRecognizer) {
+        guard press.state == .began, !text.isEmpty else { return }
+        select()
+    }
+
+    /// Tints the block and shows its menu over it.
+    func select() {
+        backgroundColor = tintColor.withAlphaComponent(0.2)
+        UISelectionFeedbackGenerator().selectionChanged()
+        menu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: bounds.midX, y: bounds.minY)))
+    }
+
+    func copyText() { pasteboard.string = text }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let text = text
+        return UIMenu(children: [
+            UIAction(title: PromptMenuText.copy) { [weak self] _ in self?.copyText() },
+            UIAction(title: PromptMenuText.share) { _ in ChatShare.present(text) },
+        ])
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+        bounds
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration,
+                             animator: any UIEditMenuInteractionAnimating) {
+        animator.addCompletion { [weak self] in self?.backgroundColor = .clear }
+    }
+}
+
+/// A prompt's rows in its answer's More menu: Edit and Resend (the newest prompt in the composer;
+/// an earlier one in its own sheet, sent in a copy of the chat forked before it), then Bookmark and
+/// Read Aloud. The native row's are `ChatNativeRowActions.promptRows`.
+struct PromptMenuButtons: View {
+    let turn: AgentTurn
+    let isLast: Bool
+    let context: ChatRowContext
+
+    /// Another agent's message has none (its card is not the person's prompt).
+    var hasRows: Bool { turn.incoming == nil }
+
+    var body: some View {
+        if hasRows {
+            if isLast {
+                Button("Edit and Resend", systemImage: "pencil") { context.editAndResend(turnID: turn.id) }
+            } else if context.canEditEarlier(turnID: turn.id) {
+                Button("Edit and Resend", systemImage: "pencil") { context.editEarlier(turnID: turn.id) }
+            }
+            ChatPolishMenuButtons(store: context.store, turnID: turn.id, prompt: turn.prompt)
+        }
     }
 }
 

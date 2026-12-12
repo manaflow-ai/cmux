@@ -527,6 +527,8 @@
         }
       },
       "banners": {
+        "payment_updated": "您的付款方式已更新，未付款项已成功支付。",
+        "payment_failed": "您的新付款方式已保存，但未付款项被拒绝。请尝试其他卡。",
         "team_admin_required": "只有团队管理员可以管理此团队的账单。",
         "team_not_found": "该团队不可用。你可能已退出该团队，或该团队已被删除。",
         "authorization_unavailable": "无法检查团队权限，请稍后重试。",
@@ -3366,7 +3368,8 @@
       "darkArt": "暗黑艺术",
       "museumIcons": "博物馆名作",
       "calm": "宁静",
-      "dore": "多雷"
+      "dore": "多雷",
+      "eastAsian": "东亚绘画"
     }
   },
   "testimonials": {
@@ -3477,6 +3480,7 @@
     "brandPage": "品牌素材"
   },
   "afterSignIn": {
+    "confirmBody": "仅当你刚刚从此应用开始登录时才继续。",
     "title": "已登录 cmux",
     "body": "如果 cmux 没有自动打开，请使用下面的按钮。",
     "button": "返回 cmux",
@@ -5497,7 +5501,9 @@
     "errorInvalidTotp": "双重验证码无效。",
     "errorSignUpNotAllowed": "目前无法创建新账号。",
     "errorPasskey": "通行密钥登录未完成。请重试或改用其他方式。",
-    "errorGeneric": "出了点问题，请重试。"
+    "errorGeneric": "出了点问题，请重试。",
+    "errorRedirectNotAllowed": "此版本的登录地址在 {backend} 上不被允许。",
+    "backendDevelopment": "开发后端"
   },
   "MobileRelease106": {
     "title": "1.0.6 更新内容",
@@ -5533,5 +5539,15 @@
     "unavailableTitle": "无法确认你的登录",
     "unavailableBody": "我们的登录服务繁忙。请等待几秒钟后再次打开邀请。你无需重新登录。",
     "retry": "重试"
+  },
+  "connected": {
+    "title": "你已登录 {app}",
+    "titleGeneric": "你已登录",
+    "errorTitle": "无法登录 {app}",
+    "errorTitleGeneric": "登录未完成",
+    "body": "返回 cmux 继续操作。",
+    "errorBody": "请返回 cmux 再试一次。",
+    "button": "返回 cmux",
+    "closeHint": "你可以关闭此标签页。"
   }
 }

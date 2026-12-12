@@ -143,7 +143,7 @@ function dispatchStatus(tool: Tool, output: unknown): string | undefined {
 }
 
 /// A plain-text output as the report's text, whole: the card's panel scrolls a long one (Leo,
-/// ask-486cb2cec3: "why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND
+/// ask-486cb2cec3: "why did you guys ellipsis everything with no way to expand
 /// WHAT WAS SAID TO SEE"). The line shows only its first line (DispatchCard.tsx `messagePreview`).
 function outputSummary(value: string | undefined): string | undefined {
   const text = value?.trim();

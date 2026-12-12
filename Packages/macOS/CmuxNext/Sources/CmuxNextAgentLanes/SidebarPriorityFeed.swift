@@ -1,5 +1,6 @@
 public import CmuxNextAgentActivity
 import CmuxNextCompat
+import CmuxNextDesign
 public import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
@@ -18,9 +19,31 @@ public final class SidebarPriorityFeed {
     public struct Settings {
         public var enabled: @MainActor () -> Bool
         public var shown: @MainActor () -> Bool
-        public init(enabled: @escaping @MainActor () -> Bool, shown: @escaping @MainActor () -> Bool) {
+        /// `sidebar.priorityView.filters`: the All, Waiting, Unread and Running chips with their counts,
+        /// and Mark All as Read.
+        public var filters: @MainActor () -> Bool
+        /// `sidebar.priorityView.showIdle`: off, only chats that need the person or run a turn are
+        /// listed (a pinned or dragged idle chat stays).
+        public var showIdle: @MainActor () -> Bool
+        /// `sidebar.priorityView.statusWords`: each row says its state in words.
+        public var statusWords: @MainActor () -> Bool
+        public init(enabled: @escaping @MainActor () -> Bool, shown: @escaping @MainActor () -> Bool,
+                    filters: @escaping @MainActor () -> Bool = { false }, showIdle: @escaping @MainActor () -> Bool = { true },
+                    statusWords: @escaping @MainActor () -> Bool = { false }) {
             self.enabled = enabled
             self.shown = shown
+            self.filters = filters
+            self.showIdle = showIdle
+            self.statusWords = statusWords
+        }
+
+        /// The app's: each key read from the live settings (`DesignSettings.shared.sidebarSections`), so a
+        /// settings or theme-file save redraws the view.
+        @MainActor public static var app: Settings {
+            let preferences = { DesignSettings.shared.sidebarSections }
+            return Settings(enabled: { preferences().priorityViewEnabled }, shown: { preferences().priorityViewShown },
+                            filters: { preferences().priorityViewFilters }, showIdle: { preferences().priorityViewShowIdle },
+                            statusWords: { preferences().priorityViewStatusWords })
         }
     }
 
@@ -35,17 +58,22 @@ public final class SidebarPriorityFeed {
         public var rowAction: @MainActor (SidebarPriorityAction) -> Void
         /// Runs Toggle Priority View (the bell).
         public var toggleShown: @MainActor () -> Void
-        /// Session ids in actual open tabs, read inside the panel observation.
-        public var openedSessions: @MainActor () -> Set<String>
+        /// Whether an open tab shows a session id, read inside the panel observation: one session's answer, so the
+        /// panel never walks every tab (the App keeps a count per session, `AgentOpenedSessions`).
+        public var isOpened: @MainActor (String) -> Bool
+        /// Opens a chat by its session id, for an archived chat no lane lists (a closed one).
+        public var openSession: @MainActor (String) -> Void
 
         public init(shortcut: @escaping @MainActor () -> String?, open: @escaping @MainActor (AgentActivityLane) -> Void,
                     rowAction: @escaping @MainActor (SidebarPriorityAction) -> Void, toggleShown: @escaping @MainActor () -> Void,
-                    openedSessions: @escaping @MainActor () -> Set<String> = { [] }) {
+                    isOpened: @escaping @MainActor (String) -> Bool = { _ in false },
+                    openSession: @escaping @MainActor (String) -> Void = { _ in }) {
             self.shortcut = shortcut
             self.open = open
             self.rowAction = rowAction
             self.toggleShown = toggleShown
-            self.openedSessions = openedSessions
+            self.isOpened = isOpened
+            self.openSession = openSession
         }
     }
 
@@ -56,6 +84,8 @@ public final class SidebarPriorityFeed {
     private let ranking = AgentPriorityRanking()
     /// Bumped when a snooze ends or an idle chat ages out, so the rows redraw with no other change.
     private let clock = PriorityClock()
+    /// How many archived rows the open Archived fold shows (Show More adds a page).
+    private let archivedPage = ArchivedPage()
     private let nextChange = DemandTimer(owner: "sidebar-priority-next-change")
 
     public init(settings: Settings, hooks: Hooks, chats: AgentPriorityChats) {
@@ -80,21 +110,37 @@ public final class SidebarPriorityFeed {
 
     private func observe(_ view: SidebarView) -> Task<Void, Never> {
         view.onPriorityAction = { [weak self] action in self?.perform(action) }
+        let (initial, later) = ObservationStream.current { self.panel() }
+        view.showPriority(initial)
+        if initial != nil {
+            finishUpdate()
+        }
         // task-owner: the sidebar bridge (cancelled in teardown); event-driven (Observation)
         // The task holds the feed: it lives as long as the window's sidebar shows it.
         return Task { [self, weak view] in
-            for await panel in ObservationStream({ self.panel() }) {
-                view?.showPriority(panel)
-                // The chats the rows were built from (`panel`), else (the view not installed) built now.
-                let built = self.built ?? chats.snapshot()
-                self.built = nil
-                scheduleNextChange(built)
-                // A store is empty while its watch is down or not up yet (a machine's tree while it
-                // is not connected): pruning then would drop the marks of every chat it reports, so
-                // prune only while every one is live.
-                if chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
+            if initial == nil, !Task.isCancelled {
+                finishUpdate()
+            }
+            for await panel in later {
+                apply(panel, to: view)
             }
         }
+    }
+
+    private func apply(_ panel: SidebarPriorityPanel?, to view: SidebarView?) {
+        view?.showPriority(panel)
+        finishUpdate()
+    }
+
+    private func finishUpdate() {
+        // The chats the rows were built from (`panel`), else (the view not installed) built now.
+        let built = self.built ?? chats.snapshot()
+        self.built = nil
+        scheduleNextChange(built)
+        // A store is empty while its watch is down or not up yet (a machine's tree while it
+        // is not connected): pruning then would drop the marks of every chat it reports, so
+        // prune only while every one is live.
+        if chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
     }
 
     /// The chats the last `panel` built, for that change's next wake and prune.
@@ -109,18 +155,49 @@ public final class SidebarPriorityFeed {
         _ = clock.ticks
         let built = chats.snapshot()
         self.built = built
-        let opened = hooks.openedSessions()
         let visible = Set(built.lanes.filter {
-            !$0.sidebarRequiresOpen || opened.contains($0.id) || state.pinned.contains($0.id)
+            !$0.sidebarRequiresOpen || state.pinned.contains($0.id) || hooks.isOpened($0.id)
         }.map(\.id))
         let answerable = approvals?.answerable ?? [:]
-        let entries = chats.entries(built, now: Date()).filter { visible.contains($0.id) }.map { entry in
+        let showIdle = settings.showIdle()
+        let entries = chats.entries(built, now: Date()).filter { entry in
+            guard visible.contains(entry.id) else { return false }
+            // Without idle rows the view is the Codex app's activity list: waiting, unread, running
+            // (and failed or Red CI). A chat the person pinned or dragged to a place stays.
+            return showIdle || entry.state != .idle || entry.pinned || state.placed[entry.id] != nil
+        }.map { entry in
             var entry = entry
             entry.answerRequest = entry.state == .needsYou ? answerable[entry.id] : nil
             return entry
         }
-        return SidebarPriorityPanel(entries: shown ? entries : entries.filter(\.needsAttention), shown: shown,
-                                    collapsed: state.collapsed, shortcut: hooks.shortcut())
+        listed = entries
+        let filters = settings.filters() ? SidebarPriorityFilterBar(selected: state.filter, all: entries) : nil
+        let rows = shown ? entries.filter { filters?.selected.includes($0) ?? true } : entries.filter(\.needsAttention)
+        return SidebarPriorityPanel(entries: rows, shown: shown, collapsed: state.collapsed, shortcut: hooks.shortcut(),
+                                    filters: filters, statusWords: settings.statusWords(),
+                                    archived: shown ? archived(open: state.archivedOpen) : SidebarArchivedChats())
+    }
+
+    /// Every row the last `panel` listed, in rank order, before a filter picked some: Mark All as
+    /// Read marks them, and a drag under a filter keeps the others' places.
+    private var listed: [SidebarPriorityEntry] = []
+
+    /// The whole list's order after the person dragged a row to `order` under a filter, which shows
+    /// only some rows: the shown rows take the slots they held in the whole list, in their new order,
+    /// and every hidden row keeps its slot.
+    static func merged(_ order: [String], into all: [String]) -> [String] {
+        let shown = Set(order)
+        guard order.count < all.count, shown.isSubset(of: all) else { return order }
+        var next = order.makeIterator()
+        return all.map { shown.contains($0) ? next.next() ?? $0 : $0 }
+    }
+
+    /// The Archived fold: only its count while folded (no row is built or sorted), else the newest
+    /// archives up to the page.
+    private func archived(open: Bool) -> SidebarArchivedChats {
+        let count = chats.archivedChats.count
+        guard open, count > 0 else { return SidebarArchivedChats(count: count) }
+        return SidebarArchivedChats(count: count, rows: chats.archivedEntries(limit: archivedPage.limit), folded: false)
     }
 
     /// A row's buttons run their registered actions (`Hooks.rowAction`); the fold, the bell and a
@@ -131,8 +208,22 @@ public final class SidebarPriorityFeed {
         case .markRead, .togglePin, .snooze, .archive: hooks.rowAction(action)
         case .answer(let id, let request, let allow): approvals?.answer(session: id, request: request, allow: allow)
         case .setCollapsed(let collapsed): marks.setCollapsed(collapsed)
-        case .place(let id, let order): marks.place(id, in: order)
+        case .place(let id, let order):
+            // Under a filter the shown rows trade the slots they held in the whole list, so each
+            // keeps its new slot; under All only the dragged row moved.
+            let all = listed.map(\.id)
+            marks.place(id, in: Self.merged(order, into: all), moved: order.count < all.count ? Set(order) : [])
         case .toggleShown: hooks.toggleShown()
+        case .setFilter(let filter): marks.setFilter(filter)
+        case .markAllRead:
+            for entry in listed where entry.canMarkRead { hooks.rowAction(.markRead(entry.id)) }
+        case .restore: hooks.rowAction(action)
+        case .openArchived(let id):
+            if let lane = chats.lane(id) { hooks.open(lane) } else { hooks.openSession(id) }
+        case .setArchivedFolded(let folded):
+            if folded { archivedPage.limit = SidebarArchivedChats.pageSize }
+            marks.setArchivedOpen(!folded)
+        case .showMoreArchived: archivedPage.limit += SidebarArchivedChats.pageSize
         }
     }
 
@@ -151,6 +242,12 @@ public final class SidebarPriorityFeed {
             scheduleNextChange(chats.snapshot())
         }
     }
+}
+
+/// The open Archived fold's page; observed, so Show More redraws.
+@Observable @MainActor
+final class ArchivedPage {
+    var limit = SidebarArchivedChats.pageSize
 }
 
 /// Bumped at each time-only change of the Priority rows; observed, so a bump redraws.

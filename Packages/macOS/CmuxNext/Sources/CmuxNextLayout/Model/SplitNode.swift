@@ -1,5 +1,5 @@
 /// Orientation of a split.
-public nonisolated enum SplitAxis: String, Hashable, Sendable {
+public nonisolated enum SplitAxis: String, Hashable, Sendable, Codable {
     /// Children side by side; `a` is on the left. Daemon `dir: "right"`.
     case horizontal
     /// Children stacked; `a` is on top. Daemon `dir: "down"`.
@@ -43,6 +43,18 @@ public nonisolated indirect enum SplitNode: Hashable, Sendable {
             return x == y
         case let (.split(xID, xAxis, _, xa, xb), .split(yID, yAxis, _, ya, yb)):
             return xID == yID && xAxis == yAxis && xa.hasSameShape(as: ya) && xb.hasSameShape(as: yb)
+        default:
+            return false
+        }
+    }
+
+    /// Same leaves and axes in the same places, ignoring synthetic vs daemon split ID renames.
+    public func hasSamePaneShape(as other: SplitNode) -> Bool {
+        switch (self, other) {
+        case let (.leaf(x), .leaf(y)):
+            return x == y
+        case let (.split(_, xAxis, _, xa, xb), .split(_, yAxis, _, ya, yb)):
+            return xAxis == yAxis && xa.hasSamePaneShape(as: ya) && xb.hasSamePaneShape(as: yb)
         default:
             return false
         }

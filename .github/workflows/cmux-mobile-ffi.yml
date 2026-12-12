@@ -14,10 +14,20 @@
 #   bindings, the AAR, and JUnit tests on the runner's JVM (JNA loads the
 #   host-built libcmux_mobile_ffi.so; no emulator runs here).
 #
-# Artifacts only. Publishing (GitHub release for the xcframework, GitHub
-# Packages for the AAR) comes with slice 1.
+# - release (feat-cmux-next pushes and dispatches of the branch tip only):
+#   calls cmux-mobile-ffi-release.yml (workflow_call) with this run's id,
+#   source sha and checksum; it publishes the apple job's xcframework and bindings as the
+#   prerelease cmux-mobile-ffi-<source sha> and pins it in
+#   Packages/Shared/CmuxMobileFFI, which ios/CmuxiOS links. The rust job checks
+#   the pin (scripts/cmux-next/check-mobile-ffi-pin.sh) on feat-cmux-next.
+#
+# The AAR is still an artifact only; GitHub Packages for it is a later slice.
 name: cmux-mobile-ffi
 
+#
+# CI cut 2026-11-24 (goal ci-runner-min-per-day-50k): pull requests no longer run this advisory check; it gated
+# nothing (no ruleset requires it, land-judge skips "(advisory)" names). Landings on feat-cmux-next and dispatch
+# still run it, so a red shows up on base. The "(advisory)" name and pull_request conditions below stay inert.
 on:
   push:
     branches:
@@ -33,8 +43,14 @@ on:
       - "cmux-tui/rust-toolchain.toml"
       - "cmux-tui/crates/cmux-terminal-sizing/**"
       - "cmux-tui/crates/cmux-mobile-core/**"
+      - "cmux-tui/crates/cmux-feed-push-core/**"
+      - "cmux-tui/crates/cmux-cloud-config/**"
       - "cmux-tui/crates/cmux-mobile-ffi/**"
       - "cmux-tui/crates/cmux-cloud-wire/**"
+      # The rest of the published library's inputs (check-mobile-ffi-pin.sh --list-inputs).
+      - "cmux-tui/crates/cmux-rd-screen/**"
+      - "cmux-tui/crates/cmux-relay-snapshot/**"
+      - "cmux-tui/crates/cmux-deadline/**"
       - "schemas/terminal-sizing/**"
       # The generated wire types (cmux-cloud-wire) and their vector gate.
       - "backend/catalog/cloud-operations.json"
@@ -44,6 +60,14 @@ on:
       - "schemas/ownership-mirror/**"
       - "backend/packages/ownership/src/**"
       - "backend/packages/ownership/scripts/export-mirror-vectors.ts"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/ios-sim-runtime-pin.txt"
+      - "scripts/ci/ios_sim_runtime.py"
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/ci/warnings_policy.py"
+      - "scripts/cmux-next/check-mobile-ffi-pin.sh"
+      - "scripts/cmux-next/publish-mobile-ffi-repin.sh"
+      - "scripts/select-ci-xcode.sh"
   workflow_dispatch:
     inputs:
       ref:
@@ -54,25 +78,39 @@ on:
 
 concurrency:
   group: cmux-mobile-ffi-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/feat-cmux-next' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/feat-cmux-next' }}
 
 permissions: {}
 
 env:
+  # Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
+  # keep them errors. scripts/ci/warnings_policy.py.
+  CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CARGO_TERM_COLOR: always
   # Every job installs the toolchain pinned in cmux-tui/rust-toolchain.toml.
   CMUX_MOBILE_FFI_CRATE: cmux-mobile-ffi
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-mobile-ffi
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   rust:
-    name: rust (fmt, clippy, tests)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || !startsWith(vars.LINUX_RUNNER, 'blacksmith-') && vars.LINUX_RUNNER || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}
+    name: rust (fmt, clippy, tests)${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
@@ -83,18 +121,40 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui
-          key: cmux-mobile-ffi-rust
+          key: cmux-mobile-ffi-rust-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Generated wire types match the catalog
         working-directory: backend/packages/protocol
         run: bun scripts/export-rust-client.ts --check
+
+      # feat-cmux-next only: a pin behind the sources is the normal state for
+      # the hour after an FFI push (this run publishes and re-pins it), so
+      # --stale-grace passes it with a note and fails it once it stays behind.
+      - name: Check the mobile FFI pin
+        if: ${{ github.ref == 'refs/heads/feat-cmux-next' && inputs.ref == '' }}
+        run: bash scripts/cmux-next/check-mobile-ffi-pin.sh --verify-release --stale-grace 5400
 
       - name: rustfmt
         working-directory: cmux-tui
@@ -102,21 +162,29 @@ jobs:
 
       - name: clippy
         working-directory: cmux-tui
-        run: cargo clippy --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire --all-targets -- -D warnings
+        run: python3 "$GITHUB_WORKSPACE/scripts/ci/warnings_policy.py" run -- cargo clippy --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire --all-targets --keep-going -- -D warnings
 
       - name: Rust tests (fixtures included)
         working-directory: cmux-tui
-        run: cargo test --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
+        run: |
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
+          cargo test --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
 
   apple:
     name: apple (xcframework, Swift tests)
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15 }}
     timeout-minutes: 60
     permissions:
       contents: read
+    outputs:
+      tag: ${{ steps.assemble.outputs.tag }}
+      checksum: ${{ steps.assemble.outputs.checksum }}
+      source: ${{ steps.assemble.outputs.source }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
@@ -128,6 +196,10 @@ jobs:
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          # Installed with the toolchain: a read-only shared toolchain volume without them makes this job use a
+          # private RUSTUP_HOME (run 47560008107), and the target add below then finds them installed.
+          targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Install Apple targets
         run: |
@@ -141,9 +213,12 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui
-          key: cmux-mobile-ffi-apple
+          key: cmux-mobile-ffi-apple-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: Build static libraries
         working-directory: cmux-tui
@@ -182,6 +257,7 @@ jobs:
           cp "$out/CmuxMobileFFI.swift" "$sources/"
 
       - name: Assemble xcframework
+        id: assemble
         run: |
           set -euo pipefail
           # Static frameworks, not bare libraries: bare-library slices copy
@@ -249,8 +325,20 @@ jobs:
           find "$xcf" -exec touch -t 198001010000 {} +
           (cd "$out" && ditto -c -k --keepParent "$name.xcframework" "$name.xcframework.zip")
           checksum="$(shasum -a 256 "$out/$name.xcframework.zip" | awk '{print $1}')"
-          printf '%s  %s\n' "$checksum" "$name.xcframework.zip" > "$out/SHA256SUMS"
+          # The release assets beside the zip: the bindings generated from this
+          # build (they must match the library: uniffi checks its contract
+          # version and checksums at load), and the source commit.
+          cp "$gen/CmuxMobileFFI.swift" "$out/CmuxMobileFFI.swift"
+          source="$(git rev-parse HEAD)"
+          printf '%s\n' "$source" > "$out/SOURCE_SHA"
+          bindings="$(shasum -a 256 "$out/CmuxMobileFFI.swift" | awk '{print $1}')"
+          printf '%s  %s\n%s  %s\n' "$checksum" "$name.xcframework.zip" "$bindings" CmuxMobileFFI.swift > "$out/SHA256SUMS"
           echo "xcframework sha256: $checksum"
+          {
+            echo "tag=cmux-mobile-ffi-$source"
+            echo "checksum=$checksum"
+            echo "source=$source"
+          } >> "$GITHUB_OUTPUT"
           mkdir -p cmux-tui/crates/cmux-mobile-ffi/swift/build
           cp -R "$xcf" cmux-tui/crates/cmux-mobile-ffi/swift/build/
 
@@ -290,9 +378,9 @@ jobs:
                   awk '$2 == "T" && $3 ~ /^_(uniffi|ffi)_cmux_mobile_ffi_/ { print substr($3, 2) }' | sort -u
               )
               {
-                printf 'extern void %s(void);\n' "${symbols[@]}"
+                printf 'extern void %s(void);\n' ${symbols[@]+"${symbols[@]}"}
                 echo 'int main(void) { const void *volatile p[] = {'
-                printf '  (const void *)&%s,\n' "${symbols[@]}"
+                printf '  (const void *)&%s,\n' ${symbols[@]+"${symbols[@]}"}
                 echo '  0 }; return p[0] == 0; }'
               } > "$work/$slice.c"
               echo 'int main(void) { return 0; }' > "$work/empty.c"
@@ -312,22 +400,43 @@ jobs:
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: swift test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Swift fixture tests (iOS simulator slice)
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
           set -euo pipefail
-          udid="$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = sorted(
-              (runtime, device["udid"])
-              for runtime, items in devices.items()
-              if ".SimRuntime.iOS-" in runtime
-              for device in items
-              if device["name"].startswith("iPhone")
-          )
-          print(found[-1][1] if found else "")
+          # A pool Mac can lack the iOS runtime for the pinned Xcode, or hold it with no iPhone
+          # device (run 46481369884: "no available iPhone simulator"). Install the
+          # platform as ios-e2e.yml does, and create an iPhone when none exists, instead of
+          # failing the publish chain on the host it landed on.
+          xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+          # The runtime and iPhone type come from scripts/ci/ios_sim_runtime.py --prefer-pin: the
+          # fleet's pinned runtime when the host has it, else the newest. A host with iOS 27 beside
+          # the pin runs the pin, as ios-e2e.yml and first-user-journey-ios.yml do (tests/test_ios_sim_runtime.py).
+          read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes \
+            | python3 -I "$GITHUB_WORKSPACE/scripts/ci/ios_sim_runtime.py" --prefer-pin)
+          # A stock iPhone of that type the host already has on that runtime, else a new one. Never another type (such as
+          # the two-display iPhone Duo the helper skips), and never another job's own simulator (cmux-e2e-*, fuj-*,
+          # cmux-next-ios-sim-*: each deletes its device when its job ends), so the name starts with iPhone too.
+          udid="$(xcrun simctl list devices available -j | RUNTIME="$runtime" DEVTYPE="$devtype" python3 -I -c '
+          import json, os, sys
+          devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+          print(next((d["udid"] for d in devices
+                      if d.get("deviceTypeIdentifier") == os.environ["DEVTYPE"] and d.get("name", "").startswith("iPhone")), ""))
           ')"
+          if [[ -z "$udid" ]]; then
+            echo "no $devtype on $runtime; creating one"
+            udid="$(xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime")"
+            # The step's own simulator goes when the step ends, as billing.yml's does; a stock one stays.
+            trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" || true' EXIT
+            trap 'exit 143' TERM
+            trap 'exit 130' INT
+          fi
           if [[ -z "$udid" ]]; then
             echo "::error::no available iPhone simulator on this runner" >&2
             exit 1
@@ -338,8 +447,23 @@ jobs:
           print("CmuxMobileFFI-Package" if "CmuxMobileFFI-Package" in schemes else "CmuxMobileFFI")
           ')"
           echo "simulator $udid, scheme $scheme"
+          # Boot the iPhone before xcodebuild does, three tries: CoreSimulator on a busy host can
+          # drop the boot ("Unable to boot the Simulator ... SimLaunchHostService: Connection
+          # invalid", exit 65 in 18 s), and xcodebuild never tries a second time. Between tries
+          # the device is shut down so the next boot starts clean.
+          booted=0
+          for try in 1 2 3; do
+            if xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then booted=1; break; fi
+            echo "::warning::simulator $udid did not boot (try $try of 3); shutting it down and trying again"
+            xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
+            sleep $((try * 5))
+          done
+          if [[ "$booted" != 1 ]]; then
+            echo "::error::simulator $udid did not boot in 3 tries; the host's CoreSimulator is unwell" >&2
+            exit 1
+          fi
           xcodebuild test -scheme "$scheme" -destination "id=$udid" \
-            -derivedDataPath "$RUNNER_TEMP/dd-sim" CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP}/dd-sim" CODE_SIGNING_ALLOWED=NO
 
       - name: Link the iOS device slice
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
@@ -351,22 +475,25 @@ jobs:
           print("CmuxMobileFFI-Package" if "CmuxMobileFFI-Package" in schemes else "CmuxMobileFFI")
           ')"
           xcodebuild build-for-testing -scheme "$scheme" -destination "generic/platform=iOS" \
-            -derivedDataPath "$RUNNER_TEMP/dd-device" CODE_SIGNING_ALLOWED=NO
+            -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP}/dd-device" CODE_SIGNING_ALLOWED=NO
 
       - name: Upload xcframework
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: CmuxMobileFFIFFI.xcframework
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           path: |
             ${{ runner.temp }}/xcframework/CmuxMobileFFIFFI.xcframework.zip
             ${{ runner.temp }}/xcframework/SHA256SUMS
+            ${{ runner.temp }}/xcframework/SOURCE_SHA
+            ${{ runner.temp }}/xcframework/CmuxMobileFFI.swift
             ${{ runner.temp }}/uniffi-swift
           if-no-files-found: error
 
   android:
     name: android (cargo-ndk, AAR, Kotlin tests)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || !startsWith(vars.LINUX_RUNNER, 'blacksmith-') && vars.LINUX_RUNNER || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && (github.event_name != 'pull_request') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -376,15 +503,18 @@ jobs:
       GRADLE_VERSION: "8.13"
       GRADLE_SHA256: 20f1b1176237254a6fc204d8434196fa11a4cfb387567519c61556e8710aed78
       ANDROID_PLATFORM: "24"
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: ${{ inputs.ref || github.sha }}
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: aarch64-linux-android x86_64-linux-android
 
       - name: Install Android targets
         run: rustup target add aarch64-linux-android x86_64-linux-android
@@ -392,9 +522,12 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          save-if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+          # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
+          add-rust-environment-hash-key: false
           cache-bin: false
           workspaces: cmux-tui
-          key: cmux-mobile-ffi-android
+          key: cmux-mobile-ffi-android-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
@@ -414,9 +547,16 @@ jobs:
           ndk-version: ${{ env.NDK_VERSION }}
           add-to-path: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install cargo-ndk and Gradle
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
           zip="$RUNNER_TEMP/gradle-$GRADLE_VERSION-bin.zip"
           curl --proto '=https' --tlsv1.2 -fsSL -o "$zip" \
@@ -429,6 +569,7 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p "$CMUX_MOBILE_FFI_CRATE" --lib
           out="$RUNNER_TEMP/uniffi-kotlin"
           rm -rf "$out"
@@ -443,6 +584,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           set -euo pipefail
+          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo ndk -t arm64-v8a -t x86_64 --platform "$ANDROID_PLATFORM" -o "$RUNNER_TEMP/jniLibs" \
             build --locked --release -p "$CMUX_MOBILE_FFI_CRATE" --lib
           find "$RUNNER_TEMP/jniLibs" -type f -name '*.so' -print
@@ -494,9 +636,43 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-mobile-ffi-android
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           path: |
             ${{ runner.temp }}/aar
             ${{ runner.temp }}/jniLibs
             ${{ runner.temp }}/uniffi-kotlin
           if-no-files-found: error
+
+  release:
+    name: release
+    needs: apple
+    # The branch tip only (no `ref` input): the tag names the commit this run is for.
+    if: ${{ !cancelled() && needs.apple.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs.ref == '' }}
+    # Called in this run, not dispatched: `gh workflow run` spends the
+    # repository's shared Actions installation REST budget, which every base
+    # build found spent (HTTP 403 on all six tries, run 46205839614; a 404
+    # before the file was registered, run 46195253810). A local workflow_call
+    # needs no API call and no registration, and the called publish downloads
+    # this run's artifact without one.
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/cmux-mobile-ffi-release.yml
+    with:
+      run_id: ${{ format('{0}', github.run_id) }}
+      source: ${{ needs.apple.outputs.source }}
+      checksum: ${{ needs.apple.outputs.checksum }}
+    # The base pin's push identity (repo-level, not signing material), and the
+    # FFI release App credentials by name only. A called workflow's secrets are
+    # what its caller passes; a passed name that the called job's own
+    # environment also holds takes that environment's value. This job has no
+    # environment and the credentials live only in ffi-release, so here they
+    # are empty: the value exists only inside the called publish and repin jobs,
+    # on feat-cmux-next (the environment's branch policy). Not passed, the
+    # called job's secrets.CMUX_FFI_RELEASE_APP_ID is "" and the publish fails
+    # with no app-id (runs 46247187514, 46298962770).
+    secrets:
+      CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+      CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+      CMUX_FFI_RELEASE_APP_ID: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
+      CMUX_FFI_RELEASE_APP_KEY: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}

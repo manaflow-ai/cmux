@@ -28,7 +28,7 @@ impl ImagePasteRequest {
         // terminal attachment. Fence detach/replacement through the shared lifecycle.
         let _lifecycle = mux.lock_client_sizing_lifecycle();
         let stream = mux
-            .control_clients
+            .control_clients()
             .view_stream(client, surface_id, &lease)
             .map_err(|_| anyhow::anyhow!("image-link-unavailable"))?;
         anyhow::ensure!(stream.is_some(), "image-link-unavailable");

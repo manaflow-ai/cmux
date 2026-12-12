@@ -56,7 +56,7 @@ run() { # <cache> [ensure-cef args...] -> output; status in $status
 
 run "$TMP/cache1"
 [[ "$status" == 0 ]] || { printf 'the store did not serve the engine (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
-grep -q 'controller artifact store' <<<"$out" || { printf 'no store download:\n%s\n' "$out" >&2; exit 1; }
+grep -q 'controller artifact store' < <(printf '%s\n' "$out") || { printf 'no store download:\n%s\n' "$out" >&2; exit 1; }
 [[ "$(cat "$TMP/cache1/$version/.verified")" == "$sha" ]] || { echo "cache entry not verified" >&2; exit 1; }
 
 # An ARM-only release can keep the existing Intel archive. Its directory and
@@ -80,7 +80,7 @@ cp "$TMP/arm-manifest.json" "$TMP/manifest.json"
 cp "$TMP/bad.tar.xz" "$TMP/serve"
 run "$TMP/cache2"
 [[ "$status" == 1 ]] || { printf 'wrong bytes were accepted (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
-grep -q 'checksum mismatch' <<<"$out" || { printf 'no checksum refusal:\n%s\n' "$out" >&2; exit 1; }
+grep -q 'checksum mismatch' < <(printf '%s\n' "$out") || { printf 'no checksum refusal:\n%s\n' "$out" >&2; exit 1; }
 [[ ! -e "$TMP/cache2/$version" ]] || { echo "a mismatched archive left a cache entry" >&2; exit 1; }
 
 # CMUX_CEF_NO_STORE=1 skips the store.
@@ -89,7 +89,7 @@ status=0
 out=$(env -u GH_TOKEN -u GITHUB_TOKEN PATH=/usr/bin:/bin CMUX_CEF_MANIFEST="$TMP/manifest.json" \
   CMUX_CEF_CACHE_DIR="$TMP/cache3" CMUX_CEF_NO_R2=1 CMUX_CEF_NO_STORE=1 CMUX_CEF_STORE_URL="http://127.0.0.1:$port" \
   bash "$ROOT/scripts/cmux-next/ensure-cef.sh" 2>&1) || status=$?
-[[ "$status" == 1 ]] && ! grep -q 'controller artifact store' <<<"$out" || { printf 'CMUX_CEF_NO_STORE=1 still used the store:\n%s\n' "$out" >&2; exit 1; }
+[[ "$status" == 1 ]] && ! grep -q 'controller artifact store' < <(printf '%s\n' "$out") || { printf 'CMUX_CEF_NO_STORE=1 still used the store:\n%s\n' "$out" >&2; exit 1; }
 # A traced run (bash -x, as a debugging agent runs it) never prints the signed URL: it is a
 # read capability for the archive.
 cp "$TMP/good.tar.xz" "$TMP/serve"
@@ -98,8 +98,33 @@ out=$(env -u GH_TOKEN -u GITHUB_TOKEN PATH=/usr/bin:/bin CMUX_CEF_MANIFEST="$TMP
   CMUX_CEF_CACHE_DIR="$TMP/cache4" CMUX_CEF_NO_R2=1 CMUX_CEF_STORE_URL="http://127.0.0.1:$port" \
   bash -x "$ROOT/scripts/cmux-next/ensure-cef.sh" 2>&1) || status=$?
 [[ "$status" == 0 ]] || { printf 'traced run failed (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
-if grep -E 'X-Amz-Signature|X-Amz-Credential' <<<"$out" >/dev/null; then
+if grep -E 'X-Amz-Signature|X-Amz-Credential' < <(printf '%s\n' "$out") >/dev/null; then
   echo "a traced run printed the signed URL" >&2; exit 1
 fi
-grep -q '^+' <<<"$out" || { echo "the run was not traced" >&2; exit 1; }
+grep -q '^+' < <(printf '%s\n' "$out") || { echo "the run was not traced" >&2; exit 1; }
+# No address is built in: with no CMUX_CEF_STORE_URL, CMUX_CI_CONTROLLER, fleet client config or env
+# file line (a contributor's machine), the store is skipped and nothing dials a team host.
+cp "$TMP/good.tar.xz" "$TMP/serve"
+mkdir -p "$TMP/home-none" "$TMP/home-client/.local/share/cmux-fleet-client" "$TMP/home-envfile/.secrets"
+printf '{"controller": "http://127.0.0.1:%s"}\n' "$port" > "$TMP/home-client/.local/share/cmux-fleet-client/client.json"
+printf 'CMUX_CEF_R2_ACCOUNT_ID=x\nCMUX_CEF_STORE_URL="http://127.0.0.1:%s"\n' "$port" > "$TMP/home-envfile/.secrets/cmux-cef.env"
+run_home() { # <home> <cache> [VAR=value...] -> output; status in $status
+  local home="$1" cache="$2"
+  shift 2
+  status=0
+  out=$(env -u GH_TOKEN -u GITHUB_TOKEN -u CMUX_CEF_STORE_URL -u CMUX_CI_CONTROLLER -u CMUX_FLEET_CLIENT_CONFIG \
+    -u CMUX_CEF_R2_ENV_FILE PATH=/usr/bin:/bin HOME="$home" CMUX_CEF_MANIFEST="$TMP/manifest.json" \
+    CMUX_CEF_CACHE_DIR="$cache" CMUX_CEF_NO_R2=1 "$@" bash "$ROOT/scripts/cmux-next/ensure-cef.sh" 2>&1) || status=$?
+}
+run_home "$TMP/home-none" "$TMP/cache5"
+[[ "$status" == 1 ]] && ! grep -q 'controller artifact store' < <(printf '%s\n' "$out") || { printf 'no configured store still used one:\n%s\n' "$out" >&2; exit 1; }
+for source in client envfile ci; do
+  case "$source" in
+    client) run_home "$TMP/home-client" "$TMP/cache-$source" ;;
+    envfile) run_home "$TMP/home-envfile" "$TMP/cache-$source" ;;
+    ci) run_home "$TMP/home-none" "$TMP/cache-$source" CMUX_CI_CONTROLLER="http://127.0.0.1:$port" ;;
+  esac
+  [[ "$status" == 0 ]] && grep -q 'controller artifact store' < <(printf '%s\n' "$out") ||
+    { printf 'the store from the %s source was not used (exit %s):\n%s\n' "$source" "$status" "$out" >&2; exit 1; }
+done
 printf 'ensure-cef store tests: ok\n'

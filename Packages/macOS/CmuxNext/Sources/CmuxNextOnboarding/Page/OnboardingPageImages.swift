@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextBrowserImport
 import CmuxNextCompat
+import CmuxNextDesign
 import CmuxNextIcons
 import Observation
 
@@ -15,7 +16,21 @@ final class OnboardingPageImages {
 
     private var drawn: [String: Image] = [:]
     @ObservationIgnored private var pending: Set<String> = []
+    @ObservationIgnored private var installedBrowserCache: [String: URL?] = [:]
     @ObservationIgnored private let grantIcons = ComputerUseGrantIcon.Cache()
+
+    /// Resolves the installed `.app` bundle for `browser` using the same bundle-id and
+    /// `/Applications` + `~/Applications` lookup as `BrowserSourceDetector`; returns nil when
+    /// only a leftover profile folder exists on disk.
+    func installedBrowserURL(_ browser: ImportBrowser, appURL: URL?) -> URL? {
+        if let appURL { return appURL }
+        if let cached = installedBrowserCache[browser.rawValue] { return cached }
+        let resolved = browser.bundleIDs.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+            ?? browser.appNames.lazy.compactMap(ImportEnvironment.applicationNamed).first
+            ?? ImportEnvironment.applicationNamed(browser.displayName)
+        installedBrowserCache[browser.rawValue] = resolved
+        return resolved
+    }
 
     /// The agent's mark (`AgentSignInSource.agentIcon`, a template image at 24 pt); the generic glyph without one.
     func agent(_ agent: OnboardingAgent, source: (any AgentSignInSource)?) -> Image? {
@@ -28,12 +43,13 @@ final class OnboardingPageImages {
         return encode(key, side: 24, template: mark == nil || image.isTemplate) { NSImage(cgImage: bitmap, size: .zero) }
     }
 
-    /// The browser's app icon at 30 pt: its app, else one with its bundle id, else the generic glyph.
+    /// The browser's app icon at 30 pt: its app, else one with its bundle id or app name, else the generic glyph.
     func browser(_ browser: ImportBrowser, appURL: URL?) -> Image? {
         let key = "browser:\(browser.rawValue):\(appURL?.path ?? "")"
         if let image = drawn[key] { return image }
         guard !pending.contains(key) else { return nil }
         let bundleIDs = browser.bundleIDs
+        let appNames = browser.appNames
         let name = browser.displayName
         let generic = Self.bitmap(NSImage.icon(.browser, size: 30), side: 30)
         return encode(key, side: 30) {
@@ -43,8 +59,11 @@ final class OnboardingPageImages {
                     return NSWorkspace.shared.icon(forFile: url.path)
                 }
             }
-            let conventional = "/Applications/\(name).app"
-            if FileManager.checked.fileExists(atPath: conventional) { return NSWorkspace.shared.icon(forFile: conventional) }
+            for candidate in appNames + [name] {
+                if let url = ImportEnvironment.applicationNamed(candidate) {
+                    return NSWorkspace.shared.icon(forFile: url.path)
+                }
+            }
             return generic.map { NSImage(cgImage: $0, size: .zero) }
         }
     }
@@ -56,7 +75,7 @@ final class OnboardingPageImages {
         return encode(key, side: 16) { (try? Data(blockingContentsOf: url)).flatMap(NSImage.init(data:)) }
     }
 
-    /// The helper app's icon at 96 pt, or cmux's own until the helper is found on disk.
+    /// The helper app's icon at 96 pt (Computer Use's tile, ``ComputerUseAppIcon``), or cmux's own until the helper is found on disk.
     func helper(_ url: URL?) -> Image? {
         let key = "helper:\(url?.path ?? "")"
         if let image = drawn[key] { return image }
@@ -64,7 +83,7 @@ final class OnboardingPageImages {
         let fallback = Self.bitmap(NSApp.applicationIconImage, side: 96)
         return encode(key, side: 96) {
             guard let url, FileManager.checked.fileExists(atPath: url.path) else { return fallback.map { NSImage(cgImage: $0, size: .zero) } }
-            return NSWorkspace.shared.icon(forFile: url.path)
+            return ComputerUseAppIcon.image(forApp: url)
         }
     }
 
@@ -87,7 +106,10 @@ final class OnboardingPageImages {
             case .symbol(let name):
                 let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
                     .withSymbolConfiguration(.init(pointSize: 40, weight: .regular))
-                guard let bitmap = symbol.flatMap({ Self.bitmap($0, side: side) }) else { return }
+                // At its own proportions, as large as the System Settings icon's tile beside it: drawn into the
+                // square, `camera.viewfinder` (wider than tall) came out stretched and filled the whole side.
+                guard let bitmap = symbol.flatMap({ Self.centered($0, side: side, fit: ComputerUseGrantIcon.symbolFit) })
+                else { return }
                 _ = encode(key, side: side, template: true) { NSImage(cgImage: bitmap, size: .zero) }
             }
         }
@@ -109,6 +131,21 @@ final class OnboardingPageImages {
             drawn[key] = image
         }
         return nil
+    }
+
+    /// `image` at its own aspect ratio, scaled to fit a `fit`-point square and centered in a `side`-point one, as a
+    /// bitmap at 2x, to draw off the main thread.
+    private static func centered(_ image: NSImage, side: CGFloat, fit: CGFloat) -> CGImage? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(fit / size.width, fit / size.height)
+        let drawn = NSSize(width: size.width * scale, height: size.height * scale)
+        let canvas = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            image.draw(in: NSRect(x: (side - drawn.width) / 2, y: (side - drawn.height) / 2, width: drawn.width, height: drawn.height))
+            return true
+        }
+        canvas.isTemplate = image.isTemplate
+        return bitmap(canvas, side: side)
     }
 
     /// A main-actor image (a symbol, an agent mark) as a bitmap at `side` points (2x), to draw off the main thread.

@@ -128,3 +128,65 @@ fn a_taken_name_counts_on_from_two() {
 fn titles_compare_trimmed_and_case_insensitively() {
     assert_eq!(pick(&[" cloud machine "]), "Cloud Machine 2");
 }
+
+fn named(taken: &[&str], base: &str) -> String {
+    let taken: Vec<String> = taken.iter().map(|title| (*title).to_owned()).collect();
+    folder_default_name(&taken, base)
+}
+
+/// Leo, 2026-12-03, on a move chip that said "Cloud Machine 7": "why is it called cloud machine 7
+/// anyways". A machine made for a chat is named after the chat's repo or folder.
+#[test]
+fn a_chats_machine_is_named_after_its_folder_then_counts_on_from_two() {
+    assert_eq!(named(&[], "cmux"), "cmux");
+    assert_eq!(named(&["Cloud Machine", "leo-workspace"], "cmux"), "cmux");
+    assert_eq!(named(&["cmux"], "cmux"), "cmux 2");
+    assert_eq!(named(&[" CMUX ", "cmux 2"], "cmux"), "cmux 3");
+    assert_eq!(named(&["cmux", "cmux 3"], "cmux"), "cmux 2", "the first free number");
+}
+
+#[test]
+fn no_folder_keeps_the_numbered_name() {
+    let candidates: Vec<String> = ["Cloud Machine", "Cloud Machine 2"].map(str::to_owned).to_vec();
+    let taken = vec!["Cloud Machine".to_owned()];
+    assert_eq!(default_name_for(&taken, &candidates, None).as_deref(), Some("Cloud Machine 2"));
+    assert_eq!(
+        default_name_for(&taken, &candidates, Some("relative")).as_deref(),
+        Some("Cloud Machine 2")
+    );
+    assert_eq!(
+        default_name_for(
+            &taken,
+            &candidates,
+            Some("/nonexistent-cloud-machine-name/leo-workspace")
+        )
+        .as_deref(),
+        Some("leo-workspace")
+    );
+}
+
+#[test]
+fn a_persons_resume_dials_on_the_first_started_record_not_on_the_starts_answer() {
+    let mut waking = machine(Status::Paused);
+    waking.pending_change = Some(Status::Starting);
+    // The platform still reads it paused: a dial would be refused, so it keeps waiting.
+    assert_eq!(resume_dial(&waking, true), ResumeDial { dial: false, waiting: true });
+    // The first record that reads it started dials, the start's answer still out (cmux#66354).
+    let mut started = machine(Status::Starting);
+    started.pending_change = Some(Status::Starting);
+    assert_eq!(resume_dial(&started, true), ResumeDial { dial: true, waiting: false });
+    assert_eq!(
+        resume_dial(&machine(Status::Running), true),
+        ResumeDial { dial: true, waiting: false }
+    );
+    // A start that rolled back (paused, no change shown) stops waiting without a dial.
+    assert_eq!(
+        resume_dial(&machine(Status::Paused), true),
+        ResumeDial { dial: false, waiting: false }
+    );
+    // Nothing waits: nothing dials.
+    assert_eq!(
+        resume_dial(&machine(Status::Running), false),
+        ResumeDial { dial: false, waiting: false }
+    );
+}

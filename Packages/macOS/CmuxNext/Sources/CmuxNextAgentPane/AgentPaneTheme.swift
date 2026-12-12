@@ -1,5 +1,6 @@
 import CmuxNextDesign
 import Foundation
+import WebKit
 
 /// The page's theme (`window.cmuxAcpmuxBridge.applyTheme`, the TypeScript
 /// `AgentSessionTheme`) derived from the Ghostty-based `ThemeTokens`, so the
@@ -21,7 +22,7 @@ enum AgentPaneTheme {
         let page = pageColor(tokens, surface: surface)
         var opaquePage = tokens.contentBackground
         opaquePage.alpha = 1
-        return [
+        var values: [String: any Sendable] = [
             "isDark": tokens.isDark,
             "pageBackground": css(page),
             "surfaceBackground": css(page),
@@ -38,14 +39,16 @@ enum AgentPaneTheme {
             "borders": Borders.current.mode.rawValue,
             // Transcript response focus outlines follow the same optional focus-ring setting.
             "focusRingEnabled": DesignSettings.shared.focusRing.enabled,
+            // appearance.agentSignature: the running line draws the agent's dot glyph (off by default).
+            "agentSignature": DesignSettings.shared.agentSignature,
             // Debug Settings agentPane.debug.turnActionsPlacement, pushed with the theme so open
             // transcript footers follow the setting without reloading the page.
             "turnActionsPlacement": AgentPaneTunables.turnActionsPlacement.value.rawValue,
-            // Debug Settings agentPane.debug.subagentTray (AgentPaneTunables+SubagentTray.swift).
-            "subagentTray": AgentPaneTunables.subagentTray.value,
             "text": css(tokens.textPrimary),
             "mutedText": css(tokens.textSecondary),
             "softText": css(tokens.textTertiary),
+            // The tool rows' ink never drops below text contrast (ThemeTokens.toolRowInkFloor), in whole percent.
+            "toolRowInkFloor": "\(Int((tokens.toolRowInkFloor * 100).rounded(.up)))%",
             "accent": css(tokens.accent),
             "onAccent": css(tokens.onAccent),
             "accentSoft": css(tokens.selectionFill),
@@ -75,7 +78,14 @@ enum AgentPaneTheme {
             "statusIndicators": motion.reduceMotion || DesignSettings.shared.statusIndicator.animation == .static ? "static" : "animated",
             // How agent work shows on the transcript's running rows (`data-working-look`).
             "workingLook": StatusWorkingLook.tunable.value.rawValue,
+            // appearance.homeCardStyle: how Home's and the New Tab page's cards draw (`data-home-cards`).
+            "homeCardStyle": DesignSettings.shared.homeCardStyle.rawValue,
         ]
+        // The theme file's slot variants as the daemon resolved them (theme.ts configureThemeSlots);
+        // none sends no `slots` key, so every slot keeps its default.
+        let slots = DesignSettings.shared.themeSlots
+        if !slots.isEmpty { values["slots"] = slots }
+        return values
     }
 
     /// The page's background: the content background where panes paint it
@@ -129,6 +139,26 @@ enum AgentPaneTheme {
     @MainActor static func pageBackground(_ tokens: ThemeTokens, surface: SurfaceKind,
                                           backgrounds: SurfaceBackgrounds = ThemeScope.app.surfaceBackgrounds) -> ThemeRGB {
         WebTheme.pageBackground(tokens, surface: surface, backgrounds: pageBackgrounds(tokens, surface: surface, backgrounds: backgrounds))
+    }
+
+    /// Marker on legacy WebKit document-start theme scripts so ``refreshLegacyDocumentStartTheme``
+    /// replaces only it without disturbing other user scripts on theme or surface changes.
+    static let legacyDocumentStartThemeMarker = "/*cmux-legacy-doc-theme*/"
+
+    /// Installs or replaces the surface-aware document-start theme script on a legacy `WKWebView` so
+    /// first load and reloads never flash an opaque or stale theme.
+    @MainActor static func refreshLegacyDocumentStartTheme(in webView: WKWebView, tokens: ThemeTokens,
+                                                           surface: SurfaceKind, backgrounds: SurfaceBackgrounds) {
+        let controller = webView.configuration.userContentController
+        let source = legacyDocumentStartThemeMarker + webTheme(tokens, surface: surface, backgrounds: backgrounds).applyScript
+        let existing = controller.userScripts
+        if existing.contains(where: { $0.source == source }) { return }
+        let kept = existing.filter { !$0.source.hasPrefix(legacyDocumentStartThemeMarker) }
+        if kept.count != existing.count {
+            controller.removeAllUserScripts()
+            for script in kept { controller.addUserScript(script) }
+        }
+        controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     /// `backgrounds` as the page of `surface` gets them: the New Tab page is clear unless it has its own.

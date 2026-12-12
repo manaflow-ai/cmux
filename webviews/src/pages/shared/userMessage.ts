@@ -14,8 +14,8 @@ export const OWNER_SENTENCE = true;
  *  sends a localized sentence. */
 export type ErrorSentences = Readonly<Record<string, string | typeof OWNER_SENTENCE>>;
 
-/** Codes every page means the same thing by: the link to cmux is down, this cmux lacks the op, or
- *  an agent (a harness profile) already has the name. */
+/** Codes every page means the same thing by: the link to cmux is down, this cmux lacks the op, an
+ *  agent (a harness profile) already has the name, or cmux models cannot be listed or added. */
 const SHARED: Readonly<Record<string, string>> = {
   "cmux.protocol.closed": "error.disconnected",
   "cmux.protocol.unavailable": "error.disconnected",
@@ -23,7 +23,17 @@ const SHARED: Readonly<Record<string, string>> = {
   unreachable: "error.disconnected",
   timeout: "error.disconnected",
   "cmux.protocol.unknown_op": "error.unsupported",
+  "cmux.agents.unavailable": "error.disconnected",
+  "cmux.agents.unsupported": "error.unsupported",
   "cmux.agents.exists": "error.agentExists",
+  // cmux models (an endpoint at cmux's model router): acpmux's `harness.cmux_models_*` reasons.
+  "cmux.agents.cmux_models_signed_out": "error.cmuxModelsSignedOut",
+  "cmux.agents.cmux_models_off": "error.cmuxModelsOff",
+  "cmux.agents.cmux_models_empty": "error.cmuxModelsEmpty",
+  // retry-prompt-ok: both answer the person's own add of a cmux models endpoint (its model list check),
+  // which only they redo; busy is the router's rate limit, which they wait out.
+  "cmux.agents.cmux_models_busy": "error.cmuxModelsBusy",
+  "cmux.agents.cmux_models_down": "error.cmuxModelsDown",
 };
 
 let local: Record<string, string> | undefined;
@@ -39,7 +49,9 @@ function text(key: string): string {
 
 /** The sentence to show for `error`: the page's own sentence for its code, the owner's when the
  *  page marks that code ``OWNER_SENTENCE``, a shared sentence for a lost link or a missing op,
- *  else "Something went wrong. Try again." */
+ *  else "Something went wrong. Try again." A lost link's sentence names no "try again": a page that
+ *  reads asks again on its own (agent-session/acpmux/autoRetry.ts).
+ *  retry-prompt-ok: these sentences answer the person's own action (a save, a run, a change), which only they redo. */
 export function userMessage(error: unknown, sentences: ErrorSentences = {}): string {
   const code = typeof (error as { code?: unknown } | null)?.code === "string" ? (error as { code: string }).code : "";
   const own = code ? sentences[code] : undefined;

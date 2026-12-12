@@ -87,6 +87,20 @@ struct EveryBrowserDetectionTests {
         #expect(chrome.profiles.allSatisfy { $0.availability(of: .cookies) == .available })
     }
 
+    @Test func chromeDataUsesNameLookupWhenBundleIDLookupFails() throws {
+        let home = try Home()
+        try home.chromium("\(Self.support)/Google/Chrome")
+        let chrome = URL(filePath: "/Applications/Google Chrome.app", directoryHint: .isDirectory)
+        let environment = ImportEnvironment(
+            homeDirectory: home.url,
+            locateApp: { _ in nil },
+            locateAppNamed: { $0 == "Google Chrome" ? chrome : nil }
+        )
+
+        let source = try #require(BrowserSourceDetector(environment: environment).detect().first { $0.browser == .chrome })
+        #expect(source.appURL == chrome)
+    }
+
     @Test func operaKeepsItsProfileInTheDataFolder() throws {
         let home = try Home()
         try home.chromium("\(Self.support)/com.operasoftware.Opera", profiles: [""])
@@ -112,6 +126,23 @@ struct EveryBrowserDetectionTests {
                              "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"])
         let safari = try #require(Self.detect(home).first { $0.browser == .safari })
         #expect(safari.profiles.first?.availability(of: .cookies) == .available)
+    }
+
+    /// A `cmux app try` copy (``ImportEnvironment/readsOtherAppContainers`` false) never looks in another app's
+    /// container (Leo 2026-11-22: "Data Access Blocked ... tried to access your data from other apps"): Safari
+    /// is still found from `~/Library/Safari`, without its container's cookies, and a browser whose only
+    /// folder is a container (DuckDuckGo) is not found.
+    @Test func aTryCopyNeverLooksInAnotherAppsContainer() throws {
+        let home = try Home(["Library/Safari/History.db",
+                             "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
+                             "Library/Containers/com.duckduckgo.macos.browser/Data/Library/Application Support/x"])
+        let copy = ImportEnvironment(homeDirectory: home.url, locateApp: { _ in nil }, readsOtherAppContainers: false)
+        let sources = BrowserSourceDetector(environment: copy).detect()
+        let safari = try #require(sources.first { $0.browser == .safari })
+        #expect(safari.profiles.first?.availability(of: .cookies) == .absent, "Safari's cookies are in its container")
+        #expect(safari.profiles.first?.availability(of: .history) == .available)
+        #expect(!sources.contains { $0.browser.rawValue == "duckDuckGo" }, "DuckDuckGo's folder is in its container")
+        #expect(!copy.mayLook(at: home.url.appending(path: "Library/Containers/com.apple.Safari")))
     }
 
     /// Orion is WebKit: its cookies are in WebKit's store for its bundle id.
@@ -230,6 +261,23 @@ struct EveryBrowserDetectionTests {
         #expect(decoded == acme)
         #expect(acme.rawValue == "found.acme-notes")
         #expect(acme.isFoundOnDisk)
+    }
+
+    /// Google Chrome for Testing, the automation Chrome cmux's own tooling installs
+    /// (`cmux browser install-chromium`), is never listed: not by its registry row, and its folder
+    /// is not found again as an unknown Chromium app (Leo 2026-12-08: "agree import").
+    @Test func chromeForTestingIsNotListed() throws {
+        let home = try Home()
+        try home.chromium("\(Self.support)/Google/Chrome for Testing")
+        try home.chromium("\(Self.support)/Google/Chrome")
+        let found = Self.detect(home)
+        #expect(found.contains { $0.browser == .chrome })
+        #expect(!found.contains { $0.browser == .chromeForTesting })
+        #expect(!found.contains { $0.browser.displayName.localizedCaseInsensitiveContains("for Testing") })
+        let detector = BrowserSourceDetector(environment: ImportEnvironment(homeDirectory: home.url, locateApp: { _ in nil }))
+        #expect(!detector.candidates().contains(.chromeForTesting))
+        #expect(!ImportBrowser.offered.contains(.chromeForTesting))
+        #expect(ImportBrowser.allCases.contains(.chromeForTesting), "the registry keeps its row, so its folder stays known")
     }
 
     /// cmux's own browser data is never offered as a source.

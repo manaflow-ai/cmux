@@ -14,6 +14,19 @@ impl Brain {
     /// prompt), and else the preset the session names (the family's own
     /// when the turn left the default harness's family; None: the port's
     /// turn preset).
+    /// [`Self::session_presets`] for a turn on `harness`: an open-source brain's own turn preset
+    /// (brain_home.rs), else its family's.
+    pub(super) fn harness_presets(
+        &self,
+        harness: &str,
+        family: Family,
+    ) -> (Option<String>, Option<String>) {
+        match self.settings.brains.get(harness) {
+            Some(brain) => (None, brain.preset.clone()),
+            None => self.session_presets(family),
+        }
+    }
+
     pub(super) fn session_presets(&self, family: Family) -> (Option<String>, Option<String>) {
         let cached = (matches!(self.settings.engine, Engine::Acpmux) && family == Family::Claude)
             .then(|| self.settings.turn_preset.clone())
@@ -23,9 +36,49 @@ impl Brain {
         let plain = match family {
             Family::Codex => self.settings.codex_preset.clone(),
             Family::Claude if default_family != family => self.settings.turn_preset.clone(),
+            Family::Other => self
+                .settings
+                .other_preset
+                .clone()
+                .filter(|preset| self.agents.preset_installed(preset) != Some(false)),
             _ => None,
         };
         (cached, plain)
+    }
+
+    /// Resolves `choice` over this host's defaults without leaking the startup
+    /// harness's default `model` or incompatible `effort` onto another harness.
+    pub(super) fn resolve_engine(
+        &self,
+        choice: &crate::engine::EngineChoice,
+    ) -> crate::engine::TurnEngine {
+        let s = &self.settings;
+        let mut engine =
+            crate::engine::resolve(choice, &s.harness, s.model.as_deref(), s.effort.as_deref());
+        // Open-source brains take the model their own home names unless
+        // engine.json picks one; never inherit the host's startup defaults.
+        if s.brains.get(&engine.harness).is_some() {
+            engine.model = choice.model.clone();
+            engine.effort = choice.effort.clone();
+            return engine;
+        }
+        if engine.harness != s.harness {
+            let target_family = self.family_of(&engine.harness);
+            let default_family = self.family_of(&s.harness);
+            // The host's default model (`OPTCHAT_CHIEF_MODEL`) belongs to the
+            // startup harness; never send it to a different harness.
+            engine.model = choice.model.clone();
+            // Only keep the host's default effort across the same Claude/Codex
+            // family; switching to another family (e.g. Claude -> Gemini, or
+            // Claude with `max` -> Codex) uses that family's own default effort
+            // (`None` for `Family::Other`, `medium` for Claude/Codex).
+            if choice.effort.is_none()
+                && (target_family != default_family || target_family == Family::Other)
+            {
+                engine.effort = crate::effort::turn_effort(None, target_family);
+            }
+        }
+        engine
     }
 
     /// The engine the next turn takes (engine.json over the defaults), and
@@ -44,11 +97,25 @@ impl Brain {
             .as_deref()
             .map(crate::engine::load)
             .unwrap_or_default();
-        let mut engine =
-            crate::engine::resolve(&choice, &s.harness, s.model.as_deref(), s.effort.as_deref());
+        let mut engine = self.resolve_engine(&choice);
+        if let Some(gateway) = &self.gateway {
+            gateway.refresh();
+            if let crate::gateway::GatewayRoute::Harness(harness) = gateway.route()
+                && (s.families.is_empty() || s.families.contains_key(&harness))
+            {
+                engine.harness = harness;
+                engine.model = None;
+                engine.effort = None;
+            }
+        }
         let mut unknown = None;
         if !s.families.is_empty() && !s.families.contains_key(&engine.harness) {
             unknown = Some(std::mem::replace(&mut engine.harness, s.harness.clone()));
+            // Do not carry the unknown harness's model or effort onto the default harness.
+            engine.model = s.model.clone();
+            engine.effort = s.effort.clone();
+            engine.speed = crate::cli::env("OPTCHAT_CHIEF_SPEED")
+                .filter(|speed| crate::engine::is_fast(Some(speed)));
         }
         (engine, unknown, choice)
     }
@@ -73,8 +140,19 @@ impl Brain {
         {
             return;
         }
-        let (engine, _, _) = self.next_engine();
-        let (cached, plain) = self.session_presets(self.family_of(&engine.harness));
+        if self.gateway.as_ref().is_some_and(|gateway| {
+            matches!(
+                gateway.route(),
+                crate::gateway::GatewayRoute::DirectAnthropic
+            )
+        }) {
+            return;
+        }
+        let (mut engine, _, _) = self.next_engine();
+        // A brain that cannot run now is never started: the stand-in harness is (turns.rs).
+        let _ = self.brain_stand_in(&mut engine);
+        let (cached, plain) =
+            self.harness_presets(&engine.harness, self.family_of(&engine.harness));
         if cached.is_some() {
             // The pooled Claude Code reads its cache settings when it
             // starts: the next turn's TTL, and whether that turn carries our

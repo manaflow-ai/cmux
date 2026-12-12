@@ -18,6 +18,8 @@ import {
   resetTranscriptDisclosure,
   DisclosureSession,
   forgetInsideTurn,
+  KeepThoughtsContext,
+  ViewContext,
   useTranscriptDisclosure,
 } from "./transcriptDisclosureModel";
 import { turnFoldStyle } from "./turnFoldStyle";
@@ -541,7 +543,8 @@ test("a turn's Worked for, closed or opened, closes the lines the reader opened 
 test("closing a run line closes a thought the reader opened in it", async () => {
   const thought: AcpmuxActivity = {
     kind: "thought",
-    text: "Check the retry path before the cap. ".repeat(6),
+    // Two lines, so the row opens (a thought its line holds whole opens nothing).
+    text: "Check the retry path before the cap.\nThen the callers.",
     startedAt: 1_000,
     endedAt: 9_000,
   };
@@ -641,4 +644,48 @@ test("every call in an opened run carries its id for the scroll box's reveal", a
   await act(async () => container.querySelector<HTMLButtonElement>("button[data-tool-run]")!.click());
   const ids = [...container.querySelectorAll<HTMLElement>("[data-step-call]")].map((step) => step.dataset.stepCall);
   expect(ids).toEqual(expect.arrayContaining(["c1", "c2"]));
+});
+
+test("KeepThoughtsContext opens folded tool groups and mixed runs holding thoughts in Normal mode", async () => {
+  const thought = {
+    kind: "thought" as const,
+    text: "**Checking the test output**\n\nComparing the command results before editing.",
+    startedAt: 1_000,
+    endedAt: 3_000,
+  };
+  const mixed = run("r-mix", [thought, command("c1", "git status"), edit("e1", "/src/app.ts")]);
+  const container = await mount(<ToolRows row={mixed} sessionId="keep-thoughts-off" />);
+  expect(container.querySelector<HTMLButtonElement>("button[data-tool-run]")!.getAttribute("aria-expanded")).toBe(
+    "false",
+  );
+
+  await update(
+    <KeepThoughtsContext.Provider value={true}>
+      <ToolRows row={mixed} sessionId="keep-thoughts-on" />
+    </KeepThoughtsContext.Provider>,
+  );
+  expect(container.querySelector<HTMLButtonElement>("button[data-tool-run]")!.getAttribute("aria-expanded")).toBe(
+    "true",
+  );
+  expect(container.textContent).toContain("Checking the test output");
+
+  const grouped = run("r-cmd", [thought, command("c1", "ls"), command("c2", "pwd")]);
+  await update(
+    <KeepThoughtsContext.Provider value={true}>
+      <ToolRows row={grouped} sessionId="keep-thoughts-group" />
+    </KeepThoughtsContext.Provider>,
+  );
+  expect(container.textContent).toContain("Checking the test output");
+
+  // Switching between normal and thinking views keeps hook order stable across ToolRun/ToolGroupRow.
+  await update(
+    <ViewContext.Provider value="thinking">
+      <KeepThoughtsContext.Provider value={true}>
+        <ToolRows row={mixed} sessionId="keep-thoughts-switch" />
+      </KeepThoughtsContext.Provider>
+    </ViewContext.Provider>,
+  );
+  expect(container.querySelector<HTMLButtonElement>("button[data-tool-run]")!.getAttribute("aria-expanded")).toBe(
+    "true",
+  );
 });

@@ -24,10 +24,10 @@ final class HomeChiefReactionRows: NSStackView {
     var onResize: () -> Void = {}
     /// The harness, model and instructions rows, in the card only while the disclosure is open.
     private var classifierRows: [NSView] = []
-    /// The note under the block, which the opened rows go above.
-    private var note: NSView?
     /// What each field showed at the last `show`, so leaving it unchanged writes nothing.
     private var shown: [ObjectIdentifier: String] = [:]
+    /// Wake Chief's value that runs while this Chief sets none ("true", "false"); nil while it sets one.
+    private(set) var standingWake: String?
 
     init(width: CGFloat) {
         super.init(frame: .zero)
@@ -38,7 +38,7 @@ final class HomeChiefReactionRows: NSStackView {
         canWake.action = #selector(pickedWake(_:))
         canWake.font = Typography.body
         canWake.setAccessibilityLabel(HomeEngineStrings.reactionsCanWake)
-        add(Self.stacked(HomeEngineStrings.reactionsCanWake, canWake, width: width))
+        add(HomeChiefSettingsView.row(HomeEngineStrings.reactionsCanWake, canWake))
         add(disclosureRow())
         for (field, title, action) in [(harness, HomeEngineStrings.reactionHarness, #selector(editedHarness(_:))),
                                        (model, HomeEngineStrings.reactionModel, #selector(editedModel(_:))),
@@ -50,14 +50,10 @@ final class HomeChiefReactionRows: NSStackView {
             field.font = Typography.body
             field.setAccessibilityLabel(title)
             let box = ThemedFieldBox(field: field, height: Metrics.controlHeight)
-            let row = Self.stacked(title, box, width: width)
+            let row = HomeChiefSettingsView.row(title, box)
             row.translatesAutoresizingMaskIntoConstraints = false
             classifierRows.append(row)
         }
-        let note = HomeChiefSettingsView.footnote(HomeEngineStrings.reactionsNote)
-        note.preferredMaxLayoutWidth = width
-        add(note)
-        self.note = note
     }
 
     /// Whether the classifier's fields show; setting it adds or removes their rows.
@@ -67,9 +63,8 @@ final class HomeChiefReactionRows: NSStackView {
             guard newValue != showsClassifier else { return }
             classifierToggle.state = newValue ? .on : .off
             if newValue {
-                let at = note.flatMap { arrangedSubviews.firstIndex(of: $0) } ?? arrangedSubviews.count
-                for (offset, row) in classifierRows.enumerated() {
-                    insertArrangedSubview(row, at: at + offset)
+                for row in classifierRows {
+                    addArrangedSubview(row)
                     row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
                 }
             } else {
@@ -82,8 +77,8 @@ final class HomeChiefReactionRows: NSStackView {
         }
     }
 
-    /// The closed disclosure over the classifier's fields: a triangle and its title, one click target,
-    /// as the card's Diagnostics.
+    /// The closed disclosure over the classifier's fields: its title at the column's edge, then the
+    /// triangle, one click target, as the card's Diagnostics.
     private func disclosureRow() -> NSView {
         classifierToggle.setButtonType(.pushOnPushOff)
         classifierToggle.bezelStyle = .disclosure
@@ -98,7 +93,7 @@ final class HomeChiefReactionRows: NSStackView {
         title.refusesFirstResponder = true
         title.ink = .secondary
         title.textFont = Typography.body
-        let row = NSStackView(views: [classifierToggle, title])
+        let row = NSStackView(views: [title, classifierToggle])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = Metrics.space1
@@ -113,24 +108,6 @@ final class HomeChiefReactionRows: NSStackView {
         showsClassifier.toggle()
     }
 
-    /// A title over its control, both the block's whole width: the card's label column (beside a
-    /// 188 pt picker) cut these titles off ("Can Wake the…"), and longer locales more so. The title
-    /// wraps instead of truncating.
-    static func stacked(_ title: String, _ control: NSView, width: CGFloat) -> NSView {
-        let label = ThemedLabel(wrappingLabelWithString: title)
-        label.font = Typography.body
-        label.preferredMaxLayoutWidth = width
-        label.translatesAutoresizingMaskIntoConstraints = false
-        control.translatesAutoresizingMaskIntoConstraints = false
-        let column = NSStackView(views: [label, control])
-        column.orientation = .vertical
-        column.alignment = .leading
-        column.spacing = Metrics.space1
-        label.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-        control.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-        return column
-    }
-
     @available(*, unavailable)
     required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -140,28 +117,29 @@ final class HomeChiefReactionRows: NSStackView {
         view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
 
-    /// Shows this Chief's own values over what the brain resolved (`effective`).
+    /// Shows this Chief's own values over what the brain resolved (`effective`). Wake Chief shows
+    /// On or Off, the value that runs, with no "Default" item; the fields' placeholders name what
+    /// runs while they are empty (Lucas 2026-12-08: "don't show default anywhere").
     func show(_ snapshot: HomeChiefSnapshot) {
         let resolved = snapshot.effective
-        let wakes = resolved?.reactionsCanWake ?? true
+        let own = snapshot.reactionsCanWake.flatMap { ["true", "false"].contains($0) ? $0 : nil }
+        standingWake = own == nil ? ((resolved?.reactionsCanWake ?? true) ? "true" : "false") : nil
         canWake.removeAllItems()
-        canWake.addItem(withTitle: String(format: HomeEngineStrings.defaultNamedFormat, wakes ? HomeEngineStrings.reactionsOn : HomeEngineStrings.reactionsOff))
-        canWake.lastItem?.representedObject = nil
         for (value, title) in [("true", HomeEngineStrings.reactionsOn), ("false", HomeEngineStrings.reactionsOff)] {
             canWake.addItem(withTitle: title)
             canWake.lastItem?.representedObject = value
         }
-        let own = snapshot.reactionsCanWake.flatMap { ["true", "false"].contains($0) ? $0 : nil }
-        canWake.selectItem(at: own.flatMap { value in canWake.itemArray.firstIndex { $0.representedObject as? String == value } } ?? 0)
-        fill(harness, own: snapshot.classifierHarness, placeholder: Self.named(resolved?.classifierHarness, else: HomeEngineStrings.reactionHarnessDefault))
-        fill(model, own: snapshot.classifierModel, placeholder: Self.named(resolved?.classifierModel, else: HomeEngineStrings.defaultValue))
+        let shownWake = own ?? standingWake
+        canWake.selectItem(at: canWake.itemArray.firstIndex { $0.representedObject as? String == shownWake } ?? 0)
+        fill(harness, own: snapshot.classifierHarness, placeholder: Self.named(resolved?.classifierHarness, else: HomeEngineStrings.reactionHarnessClaudeRoute))
+        fill(model, own: snapshot.classifierModel, placeholder: Self.named(resolved?.classifierModel, else: ""))
         fill(prompt, own: snapshot.classifierPrompt, placeholder: resolved?.classifierPrompt.flatMap { $0.isEmpty ? nil : $0 } ?? HomeEngineStrings.reactionPromptBuiltIn)
     }
 
-    /// "Default (value)" for a resolved value, else `fallback`.
-    private static func named(_ value: String?, else fallback: String) -> String {
+    /// A resolved value as it runs, else `fallback`.
+    static func named(_ value: String?, else fallback: String) -> String {
         guard let value, !value.isEmpty, value != "default" else { return fallback }
-        return String(format: HomeEngineStrings.defaultNamedFormat, value)
+        return value
     }
 
     private func fill(_ field: NSTextField, own: String?, placeholder: String) {
@@ -172,7 +150,10 @@ final class HomeChiefReactionRows: NSStackView {
     }
 
     @objc func pickedWake(_ sender: NSPopUpButton) {
-        onPick(["reactions_can_wake": sender.selectedItem?.representedObject as? String])
+        let value = sender.selectedItem?.representedObject as? String
+        // The value that runs, picked while none is set, writes nothing: it keeps following cmux.json.
+        guard value != standingWake else { return }
+        onPick(["reactions_can_wake": value])
     }
 
     @objc func editedHarness(_ sender: NSTextField) { edited(sender, "classifier_harness") }

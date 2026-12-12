@@ -24,6 +24,12 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     public var pinnedChatsY: CGFloat?
     /// The Earlier chats block's top, under the workspaces; nil without one.
     public var earlierChatsY: CGFloat?
+    /// The Rust handle that holds these rows too (``SidebarLayoutHandle``), made at the first splice after `make` and
+    /// shared by this value's copies; nil before one. How splices are answered: no part of `==` or the hash.
+    var handle: SidebarLayoutHandle?
+    /// The handle's token for exactly these rows; 0 when it holds other rows (another copy's, or these before a
+    /// change it was not told of) and the next splice seeds it again.
+    var token: UInt64 = 0
 
     public init(rows: [SidebarRow], totalHeight: CGFloat, gapY: CGFloat?, gapHeight: CGFloat, gapShift: CGFloat) {
         self.rows = rows
@@ -34,7 +40,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         self.index = SidebarLayoutKeyIndex(rows: rows)
     }
 
-    public static let empty = SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0)
+    /// Made per use: a layout carries its handle, so none is shared through a stored value.
+    public static var empty: SidebarLayout { SidebarLayout(rows: [], totalHeight: 0, gapY: nil, gapHeight: 0, gapShift: 0) }
 
     public func row(for key: SidebarRowKey) -> SidebarRow? { index.position(of: key).map { rows[$0] } }
 
@@ -43,7 +50,10 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
     /// Replaces `rows[range]` with `new` and moves every row after them by `dy` (a group's fold,
     /// `folding`): the cost is the replaced rows plus one move per later row; no key is hashed again.
+    ///
+    /// The handle is not told (a drag's look, a group drag's gap): `SidebarLayoutChange` is the one caller that keeps it.
     mutating func replaceRows(_ range: Range<Int>, with new: [SidebarRow], shiftingFollowingBy dy: CGFloat) {
+        token = 0
         rows.replaceSubrange(range, with: new)
         if dy != 0 {
             Self.shiftY(of: &rows, from: range.lowerBound + new.count, by: dy)
@@ -74,13 +84,31 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         }
     }
 
+    /// Gives the workspace row at `position` new content of a new height (a row update that changed its height) and moves
+    /// every row after it by the difference: one vector add of their y, as a fold; no row is built again and no key is
+    /// hashed again, so the cost is the same at 100 rows as at 10,000.
+    ///
+    /// The handle follows with two numbers (`cmux_sidebar_layout_resize`): a height change seeds nothing again.
+    mutating func resizeRow(at position: Int, to height: CGFloat, content: WorkspaceRowContent) {
+        if !rows[position].sharesTreePlace(with: content) { token = 0 }
+        let dy = height - rows[position].height
+        rows[position].height = height
+        rows[position].content = content
+        guard dy != 0 else { return }
+        Self.shiftY(of: &rows, from: position + 1, by: dy)
+        totalHeight += dy
+        if let handle, token != 0 { token = handle.resize(token: token, position: position, height: height) }
+    }
+
     /// Replaces the row at `position` with `row` of the same key and frame (a header's fold flag).
     mutating func setRow(_ row: SidebarRow, at position: Int) {
+        token = 0
         rows[position] = row
     }
 
     /// Changes `rows[range]` in place, keys and frames kept (a splice's renumbering of the rows after it): no row is copied.
     mutating func updateRows(_ range: Range<Int>, _ change: (inout SidebarRow) -> Void) {
+        token = 0
         for i in range { change(&rows[i]) }
     }
 
@@ -103,35 +131,12 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
     }
 
     /// Replaces a workspace row's content in place, keeping its frame
-    /// (a row update whose height is unchanged, `SidebarListView.patchRows`).
+    /// (a row update whose height is unchanged, `SidebarListView.patchRows`). The handle keeps its token unless the
+    /// row's place in the session tree changed (`sharesTreePlace`): that is all a rule reads of a drawn row's content.
     mutating func setContent(_ content: WorkspaceRowContent, for key: SidebarRowKey) {
         guard let i = index.position(of: key) else { return }
+        if !rows[i].sharesTreePlace(with: content) { token = 0 }
         rows[i].content = content
-    }
-
-    /// Row whose hit area contains `y`, or nil in padding, a section or
-    /// group gap, or the drop gap. A row's hit area is its frame plus half
-    /// the `rowSpacing` to a neighbor on each side, so consecutive rows'
-    /// hit areas meet; the pill stays inset in the frame.
-    public func row(at y: CGFloat) -> SidebarRow? {
-        guard let i = lastIndex(startingAtOrBefore: y) else { return nil }
-        if y < rows[i].maxY { return rows[i] }
-        guard i + 1 < rows.count else { return nil }
-        let gap = rows[i + 1].y - rows[i].maxY
-        guard gap > 0, gap <= rowSpacing else { return nil }
-        return y < rows[i].maxY + gap / 2 ? rows[i] : rows[i + 1]
-    }
-
-    /// Index of the last row whose top is at or above `y` (rows are sorted
-    /// by y). Binary search keeps hit testing O(log n).
-    func lastIndex(startingAtOrBefore y: CGFloat) -> Int? {
-        var low = 0
-        var high = rows.count
-        while low < high {
-            let mid = (low + high) / 2
-            if rows[mid].y <= y { low = mid + 1 } else { high = mid }
-        }
-        return low == 0 ? nil : low - 1
     }
 
     public static func make(
@@ -146,11 +151,11 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         if o.hidesWorkspaces { return .empty }
         // A row per key: a workspace id two machines list draws once (`listingEachWorkspaceOnce`).
         let once = Self.listingEachWorkspaceOnce(sections)
-        // The Archive section takes the archived rows out of the lists; they draw under its row at the end.
-        let archive = Self.drawsArchiveSection(o) ? Self.splittingArchive(once, keeping: o.activeWorkspaceID) : nil
+        // Archived rows leave the lists: Settings > Sidebar > Archived Workspaces lists them (cmux#51635).
+        let live = Self.hidesArchived(o) ? Self.withoutArchived(once, keeping: o.activeWorkspaceID) : once
         // Projects and Recents takes the loose rows out of the computers' lists; they draw under "Recents" after them.
-        let recents = Self.drawsRecents(o) ? Self.splittingRecents(archive?.live ?? once, options: o) : nil
-        let sections = recents?.sections ?? archive?.live ?? once
+        let recents = Self.drawsRecents(o) ? Self.splittingRecents(live, options: o) : nil
+        let sections = recents?.sections ?? live
         var rows: [SidebarRow] = []
         var y = m.topPadding
         var gapY: CGFloat?
@@ -165,8 +170,8 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
         // first one keeps its empty placeholder, a drop target).
         let listsAnyMachineRow = sections.contains { $0.machine != nil && !$0.nodes.isEmpty }
         var previousWasMachine = false
-        // After a document section with no groups, what the next section adds: the row spacing under its block, or
-        // nothing under its drop zone (or the drop's gap there), whose row already ends with it. nil: a section gap.
+        // After a document section, what the next section adds: the row spacing under its block, or nothing under its drop
+        // zone (or the drop's gap there), a run or a top band's last group, which already end with it. nil: a section gap.
         var afterBlock: CGFloat?
         var shownEmptyMachine = false
 
@@ -259,9 +264,15 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             var docID: String?
             if case let .custom(custom) = section.kind { docID = custom.id }
             let blockHeight = docID.flatMap { o.blockHeights[$0] } ?? 0
+            // A band's later runs (`SidebarBandRuns`): the items that follow a group in the document's order, each run
+            // in a block row of its own under that group's rows. A collapsed section shows its leading block alone.
+            var runs: [String] = []
+            if let docID, !o.collapsedDocSections.contains(docID), let later = o.blockRuns[docID] {
+                runs = later.filter { (o.blockHeights[$0] ?? 0) > 0 }
+            }
             if let docID, o.collapsedDocSections.contains(docID) { nodes = [] }
             let emptyDropZone = docID.map(o.emptyDocSections.contains) == true && !filtering
-            if isDocSection && nodes.isEmpty && blockHeight == 0 && !gapHere && !emptyDropZone { continue }
+            if isDocSection && nodes.isEmpty && blockHeight == 0 && !gapHere && !emptyDropZone && runs.isEmpty { continue }
 
             // A remote group (remote-groups-DESIGN.md slice 4) and the Chief's workspaces are a section of
             // their own in one list too.
@@ -287,10 +298,10 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             // place, so the rows below stay put). Any other gap alone opens right under the block and moves the rows
             // below by exactly `gapShift`.
             let rowsUnderBlock = blockHeight > 0
-                && (!nodes.isEmpty || emptyDropZone)
+                && (!nodes.isEmpty || emptyDropZone || !runs.isEmpty)
             // An untitled section emptied by a drag has a 0 pt block and its drop zone (or the gap) alone.
-            let endsInZone = isDocSection && nodes.isEmpty && (blockHeight == 0 || rowsUnderBlock)
-            afterBlock = endsInZone ? 0 : blockHeight > 0 && nodes.isEmpty ? m.rowSpacing : nil
+            let endsInZone = isDocSection && nodes.isEmpty && runs.isEmpty && (blockHeight == 0 || rowsUnderBlock)
+            afterBlock = endsInZone ? 0 : blockHeight > 0 && nodes.isEmpty && runs.isEmpty ? m.rowSpacing : nil
             // Only a headerless computer joins the next one: rows after a headed section (a remote group,
             // the Chief's) never read as its members.
             previousWasMachine = section.machine != nil && flat
@@ -324,6 +335,47 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
             }
             if collapsed { continue }
 
+            // Each later run draws under the rows of the group its key names. One whose group lists no row here (the
+            // drag lifted it, the filter hides it) follows the run before it, so the runs keep the document's order.
+            var runsUnder: [String: [String]] = [:] // by top-level group; "": under the leading block
+            if !runs.isEmpty {
+                let topGroups = Set(nodes.compactMap { entry -> String? in
+                    if case let .group(group) = entry.node, group.parent == nil { group.id.rawValue } else { nil }
+                })
+                var under = ""
+                for key in runs {
+                    if let group = SidebarBandRuns.group(ofKey: key), topGroups.contains(group) { under = group }
+                    runsUnder[under, default: []].append(key)
+                }
+            }
+            // The top-level group whose rows are being placed ("": none yet), and the runs placed so far.
+            var runGroup = "", placedRuns = Set<String>()
+            // Places the runs that follow `runGroup`, before node `index` (the next top-level group, or the end). A
+            // drop right after that group opens its gap above them (`gapLeadsRuns`); one before the next group, under.
+            func placeRuns(before index: Int) {
+                guard let keys = runsUnder[runGroup] else { return }
+                if o.gapLeadsRuns { openGapIfNeeded(section: section.id, group: nil, index: index) }
+                for key in keys where placedRuns.insert(key).inserted {
+                    let height = o.blockHeights[key] ?? 0
+                    // A run is no node of its section: its row names the node it sits before, where a group dropped
+                    // beside it goes (`SidebarGroupDrag.side`).
+                    rows.append(SidebarRow(
+                        key: .block(key), y: y, height: height, section: section.id,
+                        group: nil, siblingIndex: index, parentIndex: nil, isLastInGroup: false,
+                        isCollapsed: false, childCount: 0, groupColor: nil
+                    ))
+                    y += height + m.rowSpacing
+                }
+            }
+            if nodes.isEmpty, !runs.isEmpty {
+                // No group lists here: the runs follow the leading block, as one band. The rows after them follow by
+                // the row spacing, as under any block.
+                placeRuns(before: 0)
+                openGapIfNeeded(section: section.id, group: nil, index: 0)
+                afterBlock = 0
+                continue
+            }
+
             if nodes.isEmpty {
                 if gapHere {
                     openGapIfNeeded(section: section.id, group: nil, index: 0)
@@ -343,12 +395,15 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
 
             // One node at its model index (drops resolve by it, whatever the drawn order).
             // `tree`: the session tree's depth, chevron and roll-up (`treeRows`).
-            func emit(_ index: Int, _ entry: (node: SidebarNode, children: [SidebarWorkspace]), tree: TreeRow = TreeRow()) {
-                openGapIfNeeded(section: section.id, group: nil, index: index)
+            // `opensGap` false: the list placed its drop gap by drawn order (`gapEntry`).
+            func emit(_ index: Int, _ entry: (node: SidebarNode, children: [SidebarWorkspace]), tree: TreeRow = TreeRow(),
+                      opensGap: Bool = true) {
+                if opensGap { openGapIfNeeded(section: section.id, group: nil, index: index) }
                 switch entry.node {
                 case let .workspace(ws):
                     var content = o.rowContent(ws, machine: machineLabel)
-                    (content.treeDepth, content.treeFold, content.rollUp) = (tree.depth, tree.fold, tree.rollUp)
+                    // A parent of subagents only keeps the chevron `rowContent` gave it.
+                    (content.treeDepth, content.treeFold, content.rollUp) = (tree.depth, tree.fold ?? content.treeFold, tree.rollUp)
                     let h = m.height(for: content)
                     rows.append(SidebarRow(
                         key: .workspace(ws.id), y: y, height: h, section: section.id,
@@ -385,32 +440,63 @@ public nonisolated struct SidebarLayout: Hashable, Sendable {
                                              workspace: { if case let .workspace(ws) = nodes[$0].node { ws } else { nil } }, fold: fold,
                                              limits: { !isGroup(nodes[$0]) }, options: o)
                 let foldedGap = Self.gapEntry(drawn, gap: o.gap, section: section.id, group: nil, count: nodes.count)
+                if !runs.isEmpty { placeRuns(before: 0) }
                 for (index, depth) in drawn {
+                    // The next top-level group of a band: the runs that follow the one before it draw first.
+                    if !runs.isEmpty, index >= 0, case let .group(group) = nodes[index].node, group.parent == nil {
+                        placeRuns(before: index)
+                        runGroup = group.id.rawValue
+                    }
                     if index == foldedGap, let gap = o.gap { openGapIfNeeded(section: section.id, group: nil, index: gap.index) }
-                    guard index < 0 else { emit(index, nodes[index], tree: treeRow[index] ?? TreeRow(index: index, depth: depth)); continue }
+                    guard index < 0 else {
+                        emit(index, nodes[index], tree: treeRow[index] ?? TreeRow(index: index, depth: depth), opensGap: foldedGap == nil)
+                        continue
+                    }
                     Self.appendFold(index, fold, count: depth, parent: nil, color: nil, last: false, options: o, to: &rows, y: &y, metrics: m)
                 }
+                if foldedGap == Self.gapAtEnd, let gap = o.gap { openGapIfNeeded(section: section.id, group: nil, index: gap.index) }
+                if !runs.isEmpty { placeRuns(before: nodes.count) }
+                // A band that ends in a run is followed by the row spacing, as under any block. A band of the top region
+                // (the pinned range) is, whatever it ends in: after a pinned group's rows the list stood a section gap off.
+                if case let .block(key)? = rows.last?.key, placedRuns.contains(key) { afterBlock = 0 }
+                if section.isTopBand { afterBlock = 0 }
                 openGapIfNeeded(section: section.id, group: nil, index: nodes.count)
                 continue
             }
             // Group by Folder: groups as they were, then a header per folder
-            // over its loose rows, folders in first-seen order, "no folder" last.
+            // over its loose rows, folders in first-seen order, "no folder" last. With
+            // `sidebar.folderlessUngrouped` the "no folder" rows draw with no header.
             for (index, entry) in nodes.enumerated() where isGroup(entry) { emit(index, entry) }
             let (folders, members) = Self.folderBuckets(nodes.map(\.node))
             for folder in folders {
                 let indices = members[folder] ?? []
-                rows.append(SidebarRow(
-                    key: .folder(section.id, folder), y: y, height: m.groupHeaderHeight, section: section.id,
-                    group: nil, siblingIndex: 0, parentIndex: nil, isLastInGroup: false,
-                    isCollapsed: false, childCount: indices.count, groupColor: nil
-                ))
-                y += m.groupHeaderHeight + m.rowSpacing
-                for index in indices { emit(index, nodes[index]) }
+                if !(folder.isEmpty && o.grouping.folderlessUngrouped) {
+                    rows.append(SidebarRow(
+                        key: .folder(section.id, folder), y: y, height: m.groupHeaderHeight, section: section.id,
+                        group: nil, siblingIndex: 0, parentIndex: nil, isLastInGroup: false,
+                        isCollapsed: false, childCount: indices.count, groupColor: nil
+                    ))
+                    y += m.groupHeaderHeight + m.rowSpacing
+                }
+                guard !o.settled.isEmpty else {
+                    for index in indices { emit(index, nodes[index]) }
+                    continue
+                }
+                // Settled chats (`sidebar.settleFinished`) fold at the end of their project's rows. Only them: a
+                // folder keeps its Done and archived rows, and every row, as it always did.
+                var settling = o
+                (settling.foldsDone, settling.foldsArchived, settling.rowLimit) = (false, false, 0)
+                let fold = SidebarDoneFoldID(section: section.id, group: nil, kind: .settled, folder: folder)
+                let drawn = Self.foldingDone(indices.map { ($0, 0) }, workspace: { if case let .workspace(ws) = nodes[$0].node { ws } else { nil } },
+                                             fold: fold, options: settling)
+                for (index, depth) in drawn {
+                    guard index < 0 else { emit(index, nodes[index]); continue }
+                    Self.appendFold(index, fold, count: depth, parent: nil, color: nil, last: false, options: o, to: &rows, y: &y, metrics: m)
+                }
             }
             openGapIfNeeded(section: section.id, group: nil, index: nodes.count)
         }
         placeRecents()
-        if let archive { Self.appendArchive(archive, firstRow: rows.isEmpty, options: o, base: base, metrics: m, to: &rows, y: &y) }
         chats.placeEarlier(&y)
         y += m.bottomPadding
         var layout = SidebarLayout(

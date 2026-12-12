@@ -1,5 +1,10 @@
+#if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin) // the detector it tests is Darwin-only
 @testable import CmuxNextCompat
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 
@@ -114,7 +119,7 @@ struct BlockingCheckTests {
     }
     #endif
 
-    #if DEBUG || CMUX_BLOCKING_CHECKS
+    #if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
     // MARK: record mode (Nightly, and Debug by default)
 
     @MainActor @Test func recordModeRecordsEachCallSiteOnceAndCountsRepeats() async {
@@ -374,6 +379,33 @@ struct BlockingCheckTests {
         #expect(BlockingDetector(table: table).sites.count == 1)
     }
 
+    @Test func rcAndStableBundleIDsDisableReleaseBlockingChecks() {
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.nightly"))
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.nightly.cmux-next"))
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.debug"))
+        #expect(BlockingViolationTable.isEnabledForReleaseChecks(bundleID: nil))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.rc"))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.rc.v2"))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app"))
+        #expect(!BlockingViolationTable.isEnabledForReleaseChecks(bundleID: "com.cmuxterm.app.nightly.cmux-next-stable"))
+    }
+
+    @MainActor @Test func aDisabledTableRecordsNothingAndInstallsNoSink() async {
+        let table = BlockingViolationTable(mode: .record, isEnabled: false)
+        let detector = BlockingDetector(table: table)
+        let recorder = Recorder()
+        detector.install(sink: recorder)
+        await BlockingViolationTable.$scoped.withValue(table) {
+            _ = try? Data(blockingContentsOf: URL(fileURLWithPath: "/etc/hosts"))
+            _ = FileManager.checked.fileExists(atPath: "/")
+        }
+        await table.flush()
+
+        #expect(!detector.isCompiledIn)
+        #expect(detector.sites.isEmpty)
+        #expect(recorder.violations.isEmpty)
+    }
+
     // MARK: helpers
 
     private static func recordingTable() -> (BlockingViolationTable, Recorder) {
@@ -421,7 +453,7 @@ struct BlockingCheckTests {
     #endif
 }
 
-#if DEBUG || CMUX_BLOCKING_CHECKS
+#if (DEBUG || CMUX_BLOCKING_CHECKS) && canImport(Darwin)
 /// A semaphore made with value 0 and signaled once: one wait returns at once and leaves it at its initial
 /// value. (A semaphore made with value 1 and waited on is below its initial value when it is released, and
 /// libdispatch traps on that: the SIGTRAP of the suite runs at 1b71848e3c4 and ee33c68f2a3.)
@@ -556,4 +588,5 @@ private nonisolated final class ReentrantSink: BlockingViolationSink {
         seen.withLock { $0.append(count) }
     }
 }
+#endif
 #endif

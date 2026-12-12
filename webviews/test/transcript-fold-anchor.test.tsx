@@ -9,11 +9,10 @@
 // they were drawn, the rows it reveals fade in and copies of the rows it hides fade out.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { MOTION_SETTLE_MS } from "../src/motion/scale.generated";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
-import { FOLD_SETTLE_MS } from "../src/agent-session/acpmux/conversation/foldAnchor";
 import { teardownDom } from "./support/domTeardown";
+import { mountedSettled } from "./support/mountedSettled";
+import { openSettled } from "./support/openSettled";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -50,6 +49,9 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { MOTION_SETTLE_MS } = await import("../src/motion/scale.generated");
+const { turnView, WORKED } = await import("../src/agent-session/acpmux/conversation/turns");
+const { FOLD_SETTLE_MS } = await import("../src/agent-session/acpmux/conversation/foldAnchor");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });
@@ -65,13 +67,16 @@ Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
   },
 });
 const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
-/// Where an element in a row is drawn in the viewport: its row's place less the offset. Rows report
-/// no drawn height (0 is "not laid out"), so they place by their estimates.
+/// Where an element in a row is drawn in the viewport: its row's place in the thread, and the thread's
+/// own (`top`: a whole-px scroll offset leaves the rest of a fractional place there), less the offset.
+/// Rows report no drawn height (0 is "not laid out"), so they place by their estimates.
 dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
   const row = this.closest<HTMLElement>(".acpmux-row");
   // Less the thread's top padding.
   const at = row ? (Number.parseFloat(row.style.top) || 16) + (Number.parseFloat(row.style.marginTop) || 0) - 16 : 0;
-  const top = row ? at - (scroller()?.scrollTop ?? 0) : 0;
+  const thread = row?.closest<HTMLElement>(".acpmux-thread");
+  const shift = thread ? Number.parseFloat(thread.style.top) || 0 : 0;
+  const top = row ? at + shift - (scroller()?.scrollTop ?? 0) : 0;
   return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON() {} } as DOMRect;
 };
 
@@ -211,6 +216,9 @@ test("closing an open Worked for scrolled up the transcript leaves its line wher
   };
   try {
     await act(async () => render());
+    // The scrolls below yield no frame, so they find turn 7 among the rows already mounted: the history
+    // above the view, which mounts after the open's first frame painted, not in its first commit.
+    await openSettled(dom.window);
     // Up the transcript until turn 7's open line is drawn, then with it 200 px down the view.
     for (let top = latest(); !line(7) && top > 0; top -= VIEWPORT / 2) await scrollTo(top);
     await scrollTo(scroller().scrollTop + line(7).getBoundingClientRect().top - 200);
@@ -437,6 +445,9 @@ test("a token streamed while a fold plays runs no pass: only a row placed again 
   const { root, render } = mount(new Set(), live);
   try {
     await act(async () => render());
+    // The transcript at rest: a row that mounts around the view after the open is a row placed, and
+    // runs a pass of its own (support/mountedSettled.ts).
+    await mountedSettled(dom.window);
     await act(async () => line(11).click());
     expect(thread().getAttribute("data-turn-fold")).toBe("open");
     // A pass reads the thread's mounted rows; count those reads.

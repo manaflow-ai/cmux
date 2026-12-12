@@ -234,3 +234,48 @@ async fn list_follow_bench() {
         );
     }
 }
+
+/// A hello's wait while whole watches build their lists, as on one lane host
+/// (2026-11-29T12:15Z: three watches held workers 47 s, and the daemon bench's connect answered in
+/// 1.2 to 5.3 s). Two workers, as a loaded host leaves the daemon, and four peer links reading
+/// whole watches of 11,000 chats over and over; a new connection's `initialize` is timed meanwhile.
+/// A list built on a worker queues every hello behind it; one built off the workers
+/// (`qos::off_worker`) does not.
+/// `cargo test -p acpmux --release --lib hello_beside_watch_bench -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "bench: prints the hello's wait beside whole watches"]
+async fn hello_beside_watch_bench() {
+    let hub = hub_with(11_000, 0, 0).await;
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let (hub, stop) = (hub.clone(), stop.clone());
+        readers.push(tokio::spawn(async move {
+            let mut n = 0_u32;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let mut link = Client::new(&hub, Origin::Peer).await;
+                link.call(method::MUX_WATCH, json!({"enabled": true})).await;
+                n += 1;
+            }
+            n
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut hellos = Vec::new();
+    for _ in 0..40 {
+        let started = Instant::now();
+        let _ = Client::new(&hub, Origin::Local).await;
+        hellos.push(started.elapsed());
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut watches = 0;
+    for r in readers {
+        watches += r.await.unwrap();
+    }
+    let max = *hellos.iter().max().unwrap();
+    eprintln!(
+        "PERF hello beside 4 whole watches (11000 chats, 2 workers): p95 {:?} max {max:?}, {watches} watches",
+        p95(hellos)
+    );
+}

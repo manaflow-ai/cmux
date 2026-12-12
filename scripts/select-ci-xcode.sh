@@ -20,7 +20,7 @@
 # A pinned Xcode this runner does not have is the machine's fault, not the
 # code's: the error carries MACHINE_MARKER, which scripts/ci/classify_failures.py
 # and scripts/ci/machine_failure.py read as a machine failure, and the step is
-# named "Select Xcode", which scripts/ci/owned_pool_rescue.py treats as a
+# named "Select Xcode", which cmux main's owned-pool rescue treats as a
 # refusal on an owned Mac (re-run as github-actions[bot], so off the fleet).
 # scripts/ci/xcode_pin_audit.py finds such a Mac before a job does.
 #
@@ -163,9 +163,22 @@ validate_sdk_constraints() {
     echo "Could not parse macOS SDK version for $selected_dir: $sdk_version" >&2
     exit 1
   fi
-  if [ -n "$REQUIRED_SDK_MAJOR" ] && [ "$actual_major" != "$REQUIRED_SDK_MAJOR" ]; then
-    echo "Selected Xcode at $selected_dir has macOS SDK $sdk_version; required major is $REQUIRED_SDK_MAJOR" >&2
-    exit 1
+  # A required SDK major at or above the .xcode-version floor is a minimum: the
+  # fleet moves to a newer Xcode host by host (Leo: "install xcode 27.2 across
+  # everything"), and a pin with SDK 27 must not fail every workflow that still
+  # says 26. CMUX_CI_MAX_MACOS_SDK_MAJOR fences off a newer SDK where one is
+  # unwanted. A requirement below the floor (the SDK 15 Ghostty helper) is a
+  # deliberate old-SDK pin and stays an exact match.
+  if [ -n "$REQUIRED_SDK_MAJOR" ]; then
+    if [ "$REQUIRED_SDK_MAJOR" -ge "$(required_xcode_major)" ]; then
+      if [ "$actual_major" -lt "$REQUIRED_SDK_MAJOR" ]; then
+        echo "Selected Xcode at $selected_dir has macOS SDK $sdk_version; required major is at least $REQUIRED_SDK_MAJOR" >&2
+        exit 1
+      fi
+    elif [ "$actual_major" != "$REQUIRED_SDK_MAJOR" ]; then
+      echo "Selected Xcode at $selected_dir has macOS SDK $sdk_version; required major is $REQUIRED_SDK_MAJOR" >&2
+      exit 1
+    fi
   fi
   if [ -n "$MAX_SDK_MAJOR" ] && [ "$actual_major" -gt "$MAX_SDK_MAJOR" ]; then
     echo "Selected Xcode at $selected_dir has macOS SDK $sdk_version; maximum major is $MAX_SDK_MAJOR" >&2
@@ -225,6 +238,17 @@ if [ -n "$PINNED_DEVELOPER_DIR" ]; then
     POOL_VERSION="$(pool_pin_for "$POOL_MAJOR")"
     PINNED_VERSION="$(xcode_version_of "$PINNED_DEVELOPER_DIR")"
     if [ -n "$POOL_VERSION" ] && [ "$PINNED_VERSION" != "$POOL_VERSION" ]; then
+      # An Xcode OLDER than the pool's pin is an error, not a warning (2026-12-04): cmux#74123 passed its PR checks and
+      # broke the NIGHTLY Release compile, and #74055's package test failed on a concurrency error in a file untouched
+      # since 12-02, with fleet Macs defaulting to different Xcodes. This script is every compile step's one entry
+      # (tests/test_ci_macos_xcode_selection.py keeps every macOS job on it), so one check here covers them. A newer
+      # Xcode stays a warning: the fleet moves to a new Xcode host by host. A job that needs an older Xcode on purpose
+      # sets CMUX_CI_ALLOW_OFF_POOL_PIN=1 in its own env.
+      OLDER="$(printf '%s\n%s\n' "$PINNED_VERSION" "$POOL_VERSION" | sort -V | head -n 1)"
+      if [ "$OLDER" = "$PINNED_VERSION" ] && [ "${CMUX_CI_ALLOW_OFF_POOL_PIN:-0}" != "1" ]; then
+        echo "::error::This job selected Xcode $PINNED_VERSION ($PINNED_DEVELOPER_DIR) on runner $(this_runner), older than the Xcode $POOL_VERSION that scripts/ci/xcode-pins.txt pins for macOS $POOL_MAJOR. An older Xcode compiles with a different Swift and fails or passes where the NIGHTLY does not. Select Xcode_$POOL_VERSION.app (CMUX_CI_XCODE_APP), or set CMUX_CI_ALLOW_OFF_POOL_PIN=1 in a job that needs the older Xcode on purpose." >&2
+        exit 1
+      fi
       echo "::warning::This job pins Xcode $PINNED_VERSION, but scripts/ci/xcode-pins.txt pins Xcode $POOL_VERSION for macOS $POOL_MAJOR runners. Jobs on one pool with different Xcodes cannot share compilation caches or products."
     fi
   fi
@@ -233,8 +257,12 @@ fi
 
 # A fork's own CI runs on GitHub-hosted images whose Xcodes move without
 # notice. It keeps working on the newest stable Xcode instead of failing.
+# So does any job on a GitHub-hosted image: the fresh-host Mac jobs
+# (mac-ios-e2e) fall back to hosted macos-26, whose image carries Xcode 26.x,
+# never the fleet's 27.2 (iOS E2E run 46363566973, 2026-11-30).
 runs_in_fork_repository() {
-  [ -n "${GITHUB_REPOSITORY_OWNER:-}" ] && [ "$GITHUB_REPOSITORY_OWNER" != "manaflow-ai" ]
+  [ -n "${GITHUB_REPOSITORY_OWNER:-}" ] && [ "$GITHUB_REPOSITORY_OWNER" != "manaflow-ai" ] && return 0
+  [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]
 }
 
 POOL_DEVELOPER_DIR=""
@@ -246,7 +274,7 @@ if [ "$ALLOW_BELOW_FLOOR" != "1" ]; then
   POOL_VERSION="$(pool_pin_for "$POOL_MAJOR")"
   if [ -z "$POOL_VERSION" ]; then
     if runs_in_fork_repository; then
-      echo "::warning::No Xcode is pinned for macOS $POOL_MAJOR runners in scripts/ci/xcode-pins.txt; this fork uses the newest stable Xcode on its image instead."
+      echo "::warning::No Xcode is pinned for macOS $POOL_MAJOR runners in scripts/ci/xcode-pins.txt; this fork or hosted image uses the newest stable Xcode on its image instead."
     else
       echo "::error::No Xcode is pinned for macOS $POOL_MAJOR runners. Add a line to scripts/ci/xcode-pins.txt, or pin CMUX_CI_XCODE_APP for this job." >&2
       exit 1
@@ -254,7 +282,7 @@ if [ "$ALLOW_BELOW_FLOOR" != "1" ]; then
   elif ! POOL_DEVELOPER_DIR="$(find_xcode_version "$POOL_VERSION")"; then
     POOL_DEVELOPER_DIR=""
     if runs_in_fork_repository; then
-      echo "::warning::This macOS $POOL_MAJOR runner has no Xcode $POOL_VERSION, the version scripts/ci/xcode-pins.txt pins for its pool; this fork uses the newest stable Xcode on its image instead, so it cannot reuse main's compilation caches. Installed: $(installed_xcodes)"
+      echo "::warning::This macOS $POOL_MAJOR runner has no Xcode $POOL_VERSION, the version scripts/ci/xcode-pins.txt pins for its pool; this fork or hosted image uses the newest stable Xcode on its image instead, so it cannot reuse main's compilation caches. Installed: $(installed_xcodes)"
     else
       echo "::error::This macOS $POOL_MAJOR runner has no Xcode $POOL_VERSION, the version scripts/ci/xcode-pins.txt pins for its pool. Installed: $(installed_xcodes). Runner $(this_runner). $MACHINE_MARKER" >&2
       exit 1

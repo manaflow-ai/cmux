@@ -18,8 +18,8 @@ import Testing
             return await results.next() ?? false
         }
         let bind = Task { await hub.bind(channel, until: { await passed.value }) }
-        let end = ContinuousClock.now + .seconds(20)
-        while !channel.closed, channel.read < 50_000, ContinuousClock.now < end {
+        var end = AwakeDeadline(.seconds(20))
+        while !channel.closed, channel.read < 50_000, end.hasTimeLeft() {
             try await Task.sleep(for: .milliseconds(5)) // test: waits for the reader
         }
         #expect(channel.closed, "the channel stayed open after \(channel.read) notifications before pairing")
@@ -35,8 +35,8 @@ import Testing
         let channel = FloodChannel(limit: 3)
         let connection = AcpmuxConnection(channel: channel, held: true)
         await connection.start()
-        let end = ContinuousClock.now + .seconds(5)
-        while channel.read < 3, ContinuousClock.now < end {
+        var end = AwakeDeadline(.seconds(5))
+        while channel.read < 3, end.hasTimeLeft() {
             try await Task.sleep(for: .milliseconds(5)) // test: waits for the reader
         }
         let early = Task { () -> Int in
@@ -54,8 +54,9 @@ import Testing
     /// A Mac from before the paged list (it ignores `limit`) answers the first page's watch with
     /// its whole list, uncompressed, in the link's 16 KiB frames, and it may all arrive before
     /// this phone's check of the Mac passed. That answer to the phone's own request is kept
-    /// whole: the hub is ready with every chat once the check passes. Before, the budget meant
-    /// for notifications cut the list off part way (at about 4 MiB) and dropped it silently.
+    /// whole: the hub is ready with every chat read once the check passes (and holds the newest
+    /// of them up to its cap, ``AcpmuxSessionCap``). Before, the budget meant for notifications
+    /// cut the list off part way (at about 4 MiB) and dropped it silently.
     @Test func anOlderMacsWholeListBeforePairingArrivesWhole() async throws {
         let rows = 4000
         let channel = OlderMacChannel(rows: rows)
@@ -70,7 +71,8 @@ import Testing
         await bind.value
         #expect(channel.listBytes > AcpmuxConnection.MessageJoiner.chunk * 512, "the list is \(channel.listBytes) bytes")
         #expect(hub.isReady, "the hub was not ready after a \(channel.listBytes)-byte list: \(hub.lastError ?? "")")
-        #expect(hub.sessions.count == rows)
+        #expect(hub.sessions.count + hub.evictedCount == rows, "\(hub.sessions.count) held, \(hub.evictedCount) let go of \(rows)")
+        #expect(hub.sessions.count <= AcpmuxSessionCap.limit)
         #expect(!channel.closed)
         await hub.bind(nil)
     }
@@ -84,8 +86,8 @@ import Testing
         let channel = FramesChannel([envelope])
         let connection = AcpmuxConnection(channel: channel, held: true)
         await connection.start()
-        let end = ContinuousClock.now + .seconds(10)
-        while !channel.closed, ContinuousClock.now < end {
+        var end = AwakeDeadline(.seconds(10))
+        while !channel.closed, end.hasTimeLeft() {
             try await Task.sleep(for: .milliseconds(5)) // test: waits for the reader
         }
         #expect(channel.closed, "a \(envelope.count)-byte frame of \(text.count) bytes inflated was kept before pairing")
@@ -100,8 +102,8 @@ import Testing
         let channel = FramesChannel(frames)
         let connection = AcpmuxConnection(channel: channel, held: true)
         await connection.start()
-        let end = ContinuousClock.now + .seconds(20)
-        while !channel.closed, ContinuousClock.now < end {
+        var end = AwakeDeadline(.seconds(20))
+        while !channel.closed, end.hasTimeLeft() {
             try await Task.sleep(for: .milliseconds(5)) // test: waits for the reader
         }
         #expect(channel.closed, "a \(text.count)-byte notification was kept before pairing")
@@ -122,8 +124,8 @@ import Testing
         let connection = AcpmuxConnection(channel: channel, held: true)
         await connection.start()
         let id = try await connection.submit("_acpmux/watch", .object([:]))
-        let end = ContinuousClock.now + .seconds(20)
-        while !channel.allRead, !channel.closed, ContinuousClock.now < end {
+        var end = AwakeDeadline(.seconds(20))
+        while !channel.allRead, !channel.closed, end.hasTimeLeft() {
             try await Task.sleep(for: .milliseconds(5)) // test: waits for the reader
         }
         #expect(!channel.closed, "the answer to this phone's own request was refused")

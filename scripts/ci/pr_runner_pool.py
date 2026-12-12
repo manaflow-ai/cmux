@@ -287,6 +287,25 @@ or an invalid setting. The script then prints an empty runner, and every
 job's own expression resolves exactly as before.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import base64
@@ -306,6 +325,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 import zlib
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import github_spend  # noqa: E402 - per-token request counts, reported when the step exits
@@ -489,6 +509,20 @@ SNAPSHOT_BRANCH = "main"
 CI_WORKFLOW = "ci.yml"
 MAX_SNAPSHOT_MINUTES = 45
 PAGE_SIZE = 100
+# A live runner listing (GitHub.runner_pages, read only while the CI_RUNNER_STATE census is stale) pages until the
+# listing's total_count, up to this many pages. GitHub lists registrations oldest first, and the old stop at 5 pages
+# (500) read none of the online runners of the ~3,700 cmux-fleet-linux registrations (cmux#62792, run 46049698131):
+# every reader then saw "no online fleet runner" and took Blacksmith. 50 pages is 5,000 registrations, the
+# simple_pool_picker org fallback's bound; the request cost is total_count / 100 and stays inside the caller's
+# deadline and _keep_reserve. The repository variable/env CI_RUNNER_LIST_MAX_PAGES=5 restores the old stop.
+RUNNER_LIST_MAX_PAGES = 50
+RUNNER_LIST_PAGES_VARIABLE = "CI_RUNNER_LIST_MAX_PAGES"
+
+
+def runner_list_max_pages(env: Mapping[str, str] | None = None) -> int:
+    """The page bound of a live runner listing: CI_RUNNER_LIST_MAX_PAGES when a positive whole number, else 50."""
+    raw = str((os.environ if env is None else env).get(RUNNER_LIST_PAGES_VARIABLE) or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else RUNNER_LIST_MAX_PAGES
 # The marker ci.yml's changes job uploads when it puts a run on an owned pool.
 # Its name is ...-<jobs>p<placed>-<pool> (queue_janitor.py reads <placed>); the
 # E2E and iOS markers, and older ones, omit p<placed>.
@@ -532,6 +566,15 @@ def retry_wait(error: "urllib.error.HTTPError", cap: float) -> float | None:
     except ValueError:
         return None
     return max(0.0, min(after, cap))
+
+
+# Requests a live runner read leaves in its token's hour. The routing App (manaflow-glaeda-route) is also the
+# runner census publisher's token (cmuxterm-hq runner-state-publish.yml, at most about 15 reads a refresh, one
+# refresh every 4 minutes). While the census (CI_RUNNER_STATE) is stale every placement reads runners live; on
+# 2026-11-20/21 those reads spent the App's hour within minutes of each reset, so the publisher could never refresh
+# and the census stayed stale for 20 h. Stopping here keeps the publisher's share, and its next refresh ends the
+# live reads (tests/test_ci_route_quota_reserve.py).
+ROUTE_QUOTA_RESERVE = 1000
 
 
 class RateLimited(RuntimeError):
@@ -1180,7 +1223,60 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
+    # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
+    # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
+    # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
+    # still named 26.6; nightly media runs from 22:26Z toured nothing).
+    if match and counted:
+        suffix = f"-xcode-{match.group(1)}"
+        if not any(label.endswith(suffix) for label in counted):
+            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+            problems.append(f"xcode-pin-missing: {SLOTS_VARIABLE} names owned pools only for Xcode "
+                            f"{', '.join(versions)}, but {PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, "
+                            "so no receipt-backed pool routes; renew the class receipts before moving the pin")
+        # The media tour needs a session or gui runner (cmux_next_media_runner.py), so a pin whose version
+        # has only plain slots leaves it none: runs 46407060369 and 46409970234 (2026-11-30) had one
+        # glaeda-std-xcode-27.2 slot for the 27.2 pin, every gui label on xcode-26.6, and no tour.
+        # Slots naming no gui or session label at all predate those roles and say nothing about them.
+        elif not any(label.endswith(suffix) and _role_name(label) in ("gui", "session") for label in counted) \
+                and (versions := sorted({label.rsplit("-xcode-", 1)[1] for label in counted
+                                         if "-xcode-" in label and _role_name(label) in ("gui", "session")})):
+            where = f"only for Xcode {', '.join(versions)}"
+            problems.append(f"{SLOTS_VARIABLE} names session or gui runners {where}, but {PR_XCODE_VARIABLE} "
+                            f"pins Xcode {match.group(1)}, so the media tour takes another Xcode or none; give "
+                            f"the pin's gui labels their minis (cmuxterm-hq build-fleet/mini-ops/set-owned-slots.sh)")
     return counted, problems
+
+
+def _xcode_key(version: str) -> tuple[int, ...]:
+    parts = [int(part) for part in version.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def routable_xcode_app(pr_xcode_app: str | None, raw_slots: str | None) -> tuple[str, str]:
+    """Keep the configured Xcode pin until a receipt-backed pool advertises it.
+
+    A stale pin must not be rewritten to an older pool Xcode because that lets a job that requested 27.2
+    build with 26.6. The repository-variable check reports the same mismatch before the pin rollout.
+    """
+    pin = (pr_xcode_app or "").strip()
+    match = XCODE_APP.search(pin)
+    if not match:
+        return pin, ""
+    counted, _ = _slots(raw_slots, pin)
+    machines: dict[str, int] = {}
+    for label, count in counted.items():
+        if persistent(label) and "-xcode-" in label:
+            version = label.rsplit("-xcode-", 1)[1]
+            machines[version] = machines.get(version, 0) + count
+    if not machines or any(_xcode_key(version) == _xcode_key(match.group(1)) for version in machines):
+        return pin, ""
+    versions = ", ".join(sorted(machines, key=_xcode_key))
+    return pin, (f"xcode-pin-missing: {PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, but {SLOTS_VARIABLE} "
+                 f"names receipt-backed pools only for Xcode {versions}; no owned runner is eligible until "
+                 "the class receipts and pool labels move")
 
 
 def pool(snapshot: Mapping[str, Any], label: str, owned_slots: Mapping[str, int] | None = None) -> Mapping[str, int]:
@@ -2203,6 +2299,30 @@ def newest_snapshot_artifact(artifacts: Sequence[Any], *, now: dt.datetime,
     return newest
 
 
+# The kept snapshot's directory under RUNNER_TEMP (the workflows carry it between jobs with actions/cache), and
+# the marker beside it that says this job read the API, so the workflow saves a new cache entry only then.
+KEPT_SNAPSHOT_DIR = "cmux-pool-snapshot"
+SNAPSHOT_FETCHED_MARKER = "cmux-pool-snapshot.fetched"
+# A shared copy is reused for less than this long after it was read from the API: the janitor publishes every few
+# minutes, so by then the artifact list may hold a newer one. The snapshot itself may be older (the artifact read
+# accepts up to MAX_SNAPSHOT_MINUTES), and snapshot_problem() still applies to the copy.
+KEPT_SNAPSHOT_MAX_MINUTES = 5
+
+
+def kept_snapshot_path(branch: str) -> Path | None:
+    """Where this job keeps the snapshot it read (RUNNER_TEMP/KEPT_SNAPSHOT_DIR), or None outside Actions.
+
+    While the runner census is stale, every placement step reads the janitor's artifact (a list and a download,
+    two calls from the job's GITHUB_TOKEN, the REST hour the promote gates share). A later step of the same job,
+    or a later job that restored the directory from the Actions cache (no REST call), reuses it for less than
+    KEPT_SNAPSHOT_MAX_MINUTES after it was read (tests/test_ci_pool_snapshot_job_cache.py). The file holds
+    {"fetched_at": ..., "snapshot": ...}."""
+    temp = os.environ.get("RUNNER_TEMP", "").strip()
+    if not temp:
+        return None
+    return Path(temp) / KEPT_SNAPSHOT_DIR / f"{re.sub(r'[^A-Za-z0-9._-]', '_', branch)}.json"
+
+
 @dataclasses.dataclass
 class RetryBudget:
     """Retries left to the clients that share it: one for a whole step, not one per client or read."""
@@ -2225,16 +2345,86 @@ QUEUE_SNAPSHOT_RUN_KEYS = frozenset({"id", "head_branch", "repository_id", "head
 QUEUE_SNAPSHOT_MAX_FUTURE_SECONDS = 5
 
 
+# An approved group too large for rows (cmux-fleet-linux: about 3,676 registrations on 2026-11-21, over the
+# 2,000-row cap and the 48 KiB variable) is published as `runner_group_tallies`: for each exact (os, labels) set,
+# how many runners are idle, busy and offline. Placement reads only those fields of such a runner. The required
+# mini group stays rows, since placement uses each mini's runner names (tests/test_ci_runner_census_tallies.py).
+RUNNER_TALLY_KEYS = frozenset({"os", "labels", "idle", "busy", "offline"})
+RUNNER_TALLY_MAX_SETS = 200
+RUNNER_TALLY_MAX_LABELS = 64
+RUNNER_TALLY_MAX_RUNNERS = 20_000
+
+
+def runner_tallies_problem(tallies: Any) -> str:
+    """Why a document's runner_group_tallies is unusable, or "" (an absent value is usable: no tallies)."""
+    if tallies is None:
+        return ""
+    if not isinstance(tallies, dict):
+        return "tallies are not an object"
+    for group, sets in tallies.items():
+        if group not in APPROVED_RUNNER_GROUPS or group == RUNNER_GROUP:
+            return f"no tallies for group {group!r}"
+        if not isinstance(sets, list) or len(sets) > RUNNER_TALLY_MAX_SETS:
+            return f"{group}: tallies are not a bounded list"
+        seen: set[tuple[str, frozenset[str]]] = set()
+        total = 0
+        for entry in sets:
+            if not isinstance(entry, dict) or set(entry) != RUNNER_TALLY_KEYS:
+                return f"{group}: a tally has other fields"
+            labels = entry["labels"]
+            if (not isinstance(entry["os"], str) or not entry["os"] or not isinstance(labels, list)
+                    or not labels or len(labels) > RUNNER_TALLY_MAX_LABELS
+                    or not all(isinstance(label, str) and label for label in labels)
+                    or len(set(labels)) != len(labels)):
+                return f"{group}: a tally's os or labels are malformed"
+            identity = (entry["os"], frozenset(labels))
+            if identity in seen:
+                return f"{group}: a label set is tallied twice"
+            seen.add(identity)
+            counts = [entry[key] for key in ("idle", "busy", "offline")]
+            if any(type(count) is not int or count < 0 for count in counts):
+                return f"{group}: a tally count is not a whole number"
+            total += sum(counts)
+        if total > RUNNER_TALLY_MAX_RUNNERS:
+            return f"{group}: more than {RUNNER_TALLY_MAX_RUNNERS} runners tallied"
+    return ""
+
+
+def census_runners(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Every runner of a validated census as registration rows: the listed ones, then each tallied group's.
+
+    A group with tallies is read from its tallies only; rows it also carries are for older readers. A tallied
+    runner has a name unique in the document and never a mini's (runner_member() is ""), and id 0 (no
+    registration to name)."""
+    tallies = document.get("runner_group_tallies") or {}
+    rows: list[Mapping[str, Any]] = [*document["repository_runners"]]
+    for group, runners in document["runner_groups"].items():
+        if group not in tallies:
+            rows.extend(runners)
+    for group, sets in tallies.items():
+        for index, entry in enumerate(sets):
+            labels = [{"name": label} for label in entry["labels"]]
+            states = (("online", False, entry["idle"]), ("online", True, entry["busy"]),
+                      ("offline", False, entry["offline"]))
+            serial = 0
+            for status, busy, count in states:
+                for _ in range(count):
+                    serial += 1
+                    rows.append({"id": 0, "name": f"{group}-tally-{index}-{serial}", "os": entry["os"],
+                                 "status": status, "busy": busy, "labels": labels})
+    return rows
+
+
 def runner_state(repository: str, *, raw: str | None = None,
-                 now: dt.datetime | None = None) -> Mapping[str, Any] | None:
+                 now: dt.datetime | None = None,
+                 max_age_seconds: float = RUNNER_STATE_MAX_AGE_SECONDS) -> Mapping[str, Any] | None:
     """A complete, fresh registration census, or None to retain the live API path.
 
     The variable contains gzip/base64 JSON. Never accept desired manifest labels,
     arbitrary scopes, partial pages or a timestamp refreshed after a source error.
     A workflow's input is not a document source: callers use repository context.
     """
-    return _runner_state_document(repository, raw=raw, now=now,
-                                  max_age_seconds=RUNNER_STATE_MAX_AGE_SECONDS)
+    return _runner_state_document(repository, raw=raw, now=now, max_age_seconds=max_age_seconds)
 
 
 def _runner_state_document(repository: str, *, max_age_seconds: float,
@@ -2284,6 +2474,8 @@ def _runner_state_document(repository: str, *, max_age_seconds: float,
         counts = doc.get("scale_sets", {})
         if (not isinstance(counts, dict) or any(not isinstance(label, str)
                 or type(count) is not int or count < 0 for label, count in counts.items())):
+            return None
+        if runner_tallies_problem(doc.get("runner_group_tallies")):
             return None
         return doc
     except (ValueError, TypeError, OSError, EOFError, OverflowError, zlib.error):
@@ -2351,6 +2543,8 @@ class GitHub:
         # per-request timeouts below.
         self.deadline = deadline
         self.repo = repo
+        # X-RateLimit-Remaining of the last answer, when GitHub sent it (runners() keeps ROUTE_QUOTA_RESERVE).
+        self.remaining: int | None = None
         self.headers = {
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
@@ -2379,9 +2573,11 @@ class GitHub:
                 # one byte at a time included (deadline_http).
                 status, body, headers = deadline_http.request(request, self._timeout(15), raise_errors=True)
                 github_spend.record(self.headers["Authorization"], headers, status)
+                self._note_remaining(headers)
                 return json.loads(body)
             except urllib.error.HTTPError as error:
                 github_spend.record(self.headers["Authorization"], error.headers, error.code)
+                self._note_remaining(error.headers)
                 wait = (retry_wait(error, self.retry_cap)
                         if attempt == 1 and self.retry_cap > 0 and self.retries.left > 0 else None)
                 if wait is not None:
@@ -2394,8 +2590,22 @@ class GitHub:
                       + (f"; retrying once in {wait:.0f} s" if wait is not None else ""), file=sys.stderr)
                 if wait is None:
                     raise
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
         raise AssertionError("unreachable")
+
+    def _note_remaining(self, headers: Any) -> None:
+        try:
+            value = (headers or {}).get("X-RateLimit-Remaining")
+            self.remaining = int(value) if value is not None else self.remaining
+        except (TypeError, ValueError, AttributeError):
+            pass
+
+    def _keep_reserve(self) -> None:
+        """Stop a live runner read once its token has fewer than ROUTE_QUOTA_RESERVE requests left this hour."""
+        if self.remaining is not None and self.remaining < ROUTE_QUOTA_RESERVE:
+            raise RateLimited(f"live runner read stopped with {self.remaining} requests left in the token's hour: "
+                              f"the last {ROUTE_QUOTA_RESERVE} are kept for the runner census publisher "
+                              "(CI_RUNNER_STATE), whose next refresh ends these live reads")
 
     def snapshot(self, *, now: dt.datetime, branch: str = SNAPSHOT_BRANCH) -> Mapping[str, Any] | None:
         """The newest trusted janitor snapshot, preferring the census document."""
@@ -2411,12 +2621,40 @@ class GitHub:
             if embedded is not None:
                 print("Pool snapshot: trusted repository document (no artifact API requests)", file=sys.stderr)
                 return embedded
+        kept = kept_snapshot_path(branch)
+        if kept is not None:
+            try:
+                kept_copy = json.loads(kept.read_text())
+            except (OSError, ValueError):
+                kept_copy = None
+            held = kept_copy.get("snapshot") if isinstance(kept_copy, Mapping) else None
+            fetched = parse_time(str(kept_copy.get("fetched_at") or "")) if isinstance(kept_copy, Mapping) else None
+            fetch_age = (now - fetched).total_seconds() / 60 if fetched is not None and fetched.tzinfo else None
+            if (isinstance(held, Mapping) and not snapshot_problem(held, now)
+                    and fetch_age is not None and 0 <= fetch_age < KEPT_SNAPSHOT_MAX_MINUTES):
+                print("Pool snapshot: shared copy from this job or an earlier one (no artifact API requests)",
+                      file=sys.stderr)
+                return held
         artifacts = self.get(f"/actions/artifacts?name={ARTIFACT_NAME}&per_page={PAGE_SIZE}").get("artifacts") or []
         newest = newest_snapshot_artifact(artifacts, now=now, branch=branch)
         if newest is None:
             return None
         archive = zipfile.ZipFile(io.BytesIO(self.download(newest)))
-        return json.loads(archive.read(SNAPSHOT_FILE))
+        loaded = json.loads(archive.read(SNAPSHOT_FILE))
+        if kept is not None and isinstance(loaded, Mapping):
+            try:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                partial = kept.with_name(f".{kept.name}.{os.getpid()}")
+                stamp = now.astimezone(dt.timezone.utc)
+                partial.write_text(json.dumps({"fetched_at": stamp.isoformat().replace("+00:00", "Z"),
+                                               "snapshot": loaded}))
+                os.replace(partial, kept)
+                # The workflow saves the directory to the Actions cache only after an API read, keyed by this
+                # read's time (a cache key may hold no `:`), never by the run.
+                (kept.parent.parent / SNAPSHOT_FETCHED_MARKER).write_text(stamp.strftime("%Y%m%dT%H%M%SZ"))
+            except OSError:
+                pass  # only a saving: the next step reads the API again
+        return loaded
 
     def download(self, artifact: Mapping[str, Any]) -> bytes:
         """One artifact's zip archive (one API request)."""
@@ -2534,14 +2772,15 @@ class GitHub:
         document = runner_state(self.repo) if use_state else None
         if document is not None:
             print("Runner state: trusted repository document (no runner API requests)", file=sys.stderr)
-            return [*document["repository_runners"],
-                    *(runner for runners in document["runner_groups"].values() for runner in runners)]
+            return census_runners(document)
         found = ({runner.get("id"): runner for runner in self._runner_pages(f"/repos/{self.repo}/actions/runners")}
                  if include_repository else {})
+        self._keep_reserve()
         owner, _, name = self.repo.partition("/")
         try:
             groups = self.get_api(f"/orgs/{owner}/actions/runner-groups?per_page={PAGE_SIZE}"
                                   f"&visible_to_repository={urllib.parse.quote(name)}").get("runner_groups") or []
+            self._keep_reserve()
             by_name = {
                 group.get("name"): group
                 for group in groups
@@ -2571,12 +2810,27 @@ class GitHub:
         return list(found.values())
 
     def _runner_pages(self, path: str) -> list[Mapping[str, Any]]:
+        """Every registration of a runner listing: pages until its total_count (see RUNNER_LIST_MAX_PAGES).
+
+        A listing longer than the bound is read to the bound and named in a warning, never silently cut."""
         found: list[Mapping[str, Any]] = []
-        for page in range(1, 6):
-            batch = self.get_api(f"{path}?per_page={PAGE_SIZE}&page={page}").get("runners") or []
+        limit = runner_list_max_pages()
+        total: int | None = None
+        for page in range(1, limit + 1):
+            if page > 1:
+                self._keep_reserve()
+            listing = self.get_api(f"{path}?per_page={PAGE_SIZE}&page={page}") or {}
+            batch = listing.get("runners") or []
             found.extend(runner for runner in batch if isinstance(runner, Mapping))
-            if len(batch) < PAGE_SIZE:
+            if type(listing.get("total_count")) is int:
+                total = listing["total_count"]
+            if len(batch) < PAGE_SIZE or (total is not None and len(found) >= total):
                 break
+        else:
+            if total is None or len(found) < total:
+                print(f"::warning title=live runner listing::{path.split('?')[0]}: read {len(found)} of "
+                      f"{total if total is not None else 'more'} registrations ({limit} pages, "
+                      f"{RUNNER_LIST_PAGES_VARIABLE}); the newest are unread", file=sys.stderr)
         return found
 
     def pull_request_runs_since(self, since: str, *, exclude_run_id: int | None) -> int:
@@ -2629,6 +2883,12 @@ def summary(choice: Choice, snapshot: Mapping[str, Any] | None, *, now: dt.datet
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
+    routed, drift = routable_xcode_app(env.get(PR_XCODE_VARIABLE), env.get("OWNED_SLOTS"))
+    if drift:
+        # Keep the requested pin in the job environment. The repository-variable check fails the rollout,
+        # and a live run with stale slots falls through without silently changing its toolchain.
+        print(f"::warning title={PR_XCODE_VARIABLE}::{drift}")
+        env = {**env, PR_XCODE_VARIABLE: routed}
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--snapshot", help="read the snapshot from this file instead of the API")
     args = parser.parse_args(argv)

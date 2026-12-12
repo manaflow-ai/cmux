@@ -1,0 +1,13 @@
+{
+  "manifestVersion": 2,
+  "id": "local/inbox",
+  "name": "Inbox",
+  "version": "0.1.0",
+  "description": "A mail inbox's flow, in a tab.",
+  "engines": { "cmux": "^2.0" },
+  "runtime": { "main": "dist/main.js" },
+  "implements": {
+    "cmux.pane/1": { "export": "renderPane", "title": "Inbox", "symbol": "tray" }
+  },
+  "files": ["dist/"]
+}

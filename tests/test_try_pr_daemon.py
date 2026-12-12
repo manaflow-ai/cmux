@@ -26,7 +26,10 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ["scripts/cmux-next/try-pr.sh", "scripts/cmux-next/side-instance.sh", "scripts/cmux-next/live_apply.py"]
+# live_apply.py reads its rules from live-apply-rules.json beside it; without the file every sort in the scratch
+# repo failed and the suite was red at the base.
+SCRIPTS = ["scripts/cmux-next/try-pr.sh", "scripts/cmux-next/side-instance.sh", "scripts/cmux-next/live_apply.py",
+           "scripts/cmux-next/live-apply-rules.json"]
 RUST = "cmux-tui/crates/cmux-tui-core/src/lib.rs"
 WEB = "webviews/src/agent-pane/Hello.tsx"
 
@@ -149,6 +152,50 @@ class TryPrDaemonTests(unittest.TestCase):
         self.assertIn("its web UI is patched in too", out.stdout)
         self.assertEqual(self.calls_of("web-overlay.sh"), ["web-overlay.sh follow 1"])
 
+    # Fix list item 3: a nightly behind the PR's base sees the base's Swift in the plan's `left`. Every open
+    # daemon PR was refused for that; the daemon fits (no FFI or linked Rust), so it goes in and the Swift
+    # is named as left out.
+    def test_an_app_behind_the_base_takes_the_daemon_and_names_the_swift_left_out(self):
+        self.push_pr(RUST)
+        swift = "Packages/macOS/Sources/CmuxNextApp/App.swift"
+        self.write_plan(left={"swift-live": [swift], "rebuild": ["Resources/Info.plist"], "strings": ["x.xcstrings"]})
+        out = self.try_pr("--here")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("daemon swapped: your app runs #1's daemon", out.stdout)
+        self.assertIn("daemon only; Swift left out", out.stdout)
+        self.assertIn("swift-live: " + swift, out.stdout)
+        self.assertIn("rebuild: Resources/Info.plist", out.stdout)
+        self.assertNotIn("refused", out.stdout)
+        self.assertEqual(self.calls_of("cmux-ci"), [], "no dev build")
+        apply = [c for c in self.calls_of("hot-apply") if " apply " in f" {c} "]
+        self.assertEqual(len(apply), 1)
+        self.assertIn("--branch --parts rust", apply[0])
+
+    def test_an_app_behind_the_base_leaves_the_base_s_web_out_with_its_swift(self):
+        self.push_pr(RUST)
+        self.write_plan(left={"swift-live": ["A.swift"], "web (not published for a branch)": ["webviews/src/base.ts"]})
+        out = self.try_pr("--here")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("web: webviews/src/base.ts", out.stdout)
+        self.assertEqual(self.calls_of("web-overlay.sh"), [], "no branch web over Swift the app lacks")
+
+    def test_an_app_behind_the_base_refuses_the_pr_s_own_web_over_swift_it_lacks(self):
+        self.push_pr(RUST, WEB)
+        self.write_plan(left={"swift-live": ["A.swift"], "web (not published for a branch)": [WEB]})
+        out = self.try_pr("--here", "--no-build")
+        self.assertIn("daemon swap refused", out.stdout)
+        self.assertIn("web UI on Swift this app lacks: " + WEB, out.stdout)
+        self.assertIn("so a dev build", out.stdout)
+        self.assertFalse([c for c in self.calls_of("hot-apply") if " apply " in f" {c} "])
+
+    def test_an_app_behind_the_base_still_refuses_rust_the_app_links(self):
+        self.push_pr(RUST)
+        self.write_plan(parts=(), left={"swift-live": ["A.swift"], "Rust the app links (FFI)": [RUST]})
+        out = self.try_pr("--here", "--no-build")
+        self.assertIn("daemon swap refused", out.stdout)
+        self.assertIn("Rust the app links (FFI): " + RUST, out.stdout)
+        self.assertNotIn("swift-live", out.stdout.split("daemon swap refused")[1].split("so a dev build")[0])
+
     def test_rust_the_app_links_is_refused_for_the_dev_build(self):
         self.push_pr(RUST)
         self.write_plan(parts=(), left={"Rust the app links (FFI)": [RUST]})
@@ -158,6 +205,26 @@ class TryPrDaemonTests(unittest.TestCase):
         self.assertIn("so a dev build", out.stdout)
         self.assertIn("run again without --no-build", out.stdout)
         self.assertFalse([c for c in self.calls_of("hot-apply") if " apply " in f" {c} "])
+
+    def test_the_dev_build_a_person_opens_targets_production(self):
+        # Leo: "why is the stuff so weird to log in to dev builds?" A build a person opens signs in to cmux.com;
+        # an agent's build and --dev-backend keep the offline dev backend.
+        self.push_pr(RUST)
+        self.write_plan(parts=(), left={"Rust the app links (FFI)": [RUST]})
+        person = {k: v for k, v in self.env.items() if k != "CLAUDECODE" and not k.startswith("CODEX_")}
+        for env, extra, flag in ((person, (), "--production"),
+                                 (person, ("--dev-backend",), "--backend-mode local"),
+                                 ({**person, "CLAUDECODE": "1"}, (), "--backend-mode local"),
+                                 ({**person, "CODEX_THREAD_ID": "t"}, (), "--backend-mode local")):
+            with self.subTest(extra=extra, agent="CLAUDECODE" in env or "CODEX_THREAD_ID" in env):
+                self.env = env
+                out = self.try_pr("--here", "--dry-run", *extra)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                build = next(line for line in out.stdout.splitlines() if line.startswith("would run:") and " build cmux " in line)
+                self.assertIn(flag, build)
+                other = "--backend-mode" if flag == "--production" else "--production"
+                self.assertNotIn(other, build)
+                self.assertIn("backend: production" if flag == "--production" else "backend: local dev backend", out.stdout)
 
     def test_an_app_with_rust_the_branch_lacks_is_refused(self):
         self.push_pr(RUST)
@@ -182,6 +249,80 @@ class TryPrDaemonTests(unittest.TestCase):
         self.assertIn("not published yet", out.stdout)
         self.assertIn("so the fleet dev build, whose daemon is swapped in", out.stdout)
         self.assertIn("would wait for it and swap its bin/cmux into your app", out.stdout)
+
+    def test_a_try_started_beside_another_reads_its_own_pr_head(self):
+        # Several PRs tried at once in one checkout: each fetch rewrites FETCH_HEAD, so the head is read from a ref
+        # of the PR's own (2026-12-08: #77011's try read #77041's head and queued its build).
+        self.push_pr(RUST)
+        mine = git(self.work, "rev-parse", "HEAD")
+        (self.work / WEB).write_text("// another PR\n")
+        git(self.work, "add", "-A")
+        git(self.work, *self.ident, "commit", "-q", "-m", "another")
+        other = git(self.work, "rev-parse", "HEAD")
+        subprocess.run(["git", "-C", str(self.work), "push", "-q", str(self.origin), "HEAD:refs/pull/2/head"],
+                       check=True, capture_output=True)
+        # A git whose every fetch is followed by the other try's: FETCH_HEAD then names PR 2's head.
+        wrap = self.tmp / "gitwrap"
+        wrap.mkdir()
+        (wrap / "git").write_text(f'''#!/bin/sh
+"{shutil.which("git")}" "$@"; code=$?
+case " $* " in *" fetch "*) printf '%s\\t\\tbranch of other\\n' {other} > "{self.checkout}/.git/FETCH_HEAD" ;; esac
+exit $code
+''')
+        (wrap / "git").chmod(0o755)
+        self.write_plan()
+        self.env["PATH"] = f"{wrap}:{self.env['PATH']}"
+        out = self.try_pr("--here", "--dry-run")
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f"#1 at {mine}:", out.stdout)
+        self.assertNotIn(other, out.stdout)
+
+    def warm_loop(self, push_exit=0):
+        # A stand-in scripts/cmux-next/loop: `push` answers for the PR head on this host, `status` names the app.
+        app = self.tmp / "slot" / "cmux warm-a.app"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_text("plist")
+        head = git(self.work, "rev-parse", "HEAD")
+        host = subprocess.run(["hostname", "-s"], capture_output=True, text=True).stdout.strip()
+        loop = self.tmp / "loop"
+        loop.write_text(f'''#!/bin/sh
+echo "loop $*" >> "$CALLS"
+case "$1" in
+  push) echo '{{"ok": true, "host": "{host}", "slot": "a", "sha": "{head}", "rung": "rebuild", "total_s": 42}}'; exit {push_exit} ;;
+  status) echo '{{"slots": [{{"host": "{host}", "slot": "a", "built_sha": "{head}", "app_path": "{app}"}}]}}' ;;
+esac
+''')
+        loop.chmod(0o755)
+        subprocess.run(["git", "-C", str(self.work), "push", "-q", str(self.origin), "HEAD:refs/heads/lane/the-pr"],
+                       check=True, capture_output=True)
+        self.env["CMUX_TRY_PR_LOOP"] = str(loop)
+
+    def test_a_pr_that_needs_a_build_takes_the_warm_slot_not_the_fleet(self):
+        # Leo, 2026-12-08: "we replace the commands that you run. It should just be routed directly over."
+        self.push_pr(RUST)
+        self.write_plan(parts=(), left={"Rust the app links (FFI)": [RUST]})
+        self.stub_side_instance()
+        self.warm_loop()
+        out = self.try_pr()
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn("loop push lane/the-pr --json", self.calls_of("loop"))
+        self.assertIn("fast path: warm slot on", out.stdout)
+        self.assertEqual(self.calls_of("cmux-ci"), [], "no fleet build")
+        make = [c for c in self.calls_of("side-instance.sh") if c.startswith("side-instance.sh make pr-1")]
+        self.assertTrue(make and "-warm/cmux warm-a.app" in make[0], self.calls.read_text())
+
+    def test_a_failed_warm_slot_takes_the_fleet_build_and_cold_skips_the_slot(self):
+        self.push_pr(RUST)
+        self.write_plan(parts=(), left={"Rust the app links (FFI)": [RUST]})
+        self.stub_side_instance()
+        self.warm_loop(push_exit=1)
+        out = self.try_pr()
+        self.assertIn("no warm slot took #1 (loop exit 1): the fleet build", out.stdout)
+        self.assertTrue([c for c in self.calls_of("cmux-ci") if c.startswith("cmux-ci build cmux")])
+        self.calls.write_text("")
+        self.try_pr("--cold")
+        self.assertEqual(self.calls_of("loop"), [])
+        self.assertTrue([c for c in self.calls_of("cmux-ci") if c.startswith("cmux-ci build cmux")])
 
     def stub_side_instance(self):
         side = self.checkout / "scripts/cmux-next/side-instance.sh"
@@ -208,15 +349,20 @@ class TryPrDaemonTests(unittest.TestCase):
         self.assertIn("did not open", out.stdout)
         self.assertEqual(self.calls_of("cmux-ci"), [], "no dev build after the daemon went in")
 
-    def test_a_dev_copy_with_web_is_refused_before_anything_changes(self):
+    def test_a_dev_copy_takes_the_daemon_and_the_web_part(self):
+        # Every build reads web-dev.json since cmux#36173, so a copy of DEV takes the web overlay too.
         self.push_pr(RUST, WEB)
         self.write_plan(left={"web (not published for a branch)": [WEB]})
+        self.stub_side_instance()
         with open(self.app / "Contents/Info.plist", "wb") as handle:
             plistlib.dump({"CFBundleIdentifier": "com.cmuxterm.app.debug.next", "CFBundleVersion": "1",
                            "CMUXCommit": self.base}, handle)
         out = self.try_pr("--no-build")
-        self.assertIn("a copy of cmux NEXT DEV cannot load it", out.stdout)
-        self.assertFalse([c for c in self.calls_of("hot-apply") if " apply " in f" {c} "])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertTrue([c for c in self.calls_of("hot-apply") if " apply " in f" {c} "])
+        self.assertIn("its web UI is patched in too", out.stdout)
+        # The side copy's dev server takes its own port (20000 + N % 10000).
+        self.assertEqual(self.calls_of("web-overlay.sh")[-1:], ["web-overlay.sh follow 1 --port 20001"])
 
     def test_a_side_instance_gets_its_own_copy_swapped_before_it_opens(self):
         self.push_pr(RUST)

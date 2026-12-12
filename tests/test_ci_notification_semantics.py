@@ -98,7 +98,7 @@ print('Test run with 4 tests in 1 suite passed after 0.1 seconds.')
                 CMUX_SWIFT_PACKAGE_BUILD_JOBS="3",
             )
             result = subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
-                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
             self.prebuilds_overlapped = Path(str(calls) + ".overlap").exists()
             return result, [json.loads(line) for line in calls.read_text().splitlines()]
 
@@ -120,7 +120,7 @@ print('Test run with 4 tests in 1 suite passed after 0.1 seconds.')
         result, calls = self.run_packages("CMUXAuthCore")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         ran = {Path(args[args.index('--package-path') + 1]).name for args in calls}
-        self.assertIn("CmuxIrohTransport", ran)
+        self.assertIn("CmuxHomeRender", ran)
         self.assertIn("CmuxUpdater", ran)
         self.assertIn(
             "::error title=Swift package tests failed::CMUXAuthCore failed with exit status 1",

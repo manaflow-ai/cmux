@@ -41,6 +41,34 @@ fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     crate::config::write_atomic(path, bytes).map_err(std::io::Error::other)
 }
 
+/// The stop's writer (`finish`): atomic (a reader never sees a partial file) but not synced, so
+/// a stop never waits on the disk for its own bookkeeping. On a slow disk each synced write held
+/// the stop's runtime for hundreds of ms, past the shutdown budget. The next start syncs them
+/// ([`sync_previous_end`]); a power loss before that can only lose the end mark, which the next
+/// start then reads as a death: counted, never a lost chat.
+fn write_unsynced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    crate::config::write_atomic_unsynced(path, bytes).map_err(std::io::Error::other)
+}
+
+/// The previous stop's end and count (written unsynced by its `finish`) made durable, with
+/// their folder, on a thread of their own: the start never waits on it.
+fn sync_previous_end(files: &Files) {
+    let paths = [files.end.clone(), files.budget.path().to_path_buf()];
+    let spawned = std::thread::Builder::new().name("supervision-sync".into()).spawn(move || {
+        for path in &paths {
+            if let Ok(f) = std::fs::File::open(path) {
+                let _ = f.sync_all();
+            }
+        }
+        if let Some(dir) = paths[0].parent() {
+            let _ = crate::home_fs::sync_dir(dir);
+        }
+    });
+    if let Err(e) = spawned {
+        tracing::warn!("could not sync the previous daemon's end: {e}");
+    }
+}
+
 /// After the lock, before serving: settle the previous owner's end, then write this one's
 /// record. Best effort: a daemon that cannot write it (a full disk) serves without it; a client
 /// then reads its liveness as unknown and keeps it.
@@ -61,6 +89,7 @@ pub(super) fn start(home: &Path) {
         }
         ends::Previous::None | ends::Previous::Running(_) => {}
     }
+    sync_previous_end(&files);
     match record::claim_current_with(&files.owner, &write) {
         Ok(owner) => *OWNER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(owner),
         Err(e) => tracing::warn!("the daemon's owner record: {e}"),
@@ -81,10 +110,27 @@ pub(crate) fn handing_over() -> bool {
     )
 }
 
+/// Why this daemon stops, as a log line names it (`update_turns.rs` notes it with a restart).
+pub(crate) fn cause_label() -> Option<String> {
+    STOPPING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .map(|c| format!("{c:?}"))
+}
+
 /// The cause of a client's `_acpmux/shutdown`: an update's or a take-over's handover, else a
 /// meant stop.
 pub(crate) fn shutdown_cause(reason: &str, restart: bool) -> StopCause {
-    if restart || reason.starts_with("handover") || reason.contains("update") {
+    // The app's version handoff ("app: version handoff: another build (build A -> B)") stops this
+    // daemon so the new build's starts: an update, whose chats' waiting retries the next daemon
+    // restores. Read as a meant stop, it settled every waiting rate-limit continuation for good
+    // (2026-12-02 07:47Z: 15 Antigravity chats stranded for 21 h).
+    if restart
+        || reason.starts_with("handover")
+        || reason.contains("update")
+        || reason.contains("version handoff")
+    {
         StopCause::Update(reason.to_owned())
     } else {
         StopCause::Intentional(reason.to_owned())
@@ -104,14 +150,22 @@ pub(super) fn finish(home: &Path, exit_status: i32) {
         super::stop_causes::EXIT_TASK_PANIC => {
             StopCause::SelfStop("a supervised task could not go on (70)".into())
         }
+        super::stop_causes::EXIT_RUNTIME_STALL => {
+            StopCause::SelfStop("the runtime ran no task past the stall exit's bound (72)".into())
+        }
+        #[cfg(unix)]
+        super::stop_causes::EXIT_HANDOFF_FAILED => {
+            StopCause::SelfStop("a restart's exec in place failed (71)".into())
+        }
         _ => named.unwrap_or_else(|| StopCause::Intentional("stopped".into())),
     };
-    if let Err(e) = ends::mark(&files(home), owner.epoch, cause, &write) {
+    if let Err(e) = ends::mark(&files(home), owner.epoch, cause, &write_unsynced) {
         tracing::warn!("the daemon's end: {e}");
     }
 }
 
-/// The `supervisor` block of `_acpmux/status`: this daemon's owner record and today's stops.
+/// The `supervisor` block of `_acpmux/status`: this daemon's owner record, the app it follows
+/// ([`owner_app`]) and today's stops.
 pub(crate) fn status(home: &Path) -> Value {
     let files = files(home);
     let ledger = files.budget.today();
@@ -121,11 +175,37 @@ pub(crate) fn status(home: &Path) -> Value {
     json!({
         "state": if state.exceeded() { "restart-budget-exceeded" } else { "running" },
         "owner": owner,
+        "ownerApp": owner_app(),
         "budget": state,
         "stopsToday": ledger.stops,
         "faultsToday": ledger.faults,
         "recent": recent,
     })
+}
+
+/// `supervisor.ownerApp`: the app launch this daemon follows (`owner_exit.rs`: the one that started
+/// it, or the same app relaunched), `{pid, gone}`; null for a daemon no app started (the CLI's, a
+/// service unit's). Another launch of the same app reads it to tell a daemon a newer launch
+/// started, which it leaves alone, from a leftover one it may hand off (`AcpmuxPersonKey.swift`):
+/// two launches that each handed off the other's daemon restarted it 267 times in 7 minutes
+/// (2026-12-01, try5).
+fn owner_app() -> Value {
+    crate::owner_exit::current_pid()
+        .map_or(Value::Null, |pid| json!({"pid": pid, "gone": crate::owner_exit::owner_gone()}))
+}
+
+#[cfg(all(test, acpmux_tests_rest))]
+mod shutdown_cause_tests {
+    use super::*;
+
+    #[test]
+    fn the_apps_version_handoff_is_an_update() {
+        let reason =
+            "app: version handoff: another build (build c56e475d9 2026-12-02 -> 1e8c3 2026-12-02)";
+        assert!(matches!(shutdown_cause(reason, false), StopCause::Update(_)));
+        assert!(matches!(shutdown_cause("handover: another daemon", false), StopCause::Update(_)));
+        assert!(matches!(shutdown_cause("cli: acpmux shutdown", false), StopCause::Intentional(_)));
+    }
 }
 
 /// The owner record in `home`, if any.

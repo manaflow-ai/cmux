@@ -13,8 +13,8 @@ test("the bottom-stack tray is flush with the composer and keeps the shared oute
   expect(rule).not.toMatch(/margin:[^;]*8px/);
 });
 
-// Leo, 2026-10-29: "why the fuck do you still have this fucking thing at the bottom of the running
-// thing? ... It's just unnecessary, stupid-ass fucking padding." The stack's 34px row floor left a
+// Leo, 2026-10-29: "why do you still have this thing at the bottom of the running
+// thing? ... It's just unnecessary, stupid padding." The stack's 34px row floor left a
 // strip of tray glass under the tray's 28px header; the tray's floor is its one row.
 test("the bottom-stack tray's floor is its one row, not the stack's taller row", () => {
   const rules = [

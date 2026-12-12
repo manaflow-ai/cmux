@@ -3,13 +3,14 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/build-ghostty-cli-helper.sh [--universal | --target <zig-target>] --output <path>
+Usage: ./scripts/build-ghostty-cli-helper.sh [--universal | --target <zig-target>] [--cache-only] --output <path>
 
 Options:
   --universal      Build a universal macOS helper (arm64 + x86_64).
   --target <triple>
                    Build a single target, e.g. `aarch64-macos` or `x86_64-macos`.
   --output <path>  Destination path for the built helper.
+  --cache-only     Use the validated local cache, with exit 2 on a miss.
 
 Environment:
   CMUX_GHOSTTY_HELPER_CACHE_DIR
@@ -30,6 +31,7 @@ ZIG_REQUIRED="${ZIG_REQUIRED:-$(ghostty_minimum_zig_version "$REPO_ROOT")}"
 OUTPUT_PATH=""
 TARGET_TRIPLE=""
 UNIVERSAL="false"
+CACHE_ONLY="false"
 if [[ -n "${CMUX_GHOSTTY_HELPER_CACHE_DIR:-}" ]]; then
   CACHE_ROOT="$CMUX_GHOSTTY_HELPER_CACHE_DIR"
 elif [[ -n "${HOME:-}" ]]; then
@@ -257,6 +259,10 @@ while [[ $# -gt 0 ]]; do
       OUTPUT_PATH="${2:-}"
       shift 2
       ;;
+    --cache-only)
+      CACHE_ONLY="true"
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -314,6 +320,7 @@ EOF
 # required. The stub is a Mach-O binary so architecture validation still checks
 # the bundle layout and slices instead of accepting a shell script placeholder.
 if [[ "${CMUX_SKIP_ZIG_BUILD:-}" == "1" ]]; then
+  [[ "$CACHE_ONLY" == "false" ]] || exit 2
   echo "Skipping zig CLI helper build (CMUX_SKIP_ZIG_BUILD=1)"
   mkdir -p "$(dirname "$OUTPUT_PATH")"
   STUB_TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-ghostty-helper-stub.XXXXXX")"
@@ -337,6 +344,31 @@ if [[ ! -f "$GHOSTTY_DIR/build.zig" ]]; then
   echo "error: Ghostty submodule is missing at $GHOSTTY_DIR" >&2
   exit 1
 fi
+
+# Every Ghostty package comes from our mirror before Zig builds, under
+# zig-fetch-all.sh's bounded retries, never from a live fetch inside the build.
+# The nightly-next run 45594076083 built the helper on a cold package cache
+# (its "Cache Zig packages" restore missed), and Zig's own fetch of glslang from
+# deps.files.ghostty.org failed once with TlsInitializationFailed: no retry, a
+# red nightly. In CI (CI=true) the seed is mirror-only and a failure stops here,
+# named; on a dev Mac a failed prefetch leaves the build to fetch on its own.
+# CMUX_GHOSTTY_HELPER_PREFETCH=0 skips it. Once per run: every slice reads the
+# same packages.
+GHOSTTY_PACKAGES_PREFETCHED=0
+prefetch_ghostty_packages() {
+  local zig_bin="$1"
+  [[ "$GHOSTTY_PACKAGES_PREFETCHED" == 0 ]] || return 0
+  GHOSTTY_PACKAGES_PREFETCHED=1
+  [[ "${CMUX_GHOSTTY_HELPER_PREFETCH:-1}" != 0 ]] || return 0
+  if env -u SDKROOT ZIG="$zig_bin" "$SCRIPT_DIR/cmux-next/zig-fetch-all.sh" "$GHOSTTY_DIR"; then
+    return 0
+  fi
+  if [[ "${CI:-}" == true ]]; then
+    echo "error: could not put Ghostty's Zig packages in the cache from the mirror" >&2
+    exit 1
+  fi
+  echo "warning: Ghostty Zig package prefetch failed; the build fetches what it lacks" >&2
+}
 
 build_helper() {
   local prefix="$1"
@@ -370,6 +402,7 @@ build_helper() {
       return 0
     fi
   fi
+  [[ "$CACHE_ONLY" == "false" ]] || return 2
 
   local args=(
     "$zig_bin"
@@ -396,6 +429,7 @@ build_helper() {
     args+=("-Dtarget=$effective_target")
   fi
 
+  prefetch_ghostty_packages "$zig_bin"
   echo "Building Ghostty CLI helper with $zig_bin${target:+ for $target}"
   (
     cd "$GHOSTTY_DIR"

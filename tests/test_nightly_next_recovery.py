@@ -9,6 +9,7 @@ was not Accepted. A recovered build must stay above every build on both feeds,
 as every nightly-next publication must.
 """
 
+import functools
 import json
 import os
 from pathlib import Path
@@ -198,7 +199,7 @@ def check_manifest(directory: Path, **overrides):
     return subprocess.run(
         [sys.executable, str(FINDER), "check-manifest", str(path), "--run-id", "498",
          "--channel", "nightly", "--release-tag", "nightly-next", "--dmg-dir", str(directory)],
-        capture_output=True, text=True,
+        capture_output=True, text=True, stdin=subprocess.DEVNULL
     )
 
 
@@ -215,7 +216,7 @@ class CheckManifestTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         values = subprocess.run(
             ["bash", "-c", result.stdout + '\nprintf "%s|" "$BUILD" "$BUILD_SHA" "$APP_NAME" "$IMMUTABLE_NAME" "$SUBMISSION_ID"'],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL
         ).stdout
         self.assertEqual(
             values,
@@ -236,12 +237,19 @@ class CheckManifestTests(unittest.TestCase):
                 self.assertNotEqual(check_manifest(self.dir, **overrides).returncode, 0)
 
 
+@functools.lru_cache(maxsize=1)
 def workflow() -> dict:
+    # Parsed once: nightly.yml is ~8500 lines and 36 callers each parsed it again, which made the file take
+    # ~120 s against the changed-test job's 60 s bound (2026-12-08). No caller edits the result.
     return yaml.safe_load(nightly_text())
 
 
 def step(job: dict, name: str) -> dict:
     return next(s for s in job["steps"] if s.get("name") == name)
+
+
+def release_secret_names(job: dict) -> set[str]:
+    return workflow_jobs.secret_names(job)
 
 
 def run_select(**env: str) -> dict[str, str]:
@@ -251,7 +259,7 @@ def run_select(**env: str) -> dict[str, str]:
         output = Path(temp) / "output"
         output.touch()
         full_env = dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(Path(temp) / "env"), **env)
-        result = subprocess.run(["bash", "-c", script], env=full_env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], env=full_env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if result.returncode != 0:
             raise AssertionError(result.stderr)
         return dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
@@ -291,6 +299,12 @@ RECOVERED = dict(
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_one_job_paths_pass_the_single_arm64_variant(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        anchor = text.split("      - &one-paths\n", 1)[1].split("      - *x55\n", 1)[0]
+        self.assertIn("VARIANTS: '[\"arm64\"]'", anchor)
+        self.assertNotIn("VARIANTS: ${{ needs.decide.outputs.variants }}", anchor)
+
     def test_recovery_jobs_run_only_for_published_nightly_next(self):
         jobs = workflow()["jobs"]
         for name in ("find-nightly-next-recovery", "recover-nightly-next-notarization"):
@@ -303,10 +317,12 @@ class WorkflowTests(unittest.TestCase):
         # The Sparkle and notary secrets come from release-next on nightly-next.
         self.assertEqual(workflow_jobs.resolve(jobs["recover-nightly-next-notarization"]).environment,
                          {"name": "${{ needs.decide.outputs.environment }}"})
-        # The finder only reads the routing App key for its owned pick (ci-routing-agent), no release secret.
+        # The finder only reads the routing App key for its owned pick (ci-routing-agent), no release secret; the
+        # token spread (#64981) also hands it the cmux-bot App and the quota pool's read tokens.
         self.assertEqual(workflow_jobs.resolve(jobs["find-nightly-next-recovery"]).environment,
                          {"name": "ci-routing-agent", "deployment": False})
-        self.assertEqual(workflow_jobs.secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY"})
+        self.assertEqual(release_secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"})
+        # #69078 reverted #64981's quota-pool read tokens here: the routing App, then cmux-bot.
         recover_text = json.dumps(jobs["recover-nightly-next-notarization"])
         self.assertNotIn("CF_R2_", recover_text)
         self.assertFalse(workflow_jobs.reads_secret(jobs["recover-nightly-next-notarization"],
@@ -317,18 +333,19 @@ class WorkflowTests(unittest.TestCase):
     def test_publish_takes_every_build_detail_from_the_selected_source(self):
         job = workflow()["jobs"]["publish-nightly"]
         self.assertIn("recover-nightly-next-notarization", job["needs"])
-        # The exact claim gate comes first, before any checkout; no release token is minted until the gate and
-        # the helper (after the publication tooling checkout) both pass.
-        gate = step(job, "Hold the whole Mac before any credential")
-        gate_index = job["steps"].index(gate)
-        self.assertEqual(gate_index, 0)
-        helper_index = job["steps"].index(step(job, "Claim the whole Mac for signing"))
-        self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
+        # cmux#80769 (RFD 0217, the signer only signs): publish signs nothing, so it runs on the one-job secret Linux
+        # VM, never a signer or an owned Mac, and takes no whole-Mac claim. The VM holds one job, so no claim gate
+        # comes before its credentials; a claim step here would mean the job went back to a signer Mac.
+        self.assertEqual(job["runs-on"],
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
+        for claim in ("Hold the whole Mac before any credential", "claim-gate", "signing-runner-claim.sh"):
+            self.assertNotIn(claim, yaml.safe_dump(job), f"publish-nightly runs on the one-job secret VM, not a signer: {claim}")
+        self.assertEqual(job["steps"][0]["name"], "Clean this job's workdir on an owned Mac")
+        tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item)]
-        self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
-        self.assertLess(gate_index, min(credential_indices))
-        self.assertLess(helper_index, min(credential_indices))
+        self.assertTrue(credential_indices, "publication must have a credentialed step")
+        self.assertLess(tooling_index, min(credential_indices))
         self.assertEqual(step(job, "Select the build to publish")["id"], "source")
         text = yaml.safe_dump(job)
         for stale in (
@@ -356,7 +373,9 @@ class WorkflowTests(unittest.TestCase):
 
     def test_publish_runs_for_an_accepted_own_or_recovered_build(self):
         condition = workflow()["jobs"]["publish-nightly"]["if"]
-        self.assertTrue(condition.startswith("always() && !cancelled() && needs.decide.result == 'success' && "), condition)
+        # An RC dry run (#80049) builds without releasing, so publish skips it before anything else.
+        self.assertTrue(condition.startswith("always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && "
+                                             "needs.decide.result == 'success' && "), condition)
         self.assertIn(
             "((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success')",
             condition,
@@ -471,16 +490,19 @@ class FailureIssueTests(unittest.TestCase):
     # a run-scoped run of the rest of the tail (nightly_next_post_publish), which reads the published build from
     # published-build (cross_run, run_tail). Each run has its own report and close jobs: the issue opens if either
     # reports and closes if either closes.
-    PUSH_JOBS = ("decide", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
-                 "resolve-nightly-cmux-tui-client", "prepare-nightly-variant", "build-sign-notarize-nightly",
+    PUSH_JOBS = ("runner-preflight", "decide", "build-nightly-ghostty-cli-helper", "build-nightly-app", "build-nightly-remote-daemon",
+                 "resolve-nightly-cmux-tui-client", "admit-nightly-next-source", "prepare-nightly-variant",
+                 "build-sign-notarize-nightly",
                  "verify-signed-nightly", "verify-final-dmg-nightly", "verify-recovered-nightly-next",
-                 "republish-nightly-next", "publish-nightly", "publish-nightly-next-github", "dispatch-published-in")
+                 "republish-nightly-next", "publish-nightly", "publish-nightly-next-github", "dispatch-published-in",
+                 "nightly-next-variant-from-r2")
     TAIL_JOBS = ("published-build", "generate-nightly-deltas", "republish-nightly-deltas", "sign-release-notes",
                  "publish-release-notes")
 
     def publication(self, source, **results):
         outcome = dict.fromkeys(self.PUSH_JOBS + self.TAIL_JOBS, "success")
         outcome["republish-nightly-next"] = "skipped"
+        outcome["nightly-next-variant-from-r2"] = "skipped"
         if source == "own":
             outcome["verify-recovered-nightly-next"] = "skipped"
         if source == "recovered":
@@ -491,9 +513,9 @@ class FailureIssueTests(unittest.TestCase):
         publish_outputs = {f"publish_{key}": value for key, value in published.items()}
         # The loop run: published-build passes its own jobs through (run_tail false), and the rest of the tail skips.
         push = {name: outcome[name] for name in self.PUSH_JOBS}
-        # The run that signs and publishes (a sign run, or a run that signs in-run) dispatches no sign run.
-        push["dispatch-nightly-next-sign"] = "skipped"
-        push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
+        push["nightly-next-one"] = "skipped"  # explicit NIGHTLY_NEXT_ONE_JOB=off
+        push["early-nightly-webviews"] = "skipped"  # one-job mode only
+        push["admit-nightly-next-source"] = "skipped"  # one-job mode only (decide.one_job == 'true')
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))
         if decide.get("should_publish") == "true" and push["publish-nightly"] == "success":
             push["published-build"] = outcome["published-build"]
@@ -511,11 +533,26 @@ class FailureIssueTests(unittest.TestCase):
             record = dict(decide, cross_run="true", run_tail="true", publish_result=push["publish-nightly"],
                           push_clean="false" if any(push[n] in ("failure", "cancelled") for n in dispatch_needs) else "true",
                           **publish_outputs)
-            tail = dict.fromkeys((*self.PUSH_JOBS, "dispatch-nightly-next-sign", "nightly-next-one"), "skipped")
+            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews",
+                                 "admit-nightly-next-source"), "skipped")
             tail.update({name: outcome[name] for name in self.TAIL_JOBS})
             reports |= job_runs("report-nightly-failure", tail, {"published-build": record})
             closes |= job_runs("close-nightly-failure-issue", tail, {"published-build": record})
         return reports, closes
+
+    def test_preflight_failure_owns_its_incident(self):
+        if "runner-preflight" not in workflow()["jobs"]["report-nightly-failure"]["needs"]:
+            self.assertEqual(workflow()["jobs"]["decide"]["needs"], "runner-preflight")
+            return
+        self.assertEqual(self.publication("own", **{"runner-preflight": "failure", "publish-nightly": "skipped"}),
+                         (False, False))
+
+    def test_compatibility_artifact_failure_reaches_the_incident(self):
+        jobs = workflow()["jobs"]
+        if "nightly-next-variant-from-r2" in jobs["published-build"]["needs"]:
+            self.assertNotIn("nightly-next-one", jobs["publish-nightly-next-github"]["needs"])
+            return
+        self.assertEqual(self.publication("own", **{"nightly-next-variant-from-r2": "failure"}), (True, False))
 
     def test_a_loop_run_dispatches_its_tail_and_closes_only_there(self):
         # The loop run never closes the issue itself: its notes and deltas run in the dispatched run.
@@ -616,7 +653,7 @@ def run_recheck(build: int, next_builds: tuple, legacy_builds: tuple = (), class
             GITHUB_RUN_ATTEMPT=str(attempt),
             PUBLISH_TOOLING=str(ROOT / "scripts"),
         )
-        result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)  # type: ignore[attr-defined]
         publication = work / "published-build"
         if result.returncode == 0 and result.output.get("already_published") != "true":
@@ -819,7 +856,7 @@ def run_continue_step(notary: str) -> subprocess.CompletedProcess[str]:
             SIGN_CHANNEL="next",
             CHANNEL_RELEASE_TAG="nightly-next",
         )
-        result = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = (work / "output").read_text()  # type: ignore[attr-defined]
         return result
 
@@ -894,10 +931,15 @@ def run_gate(variables: dict, *, token: str = "app-token", track: str = "nightly
             # (tests/test_nightly_publish_guard.py drives both checks).
             WEBVIEW_CHECK="success",
             WEBVIEW_CHECK_SHA="a" * 40,
+            # The gate re-reads an unreadable variable after 5, 15 and 30 s; the fake gh answers the same each time,
+            # so the wait is 50 s of nothing for test_an_unreadable_writer_refuses (the file ran 120 s against 60).
+            WRITER_READ_BACKOFF_SECONDS="0 0 0",
+            SHELF_CHECK="success",
+            SHELF_CHECK_SHA="a" * 40,
             NIGHTLY_KNOWN_BAD_LIST_FILE=str(work / "known-bad.json"),
         )
         (work / "known-bad.json").write_text('{"pairs": []}')
-        result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
+        result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         result.output = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)  # type: ignore[attr-defined]
         return result
 
@@ -1005,7 +1047,8 @@ class ShellSnippetTests(unittest.TestCase):
         self.assertEqual(len(snippets), 4, snippets)
         outputs = []
         for snippet in snippets:
-            result = subprocess.run(["bash", "-c", snippet], input=self.CANDIDATES, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", snippet], input=self.CANDIDATES, capture_output=True, text=True,
+                                    timeout=60)
             self.assertEqual(result.returncode, 0, f"{snippet}\n{result.stderr}")
             outputs.append(result.stdout)
         self.assertIn("- run 498 build 49801\n", outputs)
@@ -1229,7 +1272,7 @@ class RepublishWorkflowTests(unittest.TestCase):
     def test_the_fetch_job_holds_no_secret_and_runs_only_for_a_republish(self):
         job = workflow()["jobs"]["republish-nightly-next"]
         self.assertNotIn("environment", job)
-        self.assertEqual(workflow_jobs.secret_names(job), set())
+        self.assertEqual(release_secret_names(job), set())
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
         for clause in ("needs.decide.outputs.republish_run != ''", "needs.decide.outputs.track == 'nightly-next'",
                        "needs.decide.outputs.should_publish == 'true'", "needs.decide.outputs.no_publish != 'true'"):
@@ -1239,7 +1282,7 @@ class RepublishWorkflowTests(unittest.TestCase):
         self.assertEqual(fetch["env"]["SOURCE_RUN"], "${{ needs.decide.outputs.republish_run }}")
         names = {s["with"]["name"] for s in job["steps"] if "upload-artifact" in s.get("uses", "")}
         self.assertEqual(names, {"cmux-nightly-republished-variant-arm64", "cmux-nightly-republished-tested-arm64",
-                                 "cef-runtime-pack"})
+                                 "cef-runtime-pack", "language-packs"})
 
     def test_a_republish_never_starts_a_notarization_recovery(self):
         self.assertIn("needs.decide.outputs.republish_run == ''", workflow()["jobs"]["find-nightly-next-recovery"]["if"])

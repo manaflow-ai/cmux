@@ -1,0 +1,370 @@
+name: cmux-next head compile
+run-name: cmux-next head compile ${{ inputs.head || github.sha }}
+# Compiles the feat-cmux-next head after every push, and when it does not compile, names the merge that broke it
+# (scripts/ci/head_compile.py, scripts/ci/head-compile.sh).
+#
+# 2026-11-22 the head broke four times from merges that each passed on their own base: a stale cmux-app-ffi
+# Cargo.lock, a second Supervisor::signal_due (#50234), a committed SettingsSchema+Appearance5.generated.swift
+# (#49757 after #50929 moved it into a SwiftPM plugin), and #51052 calling acpmux qos helpers the #51319 revert
+# had removed. A pull request compiles its own merge with the base it saw; since 2026-11-21 the head's compiles run
+# only in the post-merge batch (about every 2 h), so each break was found by an agent's red build and bisected by
+# hand.
+#
+# Each run checks the change since the newest commit this workflow verified (so a run a newer push superseded
+# leaves nothing unchecked), on the build fleet:
+#   app    `cmux-ci compile-check --app --release --tests`: the cmux-next app, the FFI it links and the macOS
+#          cmux-tui crates it bundles, test targets included;
+#   linux  `feat-parity-check.sh head-check`: every Cargo.lock in sync, then `cargo check --workspace
+#          --all-targets --locked` of cmux-tui on Linux.
+# A change no compile reads (docs, web) runs neither and takes no fleet time. A red head probes the merges in the
+# range that touch a compile input, six at a time, down to the first red one, and the report job opens (or
+# comments on) the issue "feat-cmux-next head does not compile" naming that merge, its pull request and its
+# author, and comments on the pull request. While that issue is open, later runs check the head only (no second
+# bisect); the first green run closes it. No verdict (a busy fleet) is never red: the run cancels itself so it is
+# never a verified base.
+#
+# A dispatch with `head` replays a range (say a known break) without touching the issue.
+#
+# On while `vars.CI_HEAD_COMPILE` is `on` (since 2026-12-05 00:26Z); the glaeda gateway admits this `*-fleet` job.
+#
+# The culprit's author is @-mentioned on the issue and on their pull request; when the head compiles again, their
+# pull request is told which merges fixed it, so they can check the fix holds up (no automatic revert: Leo 12-05,
+# from Lawrence, "pinging/@-ing people ... when their prs are responsible for breaking compiles/builds ...
+# autofixes are a little scary"). merged-unverified records every merge whose marked checks (TRACKED in
+# scripts/ci/pr_red_checks_comment.py, the fleet Release compile among them) were pending, red or superseded when
+# it merged: Leo 12-05, "i just dont necessarily want to gate, you should still be able to merge if you really
+# want, but certain ones can be marked (we've already doen this) so we can keep track of it".
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Check the change since this commit (full SHA) instead of the last verified one."
+        required: false
+        type: string
+      head:
+        description: "Replay: the commit to check (full SHA). Leaves the issue alone."
+        required: false
+        type: string
+
+permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+# One push run at a time per branch; a newer push replaces the pending one, a started run always finishes
+# (cancel-in-progress false). Each run covers every commit since the last one it verified, and base-red-watch bisects
+# a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
+# the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
+# tests/test_ci_push_runs_coalesce.py.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-head-compile-run-push-{0}', github.ref) || format('cmux-next-head-compile-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-head-compile
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  compile-fleet:
+    name: cmux-next head compile
+    if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    # One compile at a time; GitHub keeps one newer one pending and drops older pending ones, and the next covers
+    # every push since the last verified commit. A replay is keyed by its head, so it never evicts the push's run.
+    # Job-level, so each push's merged-unverified record still runs.
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    concurrency:
+      group: cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}
+      cancel-in-progress: false
+    # The fleet legs wait 30 min in the queue and run 40 at most; a bisect adds rounds of the same.
+    timeout-minutes: 240
+    outputs:
+      verdict: ${{ steps.run.outputs.verdict }}
+      base: ${{ steps.plan.outputs.base }}
+      head: ${{ steps.plan.outputs.head }}
+      report: ${{ steps.run.outputs.report }}
+      culprit_pr: ${{ steps.run.outputs.culprit_pr }}
+    needs: ci-infra-overlay
+    steps:
+      - name: Checkout the head
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.head || github.sha }}
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          # The coordinator only reads Git history and CI scripts. Source trees
+          # are checked out by the fleet workers at the requested commit.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /.gitmodules
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Plan the checks the change since the last verified commit reaches
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          FORCED_BASE: ${{ inputs.base }}
+          HEAD_SHA: ${{ inputs.head || github.sha }}
+        run: |
+          set -euo pipefail
+          # History without blobs: the range's commits and trees only.
+          git fetch --no-recurse-submodules --no-tags --filter=blob:none --depth=400 origin "$HEAD_SHA"
+          base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cmux-next-head-compile.yml/runs?branch=feat-cmux-next&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""' || true)"
+          [ -z "${FORCED_BASE:-}" ] || base="$FORCED_BASE"
+          usable() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] && [ "$1" != "$HEAD_SHA" ] && git merge-base --is-ancestor "$1" "$HEAD_SHA" 2>/dev/null; }
+          usable "${base:-}" || base="${BEFORE:-}"
+          usable "${base:-}" || base="$(git rev-parse "$HEAD_SHA^1")"
+          plan="$(python3 scripts/ci/head_compile.py plan --base "$base" --head "$HEAD_SHA")"
+          checks="$(python3 -c 'import json,sys; print(",".join(json.loads(sys.argv[1])["checks"]))' "$plan")"
+          {
+            echo "### cmux-next head compile plan"
+            echo
+            echo "Since \`$base\`: $(git diff --no-renames --name-only "$base" "$HEAD_SHA" | wc -l | tr -d ' ') files, plan \`$plan\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          { echo "base=$base"; echo "head=$HEAD_SHA"; echo "checks=$checks"; } >> "$GITHUB_OUTPUT"
+
+      - name: Compile the head on the build fleet; bisect a red one
+        id: run
+        if: ${{ steps.plan.outputs.checks != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.plan.outputs.base }}
+          HEAD_SHA: ${{ steps.plan.outputs.head }}
+          CHECKS: ${{ steps.plan.outputs.checks }}
+          REPLAY: ${{ inputs.head != '' }}
+        run: |
+          set -uo pipefail
+          started=$SECONDS
+          # The head already red (the issue is open): check it, name the range, probe nothing.
+          bisect=()
+          if [ "$REPLAY" != true ]; then
+            open="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search '"feat-cmux-next head does not compile" in:title' \
+              --json number --jq 'length' || echo 0)"
+            [ "${open:-0}" = 0 ] || bisect=(--no-bisect)
+          fi
+          status=0
+          python3 scripts/ci/head_compile.py run --base "$BASE" --head "$HEAD_SHA" --parallel 6 ${bisect[@]+"${bisect[@]}"} \
+            --check "bash scripts/ci/head-compile.sh {sha} $BASE $CHECKS" --json "$RUNNER_TEMP/verdict.json" || status=$?
+          python3 scripts/ci/head_compile.py report --json "$RUNNER_TEMP/verdict.json" > "$RUNNER_TEMP/report.md"
+          verdict="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["verdict"])' "$RUNNER_TEMP/verdict.json")"
+          pr="$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))["culprit"]; print((c or {}).get("pr") or "")' "$RUNNER_TEMP/verdict.json")"
+          { cat "$RUNNER_TEMP/report.md"; echo; echo "Wall time: $(( SECONDS - started )) s."; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "verdict=$verdict"; echo "culprit_pr=$pr"; echo "report=$(base64 < "$RUNNER_TEMP/report.md" | tr -d '\n')"; } >> "$GITHUB_OUTPUT"
+          if [ "$verdict" = fail ]; then
+            echo "::error title=feat-cmux-next head does not compile::$(head -n 3 "$RUNNER_TEMP/report.md" | tr '\n' ' ')"
+          fi
+          exit "$status"
+
+  report:
+    name: cmux-next head compile report
+    # It reads the CI pool keys and tokens, so it names an environment (tests/test_supplychain_security.py), the
+    # shape of cmux-tui-artifacts.yml's pool-key jobs.
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    needs: compile-fleet
+    if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: holds a secret that must not reach a vendor runner (cmux#79871)
+    permissions:
+      issues: write
+      pull-requests: write
+      actions: write
+    timeout-minutes: 5
+    env:
+      # ci_pool_tokens.py reads through gh_http: give up loudly a minute before the job's 5-minute timeout.
+      GH_HTTP_DEADLINE_S: "240"
+    steps:
+      # The no-verdict cancel below must not lean on github.token alone: run 48337126543 (2026-12-09 15:46Z) compiled
+      # green with no verdict, and its cancel read "API rate limit exceeded for installation" (the repository's shared
+      # GITHUB_TOKEN hour, spent), so the report job went red on a head that compiles. The CI pool Apps each have
+      # their own hour (scripts/ci/ci_pool_tokens.py); the cancel tries them first.
+      - name: Check out the CI pool token helper
+        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            scripts/ci/ci_process_tree.py
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        id: ci_scripts
+        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Mint the CI pool's tokens for the no-verdict cancel
+        if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' && steps.ci_scripts.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write"}'
+        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+      - name: Open, update or close the head's compile issue; tell the culprit's pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERDICT: ${{ needs.compile-fleet.outputs.verdict }}
+          REPORT: ${{ needs.compile-fleet.outputs.report }}
+          PR: ${{ needs.compile-fleet.outputs.culprit_pr }}
+          BASE: ${{ needs.compile-fleet.outputs.base }}
+          HEAD_SHA: ${{ needs.compile-fleet.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="feat-cmux-next head does not compile"
+          open="$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // \"\"")"
+          link="[\`${HEAD_SHA:0:11}\`]($GITHUB_SERVER_URL/$GH_REPO/commit/$HEAD_SHA)"
+          case "$VERDICT" in
+            pass)
+              [ -n "$open" ] || exit 0
+              culprit="$(gh issue view "$open" --json body --jq '.body' | sed -n 's/.*<!-- head-compile-culprit pr=\([0-9]*\) login=\([^ ]*\) -->.*/\1 \2/p' | head -n 1)"
+              cpr=""; clogin=""
+              [ -z "$culprit" ] || read -r cpr clogin <<< "$culprit"
+              # The merges since the last verified head, less the culprit: the fix is among them. Tell the
+              # culprit's author, so they can check it holds up for their change.
+              fixes="$(gh api "repos/$GH_REPO/compare/$BASE...$HEAD_SHA" --jq '.commits[].sha' 2>/dev/null | tail -n 20 \
+                | while read -r c; do gh api "repos/$GH_REPO/commits/$c/pulls" --jq "map(select(.merge_commit_sha == \"$c\"))[0].number // empty" 2>/dev/null; done \
+                | sort -un | grep -vx "${cpr:-none}" | sed 's/^/#/' | paste -sd ' ' - || true)"
+              gh issue close "$open" --comment "Fixed: the head $link compiles ([run]($RUN_URL)). Merged since the last verified head: ${fixes:-(none found)}."
+              case "$clogin" in ""|none|*"[bot]"|app/*) ;; *)
+                gh pr comment "$cpr" --body "@$clogin: the feat-cmux-next head compiles again at $link ([run]($RUN_URL)); the fix is among ${fixes:-the merges since}. Please check it holds up for your change." || true ;;
+              esac
+              ;;
+            fail)
+              body="$(printf '%s\n\n[Run](%s).\n' "$(echo "$REPORT" | base64 -d)" "$RUN_URL")"
+              if [ -n "$open" ]; then
+                gh issue comment "$open" --body "$body"
+              else
+                login=""
+                [ -z "$PR" ] || login="$(gh pr view "$PR" --json author --jq '.author.login' 2>/dev/null || true)"
+                mention=""
+                case "$login" in ""|*"[bot]"|app/*) ;; *) mention="@$login: " ;; esac
+                owner=""
+                [ -z "$PR" ] || owner="$(printf '\n\nOwner: %s#%s. Fix forward with a small pull request; the author is told when the head compiles again.\n<!-- head-compile-culprit pr=%s login=%s -->' "$mention" "$PR" "$PR" "${login:-none}")"
+                gh issue create --title "$title" --body "$body$owner"
+                if [ -n "$PR" ]; then
+                  gh pr comment "$PR" --body "$(printf '%sAfter this merged, the feat-cmux-next head stopped compiling (it passed on its own base; together with the merges before it, it does not). Whoever fixes it forward links the fix here.\n\n%s\n\n[Run](%s).\n' "$mention" "$(echo "$REPORT" | base64 -d)" "$RUN_URL")" || true
+                fi
+              fi
+              ;;
+            *)
+              echo "No verdict ($VERDICT); cancelling this run so it is not a verified base."
+              # A CI pool token first (each its own hour), then github.token. Every one refused: red, never green,
+              # so an unverified head is never read as the next run's verified base.
+              for t in ${CI_POOL_GH_TOKEN:-} ${CI_POOL_GH_TOKEN_SPARES:-} "$GH_TOKEN"; do
+                GH_TOKEN="$t" gh run cancel "$GITHUB_RUN_ID" && exit 0
+              done
+              echo "::error title=No verdict, not cancelled::every token refused to cancel run $GITHUB_RUN_ID"
+              exit 1
+              ;;
+          esac
+
+  merged-unverified:
+    # Every push's merges whose marked checks were pending, red or superseded at merge: labelled and told, so a
+    # merge without a verdict is tracked; the compile above gives it one. No `needs`: a queued or dropped compile
+    # never drops the record.
+    name: cmux-next merged-unverified record
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_HEAD_COMPILE == 'on' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds issues:write and pull-requests:write permissions (cmux#74737)
+    permissions:
+      contents: read
+      checks: read
+      issues: write
+      pull-requests: write
+    timeout-minutes: 10
+    env:
+      GH_HTTP_DEADLINE_S: "540"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Record merges whose marked checks were not green
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          # Only 40-hex shas are commits, and the first refusal for a spent hour ends the step's reads. On a 403
+          # `gh api` prints GitHub's error body on stdout, so the old `$(gh api compare ...) || echo` word-split
+          # "API rate limit exceeded for installation ..." into commits and read commits/rate/pulls,
+          # commits/limit/pulls and so on: about 52 calls a run, each a refusal that keeps the shared 5,000/h
+          # github.token hour spent for every other job (2026-12-11 measure: 2,100-3,700 calls/h).
+          refused='rate limit|HTTP 403|HTTP Error 403|QuotaSpent|secondary rate'
+          err="$(mktemp)"
+          commits="$GITHUB_SHA"
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            if listed="$(gh api "repos/$GH_REPO/compare/$BEFORE...$GITHUB_SHA" --jq '.commits[].sha' 2>"$err")"; then
+              commits="$(printf '%s\n' "$listed" | grep -E '^[0-9a-f]{40}$' || true)"
+            elif grep -qiE "$refused" "$err"; then
+              echo "::warning::compare refused ($(head -c 200 "$err")); no merge recorded this push"
+              exit 0
+            fi
+          fi
+          gh label create merged-unverified --color d93f0b \
+            --description "Merged with a marked check pending, red or superseded (pr_red_checks_comment.py TRACKED)" 2>/dev/null || true
+          for c in $commits; do
+            [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+            pr="$(gh api "repos/$GH_REPO/commits/$c/pulls" --jq "map(select(.merge_commit_sha == \"$c\"))[0] | select(.) | \"\(.number) \(.head.sha) \(.user.login)\"" 2>"$err")" || {
+              if grep -qiE "$refused" "$err"; then echo "::warning::GitHub refused ($(head -c 200 "$err")); stopping"; exit 0; fi
+              continue
+            }
+            [ -n "$pr" ] || continue
+            read -r num head login <<< "$pr"
+            found="$(python3 scripts/ci/pr_red_checks_comment.py unverified "$head" 2>"$err")" || {
+              if grep -qiE "$refused" "$err"; then echo "::warning::GitHub refused ($(head -c 200 "$err")); stopping"; exit 0; fi
+              echo "::warning::#$num: marked checks unread"; continue
+            }
+            [ "$found" != "[]" ] || continue
+            states="$(python3 -c 'import json,sys; print(", ".join(c["name"] + ": " + c["state"] for c in json.loads(sys.argv[1])))' "$found")"
+            echo "::notice title=merged unverified::#$num ($login) merged with $states"
+            # REST, not `gh pr edit`: that reads Projects (classic), which GitHub refuses (tests/test_mobile_ffi_pin.py).
+            gh api -X POST "repos/$GH_REPO/issues/$num/labels" -f "labels[]=merged-unverified" >/dev/null || true
+            gh pr comment "$num" --body "Merged with marked checks not green at its head (\`${head:0:11}\`): $states. Not a gate; recorded so it is tracked. The post-merge [head compile]($GITHUB_SERVER_URL/$GH_REPO/actions/workflows/cmux-next-head-compile.yml) gives it a verdict ([record]($RUN_URL))." || true
+          done

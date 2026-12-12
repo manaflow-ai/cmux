@@ -6,6 +6,7 @@ import CmuxNextHomeModel
 import CmuxNextHomeEngine
 import CmuxNextHostedChief
 import CmuxNextFeedClient
+import CmuxNextSettings
 
 /// Every Chief in the Home list on every host, one tagged Main (Lawrence
 /// 2026-10-19: "idk which is main one"; 2026-10-20: "local chiefs and cloud
@@ -100,9 +101,7 @@ extension HomeService {
 
     /// Keeps the default Chief's transcript showing the Feed's open notices (``HomeFeedRow``: lines for
     /// the person only, never sent to the Chief), following the Feed, which Chief is the default and
-    /// Settings > Chief > Show the Feed in Chief (`home.feedInChief`, on by default). Leo 2026-10-20:
-    /// "we don't necessarily want to bother the chief with lots of TMI type information, but we want
-    /// to make it like easily accessible ... you can opt out if you want".
+    /// Settings > Chief > Show the Feed in Chief (`home.feedInChief`, off by default).
     func observeFeedRows() {
         // task-owner: lives as long as the service; event-driven (Observation, then the daemon's feed changes)
         feedRowsObservation = Task { [weak self] in
@@ -110,7 +109,7 @@ extension HomeService {
             defer { reading?.cancel() }
             for await (enabled, conversation) in ObservationStream({ [weak self] () -> (Bool, String?) in
                 guard let self else { return (false, nil) }
-                return (services.settings?.snapshot.homeFeedInChief ?? true, defaultChiefConversation)
+                return (services.settings?.snapshot.homeFeedInChief ?? HomeFeedRowsSetting.fallback, defaultChiefConversation)
             }) {
                 reading?.cancel()
                 reading = nil
@@ -184,7 +183,7 @@ extension HomeService {
     private func readLocalChiefRunning() async -> Bool {
         chiefRunningReads += 1
         let read = chiefRunningReads
-        let running = await Self.localChiefRuns(chief.home)
+        let running = await Self.localChiefRuns(chief.home, canStart: HomeBrainHost.canStart(), gaveUp: brain.hasGivenUp)
         guard Self.publishes(read: read, published: chiefRunningPublished) else { return false }
         chiefRunningPublished = read
         if localChiefRunning != running { localChiefRunning = running }
@@ -196,23 +195,23 @@ extension HomeService {
     /// after it would put a stale answer back.
     static func publishes(read: Int, published: Int) -> Bool { read > published }
 
-    @concurrent nonisolated static func localChiefRuns(_ home: ChiefHome) async -> Bool {
-        ChiefHostStop.runningHostPID(home: home) != nil
+    @concurrent nonisolated static func localChiefRuns(_ home: ChiefHome, canStart: Bool, gaveUp: Bool) async -> Bool {
+        home.isOn(canStart: canStart, gaveUp: gaveUp)  // between two hosts (an update) is still on
     }
 
     // MARK: Teleport: Home follows this Mac's Chief wherever `cmux chief move` took it, with no step
-    // from the person (a963, 2026-11-03), and the location chip shows on its conversation.
+    // from the person (a963, 2026-11-03), and its Chief card shows the Runs On row.
 
     /// Where this Mac's Chief went (`AppServices.chiefTeleport`, which follows its home's
     /// `moved.json` with a file watch) and the conversation Home follows it to: a hosted Chief's
     /// main conversation for cmux Cloud. A Chief moved to an SSH host or a Mac mini stays "away":
     /// Home has no path to a Chief home on another machine yet (`host serve` splices only the main
-    /// session, chief-migration-DESIGN.md 7), so no host is reachable and the chip says where it is.
+    /// session, chief-migration-DESIGN.md 7), so no host is reachable and the Runs On chip says where it is.
     var chiefFollow: HomeChiefFollow {
         HomeChiefFollow(whereabouts: services.chiefTeleport.whereabouts, chiefs: directory.chiefs, reachableHost: nil)
     }
 
-    /// The conversations that show the Chief's location chip and teleport row: this Mac's default Chief (the one
+    /// The conversations whose Chief card shows the Runs On (teleport) row: this Mac's default Chief (the one
     /// `cmux chief move` moves), and the conversation Home followed it to.
     var teleportConversations: [String] { [HomeChiefName.select(from: conversations)?.id, chiefFollow.conversation].compactMap { $0 } }
     func showsTeleport(conversation: String) -> Bool { teleportConversations.contains(conversation) }

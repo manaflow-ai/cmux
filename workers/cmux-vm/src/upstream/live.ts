@@ -6,17 +6,19 @@
  * no-restricted-imports) lets only src/upstream/, src/proofs/ and the
  * composition root src/index.ts import this module.
  */
-import { Effect, Layer, Redacted, Schema } from "effect";
+import { Effect, Exit, Fiber, Layer, Option, Redacted, Schema } from "effect";
 import { makeUpstreamHttp } from "./live-http.ts";
 import { makeHttpsProxies } from "./live-https-proxies.ts";
 import { makePublicEgress } from "./live-public-egress.ts";
 import { makeRetireVm } from "./live-retire.ts";
+import { makeSetIdleTimeout } from "./live-idle-timeout.ts";
 import { makeClientSessions } from "./live-client-sessions.ts";
 import { makeStatFile } from "./live-file-stat.ts";
 import { vmInstanceIdentity } from "./live-identity.ts";
-import { makeDurableCreate, makeRecoverCreation, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
+import { admitSend, DEFAULT_START_POLL_MS, GROW_START_POLLS, makeDurableCreate, makeRecoverCreation, makeInspectCancellation, makeDeleteCancellation } from "./live-create.ts";
 import { UpstreamId } from "../lib/ids.ts";
 import type { Environment } from "../policy.ts";
+import type { CreateAdmissionClient } from "../limits/create-admission.ts";
 import { upstreamIdOf, type TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
 import {
   UpstreamClient,
@@ -25,9 +27,13 @@ import {
   UpstreamVm,
   type FileRead,
   type SizeRequest,
+  type StartSlot,
   type UpstreamClientService,
 } from "./client.ts";
 import { execResultStream } from "./exec-stream.ts";
+import { awaitBackground, BACKGROUND_AFTER_HEADER, BACKGROUND_AFTER_SECS, DEFAULT_BACKGROUND_POLL_MS } from "./live-background.ts";
+import { noteAdmission, timedStep, timedUpstream, timedUpstreamBody } from "./timing.ts";
+import { afterResponse } from "../db/sql.ts";
 
 const DirListing = Schema.Struct({
   entries: Schema.Array(Schema.Struct({ name: Schema.String, kind: Schema.String })),
@@ -68,11 +74,56 @@ export interface UpstreamConfig {
   readonly environment: Environment;
   readonly fetch?: (request: Request) => Promise<Response>;
   readonly timeoutMs?: number;
+  /** How often a background request's stored result is polled (live-background.ts); tests set 1. */
+  readonly backgroundPollMs?: number;
+  /** How long background polls may fail before the request is unanswered (tests set it lower). */
+  readonly backgroundOutageMs?: number;
+  /** How often a disk grow re-reads a VM that is still starting (GROW_START_POLLS times); tests set 1. */
+  readonly startPollMs?: number;
+  /** How long a person's start waits on the provider's answer before it reads the VM (START_HEDGE_MS); tests set it lower. */
+  readonly startHedgeMs?: number;
+  /** The first wait between those reads (START_HEDGE_POLL_MS; doubling to START_HEDGE_POLL_MAX_MS); tests set 1. */
+  readonly startHedgePollMs?: number;
+  /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
+  readonly createAdmission?: CreateAdmissionClient;
+  /**
+   * RFD 0250: the provider network (a /20 made ahead, CMUX_VM_CUSTOMER_NETWORK) a customer's create joins. A mesh create
+   * keeps its mesh's network and an internal tenant's create joins none. Unset (the default): no create joins it.
+   */
+  readonly customerNetwork?: { readonly id: string; readonly internalTenants: ReadonlySet<string> };
 }
 
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 /** Booting, snapshotting and shutting down can take longer than a read. */
 const SLOW_TIMEOUT_MS = 120_000;
+/**
+ * A person's start (not a background one) waits this long on the provider's answer, then reads the VM instead of
+ * holding the person for the call's whole SLOW_TIMEOUT_MS: a start the provider held open for that bound, then
+ * failed, held a resume that long before the platform's own retry. A normal start call answers well under a second,
+ * so a call still open after 1 s is in the tail; the read it costs is one GET. The read decides: `running` answers
+ * with that VM at once, `starting` is read again until it runs, and `paused` or `stopped` (the start never reached
+ * the VM) sends the start once more, with the first still in flight; whichever answers or reads running first wins.
+ *
+ * A second start cannot make a second VM: it names an existing VM id. The provider's start (upstream/openapi.json,
+ * POST /v5/vms/{id}/start) answers 200 "The starting VM" and lists 409 only for an ephemeral VM deleted at shutdown or
+ * no capacity, not for a VM already starting or running. What a resend can cost is one more place in the provider's
+ * start queue while that queue is the slow part: so it is one resend, only to a VM that still reads paused or
+ * stopped, and never for a background start (a warm spare, a prewarm), which has no person waiting.
+ */
+export const START_HEDGE_MS = 1_000;
+export const START_HEDGE_POLL_MS = 250;
+const START_HEDGE_POLL_MAX_MS = 2_000;
+/** The states that show the start has not reached the VM yet (src/api.ts VmState). */
+const START_NOT_REACHED: ReadonlySet<string> = new Set(["paused", "stopped"]);
+/**
+ * The states a start can be stuck behind past START_HEDGE_MS: the provider's own `starting`, or a `pausing` (an idle
+ * pause still in flight). The provider's only remedy that keeps the VM's memory is the start itself (openapi.json
+ * `POST /v5/vms/{id}/start`: boot a stopped VM or resume a paused one); a stop and start would boot it cold. A start
+ * that landed behind a hung pause read `starting` at the bound and the hedge only polled; it now resends there too.
+ */
+const START_STUCK: ReadonlySet<string> = new Set(["starting", "pausing"]);
+/** Starts resent at most past the first: one at the bound, one more once a pause in flight has landed. */
+const START_RESENDS_MAX = 2;
 /** File transfers stream; this bounds a stuck one. */
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_EXEC_TIMEOUT_MS = 30_000;
@@ -141,6 +192,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
       },
       catch: () => new UpstreamError({ operation, status: null }),
     }).pipe(
+      timedUpstream,
       Effect.flatMap((result) =>
         result.ok ? Effect.succeed(result.response) : Effect.fail(new UpstreamError({ operation, status: result.status })),
       ),
@@ -157,6 +209,8 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
       },
       catch: () => new UpstreamError({ operation, status: response.status }),
     }).pipe(
+      // `send` timed the call to its answer headers; the body comes after, still the provider's time.
+      timedUpstreamBody,
       Effect.flatMap(Schema.decodeUnknown(schema)),
       Effect.mapError((error) => (error instanceof UpstreamError ? error : new UpstreamError({ operation, status: response.status }))),
       Effect.tapError(() =>
@@ -171,10 +225,70 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
   const getVmById = (operation: string, id: UpstreamId) =>
     send(operation, vmPath(id), { method: "GET" }).pipe(Effect.flatMap(json(operation, UpstreamVm)));
 
+  const admitStart = (priority: { readonly tenant?: string; readonly background: boolean }) => {
+    // The queue's answer (in flight, queued ahead, its wait) goes on the request's vm_start line beside admitMs.
+    const facts: Record<string, unknown> = {};
+    const admit = admitSend(config.createAdmission, `start:${crypto.randomUUID()}`, facts, priority.background, priority.tenant, undefined, "start").pipe(
+      Effect.tap(() => {
+        const { admitInFlight: inFlight, admitQueued: queued, admitQueueMs: queueMs } = facts;
+        return typeof inFlight === "number" && typeof queued === "number" && typeof queueMs === "number"
+          ? noteAdmission({ inFlight, queued, queueMs })
+          : Effect.void;
+      }),
+    );
+    return Effect.map(config.createAdmission === undefined ? admit : timedStep("admit", admit), (release): StartSlot => () => release());
+  };
   const vmAction = (operation: string, id: UpstreamId, action: string) =>
     send(operation, vmPath(id, `/${action}`), { method: "POST", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
       Effect.flatMap(json(operation, UpstreamVm)),
     );
+
+  /**
+   * A person's start (START_HEDGE_MS). Before the bound the first call's answer, success or failure, is the start's,
+   * unchanged. Past it the VM is read: running answers at once; paused, stopped, starting or pausing sends one more
+   * start; a later read that finds it paused or stopped after a resend sent at starting or pausing sends one more
+   * (START_RESENDS_MAX). It is read again (START_HEDGE_POLL_MS, doubling) until a call answers or a read shows it
+   * running. A call's failure (a resend refused 409 while a pause is in flight) ends the start only when no other call
+   * is still open. Both calls end by SLOW_TIMEOUT_MS, so the start does too. A call still
+   * open when the start answers runs on in its own fiber; the provider carries out a start whose caller has gone.
+   */
+  const hedgedStart = (id: UpstreamId): Effect.Effect<UpstreamVm, UpstreamError> => Effect.gen(function* () {
+    const hedgeMs = config.startHedgeMs ?? START_HEDGE_MS;
+    const first = yield* Effect.forkDaemon(vmAction("startVm", id, "start"));
+    const early = yield* Fiber.await(first).pipe(Effect.timeoutOption(hedgeMs));
+    if (Option.isSome(early)) return yield* early.value;
+    const resent: Array<Fiber.RuntimeFiber<UpstreamVm, UpstreamError>> = [];
+    let resentAt: string | null = null;
+    let pollMs = config.startHedgePollMs ?? START_HEDGE_POLL_MS;
+    for (;;) {
+      const read = yield* getVmById("startVm", id).pipe(Effect.option);
+      if (Option.isSome(read) && read.value.state === "running") return read.value;
+      const state = Option.isSome(read) ? read.value.state : null;
+      const resend =
+        state !== null &&
+        resent.length < START_RESENDS_MAX &&
+        (resentAt === null
+          ? START_NOT_REACHED.has(state) || START_STUCK.has(state)
+          : START_NOT_REACHED.has(state) && !START_NOT_REACHED.has(resentAt));
+      if (resend) {
+        yield* Effect.logWarning("cmux-vm start resent: the first start is unanswered and the VM has not started").pipe(
+          Effect.annotateLogs({ state, resend: String(resent.length + 1) }),
+        );
+        resent.push(yield* Effect.forkDaemon(vmAction("startVm", id, "start")));
+        resentAt = state;
+      }
+      const calls = [first, ...resent];
+      yield* Effect.raceAll([Effect.sleep(pollMs), ...calls.map((call) => Effect.asVoid(Fiber.await(call)))]);
+      pollMs = Math.min(pollMs * 2, START_HEDGE_POLL_MAX_MS);
+      const exits = yield* Effect.forEach(calls, (call) => Fiber.poll(call));
+      const answered = exits.find((exit) => Option.isSome(exit) && Exit.isSuccess(exit.value));
+      if (answered !== undefined && Option.isSome(answered)) return yield* answered.value;
+      if (exits.every(Option.isSome)) {
+        const firstExit = exits[0];
+        if (firstExit !== undefined && Option.isSome(firstExit)) return yield* firstExit.value;
+      }
+    }
+  });
 
   const deleteById = (operation: string, path: string): Effect.Effect<"deleted" | "gone", UpstreamError> =>
     send(operation, path, { method: "DELETE", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
@@ -202,7 +316,12 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
   return {
     ...vmInstanceIdentity,
     resizeVm: (_vm, { owns }, size) => Effect.flatMap(idOf(owns), (id) => Effect.gen(function* () {
-      const current = yield* getVmById("resizeVm", id);
+      let current = yield* getVmById("resizeVm", id);
+      const growsDisk = size.diskMib !== undefined && size.diskMib > current.resources.storage;
+      for (let read = 0; growsDisk && current.state === "starting" && read < GROW_START_POLLS; read += 1) {
+        yield* Effect.sleep(config.startPollMs ?? DEFAULT_START_POLL_MS);
+        current = yield* getVmById("resizeVm", id);
+      }
       if (size.diskMib !== undefined && size.diskMib > current.resources.storage && current.state !== "running") {
         return yield* Effect.fail(new UpstreamError({ operation: "resizeVm", status: 409 }));
       }
@@ -218,6 +337,7 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     ...makeHttpsProxies(makeUpstreamHttp(config)),
     ...makePublicEgress(makeUpstreamHttp(config)),
     ...makeRetireVm(makeUpstreamHttp(config)),
+    ...makeSetIdleTimeout(makeUpstreamHttp(config)),
     ...makeClientSessions(makeUpstreamHttp(config), base.origin),
     ...makeStatFile(makeUpstreamHttp(config)),
     getVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => getVmById("getVm", id)),
@@ -229,7 +349,17 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
     deleteCancellingCreation: makeDeleteCancellation(config),
     createVm: makeDurableCreate(config, baseImageFor),
 
-    startVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("startVm", id, "start")),
+    admitStart,
+
+    startVm: (_vm, { owns }, priority) => Effect.gen(function* () {
+      const id = yield* idOf(owns);
+      const release = yield* (priority?.slot ?? admitStart({ ...(priority?.tenant === undefined ? {} : { tenant: priority.tenant }), background: priority?.background === true }));
+      // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
+      // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
+      // slot held a few ms longer only delays the next waiter by as much; its lease still bounds a lost release.
+      const start = priority?.background === true ? vmAction("startVm", id, "start") : hedgedStart(id);
+      return yield* start.pipe(Effect.ensuring(afterResponse(release())));
+    }),
 
     pauseVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("pauseVm", id, "pause")),
 
@@ -264,23 +394,35 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
       Effect.flatMap(idOf(owns), (id) => deleteById("deleteSnapshot", `/v5/snapshots/${encodeURIComponent(id)}`)),
 
     exec: (_vm, { owns }, spec) =>
-      Effect.flatMap(idOf(owns), (id) => send("execVm", vmPath(id, "/exec-await"), {
-        method: "POST",
-        json: {
-          command: spec.command,
-          ...(spec.env === undefined ? {} : { env: spec.env }),
-          ...(spec.stdinBase64 === undefined ? {} : { stdin: spec.stdinBase64 }),
-          ...(spec.timeoutMs === undefined ? {} : { timeoutMs: spec.timeoutMs }),
-          ...(spec.linuxUser === undefined ? {} : { linuxUser: spec.linuxUser }),
-        },
-        timeoutMs: (spec.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS) + 30_000,
-      }).pipe(
-        Effect.flatMap((response) =>
-          response.body === null
-            ? Effect.fail(new UpstreamError({ operation: "execVm", status: response.status }))
-            : Effect.succeed(response.body.pipeThrough(execResultStream())),
-        ),
-      )),
+      Effect.flatMap(idOf(owns), (id) => {
+        const budgetMs = (spec.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS) + 30_000;
+        const deadlineAt = Date.now() + budgetMs;
+        return send("execVm", vmPath(id, "/exec-await"), {
+          method: "POST",
+          json: {
+            command: spec.command,
+            ...(spec.env === undefined ? {} : { env: spec.env }),
+            ...(spec.stdinBase64 === undefined ? {} : { stdin: spec.stdinBase64 }),
+            ...(spec.timeoutMs === undefined ? {} : { timeoutMs: spec.timeoutMs }),
+            ...(spec.linuxUser === undefined ? {} : { linuxUser: spec.linuxUser }),
+          },
+          // Held open past about 120 s, the provider's edge cuts the call (524) while the command runs on: past
+          // BACKGROUND_AFTER_SECS the provider answers 202 instead, and the stored result is polled (live-background.ts).
+          headers: { [BACKGROUND_AFTER_HEADER]: String(BACKGROUND_AFTER_SECS) },
+          timeoutMs: budgetMs,
+        }).pipe(
+          Effect.flatMap((response) =>
+            response.status === 202
+              ? awaitBackground(send, "execVm", response, base.origin, deadlineAt, config.backgroundPollMs ?? DEFAULT_BACKGROUND_POLL_MS, config.backgroundOutageMs)
+              : Effect.succeed(response),
+          ),
+          Effect.flatMap((response) =>
+            response.body === null
+              ? Effect.fail(new UpstreamError({ operation: "execVm", status: response.status }))
+              : Effect.succeed(response.body.pipeThrough(execResultStream())),
+          ),
+        );
+      }),
 
     readFile: (_vm, { owns }, path, range) =>
       Effect.flatMap(idOf(owns), (id) => send("readFile", vmPath(id, "/fs/read"), {
@@ -322,8 +464,17 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
 }
 
 /**
- * The live client from Worker configuration. The key is wrapped in Redacted at
- * once. Built eagerly, so a bad base URL throws here (src/index.ts answers 503).
+ * The client's configuration from Worker configuration: every field as given, the key wrapped in Redacted at once.
+ * The whole config is spread, never rebuilt field by field: the layer used to copy three named fields, so the
+ * provider create queue src/index.ts passed (`createAdmission`, cmux#61073) never reached the client and staging sent
+ * every create of a burst at once (2026-11-27 08:46Z, no vm_create line with admitWaitMs). The test harness builds
+ * its client through this too, so a dropped field fails the Worker tests.
  */
-export const upstreamLayer = (config: { readonly baseUrl: string; readonly apiKey: string; readonly environment: Environment }): Layer.Layer<UpstreamClient> =>
-  Layer.succeed(UpstreamClient, makeUpstreamClient({ baseUrl: config.baseUrl, apiKey: Redacted.make(config.apiKey), environment: config.environment }));
+export const upstreamConfigOf = (config: Omit<UpstreamConfig, "apiKey"> & { readonly apiKey: string }): UpstreamConfig => ({
+  ...config,
+  apiKey: Redacted.make(config.apiKey),
+});
+
+/** The live client from Worker configuration. Built eagerly, so a bad base URL throws here (src/index.ts answers 503). */
+export const upstreamLayer = (config: Omit<UpstreamConfig, "apiKey"> & { readonly apiKey: string }): Layer.Layer<UpstreamClient> =>
+  Layer.succeed(UpstreamClient, makeUpstreamClient(upstreamConfigOf(config)));

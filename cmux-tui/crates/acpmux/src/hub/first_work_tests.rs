@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A chat's first work (`inbox.rs` `first_work`): the sender of the message that runs as its
 //! first prompt is its delegator, even when another agent's message comes into the inbox while
 //! that prompt waits to start, or joins its turn (`digest.rs`), or a person's prompt runs first.
@@ -11,7 +12,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// A hub on the stand-in agent, its store in `dir` (one a restart reads again), else in memory.
 fn hub_in(dir: Option<&std::path::Path>) -> Arc<Hub> {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = if dir.is_some() { StoreMode::Local } else { StoreMode::Memory };

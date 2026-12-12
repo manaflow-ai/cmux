@@ -31,7 +31,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "reloadConfiguration", "palette.openCmuxSettingsFile", "palette.openGhosttySettings",
             "palette.makeDefaultBrowser", "palette.makeDefaultTerminal", "settings.customizeMenus",
             "palette.applyUpdateIfAvailable", "palette.switchAppChannel", "updates.rollback",
-            "palette.pro.upgrade",
+            "palette.pro.upgrade", "customize.open", "home.showSetup",
         ],
     ),
     (
@@ -55,8 +55,8 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "browserPrint", "browser.importFromFiles", "openDiffViewer",
             "palette.openDirectoryDiffViewer", "openMarkdownFile", "palette.addHarness",
             "computerUseFocus", "computerUseFocusCallingTerminal", "computerUseStop",
-            "newCloudWorkspace", "newCloudMachine", "window.stash", "bookmark.import",
-            "bookmark.importFromBrowser", "bookmark.export",
+            "newCloudWorkspace", "newCloudMachine", "cloudMove", "cloudBringBack", "window.stash",
+            "bookmark.import", "bookmark.importFromBrowser", "bookmark.export",
         ],
     ),
     (
@@ -72,13 +72,13 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
         "view",
         COMPACT,
         &[
-            "splitRight", "newColumn", "newColumnLeft", "newRow", "splitDown", "newPaneAutoLayout",
+            "newColumn", "newColumnLeft", "newRow", "newPaneAutoLayout",
             "equalizeSplits", "resizePaneLeft", "resizePaneRight", "resizePaneUp", "resizePaneDown",
             "toggleCanvasLayout", "canvasOverview", "canvasTidy", "canvasRevealFocusedPane",
-            "palette.newSimulatorPane", "home.switchView", "home.toggleChiefPet",
+            "palette.newSimulatorPane", "home.switchView",
             "home.previousConversation", "home.nextConversation", "toggleBrowserDeveloperTools",
             "showBrowserJavaScriptConsole", "inspectBrowserElement", "toggleBrowserFocusMode",
-            "toggleBrowserDesignMode", "toggleReactGrab", "splitBrowserRight", "splitBrowserDown",
+            "toggleBrowserDesignMode", "splitBrowserRight", "splitBrowserDown",
             "palette.browserOpenDefault", "saveFilePreview", "browser.extensions.menu",
             "browser.extensions.manage", "browser.extensions.webStore",
             "browser.extensions.loadUnpacked", "agentPaneZoomIn", "agentPaneZoomOut",
@@ -97,10 +97,16 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "agent.jumpToNextNeedingInput", "jumpToUnread", "attention.goTo", "jumpToLastPrompt",
             "toggleUnread", "markAllNotificationsRead", "clearAllNotifications", "agentActivity.open",
             "palette.mobileConnect", "focusHistoryBack", "focusHistoryForward", "focusHistoryLast",
-            "recentlyFocused", "recentlyClosed", "history.commands", "history.show",
+            "focusHistoryBackSession", "recentlyFocused", "recentlyClosed", "history.commands", "history.show",
             "agentHistory.show", "history.search", "history.resumeAgentSession", "history.clear",
             "stash.show",
         ],
+    ),
+    (
+        "file",
+        "Step A of an app FFI change (docs/ci/app-ffi-release.md): the pinned FFI has no File placement \
+         yet; step B, after the re-pin, puts it under New Agent Chat in MainMenu.compactActionIDs",
+        &["palette.newCloudChat"],
     ),
     (
         "help",
@@ -113,6 +119,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
 ];
 
 fn main_menu_swift() -> String {
+    // affected-reads: Packages/macOS/CmuxNext/Sources/CmuxNextApp/MainMenu.swift
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(MAIN_MENU_SWIFT);
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
@@ -224,9 +231,10 @@ fn every_main_menu_placement_is_shown_or_palette_only_by_reason() {
     );
 }
 
-/// Screen Sharing is a File row beside Connect to Machine… and Add Device….
+/// Screen Sharing keeps its File item beside Connect to Machine… and Add Device…, hidden: it is palette-only
+/// (Lawrence 2026-12-07, `ActionID.isPaletteOnly`), and the hidden item holds Cmd-Shift-S in every window.
 #[test]
-fn screen_sharing_is_in_file_beside_the_device_rows() {
+fn screen_sharing_keeps_its_file_item_beside_the_device_rows() {
     let file = compact_rows(&main_menu_swift()).remove("file").expect("a File menu");
     let at = |id: &str| {
         file.iter()

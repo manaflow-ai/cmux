@@ -27,6 +27,8 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
     public var idleSuggestions: () -> [HomeContact] = { [] }
     /// The idle list's New Chief row runs this (`home.newChief`); nil leaves the row out.
     public var onNewChief: (() -> Void)?
+    /// Dynamic gate for whether the New Chief idle row is shown (checked on each suggestion refresh).
+    public var allowsNewChief: () -> Bool = { true }
     /// The idle list's Invite row, shown when the Team section has nobody, runs this (`home.invite`); nil leaves it out.
     public var onInvite: (() -> Void)?
     /// The active team's name: a typed email address gets an "Invite … to <team>" row under it
@@ -193,10 +195,11 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
         let chiefs = offered.filter { $0.source == .agent }
         let team = offered.filter { $0.source != .agent }
         var rows: [HomeRecipientSuggestion] = []
-        if !chiefs.isEmpty || onNewChief != nil {
+        let showNewChief = onNewChief != nil && allowsNewChief()
+        if !chiefs.isEmpty || showNewChief {
             rows.append(.header(HomeConversationStrings.chiefsSection))
             rows += chiefs.map { .recipient(.contact($0)) }
-            if onNewChief != nil { rows.append(.newChief) }
+            if showNewChief { rows.append(.newChief) }
         }
         if !team.isEmpty || onInvite != nil {
             rows.append(.header(HomeConversationStrings.teamSection))
@@ -289,30 +292,34 @@ public final class HomeRecipientField: NSView, NSTextFieldDelegate {
         superview?.needsLayout = true
     }
 
-    /// The frames of the chips and the text field for `width`, and the height they need.
+    /// The frames of the chips and the text field for `width`, and the height they need: the app
+    /// measures the label, chips and text; Rust's `compose.field.arrange` places them.
     func arrange(width: CGFloat) -> (chips: [NSRect], text: NSRect, height: CGFloat) {
-        let inset = Self.inset, line = Self.lineHeight, gap: CGFloat = 4
-        let labelWidth = ceil(toLabel.intrinsicContentSize.width)
-        let right = width - inset - 24 - gap
-        var x = inset + labelWidth + 6, y: CGFloat = 0
-        var frames: [NSRect] = []
-        for chip in chips {
-            let w = min(chip.preferredWidth, right - inset - labelWidth - 6)
-            if x + w > right, x > inset + labelWidth + 6 {
-                x = inset + labelWidth + 6
-                y += line
-            }
-            frames.append(NSRect(x: x, y: y + (line - HomeRecipientChip.height) / 2, width: w, height: HomeRecipientChip.height))
-            x += w + gap
+        let request = ArrangeRequest(width: Double(width), labelWidth: Double(toLabel.intrinsicContentSize.width),
+                                     chipWidths: chips.map { Double($0.preferredWidth) },
+                                     textHeight: Double(text.intrinsicContentSize.height))
+        let empty = Arranged(chips: [], text: Arranged.Rect(x: 0, y: 0, width: 0, height: 0), height: Double(Self.lineHeight))
+        let out: Arranged = HomeComposeRules().call("field.arrange", request, fallback: empty)
+        return (out.chips.map(\.frame), out.text.frame, CGFloat(out.height))
+    }
+
+    /// `compose.field.arrange`'s request (cmux-home-rules `compose::layout::ArrangeRequest`).
+    private nonisolated struct ArrangeRequest: Encodable {
+        var width: Double
+        var labelWidth: Double
+        var chipWidths: [Double]
+        var textHeight: Double
+    }
+
+    /// `compose.field.arrange`'s reply: frames top-left (the field is flipped).
+    private nonisolated struct Arranged: Decodable {
+        nonisolated struct Rect: Decodable {
+            var x: Double, y: Double, width: Double, height: Double
+            var frame: NSRect { NSRect(x: x, y: y, width: width, height: height) }
         }
-        let minimumText: CGFloat = 120
-        if right - x < minimumText, !chips.isEmpty {
-            x = inset + labelWidth + 6
-            y += line
-        }
-        let textHeight = ceil(text.intrinsicContentSize.height)
-        let textFrame = NSRect(x: x, y: y + (line - textHeight) / 2, width: max(0, right - x), height: textHeight)
-        return (frames, textFrame, y + line + 10)
+        var chips: [Rect]
+        var text: Rect
+        var height: Double
     }
 
     public override var intrinsicContentSize: NSSize {

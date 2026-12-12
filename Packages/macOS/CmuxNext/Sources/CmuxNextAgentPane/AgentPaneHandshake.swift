@@ -25,8 +25,8 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The coded fields: everything but ``connection``, which never reaches the page.
     private enum CodingKeys: String, CodingKey {
         case protocolVersion, transport, sessionId, newSession, newTab, cwd, draft, prompt, promptAttachments, promptTicket, harness, model, effort, peer, adopt, surface,
-             linkScheme, sessionMustExist, revealTurn, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake,
-             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudHandoffs, cloudRepositoryAvailable, cloudStartHandoff, cloudTurnRewind
+             linkScheme, sessionMustExist, revealTurn, subagentPane, subagentTone, chooseFolder, startKind, folderNeeded, pastTurns, machineName, localMachineName, githubRepository, harnesses, pickCloud, wake, place,
+             workspaceContext, sandboxState, tab, cloudMachineID, cloudAccount, cloudRepositoryAvailable, cloudStartHandoff, autoCloudStartKey
     }
 
     public var protocolVersion: Int
@@ -92,6 +92,12 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// scrolls to it once its row renders, and gives up quietly after a few
     /// seconds. Handed out once.
     public var revealTurn: String?
+    /// The subagent this tab's page showed last (``AgentPaneShownSubagent``): a fresh page of a
+    /// subagent's pane (a crash, a reload) opens on it, never as its chat. Only `ready` carries it.
+    public var subagentPane: String?
+    /// The parent chat's identity tone for the opened subagent (`agentTones.ts`), pinned before first
+    /// render so the subagent pane matches the parent's row and tab color.
+    public var subagentTone: Int?
     /// True for a new chat in a workspace without a folder: it starts in the workspace's
     /// agent-home folder, and the page offers "Choose Folder…" (`workspace.chooseFolder`,
     /// AGENT-CWD-FOR-FOLDERLESS-WORKSPACE). Pages that predate it ignore it.
@@ -116,6 +122,8 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// The one-time token of the page whose `/side --on cloud` or `/cd --on cloud` opened this New
     /// Cloud Chat (``AgentPaneSeed/cloudStartHandoff``). Handed out once. Pages that predate it ignore it.
     public var cloudStartHandoff: String?
+    /// UUID of the Auto placement that started this Cloud chat. Handed out once with its prompt.
+    public var autoCloudStartKey: String?
     /// The past turns of the device-wide chat a new chat opened for (cx-khns1): the page shows
     /// them read-only until the chat has a session. Pages that predate it ignore it.
     public var pastTurns: [AgentPanePastTurn]?
@@ -123,14 +131,8 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     public var cloudMachineID: String?
     /// Account and team that own this Cloud chat; absence never proves deletion.
     public var cloudAccount: [String?]?
-    /// True when this app opens the chat's hand-off turns (`cloud.handoffTurn`).
-    public var cloudHandoffs: Bool?
     /// True when this pane has an authenticated cmux-tui route for Cloud repository actions.
     public var cloudRepositoryAvailable: Bool?
-    /// The prompt row ids (`user-<seq>`) whose turn has a whole-machine Cloud checkpoint taken
-    /// before it (`chat.rewindTurn {rowId}`; `chat.turnCheckpoint {afterSeq}` saves one): present
-    /// only for a signed-in Cloud chat with `cloud.turnCheckpoints` on. Pages that predate it ignore it.
-    public var cloudTurnRewind: [String]?
     /// This Mac's name (System Settings > General > Sharing), for the composer's location row.
     /// Pages that predate it ignore it.
     public var machineName: String?
@@ -143,6 +145,23 @@ public nonisolated struct AgentPaneHandshake: Codable, Sendable, Equatable {
     /// What a hidden chat's released page held that acpmux does not (``AgentPaneWakeState``): the
     /// page built when it shows again puts it back. Handed out once. Pages that predate it ignore it.
     public var wake: AgentPaneWakeState?
+    /// Where the reader left the chat in this tab (``AgentPaneScrollAnchors``), on a fresh page's
+    /// reply: the page read it with `chat.scrollAnchor.get`, a round trip raced against 250 ms,
+    /// before it connected to acpmux. Nil with no place store: the page asks, as before. Pages
+    /// that predate it ignore it and ask.
+    public var place: Place?
+
+    /// A chat's place in a tab: ``scrollAnchor`` nil is none kept, and the chat opens at its latest message.
+    public nonisolated struct Place: Codable, Sendable, Equatable {
+        public var scrollAnchor: AgentPaneScrollAnchor?
+
+        /// The place `anchors` keeps for chat `session` in tab `tab`; nil with no chat or no store.
+        @MainActor
+        public init?(session: String?, tab: String?, in anchors: AgentPaneScrollAnchors?) {
+            guard let session, let anchors else { return nil }
+            scrollAnchor = anchors.anchor(for: session, tab: tab)
+        }
+    }
     /// This app answers `sandbox.state` (``AgentPaneSandboxRuns``, hq#3367): the page reads the tab's
     /// Sandboxed send only when it is set. Pages that predate it ignore it.
     public var sandboxState: Bool? = true

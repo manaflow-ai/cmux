@@ -1,16 +1,14 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextChiefPetWiring
 import WebKit
 
-/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app (cx-ncc.72), and Show in Mini:
+/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app (cx-ncc.72):
 /// the focused agent chat's page copies its latest answer's last code block, or archives the chat
 /// the way its menu's Archive does.
 enum AgentChatKeyHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         AgentChatCopyHandlers.bind(into: registry, context: context)
-        context.services.chiefPetMini.bind(into: registry) { chatView(context, $0, refusing: nil)?.model }
         registry.bind("agentPane.copyLastCodeBlock", run: { invocation in
             guard let view = chatView(context, invocation, refusing: "agentPane.copyLastCodeBlock") else { return }
             let registry = context.registry
@@ -39,7 +37,8 @@ enum AgentChatKeyHandlers {
         })
         // A Priority row's chat (`agent-chat:`) archives from the row, while the Priority view is on;
         // else the focused chat's Archive, whatever the view's setting.
-        SidebarPriorityRowActions(chats: .app, unavailable: SidebarPriorityRowActions.viewOff(context))
+        SidebarPriorityRowActions(chats: .app, unavailable: SidebarPriorityRowActions.viewOff(context),
+                                  toastWindow: { [weak services = context.services] in services?.windows.active?.window })
             .bindArchive(into: registry) { invocation in
                 chatView(context, invocation, refusing: SidebarPriorityRowActions.archive)?.archiveChat()
             }

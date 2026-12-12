@@ -53,6 +53,7 @@ SCOPE: tuple[str, ...] = (
     "scripts/cmux-next/bench_tab_switch.py",
     "scripts/cmux-next/bench-tab-switch.sh",
     "scripts/cmux-next/tab-switch-stages.py",
+    "scripts/cmux-next/bench_debug_rpc.py",
     # Swift: the tab strip and tabs.
     "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/**",
     "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserTabs/**",
@@ -88,7 +89,7 @@ SCOPE: tuple[str, ...] = (
     # Rust: the daemon's tab and pane store ops.
     "cmux-tui/crates/cmux-tui-core/src/server/cmd_tabs.rs",
     "cmux-tui/crates/cmux-tui-core/src/server/cmd_panes.rs",
-    "cmux-tui/crates/cmux-tui-core/src/server/raw_tab.rs",
+    "cmux-tui/crates/cmux-tui-core/src/tree_wire/raw_tab.rs",
     "cmux-tui/crates/cmux-tui-core/src/state/tabs.rs",
     "cmux-tui/crates/cmux-tui-core/src/state/conversation_tabs.rs",
     "cmux-tui/crates/cmux-tui-core/src/state/kept_tabs.rs",

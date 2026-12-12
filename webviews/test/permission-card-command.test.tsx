@@ -21,7 +21,8 @@ const ask = (fields: Partial<AcpmuxPermission>): AcpmuxPermission => ({
 });
 const card = (permission: AcpmuxPermission) =>
   renderToStaticMarkup(<PermissionCard permission={permission} onAnswer={() => undefined} harness="codex" />);
-const commandBlock = (html: string) => html.match(/<div class="acpmux-permission-command"[^>]*>.*?<\/code>/s)?.[0];
+/// The card's command well (Unified C2, permissions/AskCard.tsx): the whole command in the code face.
+const commandBlock = (html: string) => html.match(/<pre class="acpmux-ask-code"><code>.*?<\/code>/s)?.[0];
 
 test("an edit ask without a command draws no command block", () => {
   const html = card(ask({ title: "Edit src/app.ts", kind: "edit" }));
@@ -41,7 +42,7 @@ test("a command ask shows its command", () => {
 
 test("a command ask titled with its command shows it without the Run", () => {
   const html = card(ask({ title: "Run npm test", kind: "execute" }));
-  expect(commandBlock(html)).toContain('<div class="acpmux-permission-command-preview"><code>npm test</code>');
+  expect(commandBlock(html)).toBe('<pre class="acpmux-ask-code"><code>npm test</code>');
 });
 
 test("a command given as an argv array reads as the shell command", async () => {
@@ -63,9 +64,7 @@ test("a command given as an argv array reads as the shell command", async () => 
     "s1",
   );
   expect(permission?.command).toBe("npm test");
-  expect(commandBlock(card(permission!))).toContain(
-    '<div class="acpmux-permission-command-preview"><code>npm test</code>',
-  );
+  expect(commandBlock(card(permission!))).toBe('<pre class="acpmux-ask-code"><code>npm test</code>');
 });
 
 test("an ACP subject's app scope reaches the approval card without broadening its answer", async () => {
