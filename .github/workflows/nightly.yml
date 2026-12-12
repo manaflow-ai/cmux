@@ -7063,6 +7063,23 @@ jobs:
           IN_SLOT: 1
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/resolve-leave-build-slot.sh"
+      - name: Pack the one-job build source for the shelf
+        id: one-source-pack
+        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        timeout-minutes: 5
+        run: bash scripts/ci/nightly-source.sh pack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
+      - name: Upload the one-job build source for the shelf
+        id: one-source-upload
+        if: steps.one-source-pack.outcome == 'success' && !env.LEFT_SLOT
+        timeout-minutes: 5
+        uses: *a-upload
+        with:
+          name: nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          path: ${{ runner.temp }}/nightly-source
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+          compression-level: 0
       - &one-paths
         name: Point the signing steps at the build products
         if: ${{ !env.LEFT_SLOT }}

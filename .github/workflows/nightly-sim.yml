@@ -89,6 +89,13 @@ jobs:
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
 
+      - name: Release inventory and timing review rules
+        timeout-minutes: 2
+        run: |
+          python3 scripts/nightly-sim/test_release_inventory.py
+          python3 scripts/nightly-sim/test_release_inventory_timing.py
+          python3 scripts/nightly-sim/release_inventory.py > "$RUNNER_TEMP/release-inventory.json"
+
       - name: Step-graph invariant rules
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_stepgraph.py
