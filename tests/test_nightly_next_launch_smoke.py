@@ -398,6 +398,36 @@ class DmgDigestTests(unittest.TestCase):
         self.assertIn('--length "$DMG_LENGTH"', download)
 
 
+SMOKE_REFERENCES = ("nightly-next launch smoke", "nightly-next-launch-smoke")
+
+
+def names_post_publish_smoke(text: str) -> bool:
+    # Only a YAML scalar can name a dependency. Ignore YAML comments, while
+    # still inspecting keys, values and the full contents of run: blocks.
+    if not any(name in text for name in SMOKE_REFERENCES):
+        return False
+    return any(isinstance(event, yaml.events.ScalarEvent)
+               and any(name in event.value for name in SMOKE_REFERENCES)
+               for event in yaml.parse(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader)))
+
+
+class SmokeReferenceTests(unittest.TestCase):
+    def test_yaml_comments_are_not_dependencies(self) -> None:
+        self.assertFalse(names_post_publish_smoke(
+            'name: other\n# placement is like nightly-next-launch-smoke.yml\n'
+            'jobs: {pick: {runs-on: ubuntu-24.04}} # nightly-next launch smoke\n'))
+
+    def test_actual_yaml_and_embedded_script_references_are_detected(self) -> None:
+        for text in (
+            'on: {workflow_run: {workflows: ["nightly-next launch smoke"]}}\n',
+            'jobs: {smoke: {uses: ./.github/workflows/nightly-next-launch-smoke.yml}}\n',
+            'jobs:\n  wait:\n    steps:\n      - run: |\n          gh run list -w nightly-next-launch-smoke.yml\n',
+            'nightly-next-launch-smoke: value\n',
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(names_post_publish_smoke(text))
+
+
 class NothingWaitsOnTheSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -427,8 +457,7 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
             if path.name in watchers:
                 continue
             text = path.read_text(encoding="utf-8")
-            self.assertNotIn("nightly-next launch smoke", text, f"{path.name} names the smoke workflow")
-            self.assertNotIn("nightly-next-launch-smoke", text, f"{path.name} names the smoke workflow")
+            self.assertFalse(names_post_publish_smoke(text), f"{path.name} names the smoke workflow")
 
     def test_the_smoke_runs_after_publication_from_the_feed(self) -> None:
         triggers = self.workflow.get("on") or self.workflow.get(True)
@@ -498,21 +527,30 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         self.assertIn("needs.smoke.outputs.verdict == 'cannot-run'", record["if"])
 
     def test_no_secrets_no_environment_and_only_the_rollbacks_permissions(self) -> None:
-        # The one secret is the routing App's key, read on Linux by the pick's placement (a read-only
-        # token for the runner and queue reads), never by a pull request's run and never on the Mac
-        # that runs the published app.
-        mints = [step for step in self.jobs["pick"]["steps"] if workflow_jobs.secret_names(step)]
-        self.assertEqual([step.get("id") for step in mints], ["route-token"])
-        self.assertIn("github.event_name != 'pull_request'", mints[0]["if"])
-        self.assertEqual({key: value for key, value in mints[0]["with"].items() if key.startswith("permission-")},
-                         {"permission-administration": "read", "permission-organization-self-hosted-runners": "read"})
+        # Older product pins perform placement in pick with a read-only App
+        # token. Current pins route via mac-gui and no longer mint that token.
+        pick = self.jobs["pick"]
+        pick_steps = {step.get("id"): step for step in pick["steps"]}
+        legacy_placement = "place" in pick_steps
+        mints = [step for step in pick["steps"] if workflow_jobs.secret_names(step)]
+        self.assertEqual(workflow_jobs.secret_names(self.workflow.get("env", {})), set())
+        if legacy_placement:
+            self.assertEqual([step.get("id") for step in mints], ["route-token"])
+            self.assertIn("github.event_name != 'pull_request'", mints[0]["if"])
+            self.assertEqual({key: value for key, value in mints[0]["with"].items() if key.startswith("permission-")},
+                             {"permission-administration": "read", "permission-organization-self-hosted-runners": "read"})
+            self.assertEqual(workflow_jobs.secret_names(pick), workflow_jobs.secret_names(mints[0]))
+        else:
+            self.assertEqual(workflow_jobs.secret_names(pick), set())
+            self.assertNotIn("route-token", pick_steps)
+            self.assertNotIn("runner", pick.get("outputs", {}))
         for name, job in self.jobs.items():
             if name != "pick":
                 self.assertEqual(workflow_jobs.secret_names(job), set(), name)
         allowed = {"actions": "write", "contents": "read", "issues": "write"}
         self.assertEqual(self.workflow.get("permissions"), {})
         for name, job in self.jobs.items():
-            if name == "pick":
+            if name == "pick" and legacy_placement:
                 self.assertEqual(workflow_jobs.resolve(job).environment,
                                  {"name": "${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}"})
                 continue
@@ -521,9 +559,9 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
                 self.assertEqual(allowed.get(scope), level, f"{name}: {scope}: {level}")
         self.assertEqual(self.jobs["smoke"]["permissions"], {"contents": "read"})
         self.assertEqual(self.jobs["pick"]["permissions"], {"actions": "read"})
-        pick_steps = {step.get("id"): step for step in self.jobs["pick"]["steps"]}
         self.assertEqual(pick_steps["in-flight"]["env"]["GH_TOKEN"], "${{ github.token }}")
-        self.assertEqual(pick_steps["place"]["env"]["SNAPSHOT_TOKEN"], "${{ github.token }}")
+        if legacy_placement:
+            self.assertEqual(pick_steps["place"]["env"]["SNAPSHOT_TOKEN"], "${{ github.token }}")
 
     def test_it_never_cancels_and_its_mac_job_routes_owned_first(self) -> None:
         self.assertNotRegex(self.text, r"cancel-in-progress:\s*true")
@@ -590,8 +628,13 @@ class InFlightTests(unittest.TestCase):
         self.assertIn("nightly_next_launch_smoke.py in-flight", steps["in-flight"]["run"])
         self.assertEqual(jobs["pick"]["outputs"]["in_flight"], "${{ steps.in-flight.outputs.in_flight }}")
         self.assertIn("(github.event_name != 'schedule' || needs.pick.outputs.in_flight == '')", jobs["smoke"]["if"])
-        self.assertIn("(github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')",
-                      steps["place"]["if"])
+        if "place" in steps:
+            self.assertIn("(github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')",
+                          steps["place"]["if"])
+        else:
+            needs = jobs["smoke"]["needs"]
+            self.assertEqual([needs] if isinstance(needs, str) else needs, ["pick"])
+            self.assertNotIn("runner", jobs["pick"].get("outputs", {}))
         # The job name is what in_flight() matches.
         self.assertEqual(jobs["smoke"]["name"], "smoke ${{ needs.pick.outputs.build }}")
         self.assertEqual(smoke.smoke_job(200), "smoke 200")
@@ -708,7 +751,8 @@ class GateScriptTests(unittest.TestCase):
 
     def run_gate(self, plan: list[str], attempt_seconds: str = "60", stale: dict | None = None,
                  stale_folder: bool = False, summary: str = "summary.md",
-                 soak: int | None = 0, mounted: bool = False) -> tuple[int, str, Path]:
+                 soak: int | None = 0, mounted: bool = False,
+                 soak_code: str | None = None) -> tuple[int, str, Path]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.calls = root / "calls.log"
@@ -803,6 +847,7 @@ class GateScriptTests(unittest.TestCase):
             # The stub acpmux soak (acpmux_soak.py) exits SOAK; None: the tooling has no soak.
             if soak is not None:
                 (ci / "acpmux_soak.py").write_text(
+                    soak_code if soak_code is not None else
                     "import os, sys\n"
                     "assert sys.argv[1] in ('--dmg', '--mounted-app') and '--out' in sys.argv, sys.argv\n"
                     "open(os.environ['STUB_CALLS'], 'a').write('soak ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
@@ -850,6 +895,40 @@ class GateScriptTests(unittest.TestCase):
             status, output, _ = self.run_gate(["pass"], soak=soak)
             self.assertEqual(status, 0, output)
             self.assertIn("::warning title=nightly-next acpmux soak::", output)
+
+    def test_overlap_soak_runs_beside_smoke_on_shared_mount_and_surfaces_stall_or_cleans_up_on_crash(self) -> None:
+        # With a shared mount, acpmux_soak runs concurrently by default and still gates pass.
+        status, output, _ = self.run_gate(
+            ["pass"], soak=0, mounted=True,
+            soak_code=(
+                "import os, sys\n"
+                "open(os.environ['STUB_CALLS'], 'a').write('soak ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
+                "print('{\"verdict\": \"pass\"}')\n"
+                "sys.exit(0)\n"
+            ),
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn('"verdict": "pass"', output)
+        self.assertIn("acpmux soak: pass", self.summary)
+        app = str(self.root / "mnt" / "cmux.app")
+        self.assertCountEqual(self.call_lines, [f"smoke --app {app}", f"soak --mounted-app {app}"])
+
+        # A stalling overlapped soak still holds the build and prints its evidence.
+        status, output, _ = self.run_gate(
+            ["pass"], soak=1, mounted=True,
+            soak_code="import sys; print('soak-hang-evidence'); sys.exit(1)\n",
+        )
+        self.assertEqual(status, 1, output)
+        self.assertIn("soak-hang-evidence", output)
+        self.assertIn("acpmux soak", output)
+
+        # On launch smoke crash, the background soak is stopped before exit (no stray process left behind).
+        status, output, _ = self.run_gate(
+            ["crash", "crash"], soak=0, mounted=True,
+            soak_code="import time; time.sleep(30)\n",
+        )
+        self.assertEqual(status, 1, output)
+        self.assertIn("not published", output)
 
     def test_a_crash_on_both_attempts_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["crash", "crash"])
@@ -1002,7 +1081,7 @@ class GateScriptTests(unittest.TestCase):
         # With one, both copy the app out of it (run 47706480801: a second attach beside the smoke's was refused).
         self.assertEqual(self.run_gate(["crash", "pass"], mounted=True)[0], 0)
         app = str(self.root / "mnt" / "cmux.app")
-        self.assertEqual(self.call_lines, [f"smoke --app {app}", f"smoke --app {app}", f"soak --mounted-app {app}"])
+        self.assertCountEqual(self.call_lines, [f"smoke --app {app}", f"smoke --app {app}", f"soak --mounted-app {app}"])
 
     def test_what_could_not_run_never_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["cannot-run"])

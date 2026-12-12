@@ -59,7 +59,8 @@ class CopyGuardRoutes(unittest.TestCase):
         self.assertEqual(out.strip(), "true")
 
     def test_every_copy_path_routes_it(self):
-        # cmux#77627 hand-edited scripts/ci/one_linux_label.py.
+        # cmux#77627 hand-edited scripts/ci/one_linux_label.py. No pin path: RFD 0284 step 3 (cmux#79951) deletes
+        # cmux's pin and its route, and this test reaches cmux's checkout through the ci-stable overlay.
         for path in ("scripts/ci/one_linux_label.py", "scripts/ci/nested/new.sh", "tests/test_anything.py",
                      ".github/ci-infra.manifest"):
             self.assertIn(mod.COPY_GUARD, [g[0] for g in mod.selected([path])], path)

@@ -81,11 +81,40 @@ cmux_signing_runtime_guard || cannot_run "a signing keychain is still present in
 # it (as they do out of their own mount), so neither attaches the image again.
 source_args=(--dmg "$dmg")
 soak_args=(--dmg "$dmg")
+mounted_app=""
 if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$ci/nightly-steps/final-dmg-mount.sh" ] \
     && mounted_app="$(bash "$ci/nightly-steps/final-dmg-mount.sh" app "$dmg" 2>/dev/null)"; then
   echo "launch smoke: the app from the job's one mount of $dmg ($mounted_app)"
   source_args=(--app "$mounted_app")
   soak_args=(--mounted-app "$mounted_app")
+fi
+
+# When the job already mounted the DMG (no second hdiutil attach), start the headless, isolated
+# acpmux soak alongside the GUI launch smoke so its ~38 s runs under the 53 s smoke.
+soak_pid=""
+soak_log="$dir/acpmux-soak.log"
+cleanup_soak() {
+  if [ -n "${soak_pid:-}" ]; then
+    kill -TERM -- "-$soak_pid" 2>/dev/null || kill -TERM "$soak_pid" 2>/dev/null || true
+    local i=0
+    while kill -0 "$soak_pid" 2>/dev/null && [ "$i" -lt 25 ]; do
+      sleep 0.2
+      i=$((i + 1))
+    done
+    if kill -0 "$soak_pid" 2>/dev/null; then
+      kill -KILL -- "-$soak_pid" 2>/dev/null || kill -KILL "$soak_pid" 2>/dev/null || true
+    fi
+    wait "$soak_pid" 2>/dev/null || true
+    soak_pid=""
+  fi
+}
+trap cleanup_soak EXIT
+if [ "${LAUNCH_SMOKE_OVERLAP_SOAK:-on}" != off ] && [ -n "$mounted_app" ] && [ -f "$ci/acpmux_soak.py" ]; then
+  rm -f "$soak_log"
+  perl -MPOSIX -e 'POSIX::setsid() or die; exec @ARGV' \
+    python3 -I "$ci/acpmux_soak.py" "${soak_args[@]}" --out "$dir/acpmux-soak" \
+    > "$soak_log" 2>&1 &
+  soak_pid=$!
 fi
 
 # The verdict stops at the first attempt that did not crash. Only a confirmed crash needs a retry.
@@ -175,7 +204,11 @@ if silent:
     # connected its daemon, and its acpmux deadlocked on the first read of any chat with an agent message after
     # the update's restart (cmux#65717). A stall or a hung call holds the build; a soak that could not run does not.
     soak=0
-    if [ -f "$ci/acpmux_soak.py" ]; then
+    if [ -n "${soak_pid:-}" ]; then
+      wait "$soak_pid" || soak=$?
+      soak_pid=""
+      if [ -f "$soak_log" ]; then cat "$soak_log"; fi
+    elif [ -f "$ci/acpmux_soak.py" ]; then
       python3 -I "$ci/acpmux_soak.py" "${soak_args[@]}" --out "$dir/acpmux-soak" || soak=$?
     else
       soak=3
