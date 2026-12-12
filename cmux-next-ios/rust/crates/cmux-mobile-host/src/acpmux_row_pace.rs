@@ -477,7 +477,7 @@ impl RowPace {
         let row = text.starts_with(ROW_PREFIX);
         // Something is kept: for the list, or on its way out since the list was whole.
         let keeping = self.for_list || !self.ready.is_empty();
-        if !row && !(keeping && text.starts_with(PATCH_PREFIX)) {
+        if !(row || keeping && text.starts_with(PATCH_PREFIX)) {
             return Some(text);
         }
         let Some(head) = row.then(|| row_of(&text)).flatten() else {
@@ -1032,7 +1032,7 @@ mod tests {
         for i in 0..366u64 {
             let now = start + Duration::from_millis(i * 10);
             assert!(pace.take(big(&format!("c{i:03}"), i), now).is_none(), "a chat's first row waits too");
-            if i % 3 == 0 {
+            if i.is_multiple_of(3) {
                 assert!(pace.take(big(&format!("c{i:03}"), 1000 + i), now).is_none());
             }
         }
@@ -1050,7 +1050,7 @@ mod tests {
         for (i, (_, text)) in sent.iter().enumerate() {
             let i = i as u64;
             assert_eq!(chat_of(text), format!("c{i:03}"));
-            assert_eq!(seq(text), if i % 3 == 0 { 1000 + i } else { i }, "the newest of the chat");
+            assert_eq!(seq(text), if i.is_multiple_of(3) { 1000 + i } else { i }, "the newest of the chat");
         }
         let mut steps: HashMap<Duration, usize> = HashMap::new();
         for (at, text) in &sent {

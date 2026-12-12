@@ -463,7 +463,7 @@ public final class WorkspaceSync {
             return
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
-                                          known: Self.pagedBefore(macID))
+                                          known: Self.pagedBefore(macID), snapshot: Self.snapshotsBefore(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -533,7 +533,7 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
-        compressed: Bool? = nil,
+        snapshot: Bool = false, compressed: Bool? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -549,7 +549,7 @@ public final class WorkspaceSync {
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true) : [:]),
+                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true, snapshot: snapshot) : [:]),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
@@ -670,6 +670,7 @@ public final class WorkspaceSync {
             }
             agents.bySurface = setup.agents.bySurface
             Self.notePages(setup.pages, macID: macID)
+            Self.noteSnapshots(setup.pages && setup.capabilities?.contains(Self.snapshotCapability) == true, macID: macID)
             let listed = try replies[4].get().data
             let known = (tree?.workspaces ?? []).filter { $0.macID == macID }
             let previous = known.isEmpty ? cached : known
@@ -1348,9 +1349,11 @@ public final class WorkspaceSync {
         var fields: [String: Any] = [:]
         if takesKnown { fields["known"] = [String: Any]() }
         let params: Data = try JSONSerialization.data(withJSONObject: fields)
-        // A Mac that cuts its pages from one snapshot is read that way. The setup's first page was
-        // sent before the Mac said so, without `snapshot`: `wholeList` asks for the first page again
-        // when that page has more after it (it was shown already, through `firstRows`).
+        // A Mac that cuts its pages from one snapshot is read that way. To a Mac that made snapshots
+        // at its last setup the setup asked for the snapshot's first page (`snapshotsBefore`), and the
+        // read goes on from it. To any other Mac the setup's first page was sent before the Mac said
+        // so, without `snapshot`: `wholeList` asks for the first page again when that page has more
+        // after it (it was shown already, through `firstRows`).
         let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
         let resume: WholeListResume? = freshResume
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
@@ -1380,12 +1383,18 @@ public final class WorkspaceSync {
     /// 1,280 workspaces, which over cellular never came within the setup's bound.
     nonisolated static let pagedMacsKey = "cmuxMobile.workspaces.pagedMacs"
     nonisolated static let unpagedMacsKey = "cmuxMobile.workspaces.unpagedMacs"
+    /// The Macs whose daemon cut its pages from a snapshot at their last setup
+    /// (`list-workspaces-snapshot-v1`): their setup asks for the snapshot's first page, so the list is
+    /// not asked for its first page twice (64 KiB read on the shared channel and again on the list's
+    /// own, 2026-12-11). A Mac not seen yet, or one that made none, is asked as before.
+    nonisolated static let snapshotMacsKey = "cmuxMobile.workspaces.snapshotMacs"
     nonisolated static let pagedMacsLimit = 64
 
     /// Forgets every Mac's paging record (sign-out: the next account's Macs are asked afresh).
     nonisolated static func forgetAllPages() {
         UserDefaults.standard.removeObject(forKey: pagedMacsKey)
         UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: snapshotMacsKey)
     }
 
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
@@ -1405,9 +1414,26 @@ public final class WorkspaceSync {
         UserDefaults.standard.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
     }
 
-    /// The setup's `list-workspaces` for its first page.
-    nonisolated static func firstPageParams(known: Bool) -> [String: Any] {
-        known ? ["known": [String: Any](), "limit": wholeListPageLimit] : ["limit": wholeListPageLimit]
+    /// Whether `macID`'s daemon made a snapshot of its list at an earlier setup, so its next setup
+    /// asks for a snapshot's first page. The developer switch `workspaces.firstSnapshot` set to `off`
+    /// keeps the two reads, to compare.
+    nonisolated static func snapshotsBefore(_ macID: String) -> Bool {
+        let defaults = UserDefaults.standard
+        guard defaults.string(forKey: "devswitch.workspaces.firstSnapshot") != "off" else { return false }
+        return pagedBefore(macID) && defaults.stringArray(forKey: snapshotMacsKey)?.contains(macID) == true
+    }
+
+    /// The setup's `list-workspaces` for its first page: a snapshot's first page with `snapshot`
+    /// (only to a Mac known to make them and to take `known`: an older daemon refuses the field).
+    nonisolated static func firstPageParams(known: Bool, snapshot: Bool = false) -> [String: Any] {
+        var params: [String: Any] = ["limit": wholeListPageLimit]
+        if known { params["known"] = [String: Any]() }
+        if known, snapshot { params["snapshot"] = true }
+        return params
+    }
+
+    nonisolated static func noteSnapshots(_ snapshots: Bool, macID: String) {
+        note(macID, in: snapshotMacsKey, snapshots)
     }
 
     nonisolated static func notePages(_ pages: Bool, macID: String) {
@@ -1429,6 +1455,7 @@ public final class WorkspaceSync {
     nonisolated static func forgetPages(macID: String) {
         note(macID, in: pagedMacsKey, false)
         note(macID, in: unpagedMacsKey, false)
+        note(macID, in: snapshotMacsKey, false)
     }
 
     /// A whole tree (a list or a bind) replaces what the frame gathered: it holds every row.

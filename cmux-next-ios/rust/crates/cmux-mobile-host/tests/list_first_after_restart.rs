@@ -154,7 +154,7 @@ async fn acpmux(listener: tokio::net::TcpListener, scene: Scene) {
                 // acpmux restored its chats: a row for each, a third of them said again.
                 for chat in 0..CHATS {
                     out.push(row(chat, chat));
-                    if chat % 3 == 0 {
+                    if chat.is_multiple_of(3) {
                         out.push(row(chat, 1000 + chat));
                     }
                 }
@@ -433,7 +433,7 @@ fn say(name: &str, scene: Scene, outcome: &Outcome) {
 fn every_chat_has_its_newest_row(outcome: &Outcome) {
     assert_eq!(outcome.rows.len() as u64, CHATS, "a chat's row was lost");
     for chat in 0..CHATS {
-        let newest = if chat % 3 == 0 { 1000 + chat } else { chat };
+        let newest = if chat.is_multiple_of(3) { 1000 + chat } else { chat };
         assert_eq!(outcome.rows.get(&format!("chat-{chat:03}")), Some(&newest), "chat-{chat:03}");
     }
 }
