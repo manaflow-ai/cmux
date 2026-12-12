@@ -25,6 +25,9 @@ import {
   resetAnnotationStore,
   sentAnnotation,
   rememberSentAnnotations,
+  markAnnotationAnswered,
+  numberedAnnotations,
+  trackSentAnnotations,
   setAnnotationComment,
   withAnnotations,
   withoutAnnotationsBlock,
@@ -122,6 +125,32 @@ test("a reply's marker finds its annotation by id, else by its place in the late
     ["1", undefined],
   ]);
   expect([...':cmux-annotation{index="0"}'.matchAll(DIRECTIVE_RE)]).toEqual([]);
+});
+
+test("pending annotations keep one running number across sends and reset when cited", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "pending-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "pending-2", text: "second", source };
+  const third: ResponseAnnotation = { id: "pending-3", text: "third", source };
+  trackSentAnnotations("numbered-chat", [first]);
+  expect(numberedAnnotations([second], "numbered-chat").map((item) => item.number)).toEqual([2]);
+  trackSentAnnotations("numbered-chat", [second]);
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([3]);
+  markAnnotationAnswered(1, "pending-1");
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([2]);
+  markAnnotationAnswered(2, "pending-2");
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([1]);
+  resetAnnotationStore();
+});
+
+test("the prompt carries its running index for the agent", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "prompt-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "prompt-2", text: "second", source };
+  trackSentAnnotations("prompt-chat", [first]);
+  const block = annotationsBlock([second], "prompt-chat");
+  expect(block).toContain('"index":2');
+  resetAnnotationStore();
 });
 
 test("a paste's range moves back by the block, and one inside the block goes", () => {

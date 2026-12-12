@@ -17,7 +17,9 @@
 // this turn after Fork (MessageActions.tsx RewindButton): one click puts the machine back there.
 import {
   parseAnnotatedPrompt,
+  numberedAnnotations,
   rememberSentAnnotations,
+  useAnnotationNumberVersion,
   withoutAnnotationsBlock,
   withoutAnnotationsRow,
   withRequest,
@@ -94,6 +96,7 @@ export function UserBubble({
   // Response annotations went before the words as one block (annotations/annotationModel.ts): the
   // bubble draws the person's words and, over them, the annotations' chip.
   const annotated = useMemo(() => parseAnnotatedPrompt(given.text ?? givenText), [given.text, givenText]);
+  useAnnotationNumberVersion();
   useEffect(() => {
     if (annotated?.annotations.length) rememberSentAnnotations(annotated.annotations);
   }, [annotated]);
@@ -293,7 +296,7 @@ export function UserBubble({
     <>
       {annotated?.annotations.length ? (
         <div className="cv-user__annotations">
-          <AnnotationChip annotations={annotated.annotations} readOnly />
+          <AnnotationChip annotations={numberedAnnotations(annotated.annotations, undefined, false)} readOnly />
         </div>
       ) : null}
       {!legacyInBubble && legacyAttachments}

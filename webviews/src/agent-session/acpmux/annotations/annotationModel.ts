@@ -202,6 +202,7 @@ export function resetAnnotationStore() {
   pendingSent.clear();
   sentById.clear();
   lastSent = [];
+  sentVersion++;
   pendingVersion++;
   for (const listener of pendingListeners) listener();
 }
@@ -487,7 +488,7 @@ export const ANNOTATION_DIRECTIVE = "cmux-annotation";
 
 const INSTRUCTION =
   "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), or an element picked on a web page when it names a `page` (its `where.details` describe the element), and may include a user comment. Each item has an `index` identifying its running Annotation number. Use every selection as context and address every comment. " +
-  `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
+  `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is the item's running index and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
 
 /** The block the agent reads before the person's words; empty for no annotations. */
 export function annotationsBlock(annotations: readonly ResponseAnnotation[], session?: string): string {
@@ -496,7 +497,7 @@ export function annotationsBlock(annotations: readonly ResponseAnnotation[], ses
   // block: the block names the files, each as it goes ("Annotation 2 - plan.png").
   const items = numberedAnnotations(annotations, session).map(({ id, text, annotation, source, where, attachments, number }) => {
     const files = attachments?.length
-      ? { attachments: attachments.map((file) => annotationAttachmentName(index + 1, file.name)) }
+      ? { attachments: attachments.map((file) => annotationAttachmentName(number, file.name)) }
       : {};
     return where?.kind === "browser"
       ? { id, index: number, text, annotation, ...files, page: where.url, source, where }
@@ -717,10 +718,11 @@ function allPending(): ResponseAnnotation[] {
 export function numberedAnnotations(
   annotations: readonly ResponseAnnotation[],
   session?: string,
+  extend = true,
 ): (ResponseAnnotation & { number: number })[] {
   const pending = pendingSent.get(sessionKey(session)) ?? [];
   const numbers = new Map(pending.map((annotation, index) => [annotation.id, index + 1]));
-  let next = pending.length + 1;
+  let next = extend ? pending.length + 1 : 1;
   return annotations.map((annotation) => ({
     ...annotation,
     number: numbers.get(annotation.id) ?? next++,
