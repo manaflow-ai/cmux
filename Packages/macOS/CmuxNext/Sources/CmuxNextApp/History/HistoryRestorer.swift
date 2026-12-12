@@ -33,7 +33,7 @@ struct HistoryRestorer {
         let pane = window?.focusedPane ?? window?.content?.panes.values.first
         if let pane, let tab = pane.selectedTab, tab.kind == .browser,
            let page = services.cache.existingBrowser(tab.id)?.tab {
-            if let disposition { return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition)) }
+            if let disposition { return services.cache.pageRequests.openHistory(url, disposition: disposition, profile: profile, from: page) }
             page.load(url)
             return
         }
@@ -42,7 +42,7 @@ struct HistoryRestorer {
             return
         }
         if let disposition, let page = pane.pane.tabs.lazy.compactMap({ services.cache.existingBrowser($0.id)?.tab }).first {
-            return services.cache.pageRequests.browserTab(page, didRequest: .openURL(url, disposition))
+            return services.cache.pageRequests.openHistory(url, disposition: disposition, profile: profile, from: page)
         }
         pane.newBrowserTab(url: url, background: disposition == .backgroundTab, profile: profile)
     }
