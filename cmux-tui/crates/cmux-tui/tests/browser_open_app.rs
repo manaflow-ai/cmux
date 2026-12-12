@@ -520,9 +520,15 @@ fn identify_response(request: &Value) -> Value {
     json!({"id": request["id"], "ok": true, "result": result})
 }
 
+/// The fake app's `cloud.machines` answer (AppControl+Cloud.swift): no Cloud
+/// machines, so `--machine` names a machine the app does not run.
+fn cloud_machines_response(request: &Value) -> Value {
+    json!({"id": request["id"], "ok": true, "result": {"machines": [], "creations": []}})
+}
+
 /// An app control socket whose `openBrowser` creates `NEW_TAB` as `mode`
-/// allows. It answers `system.identify` (a read, not an action) without
-/// recording it. It stops waiting for a connection once `done` is set.
+/// allows. It answers the reads `system.identify` and `cloud.machines` (not
+/// actions) without recording them. It stops waiting for a connection once `done` is set.
 fn fake_app(socket: &Path, mode: AppMode, done: Arc<AtomicBool>) -> JoinHandle<Vec<Value>> {
     let listener = UnixListener::bind(socket).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -541,6 +547,8 @@ fn fake_app(socket: &Path, mode: AppMode, done: Arc<AtomicBool>) -> JoinHandle<V
                         line.clear();
                         let response = if request["method"] == "system.identify" {
                             identify_response(&request)
+                        } else if request["method"] == "cloud.machines" {
+                            cloud_machines_response(&request)
                         } else {
                             let response = app_response(mode, &request);
                             received.lock().unwrap().push(request);
