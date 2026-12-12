@@ -27,10 +27,10 @@ use std::time::Duration;
 
 /// How long [`capture`] waits for the connection's requests to be answered.
 // timeout: a request still running then keeps its connection with the old daemon (refused).
-const IDLE_WITHIN: Duration = Duration::from_millis(40);
+pub(super) const IDLE_WITHIN: Duration = Duration::from_millis(40);
 /// How long it waits for its writer to reach the fence.
 // timeout: past it the connection ends as it would have; the stop goes on.
-const FENCE_WITHIN: Duration = Duration::from_millis(300);
+pub(super) const FENCE_WITHIN: Duration = Duration::from_millis(300);
 /// How long the next daemon waits for its replay's replies.
 // timeout: past it the connection ends and its client redials.
 const REPLAY_WITHIN: Duration = Duration::from_secs(10);
@@ -158,13 +158,17 @@ pub(super) async fn capture(
     }
     let until = tokio::time::Instant::now() + IDLE_WITHIN;
     while !(inbound.is_empty() && super::prompt_carry::settled(conn, movable)) {
+        // The hand-over gave it up (`conn_handover::hand`): it serves on.
+        if !movable.capture_begun() {
+            return false;
+        }
         if tokio::time::Instant::now() >= until {
             movable.refuse();
             return false;
         }
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
-    if frame(conn, movable).is_none() {
+    if !movable.capture_begun() || frame(conn, movable).is_none() {
         movable.refuse();
         return false;
     }
@@ -179,9 +183,12 @@ pub(super) async fn capture(
     conn.raise_gate();
     conn.out.push(FENCE.to_owned());
     let until = tokio::time::Instant::now() + FENCE_WITHIN;
-    while !movable.is_captured() && tokio::time::Instant::now() < until {
+    while movable.capture_begun() && tokio::time::Instant::now() < until {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
+    // Not fenced in time: given up, so a fence reached later moves nothing and the connection
+    // ends as it would have.
+    movable.give_up();
     true
 }
 
