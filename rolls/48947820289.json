@@ -1,0 +1,167 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48947820289",
+  "recorded_at": "2026-12-12T07:51:29Z",
+  "reason": "cmux-tui e0645511fa1d changes the image's cmux-tui (pinned 61c1db66be4d)",
+  "dry_run": false,
+  "cmux_tui": "e0645511fa1dc81c6ca90ebecf40921cd2a20205",
+  "fixes": [
+    {
+      "sha": "c7b991ab67595dffc8fedbde8b5e4a2fa366ee74",
+      "mergedAt": "2026-12-12T04:41:30Z",
+      "subject": "ghostty-vt-sys: drop and rebuild a zig cache entry whose tool fails with InvalidExe (#81148)"
+    },
+    {
+      "sha": "e7e64090953c1fe9ca989b1103829f226469f4e3",
+      "mergedAt": "2026-12-11T20:20:22-08:00",
+      "subject": "Add per-chat approval controls for OpenCode without changing Build or Plan (#81188)"
+    },
+    {
+      "sha": "6d8e8b56558f27dc4b9ad65d5f44856c6a216c99",
+      "mergedAt": "2026-12-11T19:48:01-08:00",
+      "subject": "Show and apply model-specific reasoning levels for native Muse ACP chats (#81183)"
+    },
+    {
+      "sha": "dd4b63f397c1d1c4158c0fdf4c15a7b195e026f8",
+      "mergedAt": "2026-12-11T19:41:59-08:00",
+      "subject": "Keep cmux Cloud machines out of Devices and its screen host list (#81181)"
+    },
+    {
+      "sha": "d6550e812f7d1d0f3179d6d2e6de0be897012638",
+      "mergedAt": "2026-12-12T03:32:13Z",
+      "subject": "fix(app-platform): refresh classic import catalog digest (#81112)"
+    },
+    {
+      "sha": "c863acc9811cc3bf8e6eefbb0bfd5464e7accdf1",
+      "mergedAt": "2026-12-11T19:10:09-08:00",
+      "subject": "Fix native Muse ACP and unify Grok provider aliases (#81155)"
+    },
+    {
+      "sha": "88e8f9fc256981cb711f316d273ef91274a11f08",
+      "mergedAt": "2026-12-11T18:55:12-08:00",
+      "subject": "Install Grok in place, use native SuperGrok login, and align provider choices (#81153)"
+    },
+    {
+      "sha": "530dcfc3b529723f1a88f92ba6bc0c942a7eb08c",
+      "mergedAt": "2026-12-11T18:55:08-08:00",
+      "subject": "Clear stale launcher refusal after successful model probe (#81156)"
+    },
+    {
+      "sha": "e8779d8b98b5640d0e39c942688f0b326a7a698d",
+      "mergedAt": "2026-12-11T18:51:20-08:00",
+      "subject": "Restore live Classic hook-only terminals and use the saved launch directory (#81120)"
+    },
+    {
+      "sha": "af2d3f9891afe095a2083856cc85f7ae83fee56d",
+      "mergedAt": "2026-12-11T18:50:59-08:00",
+      "subject": "Open GitHub Copilot CLI sign-in from the model picker and verify the session (#81150)"
+    },
+    {
+      "sha": "de21ee95881ffecdfe2789b68dc29a57963da088",
+      "mergedAt": "2026-12-12T02:25:40Z",
+      "subject": "acpmux: a peer down 30 min goes cold: rows leave memory for disk, retries park hourly (#74142)"
+    },
+    {
+      "sha": "60ddfa69774278192473610909ad04592c0beb1a",
+      "mergedAt": "2026-12-11T17:43:11-08:00",
+      "subject": "Exercise the Classic reply limit after scrollback sanitization (#81131)"
+    },
+    {
+      "sha": "a080b49ba9ea6d3ee8afce4f05783baa8a345aa9",
+      "mergedAt": "2026-12-11T17:22:05-08:00",
+      "subject": "Resume Classic terminal sessions across built-in agent CLIs (#81116)"
+    },
+    {
+      "sha": "bb063300c2e05aea468da873f0cab42afcf5177f",
+      "mergedAt": "2026-12-11T17:15:07-08:00",
+      "subject": "acpmux: a long chat's kind reads touch only the lines asked for (#70716)"
+    },
+    {
+      "sha": "abc448b632333a50ac9d8b549b29e505fc790a13",
+      "mergedAt": "2026-12-11T17:12:21-08:00",
+      "subject": "Resume agy in Classic terminals and verify workspace titles, groups and session IDs (#81097)"
+    },
+    {
+      "sha": "9235b621856eef11b82d6f8e2da39a696f07c2c8",
+      "mergedAt": "2026-12-12T01:01:19Z",
+      "subject": "perf(cmux-git): kernel CPU bound so an orphaned git read stops (#81070)"
+    },
+    {
+      "sha": "3865abe3668d1679d9185f5fbb27dbd4ccd87abc",
+      "mergedAt": "2026-12-12T00:53:44Z",
+      "subject": "cmux perf: profile, compare, A/B a hot-applied patch, simulate load (#48868)"
+    },
+    {
+      "sha": "eb780f2a1f28031a3251ecabd6b5d752113abdfd",
+      "mergedAt": "2026-12-12T00:52:01Z",
+      "subject": "refactor(acpmux): sink the WireGuard settings into base (RFD 0280, base->hub -5) (#80421)"
+    },
+    {
+      "sha": "5c37fd18d9c9b5410ebdb2230589b42fb8f71c5f",
+      "mergedAt": "2026-12-12T00:46:46Z",
+      "subject": "Extensions read what agents spend: cmux.watch(\"usage.meter\"), with usage and plan limits on chat.list (#44145)"
+    },
+    {
+      "sha": "d7bba79340b9a27b03326f9fde8066c6152cc398",
+      "mergedAt": "2026-12-12T00:42:59Z",
+      "subject": "screen share: ultra presented-frame pair on signed-in NIGHTLY copies (#79783)"
+    },
+    {
+      "sha": "6274511e0a6fd3751a213109722ca45926673c03",
+      "mergedAt": "2026-12-12T00:36:12Z",
+      "subject": "cmux-remote: serve runtime API schemas (#80895)"
+    },
+    {
+      "sha": "515212bd07c1596f3fa1091bad82159717a24d8a",
+      "mergedAt": "2026-12-12T00:35:01Z",
+      "subject": "acpmux: one surge digest per recipient per 15 minutes, held items merged (#77824)"
+    },
+    {
+      "sha": "0e3febef9d18e1e8c7a4d79e87e1cd5e5253cf0b",
+      "mergedAt": "2026-12-12T00:32:02Z",
+      "subject": "acpmux broker forward: an ssh -R socket is a direct owner, failed over to the carrier (#79797)"
+    },
+    {
+      "sha": "8d90fe39550304ba5d4a94b31b8cecceae20e3d3",
+      "mergedAt": "2026-12-11T16:29:47-08:00",
+      "subject": "fix(next): remove Hosts Sidebar feature completely (#81078)"
+    },
+    {
+      "sha": "f3633ca77ce588989f7d0f561fcb2459d7c8dfa0",
+      "mergedAt": "2026-12-12T00:28:28Z",
+      "subject": "measure: same inputs give the same Rust cache key at every path and on every machine (#80383)"
+    },
+    {
+      "sha": "2f6e95eb1497c802581210cf5dd17600dee8d630",
+      "mergedAt": "2026-12-12T00:27:53Z",
+      "subject": "ui goto: browser-toolbar-buttons route, every Toolbar Buttons switch on (#80477)"
+    },
+    {
+      "sha": "acd25cb2a1a39920d4177391c2c4aacd05b58fd4",
+      "mergedAt": "2026-12-12T00:16:34Z",
+      "subject": "fix(acpmux): startup_wait cold-chat case names the store list (#78301 base red) (#80938)"
+    },
+    {
+      "sha": "6a4050b3b0beac5fa4b33dab0491c80d10b5f5de",
+      "mergedAt": "2026-12-12T00:13:58Z",
+      "subject": "acpmux, cmux-relay: close hub registrations on pause and keep silent lease expiry quiet (#74226)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-12T07:51:29Z",
+    "snapshot_id": "sh-999f2620b1764435a0e47bd7c22153c8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48947820289): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "26e5c7d07050c38ecf27ef2035bbe64cbff69583",
+    "image": "cloud-native-auto-e0645511-48947820289-1",
+    "revision": "ci-48947820289-1",
+    "at": "2026-12-12T07:51:29Z"
+  },
+  "rolled_back": false
+}
