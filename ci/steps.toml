@@ -675,6 +675,10 @@ python3 -I scripts/ci/workflow_twins.py --other-dir "$repo"
 # once green on feat-cmux-next (#64401); test_ci_fork_runner_routing.py (115 s) stays out of this 120 s step.
 [step.workflow-runner-guards]
 job = "linux"
+# land_gate: a landing head runs it. cmux#80765 changed 21 workflows' runs-on and tests/test_ci_runner_set.py, landed
+# with that test red (this step never started on its landing head; python-tests-reading-changes dropped the file past
+# its budget), and every feat-cmux-next lane saw the red (tests/test_ci_step_table.py ControllerLandGatesTest).
+land_gate = true
 # 22 s on the pool (11-28), the main tip fetched at depth 1.
 timeout = 120
 title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
@@ -688,6 +692,10 @@ inputs = [
   "tests/test_ci_paid_queue_pin.py",
   "tests/workflow_jobs.py",
   "tests/git_fixture_env.py",
+  # What test_ci_runner_set.py imports and reads besides the workflows.
+  "scripts/ci/owned_linux_spill.py",
+  "tests/fork_pool.py",
+  ".github/runners.json",
 ]
 run = '''
 status=0

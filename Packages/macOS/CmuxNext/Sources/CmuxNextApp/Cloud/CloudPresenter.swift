@@ -69,16 +69,6 @@ enum CloudPresenter {
                        identifier: identifier)
     }
 
-    /// Offers cmux Pro after a refusal Pro lifts, with the server's `message` (its
-    /// localized reason) as the body; `closed(true)` only for the person's click on
-    /// Upgrade. False when nothing was shown (no window); `closed` then never runs.
-    /// A window whose progress page shows the refused creation offers it on the page instead.
-    static func offerPro(_ message: String?, in window: NSWindow?, closed: @escaping (Bool) -> Void) -> Bool {
-        guard let window else { return false }
-        present(planOfferSpec(message, plan: "pro"), in: window) { answer in closed(answer?.button == "confirm") }
-        return true
-    }
-
     static func planOfferSpec(_ message: String?, plan: String) -> CmuxDialogSpec {
         let pro = plan == "pro"
         return confirmSpec(pro ? CloudStrings.proRequiredTitle : CloudStrings.upgradeTitle,
