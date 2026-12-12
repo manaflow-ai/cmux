@@ -114,20 +114,27 @@ def test_script_in_the_sparse_list_passes():
 
 
 def test_script_path_is_resolved_from_the_step_working_directory():
-    w = wf({
-        "name": "Checkout",
-        "uses": "actions/checkout@v6",
-    }, {
-        "name": "Check webviews bindings",
-        "working-directory": "${{ env.WEB_SOURCE_ROOT }}/webviews",
-        "run": "node scripts/check-duplicate-bindings.mjs",
-    })
-    assert not [f for f in lint.lint(w, ROOT, None) if f["rule"] == "script-missing"]
+    import tempfile
 
-    w["jobs"]["j"]["steps"][-1]["run"] = "node scripts/missing-check.mjs"
-    found = [f for f in lint.lint(w, ROOT, None) if f["rule"] == "script-missing"]
-    assert len(found) == 1, found
-    assert "scripts/missing-check.mjs" in found[0]["message"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bindings = root / "webviews/scripts/check-duplicate-bindings.mjs"
+        bindings.parent.mkdir(parents=True)
+        bindings.write_text("", encoding="utf-8")
+        w = wf({
+            "name": "Checkout",
+            "uses": "actions/checkout@v6",
+        }, {
+            "name": "Check webviews bindings",
+            "working-directory": "${{ env.WEB_SOURCE_ROOT }}/webviews",
+            "run": "node scripts/check-duplicate-bindings.mjs",
+        })
+        assert not [f for f in lint.lint(w, root, None) if f["rule"] == "script-missing"]
+
+        w["jobs"]["j"]["steps"][-1]["run"] = "node scripts/missing-check.mjs"
+        found = [f for f in lint.lint(w, root, None) if f["rule"] == "script-missing"]
+        assert len(found) == 1, found
+        assert "scripts/missing-check.mjs" in found[0]["message"]
 
 
 def test_sparse_checkout_checks_the_resolved_working_directory_path():
