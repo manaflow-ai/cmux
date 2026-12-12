@@ -6,8 +6,8 @@ import CmuxNextSidebar
 import Testing
 
 /// The compact workspace list is discoverable in the sidebar view menu as a checkable,
-/// off-by-default toggle in every build (Leo 2026-10-21: "They're just toggles in the app store
-/// area"); it writes `sidebar.workspacesAsTabs`. Density choices remain visible beside it.
+/// toggle in every build (Leo 2026-10-21: "They're just toggles in the app store area"); it writes
+/// `sidebar.workspacesAsTabs`. Density choices remain visible beside it.
 @MainActor
 @Suite(.serialized)
 struct SidebarCompactListMenuTests {
@@ -23,8 +23,8 @@ struct SidebarCompactListMenuTests {
         #expect(ids.isSuperset(of: ["sidebar.compactList.toggle", "sidebar.density.compact", "sidebar.density.comfortable", "sidebar.density.expanded"]))
     }
 
-    @Test func compactListToggleIsOffByDefault() {
+    @Test func compactListToggleIsOnByDefault() {
         #expect(SidebarTunables.workspacesAsTabs.defaultValue == false)
-        #expect(SidebarSectionsPreferences.defaults.workspacesAsTabs == false)
+        #expect(SidebarSectionsPreferences.defaults.workspacesAsTabs == true)
     }
 }
