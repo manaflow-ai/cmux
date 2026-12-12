@@ -27,7 +27,7 @@ final class SidebarNoticeCardView: NSView {
     let eyebrowLabel = ChromeLabel(labelWithString: "")
     /// The title and detail wrap in full at the card's width (Leo 2026-11-05: the hang-reports card's detail ended in "…").
     let titleLabel = SidebarNoticeCardView.wrappingLabel()
-    private let detailLabel = SidebarNoticeCardView.wrappingLabel()
+    let detailLabel = SidebarNoticeCardView.wrappingLabel()
     private let shortcutLabel = ChromeLabel(labelWithString: "")
     /// List lines under the detail (a changelog), one label each.
     private var lineLabels: [ChromeLabel] = []

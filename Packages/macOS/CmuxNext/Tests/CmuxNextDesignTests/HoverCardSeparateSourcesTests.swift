@@ -71,6 +71,10 @@ struct HoverCardSeparateSourcesTests {
         autoreleasepool { coordinator.pin(target("tab:b", in: window), from: otherStrip) }
         #expect(coordinator.cardWindow != nil)
         #expect(coordinator.cardWindow !== stripCard, "one pane's tab card flew to another pane's strip")
+        let otherCoordinator = HoverCardCoordinator()
+        otherCoordinator.warm()
+        defer { otherCoordinator.panel?.closeAfterTest() }
+        try #require(otherCoordinator.panel != nil)
         #expect(coordinator.singleCardViolations().isEmpty, "\(coordinator.singleCardViolations())")
     }
 
@@ -109,8 +113,7 @@ struct HoverCardSeparateSourcesTests {
         #expect(stripCard !== updateCard, "the sidebar's card flew to the tab strip")
         autoreleasepool { showUpdate() }
         #expect(coordinator.cardWindow !== stripCard, "the tab strip's card flew to the update card")
-        // No singleCardViolations here: it counts every live card window in the process, and the
-        // suite's other test leaves its own (closed, fading) windows alive until they are freed.
         #expect(coordinator.isShowingOwned(update))
+        #expect(coordinator.singleCardViolations().isEmpty, "\(coordinator.singleCardViolations())")
     }
 }

@@ -4,11 +4,24 @@ extension CmuxDialogView {
     /// The scrolling box's height: at most ``CmuxDialogMetrics/linesMaxHeight``, ending halfway through a line, so the
     /// person sees the message goes on (a box that ends on a line's edge reads as the whole list, with no scroller
     /// shown until they scroll).
-    static func cutHeight(_ font: NSFont, spacing: CGFloat) -> CGFloat {
-        let line = ceil(NSLayoutManager().defaultLineHeight(for: font))
-        let pitch = line + spacing
-        let whole = max(floor((CmuxDialogMetrics.linesMaxHeight - line / 2) / pitch), 1)
-        return whole * pitch + line / 2
+    static func cutHeight(_ labels: [ChromeLabel], spacing: CGFloat) -> CGFloat {
+        let limit = CmuxDialogMetrics.linesMaxHeight
+        var top: CGFloat = 0
+        var cutoff = limit
+        for label in labels {
+            // Paragraphs can wrap or use different fonts. Measure at the same width as the stack.
+            let height = label.metrics(width: label.preferredMaxLayoutWidth).size.height
+            let font = LabelText.WholePointLines.metrics(of: label.font ?? Typography.cardMessage)
+            let lineHeight = font.ascent + font.descent + font.leading
+            let available = min(height, limit - top)
+            if lineHeight > 0, available >= lineHeight / 2 {
+                let line = ((available - lineHeight / 2) / lineHeight).rounded(.down)
+                cutoff = top + (line + 0.5) * lineHeight
+            }
+            if top + height > limit { return cutoff }
+            top += height + spacing
+        }
+        return limit
     }
 
     /// The buttons on one line, right-aligned, when they fit in `width`; else stacked, each `width` wide and the

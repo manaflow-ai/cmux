@@ -1,8 +1,29 @@
 import AppKit
 
-// Which window is on top under the pointer, and whether the pointer is between a source's
-// targets there (`HoverCardCoordinator`'s hit tests).
+// Hover-card window ownership and the coordinator's window hit tests.
 extension HoverCardCoordinator {
+    func makePanel(deferred: Bool = true) -> HoverCardPanel {
+        let panel = HoverCardPanel(deferred: deferred)
+        createdPanels.add(panel)
+        return panel
+    }
+
+    /// The single-card invariant checked by `debug.desync`. This coordinator owns at most one active
+    /// card plus any that are fading out. Its active card agrees with the machine.
+    public func singleCardViolations() -> [String] {
+        var bad: [String] = []
+        let stray = createdPanels.allObjects.filter { candidate in
+            candidate !== panel && !retiring.contains { $0 === candidate }
+        }
+        if !stray.isEmpty { bad.append("\(stray.count) hover card windows are untracked") }
+        if retiring.contains(where: \.isShowingCard) { bad.append("a retiring hover card is still showing") }
+        let showing = panel?.isShowingCard == true
+        if showing, machine.shownTarget == nil, owned == nil { bad.append("a card shows while the machine has none") }
+        if owned != nil, machine.shownTarget != nil { bad.append("an owner's card and \(machine.shownTarget?.id.rawValue ?? "-") share the window") }
+        if !showing, let shown = machine.shownTarget, panel?.isVisible != true { bad.append("the machine shows \(shown.id) but no card is on screen") }
+        return bad
+    }
+
     /// Whether `point` is between the targets of a source in the window on top there.
     func bridges(at point: CGPoint) -> Bool {
         guard appIsActive(), hoverCardsEnabled() else { return false }

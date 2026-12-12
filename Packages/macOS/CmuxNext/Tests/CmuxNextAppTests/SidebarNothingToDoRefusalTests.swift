@@ -14,17 +14,19 @@ struct SidebarNothingToDoRefusalTests {
         items.flatMap { [$0] + ($0.submenu.map { allItems($0.items) } ?? []) }
     }
 
-    /// The sidebar has no bottom area, so no menu or palette offers a move there.
+    /// The sidebar has no bottom area, so no action surface offers a move there.
     @Test func noSurfaceOffersMoveSectionToBottom() {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
         let menu = services.registry.makeContextMenu(for: .sidebarSection, target: ActionTargetRef(kind: .sidebarSection, id: "sec_test"))
         let runs = Self.allItems(menu.items).compactMap { ActionRegistry.menuRun(of: $0)?.id.rawValue }
-        #expect(runs.contains("sidebar.section.moveToTop"), "the section menu lost its moves: \(runs)")
+        #expect(runs.contains("sidebar.section.rename"), "the section menu lost Rename Section: \(runs)")
         #expect(!runs.contains("sidebar.section.moveToBottom"), "the section menu offers Move Section to Bottom, which never runs")
-        let offered = services.registry.descriptor(for: "sidebar.section.moveToBottom")?.surfacePlan.palette.isOffered ?? false
-        #expect(!offered, "the palette offers Move Section to Bottom, which never runs")
+        let top = services.registry.descriptor(for: "sidebar.section.moveToTop")?.surfacePlan
+        #expect(top?.palette.isOffered == true && top?.cli?.isOffered == true)
+        let bottom = services.registry.descriptor(for: "sidebar.section.moveToBottom")?.surfacePlan
+        #expect(bottom?.palette.isOffered != true && bottom?.cli?.isOffered != true)
     }
 
     @Test(.enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
