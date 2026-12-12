@@ -1132,12 +1132,12 @@ export function drawPaneComposer({
             onCompact={compactChat}
             draft={draft}
             onDraftSettled={setDraftSettled}
-            onUnsentDraft={quick ? undefined : onNewChatDraft}
+            onUnsentDraft={onNewChatDraft}
             onTyping={quick ? undefined : onCloudTyping}
             onCloudMachinePicked={quick ? undefined : onCloudMachinePicked}
             onPromptEdit={quick ? undefined : wakeOnTyping}
             onSuggestionTaken={() => directClient.current?.takeSuggestion()}
-            keptAttachments={quick ? undefined : keptAttachments}
+            keptAttachments={keptAttachments}
             onCmuxCommand={(command, args, attachments, gesture) =>
               handleCmuxCommand(command, args, false, attachments, gesture)
             }

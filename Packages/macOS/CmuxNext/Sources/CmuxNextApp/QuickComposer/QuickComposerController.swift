@@ -7,7 +7,8 @@ import os
 /// floating panel over any app. Every entrypoint (its key, the opt-in
 /// system-wide key, the palette, the menu, the CLI) runs `toggle`. The chat
 /// is made on first show and kept while the panel is hidden, so its draft
-/// survives Esc and a click away. Return starts it in the background (it
+/// survives Esc and a click away. The draft also survives an app relaunch.
+/// Return starts it in the background (it
 /// goes to the sidebar), ⌘Return starts it and opens it in the main window;
 /// either way the next show is a fresh chat. With the floating chat on
 /// (cx-b9qi) Return keeps the started chat running in the panel instead,
@@ -131,7 +132,7 @@ final class QuickComposerController {
 
     /// A chat tab's Move to Floating Chat: the panel holds that session's
     /// chat, shown, and the tab can close. A chat the panel held goes to a tab
-    /// first; a draft is dropped once the new chat is made. False when the
+    /// first; an unsent draft stays available for the next new chat. False when the
     /// floating chat is off, the held chat had nowhere to go (it stays), or
     /// this build has no agent page.
     func moveToFloatingChat(session: String) -> Bool {

@@ -800,10 +800,14 @@ final class AgentTabStore {
         newTabOmnibars.release(scoped); views[scoped]?.model.leaveNewTab(); views[scoped]?.applyTheme(); onTabSession()
     }
 
-    /// A chat outside any pane (onboarding's first task, Start Agent's panel), new or on `session`,
-    /// on the same daemon and page as the tabs. The caller owns it and closes it.
-    func standaloneView(seed: AgentPaneSeed, session: String? = nil) -> AgentPaneView? {
-        guard let view = makeView(AgentPaneModel(host: host, attentionTabs: attentionTabs, sessionId: session, seed: AgentPaneSeedSource(seed))) else { return nil }
+    /// Start Agent runs outside any pane. Its unsent prompt has its own slot until it has a session.
+    func quickComposerView(session: String?) -> AgentPaneView? {
+        let draftSlot = "quick-composer"
+        let seed = unsentDrafts.seed(for: draftSlot, session: session, surface: .quick)
+            ?? AgentPaneSeedSource(AgentPaneSeed(surface: .quick))
+        let model = AgentPaneModel(host: host, attentionTabs: attentionTabs, sessionId: session, seed: seed)
+        if session == nil { unsentDrafts.wireComposer(model) { draftSlot } }
+        guard let view = makeView(model) else { return nil }
         standaloneViews.add(view)
         return view
     }
