@@ -1,12 +1,14 @@
 """nightly_prebuild.py: the gate, the bounded take wait and its fallbacks (no network, no real clock)."""
 
 import contextlib
+import base64
 import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -227,6 +229,74 @@ class HandoffContract(unittest.TestCase):
             self.assertEqual((manifest["ref"], manifest["clean_env"], manifest["cache_trust"]),
                              (self.REF, "trusted-only-runner", "off"))
 
+    def test_direct_lan_handoff_materializes_the_archive_and_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            archive = root / pb.ARCHIVE_NAME
+            archive.write_bytes(b"direct nightly app")
+            env = {
+                "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                "GITHUB_RUN_ID": RUN,
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_REF": self.REF,
+                "PREBUILT_APP_SHA256": pb.sha256_file(archive),
+                "PREBUILT_APP_SOURCE_SHA": self.SOURCE,
+                "PREBUILT_APP_MANIFEST": base64.urlsafe_b64encode(json.dumps({
+                    "schema": pb.HANDOFF_SCHEMA,
+                    "archive": pb.ARCHIVE_NAME,
+                    "sha256": pb.sha256_file(archive),
+                    "bytes": archive.stat().st_size,
+                    "source_sha": self.SOURCE,
+                    "run_id": RUN,
+                    "run_attempt": "1",
+                    "producer_job": pb.BUILD_JOB,
+                    "producer_runner": "ultra2-glaeda-nightly-only-xl-2",
+                    "ref": self.REF,
+                    "clean_env": "trusted-only-runner",
+                    "cache_trust": "off",
+                }).encode()).decode(),
+                "RUNNER_NAME": "ultra1-glaeda",
+            }
+
+            class Identity:
+                def __init__(self, **values):
+                    self.values = values
+                    self.archive_digest = values["archive_digest"]
+
+            fake_cache = types.SimpleNamespace(
+                Identity=Identity,
+                configured_existing_store=lambda: None,
+                materialize_nightly=lambda *_args: False,
+            )
+
+            def fetch(_identity, destination, _helper):
+                destination.mkdir(parents=True)
+                (destination / "app-host-products.tar.gz").write_bytes(archive.read_bytes())
+                return {"hit": True, "lan_peer": "ultra2", "bytes_transferred": archive.stat().st_size, "lan_seconds": 0.2}
+
+            fake_peer = types.SimpleNamespace(lan_helper=lambda: Path("/root/glaeda-lan-fetch"), lan_fetch_exact=fetch)
+            with patch.dict(os.environ, env), patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer}):
+                result = pb.stage_direct_archive(root / "downloads", RUN)
+            self.assertIsNotNone(result)
+            self.assertEqual((result / pb.ARCHIVE_NAME).read_bytes(), archive.read_bytes())
+            self.assertEqual(json.loads((result / pb.MANIFEST_NAME).read_text())["source_sha"], self.SOURCE)
+
+    def test_a_direct_hit_skips_the_github_api_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            env_file = Path(tmp) / "env"
+            direct = Path(tmp) / "direct"
+            with (
+                patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(env_file)),
+                patch.object(pb, "stage_direct_archive", return_value=direct),
+                patch.object(pb, "stage_archive") as stage,
+                patch.object(pb, "take_wait", side_effect=AssertionError("direct hit must not poll GitHub")),
+            ):
+                self.assertEqual(pb.main(["take"]), 0)
+            stage.assert_called_once()
+            self.assertIs(stage.call_args.kwargs["direct"], direct)
+            self.assertEqual(output.read_text(), "hit=true\n")
+
     def test_the_build_anywhere_rule_refuses_each_misfit(self):
         """The signer admits by digest plus provenance, never by host (signer-service.md, the build-anywhere rule)."""
         import nightly_release_product_reuse as reuse
@@ -281,6 +351,46 @@ class Install(unittest.TestCase):
 
 
 class StoreSigning(unittest.TestCase):
+    def test_nightly_signer_runs_after_a_failed_or_skipped_producer(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text()
+        signer = workflow.split("  nightly-next-one:\n", 1)[1]
+        self.assertIn('if: "always() && !cancelled()', signer)
+        self.assertIn("needs.nightly-next-build.result != 'cancelled'", signer)
+        self.assertIn("needs.nightly-next-prebuild.result != 'cancelled'", signer)
+
+    def test_direct_handoff_uses_producer_identity_and_supported_commands(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text()
+        self.assertIn(
+            "PREBUILT_APP_ARTIFACT_ID: ${{ needs.nightly-next-build.outputs.artifact_id || needs.nightly-next-prebuild.outputs.artifact_id || '1' }}",
+            workflow,
+        )
+        self.assertIn(
+            "PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.artifact_digest || needs.nightly-next-prebuild.outputs.artifact_digest || needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}",
+            workflow,
+        )
+        self.assertNotIn("nightly_prebuild.py publish", workflow)
+
+    def test_direct_handoff_failure_stays_signer_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output, github_env = root / "output", root / "env"
+            with (
+                patch.dict(
+                    os.environ,
+                    {
+                        "GITHUB_REPOSITORY": REPO,
+                        "GITHUB_RUN_ID": RUN,
+                        "GITHUB_OUTPUT": str(output),
+                        "GITHUB_ENV": str(github_env),
+                    },
+                ),
+                patch.object(pb, "stage_direct_archive", return_value=root / "direct"),
+                patch.object(pb, "stage_archive", side_effect=subprocess.TimeoutExpired("direct", 1)),
+                patch.object(pb, "sign_only", return_value=True),
+            ):
+                self.assertEqual(pb.main(["take", "--workdir", str(root / "work")]), 1)
+            self.assertEqual(output.read_text(), "hit=false\n")
+
     def test_the_signer_signs_the_guests_store_packages(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / ".github/workflows/nightly.yml").read_text()
