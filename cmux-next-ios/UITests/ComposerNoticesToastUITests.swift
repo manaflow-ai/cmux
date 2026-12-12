@@ -43,7 +43,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
     @MainActor private func terminalReconnect(dark: Bool, large: Bool = false) throws {
         let look = (dark ? "dark" : "light") + (large ? "-largest-text" : "")
         let (app, dock, line) = try throughGrace("terminal-reconnect-\(look)", line: "terminal.connectionLine",
-                                                 dock: terminalDock) { dropAt in
+                                                 dock: { try self.terminalDock($0, $1) }) { dropAt in
             launch("ws-terminal-reattach", dark: dark, large: large, dropAt: dropAt)
         }
         defer { app.terminate() }
@@ -69,7 +69,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
     @MainActor private func terminalOffline(dark: Bool) throws {
         let look = dark ? "dark" : "light"
         let (app, dock, line) = try throughGrace("terminal-offline-\(look)", line: "terminal.connectionLine",
-                                                 dock: terminalDock) { dropAt in
+                                                 dock: { try self.terminalDock($0, $1) }) { dropAt in
             launch("page-notice-terminal-offline", dark: dark, dropAt: dropAt)
         }
         defer { app.terminate() }
@@ -94,7 +94,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
     @MainActor private func agentConnection(dark: Bool) throws {
         let look = dark ? "dark" : "light"
         let (app, dock, line) = try throughGrace("agent-connection-\(look)", line: "agentChat.connectionLine",
-                                                 dock: agentDock) { dropAt in
+                                                 dock: { try self.agentDock($0, $1) }) { dropAt in
             launch("page-notice-agent", dark: dark, env: ["CMUX_MOBILE_DEMO_RECONNECT_SECONDS": "18"], dropAt: dropAt)
         }
         defer { app.terminate() }
