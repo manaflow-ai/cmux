@@ -24,6 +24,10 @@
 //!     133), the shell holds the terminal's foreground (no program its
 //!     startup files started, such as tmux or ssh) and nothing was typed on
 //!     the prompt: the Return reaches the shell, with only this command.
+//!     Until then it waits, woken only by the terminal's output, up to
+//!     `READY_WAIT` (90 s) from the respawn: after a reboot every shell
+//!     starts at once, and startup files that run a job hold the foreground
+//!     for seconds (a single check then skipped two agy tabs, a1488).
 //!
 //!   Otherwise nothing is typed; the marker line shows the resume command.
 //! - else a program in the terminal that reported its own resume command
@@ -53,6 +57,12 @@ use crate::workspace_registry::relaunch_store::{
 
 /// The longest wait for the new shell's prompt.
 const PROMPT_WAIT: Duration = Duration::from_secs(10);
+/// The longest wait for the shell's own marked prompt with the shell in the
+/// foreground, counted from the respawn: startup files that run a job (a
+/// version manager, a prompt theme's helper) hold the foreground for a while,
+/// and after a reboot every tab's shell starts at once on a loaded machine.
+/// Only output wakes the wait, so a long one costs nothing.
+const READY_WAIT: Duration = Duration::from_secs(90);
 /// Output quiet this long after the first byte counts as a prompt.
 const QUIET: Duration = Duration::from_millis(400);
 
@@ -146,6 +156,12 @@ impl Prefill {
         surface: &Surface,
         before_write: impl FnOnce(),
     ) -> Result<(), &'static str> {
+        let ready_deadline = Instant::now() + READY_WAIT;
+        // A wait past the first check ends when the person types in the tab:
+        // the tab is theirs again, and a resume must never run after their
+        // own command.
+        let input_at_start = surface.terminal_last_input();
+        let mut waited = false;
         let deadline = Instant::now() + PROMPT_WAIT;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         let mut output =
@@ -171,34 +187,60 @@ impl Prefill {
                 Err(_) => return Err("terminal_ended"),
             }
         }
-        // What the person typed while the shell started is echoed only after
-        // the prompt is drawn: the prompt settles (one quiet interval) before
-        // it is checked for input.
-        let settle = Instant::now() + PROMPT_WAIT;
-        while let Ok(Some(revision)) = surface
-            .wait_for_terminal_stream_change(seen, Some((Instant::now() + QUIET).min(settle)))
-        {
-            seen = revision;
-        }
-        // The shell itself holds the terminal: not a job its startup files
-        // started, nor a program one of them `exec`ed in its place (`exec ssh`).
-        // A person's own resume command is theirs to quote for their shell.
-        let shell_foreground = surface.process_id().is_some_and(|pid| {
-            crate::platform::shell_holds_foreground(pid)
-                && (self.kind == Prefilled::Resume
-                    || crate::platform::foreground_process_name(pid)
-                        .is_some_and(|name| posix_shell(&name)))
-        });
-        let typed = surface.try_with_terminal(|term| {
-            self.input(term, shell_foreground).ok_or_else(|| skipped(term, shell_foreground))
-        });
-        let text = match typed {
-            Ok(Ok(text)) => text,
-            Ok(Err(why)) => {
-                eprintln!("cmux-tui: respawned terminal not pre-filled ({:?}): {why}", self.kind);
-                return Err(why);
+        let text = loop {
+            // What the person typed while the shell started is echoed only after
+            // the prompt is drawn: the prompt settles (one quiet interval) before
+            // it is checked for input.
+            let settle = (Instant::now() + PROMPT_WAIT).min(ready_deadline.max(Instant::now()));
+            while let Ok(Some(revision)) = surface
+                .wait_for_terminal_stream_change(seen, Some((Instant::now() + QUIET).min(settle)))
+            {
+                seen = revision;
             }
-            Err(_) => return Err("terminal_ended"),
+            if waited && surface.terminal_last_input() != input_at_start {
+                eprintln!(
+                    "cmux-tui: respawned terminal not pre-filled ({:?}): person_typed",
+                    self.kind
+                );
+                return Err("person_typed");
+            }
+            // The shell itself holds the terminal: not a job its startup files
+            // started, nor a program one of them `exec`ed in its place (`exec ssh`).
+            // A person's own resume command is theirs to quote for their shell.
+            let shell_foreground = surface.process_id().is_some_and(|pid| {
+                crate::platform::shell_holds_foreground(pid)
+                    && (self.kind == Prefilled::Resume
+                        || crate::platform::foreground_process_name(pid)
+                            .is_some_and(|name| posix_shell(&name)))
+            });
+            let typed = surface.try_with_terminal(|term| {
+                self.input(term, shell_foreground).ok_or_else(|| skipped(term, shell_foreground))
+            });
+            match typed {
+                Ok(Ok(text)) => break text,
+                // Not the shell's own prompt yet (a startup job holds the
+                // terminal, or the prompt is not drawn): its next output may
+                // be that prompt. Input the person typed is theirs: never wait
+                // past it.
+                Ok(Err(why)) if why != "input_on_prompt" && Instant::now() < ready_deadline => {
+                    waited = true;
+                    match surface.wait_for_terminal_stream_change(seen, Some(ready_deadline)) {
+                        Ok(Some(revision)) => seen = revision,
+                        // The deadline: one last check (a startup job can
+                        // end without output after the prompt was drawn).
+                        Ok(None) => {}
+                        Err(_) => return Err("terminal_ended"),
+                    }
+                }
+                Ok(Err(why)) => {
+                    eprintln!(
+                        "cmux-tui: respawned terminal not pre-filled ({:?}): {why}",
+                        self.kind
+                    );
+                    return Err(why);
+                }
+                Err(_) => return Err("terminal_ended"),
+            }
         };
         if surface.is_dead() {
             return Err("terminal_ended");
