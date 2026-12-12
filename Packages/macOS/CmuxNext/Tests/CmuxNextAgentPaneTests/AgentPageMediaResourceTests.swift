@@ -94,4 +94,65 @@ struct AgentPageMediaResourceTests {
         let unknown = try #require(PageSchemeHandler.dynamicRequest(for: unknownURL, page: .agent))
         #expect(await PageSchemeHandler.rangedResponse(to: unknown, range: "bytes=0-", source: AgentPageMediaResource.shared).status == 404)
     }
+
+    /// A video's ranges are read and answered off the main actor (each range used to wait on
+    /// main-thread turns, and a busy main thread held a local video's first frame for seconds):
+    /// the read finishes while the main thread is blocked, in ranges, never the whole file.
+    @Test func aGrantedVideoIsReadOffTheMainActorInRanges() async throws {
+        let (folder, file, data) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(file), on: AgentPaneMediaGrants.pageOrigin)))
+        let request = try #require(PageSchemeHandler.dynamicRequest(for: url, page: .agent))
+        let read = try #require(PageSchemeHandler.detachedResponse(to: request, range: "bytes=10-19", source: AgentPageResources(session: { nil }, allowed: { false })))
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var answer: PageChromiumResponse?
+        Task.detached { answer = await read(); done.signal() }
+        // The main actor stays blocked here: a read that needed it never finishes.
+        #expect(done.wait(timeout: .now() + 10) == .success, "the range waited on the main actor")
+        #expect(answer?.status == 206)
+        #expect(answer?.body == data.subdata(in: 10 ..< 20))
+        #expect(answer?.rangeHeaders["Content-Range"] == "bytes 10-19/100")
+
+        // An open range of a big file answers one chunk, never the whole file read first.
+        let big = folder.appendingPathComponent("big.mov")
+        #expect(FileManager.default.createFile(atPath: big.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(AgentPaneSchemeHandler.mediaChunk * 3))
+        try handle.close()
+        let bigURL = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(big), on: AgentPaneMediaGrants.pageOrigin)))
+        let bigRequest = try #require(PageSchemeHandler.dynamicRequest(for: bigURL, page: .agent))
+        let open = try #require(PageSchemeHandler.detachedResponse(to: bigRequest, range: "bytes=0-", source: AgentPageMediaResource.shared))
+        let first = await open()
+        #expect(first.status == 206)
+        #expect(first.body.count == AgentPaneSchemeHandler.mediaChunk)
+        #expect(first.rangeHeaders["Content-Range"] == "bytes 0-\(AgentPaneSchemeHandler.mediaChunk - 1)/\(AgentPaneSchemeHandler.mediaChunk * 3)")
+    }
+
+    /// An attached video's URL is handed out while its reference check runs: its ranges wait on
+    /// the check, and a failed check revokes the grant, so nothing of it is ever served.
+    @Test func aCheckedGrantServesOnlyAfterItsCheckPasses() async throws {
+        let (folder, file, data) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (gate, open) = AsyncStream.makeStream(of: Bool.self)
+        let check = Task { for await passed in gate { return passed }; return false }
+        let url = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(file, until: check), on: AgentPaneMediaGrants.pageOrigin)))
+        let request = try #require(PageSchemeHandler.dynamicRequest(for: url, page: .agent))
+        let read = try #require(PageSchemeHandler.detachedResponse(to: request, range: "bytes=0-9", source: AgentPageMediaResource.shared))
+        let waiting = Task.detached { await read() }
+        open.yield(true)
+        let answer = await waiting.value
+        #expect(answer.status == 206 && answer.body == data.subdata(in: 0 ..< 10))
+        AgentPaneMediaGrants.shared.settle(file, passed: true)
+        #expect(AgentPaneMediaGrants.shared.check(for: url) == nil && AgentPaneMediaGrants.shared.file(for: url) == file)
+
+        let (refusedFolder, refusedFile, _) = try Self.clip(100)
+        defer { try? FileManager.default.removeItem(at: refusedFolder) }
+        let refused = Task { false }
+        let refusedURL = try #require(URL(string: AgentPaneMediaGrants.src(AgentPaneMediaGrants.shared.grant(refusedFile, until: refused), on: AgentPaneMediaGrants.pageOrigin)))
+        let refusedRequest = try #require(PageSchemeHandler.dynamicRequest(for: refusedURL, page: .agent))
+        let refusedRead = try #require(PageSchemeHandler.detachedResponse(to: refusedRequest, range: "bytes=0-9", source: AgentPageMediaResource.shared))
+        #expect(await refusedRead().status == 404)
+        AgentPaneMediaGrants.shared.settle(refusedFile, passed: false)
+        #expect(AgentPaneMediaGrants.shared.file(for: refusedURL) == nil)
+    }
 }

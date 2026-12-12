@@ -115,6 +115,30 @@ final class AgentPaneMediaGrants {
         name(of: url).flatMap { files[$0] }
     }
 
+    private var checks: [String: Task<Bool, Never>] = [:]
+
+    /// `file` granted now, with `check` still running: the player's requests are taken at once and
+    /// each waits on the check before any byte is read; a failed check revokes the grant.
+    func grant(_ file: URL, until check: Task<Bool, Never>) -> String {
+        let src = grant(file)
+        if let name = tokens[file] { checks[name] = check }
+        return src
+    }
+
+    /// The check a grant still waits on (``grant(_:until:)``), nil when none.
+    func check(for url: URL) -> Task<Bool, Never>? {
+        name(of: url).flatMap { checks[$0] }
+    }
+
+    /// The check of `file`'s grant finished: kept when it passed, revoked when it failed.
+    func settle(_ file: URL, passed: Bool) {
+        guard let name = tokens[file] else { return }
+        checks[name] = nil
+        guard !passed else { return }
+        files[name] = nil
+        tokens[file] = nil
+    }
+
     /// The token a media URL names, on either page origin.
     private func name(of url: URL) -> String? {
         guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
@@ -173,13 +197,22 @@ extension AgentPaneModel {
         // does, never the path: every range request reopens what it was granted, so a file rewritten
         // or a folder swapped for a link after this check never reaches the player. A reference
         // movie is refused, as Quick Look refuses it: the player would play the media it points at.
+        //
+        // The page has its URL as soon as the snapshot exists: the reference check (reading the
+        // movie's tracks) runs beside the player's first request, and every range of the grant
+        // waits on it, so the click's first frame never waits for it in series.
         if attached {
-            guard let copy = await videoSnapshot(src) else { return Self.replyFailure(.mediaRefused) }
-            guard await AgentPaneVideoInfo.isSelfContained(copy), !chatIsElsewhere else {
-                await AgentPaneVideoInfo.discard(copy)
-                return Self.replyFailure(.mediaRefused)
+            guard let copy = await videoSnapshot(src), !chatIsElsewhere else { return Self.replyFailure(.mediaRefused) }
+            // task-owner: one track read per attached video's load; the grant's ranges wait on it
+            let check = Task { await AgentPaneVideoInfo.isSelfContained(copy) }
+            let granted = AgentPaneMediaGrants.shared.grant(copy, until: check)
+            // task-owner: settles that grant once its check ends; a refused copy is removed
+            Task {
+                let passed = await check.value
+                AgentPaneMediaGrants.shared.settle(copy, passed: passed)
+                if !passed { await AgentPaneVideoInfo.discard(copy) }
             }
-            return mediaReply(AgentPaneMediaGrants.shared.grant(copy))
+            return mediaReply(granted)
         }
         return mediaReply(AgentPaneMediaGrants.shared.grant(file))
     }

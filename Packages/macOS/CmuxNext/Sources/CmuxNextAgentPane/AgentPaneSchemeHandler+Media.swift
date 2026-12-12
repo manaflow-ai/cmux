@@ -17,6 +17,9 @@ extension AgentPaneSchemeHandler {
     enum MediaSource {
         case file(URL)
         case remote(AgentPaneRemoteMedia)
+        /// A file whose check still runs (``AgentPaneMediaGrants/grant(_:until:)``): no byte of it
+        /// is read before the check passes, and none after it fails.
+        case checked(URL, Task<Bool, Never>)
     }
 
     /// The granted file a `cmux-agent://pane/__media/` URL names (``AgentPaneMediaGrants``).
@@ -26,7 +29,9 @@ extension AgentPaneSchemeHandler {
 
     /// The granted file or remote video a media URL names; nil for a token never granted.
     static func mediaSource(for url: URL) -> MediaSource? {
-        if let file = mediaFile(for: url) { return .file(file) }
+        if let file = mediaFile(for: url) {
+            return AgentPaneMediaGrants.shared.check(for: url).map { .checked(file, $0) } ?? .file(file)
+        }
         return AgentPaneMediaGrants.shared.remote(for: url).map(MediaSource.remote)
     }
 
@@ -34,6 +39,7 @@ extension AgentPaneSchemeHandler {
     static func readSlice(of source: MediaSource, range: String?) async -> MediaSlice? {
         switch source {
         case .file(let file): await readSlice(of: file, range: range)
+        case .checked(let file, let check): await check.value ? await readSlice(of: file, range: range) : nil
         case .remote(let media): await remoteSlice(of: media, range: range)
         }
     }

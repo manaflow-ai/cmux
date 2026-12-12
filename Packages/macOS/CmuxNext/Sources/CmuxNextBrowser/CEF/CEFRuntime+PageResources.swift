@@ -19,6 +19,14 @@ extension CEFRuntime {
             respond(token: token, with: ready)
             return
         }
+        // A read the tab runs off the main actor (a video's byte range) answers from its own task:
+        // the shim's respond is guarded by its own lock, so no main-thread turn sits between
+        // Chromium's request and its bytes.
+        if !bundledShared, let shim, let read = tab?.detachedPageResource?(parsed, range) {
+            // task-owner: one off-main read per request; a request the page cancelled is answered into nothing
+            Task.detached(priority: .high) { Self.respond(shim: shim, token: token, with: await read()) }
+            return
+        }
         // task-owner: one generated file per request; a request the page cancelled is answered into nothing
         Task { @MainActor [weak self] in
             let response: CEFPageResponse
@@ -53,6 +61,11 @@ extension CEFRuntime {
 
     private func respond(token: Int32, with response: CEFPageResponse) {
         guard let shim else { return }
+        Self.respond(shim: shim, token: token, with: response)
+    }
+
+    /// Answers `token` through `shim`, from any thread: the shim's respond takes its own lock.
+    nonisolated private static func respond(shim: CEFShimLibrary, token: Int32, with response: CEFPageResponse) {
         if let csp = response.csp, let respondPage = shim.pageResourceRespondPage {
             let headers = response.rangeHeaders.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
             _ = response.body.withUnsafeBytes { bytes in
