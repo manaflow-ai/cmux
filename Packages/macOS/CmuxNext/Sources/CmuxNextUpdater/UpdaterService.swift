@@ -150,6 +150,13 @@ public final class UpdaterService {
     /// are saved now, while the windows are on screen and the click's feed read and pre-warm wait run, so
     /// the windows leave at once when Sparkle commits to the relaunch (ask-ad4a68e740).
     @ObservationIgnored public var picturesAtClick: (() -> Void)?
+    /// Whether a relaunch into the installed build opens it beside this copy first (set by the App; RFD 0082 path 1,
+    /// ``relaunchInstalled(_:)``). Off for a bare updater (tests), so their relaunch stays the plain one.
+    @ObservationIgnored public var relaunchesBeside = false
+    /// Whether the windows hold unsaved documents (set by the App): such a relaunch stays plain, so its quit asks on screen.
+    @ObservationIgnored public var hasUnsavedDocuments: (() -> Bool)?
+    /// The relaunch under way opens the installed build beside this copy (``relaunchInstalled(_:)``).
+    @ObservationIgnored var relaunchesBesideNow = false
     /// Restart to Update was taken and the app has not relaunched yet (Sparkle's install, the quit): the
     /// card reads Installing… and stays clickable, and a repeat click installs again. Leo 2026-11-29: "restart to update is
     /// sometimes unresponsive/i click and it doesnt seem to do anything". Cleared when the phase leaves

@@ -1,0 +1,51 @@
+import AppKit
+import CmuxNextCompat
+import Foundation
+
+extension UpdaterService {
+    /// The environment variable that turns the hand-off off (`CMUX_NEXT_UPDATE_HANDOFF=0`): every relaunch is the plain one.
+    static let besideSwitch = "CMUX_NEXT_UPDATE_HANDOFF"
+
+    /// Relaunches into the installed build: beside this copy first when ``UpdateHandoffRules/plan(_:)`` says so (the
+    /// installed build restores its windows held invisible while this copy's stay on screen, and only then does this
+    /// copy quit; ``UpdateBesideHandoff``), else `plain`, the quit and relaunch. Restart to Update, `cmux app relaunch`
+    /// and the simulated update relaunch come here; Sparkle's own install never does (it relaunches itself).
+    func relaunchInstalled(_ plain: @escaping () -> Void, environment: [String: String] = ProcessInfo.processInfo.environment) {
+        if UpdateBesideHandoff.current != nil {
+            log.append("relaunch beside: already under way")
+            return
+        }
+        let plan = UpdateHandoffRules.plan(.init(disabled: !relaunchesBeside || environment[Self.besideSwitch] == "0",
+                                                 hasBundle: Bundle.main.bundleURL.pathExtension == "app",
+                                                 sparkleStaged: hasStagedSparkleUpdate,
+                                                 unsavedDocuments: hasUnsavedDocuments?() ?? false,
+                                                 automatic: automaticInstallInFlight))
+        log.append("relaunch: \(plan.beside ? "beside" : "plain") (\(plan.reason))")
+        relaunchesBesideNow = plan.beside
+        updaterWillRelaunchApplication()
+        guard plan.beside else { return plain() }
+        let started = UpdateBesideHandoff.start(
+            bundle: Bundle.main.bundleURL, environment: environment, log: { [weak self] in self?.log.append($0) },
+            fallBack: { [weak self] in
+                self?.relaunchesBesideNow = false
+                self?.hidesForRelaunch?()
+                plain()
+            },
+            hideAndQuit: { [weak self] in
+                guard let self else { return }
+                // A refused quit brings this copy's windows back (``abandonInstall()``) and sends the installed build away.
+                onNextQuitRefused? { [weak self] in
+                    UpdateBesideHandoff.current?.quitRefused()
+                    self?.relaunchesBesideNow = false
+                    self?.abandonInstall()
+                }
+                hidesForRelaunch?()
+                NSApplication.terminateFromRunLoop()
+            })
+        if !started {
+            relaunchesBesideNow = false
+            hidesForRelaunch?()
+            plain()
+        }
+    }
+}

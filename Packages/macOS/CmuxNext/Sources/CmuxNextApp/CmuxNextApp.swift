@@ -46,6 +46,8 @@ public struct CmuxNextApp {
         // record or a session and before CEF (SingleInstanceGuard); one the opt-out starts beside it gets no Chromium (CEFSecondCopy).
         let claim = SingleInstanceGuard.current.resolve(); if case .handOff(let activates) = claim { FileHandle.standardError.write(Data(launchLines.map { $0 + "\n" }.joined().utf8)); SingleInstanceGuard.handOff(activates: activates) } // concurrency-allow: a copy that hands off opens no window and exits: its launch lines on this thread, as before
         if claim == .launchBeside { CEFSecondCopy.refuseStart() }
+        // An update hand-off's new copy (RFD 0082 path 1): the old copy holds the claim, Chromium's profile and the control socket until it exits.
+        if case .arrive(let old) = claim { let arrival = UpdateHandoffArrival.begin(oldPID: old, activates: ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] != "1"); arrival.claim = { SingleInstanceGuard.current.claimAfterHandoff() }; CEFSecondCopy.waitForProfile(Task { await UpdateHandoffArrival.untilOldExited() }) }
         DebugTimings.markLaunch("main.setup_done") // main_start to here: malloc zone, signals, environment, SingleInstanceGuard
         // Pure launch work (action catalog, string tables) overlaps AppKit's start.
         LaunchWarmup.start(); AcpmuxEnvironment.startBuildHomeAdoption() // the old homes' adoption, before anything awaits it
@@ -67,7 +69,7 @@ public struct CmuxNextApp {
         DebugTimings.markLaunch("main.state_folder"); let state = environment.sidebarSnapshotFile?.url.deletingLastPathComponent(), work = BackgroundWork()
         let launchSnapshot = LaunchSnapshot.readAtLaunch(work: work, build: environment.launch.build) // first on the lane: the launch window is drawn from it
         let launchImages = AgentPaneLaunchImages(state: state), relaunchWake = AgentPaneRelaunchWake(directory: state), chromium = CEFLaunchPrefetch()
-        launchImages.prefetch(on: work) { DebugTimings.markLaunch($0) }; chromium.start(on: work) { claim != .launchBeside && launchImages.savedPagesExist() } // a restored Chromium page's framework
+        launchImages.prefetch(on: work) { DebugTimings.markLaunch($0) }; chromium.start(on: work) { claim == .launch && launchImages.savedPagesExist() } // a restored Chromium page's framework
         TerminalLaunchFrames.beside(state).prefetch(on: work, mark: { DebugTimings.markLaunch($0) }, markAt: { DebugTimings.markLaunch($0, at: $1) })
         relaunchWake.begin(on: work)
         // The bundled CLI's Cloud environment read, off the main thread while AppKit starts; the daemon starts after it.
@@ -78,10 +80,10 @@ public struct CmuxNextApp {
         let app = CmuxApplication.shared; DebugTimings.markLaunch("main.nsapp_made")
         environment.openFirstLaunchOnboarding(screenReader: NSWorkspace.shared.isVoiceOverEnabled) // cmux 2.0's walk, once per channel (after CmuxApplication.shared)
         (app as? CmuxApplication)?.refusesActivation = ProcessInfo.processInfo.environment["CMUX_NEXT_NO_ACTIVATE"] == "1"
-            || environment.relaunchBehind != nil
+            || environment.relaunchBehind != nil || UpdateHandoffArrival.current != nil
         let shell = LaunchShell.forAppLaunch(bundleID: environment.launch.bundleID, session: environment.daemonSession, immersiveOnboarding: environment.immersiveOnboarding, noActivate: environment.noActivate, testWindow: environment.testWindow != nil, relaunchBehind: environment.relaunchBehind != nil, relaunchToFront: environment.relaunchToFront) { DebugTimings.markLaunch($0) }; DebugTimings.markLaunch("main.launch_shell_made")
         let delegate = AppDelegate(environment: environment, launchReads: (work, launchImages, relaunchWake, chromium, shell), cloudEnvironment: cloudEnvironment, launchSnapshot: launchSnapshot, settingsRead: settingsRead)
-        DebugTimings.markLaunch("main.delegate_made"); app.delegate = delegate; app.setActivationPolicy(.regular)
+        DebugTimings.markLaunch("main.delegate_made"); app.delegate = delegate; app.setActivationPolicy(UpdateHandoffArrival.current == nil ? .regular : .accessory) // a hand-off's new copy: no Dock icon until it shows
         DebugTimings.markLaunch("main.nsapp"); DebugTimings.markLaunch("main.run")
         // NSApplication.delegate is weak; keep the delegate alive for the run.
         withExtendedLifetime(delegate) {

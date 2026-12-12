@@ -22,6 +22,9 @@ extension UpdaterService: UpdateActionDelegate {
         UpdateInstallCheck.write(installingBuild.map { .init(fromBuild: identity.build, targetBuild: $0, recordedAt: now(), clicks: clicks) },
                                  defaults: defaults)
         willRelaunch?()
+        // A relaunch beside (``relaunchInstalled(_:)``) keeps the windows on screen until the installed build's are
+        // up; their pictures are saved now, while they show (``UpdateBesideHandoff``).
+        if relaunchesBesideNow { picturesAtClick?(); return }
         // Only a relaunch the person asked for (a click, or a click that took an automatic install
         // over) takes the windows off the screen; its failure and stall paths bring them back. An
         // install nobody clicked relaunches with the windows as they are, as before #22919.

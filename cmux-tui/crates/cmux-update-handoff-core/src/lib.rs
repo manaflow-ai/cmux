@@ -58,9 +58,6 @@ pub struct PlanInput {
     /// A document asks to be saved: the quit asks on screen, as before.
     #[serde(default)]
     pub unsaved_documents: bool,
-    /// The app runs in a custom home (`open --env` carries it today).
-    #[serde(default)]
-    pub custom_home: bool,
     /// A relaunch nobody clicked (an automatic install): it relaunches behind, as before.
     #[serde(default)]
     pub automatic: bool,
@@ -88,9 +85,6 @@ pub fn plan(input: &PlanInput) -> Plan {
     }
     if input.unsaved_documents {
         return plain("unsaved_documents");
-    }
-    if input.custom_home {
-        return plain("custom_home");
     }
     if input.automatic {
         return plain("automatic");
@@ -130,14 +124,15 @@ pub struct Ready {
     pub reason: &'static str,
 }
 
-/// Ready once the daemon's tree applied, the restore ended and at least one window is built:
+/// Ready once the daemon's tree applied, the restore ended (restored, gave up, or kept the launch
+/// window when it found nothing to apply) and at least one window is built:
 /// then the first frame the person sees is the restored one, never a connecting window.
 pub fn ready(input: &ReadyInput) -> Ready {
     let waiting = |reason| Ready { ready: false, reason };
     if !input.daemon_loaded {
         return waiting("daemon");
     }
-    if !matches!(input.restore, RestorePhase::Restored | RestorePhase::GaveUp) {
+    if input.restore == RestorePhase::Restoring {
         return waiting("restore");
     }
     if input.windows == 0 {

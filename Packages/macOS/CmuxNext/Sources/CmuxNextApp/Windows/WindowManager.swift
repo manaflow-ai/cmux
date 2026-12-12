@@ -213,6 +213,10 @@ final class WindowManager {
             finishRestoreIfNeeded(); WindowActivation.finishRelaunchToFront(window: nil, ordersWindowsIn: false, noActivate: services.environment.noActivate, stageZeroActive: stageZeroActive?() == true)
             services.notifications.feedDriver?.run() // feed handoff waited for incognito classification (#31210)
             restoreClosed.restoreEnded(in: registry.value, applied: services.daemon.store.appliedSequence) { self.services.workspace(id: $0) != nil }
+            if let arrival = UpdateHandoffArrival.current { // an update hand-off's new copy says it is ready
+                let phase = switch restorePhase { case .restoring: "restoring"; case .waitingLaunch: "waiting_launch"; case .restored: "restored"; case .gaveUp: "gave_up" }
+                arrival.restoreEnded(phase: phase, windows: controllers.count)
+            }
         }
         // A stale launch snapshot (WindowRules+Launch) is dropped; on a live shown workspace only after the saved windows load (WindowRules+LaunchKeep).
         let isLive = { (id: String) in self.services.machines.workspace(id: id) != nil }; var stale: (id: String, state: WindowState)?

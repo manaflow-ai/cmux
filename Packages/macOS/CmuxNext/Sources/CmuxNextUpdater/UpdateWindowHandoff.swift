@@ -3,10 +3,12 @@ import Foundation
 public import CmuxNextDesign
 import CmuxNextWakeups
 
-/// Restart to Update is a plain quit and relaunch (Leo, 2026-11-24: "we want to have the restrat to update
-/// working as people expect (not the wannabe smooth transition thing) and have it be fast and good"):
-/// Sparkle installs, the app quits, the relaunched app restores its windows, workspaces and sessions from
-/// the daemon the normal way. Nothing pictures the old windows or holds them on screen across the relaunch.
+/// Restart to Update opens the installed build beside this copy first (RFD 0082 path 1, ``UpdateBesideHandoff``):
+/// it restores its windows, workspaces and sessions from the daemon held invisible while these stay on screen, and
+/// only then does this copy quit. No picture stands in for a window: the windows on screen are always live ones.
+/// When the hand-off cannot run or times out (``UpdateHandoffRules/plan(_:)``: `CMUX_NEXT_UPDATE_HANDOFF=0`, unsaved
+/// documents, an automatic install, Sparkle's own install), it is the plain quit and relaunch of the 2026-11-24
+/// decision: Sparkle installs, the app quits, the relaunched app restores everything the normal way.
 ///
 /// What this does is the quit's own look: when Sparkle commits to a relaunch the person asked for
 /// (`updaterWillRelaunchApplication`, right before its installer finishes and quits the app), not at the
@@ -66,6 +68,7 @@ public final class UpdateWindowHandoff {
         updater.hidesForRelaunch = { _ = self.hide() }
         updater.installAbandoned = { self.restore() }
         updater.picturesAtClick = { self.clicked() }
+        updater.hasUnsavedDocuments = { !self.unsaved.unsaved().isEmpty }
     }
 
     /// Restart to Update was clicked: the pages on screen are pictured now, so the windows need not wait on screen

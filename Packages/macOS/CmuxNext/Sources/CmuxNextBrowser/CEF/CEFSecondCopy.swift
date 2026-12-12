@@ -11,4 +11,10 @@ public struct CEFSecondCopy {
         CEFRuntime.shared.state = .failed(Strings.cefProfileInUse)
         CEFRuntime.shared.refusedAsSecondCopy = true
     }
+
+    /// An update hand-off's new copy (RFD 0082 path 1): the old copy holds the profile until it exits (`free`). Every
+    /// start waits on it, and no preload maps or preps before it. Called once in `main`.
+    @MainActor public static func waitForProfile(_ free: Task<Void, Never>) {
+        CEFRuntime.profileFree = free
+    }
 }

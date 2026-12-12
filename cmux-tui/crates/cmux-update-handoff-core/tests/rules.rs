@@ -14,12 +14,11 @@ fn a_clicked_relaunch_of_an_installed_build_goes_beside() {
 
 #[test]
 fn every_other_relaunch_stays_the_plain_one() {
-    let cases: [(fn(&mut PlanInput), &str); 6] = [
+    let cases: [(fn(&mut PlanInput), &str); 5] = [
         (|p| p.disabled = true, "disabled"),
         (|p| p.has_bundle = false, "no_bundle"),
         (|p| p.sparkle_staged = true, "sparkle_staged"),
         (|p| p.unsaved_documents = true, "unsaved_documents"),
-        (|p| p.custom_home = true, "custom_home"),
         (|p| p.automatic = true, "automatic"),
     ];
     for (change, reason) in cases {
@@ -34,7 +33,7 @@ fn ready_needs_the_daemon_the_restore_and_a_window() {
     let input = |daemon_loaded, restore, windows| ReadyInput { daemon_loaded, restore, windows };
     assert_eq!(ready(&input(false, RestorePhase::Restored, 2)).reason, "daemon");
     assert_eq!(ready(&input(true, RestorePhase::Restoring, 2)).reason, "restore");
-    assert_eq!(ready(&input(true, RestorePhase::WaitingLaunch, 2)).reason, "restore");
+    assert!(ready(&input(true, RestorePhase::WaitingLaunch, 2)).ready);
     assert_eq!(ready(&input(true, RestorePhase::Restored, 0)).reason, "windows");
     assert!(ready(&input(true, RestorePhase::Restored, 1)).ready);
     assert!(ready(&input(true, RestorePhase::GaveUp, 1)).ready);
