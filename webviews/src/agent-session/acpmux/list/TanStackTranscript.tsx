@@ -1144,6 +1144,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
   }, [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor]);
 
+  const declareMove = useListLayoutWatch(scroller, { rows, working });
+
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -1151,9 +1153,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const opening = (event as CustomEvent<unknown>).detail;
       const header = event.target;
       if (!(header instanceof Element) || header.closest(".acpmux-scroll") !== el) return;
+      const rowId = header.closest<HTMLElement>(".acpmux-row")?.dataset.rowId;
+      if (rowId !== undefined) declareMove(rowId);
       // Keep the pre-direction event contract for keyboard and older callers that only ask the
       // transcript to hold a disclosure. Typed events below add the opening/closing decision.
-      if (opening === undefined) {
+      if (opening == null) {
         event.preventDefault();
         return;
       }
@@ -1168,7 +1172,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     };
     el.addEventListener(ANCHORED_COLLAPSE_EVENT, holdDisclosure);
     return () => el.removeEventListener(ANCHORED_COLLAPSE_EVENT, holdDisclosure);
-  }, [stopFollowing]);
+  }, [declareMove, stopFollowing]);
 
   // Reset per-session state on chat switch.
   const pendingLatestRef = useRef<{ focused: boolean } | null>(null);
@@ -2561,7 +2565,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   useLayoutEffect(() => () => jumpShownReport.current?.(false), []);
 
   // Unread divider ("New since you looked"), Jump up, layout watch, and hover turn pointer.
-  useListLayoutWatch(scroller, { rows, working });
   const since = useListSince({ rows, sessionId, sinceKey, working, following });
   const latestShown = jumpButton && (behind || (needsYou?.elsewhere ?? 0) > 0);
   const up = useListJumpUp(adapter, scroller, {
