@@ -134,6 +134,7 @@ jobs:
             scripts/ci/run_python_test_lane.py
             scripts/ci/select_package_tests.py
             scripts/ci/test_execution_registry.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The paths this pull request changes, from git rather than the files API (a call per 100 files

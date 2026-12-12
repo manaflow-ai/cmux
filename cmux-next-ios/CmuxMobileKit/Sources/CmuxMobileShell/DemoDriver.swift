@@ -27,7 +27,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-fallback", "tailscale-tour", "ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "chief-no-mac", "chief-unavailable", "chief-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "workspaces-empty-groups", "new-message-many", "chief", "chief-parity", "chief-open", "chief-bench", "chief-videos", "chief-videos-tour", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "short-first-page-chat", "kbd-chat", "instant-send", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "tab-chip-menu", "terminal-bench", "review-terminal"]).union(feedClosedTabsNames).union(edgeSwipeNames).union(offlineReasonNames).union(pageNoticeNames).union(updatingToastNames).union(linkNoticeNames).union(macRefusalNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -414,6 +414,27 @@ struct DemoDriver {
             await pause(3.5)
             let macID = shell.store.workspace(id: "ws-cmux")?.macID ?? ""
             AgentSessionDirectory.shared.existingStore(id: "t-claude", macID: macID)?.setHarness("codex", model: "luna-2")
+        case "instant-send":
+            // A chat whose Mac records a message late (ChatInstantSendUITests): the message shows at
+            // once, as on a live link (`AcpmuxSessionSource.show`), and the Mac's record takes its place
+            // `CMUX_MOBILE_ECHO_DELAY` seconds later (default 1.5). `CMUX_MOBILE_ECHO`: `refuse`, the
+            // Mac refuses the first send and it comes back to the composer (sent again, it goes);
+            // `offline`, the link is down for the delay (the message waits, "Waiting for <Mac>…");
+            // `timeout`, the link never comes back for the first send (it comes back to the
+            // composer; sent again, it goes). `CMUX_MOBILE_ECHO_HISTORY=1`: a chat with turns
+            // already (else an empty one).
+            let environment = ProcessInfo.processInfo.environment
+            let delay = Double(environment["CMUX_MOBILE_ECHO_DELAY"] ?? "") ?? 1.5
+            let mode = SlowEchoAgentSource.Mode(rawValue: environment["CMUX_MOBILE_ECHO"] ?? "") ?? .late
+            let history = environment["CMUX_MOBILE_ECHO_HISTORY"] == "1"
+            AgentSessionDirectory.shared.makeSource = { summary in
+                var summary = summary
+                summary.status = .idle
+                return SlowEchoAgentSource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: history),
+                                           delay: .seconds(delay), mode: mode)
+            }
+            shell.tab = .chief
+            shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
         case "kbd-chat":
             shell.tab = .chief
             shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
@@ -1785,5 +1806,102 @@ final class DelayedHistorySource: AgentSessionSource {
     }
 
     func send(_ intent: AgentClientIntent) { inner.send(intent) }
+}
+
+/// A demo Mac that records a message late (`instant-send`): the message is shown at once, as the
+/// live source shows one (`AcpmuxSessionSource.show`: its turn under a "held-" id, in one batch),
+/// and the demo agent's own record of it takes that turn's place in one batch after `delay`. With
+/// `refuses`, the Mac refuses it instead: it leaves the transcript and comes back to the composer.
+@MainActor
+final class SlowEchoAgentSource: AgentSessionSource {
+    let inner: MockAgentSession
+    let delay: Duration
+    /// What the demo Mac does with a message (`CMUX_MOBILE_ECHO`).
+    enum Mode: String {
+        case late, refuse, offline, timeout
+    }
+    let mode: Mode
+    /// The first send failed already: the next one goes.
+    private var failedOnce = false
+    private var out: AsyncStream<AgentSessionEvent>.Continuation?
+    /// Shown messages the demo Mac has not recorded yet: prompt id to the shown turn's id.
+    private var shown: [String: String] = [:]
+    private var running = false
+
+    init(inner: MockAgentSession, delay: Duration, mode: Mode) {
+        self.inner = inner
+        self.delay = delay
+        self.mode = mode
+    }
+
+    var summary: AgentSessionSummary { inner.summary }
+
+    func events() -> AsyncStream<AgentSessionEvent> {
+        let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
+        out = continuation
+        let inner = inner
+        Task { @MainActor [weak self] in
+            // The record of a shown message and its turn's start go out together with the event
+            // that takes the shown turn away: one change, as the live source swaps them.
+            var swap: [AgentSessionEvent] = []
+            for await event in inner.events() {
+                guard let self else { break }
+                switch event {
+                case .userMessage(_, let promptId, _, _, _) where self.shown[promptId] != nil:
+                    let held = self.shown.removeValue(forKey: promptId) ?? ""
+                    swap = [.startWithdrawn(turnId: held, promptIDs: [promptId]), event]
+                    continue
+                case .turnStarted where !swap.isEmpty:
+                    continuation.yield(.batch(swap + [event]))
+                    swap = []
+                    self.running = true
+                    continue
+                case .turnStarted:
+                    self.running = true
+                case .turnResult:
+                    self.running = false
+                default:
+                    break
+                }
+                continuation.yield(event)
+            }
+            continuation.finish()
+        }
+        return stream
+    }
+
+    func send(_ intent: AgentClientIntent) {
+        guard case .prompt(let text, let attachments, _, let promptID, _) = intent, !running, shown.isEmpty else {
+            inner.send(intent)
+            return
+        }
+        let held = "held-\(promptID)"
+        shown[promptID] = held
+        let fails = (mode == .refuse || mode == .timeout) && !failedOnce
+        let waits = mode == .offline || (mode == .timeout && fails)
+        if fails { failedOnce = true }
+        let reason = mode == .refuse ? "Claude is signed out on Mac. Not sent."
+            : AgentChatStore.unreachableNotSentReason(macName: inner.summary.macName, seconds: 10)
+        let now = Date()
+        out?.yield(.batch([
+            .userMessage(text: text, promptId: promptID, turnId: held, attachments: attachments, at: now),
+            .turnStarted(turnId: held, at: now),
+            .startState(turnId: held, label: waits ? AgentStartCopy.waiting(inner.summary.macName) : nil),
+        ]))
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            // Demo only: stands in for the link's round trip to a slow Mac.
+            try? await Task.sleep(for: self.delay)
+            if fails {
+                self.shown[promptID] = nil
+                self.out?.yield(.batch([
+                    .startWithdrawn(turnId: held, promptIDs: [promptID]),
+                    .promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason),
+                ]))
+            } else {
+                self.inner.send(intent)
+            }
+        }
+    }
 }
 #endif

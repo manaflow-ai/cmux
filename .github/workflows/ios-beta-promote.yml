@@ -92,8 +92,10 @@ jobs:
           sparse-checkout: |
             /scripts/ci/
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py
@@ -215,8 +217,10 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
+            /.gitmodules
             scripts/ci/ios_beta_testflight.py
             scripts/ci/ios_cmux_testflight.py
             scripts/ci/ios_internal_notes.py

@@ -1180,6 +1180,7 @@ jobs:
             scripts/ci/cmux_tui_publisher_testing.py
             scripts/ci/nightly_tree_source.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # The owned GCP build lanes reuse the workspace: after an earlier job's sparse checkout a full checkout there left tracked files missing (run 44398113924), so write HEAD's files again.
@@ -1911,11 +1912,17 @@ jobs:
     # still running fails this watch (the marker) and cancels the run; cmux-tui-artifacts-retry.yml reruns its
     # failed and cancelled jobs as attempt 2, where the legs take linux_retry_runner and finished jobs keep their
     # results (scripts/ci/cmux_tui_queued_leg_watch.py, from cmux-infra).
+    # Only a run that builds has legs to watch: `build` and `build-linux` both need run_macos and this run owning
+    # the tree key (owns_key, or takeover after tree-owner-wait). Without those terms the watch also ran on runs
+    # whose key another run owned, saw no leg, and held its runner to the 43-min deadline; most of its minutes
+    # went to such runs.
     if: >-
       ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && github.run_attempt == 1 && github.event_name == 'push' &&
           (github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') &&
           needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.reuse_hit != 'true' &&
-          needs.tree-preflight.outputs.red_known != 'true' }}
+          needs.tree-preflight.outputs.red_known != 'true' && needs.tree-owner-wait.result != 'failure' &&
+          needs.tree-preflight.outputs.run_macos == 'true' &&
+          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') }}
     needs: [tree-preflight, tree-owner-wait]
     # The trunk run's own one-job label, never plain cmux-linux behind the bulk backlog
     # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
@@ -4626,6 +4633,9 @@ jobs:
             cmux-tui/scripts/verify_published_manifest.py
             .gitmodules
             .node-version
+            scripts/ci/attest-offline/sign.mjs
+            scripts/ci/ensure-setup-node.sh
+            scripts/ci/nightly-steps/attest-store.sh
           sparse-checkout-cone-mode: false
 
       # As noted above ("The owned GCP build lanes reuse the ...").
