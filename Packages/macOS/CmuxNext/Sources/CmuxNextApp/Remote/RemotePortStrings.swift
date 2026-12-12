@@ -1,6 +1,6 @@
 import Foundation
 
-/// Text of the SSH machine port actions and Switch Host…. Keys live in Resources/Remote.xcstrings.
+/// Text of the SSH machine port actions. Keys live in Resources/Remote.xcstrings.
 extension RemoteStrings {
     static func portForwarded(_ port: Int, _ machine: String, _ address: String) -> String { String(format: String(localized: "remote.port.forwarded", defaultValue: "Forwarded port %1$d of %2$@ to %3$@", table: "Remote", bundle: .module.inAppLanguage), port, machine, address) }
     static func noForwardedPorts(_ machine: String) -> String { String(format: String(localized: "remote.port.none", defaultValue: "No ports are forwarded from %@.", table: "Remote", bundle: .module.inAppLanguage), machine) }
