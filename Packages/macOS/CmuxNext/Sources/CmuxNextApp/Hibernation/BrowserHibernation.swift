@@ -58,10 +58,6 @@ final class BrowserHibernation {
     private var hiddenAt: [String: ContinuousClock.Instant] = [:]
     /// When an agent last called each page (`noteAgentUse`).
     private var agentUsedAt: [String: ContinuousClock.Instant] = [:]
-    /// Seconds after an agent's call during which its hidden page stays awake
-    /// whatever the memory pressure, so a page does not close under a script
-    /// or between two calls of one task.
-    static let agentGrace: Double = 30
     /// History and snapshot captured by the probe, and why the page goes, used by the `release` effect.
     private var prepared: [String: (state: BrowserRestoreState, snapshot: HibernationSnapshots.Picture?, cause: String)] = [:]
     /// Hibernated pages' pictures (`HibernationSnapshots`), and their wakes (`debug.surfaces`).
@@ -118,7 +114,7 @@ final class BrowserHibernation {
     var hoverRestores = HoverRestores()
     /// The tabs a workspace row's click would show in a window (`WindowController.shownTabsIfSelected`); injected by the App.
     var workspaceTabs: (_ workspace: String, _ window: String) -> [String] = { _, _ in [] }
-    /// Seconds a hovered tab stays awake after the hover, as for an agent's call.
+    /// Seconds a hovered tab stays awake after the hover, as for an agent's call (the rule: cmux-tab-discard `HOVER_GRACE`).
     static let hoverGrace: Double = 30
     /// Pages woken early (neighbors and hovers): `debug.surfaces` and the bench read it.
     private(set) var prewarmedCount = 0
@@ -144,16 +140,14 @@ final class BrowserHibernation {
     /// A download tab `key` started still runs; injected by the App.
     var isDownloading: (String) -> Bool = { _ in false }
     /// Samples each browser tab's memory (renderer footprint, shared renderers split); injected
-    /// by the App. Run only under memory pressure, at most every `memoryMaxAge` seconds.
+    /// by the App. Run only under memory pressure, at most every 30 s (cmux-tab-discard `MEMORY_MAX_AGE`).
     var measureMemory: (() async -> [String: UInt64])?
     private(set) var memoryBytes: [String: UInt64] = [:]
     private var memoryMeasuredAt: ContinuousClock.Instant?
     private var measuringMemory = false
-    static let memoryMaxAge: Double = 30
     /// When the probe last kept each page; under pressure such a page ranks after the others
-    /// for `keptBackoff` seconds, so one playing page does not hold up the relief of the rest.
+    /// for 60 s (cmux-tab-discard `KEPT_BACKOFF`), so one playing page does not hold up the relief of the rest.
     private var probeKeptAt: [String: ContinuousClock.Instant] = [:]
-    static let keptBackoff: Double = 60
 
     init(cache: TabContentCache, memoryPressure: MemoryPressureEvents, lowPower: LowPowerMode = .system) {
         self.cache = cache
@@ -222,8 +216,9 @@ final class BrowserHibernation {
     /// Under memory pressure, samples the tabs' memory when the last sample is stale, then
     /// replans with it (the heaviest of equally idle pages goes first).
     private func refreshMemoryIfNeeded() {
-        guard pressure != .normal, let measureMemory, !measuringMemory else { return }
-        if let at = memoryMeasuredAt, (now() - at).seconds < Self.memoryMaxAge { return }
+        guard HibernationRules.measuresMemory(pressure: pressure.rawValue, canMeasure: measureMemory != nil, measuring: measuringMemory,
+                                              measuredFor: memoryMeasuredAt.map { (now() - $0).seconds }),
+              let measureMemory else { return }
         measuringMemory = true
         Task { @MainActor [weak self] in
             let sample = await measureMemory()
@@ -447,17 +442,17 @@ final class BrowserHibernation {
     /// restores early, except on a `hover` a page its workspace's hibernation discarded: it reloads on
     /// the click anyway, and the grace discards it again (plans/cmux-next/hover-preload-DESIGN.md).
     func mayPrewarmRestore(_ key: String, hover: Bool = false) -> Bool {
-        setting.isEnabled && !discardedByUser.contains(key) && (setting.discardsAutomatically || hover && workspaceDue.contains(key))
+        HibernationRules.mayPrewarmRestore(gates, discardedByUser: discardedByUser.contains(key), hover: hover, workspaceDue: workspaceDue.contains(key))
     }
 
-    /// Seconds until the hover grace of `key` ends; nil when it is not hovered (or it ended).
-    private func hoverLeft(_ key: String, now: ContinuousClock.Instant) -> Double? {
-        guard let at = hoveredAt[key] else { return nil }
-        let left = Self.hoverGrace - (now - at).seconds
-        if left > 0, hoverBudget.pages > 0 { return left }
-        hoveredAt[key] = nil
-        return nil
+    private var gates: HibernationRules.Gates { .init(enabled: setting.isEnabled, discardsAutomatically: setting.discardsAutomatically) }
+
+    /// Page `key`'s hover as the rules read it (they say when it ended: `forgetHover`).
+    private func hover(_ key: String, now: ContinuousClock.Instant) -> HibernationRules.Hover {
+        .init(hoveredFor: hoveredAt[key].map { (now - $0).seconds }, budgetPages: hoverBudget.pages)
     }
+
+    private func since(_ at: ContinuousClock.Instant?, _ now: ContinuousClock.Instant) -> Double? { at.map { (now - $0).seconds } }
 
     // MARK: Planning
 
@@ -466,52 +461,41 @@ final class BrowserHibernation {
     func replan(freezeOnly: Bool = false) {
         guard let cache else { return }
         let now = self.now()
-        var graceEnds: Double?
-        let candidates = cache.lifecycle.keys(in: .mountedHidden).compactMap { key -> HibernationPlanner.Candidate? in
-            guard let at = hiddenAt[key], !probing.contains(key), let entry = cache.browsers[key] else { return nil }
-            // Beside a shown tab or just hovered: stays awake for an instant switch.
-            if awakeNeighbors.contains(key) {
-                exemptions[key] = .neighbor
-                return nil
-            }
-            if let left = hoverLeft(key, now: now) {
-                exemptions[key] = .neighbor
-                graceEnds = min(graceEnds ?? left, left)
-                return nil
-            }
-            if exemptions[key] == .neighbor { exemptions[key] = nil }
-            if let used = agentUsedAt[key] {
-                let left = Self.agentGrace - (now - used).seconds
-                if left > 0, setting.isEnabled {
-                    exemptions[key] = .agentDriving
-                    graceEnds = min(graceEnds ?? left, left)
-                    return nil
-                }
-                agentUsedAt[key] = nil
-                if exemptions[key] == .agentDriving { exemptions[key] = nil }
-            }
+        let pages = cache.lifecycle.keys(in: .mountedHidden).filter { cache.browsers[$0] != nil }.map { key in
+            var page = HibernationRules.Page(key: key, hiddenFor: since(hiddenAt[key], now), hover: hover(key, now: now))
+            page.probing = probing.contains(key); page.neighbor = awakeNeighbors.contains(key); page.leased = leased.contains(key)
+            page.agentUsedFor = since(agentUsedAt[key], now); page.workspaceDue = workspaceDue.contains(key)
+            page.keptFor = since(probeKeptAt[key], now); page.exemption = exemptions[key]?.rawValue
+            return page
+        }
+        // Beside a shown tab, hovered or an agent's lately: stays awake (cmux-tab-discard `admit`).
+        let admitted = HibernationRules.admit(gates, pages: pages)
+        let graceEnds = admitted?.graceEnds
+        let candidates = (admitted?.pages ?? []).compactMap { page -> HibernationPlanner.Candidate? in
+            let key = page.key
+            guard page.step != .skip, let entry = cache.browsers[key] else { return nil }
+            if page.forgetHover { hoveredAt[key] = nil }
+            if page.forgetAgentUse { agentUsedAt[key] = nil }
+            if page.clearExemption { exemptions[key] = nil }
+            if let kept = page.setExemption { exemptions[key] = kept }
+            guard page.step == .consider else { return nil }
             // A hover restored it and its grace ended unseen: it goes back through the same probe as every
-            // discard. It stays a hover restore until that ends (discarded, shown, or kept by its own page).
-            // Only while a discard can go through (the gate `discardCheck` applies), so a kept page is not
-            // probed again on every replan.
-            let mayDiscard = !leased.contains(key) && setting.isEnabled && (setting.discardsAutomatically || workspaceDue.contains(key))
-            if hoverRestores.graceEnded(key, mayDiscard: mayDiscard), prepare(key, cause: "hover-grace") { return nil }
-            var facts = candidate(key, entry: entry, hiddenFor: (now - at).seconds, now: now)
-            if let kept = probeKeptAt[key] {
-                if (now - kept).seconds < Self.keptBackoff { facts.recentlyKept = true } else { probeKeptAt[key] = nil }
-            }
+            // discard, only while a discard can go through (no probe loop on a kept page).
+            if hoverRestores.graceEnded(key, mayDiscard: page.mayDiscard), prepare(key, cause: "hover-grace") { return nil }
+            if page.forgetKept { probeKeptAt[key] = nil }
+            var facts = candidate(key, entry: entry, hiddenFor: (now - (hiddenAt[key] ?? now)).seconds, now: now)
+            facts.recentlyKept = page.recentlyKept
             return facts
         }
         guard !freezeOnly else { return replanFreeze(candidates) }
         let plan = HibernationPlanner.plan(setting, pressure: pressure, candidates: candidates)
         exemptions.merge(plan.exemptions) { $1 }
         if !plan.due.isEmpty { refreshMemoryIfNeeded() }
-        for key in plan.due {
-            let hiddenFor = hiddenAt[key].map { Int((now - $0).seconds) } ?? 0
-            prepare(key, cause: pressure == .normal ? "timeout hidden=\(hiddenFor)s" : "memory-pressure=\(pressure.rawValue) hidden=\(hiddenFor)s")
-        }
-        if let next = [plan.nextCheck, graceEnds].compactMap(\.self).min() {
-            deadline.schedule(after: .milliseconds(Int64(next * 1000) + 50)) { @MainActor [weak self] in self?.replan() }
+        let end = HibernationRules.passEnd(pressure: pressure.rawValue, dueHiddenFor: plan.due.map { since(hiddenAt[$0], now) },
+                                           deadlines: [plan.nextCheck, graceEnds])
+        for (key, cause) in zip(plan.due, end?.causes ?? []) { prepare(key, cause: cause) }
+        if let next = end?.deadlineMs {
+            deadline.schedule(after: .milliseconds(next)) { @MainActor [weak self] in self?.replan() }
         } else {
             deadline.cancel()
         }
@@ -577,13 +561,14 @@ final class BrowserHibernation {
         }
     }
 
-    /// No agent called the hidden page within `agentGrace` or holds its lease, and it is no
+    /// No agent called the hidden page within 30 s (cmux-tab-discard `AGENT_GRACE`) or holds its lease, and it is no
     /// neighbor or hovered tab.
     private func mayFreeze(_ key: String) -> Bool {
-        if let used = agentUsedAt[key], (now() - used).seconds < Self.agentGrace { return false }
-        // An agent holds its lease: its next call would wait on a thaw.
-        if leased.contains(key) { return false }
-        return !awakeNeighbors.contains(key) && hoverLeft(key, now: now()) == nil
+        let now = self.now()
+        let check = HibernationRules.mayFreeze(agentUsedFor: since(agentUsedAt[key], now), leased: leased.contains(key),
+                                               neighbor: awakeNeighbors.contains(key), hover: hover(key, now: now))
+        if check.forgetHover { hoveredAt[key] = nil }
+        return check.may
     }
 
     private func freeze(_ key: String, _ page: any BrowserFreezing) {
@@ -649,10 +634,11 @@ final class BrowserHibernation {
     func hibernateNow(_ key: String) -> HibernationPlanner.Exemption? {
         guard let cache, let entry = cache.browsers[key], cache.lifecycle.phase(key) == .mountedHidden else { return .disabled }
         let facts = candidate(key, entry: entry, hiddenFor: 0, now: now())
-        guard facts.canRestore else { return .unsupported }
-        // An agent holds its lease: its next call would find no page.
-        guard !facts.hasAgentLease else { exemptions[key] = .agentLease; return .agentLease }
-        guard !facts.showsFormSubmission else { exemptions[key] = .formSubmission; return .formSubmission }
+        if let refusal = HibernationRules.hibernateNowRefusal(canRestore: facts.canRestore, leased: facts.hasAgentLease,
+                                                             showsFormSubmission: facts.showsFormSubmission) {
+            if refusal == .agentLease || refusal == .formSubmission { exemptions[key] = refusal }
+            return refusal
+        }
         prepare(key, user: true, cause: "user")
         return nil
     }
@@ -817,20 +803,14 @@ final class BrowserHibernation {
     private func discardCheck(_ key: String, tab: any BrowserTab, generation: UInt64, user: Bool) -> DiscardCheck {
         guard let cache, cache.browsers[key]?.tab === tab, cache.lifecycle.record(key)?.generation == generation,
               cache.lifecycle.phase(key) == .mountedHidden else { return .stale }
-        // An agent took the page's lease while the probe ran (`noteLease` skips a probing page's
-        // plan): a leased page is never discarded, not even by Hibernate Tab.
-        if leased.contains(key) { return .keep(.agentLease) }
-        if user { return .go }
-        // Beside a shown tab or hovered again while the probe ran: kept, whatever the cause.
-        if awakeNeighbors.contains(key) || hoverLeft(key, now: now()) != nil { return .keep(.neighbor) }
-        // Its workspace hibernates: the page's own answers above decided; the timeout's setting does not.
-        if workspaceDue.contains(key) { return setting.isEnabled ? .go : .keep(.disabled) }
-        // The setting changed while the probe ran: an automatic discard started under a timeout
-        // the person has since removed (or turned off) does not happen.
-        if !setting.isEnabled { return .keep(.disabled) }
-        if !setting.discardsAutomatically { return .keep(.keepsState) }
-        if let used = agentUsedAt[key], (now() - used).seconds < Self.agentGrace { return .keep(.agentDriving) }
-        return .go
+        // A lease, a neighbor or hover, the setting or an agent's call that changed while the probe
+        // ran (cmux-tab-discard `discard_check`).
+        let now = self.now()
+        let check = HibernationRules.discardCheck(gates, user: user, leased: leased.contains(key), neighbor: awakeNeighbors.contains(key),
+                                                  hover: hover(key, now: now), workspaceDue: workspaceDue.contains(key),
+                                                  agentUsedFor: since(agentUsedAt[key], now))
+        if check.forgetHover { hoveredAt[key] = nil }
+        return check.keep.map { .keep($0) } ?? .go
     }
 
     private enum DiscardCheck: Equatable {

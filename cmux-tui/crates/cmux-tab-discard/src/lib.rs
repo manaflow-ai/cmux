@@ -13,7 +13,10 @@
 //!   again) and the freeze plan.
 //! - [`probe`]: what a page's probe answer keeps, and the benefit of the doubt a page that does
 //!   not answer keeps ([`probe::ProbeHistory`]).
+//! - [`admission`]: which hidden pages a pass plans (the neighbor, hover and agent graces), the
+//!   gates a discard, a freeze and a prewarm restore pass, and a pass's causes and deadline.
 
+pub mod admission;
 pub mod ops;
 pub mod plan;
 pub mod probe;
@@ -22,6 +25,9 @@ pub mod setting;
 pub use plan::{Candidate, Exemption, Pace, Plan, Pressure, freeze_plan, plan};
 pub use probe::{PageProbe, ProbeHistory, Step};
 pub use setting::{Mode, Setting};
+
+#[cfg(test)]
+mod admission_tests;
 
 #[cfg(test)]
 mod tests;
