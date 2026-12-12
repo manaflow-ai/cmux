@@ -523,6 +523,7 @@ jobs:
             /scripts/ci/cmux_next_fast_gates.py
             /scripts/ci/fleet_config.py
             /scripts/ci/pr_head_ref.py
+            /scripts/ci/ci_process_tree.py
             /.github/rust-workspaces.toml
             /.gitmodules
             scripts/ci/fleet_config.py
