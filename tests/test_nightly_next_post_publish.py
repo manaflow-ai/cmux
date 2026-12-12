@@ -255,7 +255,10 @@ else:
     if not archive_if or checkout_if != archive_if:
         failures.append("Checkout publish ref must run only when the source archive step runs")
 
-if failures:
-    print("FAIL: NEXT post-publication dependency contract\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: NEXT post-publication dependency contract")
+# Exit only when run: a test that exits at import ends whatever imported it (tests/test_script_module_loads.py imports
+# every shared test file, and its checks here read the ci-infra overlay's scripts/ci in CI).
+if __name__ == "__main__":
+    if failures:
+        print("FAIL: NEXT post-publication dependency contract\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: NEXT post-publication dependency contract")
