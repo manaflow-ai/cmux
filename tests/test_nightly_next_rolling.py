@@ -393,8 +393,8 @@ IDLE = [run(21, 40, status="completed", head_sha=HEAD)]
 
 
 class SignerStaggerTests(unittest.TestCase):
-    """2 slots: one building run leaves the other signer Mac free, but the second start waits half a build
-    (SIGNER_STAGGER_MINUTES) after the newest start so the two finish apart."""
+    """2+ slots (the overlap rule, Leo 2026-12-08: "OVERLAP NOW"): a building run leaves the other signer Macs free,
+    and the next start waits only OVERLAP_SPACING_MINUTES after the newest one, no signer stagger."""
 
     def decide(self, starts, slots=2, waiting=True):
         return rolling.decide(NOW, head=HEAD, head_runs=[r for r in starts if r.get("head_sha") == HEAD],
@@ -405,12 +405,15 @@ class SignerStaggerTests(unittest.TestCase):
     def test_one_build_half_done_promotes_onto_the_other_mac(self):
         go, reason = self.decide([run(40, 20, head_sha=HEAD)])
         self.assertTrue(go, reason)
-        self.assertIn("1 of 2 nightly-next slots busy", reason)
+        self.assertIn("1 of 2 nightly-next slots building", reason)
 
-    def test_one_build_just_started_waits_half_a_build(self):
-        go, reason = self.decide([run(41, 12, head_sha=HEAD)])
+    def test_one_build_just_started_waits_only_the_overlap_spacing(self):
+        go, reason = self.decide([run(41, 2.5, head_sha=HEAD)])
         self.assertFalse(go, reason)
-        self.assertIn("started 12 of 16 min ago", reason)
+        self.assertIn("started 2 of 3 min ago", reason)
+        go, reason = self.decide([run(41, 4, head_sha=HEAD)])
+        self.assertTrue(go, reason)
+        self.assertIn("(overlap)", reason)
 
     def test_a_free_slot_with_nothing_waiting_waits(self):
         go, reason = self.decide([run(45, 20, head_sha=HEAD)], waiting=False)
@@ -418,6 +421,18 @@ class SignerStaggerTests(unittest.TestCase):
 
     def test_one_slot_is_unchanged(self):
         go, reason = self.decide([run(44, 20, head_sha=HEAD)], slots=1)
+        self.assertFalse(go, reason)
+
+    def test_three_slots_start_without_a_stagger(self):
+        go, reason = self.decide([run(46, 9, head_sha=HEAD)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("1 of 3 nightly-next slots building", reason)
+
+    def test_three_slots_two_building_promote_onto_the_third_mac(self):
+        go, reason = self.decide([run(48, 25, head_sha="c" * 40), run(49, 12, head_sha=HEAD)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building", reason)
+        go, reason = self.decide([run(48, 25, head_sha="c" * 40), run(49, 12, head_sha=HEAD)], slots=2)
         self.assertFalse(go, reason)
 
 
@@ -459,11 +474,13 @@ class EvenCadenceTests(unittest.TestCase):
         go, reason = self.decide([run(54, 40, status="completed", head_sha=HEAD)], promotions=[promo])
         self.assertFalse(go, reason)
 
-    def test_a_free_second_slot_waits_for_the_cadence_too(self):
-        go, reason = self.decide([run(55, 8, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
+    def test_a_free_second_slot_waits_only_the_overlap_spacing(self):
+        """With 2+ slots and a newer commit waiting the cadence shrinks to OVERLAP_SPACING_MINUTES."""
+        go, reason = self.decide([run(55, 2.5, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)
         self.assertFalse(go, reason)
-        self.assertIn("1 of 2 nightly-next slots busy, and the newest build started 8 of", reason)
-        self.assertTrue(self.decide([run(56, 22, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)[0])
+        self.assertIn("1 of 2 nightly-next slots building, and the newest build started 2 of 3", reason)
+        self.assertTrue(self.decide([run(56, 8, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2)[0])
+        self.assertTrue(self.decide([run(56, 8, head_sha=HEAD)], jobs=ONE_BUILDING, slots=2, cadence=0)[0])
 
     def test_zero_is_the_rule_before_it(self):
         self.assertTrue(self.decide([run(57, 6, status="completed", head_sha=HEAD)], cadence=0)[0])
@@ -679,10 +696,145 @@ ONE_FINISHING = one_job("in_progress", (("Ask main's nightly-next tick at notari
 SET_UP = [job("decide", "completed", 3, "r"), job("resolve-nightly-cmux-tui-client", "in_progress", 2, "r")]
 
 
+class OverlapRuleTests(unittest.TestCase):
+    """Leo, 2026-12-08 23:10Z: "OVERLAP NOW". With 2+ slots a landing starts its run while earlier runs still build:
+    only started builds count against the slots, repeats of a head already building or published yield, and starts
+    are OVERLAP_SPACING_MINUTES apart at most. A started build is never cancelled: decide only says go or wait."""
+
+    def decide(self, runs_and_jobs, slots=3, published=frozenset(), cadence=rolling.CADENCE_MINUTES):
+        runs = [run_ for run_, _ in runs_and_jobs]
+        jobs = {run_["id"]: jobs_ for run_, jobs_ in runs_and_jobs}
+        return rolling.decide(NOW, head=HEAD, head_runs=[r for r in runs if r.get("head_sha") == HEAD],
+                              jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                              oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=5)), starts=runs, slots=slots,
+                              published=set(published), cadence_minutes=cadence)
+
+    def test_a_landing_starts_while_an_earlier_run_is_still_building(self):
+        go, reason = self.decide([(run(1, 20, head_sha=HEAD), ONE_BUILDING)])
+        self.assertTrue(go, reason)
+        self.assertIn("(overlap)", reason)
+
+    def test_two_in_flight_and_a_third_starts(self):
+        go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (run(2, 15, head_sha=HEAD), ONE_BUILDING)])
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building", reason)
+
+    def test_every_slot_building_waits(self):
+        go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING),
+                                  (run(2, 20, head_sha="d" * 40), ONE_BUILDING), (run(3, 10, head_sha=HEAD), ONE_BUILDING)])
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+
+    def test_the_spacing_is_short_not_the_ten_minute_cadence(self):
+        self.assertLess(rolling.OVERLAP_SPACING_MINUTES, rolling.CADENCE_MINUTES)
+        self.assertGreater(rolling.OVERLAP_SPACING_MINUTES, rolling.PROMOTION_RACE_MINUTES)
+        self.assertFalse(self.decide([(run(1, 2.5, head_sha=HEAD), ONE_BUILDING)])[0])
+        self.assertTrue(self.decide([(run(1, 3.5, head_sha=HEAD), ONE_BUILDING)])[0])
+
+    def test_repeats_of_a_head_hold_no_slot(self):
+        """29ebc387 (2026-12-08 09:41-10:56Z): a push run and two retries held all three slots."""
+        retry = dict(event="workflow_dispatch", display_title="Retry nightly-next (2 of 2)")
+        go, reason = self.decide([(run(1, 30, head_sha=HEAD), ONE_BUILDING),
+                                  (run(2, 20, head_sha=HEAD, **retry), ONE_BUILDING),
+                                  (run(3, 12, head_sha=HEAD, **retry), ONE_BUILDING)])
+        self.assertTrue(go, reason)
+        self.assertIn("1 of 3 nightly-next slots building, 2 repeat build(s) yield", reason)
+
+    def test_a_build_of_a_published_head_holds_no_slot(self):
+        go, reason = self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING),
+                                  (run(2, 20, head_sha="d" * 40), ONE_BUILDING), (run(3, 10, head_sha=HEAD), ONE_BUILDING)],
+                                 published={HEAD})
+        self.assertTrue(go, reason)
+
+    def test_a_retry_after_a_failure_is_no_repeat(self):
+        """The first run of the head ended: a retry is the only build of it and counts like any build."""
+        retry = dict(event="workflow_dispatch", display_title="Retry nightly-next (1 of 2)")
+        runs = [(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (run(2, 20, head_sha="d" * 40), ONE_BUILDING),
+                (run(3, 10, head_sha=HEAD, **retry), ONE_BUILDING)]
+        self.assertEqual(rolling.repeat_builds([r for r, _ in runs], set()), set())
+
+    def test_a_split_jobs_run_still_holds(self):
+        jobs = [*BUILDING, {**job("nightly-next-one", "completed"), "conclusion": "skipped"}]
+        go, reason = self.decide([(run(1, 20, head_sha=HEAD), jobs)])
+        self.assertFalse(go, reason)
+        self.assertIn("split jobs", reason)
+
+    def test_the_signer_visit_holds_the_slot_and_frees_it_when_signing_ends(self):
+        """Leo, 2026-12-08: signer Macs do nothing but sign. With the split, nightly-next-sign-app holds the signer;
+        nightly-next-one (notarize, DMG, publish off the signer) holds none."""
+        def split(sign_status, one_status):
+            sign = job(rolling.SIGN_JOB, sign_status, 5, "mac" if sign_status != "pending" else "")
+            if sign_status == "completed":
+                sign["conclusion"] = "success"
+            one = job("nightly-next-one", one_status, 1, "pool" if one_status == "in_progress" else "")
+            one["steps"] = [{"name": "Notarize the signed DMG and finish it", "status": "in_progress", "conclusion": None}]
+            return [job("decide", "completed", 20, "r"), sign, one]
+
+        signing = [(run(i, 30 - 5 * i, head_sha=sha * 40), split("in_progress", "pending"))
+                   for i, sha in ((1, "c"), (2, "d"), (3, "e"))]
+        go, reason = self.decide([*signing, (run(4, 5, head_sha=HEAD), [])])
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        signed = [(run(i, 30 - 5 * i, head_sha=sha * 40), split("completed", "in_progress"))
+                  for i, sha in ((1, "c"), (2, "d"), (3, "e"))]
+        go, reason = self.decide([*signed, (run(4, 5, head_sha=HEAD), [])])
+        self.assertTrue(go, reason)
+        self.assertIn("0 of 3 nightly-next slots building", reason)
+
+    def test_the_off_signer_compile_holds_a_slot_and_prevents_self_starvation(self):
+        """2026-12-11: with nightly-next-build compiling off-signer (~19 min) before nightly-next-one exists,
+        _decide_overlap() saw slot_job()==None and reported 0 of 3 slots building, promoting every ~5-6 min
+        and piling 5+ concurrent builds onto the builder pool while every run yielded at nightly-next-one."""
+        prebuild_running = [job("decide", "completed", 20, "r"),
+                            job(rolling.BUILD_JOB, "in_progress", 12, "builder-mac")]
+        prebuild_handoff = [job("decide", "completed", 25, "r"),
+                            {**job(rolling.BUILD_JOB, "completed", 1, "builder-mac"), "conclusion": "success"},
+                            job("nightly-next-one", "queued", 0.5)]
+        prebuild_failed = [job("decide", "completed", 25, "r"),
+                           {**job(rolling.BUILD_JOB, "completed", 1, "builder-mac"), "conclusion": "failure"},
+                           job("nightly-next-one", "queued", 0.5)]
+        # Three runs compiling in nightly-next-build fill 3 slots and block further promotions.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_running),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        # A completed nightly-next-build handing off to a queued nightly-next-one still holds its slot.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_handoff),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), ONE_BUILDING)], slots=3)
+        self.assertFalse(go, reason)
+        self.assertIn("every one of 3 slots is building", reason)
+        # Two compiling with 3 slots still allows one more overlapping build.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_running),
+                                  (run(2, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building", reason)
+        # A failed nightly-next-build whose fallback nightly-next-one has not started does not hold a slot.
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), prebuild_failed),
+                                  (run(2, 18, head_sha="d" * 40), prebuild_running),
+                                  (run(3, 10, head_sha=HEAD), prebuild_running)], slots=3)
+        self.assertTrue(go, reason)
+        self.assertIn("2 of 3 nightly-next slots building, 1 not started", reason)
+
+    def test_nothing_waiting_never_promotes(self):
+        runs = [run(1, 20, head_sha=HEAD)]
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: ONE_BUILDING, promotions=[],
+                                    oldest_waiting=None, starts=runs, slots=3)
+        self.assertFalse(go, reason)
+
+    def test_a_promotion_in_flight_still_holds(self):
+        promo = run(9, 1, status="in_progress", display_title="Promote nightly-next to tick:" + WAITING)
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=[], jobs_of=lambda r: [], promotions=[promo],
+                                    oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=5)), starts=[], slots=3)
+        self.assertFalse(go, reason)
+
+
 class SlotCapTests(unittest.TestCase):
-    """NIGHTLY_NEXT_SLOTS (2026-11-21, design manaflow-ai/cmuxterm-hq#17011): one build per signer Mac. The rule
-    promotes while fewer than `slots` loop runs hold a slot and none of them waits for one: a second pending run
-    would pend on the same group and GitHub would replace (cancel) the first. Cap 1 is the one-slot rule."""
+    """NIGHTLY_NEXT_SLOTS (2026-11-21, design manaflow-ai/cmuxterm-hq#17011): one build per signer Mac. Cap 1 is the
+    one-slot rule: a run that waits for the slot holds it. With 2+ slots the overlap rule (Leo, 2026-12-08: "OVERLAP
+    NOW") counts only started builds: a run still in set-up or pending at its signer holds no slot, and a newer run
+    may supersede that queued job (never a started one)."""
 
     def decide(self, runs_and_jobs, slots, waited_minutes=30.0):
         runs = [run_ for run_, _ in runs_and_jobs]
@@ -718,30 +870,62 @@ class SlotCapTests(unittest.TestCase):
         self.assertFalse(go, reason)
         self.assertIn("is building", reason)
 
-    def test_cap_2_one_busy_and_one_pending_wait(self):
+    def test_cap_2_one_busy_and_one_pending_promote(self):
+        """The pending run has started nothing: it holds no slot, and a newer run may supersede it."""
         go, reason = self.decide([(run(1, 25, head_sha="c" * 40), ONE_BUILDING),
                                   (run(2, 15, head_sha=HEAD), ONE_PENDING)], 2)
-        self.assertFalse(go, reason)
-        self.assertIn("every one of 2 slots is taken or a run waits for one", reason)
-        with self.subTest("one busy holder that waits, below the cap, names the pending run"):
-            go, reason = self.decide([(run(2, 15, head_sha=HEAD), ONE_PENDING)], 2)
+        self.assertTrue(go, reason)
+        self.assertIn("1 of 2 nightly-next slots building, 1 not started", reason)
+        with self.subTest("cap 1: the pending run holds the one slot"):
+            go, reason = self.decide([(run(2, 15, head_sha=HEAD), ONE_PENDING)], 1)
             self.assertFalse(go, reason)
-            self.assertIn("a second pending run would replace it", reason)
 
-    def test_cap_2_a_pending_run_alone_waits(self):
-        """A run whose nightly-next-one waits (on a group or a runner) is the one pending run: never a second."""
+    def test_superseded_pending_push_run_holds_nothing(self):
+        """2026-11-30 (tick 46523052191): push run 46511828638 of 0df778f waited at nightly-next-one with no
+        runner for an hour after dispatch run 46513535192 published 0df778f, and the rule waited on it: nightly-next
+        stood still. A pending run whose head is already in the feed holds nothing; one whose head is not still does."""
+        pending = (run(2, 70, head_sha=HEAD), ONE_PENDING)
+        runs, jobs = [pending[0]], {2: pending[1]}
+        go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                    oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=2,
+                                    published={HEAD.lower()})
+        self.assertTrue(go, reason)
+        with self.subTest("unpublished head: still holds at cap 1"):
+            self.assertFalse(self.decide([pending], 1)[0])
+        with self.subTest("nothing waits: no promotion"):
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: jobs[r["id"]], promotions=[],
+                                        oldest_waiting=None, starts=runs, slots=2, published={HEAD.lower()})
+            self.assertFalse(go, reason)
+        with self.subTest("a started nightly-next-one of a published head still holds"):
+            busy = {2: ONE_BUILDING}
+            go, reason = rolling.decide(NOW, head=HEAD, head_runs=runs, jobs_of=lambda r: busy[r["id"]], promotions=[],
+                                        oldest_waiting=(WAITING, NOW - dt.timedelta(minutes=60)), starts=runs, slots=1,
+                                        published={HEAD.lower()})
+            self.assertFalse(go, reason)
+
+    def test_a_run_that_has_not_started_its_build_holds_only_at_cap_1(self):
+        """Cap 1: a run whose nightly-next-one waits (on a group or a runner) is the one pending run, never a second.
+        Cap 2+: it has started nothing, so a newer commit starts beside it (overlap)."""
         for name, jobs in (("job pending", ONE_PENDING), ("set-up still running", SET_UP),
                            ("job queued", one_job("queued", minutes_ago=0.5))):
-            with self.subTest(name):
-                go, reason = self.decide([(run(2, 15, head_sha=HEAD), jobs)], 2)
-                self.assertFalse(go, reason)
+            for slots, want in ((1, False), (2, True), (3, True)):
+                with self.subTest(name, slots=slots):
+                    go, reason = self.decide([(run(2, 15, head_sha=HEAD), jobs)], slots)
+                    self.assertEqual(go, want, reason)
 
-    def test_cap_2_does_not_displace_a_pending_head_retry(self):
+    def test_a_repeat_of_a_building_head_yields_to_a_newer_commit(self):
+        """Coordinator, 2026-12-08: a newer passing commit takes a slot ahead of a repeat build. Runs 48032017301,
+        48034159975 and 48035533373 all built 29ebc387 while 3fc62c3a, golden at 10:03Z, started at 10:40Z."""
         retry = run(2, 6, head_sha=HEAD, event="workflow_dispatch", display_title="Retry nightly-next (1 of 2)")
+        fill = run(3, 5, head_sha=HEAD, event="workflow_dispatch", display_title="Retry nightly-next (2 of 2)")
         for phase, jobs in (("building", ONE_BUILDING), ("notarizing", ONE_FINISHING)):
-            with self.subTest(phase=phase):
-                go, reason = self.decide([(run(1, 20, head_sha=HEAD), jobs), (retry, ONE_PENDING)], 2)
-                self.assertFalse(go, reason)
+            for other in (ONE_PENDING, ONE_BUILDING):
+                with self.subTest(phase=phase, repeat=other[-1]["status"]):
+                    go, reason = self.decide([(run(1, 20, head_sha=HEAD), jobs), (retry, other), (fill, other)], 2)
+                    self.assertTrue(go, reason)
+                    self.assertIn("repeat build(s) yield", reason)
+        with self.subTest("cap 1 keeps the old rule"):
+            self.assertFalse(self.decide([(run(1, 20, head_sha=HEAD), ONE_BUILDING), (retry, ONE_PENDING)], 1)[0])
 
     def test_a_lone_head_retry_yields_unless_it_waits_at_the_slot(self):
         """As on main, a lone retry of the head is ignored while a newer commit waits, in decide/resolve too: its
@@ -749,7 +933,12 @@ class SlotCapTests(unittest.TestCase):
         for 6 min, so waiting on it rebuilt the failed commit. It holds only while a promotion would get it
         replaced: nightly-next-one queued, pending or waiting, or no job listed yet."""
         retry = run(2, 1, head_sha=HEAD, event="workflow_dispatch", display_title="Retry nightly-next (1 of 2)")
-        for slots in (1, 2):
+        for stage, jobs in (("no jobs", []), ("setup", SET_UP), ("queued", one_job("queued")),
+                            ("pending", ONE_PENDING), ("running", ONE_BUILDING)):
+            with self.subTest(slots=2, stage=stage, rule="overlap: one retry never fills two slots"):
+                go, reason = self.decide([(retry, jobs)], 2)
+                self.assertTrue(go, reason)
+        for slots in (1,):
             for stage, jobs, want in (("no jobs", [], False), ("setup", SET_UP, True),
                                       ("queued", one_job("queued"), False), ("pending", ONE_PENDING, False),
                                       ("waiting", one_job("waiting"), False), ("running", ONE_BUILDING, True)):
@@ -770,7 +959,10 @@ class SlotCapTests(unittest.TestCase):
         retry = run(2, 1, head_sha=HEAD, event="workflow_dispatch", display_title="Retry nightly-next (1 of 2)")
         done = (run(1, 30, head_sha="c" * 40), [*one_job("completed", minutes_ago=2),
                                                 job("generate-nightly-deltas (arm64)", "in_progress", 2, "mac")])
-        for slots in (1, 2):
+        with self.subTest(slots=2, rule="overlap"):
+            self.assertTrue(self.decide([done, (retry, SET_UP)], 2)[0])
+            self.assertTrue(self.decide([(run(1, 30, head_sha="c" * 40), ONE_BUILDING), (retry, SET_UP)], 2)[0])
+        for slots in (1,):
             with self.subTest(slots=slots):
                 go, reason = self.decide([done, (retry, SET_UP)], slots)
                 self.assertTrue(go, reason)
@@ -796,11 +988,14 @@ class SlotCapTests(unittest.TestCase):
                     self.assertEqual(rolling.watch.run_holds_group(loop, jobs, NOW), status != "completed")
                     for slots in (1, 2):
                         go, reason = self.decide([(loop, jobs)], slots)
-                        self.assertEqual(go, status == "completed" or (slots == 2 and status == "in_progress"), reason)
+                        self.assertEqual(go, status == "completed" or slots == 2, reason)
 
-    def test_cap_2_a_run_pending_with_no_job_yet_waits(self):
+    def test_cap_2_a_run_pending_with_no_job_yet_holds_no_slot(self):
         go, reason = self.decide([(run(1, 25, head_sha="c" * 40), ONE_BUILDING),
                                   (run(2, 15, status="pending", head_sha=HEAD), [])], 2)
+        self.assertTrue(go, reason)
+        go, reason = self.decide([(run(1, 25, head_sha="c" * 40), ONE_BUILDING),
+                                  (run(2, 15, status="pending", head_sha=HEAD), [])], 1)
         self.assertFalse(go, reason)
 
     def test_cap_2_a_finishing_head_beside_one_busy_promotes_one(self):
@@ -810,9 +1005,13 @@ class SlotCapTests(unittest.TestCase):
         head = (run(2, 30, head_sha=HEAD), ONE_FINISHING)
         go, reason = self.decide([older, head], 2)
         self.assertTrue(go, reason)
-        with self.subTest("a third open run: the finishing holder holds again"):
+        with self.subTest("a third open run, pending: it holds no slot, the finishing holder none either"):
             go, reason = self.decide([older, head, (run(3, 5, head_sha="d" * 40), ONE_PENDING)], 2)
+            self.assertTrue(go, reason)
+        with self.subTest("two builds running fill two slots"):
+            go, reason = self.decide([older, head, (run(3, 5, head_sha="d" * 40), ONE_BUILDING)], 2)
             self.assertFalse(go, reason)
+            self.assertIn("every one of 2 slots is building", reason)
         with self.subTest("cap 1: not alone, so it holds"):
             go, reason = self.decide([older, head], 1)
             self.assertFalse(go, reason)
@@ -823,7 +1022,7 @@ class SlotCapTests(unittest.TestCase):
 
     def test_slots_from_the_variable(self):
         for value, want in (("", 1), (None, 1), ("1", 1), ("2", 2), (" 2 ", 2), ("0", 1), ("-3", 1), ("two", 1),
-                            ("20", 2)):
+                            ("3", 3), ("4", 4), ("20", 4)):
             with self.subTest(value=value):
                 self.assertEqual(rolling.slots_from(value), want)
 
@@ -1075,6 +1274,117 @@ class GhApiNoTokenAndSecondaryWaitTests(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("api=production_api", text)
         self.assertIn("anonymous=public_get, sleep=time.sleep", text)
+
+
+FAKE_GH = """#!/usr/bin/env bash
+# gh api PATH, answered from the test's files; anything else is a refused read.
+case "$2" in
+  *branch=nightly-next*) cat "$FIXTURES/pushes.json" ;;
+  *branch=main*) cat "$FIXTURES/promotions.json" ;;
+  */jobs\\?*) echo '{"jobs": []}' ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+"""
+
+
+class DivergedPromotionTests(unittest.TestCase):
+    """2026-12-02: the tick requested 5a182f9b and then 30f11258, commits on a line that does not hold nightly-next
+    (46b722f5, then 5085b3e0); main's promote job refused each ("not an ancestor of ... (compare status diverged);
+    nothing promoted"). The refused promotion still read as a build start ("a build started 30 s ago ... waits for it
+    to finish"), so the next tick promoted nothing either (ticks 46902259384, 46904769622, 46905865539, 46909574752).
+
+    The rule as the tick runs it: the script on the command line, in a checkout shaped like that history (nightly-next
+    N on the second parent's line of a merge whose first parent's line does not hold it), nightly-next read with git
+    ls-remote, the runs from gh. The last build started an hour ago and nothing is building."""
+
+    def git(self, *args: str, when: float | None = None) -> str:
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        if when is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = self.stamp(when)
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "commit.gpgsign=false", *args],
+                              check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def stamp(self, minutes_ago: float) -> str:
+        return (self.now - dt.timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def commit(self, name: str, minutes_ago: float) -> str:
+        self.git("commit", "-q", "--allow-empty", "-m", name, when=minutes_ago)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        # One clock for the fixtures and the rule (--now): a promotion 30 s old stays 30 s old however slow the run.
+        self.now = dt.datetime(2026, 12, 2, 15, 0, tzinfo=dt.timezone.utc)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "feat-cmux-next")
+        base = self.commit("B", 120)
+        self.head = self.commit("N", 100)  # nightly-next
+        self.git("checkout", "-q", "-b", "side", base)
+        self.diverged = self.commit("S1", 90)  # published, but its line does not hold nightly-next
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.ahead = self.commit("O1", 80)  # fast-forwards from nightly-next
+        self.git("checkout", "-q", "side")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge origin/feat-cmux-next into feat-cmux-next", self.ahead, when=70)
+        self.tip = self.commit("T", 60)
+        server = self.tmp / "server"
+        (server / "example").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(server / "example/repo")], check=True)
+        self.git("push", "-q", str(server / "example/repo"), f"{self.head}:refs/heads/nightly-next")
+        self.server = server
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "gh").write_text(FAKE_GH)
+        (self.bin / "gh").chmod(0o755)
+        (self.tmp / "pushes.json").write_text(json.dumps({"workflow_runs": [{
+            "id": 1, "event": "push", "head_branch": "nightly-next", "head_sha": self.head, "status": "completed",
+            "conclusion": "success", "created_at": self.stamp(60), "display_title": "N",
+            "html_url": "https://github.com/example/repo/actions/runs/1"}]}))
+
+    def tick(self, target: str, seconds_ago: float, status: str, conclusion: str | None) -> tuple[bool, str]:
+        """The rule's answer the moment after a promotion of `target` was dispatched."""
+        (self.tmp / "promotions.json").write_text(json.dumps({"workflow_runs": [{
+            "id": 2, "event": "workflow_dispatch", "head_branch": "main", "head_sha": "f" * 40, "status": status,
+            "conclusion": conclusion, "created_at": self.stamp(seconds_ago / 60),
+            "display_title": f"Promote nightly-next to tick:{target}",
+            "html_url": "https://github.com/example/repo/actions/runs/2"}]}))
+        out = self.tmp / "out"
+        out.write_text("")
+        env = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.tmp),
+               "GITHUB_OUTPUT": str(out), "GITHUB_SERVER_URL": str(self.server), "FIXTURES": str(self.tmp),
+               "GIT_TERMINAL_PROMPT": "0"}
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", "example/repo", "--tip", self.tip, "--window-minutes", "5",
+             "--cadence-minutes", "10", "--slots", "1", "--now", self.now.isoformat()],
+            cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        answer = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+        return answer.get("go") == "true", answer.get("reason", "") + "\n" + result.stdout
+
+    def test_a_promotion_refused_as_diverged_does_not_hold_the_next_tick(self):
+        go, reason = self.tick(self.diverged, 30, "completed", "failure")
+        self.assertTrue(go, reason)
+        self.assertIn("nothing is building nightly-next", reason)
+
+    def test_a_diverged_promotion_still_counts_while_it_runs_or_when_it_moved_nightly_next(self):
+        # decideNewest can promote a request it evicted instead of the titled commit: until the run says it was
+        # refused, it is a start.
+        for status, conclusion in (("in_progress", None), ("completed", "success")):
+            with self.subTest(status=status, conclusion=conclusion):
+                go, reason = self.tick(self.diverged, 30, status, conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
+
+    def test_a_promotion_that_fast_forwards_still_counts_as_a_start(self):
+        # Finished green or not: only a refusal as diverged is no start, not every unsuccessful promotion.
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                go, reason = self.tick(self.ahead, 30, "completed", conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
 
 
 class HoldOnlyTests(unittest.TestCase):
