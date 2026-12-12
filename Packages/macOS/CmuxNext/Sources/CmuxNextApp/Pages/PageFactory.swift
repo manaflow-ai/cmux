@@ -25,13 +25,11 @@ import Foundation
 import UniformTypeIdentifiers
 import CmuxNextMobileHost
 import CmuxNextWebUpdates
-
 /// Builds the app's React pages with their routes (its own type, not an `AppServices` member:
 /// that type's line budget is frozen).
 @MainActor
 struct PageFactory {
     unowned let services: AppServices
-
     /// The History page (react-pages.md 2): ``HistoryCookieBackupsPageProvider`` takes `cmux.history.` (the app's
     /// cookie backups, a remove or clear only on a click) and relays the rest. Nil only when the resources are missing.
     func historyWebPage() -> PageWebView? {
@@ -59,7 +57,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     /// The Feed page (plans/cmux-next/feed-page.md) on `route` (`#/needs-you` for Chief Home, `#/inbox` for the Feed top page); nil only when the page resources
     /// are missing. `cmux.feed.` goes to the daemon's feed client through the page relay, `cmux.app.` runs the page's actions (open an item, a
     /// GitHub action, Settings), `cmux.settings.hub.` (with Chief's `hub`) its integrations hub approval cards.
@@ -73,7 +70,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     var integrationsHub: SettingsIntegrationsHub { SettingsIntegrationsHub(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, answerApproval: HubApprovalAnswer.poster(auth: services.cloud.auth) { [weak services] in services.map { !$0.registry.disabledFeatures.contains(.cloud) && $0.cloud.mayCallCloud } ?? false }) } // Settings > Integrations and Chief's cards; answers carry the Cloud bearer
     /// The App Store page (react-pages.md 3, apps-web-DESIGN.md) on `route` (`#/discover?app=<id>`,
     /// `#/installed`); nil only when the page resources are missing.
@@ -107,7 +103,6 @@ struct PageFactory {
             return AppsPageConfirmations().confirmation(op: op, params: params, detail: detail, fromPage: fromPage)
         }
     }
-
     /// The Cloud app page (cmux.cloud) with the machine list layout from Debug Settings. Its
     /// namespace runs on the Cloud app server through the local daemon (``CloudPageProvider``);
     /// sign-in and sign-out run the app's own account flow after the native sheet.
@@ -144,15 +139,15 @@ struct PageFactory {
     /// goes to `SettingsPageProvider` (interim owner; the daemon relay once the config actor
     /// serves `settings.*`), `cmux.app.` to the native ops.
     func settingsPage(route: String?) -> PageWebView? {
-        guard let parts = makeSettingsPageParts() else { return nil }
-        guard let page = services.pageHostPool.claim(.settings, routes: parts.routes, route: route,
+        guard let (provider, native, routes, dynamicResources) = makeSettingsPageParts() else { return nil }
+        guard let page = services.pageHostPool.claim(.settings, routes: routes, route: route,
                                                       options: Self.settingsEngineOptions,
                                                       surface: .settings,
-                                                      dynamicResources: parts.dynamicResources,
+                                                      dynamicResources: dynamicResources,
                                                       window: services.windows.active?.window, focus: false)
-            ?? PageWebView(descriptor: .settings, routes: parts.routes, route: route, options: Self.settingsEngineOptions,
-                           surface: .settings, dynamicResources: parts.dynamicResources) else { return nil }
-        parts.native.anchor = { [weak page] in page }
+            ?? PageWebView(descriptor: .settings, routes: routes, route: route, options: Self.settingsEngineOptions,
+                           surface: .settings, dynamicResources: dynamicResources) else { return nil }
+        native.anchor = { [weak page] in page }
         page.onOpenExternal = { [weak services, weak page] url in
             guard let page else { return }
             if SettingsModelKeyPages.contains(url), let services {
@@ -162,7 +157,7 @@ struct PageFactory {
             }
         }
         // An image or movie dropped on Settings becomes the background (cx-t2x.8).
-        page.fileDrop = PageFileDrop(accepts: { url in BackdropUserImages.isImage(url) }) { [weak provider = parts.provider] url in
+        page.fileDrop = PageFileDrop(accepts: { url in BackdropUserImages.isImage(url) }) { [weak provider] url in
             // task-owner: one short copy and settings write per drop; a failed one changes nothing
             Task { try? await provider?.useBackdropImage(url) }
         }

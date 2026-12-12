@@ -1,44 +1,8 @@
-import AppKit
-import CmuxNextAccounts
-import CmuxNextActions
-import CmuxNextAgentIntegrations
-import CmuxNextAgentPane
-import CmuxNextApps
-import CmuxNextCloud
-import CmuxNextCloudUI
-import CmuxNextDaemon
-import CmuxNextDaemonService
-import CmuxNextDesign
-import CmuxNextHistoryPages
-import CmuxNextHomeEngine
-import CmuxNextKeys
-import CmuxNextMacScreen
-import CmuxNextPages
-import CmuxNextRemoteLocalhostService
-import CmuxNextServer
-import CmuxNextSettings
-import CmuxNextSettingsWindow
-import CmuxNextSidebarActions
-import CmuxNextTerminal
-import CmuxNextUpdater
-import Foundation
-import UniformTypeIdentifiers
-import CmuxNextMobileHost
-import CmuxNextWebUpdates
-
-@MainActor
-private struct SettingsPageParts {
-    let provider: SettingsPageProvider
-    let native: AppPageNativeProvider
-    let routes: [PageRoute]
-    let dynamicResources: SettingsBackdropThumbnails
-}
-
-@MainActor
+import AppKit; import CmuxNextAccounts; import CmuxNextActions; import CmuxNextAgentIntegrations; import CmuxNextAgentPane; import CmuxNextApps; import CmuxNextCloud
+import CmuxNextCloudUI; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextDesign; import CmuxNextHistoryPages; import CmuxNextHomeEngine; import CmuxNextKeys; import CmuxNextMacScreen; import CmuxNextPages; import CmuxNextRemoteLocalhostService; import CmuxNextServer; import CmuxNextSettings; import CmuxNextSettingsWindow; import CmuxNextSidebarActions; import CmuxNextTerminal; import CmuxNextUpdater; import Foundation; import UniformTypeIdentifiers; import CmuxNextMobileHost; import CmuxNextWebUpdates
 extension PageFactory {
-    private func makeSettingsPageParts() -> SettingsPageParts? {
-        guard let settings = services.settings else { return nil }
-        let native = AppPageNativeProvider(services: services, page: .settings)
+    private func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {
+        guard let settings = services.settings else { return nil }; let native = AppPageNativeProvider(services: services, page: .settings)
         let provider = makeSettingsProvider(settings: settings, native: native)
         let museumArt = configureSettingsAppearance(provider: provider, settings: settings)
         let routes = makeSettingsRoutes(provider: provider, native: native, museumArt: museumArt)
@@ -50,8 +14,7 @@ extension PageFactory {
             museum: museumArt,
             iconPNG: { [weak services] icon in
                 await SettingsIconAssets.png(icon, owner: services?.machines.local)
-            })
-        return SettingsPageParts(provider: provider, native: native, routes: routes, dynamicResources: dynamicResources)
+            }); return (provider, native, routes, dynamicResources)
     }
 
     private func makeSettingsProvider(settings: SettingsController, native: AppPageNativeProvider) -> SettingsPageProvider {
@@ -69,41 +32,19 @@ extension PageFactory {
         provider.ownerConfirm = LocalDeviceOwnerAuthenticator()
         provider.setMachineVmHost = { _, _ in nil }
         provider.agents = services.agentHarnesses
-        let harnesses = SettingsHarnesses(
-            environment: { [weak services] in services.flatMap(QuitAgents.environment) },
-            openTerminal: { [weak services] line in services?.inFrontPane { $0.newTerminalTab(typing: line + "\r") } ?? false },
-            runUpdate: { [weak services] params, context in
-                guard let services, let updates = services.agentHarnesses.updates else { throw PageError.closed }
-                return try await updates.runPage(params, context: context, registry: services.registry)
-            },
-            updateState: { [weak services] in services?.agentHarnesses.updates?.state ?? .array([]) },
-            refreshUpdates: { [weak services] in await services?.agentHarnesses.updates?.refresh() },
-            unsupported: { AgentHarnessStrings.unsupported },
-            openSignInPage: { [weak services, weak native] url, hosts in DefaultBrowserSignIn.open(url) { services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) } })
+        let harnesses = SettingsHarnesses(environment: { [weak services] in services.flatMap(QuitAgents.environment) }, openTerminal: { [weak services] line in services?.inFrontPane { $0.newTerminalTab(typing: line + "\r") } ?? false }, runUpdate: { [weak services] params, context in guard let services, let updates = services.agentHarnesses.updates else { throw PageError.closed }; return try await updates.runPage(params, context: context, registry: services.registry) }, updateState: { [weak services] in services?.agentHarnesses.updates?.state ?? .array([]) }, refreshUpdates: { [weak services] in await services?.agentHarnesses.updates?.refresh() }, unsupported: { AgentHarnessStrings.unsupported }, openSignInPage: { [weak services, weak native] url, hosts in DefaultBrowserSignIn.open(url) { services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) } })
         (provider.accountsState, provider.accountsRun) = services.accounts.github.accountsPage(services.accounts.model, agentKeys: services.accounts.agentKeys, signIn: harnesses)
         provider.harnessesState = { harnesses.state }
         provider.harnessesRun = { params, context in try await harnesses.run(params, context: context) }
         var returnFromModelSignIn: [String: @MainActor () -> Void] = [:]
         let opened: @MainActor (String, @escaping @MainActor () -> Void) -> Void = { owner, back in returnFromModelSignIn.updateValue(back, forKey: owner)?() }
         let anchor: @MainActor () -> NSView? = { [weak native] in native?.anchor() }
-        let modelEnvironment: @MainActor () async -> AcpmuxEnvironment? = { [weak services] in
-            guard let services else { return nil }
-            if let host = services.agentTabs.host as? AcpmuxHost, let ready = try? await host.readyEnvironment() { return ready }
-            return QuitAgents.environment(services)
-        }
+        let modelEnvironment: @MainActor () async -> AcpmuxEnvironment? = { [weak services] in guard let services else { return nil }; if let host = services.agentTabs.host as? AcpmuxHost, let ready = try? await host.readyEnvironment() { return ready }; return QuitAgents.environment(services) }
         provider.loadSignInAccounts = { await harnesses.loadSignInAccounts(ready: modelEnvironment) }
         let models = SettingsModels.live(environment: modelEnvironment,
             settings: settings, activeTeam: { [weak services] in services?.accounts.activeTeam },
             agentKeys: services.accounts.agentKeys, policy: services.accounts.modelsPolicy, cloudClaudeApproval: services.accounts.cloudClaudeApproval,
-            openSignInPage: { [weak services] url, owner in
-                guard let services, let back = DefaultBrowserSignIn.open(url, inCmux: { services.linkOpener.openSignInPage(url, beside: anchor()) }) else { return false }
-                opened(owner, back); return true
-            },
-            openClaudeCallback: { [weak services] url, owner, scope in
-                await DefaultBrowserSignIn.openCallback(url, scope: scope, opened: { opened(owner, $0) }) { await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane, callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true }
-            },
-            closeSignInPage: { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }
-        )
+            openSignInPage: { [weak services] url, owner in guard let services, let back = DefaultBrowserSignIn.open(url, inCmux: { services.linkOpener.openSignInPage(url, beside: anchor()) }) else { return false }; opened(owner, back); return true }, openClaudeCallback: { [weak services] url, owner, scope in await DefaultBrowserSignIn.openCallback(url, scope: scope, opened: { opened(owner, $0) }) { await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane, callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true } }, closeSignInPage: { owner in returnFromModelSignIn.removeValue(forKey: owner)?() })
         models.harnesses = harnesses
         models.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }
         models.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
