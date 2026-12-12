@@ -1068,7 +1068,7 @@ function ComposerFrame({
       onChange: (...args: Parameters<MarkdownFieldProps["onChange"]>) => promptChange.current(...args),
       onCaret: (at: number) => promptCaret.current(at),
       onKeyDown: (event: KeyboardEvent) => promptKeyDown.current(event),
-      onReturnInput: () => promptReturnInput.current(),
+      onReturnInput: (repeat?: boolean) => promptReturnInput.current(repeat),
       onEmoji: (trigger: EmojiTrigger | undefined) => emojiNow.current?.onEmoji(trigger),
       // The `@word` ending the caret, on any line (composer/emojiTokens.ts).
       onMention: (trigger: MentionTrigger | undefined) => promptRef.current.setMention(trigger),
@@ -2595,6 +2595,16 @@ function ComposerFrame({
   });
   const machineClaims = useCallback(() => claimsNow.current, []);
   useEffect(() => onFilled?.(hasDraft), [hasDraft, onFilled]);
+  // Queued prompts a Return already steered (`steerQueuedOnReturn`), so the next Return steers the one after them
+  // instead of the same one again before acpmux's queue update arrives. Forgets the ones that left the queue, and
+  // every one when the chat changes.
+  const steeredOnReturn = useRef(new Set<string>());
+  const steerChat = snapshot.summary?.sessionId || sessionId;
+  useEffect(() => {
+    const queued = new Set(snapshot.queue.map((entry) => entry.id));
+    for (const id of steeredOnReturn.current) if (!queued.has(id)) steeredOnReturn.current.delete(id);
+  }, [snapshot.queue]);
+  useEffect(() => () => steeredOnReturn.current.clear(), [steerChat]);
   // Esc stops the turn on a double press (escapeStop.ts). The Quick Composer's page-level Esc hides its panel, so only the pane counts an Esc reaching the page.
   const escapeStop = useEscapeStop({
     stoppable: running && !stopping,
@@ -3060,16 +3070,65 @@ function ComposerFrame({
   };
   // Enter sends unless it picks a command (slashCommands.ts returnPicks): with the list shown it takes the highlighted row, unless the typed word is that row's full name with no arguments (Return runs it) or a `$word` the arrows did not choose. Esc closes the list.
   const returnSends = () => !open || !returnPicks(matches[selected], query ?? "", arrowed, typedSlash?.mark);
+  // A queued prompt that is one of the agent's own commands (its name in the chat's command list).
+  const agentCommand = (prompt: string) => {
+    const name = /^\/(\S+)/.exec(prompt.trim())?.[1]?.toLowerCase();
+    return name !== undefined && (commands ?? []).some((command) => command.name.toLowerCase() === name);
+  };
+  // Return on an empty prompt mid-turn steers the person's first queued prompt into the turn, as the Claude app does
+  // (https://github.com/manaflow-ai/cmux/issues/34765): the queued row's Steer, from the keyboard. Only for an agent
+  // that steers (Return never stops a turn) and with Follow-Up Messages on Steer (on Queue, Return holds for the
+  // turn's end), with nothing typed, staged or still being read, and not while dictating (that Return ends the
+  // dictation and sends its words). It takes the first of the person's rows not already steering, never a later one
+  // past it: one held for the folder's trust or a waking machine, one to retry, and one of the agent's own commands
+  // (`/compact`, which acpmux runs by stopping the turn: hub/queue_edit.rs) are left to their own buttons. A row the
+  // pane still holds steers through the pane's own path (PaneComposer `startingSends.steer`).
+  const queuedToSteer = () => {
+    // The same rule as a typed Return's (followUpMode.ts), asked as if Return steered a draft.
+    if (
+      !steers ||
+      returnQueues(followUpMode, { ...followUp, returnSteers: true }) ||
+      !onQueueChange ||
+      hasDraft ||
+      (dictation && isActive(dictation.state))
+    )
+      return;
+    const first = ownQueue(snapshot.queue).find(
+      (entry) => !entry.author && !entry.next && !steeredOnReturn.current.has(entry.id),
+    );
+    if (!first || first.held || first.retry || agentCommand(first.prompt)) return;
+    return first;
+  };
+  const steerQueuedOnReturn = (event: { preventDefault(): void; repeat?: boolean }) => {
+    const entry = queuedToSteer();
+    if (!entry || !onQueueChange) return false;
+    event.preventDefault();
+    if (event.repeat) return true;
+    const id = entry.id;
+    steeredOnReturn.current.add(id);
+    void onQueueChange(id, { op: "send_now" })
+      .then(
+        (ok) => ok,
+        () => false,
+      )
+      .then((ok) => {
+        // Refused or gone: a later Return may try it again.
+        if (!ok) steeredOnReturn.current.delete(id);
+      });
+    return true;
+  };
   const sendOnReturn = (event: { preventDefault(): void }) => {
     if (!returnSteers || returnHolds) return submit(event);
     event.preventDefault();
     return send(false, true);
   };
   // A Return passed on by an input method or Dictation (keyCode 229) reaches no key handler and the browser inserts a paragraph (Leo's dictated prompt, d5829ff). Return never adds a line here (Shift-Return does): it sends or picks the menu command.
-  const returnInput = () => {
+  const returnInput = (repeat = false) => {
     if (shell) return;
     if (mentionAt) return mentions[mentionSelected] ? pickMention(mentions[mentionSelected]) : undefined;
     if (emoji.pickSelected()) return;
+    // An empty prompt's Return steers a queued prompt here too (steerQueuedOnReturn): an input method's Return is a Return.
+    if (!open && !onOpenInWindow && steerQueuedOnReturn({ preventDefault() {}, repeat })) return;
     if (returnSends()) return void sendOnReturn({ preventDefault() {} });
     if (matches.length > 0) pick(matches[selected].command);
   };
@@ -3270,6 +3329,7 @@ function ComposerFrame({
       sendAndOpen();
       return;
     }
+    if (event.key === "Enter" && plain && !open && !quick && steerQueuedOnReturn(event)) return;
     if (event.key === "Enter" && plain && returnSends()) {
       sendOnReturn(event);
       return;

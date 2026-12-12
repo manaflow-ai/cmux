@@ -269,7 +269,8 @@ export type MarkdownFieldProps = {
   /// A paragraph or line the browser inserts on its own, not from a handled key: the Return an input
   /// method or Dictation passes on (keyCode 229, left to it by every handler), or a 229 Return once
   /// no composition runs or just ended. Set, the field never adds the line and this runs instead.
-  onReturnInput?(): void;
+  /// `repeat` is the key's auto-repeat (a keydown's `event.repeat`).
+  onReturnInput?(repeat?: boolean): void;
   /// The user's first edit (the new tab's `newTab.touched`).
   onFirstInput?(): void;
   /// The editor is made, once per field: handle methods act from here on, the value so far is its
@@ -1436,7 +1437,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                     if (event.timeStamp - compositionEndedAt <= COMMIT_RETURN_MS) return false;
                     event.preventDefault();
                     returnTaken = true;
-                    returnInput();
+                    returnInput(event.repeat);
                     return true;
                   }
                   // Shift-/Option-Return right after an input method committed: ProseMirror's WebKit guard drops any key within 500 ms of compositionend, so the browser broke the line itself and `beforeinput` sent the prompt. Run the keymaps here and spend the guard as ProseMirror does.
