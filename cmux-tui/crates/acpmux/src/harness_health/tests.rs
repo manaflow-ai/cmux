@@ -58,6 +58,7 @@ fn expired_login_probe_is_not_just_signed_out() {
 fn log_in_signs_in_the_account_home_the_check_reads() {
     let subject =
         |id: &str, family: &str, env: &[(&str, &str)], login: Option<&str>| super::Subject {
+            copilot_cli: false,
             id: id.into(),
             program: format!("/nonexistent/{family}"),
             family: family.into(),
@@ -87,6 +88,8 @@ fn log_in_signs_in_the_account_home_the_check_reads() {
         login(subject("codex-sr", "codex", &[("CODEX_HOME", "~/.codex-sr")], Some("sr login"))),
         Some("CODEX_HOME=~/.codex-sr sr login".into())
     );
+    assert_eq!(login(subject("copilot", "copilot", &[], None)), Some("copilot login".into()));
+    assert_eq!(login(subject("github-copilot", "github-copilot", &[], None)), None);
     // No account home: unchanged.
     assert_eq!(login(subject("codex", "codex", &[], None)), Some("codex login".into()));
     assert_eq!(
@@ -120,6 +123,7 @@ async fn first_check_rebinds_a_cached_login_to_the_current_profile_home() {
         codex_bundle: None,
     }]);
     let subject = Subject {
+        copilot_cli: false,
         id: "codex-sr".into(),
         program: "codex".into(),
         family: "codex".into(),
