@@ -484,8 +484,11 @@ class SelfHostedDownloads(unittest.TestCase):
         fetch = {"id": "fetch", "if": "${{ steps.co.outcome == 'success' }}", "continue-on-error": True, "run": "true"}
         download = {"uses": DOWNLOAD, "if": "steps.fetch.outcome == 'success'", "with": {"name": "a", "path": "dist"}}
         self.assertEqual(problems({"w.yml": fixture(POOL, [checkout, fetch, download])}), [])
-        direct = dict(download, **{"if": "!cancelled() && steps.co.conclusion == 'success'"})
+        direct = dict(download, **{"if": "!cancelled() && steps.co.outcome == 'success'"})
         self.assertEqual(problems({"w.yml": fixture(POOL, [checkout, direct])}), [])
+        # continue-on-error turns a failed checkout's conclusion into 'success': only its outcome says it cleaned.
+        concluded = dict(download, **{"if": "steps.co.conclusion == 'success'"})
+        self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, concluded])})), 1)
         # The step it waits on ran without the checkout's success, or the download runs on a failure: named.
         unrelated = dict(fetch, **{"if": "always()"})
         self.assertEqual(len(problems({"w.yml": fixture(POOL, [checkout, unrelated, download])})), 1)
