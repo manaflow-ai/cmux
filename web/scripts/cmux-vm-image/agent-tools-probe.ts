@@ -37,7 +37,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEVBOX_WORK_HOME, DEVBOX_WORK_USER } from "../../services/vms/workUser";
-import { A11Y_TEMPLATE_UNIT, A11Y_UNIT, AGENT_DISPLAY, AGENT_DISPLAY_SIZE, AGENT_TOOLS_BIN, CUA_REFUSE_DIR, DESKTOP_CHECK_SCRIPT, DESKTOP_CHECK_SECONDS, DESKTOP_SESSION_UNIT, DESKTOP_STARTER, AGENT_XAUTHORITY, CUA_UNIT, DISPLAY_TEMPLATE_UNIT, DISPLAY_UNIT, NO_NEW_PRIVS_ENV, RD_HOST_DIR, RD_OPENH264_UNIT, RD_PEER_UID, RD_RUN_DIR, RD_SOCKET, RD_SOCKET_UNIT, RD_START_SCRIPT, RD_UNIT, RD_USER, RD_XAUTHORITY, WORK_USER_CMUX_JSON } from "./agent-tools";
+import { A11Y_TEMPLATE_UNIT, A11Y_UNIT, AGENT_DISPLAY, AGENT_DISPLAY_SIZE, AGENT_TOOLS_BIN, CUA_REFUSE_DIR, DESKTOP_CHECK_SCRIPT, DESKTOP_CHECK_SECONDS, DESKTOP_SESSION_UNIT, DESKTOP_STARTER, AGENT_XAUTHORITY, CUA_UNIT, DISPLAY_TEMPLATE_UNIT, DISPLAY_UNIT, NO_NEW_PRIVS_ENV, RD_HOST_DIR, RD_OPENH264_START_TIMEOUT_S, RD_OPENH264_UNIT, RD_PEER_UID, RD_RUN_DIR, RD_SOCKET, RD_SOCKET_UNIT, RD_START_SCRIPT, RD_UNIT, RD_USER, RD_XAUTHORITY, WORK_USER_CMUX_JSON } from "./agent-tools";
 import { createVm, deleteVm, firstExec, freestyleClient, Ledger, run, type Vm } from "./guest";
 import { BROWSER_CHECKS, checkRegressionGate, ensureOutputFile, harnessEnsureScript, LIVE_FAILING_FILE, liveBootImage, liveFailingLines, pickerHarnesses, regressionGate } from "./harness-gate";
 import { CURRENT_BIN, sq } from "./lock";
@@ -769,7 +769,7 @@ export function rdOtherUserCommand(): string {
  * As root: a connection made as the work user (the link receiver's uid) and held open starts the
  * host (bounded: the first start downloads OpenH264); then who runs it and what sockets it has.
  */
-export function rdActivateCommand(waitSeconds = 90): string {
+export function rdActivateCommand(waitSeconds = RD_OPENH264_START_TIMEOUT_S + 10): string {
   return [
     `{ setpriv --reuid=${DEVBOX_WORK_USER} --regid=${DEVBOX_WORK_USER} --init-groups ${rdConnectCommand(waitSeconds + 10)} > /tmp/cmux-rd-probe-connect.txt 2>&1 & held=$!; }`,
     `for i in $(seq 1 ${waitSeconds * 5}); do pid=$(systemctl show -p MainPID --value ${RD_UNIT}); [ "\${pid:-0}" != 0 ] && break; sleep 0.2; done`,
@@ -826,7 +826,8 @@ async function desktopChecks(vm: Vm, check: Checker): Promise<void> {
   check("rd-host-families", families === "AF_INET AF_NETLINK AF_UNIX", `RestrictAddressFamilies=${s["rd-families"]}`);
   const other = kv((await run(vm, rdOtherUserCommand(), 30_000)).stdout);
   check("rd-other-user-refused", other["other-connect"] === "EACCES", `connect as nobody: ${other["other-connect"]}`);
-  const a = kv((await run(vm, rdActivateCommand(), 190_000)).stdout);
+  // Bounded by the OpenH264 unit's start timeout (its retries), the desktop session's wait and slack.
+  const a = kv((await run(vm, rdActivateCommand(), (RD_OPENH264_START_TIMEOUT_S + 110) * 1000)).stdout);
   check(
     "rd-work-user-connection-starts-host-as-its-user-no-tcp-or-udp",
     a["rd-work-connect"] === "connected" && a["rd-unit-active"] === "active" && a["rd-host-user"] === RD_USER && (a["rd-host-cmd"] ?? "").includes(`--listen-systemd --peer-uid ${RD_PEER_UID} `) && a["rd-host-tcp"] === "0" && a["rd-host-udp"] === "0",

@@ -343,7 +343,10 @@ class Workflow(unittest.TestCase):
     def test_every_decide_flag_reaches_the_key(self):
         for name in fingerprint.NIGHTLY_PRODUCT_FLAGS:
             with self.subTest(flag=name):
-                self.assertIn(f"NIGHTLY_PRODUCT_{name.upper()}: ${{{{ needs.decide.outputs.{name} }}}}", self.lookup)
+                self.assertRegex(
+                    self.lookup,
+                    rf"NIGHTLY_PRODUCT_{re.escape(name.upper())}: (?:&[A-Za-z0-9_-]+ )?\$\{{\{{ needs\.decide\.outputs\.{re.escape(name)} \}}\}}",
+                )
 
     def test_skipped_steps_read_no_unkeyed_decide_output(self):
         condition = self.lookup.splitlines()[1]
@@ -369,9 +372,13 @@ class Workflow(unittest.TestCase):
             # shadow's token steps (#79219) read CMUX_BOT_APP_ID only to choose whether to mint a read token for the
             # shadow comparison; the shadow never changes the built app.
             shadow_token = "golden-shadow-token" in step or "Mint the golden shadow's read token" in step
+            # SwiftPM cache restore/save steps read CI_CACHE_BACKEND / CI_CACHE_R2_BUCKET only for cache transport,
+            # like cold_cache above; the resolved packages are pinned by Package.resolved and never change the app.
+            swiftpm_cache = step.splitlines()[0].strip() in ("- name: Cache Swift packages", "- name: Save Swift packages")
             with self.subTest(step=step.splitlines()[0].strip()):
                 self.assertEqual([v for v in re.findall(r"vars\.[A-Z0-9_]+", step)
-                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")], [])
+                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")
+                                  and not (swiftpm_cache and v in ("vars.CI_CACHE_BACKEND", "vars.CI_CACHE_R2_BUCKET"))], [])
 
     def test_only_a_recordable_build_packs_and_uploads(self):
         steps = {step.splitlines()[0].strip(): step for step in self.steps()}
