@@ -8,8 +8,9 @@ it keys the cache by this instead. The key covers:
 
 - every local crate the binary links (the path-dependency closure of
   Native/OptChat/optchat-chief, through `workspace = true` entries too), as
-  its committed tree plus the content of any file that differs from it
-  (the inspector page is committed; build-web-bundles.sh only checks it);
+  its committed tree plus the content of any file that differs from it;
+- the sources of the memory inspector page the binary compiles in, which is
+  build output (RFD 0048) that build-optchat-chief.sh generates each build;
 - the Cargo.toml of each workspace those crates inherit from, and every
   .cargo/config(.toml) cargo reads from the crate or those workspaces;
 - every file those crates compile in with include_str!/include_bytes! from
@@ -49,18 +50,17 @@ SCRIPTS = ("scripts/cmux-next/build-optchat-chief.sh", "scripts/cmux-next/optcha
 ENV_EXACT = ("CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CPPFLAGS", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER", "MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "DEVELOPER_DIR")
 ENV_PREFIXES = ("CC_", "CXX_", "AR_", "CFLAGS_", "CXXFLAGS_", "TARGET_CC", "TARGET_CFLAGS", "CARGO_PROFILE_", "CARGO_BUILD_", "CARGO_TARGET_AARCH64_APPLE_DARWIN_", "CARGO_TARGET_X86_64_APPLE_DARWIN_")
 ENV_SKIP_PREFIX = ("OPTCHAT_BUILD_COMMIT", "OPTCHAT_REQUIRE_INSPECTOR_PAGE")
-# The committed inspector page is left out of the portable key, which keys its
-# generator's sources instead, so a change to the page's inputs still misses.
-# The exact Mac key hashes the page bytes themselves (environment_lines).
+# The inspector page's generator and its sources. The page is never committed
+# (RFD 0048); every Chief build generates it from these, so both keys hash them.
 PORTABLE_PATHS = (
     "webviews/src/optchat-inspector",
+    "webviews/src/pages/shared/fixed-spacing.css",
     "webviews/package.json",
     "webviews/bun.lock",
     "scripts/check-webviews-bun-version.sh",
     "scripts/webviews_bun_version.py",
     "scripts/cmux-next/build-optchat-inspector-web.sh",
 )
-GENERATED_INSPECTOR = "Native/OptChat/optchat-chief/inspector/index.html"
 
 
 class InputError(Exception):
@@ -261,12 +261,6 @@ def environment_lines(archs: str, toolchain: str) -> list[str]:
         except (OSError, subprocess.CalledProcessError):
             value = "none"
         lines.append(f"{label} {value}")
-    # The bytes build.rs compiles in. They are the checkout's: the page is
-    # committed and no nightly step rewrites it in-tree (build-web-bundles.sh
-    # and its --from install only compare it), so hashing it before the web
-    # bundle step records what the binary embeds. tests/test_nightly_chief_cache_repair.py
-    # keeps that true.
-    lines.append(f"inspector {file_digest(GENERATED_INSPECTOR)}")
     for name in sorted(os.environ):
         if name.startswith(ENV_SKIP_PREFIX):
             continue
@@ -310,7 +304,7 @@ def key(archs: str, toolchain: str, *, portable: bool = False) -> str:
     else:
         lines.append(f"sdk {sdk_identity()}")
     for directory in crates:
-        lines += tree_state(directory, omit={GENERATED_INSPECTOR} if portable else None)
+        lines += tree_state(directory)
     for path in outside_includes(crates):
         lines.append(f"include {path} {file_digest(path)}")
     if portable:
@@ -329,9 +323,8 @@ def key(archs: str, toolchain: str, *, portable: bool = False) -> str:
                 lines.append(f"cargo-home-config {name} {hashlib.sha256(path.read_bytes()).hexdigest()}")
     for script in SCRIPTS:
         lines.append(f"script {script} {file_digest(script)}")
-    if portable:
-        for path in PORTABLE_PATHS:
-            lines += portable_path_state(path)
+    for path in PORTABLE_PATHS:
+        lines += portable_path_state(path)
     if not portable:
         lines += [line for line in environment_lines(archs, toolchain) if line.startswith("env ")]
     if os.environ.get("CMUX_NEXT_OPTCHAT_CHIEF_KEY_DEBUG") == "1":

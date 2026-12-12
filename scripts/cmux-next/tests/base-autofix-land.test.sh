@@ -236,19 +236,6 @@ rm -f "$tmp/remote.git/hooks/pre-receive"
 [[ ! -s "$tmp/again" ]] || fail "a push that never got through was taken for a hold and made again: $(cat "$tmp/out")"
 [[ "$(remote_show "$schema")" == "schema old" ]] || fail "the settings exports landed: $(remote_show "$schema")"
 
-# 7c. A held Chief inspector page comes only from the webviews formatting job's patch, which a round
-#     on the tip does not apply: it waits for the next run (left), and the run passes.
-setup
-inspector=Native/OptChat/optchat-chief/inspector/index.html
-(cd "$tmp/bot" && mkdir -p "$(dirname "$inspector")" && echo "page new" > "$inspector" && git add -A \
-  && git commit -q -m "chore(next): base autofix at ${base:0:12}")
-lane_commit "lane rebuilds the page" "$inspector" "page lane"
-rm -f "$tmp/left"
-run CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 || fail "a held inspector page failed the run: $(cat "$tmp/out")"
-grep -qxF "$inspector" "$tmp/left" || fail "the left list does not name the held page: $(cat "$tmp/left" 2>/dev/null)"
-[[ "$(remote_show "$inspector")" == "page lane" ]] || fail "the lane's page was overwritten"
-grep -q "$inspector" "$tmp/out" || fail "the run does not name the held page: $(cat "$tmp/out")"
-
 # 8. The workflow lands its repair through this script, with the same repair for every round.
 workflow="$here/../../../.github/workflows/cmux-next-base-autofix.yml"
 grep -qF 'scripts/cmux-next/base-autofix-land.sh "$remote" feat-cmux-next "$HEAD_SHA" "$SETTINGS_MADE_AT"' "$workflow" \

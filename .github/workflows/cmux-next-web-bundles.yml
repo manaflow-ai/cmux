@@ -84,7 +84,7 @@ jobs:
       - name: Build the web bundles twice and compare
         run: |
           set -euo pipefail
-          # Fails on a stale committed strings table or inspector page; never rewrites one.
+          # Fails on a stale committed strings table; never rewrites one. The inspector page is build output (RFD 0048).
           ./scripts/cmux-next/build-web-bundles.sh --force
           # The laid ci-stable scripts/ci (RFD 0284) is not the build's doing (tests/test_ci_overlay_not_committed.py).
           dirty="$(git status --porcelain --untracked-files=no -- . ':(exclude)scripts/ci')"

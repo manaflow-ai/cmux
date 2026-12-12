@@ -97,24 +97,21 @@ PATH="$tmp/fakebin:$PATH" bash "$FIX" --no-fmt --app-host --app-host-committed-e
 ! grep -q "^fixed: synced $bundled/" "$tmp/out" || fail "a regenerated scope table must leave the bundled copies unchanged"
 (cd "$repo" && scripts/cmux-next/sync-app-runtime.sh --check >/dev/null 2>&1) || fail "the bundled copies must be current after the fixer"
 git -C "$repo" checkout -q -- .
-# The read-only webviews job's patch may carry the rebuilt Chief memory
-# inspector page (a stale one fails every webviews bundle build), but no other
-# path outside webviews/.
-page=Native/OptChat/optchat-chief/inspector/index.html
-mkdir -p "$repo/$(dirname "$page")" "$repo/Native/OptChat/other" "$repo/webviews/src"
-echo stale > "$repo/$page"; echo keep > "$repo/Native/OptChat/other/x.txt"; echo 'a  =1' > "$repo/webviews/src/a.ts"
+# The read-only webviews job's patch is applied inside webviews/ only. The Chief
+# memory inspector page is build output (RFD 0048), so a patch that reaches it,
+# or any other path outside webviews/, applies nothing.
+mkdir -p "$repo/Native/OptChat/other" "$repo/webviews/src"
+echo keep > "$repo/Native/OptChat/other/x.txt"; echo 'a  =1' > "$repo/webviews/src/a.ts"
 git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm pages
-echo rebuilt > "$repo/$page"; echo 'a = 1' > "$repo/webviews/src/a.ts"
+echo 'a = 1' > "$repo/webviews/src/a.ts"
 git -C "$repo" diff --binary > "$tmp/fmt.patch"; git -C "$repo" checkout -q -- .
 bash "$FIX" --no-fmt --webviews-fmt-patch "$tmp/fmt.patch" "$repo" > "$tmp/out" 2>&1 || fail "the fixer must apply the webviews patch"
-[[ "$(cat "$repo/$page")" == rebuilt ]] || fail "the rebuilt inspector page must be applied"
-[[ "$(cat "$repo/webviews/src/a.ts")" == 'a = 1' ]] || fail "the formatting in the same patch must be applied"
-grep -q "^fixed: rebuilt $page" "$tmp/out" || fail "the rebuilt inspector page must be reported"
+[[ "$(cat "$repo/webviews/src/a.ts")" == 'a = 1' ]] || fail "the formatting in the patch must be applied"
 git -C "$repo" checkout -q -- .
-echo changed > "$repo/Native/OptChat/other/x.txt"; echo rebuilt > "$repo/$page"
+echo changed > "$repo/Native/OptChat/other/x.txt"; echo 'a = 1' > "$repo/webviews/src/a.ts"
 git -C "$repo" diff --binary > "$tmp/fmt.patch"; git -C "$repo" checkout -q -- .
 bash "$FIX" --no-fmt --webviews-fmt-patch "$tmp/fmt.patch" "$repo" > "$tmp/out" 2>&1 || fail "the fixer must succeed on a patch it refuses"
-[[ "$(cat "$repo/Native/OptChat/other/x.txt")" == keep && "$(cat "$repo/$page")" == stale ]] || fail "a patch reaching another path outside webviews/ must apply nothing"
+[[ "$(cat "$repo/Native/OptChat/other/x.txt")" == keep && "$(cat "$repo/webviews/src/a.ts")" == 'a  =1' ]] || fail "a patch reaching another path outside webviews/ must apply nothing"
 grep -q '^left: the webviews formatting patch reaches Native/OptChat/other/x.txt' "$tmp/out" || fail "the refused path must be reported"
 # The namespace lint's safe rewrites land on base (a pull request only warns on
 # them), except in a frozen file. A stand-in lint rewrites one file of each.

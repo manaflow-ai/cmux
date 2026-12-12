@@ -1,20 +1,24 @@
 #!/bin/sh
 # Builds the Chief memory inspector (webviews/src/optchat-inspector) into one
 # self-contained page that optchat-chief compiles in (inspect/http.rs serves it).
-# Usage: build-optchat-inspector-web.sh [--check | --out DIR]
+# The page is build output, ignored by git (RFD 0048): build-optchat-chief.sh
+# generates it for every Chief build and build-web-bundles.sh writes it with the
+# other bundles. With no argument it writes the checkout's ignored copy.
+# --check (the CI copy's web bundle matrix) builds the page and writes nothing.
+# Usage: build-optchat-inspector-web.sh [--out DIR | --check]
 set -eu
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"
 OUT="$ROOT/Native/OptChat/optchat-chief/inspector/index.html"
-MODE=build
 REPORT_DIR="${CMUX_BUNDLE_REPORT_DIR:-}"
+MODE=write
 if [ "$#" -gt 0 ]; then
   case "$1" in
-    --check) MODE=check ;;
     --out)
       [ "$#" -ge 2 ] || { echo "error: --out needs a directory" >&2; exit 2; }
       case "$2" in /*) OUT="$2/index.html" ;; *) OUT="$PWD/$2/index.html" ;; esac
       ;;
-    *) echo "usage: $0 [--check | --out DIR]" >&2; exit 2 ;;
+    --check) MODE=check ;;
+    *) echo "usage: $0 [--out DIR | --check]" >&2; exit 2 ;;
   esac
 fi
 command -v bun >/dev/null 2>&1 || { echo "error: bun is required" >&2; exit 1; }
@@ -47,9 +51,11 @@ CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; 
   printf '\n</script>\n</body>\n</html>\n'
 } > "$WORK/index.html"
 if [ "$MODE" = check ]; then
-  cmp -s "$WORK/index.html" "$OUT" || { echo "error: the memory inspector page is stale; run scripts/cmux-next/build-optchat-inspector-web.sh" >&2; exit 1; }
-  echo "memory inspector page is current"; exit 0
+  echo "memory inspector page builds ($(wc -c < "$WORK/index.html" | tr -d ' ') bytes)"; exit 0
 fi
 mkdir -p "$(dirname "$OUT")"
-cp "$WORK/index.html" "$OUT"
+# A rename, so a concurrent reader (a Chief build beside a bundle build) never
+# sees a half-written page.
+cp "$WORK/index.html" "$OUT.tmp.$$"
+mv -f "$OUT.tmp.$$" "$OUT"
 echo "wrote $OUT ($(wc -c < "$OUT" | tr -d ' ') bytes)"

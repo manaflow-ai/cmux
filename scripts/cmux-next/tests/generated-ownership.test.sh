@@ -169,7 +169,6 @@ rows=(
   "1g|clients/ts/cloud/src/generated.ts|1|1|out"
   "1g|cmux-tui/crates/cmux-cloud-wire/src/generated/ops.rs|1|1|out"
   "1h|webviews/src/main.tsx|0|1|none"                             # vp fmt: the webviews job's patch
-  "1h|Native/OptChat/optchat-chief/inspector/index.html|0|-|none" # from the base job's webviews patch only
   "2|-"                                                           # reported only
   "3|-"                                                           # reported only
   "4|cmux-tui/crates/cmux-core/src/lib.rs|1|1|none"               # cargo fmt

@@ -6,11 +6,11 @@ refuses an app without them, so the bundle steps and their Bun and Node setup
 must come before "Build nightly app (Release)".
 
 They may come after the Rust helper builds. optchat-chief compiles the memory
-inspector page in (include_str! of inspector/index.html), and nightly-next run
-37654121454 failed (exit 101) building the Chief before the bundles on a commit
-without that page. The page is committed now and an in-tree bundle build only
-checks it, never writes it, so no Rust build reads anything the bundle steps
-write. This test keeps both halves of that true.
+inspector page in, and nightly-next run 37654121454 failed (exit 101) building
+the Chief before the bundles on a commit without that page. The page is build
+output (RFD 0048): the Chief build generates its own copy (build-optchat-chief.sh,
+handed to cargo as OPTCHAT_INSPECTOR_PAGE), so it reads nothing the bundle
+steps write. This test keeps both halves of that true.
 """
 
 import re
@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 sys.path.insert(0, str(ROOT / "tests"))
 from nightly_workflow_text import write_out_step_aliases  # noqa: E402
-BUNDLE_SCRIPT = ROOT / "scripts" / "cmux-next" / "build-web-bundles.sh"
 INSPECTOR = "Native/OptChat/optchat-chief/inspector/index.html"
 
 BUNDLE_STEPS = (
@@ -55,17 +54,12 @@ if not failures:
 
 tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", INSPECTOR],
                          capture_output=True, text=True)
-if tracked.returncode != 0:
-    failures.append(f"{INSPECTOR} is not committed: the Chief build would need the web bundles first")
-script = BUNDLE_SCRIPT.read_text()
-# The only write of the inspector page is the --out-root build's own copy. The builders start at once,
-# each through `spawn NAME COMMAND...`.
-LAUNCH = 'spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out'
-writes = [line.strip() for line in script.splitlines()
-          if '"$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh"' in line and "--check" not in line]
-if writes != [LAUNCH + ' "$(out "$INSPECTOR")"'] \
-        or f'if [ -n "$OUT_ROOT" ]; then\n  {LAUNCH}' not in script:
-    failures.append("build-web-bundles.sh may write the committed inspector page in-tree; the Chief would then read it")
+if tracked.returncode == 0:
+    failures.append(f"{INSPECTOR} is committed; it is build output (RFD 0048)")
+chief = (ROOT / "scripts" / "cmux-next" / "build-optchat-chief.sh").read_text()
+if 'OPTCHAT_INSPECTOR_PAGE="$inspector_page"' not in chief \
+        or '"$repo_root/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$inspector_dir"' not in chief:
+    failures.append("build-optchat-chief.sh must generate its own inspector page and hand cargo its path")
 
 if failures:
     print("FAIL: nightly web bundles order\n  " + "\n  ".join(failures))

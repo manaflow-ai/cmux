@@ -102,6 +102,10 @@ tmux-*.log
 /Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity/*
 !/Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity/GENERATED.md
 /Resources/markdown-viewer/webviews-app/
+# The Chief memory inspector page (RFD 0048): build-optchat-chief.sh and
+# build-web-bundles.sh generate it (build-optchat-inspector-web.sh).
+/Native/OptChat/optchat-chief/inspector/index.html
+/Native/OptChat/optchat-chief/inspector/index.html.tmp.*
 # The App Store packages the app bundles (samples/apps and first-party-apps with a STORE marker):
 # build output of scripts/cmux-next/sync-app-runtime.sh --store, which build-web-bundles.sh runs.
 /Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/store/

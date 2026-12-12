@@ -66,21 +66,6 @@ APP="Resources/markdown-viewer/webviews-app"
 INSPECTOR="Native/OptChat/optchat-chief/inspector"
 STAMP="$ROOT/.web-bundles.key"
 
-# inspector_page_current GENERATED: whether GENERATED is the committed inspector page. A checkout that holds the page
-# compares bytes; a sparse checkout that leaves it out (cmux-next-web-bundle-publish.yml's push checkout holds only the
-# source key's dirs) compares GENERATED's blob id with HEAD's tree entry, which a blobless clone has without a fetch.
-# Before, a missing page read as stale and every push build from 670be4c4940 on failed (job 148511249466).
-inspector_page_current() {
-  if [ -e "$ROOT/$INSPECTOR/index.html" ]; then
-    cmp -s "$1" "$ROOT/$INSPECTOR/index.html"
-    return
-  fi
-  committed="$(git -C "$ROOT" rev-parse -q --verify "HEAD:$INSPECTOR/index.html" 2>/dev/null)" || {
-    echo "error: $INSPECTOR/index.html is in neither this checkout nor HEAD's tree" >&2
-    return 1
-  }
-  [ "$(git -C "$ROOT" hash-object -- "$1")" = "$committed" ]
-}
 KEY="$ROOT/scripts/cmux-next/web-bundle-key.py"
 
 # CMUX_WEB_BUNDLES_TOOLS_OPTIONAL=1 (scripts/reload.sh while the bundles are
@@ -173,21 +158,13 @@ fi
 # and stamp it, so the build below and every later build path skip. The caller restores
 # it under that key, so the stamp's source key is the key it was built from.
 if [ "$MODE" = from ]; then
-  # The inspector page stays committed (optchat-chief compiles it in with
-  # include_str!, and the brain build runs no bundle step): never removed here.
   for path in "$PANE" "$PAGES" "$ACTIVITY" "$APP" "$INSPECTOR/index.html"; do
     [ -e "$FROM_ROOT/$path" ] || { echo "error: $FROM_ROOT has no $path; build the web bundles instead" >&2; exit 1; }
   done
-  # The check an in-tree build runs (build-optchat-inspector-web.sh --check): the page the
-  # prebuilt tree generated for this source key must be the committed one.
   # A pull request build that left optional pages out (scripts/ci/oops/isolate.py) is installed only where
   # such a build may run; a strict build (nightly, release, a push, a local build) builds every page itself.
   if [ -s "$FROM_ROOT/$PAGES/__oops-dropped" ] && ! python3 "$ROOT/scripts/ci/oops/isolate.py" allowed | grep -q '^allowed'; then
     echo "error: $FROM_ROOT left out optional pages ($(tr '\n' ' ' < "$FROM_ROOT/$PAGES/__oops-dropped")); this build compiles every page: build the web bundles instead" >&2
-    exit 1
-  fi
-  if ! inspector_page_current "$FROM_ROOT/$INSPECTOR/index.html"; then
-    echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
     exit 1
   fi
   rm -f "$STAMP"
@@ -200,6 +177,10 @@ if [ "$MODE" = from ]; then
     git -C "$ROOT" clean -fdqx -- "$path"
     cp -R "$FROM_ROOT/$path/." "$ROOT/$path/"
   done
+  # The memory inspector page is build output too (RFD 0048), ignored by git.
+  mkdir -p "$ROOT/$INSPECTOR"
+  cp "$FROM_ROOT/$INSPECTOR/index.html" "$ROOT/$INSPECTOR/index.html.tmp.$$"
+  mv -f "$ROOT/$INSPECTOR/index.html.tmp.$$" "$ROOT/$INSPECTOR/index.html"
   python3 "$KEY" "$ROOT" --stamp > "$STAMP.tmp"
   mv "$STAMP.tmp" "$STAMP"
   echo "web bundles restored ($(cut -c1-12 "$STAMP"))"
@@ -240,14 +221,6 @@ cd "$ROOT"
 if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && current; then
   echo "web bundles are current ($(cut -c1-12 "$STAMP"))"
   exit 0
-fi
-
-# The memory inspector page is committed too (optchat-chief compiles it in with
-# include_str!). An in-tree build checks it and never rewrites it; an
-# --out-root build writes its own copy under the output root.
-if [ -z "$OUT_ROOT" ] && ! "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --check; then
-  echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
-  exit 1
 fi
 
 out() {
@@ -294,10 +267,10 @@ else
 fi
 spawn agent-activity "$ROOT/scripts/cmux-next/build-agent-activity-web.sh" --out "$(out "$ACTIVITY")"
 spawn webviews-app "$ROOT/scripts/build-webviews-app.sh" --skip-checks --out "$(out "$APP")"
-# In-tree, the committed page was checked above.
-if [ -n "$OUT_ROOT" ]; then
-  spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"
-fi
+# The memory inspector page is build output (RFD 0048), never committed: written
+# with the other bundles, in-tree to the ignored copy (build-optchat-chief.sh
+# generates its own for the binary).
+spawn optchat-inspector "$ROOT/scripts/cmux-next/build-optchat-inspector-web.sh" --out "$(out "$INSPECTOR")"
 failed=""
 for entry in $BUILDERS; do
   name="${entry%%:*}"
@@ -310,13 +283,6 @@ for entry in $BUILDERS; do
 done
 if [ -n "$failed" ]; then
   echo "error: web bundle builders failed:$failed" >&2
-  exit 1
-fi
-# An --out-root build (the PR-time compile preflight) writes its own inspector page and
-# skipped the in-tree --check above; compare that page with the committed one, so a
-# change to its inputs (sources, styles, webviews/bun.lock's esbuild) cannot merge stale.
-if [ -n "$OUT_ROOT" ] && ! inspector_page_current "$OUT_ROOT/$INSPECTOR/index.html"; then
-  echo "error: generated file is stale; run scripts/cmux-next/build-optchat-inspector-web.sh and commit: $INSPECTOR/index.html" >&2
   exit 1
 fi
 

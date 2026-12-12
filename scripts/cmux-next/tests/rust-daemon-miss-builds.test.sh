@@ -18,6 +18,9 @@ source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
 src="$TMP/src"
 mkdir -p "$src/scripts/ci" "$src/scripts/cmux-next" "$src/cmux-tui/crates/acpmux" "$src/Native/OptChat/optchat-chief" "$TMP/bin"
 cp "$ROOT/scripts/cmux-next/build-acpmux.sh" "$ROOT/scripts/cmux-next/build-optchat-chief.sh" "$src/scripts/cmux-next/"
+# A stand-in for the inspector page generator, which a Chief build runs on a miss (RFD 0048).
+printf '#!/bin/sh\n[ "$1" = --out ] || exit 2\nmkdir -p "$2" && echo page > "$2/index.html"\n' > "$src/scripts/cmux-next/build-optchat-inspector-web.sh"
+chmod 755 "$src/scripts/cmux-next/build-optchat-inspector-web.sh"
 cp "$ROOT/scripts/ci/acpmux-build-features.sh" "$ROOT/scripts/ci/tailnet-go.sh" "$src/scripts/ci/"
 mkdir -p "$src/scripts/lib"; cp "$ROOT/scripts/lib/rust-targets.sh" "$ROOT/scripts/lib/cargo-heal.sh" "$src/scripts/lib/"
 # tailnet-go.sh reads the pinned Go version from cmux-tailnet's go-version.
