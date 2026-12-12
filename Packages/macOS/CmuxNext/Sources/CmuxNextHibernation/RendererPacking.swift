@@ -31,6 +31,18 @@ public struct RendererPacking {
         }
     }
 
+    /// Whether a shown chat's page may be built again for packing: only while the person cannot see it (its window
+    /// hidden, miniaturized or fully covered: `inSight` is `AgentPaneHibernationCapture.isInSight`). A rebuild swaps
+    /// the document under the chat's picture, and the new page lays out, scrolls to its place and pages in older rows
+    /// while the reader watches: a chat that blinks, blanks and loads again (2026-12-01: a field ring showed
+    /// a chat read in place for 6 s torn down and loaded again). Input idleness is not away: someone reading a chat
+    /// touches nothing for seconds. The chat renderer recycle keeps a chat in sight for the same reason
+    /// (`CEFChatRendererRecycle.inSightReason`); the move waits until the chat leaves sight, or its renderer empties
+    /// when its hidden chats are released.
+    public static func mayRebuildShownChat(onScreen: Bool, inSight: Bool) -> Bool {
+        onScreen && !inSight
+    }
+
     /// The page to build again, or nil. Only a renderer every page of which may move is emptied (one page left
     /// behind keeps the renderer, so a move would buy nothing), and only when older renderers of that site have
     /// room for all of them. The newest such renderer goes first; its lowest browser id moves first, and the App
@@ -62,7 +74,7 @@ package protocol RendererPackingHost: AnyObject {
     func hibernationPages() -> [String: Page]?
     /// The clock retries are measured on (tests set it).
     func pageClock() -> ContinuousClock.Instant
-    /// A shown, painted, idle Chromium chat of this Mac that a rebuild could move.
+    /// A shown, painted, idle Chromium chat of this Mac, out of the person's sight (``RendererPacking/mayRebuildShownChat(onScreen:inSight:)``), that a rebuild could move.
     func packingMayMove(_ key: String, _ page: Page) -> Bool
     /// The browser id of the chat's Chromium page.
     func packingBrowser(_ page: Page) -> Int32?
@@ -108,7 +120,9 @@ extension RendererPacking {
 /// the new page is built off the window and comes back whole once it painted, so the person sees the same frame
 /// throughout; the fork places it in the oldest renderer with room, and the old one, empty, exits. Leo,
 /// 2026-11-17: "instant > memory": only an idle chat is rebuilt (no turn running, no key, click or scroll for
-/// ``inputQuiet`` seconds, before and through the capture), and each tab at most once per ``retryAfter``.
+/// ``inputQuiet`` seconds, before and through the capture), and each tab at most once per ``retryAfter``. And only
+/// one the person cannot see (``RendererPacking/mayRebuildShownChat(onScreen:inSight:)``): the swap under the
+/// picture still showed as a blink and a reload of the chat being read.
 @MainActor
 package final class RendererPackingRun<Host: RendererPackingHost> {
     /// After a release, the wait before the planner looks (the released page's renderer drops it at its close).
