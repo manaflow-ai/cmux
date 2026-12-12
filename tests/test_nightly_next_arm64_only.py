@@ -225,6 +225,10 @@ def compile_commands(outputs):
         (root / "scripts/ci/nightly-steps").mkdir(parents=True, exist_ok=True)
         (root / "scripts/ci/nightly-steps/app-host-build-root.sh").write_text(
             (ROOT / "scripts/ci/nightly-steps/app-host-build-root.sh").read_text())
+        # And the optional compile-output adapter (#75352); with no adapter installed it runs nothing.
+        (root / "scripts/ci/lib").mkdir(parents=True, exist_ok=True)
+        for helper in ("scripts/ci/lib/compile-output-cache.sh", "scripts/ci/lib/compile-output-execution.py"):
+            (root / helper).write_text((ROOT / helper).read_text())
         # And the SourcePackages preflight; with no .spm-cache in this root it resolves nothing.
         (root / "scripts/ci/spm_artifact_preflight.py").write_text(
             (ROOT / "scripts/ci/spm_artifact_preflight.py").read_text())
