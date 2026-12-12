@@ -10,10 +10,11 @@ fn the_look_is_ten_seconds_unless_the_environment_names_a_sane_one() {
 }
 
 #[test]
-fn the_pausing_gate_is_off_unless_the_environment_turns_it_on() {
-    assert!(!pausing_gate_from(None));
+fn the_pausing_gate_is_on_unless_the_environment_turns_it_off() {
+    assert!(pausing_gate_from(None));
     assert!(!pausing_gate_from(Some("0")));
-    assert!(!pausing_gate_from(Some("yes")));
+    assert!(!pausing_gate_from(Some(" false ")));
+    assert!(pausing_gate_from(Some("yes")));
     assert!(pausing_gate_from(Some("1")));
     assert!(pausing_gate_from(Some(" true ")));
 }
