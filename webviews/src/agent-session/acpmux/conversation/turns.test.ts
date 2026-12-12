@@ -420,9 +420,10 @@ test("a streamed token keeps the running turn's unchanged rows as the same objec
   streamed[last] = { ...streamed[last]!, version: 2, text: `${streamed[last]!.text} more` };
   const shown = turnViewFrom(streamed, folds, { ...options, now: 110_100 }, previous);
   const before = new Map(previous.rows.map((row) => [row.id, row]));
-  const changed = shown.rows.filter((row) => before.get(row.id) !== row).map((row) => row.id);
-  // The reply the token went to, and what holds it, may change; nothing earlier does.
-  expect(changed.length).toBeLessThanOrEqual(3);
+  const earlier = new Set(rows.slice(1, last).map((row) => row.id));
+  for (const row of shown.rows) {
+    if (earlier.has(row.id)) expect(row).toBe(before.get(row.id));
+  }
   expect(shown.rows.find((row) => row.id === streamed[last]!.id)?.text).toBe(streamed[last]!.text);
 });
 
