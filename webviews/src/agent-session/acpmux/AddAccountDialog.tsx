@@ -13,7 +13,7 @@ import { useT, type StringKey } from "./i18n";
 import "./addAccount.css";
 import { accountIdFor } from "./addAccountDialogModel";
 import { agentDisplayName } from "./agents";
-import { signsInInPlace } from "./localAccountSignIn";
+import { signsInInPlace, signsInOwnLogin } from "./localAccountSignIn";
 
 type Kind = "direct-subscription" | "direct-api-key";
 /** new: a fresh login folder of its own; cli: the CLI's own login on this Mac; login: the CLI's own
@@ -222,7 +222,7 @@ export function AddAccountPanel({
   const inPlace = !!signIn && signsInInPlace(family);
   // Antigravity's own login signs in here too: Google's page in the default browser, its code pasted
   // in the card (acpmux `account_sign_in`, family antigravity), never a terminal tab.
-  const googleInPlace = !!signIn && family === "antigravity";
+  const googleInPlace = !!signIn && signsInOwnLogin(family);
   const signInVia = useMemo<AccountSignInTransport>(
     () => signIn ?? { run: async () => ({ ok: true, value: {} }) },
     [signIn],

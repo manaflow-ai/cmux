@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { accountIdFor } from "./addAccountDialogModel";
+import { localAccountSignIn } from "./localAccountSignIn";
 import type { NewChatAccount } from "./chatAccounts";
 import { ACCOUNT_ACTIONS, type AccountRunParams } from "../../pages/shared/signIn/accountSignIn";
 
@@ -319,6 +320,45 @@ test("Copilot uses its product name and opens the terminal without adding an emp
   expect(panel.textContent).not.toContain("(copilot)");
   await submit(panel);
   expect(events).toEqual(["login", "close"]);
+});
+
+// The repro the fake transport above missed: with the picker's real transport (App.tsx), the start
+// was refused for every family but Claude and ChatGPT, and the card said "The sign-in didn't finish."
+test("Antigravity's Sign in with Google reaches the daemon through the picker's own transport", async () => {
+  const calls: unknown[][] = [];
+  const opened: string[] = [];
+  const terminal: string[] = [];
+  const signIn = localAccountSignIn({
+    client: () => ({
+      accountSignInStart: async (...args) => {
+        calls.push(args);
+        return {
+          account: "antigravity",
+          loginId: "login-g",
+          url: "https://accounts.google.com/o/oauth2/auth",
+          needsCode: true,
+          expiresAtMs: Date.now() + 60_000,
+          added: false,
+        };
+      },
+      accountSignInFinish: async () => ({}),
+      accountSignInCancel: async () => ({}),
+    }),
+    openURL: (url) => opened.push(url),
+  });
+  const dialog = await render("antigravity", [], [], undefined, {
+    harnessName: "Antigravity",
+    signIn,
+    logIn: async () => (terminal.push("login"), "opened"),
+  });
+  await submit(dialog);
+  await settleReact();
+  expect(calls).toEqual([["antigravity", undefined, undefined]]);
+  expect(opened).toEqual(["https://accounts.google.com/o/oauth2/auth"]);
+  expect(terminal).toEqual([]);
+  expect(dialog.textContent).not.toContain("didn’t finish");
+  expect(dialog.textContent).not.toContain("didn't finish");
+  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
 });
 
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {

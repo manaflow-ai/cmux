@@ -3,7 +3,14 @@
 // login command acpmux names for it.
 import { expect, test } from "bun:test";
 import { ACCOUNT_ACTIONS } from "../../pages/shared/signIn/accountSignIn";
-import { localAccountSignIn, loginFor, pageToOpen, signsInInPlace, type LocalSignInClient } from "./localAccountSignIn";
+import {
+  localAccountSignIn,
+  loginFor,
+  pageToOpen,
+  signsInInPlace,
+  type LocalSignInClient,
+  signsInOwnLogin,
+} from "./localAccountSignIn";
 
 const START = {
   account: "claude-2",
@@ -30,6 +37,41 @@ test("only Claude and ChatGPT add an account by signing in here", () => {
   expect(signsInInPlace("codex")).toBe(true);
   for (const family of ["antigravity", "gemini", "copilot", "opencode", "github"])
     expect(signsInInPlace(family)).toBe(false);
+});
+
+// The dialog offered Antigravity's Google sign-in while the start refused every family but Claude
+// and ChatGPT, so "Sign in with Google" failed at once with no daemon call and no page.
+test("Antigravity's one login signs in here: the start reaches the daemon with no name and opens Google's page", async () => {
+  expect(signsInOwnLogin("antigravity")).toBe(true);
+  for (const family of ["claude", "codex", "gemini", "copilot", "opencode", "github"])
+    expect(signsInOwnLogin(family)).toBe(false);
+  const google = {
+    account: "antigravity",
+    loginId: "login-g",
+    url: "https://accounts.google.com/o/oauth2/auth?client_id=x",
+    needsCode: true,
+    expiresAtMs: Date.now() + 60_000,
+    added: false,
+  };
+  const { client, calls } = fake({
+    accountSignInStart: async (...args) => (calls.push(["start", ...args]), google),
+  });
+  const opened: string[] = [];
+  const via = localAccountSignIn({ client: () => client, openURL: (url) => opened.push(url) });
+  const reply = await via.run({ action: ACCOUNT_ACTIONS.start, family: "antigravity", name: "ignored" });
+  expect(calls).toEqual([["start", "antigravity", undefined, undefined]]);
+  expect(opened).toEqual([google.url]);
+  expect(reply).toEqual({ ok: true, value: { signIn: google } });
+});
+
+test("a family the daemon signs in nowhere is refused before any call", async () => {
+  const { client, calls } = fake();
+  const via = localAccountSignIn({ client: () => client, openURL: () => undefined });
+  for (const family of ["gemini", "copilot", "opencode"] as const) {
+    const reply = await via.run({ action: ACCOUNT_ACTIONS.start, family: family as never });
+    expect(reply).toEqual({ ok: false, error: { reason: "unsupported" } });
+  }
+  expect(calls).toEqual([]);
 });
 
 test("a start names no chat, carries the typed name and opens the provider's page once", async () => {
