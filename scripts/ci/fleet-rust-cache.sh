@@ -74,53 +74,117 @@ fleet_rust_target_dir() {
 # Cargo waits as before.
 fleet_rust_free_slot() {
   local base="$1" slots="${CMUX_FLEET_RUST_TARGET_SLOTS:-3}" hold="${FLEET_RUST_PICK_HOLD_S:-900}"
-  local i dir now picked by me free_but_picked=""
-  me="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${GITHUB_JOB:-$$}"
+  local me="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${GITHUB_JOB:-$$}"
   [[ "$slots" =~ ^[1-9][0-9]*$ ]] || slots=1
-  now="$(date +%s)"
-  for ((i = 0; i < slots; i++)); do
-    dir="$base"
-    ((i == 0)) || dir="$base-slot$i"
-    fleet_rust_dir_locked "$dir" && continue
-    picked=0 by=""
-    [[ -r "$dir/.fleet-picked" ]] && read -r picked by <"$dir/.fleet-picked" || true
-    [[ "${picked:-}" =~ ^[0-9]+$ ]] || picked=0
-    # A slot this job picked already is its own.
-    if [[ "${by:-}" != "$me" ]] && ((now - picked < hold)); then
-      [[ -n "$free_but_picked" ]] || free_but_picked="$dir"
-      continue
-    fi
-    mkdir -p "$dir" 2>/dev/null && printf '%s %s\n' "$now" "$me" >"$dir/.fleet-picked" 2>/dev/null
-    printf '%s\n' "$dir"
+  [[ "$hold" =~ ^[0-9]+$ ]] || hold=900
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf '%s\n' "$base"
     return 0
-  done
-  printf '%s\n' "${free_but_picked:-$base}"
-}
+  fi
+  python3 - "$base" "$slots" "$hold" "$me" "${RUNNER_NAME:-}" <<'PY'
+import fcntl
+import hashlib
+import os
+import sys
+import tempfile
+import time
 
-# True when a Cargo build holds a lock under DIR. Cargo takes flock(2) on each
-# profile's .cargo-lock; probe it without blocking.
-fleet_rust_dir_locked() {
-  local dir="$1"
-  [[ -d "$dir" ]] || return 1
-  command -v python3 >/dev/null 2>&1 || return 1
-  python3 - "$dir" <<'PY'
-import fcntl, os, sys
-root = sys.argv[1]
-for top, dirs, files in os.walk(root):
-    if top[len(root):].count(os.sep) >= 3:
-        dirs[:] = []
-    if ".cargo-lock" in files:
-        try:
-            fd = os.open(os.path.join(top, ".cargo-lock"), os.O_RDONLY)
-        except OSError:
-            continue
+base, slots, hold, me, runner = sys.argv[1:]
+slots, hold = int(slots), int(hold)
+# Matrix siblings have the same run/attempt/job but occupy different runners.
+if runner:
+    me += "-runner-" + hashlib.sha256(runner.encode()).hexdigest()[:16]
+
+
+def cargo_locked(path, depth=0):
+    # Probe the lock directly. At the deepest level there is no reason to
+    # enumerate every object/fingerprint file in a large target directory.
+    try:
+        fd = os.open(os.path.join(path, ".cargo-lock"), os.O_RDONLY)
+    except OSError:
+        pass
+    else:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            sys.exit(0)
+            return True
         finally:
             os.close(fd)
-sys.exit(1)
+    if depth >= 3:
+        return False
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False) and cargo_locked(entry.path, depth + 1):
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def read_pick(path):
+    try:
+        with open(os.path.join(path, ".fleet-picked"), encoding="utf-8") as f:
+            picked, owner = f.readline().strip().split(maxsplit=1)
+        return int(picked), owner
+    except (OSError, ValueError):
+        return 0, ""
+
+
+def write_pick(path, now):
+    os.makedirs(path, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".fleet-picked.", dir=path)
+    try:
+        mask = os.umask(0)
+        os.umask(mask)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o666 & ~mask)
+            f.write(f"{now} {me}\n")
+        os.replace(tmp, os.path.join(path, ".fleet-picked"))
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def choose():
+    now = int(time.time())
+    free_but_picked = None
+    for i in range(slots):
+        path = base if i == 0 else f"{base}-slot{i}"
+        if cargo_locked(path):
+            continue
+        picked, owner = read_pick(path)
+        if owner != me and now - picked < hold:
+            free_but_picked = free_but_picked or path
+            continue
+        write_pick(path, now)
+        return path
+    # Preserve the existing bounded-pool fallback; Cargo still owns build locks.
+    return free_but_picked or base
+
+
+try:
+    os.makedirs(os.path.dirname(base) or ".", exist_ok=True)
+    # All slots for this base share a short reservation lock, never the build lock.
+    fd = os.open(base + ".fleet-pick.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o660)
+    try:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("fleet pick lock busy")
+                time.sleep(0.01)
+        print(choose())
+    finally:
+        os.close(fd)
+except OSError as exc:
+    print(f"fleet-rust-cache: reservation unavailable ({exc}); using ordinary Cargo lock", file=sys.stderr)
+    # A non-writable/shared filesystem or stalled picker cannot prevent Cargo
+    # from running. Fall back to the ordinary Cargo-locked target.
+    print(base)
 PY
 }
 

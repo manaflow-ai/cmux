@@ -30,8 +30,10 @@ tool_version() {
   fi
 }
 
+# Parallelism (CARGO_BUILD_JOBS) does not affect Cargo outputs or fingerprints; keeping it out
+# lets runners with different core/memory caps (GCP pool, owned elastic, Blacksmith) share one key.
 env_inputs=(
-  CARGO_BUILD_JOBS CARGO_BUILD_TARGET CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_LTO
+  CARGO_BUILD_TARGET CARGO_INCREMENTAL CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_LTO
   CARGO_PROFILE_DEV_OPT_LEVEL CARGO_PROFILE_DEV_PANIC CARGO_PROFILE_DEV_RPATH
   CARGO_ENCODED_RUSTFLAGS RUSTFLAGS RUSTC_WRAPPER CARGO_BUILD_RUSTC_WRAPPER
   CC CXX AR CFLAGS CXXFLAGS CPPFLAGS LDFLAGS
@@ -45,7 +47,8 @@ inputs="$({
   printf 'runner-os=%s\n' "${RUNNER_OS:-}"
   printf 'runner-arch=%s\n' "${RUNNER_ARCH:-}"
   printf 'runner-image=%s-%s\n' "${ImageOS:-}" "${ImageVersion:-}"
-  uname -srm 2>/dev/null || true
+  # Omit kernel release (-r): Cargo fingerprints do not track it, and different runner pools boot different kernels.
+  uname -sm 2>/dev/null || true
   tool_version rustc -Vv
   tool_version cargo -V
   tool_version "${CMUX_ZIG:-zig}" version
@@ -54,7 +57,9 @@ inputs="$({
     printf '%s=%s\n' "$name" "${!name-}"
   done
 } | sha256sum | cut -c1-16)"
-workspace="$(printf '%s' "${GITHUB_WORKSPACE:-$PWD}" | sha256sum | cut -c1-8)"
+# Both checkout path and CARGO_HOME enter Cargo's fingerprints (registry crates mark dirty: PathToSourceChanged
+# if restored under a different CARGO_HOME). Keying both matches cargo-build-r2 and cmux-tui-spec.yml.
+workspace="$(printf '%s\n%s' "${GITHUB_WORKSPACE:-$PWD}" "${CARGO_HOME:-$HOME/.cargo}" | sha256sum | cut -c1-8)"
 prefix="cmux-next-fast-tier-cargo-v3-$workspace-"
 {
   echo "target-prefix=$prefix"

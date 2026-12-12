@@ -2,7 +2,6 @@
 """refuse_stray_processes.workspace_root: widen to _work on Actions runners, stay inside workspace elsewhere."""
 from __future__ import annotations
 
-import importlib.util
 import os
 import sys
 import tempfile
@@ -10,10 +9,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("refuse_stray_processes", ROOT / "scripts/ci/refuse_stray_processes.py")
-MOD = importlib.util.module_from_spec(SPEC)
-sys.modules["refuse_stray_processes"] = MOD
-SPEC.loader.exec_module(MOD)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import refuse_stray_processes as MOD  # noqa: E402
 
 
 class WorkspaceRootTests(unittest.TestCase):

@@ -9,6 +9,7 @@ the first slot whose Cargo locks are free and that no other job just picked.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import os
 import subprocess
@@ -16,13 +17,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from threading import Barrier
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/fleet-rust-cache.sh"
 
 
 def pick(base: Path, job: str = "run1", **env: str) -> str:
-    full = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "CMUX_FLEET_RUST", "FLEET_RUST"))}
+    full = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "CMUX_FLEET_RUST", "FLEET_RUST")) and k != "RUNNER_NAME"}
     full.update({"GITHUB_RUN_ID": job, "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "build"}, **env)
     out = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", f'source "{HELPER}"; fleet_rust_free_slot "$1"', "_", str(base)],
@@ -80,6 +82,31 @@ class FleetRustTargetSlots(unittest.TestCase):
     def test_one_slot_is_todays_behavior(self) -> None:
         self.mark(self.base, "run0")
         self.assertEqual(pick(self.base, CMUX_FLEET_RUST_TARGET_SLOTS="1"), str(self.base))
+
+    def test_matrix_siblings_have_distinct_slots_and_repeat_stays_warm(self) -> None:
+        self.assertEqual(pick(self.base, RUNNER_NAME="runner-a"), str(self.base))
+        self.assertEqual(pick(self.base, RUNNER_NAME="runner-b"), f"{self.base}-slot1")
+        self.assertEqual(pick(self.base, RUNNER_NAME="runner-b"), f"{self.base}-slot1")
+
+    def test_concurrent_picks_claim_distinct_available_slots(self) -> None:
+        n = 6
+        barrier = Barrier(n)
+
+        def choose(i: int) -> str:
+            barrier.wait()
+            return pick(self.base, job=f"run{i}", CMUX_FLEET_RUST_TARGET_SLOTS=str(n))
+
+        with ThreadPoolExecutor(max_workers=n) as executor:
+            results = list(executor.map(choose, range(n)))
+        self.assertEqual(set(results), {str(self.base), *(f"{self.base}-slot{i}" for i in range(1, n))})
+
+    def test_deep_profile_lock_is_still_detected(self) -> None:
+        lock = self.base / "a" / "b" / "c" / ".cargo-lock"
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        with lock.open("r+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.assertEqual(pick(self.base), f"{self.base}-slot1")
 
 
 if __name__ == "__main__":
