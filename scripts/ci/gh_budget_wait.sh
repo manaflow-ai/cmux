@@ -169,6 +169,41 @@ log_refusal() {
   fi
 }
 
+# One `gh-refused` line per rate-limit refusal, every try, so refused calls an hour can be counted
+# from job logs (2026-11-29: the repository's GITHUB_TOKEN hour runs dry 10-26 min in, and demand
+# past 5,000 an hour is only inferred, since nothing counted the refusals). Fields: time, workflow,
+# job, HTTP status, primary (an exhausted hour) or secondary (a per-token burst limit), the call
+# with an 8-hex token fingerprint (never the token). Into the API call log's sink when it is on, else
+# stderr when stderr is its own stream (a caller reading 2>&1 must get only gh's output), else the
+# step summary.
+count_refusal() {
+  local text status kind fp tok line sink
+  text="$(cat "$work/err" "$work/out" 2>/dev/null | tr '\n' ' ' | cut -c1-2000)"
+  status="$(printf '%s' "$text" | grep -oE 'HTTP (403|429)' | head -n 1 | cut -c6-)"
+  [ -n "$status" ] || status=403
+  case "$text" in
+    *[Ss]econdary* | *[Aa]buse* | *[Tt]oo\ [Mm]any\ [Rr]equests*) kind=secondary ;;
+    *) kind=primary ;;
+  esac
+  tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  if [ -z "$tok" ]; then fp=none; else
+    fp=$(printf '%s' "$tok" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-8)
+  fi
+  unset tok
+  line="$(printf 'gh-refused\t%s\t%s\t%s\t%s\t%s\tgh %s %s [gh tok=%s]' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${GITHUB_WORKFLOW:-}" "${GITHUB_JOB:-}" "$status" "$kind" "${1:-}" "${2:-}" "$fp" | tr '\r\n' '  ')"
+  { mkdir -p "$ledger_dir" && printf '%s\n' "$line" >>"$ledger_dir/refused.log"; } 2>/dev/null
+  sink=${API_CALL_LOG_SINK:-}
+  if [ -n "$sink" ] && printf '%s\n' "$line" >>"$sink" 2>/dev/null; then
+    :
+  elif ! [ /dev/fd/1 -ef /dev/fd/2 ]; then
+    printf '%s\n' "$line" >&2
+  elif [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf -- '- %s\n' "$line" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null
+  fi
+  return 0
+}
+
 # Seconds this job may still wait: its total, and (when the job set JOB_END_EPOCH from its
 # timeout-minutes) the time to 90 s before the runner cancels it. Inline, not sourced from
 # job_deadline.sh: --install copies this file alone. A wait past the job's end is not a wait,
@@ -272,6 +307,7 @@ while :; do
   fi
   if [ -n "$limited" ]; then
     gave_up="$limited"
+    count_refusal "$@"
     [ "$try" -lt "$attempts" ] || { gave_up="$gave_up on all $attempts tries"; break; }
     log_refusal "$@"
     read -r want kind <<<"$(seconds_to_reset "$try")"

@@ -22,4 +22,17 @@ for workflow in "${WORKFLOWS[@]}"; do
   fi
 done
 
-echo "PASS: create-dmg install is pinned in release workflows"
+# Every create-dmg install builds fs-xattr with node-gyp; it must read the running Node's own headers
+# (npm_config_nodedir), never download them: nodejs.org timed out and failed Nightly macOS build /
+# build-sign-notarize-nightly (runs 48696664699 and 48707998315).
+for f in "$ROOT_DIR"/.github/workflows/*.yml; do
+  installs="$(grep -Ec 'npm install --global .*create-dmg@' "$f" || true)"
+  [ "$installs" -gt 0 ] || continue
+  nodedirs="$(grep -c 'export npm_config_nodedir=' "$f" || true)"
+  if [ "$nodedirs" -lt "$installs" ]; then
+    echo "FAIL: $f installs create-dmg $installs time(s) but sets npm_config_nodedir $nodedirs time(s)"
+    exit 1
+  fi
+done
+
+echo "PASS: create-dmg install is pinned in release workflows and builds against local Node headers"

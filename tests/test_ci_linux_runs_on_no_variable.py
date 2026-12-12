@@ -31,26 +31,22 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
-VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.)", re.I)
-OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+# fromJSON('[...]') is a literal label list and fromJSON(needs.J.outputs.X) a job's output: neither is a variable.
+VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
+# The overflow switch may end in the pool label or a literal list naming it (a Docker job's
+# fromJSON('["cmux-linux","cmux-has-netem"]'), billing.yml, ci-web.yml, cloud-vm-guest-install.yml).
+# A measured job takes its size class's overflow pool while the switch is on (.github/runner-vocabulary.json; Leo,
+# 2026-12-08: "do we have normalized labels etc that jobs expect or at least have good sizing for each"): the pool's
+# members are derived shapes (tests/test_ci_runner_vocabulary.py); the switch still decides on or off.
+OVERFLOW_SWITCH = re.compile(r"\|\|\s*(?:vars\.CI_OVERFLOW_LINUX\s*&&\s*(?:\(\s*vars\.CI_GATE_LINUX\s*\|\|\s*)?fromJSON\(vars\.RUNNER_POOLS\)\.overflow_linux_[a-z0-9]+(?:\s*\))?"
+                             r"\s*\|\|\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'cmux-linux'|'cmux-fleet-linux-x64'|fromJSON\('\[[^\]']*\"(?:cmux-linux|cmux-fleet-linux-x64)\"[^\]']*\]'\))\s*}}\s*$", re.I)
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
 WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
 # file -> Linux runs-on values that still read a variable on main. Only shrinks.
-REMAINING: dict[str, int] = {
-    "ci-queue-janitor-watchdog.yml": 1,  # CI_QUEUE_JANITOR_ON_FLEET: the sweep's repair lever
-    "ci-queue-janitor.yml": 1,
-    "cla-policy-guard.yml": 1,  # CI_TRUSTED_RUNNER, pinned by scripts/ci/validate-cla-policy.rb
-    "cla.yml": 1,
-    "classic-pr-build.yml": 1,  # CI_EVAL_STEP_GATEWAY
-    "cmux-tui-build-package.yml": 2,  # inputs.linux_runner ahead of the overflow switch
-    "fleet-compile-check.yml": 1,  # CI_COMPILE_CHECK_GATEWAY
-    "nightly.yml": 4,  # CI_NIGHTLY_NEXT_BUILD_RUNNER, CI_CLASSIC_NIGHTLY_MINI with RUNNER_POOLS
-    "relay-publish-npm.yml": 1,  # matrix os: fromJSON(vars.RUNNER_POOLS)
-    "rfd0135-gates.yml": 1,  # RUNNER_POOLS
-}
+REMAINING: dict[str, int] = {}
 
 
 def _indent(line: str) -> int:
@@ -181,7 +177,9 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
-        self.assertGreater(sum(linux_variable_lines().values()), 0)
+        # The scan reads real workflows: at REMAINING == {} it must still see Linux runs-on lines to judge.
+        seen = sum(is_linux(v) for f in WORKFLOWS.glob("*.y*ml") for v in runs_on_values(f.read_text()))
+        self.assertGreater(seen, 0)
 
     def test_a_matrix_runner_is_read_once_per_value(self) -> None:
         text = """jobs:

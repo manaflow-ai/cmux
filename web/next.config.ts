@@ -5,6 +5,7 @@ import { withSentryConfig } from "@sentry/nextjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { poweredByHeader, securityHeaderRules } from "./security-headers";
+import { buildWorkerCount } from "./build-workers";
 import { directDevBackendHost } from "./app/lib/direct-dev-backend-origin";
 import { isPlatformDownloadAvailable } from "./app/lib/download";
 import {
@@ -97,6 +98,9 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    // Next sizes build workers to the core count; a many-core shared runner
+    // then OOM-kills `next build` (exit 137). build-workers.ts caps them.
+    cpus: buildWorkerCount(),
     exposeTestingApiInProductionBuild: process.env.NEXT_INSTANT_TEST === "1",
     // Vercel restores .next/cache between deployments. Local and CI builds do
     // not have a durable cache, so avoid writing and compacting a large cache

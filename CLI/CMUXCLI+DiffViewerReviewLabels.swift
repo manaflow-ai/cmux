@@ -8,6 +8,7 @@ extension CMUXCLI.DiffViewerLabels {
         [
             "changedSinceViewed": CMUXDiffViewerLocalization.string("diffViewer.changedSinceViewed", defaultValue: "Changed since viewed"),
             "clearFileFilter": CMUXDiffViewerLocalization.string("diffViewer.clearFileFilter", defaultValue: "Clear filter"),
+            "fileActions": CMUXDiffViewerLocalization.string("diffViewer.fileActions", defaultValue: "File actions"),
             "filesViewedProgress": CMUXDiffViewerLocalization.string("diffViewer.filesViewedProgress", defaultValue: "{viewed} of {total} files viewed"),
             "filterAddedFiles": CMUXDiffViewerLocalization.string("diffViewer.filterAddedFiles", defaultValue: "Added"),
             "filterDeletedFiles": CMUXDiffViewerLocalization.string("diffViewer.filterDeletedFiles", defaultValue: "Deleted"),
@@ -21,6 +22,7 @@ extension CMUXCLI.DiffViewerLabels {
             "markNotViewed": CMUXDiffViewerLocalization.string("diffViewer.markNotViewed", defaultValue: "Mark as not viewed"),
             "markViewed": CMUXDiffViewerLocalization.string("diffViewer.markViewed", defaultValue: "Mark as viewed"),
             "noFilesMatchFilter": CMUXDiffViewerLocalization.string("diffViewer.noFilesMatchFilter", defaultValue: "No files match the filter."),
+            "openInEditor": CMUXDiffViewerLocalization.string("diffViewer.openInEditor", defaultValue: "Open in editor"),
             "showViewedFiles": CMUXDiffViewerLocalization.string("diffViewer.showViewedFiles", defaultValue: "Show viewed files"),
             "viewed": CMUXDiffViewerLocalization.string("diffViewer.viewed", defaultValue: "Viewed"),
         ]

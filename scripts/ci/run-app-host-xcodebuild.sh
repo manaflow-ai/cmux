@@ -185,6 +185,7 @@ caller_result_bundle_path_normalized=""
 caller_has_test_timeouts_enabled=0
 caller_has_default_test_timeout=0
 caller_has_maximum_test_timeout=0
+caller_xctestrun_path=""
 for ((app_host_argument_index = 0; app_host_argument_index < ${#app_host_xcodebuild_arguments[@]}; app_host_argument_index++)); do
   app_host_argument="${app_host_xcodebuild_arguments[$app_host_argument_index]}"
   case "$app_host_argument" in
@@ -195,6 +196,9 @@ for ((app_host_argument_index = 0; app_host_argument_index < ${#app_host_xcodebu
       # and a stale first-attempt bundle would otherwise turn a safe retry
       # into a deterministic failure.
       caller_result_bundle_path="${app_host_xcodebuild_arguments[$((app_host_argument_index + 1))]:-}"
+      ;;
+    -xctestrun)
+      caller_xctestrun_path="${app_host_xcodebuild_arguments[$((app_host_argument_index + 1))]:-}"
       ;;
     -test-timeouts-enabled)
       caller_has_test_timeouts_enabled=1
@@ -285,10 +289,21 @@ if [ -n "${CMUX_DERIVED_DATA_PATH:-}" ]; then
     rsync -aL --no-times "$package_framework_root/" "$stable_framework_destination/"
     export DYLD_LIBRARY_PATH="$stable_framework_destination:$app_framework_destination${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
     test -f "$stable_framework_destination/CmuxAgentJournal_27B6EF8727F6C277_PackageProduct.framework/Versions/A/CmuxAgentJournal_27B6EF8727F6C277_PackageProduct"
+    # This replaces the xctestrun's own DYLD_LIBRARY_PATH, so keep the two
+    # directories Xcode put there: the built products and the platform's
+    # usr/lib, where the test bundle finds @rpath/libXCTestSwiftSupport.dylib.
     app_host_test_runner_environment+=(
-      "TEST_RUNNER_DYLD_LIBRARY_PATH=$package_framework_destination:$app_framework_destination"
+      "TEST_RUNNER_DYLD_LIBRARY_PATH=$package_framework_destination:$app_framework_destination:$package_products_dir:${DEVELOPER_DIR:-$(xcode-select -p)}/Platforms/MacOSX.platform/Developer/usr/lib"
     )
   fi
+fi
+
+# Xcode 27.2's manifest inserts libXCTestBundleInject.dylib from inside the test
+# host, which the built product lacks; without it the app exits in dyld before the
+# test runner connects. Stage the active Xcode's copy there (a no-op otherwise).
+if [ -n "$caller_xctestrun_path" ] && [ -f "$caller_xctestrun_path" ]; then
+  python3 "$ci_script_dir/stage_xctest_bundle_inject.py" "$caller_xctestrun_path" \
+    "${DEVELOPER_DIR:-$(xcode-select -p)}"
 fi
 
 if [ "${CMUX_CI_APP_HOST_ISOLATION_REQUIRED:-0}" = "1" ]; then

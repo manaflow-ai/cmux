@@ -130,10 +130,12 @@ concurrency:
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CREATE_DMG_VERSION: 8.0.0
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
+  # NIGHTLY spends the job-token reserve: the gh shim (scripts/ci/api_call_log/gh) holds a token's last API_CALL_LOG_RESERVE_FLOOR calls back from every other workflow so attest and publish never wait for the reset.
+  API_CALL_LOG_RESERVE: "on"
 
 jobs:
   # Main's first-attempt decide, on its own read budget. GITHUB_TOKEN draws on the repository's
@@ -159,7 +161,7 @@ jobs:
       group: ${{ github.event_name == 'schedule' && github.event.schedule != '17 */6 * * *' && 'nightly-main-tick-decide' || format('nightly-decide-main-{0}', github.run_id) }}
       cancel-in-progress: false
     # It holds the route App key, so it leads with the one-job secret JIT label (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     # A 15-minute tick's decide holds the one-running `nightly-main-tick-decide` group, so a long
     # wait here cancels every tick behind it. Run 46153075055 (2026-11-28) waited 2821s on one
     # rate-limited GET, two ticks were cancelled, and nightly-next sat still. That decide is seconds
@@ -173,6 +175,7 @@ jobs:
       short_sha: ${{ steps.decide.outputs.short_sha }}
       published_sha: ${{ steps.decide.outputs.published_sha }}
       should_publish: ${{ steps.decide.outputs.should_publish }}
+      skip_reason: ${{ steps.decide.outputs.skip_reason }}
       variants: ${{ steps.decide.outputs.variants }}
       legacy_variant: ${{ steps.decide.outputs.legacy_variant }}
       fast_build: ${{ steps.decide.outputs.fast_build }}
@@ -190,6 +193,7 @@ jobs:
       entitlements: ${{ steps.decide.outputs.entitlements }}
       icon_name: ${{ steps.decide.outputs.icon_name }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
@@ -224,6 +228,12 @@ jobs:
           git --git-dir="$m" archive "$SHA" scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs | tar -x -C "$ws/.gh-budget-tooling"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      # A fallback may inherit another job's full or sparse checkout on a reused
+      # self-hosted runner. Remove it before actions/checkout tries to change
+      # sparse modes; git will refuse to remove stale modified tracked paths.
+      - name: Clean the workspace before fallback checkout
+        if: steps.mirror.outputs.served != 'true'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       - name: Checkout the GitHub API wait
         if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -329,7 +339,7 @@ jobs:
     # overflow.
     # There is no preceding picker; bounded overflow needs controller admission.
     # The nightly slot refuses RC/dogfood refs; keep their existing route.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-jit-x64' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && github.run_attempt == 1 && (startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6') || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-secret-nightly' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && github.run_attempt == 1 && fromJSON('["cmux-mac","cmux-s"]') || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.event.schedule != '17 */6 * * *' && 15 || 70 }}
     outputs:
       should_build: ${{ needs.decide-main.outputs.should_build || steps.decide.outputs.should_build }}
@@ -337,6 +347,7 @@ jobs:
       short_sha: ${{ needs.decide-main.outputs.short_sha || steps.decide.outputs.short_sha }}
       published_sha: ${{ needs.decide-main.outputs.published_sha || steps.decide.outputs.published_sha }}
       should_publish: ${{ needs.decide-main.outputs.should_publish || steps.decide.outputs.should_publish }}
+      skip_reason: ${{ needs.decide-main.outputs.skip_reason || steps.decide.outputs.skip_reason }}
       variants: ${{ needs.decide-main.outputs.variants || steps.decide.outputs.variants }}
       legacy_variant: ${{ needs.decide-main.outputs.legacy_variant || steps.decide.outputs.legacy_variant }}
       fast_build: ${{ needs.decide-main.outputs.fast_build || steps.decide.outputs.fast_build }}
@@ -389,6 +400,12 @@ jobs:
           git --git-dir="$m" archive "$SHA" scripts/ci/gh_budget_wait.sh scripts/ci/gh_budget_wait.cjs | tar -x -C "$ws/.gh-budget-tooling"
           echo "served=true" >> "$GITHUB_OUTPUT"
           echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      # The fallback must not reuse a previous job's index or sparse-checkout
+      # metadata. In particular, changing sparse modes can leave decide with a
+      # partial tree or fail on stale modified tracked paths.
+      - name: Clean the workspace before fallback checkout
+        if: needs.decide-main.outputs.should_build == '' && steps.mirror.outputs.served != 'true'
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       - name: Checkout the GitHub API wait
         if: needs.decide-main.outputs.should_build == '' && steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -613,7 +630,8 @@ jobs:
             // 15 minutes, and while MAX_IN_FLIGHT main runs are already building, the tick builds
             // nothing: the next tick takes the newest commit. An incomplete read cannot count the cap,
             // so it never builds on the hour's later three ticks; the hour's first tick (UTC minute
-            // under 15) builds anyway, at most one uncounted build an hour. Before, every incomplete
+            // under 15; in hour 08 the daily backstop instead) builds anyway, at most one uncounted
+            // build an hour. Before, every incomplete
             // read skipped: 11-29 03:11Z-05:19Z every tick skipped on "API rate limit exceeded for
             // installation" and NIGHTLY sat at 90570a1 (02:04Z) while main moved on.
             const mainTickSchedule = context.eventName === 'schedule' &&
@@ -664,7 +682,7 @@ jobs:
                 }
               } catch (error) {
                 inFlightUnknown = true;
-                core.warning(`Could not finish enumerating main nightly runs for the timer cap; skipping this tick: ${error.message}`);
+                core.warning(`Could not finish enumerating main nightly runs for the timer cap; only the hour's uncounted build may run (see the decision reason): ${error.message}`);
               }
             }
             let shouldBuild = !seedOnly && !alreadyPublished && (buildOnly || !isMainRef || forceBuild || nightlySha !== headSha);
@@ -672,9 +690,14 @@ jobs:
             const overInFlightCap = shouldBuild && Number.isFinite(maxInFlight) && maxInFlight > 0 &&
               inFlight.length >= maxInFlight;
             if (overInFlightCap) shouldBuild = false;
-            const firstTickOfHour = new Date(Date.now()).getUTCMinutes() < 15;
-            const uncountedBuild = inFlightUnknown && shouldBuild && firstTickOfHour;
-            if (inFlightUnknown && shouldBuild && !firstTickOfHour) shouldBuild = false;
+            // One uncounted build an hour, by wall clock. In hour 08 it is the 5 8 * * * backstop's,
+            // late or not, and the 08:02 tick skips: both are under minute 15, and with the list
+            // unread neither can see the other building the same head.
+            const now = new Date(Date.now());
+            const ownsUncountedBuild = dailyBackstopSchedule ||
+              (now.getUTCMinutes() < 15 && now.getUTCHours() !== 8);
+            const inFlightGateSkipped = inFlightUnknown && shouldBuild && !ownsUncountedBuild;
+            if (inFlightGateSkipped) shouldBuild = false;
             // The six-hour schedule only warms caches downstream, and keeps
             // its eligibility outputs as they are so that routing still works.
             // It is named here because the build-input check below leaves it
@@ -792,14 +815,14 @@ jobs:
               decisionReason = 'Manual cache-only run: refresh compilation caches without building or publishing an app.';
             } else if (scheduledCacheOnly) {
               decisionReason = 'Scheduled cache warmup: refresh compilation caches only. The 15-minute schedule is the app run.';
-            } else if (inFlightUnknown && !uncountedBuild) {
+            } else if (inFlightGateSkipped) {
               decisionReason = 'Skipping this tick: the Actions API did not return a complete main-run list for the timer cap. The hour\'s first tick builds the newest main commit without the count (at most one such build an hour).';
-            } else if (uncountedBuild) {
-              decisionReason = 'Building without the timer cap\'s count: the Actions API did not return a complete main-run list, and this is the hour\'s first tick (at most one uncounted build an hour).';
             } else if (unchangedBuildInputs) {
               decisionReason =
                 `Skipping this build: nothing that reaches the app changed since ${nightlySha.slice(0, 7)} ` +
                 `(${buildInputReason}). Use force=true in Run workflow to build this commit anyway.`;
+            } else if (inFlightUnknown && shouldBuild) {
+              decisionReason = 'Building without the timer cap\'s count: the Actions API did not return a complete main-run list, and this is the hour\'s first tick (at most one uncounted build an hour).';
             } else if (duplicateOfRun) {
               decisionReason =
                 `Skipping this build: run ${duplicateOfRun.id} (${duplicateOfRun.event}, ${duplicateOfRun.status}) is already building ${headSha}.`;
@@ -833,7 +856,9 @@ jobs:
             } else {
               decisionReason = 'The selected revision needs an app build and is not push-throttled.';
             }
-            core.notice(decisionReason);
+            // This workflow on main is the classic channel only. NIGHTLY NEXT builds and promotes from
+            // feat-cmux-next (nightly-next-tick.yml), so a skip here never means NIGHTLY NEXT skipped.
+            core.notice(`Classic main nightly (not NIGHTLY NEXT, which nightly-next-tick.yml on feat-cmux-next builds): ${decisionReason}`);
 
             const shouldPublish = !seedOnly && (isMainRef || isRcRef) && !buildOnly && !fastBuild;
             const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
@@ -842,6 +867,9 @@ jobs:
             core.setOutput('short_sha', headSha.slice(0, 7));
             core.setOutput('published_sha', publishedSha || '');
             core.setOutput('should_publish', shouldPublish ? 'true' : 'false');
+            // A false build/publish decision must never disappear as a green, unexplained run.
+            // The final publication-outcome job consumes this value and fails closed when it is empty.
+            core.setOutput('skip_reason', appBuildSelected && shouldPublish ? '' : decisionReason);
             core.summary
               .addHeading(`${channelIdentity.releaseName} build decision`)
               .addTable([
@@ -899,10 +927,13 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.promote_nightly_next_sha != '' && github.ref == 'refs/heads/main' && github.repository == 'manaflow-ai/cmux' && (contains(inputs.promote_nightly_next_sha, 'tick:') || github.triggering_actor != 'github-actions[bot]')
     # Holds only the release App credentials (CMUX_RELEASE_APP_*).
     environment: nightly-next-promote
-    # A literal Blacksmith label that no variable can move: main's guards keep a job holding the release App key
-    # on an ephemeral Blacksmith VM (signing-keychain rule, fork runner routing, no self-hosted or GitHub-hosted
-    # runner). Moving it to the trusted signing Mac (#46978) needs those guards changed first.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    # The one-job secret JIT VM on every attempt, a literal no variable can move. It holds the release App key, so
+    # it never takes cmux-need-secret-nightly, which hosts that never hold the release key also serve
+    # (tests/test_ci_secret_jobs_secret_jit.py test_release_jobs_take_only_the_secret_jit_label).
+    # The tick's route (nightly-next-tick.yml): a re-run takes Blacksmith (Leo, 2026-12-08: "why cant we just use
+    # more blacksmith and namepsace to unstuck these NOW"); on 2026-12-08 promote run 47985650619 queued here on the
+    # starved JIT label and held this group while the feed stood 2 hours behind.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}
     # One header-directed quota-reset wait (at most 65m), then the guard/move.
     timeout-minutes: 90
     permissions:
@@ -921,12 +952,44 @@ jobs:
     env:
       # A nightly delivery job waits through one whole hourly API reset (3600s + 300s) rather
       # than lose the night's build; then it fails loud (scripts/ci/gh_budget_wait.sh).
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_BUDGET_WAIT_MAX_SECONDS: "3900"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
       # GitHub 5xx under the job's GH_BUDGET_WAIT_MAX_SECONDS, then fails loud.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Checkout the GitHub API wait (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          sparse: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
       - name: Checkout the GitHub API wait
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -940,7 +1003,23 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
 
+      - name: Checkout the promote guard from main (host git mirror)
+        id: mirror-2
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: |
+            scripts/ci/promote-nightly-next.mjs
+            scripts/ci/nightly_next_train.py
+            scripts/ci/signing-runner-claim.sh
+            scripts/ci/app_spend_mark.py
+            .github/release-surface.txt
+            .github/actions/app-token-spread/
       - name: Checkout the promote guard from main
+        if: steps.mirror-2.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -949,6 +1028,7 @@ jobs:
             scripts/ci/promote-nightly-next.mjs
             scripts/ci/nightly_next_train.py
             scripts/ci/signing-runner-claim.sh
+            scripts/ci/app_spend_mark.py
             .github/release-surface.txt
             .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
@@ -957,9 +1037,50 @@ jobs:
       - name: Claim the whole Mac for the release App key
         run: bash scripts/ci/signing-runner-claim.sh
 
-      # Reads in the promotion decision use the quota-isolated route App when
-      # available. The release App below still owns the protected branch move;
-      # this token has read-only permissions and cannot publish anything.
+
+      # No promote read runs on one token alone (tests/test_nightly_promote_token_pools.py).
+      # Each token below is its own installation pool, primary first; a read refused for the
+      # rate limit goes out again at once on the next one (promote-nightly-next.mjs
+      # budgetRequest), and only the last one refused waits (bounded) for a reset. The
+      # primary is the release App's own pool: it shares it only with the release path
+      # (nightly publish, the train, notarization resume, dev-daily's release job), not
+      # with the PR checks that spend the glaeda-route pool or the reconcilers that spend
+      # cmux-bot's (a spent shared pool stopped a promotion on 2026-11-17, 01:24Z). This
+      # token is Contents read only: this repository is public, so the guard's run, job,
+      # annotation and pull request reads need no other permission, and a read it is
+      # refused goes to the spare. The write token below is minted separately.
+      - name: Mint the release App read token for the decision
+        id: release-read-token
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+
+      # The spare: the cmux-bot App's pool (cmux#44171's GH_TOKEN_SPARE).
+      - name: Mint the cmux-bot spare read token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-checks: read
+          permission-contents: read
+          permission-pull-requests: read
+
+      # The second spare: the quota-isolated route App, read-only. The release
+      # App below still owns the protected branch move; this token cannot
+      # publish anything. github.token is the last token in the chain.
       - name: Mint the quota-isolated read token
         id: read-token
         if: vars.GLAEDA_ROUTE_APP_ID != ''
@@ -981,6 +1102,17 @@ jobs:
           # No skip-token-revoke: checks:read is outside the narrow read set that may stay
           # unrevoked (tests/test_glaeda_route_app_budget.py), so the post step revokes it.
 
+      # The cmux-bot installation's hour before this job spends any of it (GET /rate_limit is free), as an
+      # `app-spend-pool:` line HQ's spend publisher sums. No floor: cmux-bot is a spare here, and the chain
+      # already moves a refused read to the next pool (scripts/ci/app_spend_mark.py).
+      - name: Read the cmux-bot budget before this job
+        id: app-spend
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py start nightly/promote-nightly-next
+
       - name: Decide the promotion
         id: decide
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -992,13 +1124,21 @@ jobs:
           SPARE_READ_TOKEN: ${{ steps.read-token.outputs.token && github.token || '' }}
           DEBOUNCE: ${{ inputs.promote_nightly_next_debounce && 'true' || 'false' }}
           MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_NEXT_MIN_INTERVAL_HOURS || '2' }}
+          # The tick gap (guard.tickGapWait): the fast-pass cadence, the shorter of the rolling rule's two.
+          TICK_GAP_MINUTES: ${{ vars.NIGHTLY_NEXT_TICK_GAP_MINUTES || '5' }}
+          GH_TOKEN_PRIMARY: ${{ steps.release-read-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARE_ROUTE: ${{ steps.read-token.outputs.token }}
+          GH_TOKEN_FALLBACK: ${{ github.token }}
         with:
-          github-token: ${{ steps.read-token.outputs.token || github.token }}
+          github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token || steps.read-token.outputs.token || github.token }}
           script: |
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: process.env.SPARE_READ_TOKEN ? getOctokit(process.env.SPARE_READ_TOKEN) : undefined });
             const fs = require('fs');
             const guard = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/promote-nightly-next.mjs`);
-            github.hook.wrap('request', guard.quotaResetRetry({ core }));
+            // `github` is the chain's first token; a refused read moves to the next at once.
+            const spares = guard.readTokens(process.env).slice(1).map((token) => getOctokit(token));
+            github.hook.wrap('request', guard.budgetRequest({ core, spares }));
             const { owner, repo } = context.repo;
             // The dispatch already has its maximum of inputs, so a dry run is
             // the "dry-run:" prefix on the SHA, and the 30-minute tick's
@@ -1013,6 +1153,7 @@ jobs:
               surfaceText: fs.readFileSync(`${process.env.GITHUB_WORKSPACE}/.github/release-surface.txt`, 'utf8'),
               debounce: process.env.DEBOUNCE === 'true',
               minIntervalHours: Number(process.env.MIN_INTERVAL_HOURS),
+              minGapMinutes: Number(process.env.TICK_GAP_MINUTES),
               // G1' for a train commit: main's train script rebuilds its tree.
               verifyTrain: guard.trainVerifier(`${process.env.GITHUB_WORKSPACE}/scripts/ci/nightly_next_train.py`, { cwd: process.env.GITHUB_WORKSPACE }),
             });
@@ -1047,12 +1188,22 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.decide.outputs.decision }}
+          GH_TOKEN_PRIMARY: ${{ steps.release-read-token.outputs.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
+          GH_TOKEN_SPARE_ROUTE: ${{ steps.read-token.outputs.token }}
+          GH_TOKEN_FALLBACK: ${{ github.token }}
         with:
+          # The compare-and-swap read goes through the same token chain (never memoized: it
+          # must see nightly-next now). The write is the release App's alone: only it may
+          # move the protected branch, and its pool is the one the reads above spare.
+          github-token: ${{ steps.release-read-token.outputs.token || steps.cmux-bot-token.outputs.token || steps.read-token.outputs.token || github.token }}
           script: |
             // GITHUB_TOKEN reads here; the release App's own budget is the spare (run 45112291910 waited 737 s on one read).
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core, spare: getOctokit(process.env.APP_TOKEN) });
             const guard = await import(`${process.env.GITHUB_WORKSPACE}/scripts/ci/promote-nightly-next.mjs`);
             const { owner, repo } = context.repo;
+            const spares = guard.readTokens(process.env).slice(1).map((token) => getOctokit(token));
+            github.hook.wrap('request', guard.budgetRequest({ core, spares, memo: false }));
             const writer = getOctokit(process.env.APP_TOKEN);
             // This token has its own client; the read client's hook does not cover it.
             if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github: writer, core });
@@ -1076,6 +1227,17 @@ jobs:
   # request's, or the waiter is already approved) never enters. When the guard
   # could not read the other requests, the job waited in its own group and
   # cancelled nothing. The guard no longer reads this job.
+
+      # This job's spend: the pool again and the difference from the reading above (an upper bound, since
+      # every job holding a cmux-bot token spends the same pool).
+      - name: Read the cmux-bot budget after this job
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: python3 scripts/ci/app_spend_mark.py end nightly/promote-nightly-next
+
   await-release-surface-ack:
     name: nightly-next promotion ${{ needs.promote-nightly-next.outputs.sha }} from ${{ needs.promote-nightly-next.outputs.current || 'none' }}
     needs: promote-nightly-next
@@ -1084,7 +1246,7 @@ jobs:
     # if: (needs.promote-nightly-next.outputs.action == 'needs-ack' || needs.promote-nightly-next.outputs.action == 'promote') && needs.promote-nightly-next.outputs.dry_run != 'true'
     if: false
     environment: ${{ needs.promote-nightly-next.outputs.action == 'needs-ack' && 'release-surface-ack' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 5
     permissions: {}
     concurrency:
@@ -1111,7 +1273,7 @@ jobs:
     # Holds only the release App credentials (CMUX_RELEASE_APP_*). The approval
     # was given to release-surface-ack on this run; guard.approvedBy() reads it.
     environment: nightly-next-promote
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 70
     permissions:
       contents: read
@@ -1130,7 +1292,38 @@ jobs:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
       # GitHub 5xx under the job's GH_BUDGET_WAIT_MAX_SECONDS, then fails loud.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Checkout the GitHub API wait (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          sparse: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
       - name: Checkout the GitHub API wait
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1144,7 +1337,20 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
 
+      - name: Checkout the promote guard from main (host git mirror)
+        id: mirror-2
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: |
+            scripts/ci/promote-nightly-next.mjs
+            scripts/ci/nightly_next_train.py
+            .github/release-surface.txt
       - name: Checkout the promote guard from main
+        if: steps.mirror-2.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -1657,14 +1863,14 @@ jobs:
   # Unreadable: the pinned pair, as before. Never another owned label (this build holds the cache
   # writer keys). Every step continues on error and their budgets fit the job's, so it ends green and
   # the jobs after build-nightly-app (implicit success() over the needs chain) are never skipped for it.
-  # Attempt 1 runs on cmux-gcp-nightly-jit-x64, a Linux label only nightly workflows ask for, served only by
+  # Attempt 1 runs on cmux-need-secret-nightly, a Linux label only nightly workflows ask for, served only by
   # one-job JIT VMs that cmuxterm-hq's gha-runners keeps idle ahead of the nightly (Blacksmith's trust, so the App
   # key may go there; pick-classic-prepare-runner too). On Blacksmith this job waited 56 min behind about 2,500
-  # PR runs (run 44627211268). The key-free Linux control jobs take cmux-gcp-nightly-x64. A re-run takes Blacksmith.
+  # PR runs (run 44627211268). The key-free Linux control jobs take cmux-need-xl. A re-run takes Blacksmith.
   pick-nightly-app-runner:
     needs: decide
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: 15
     permissions:
       # The queue janitor's pool snapshot (an artifact).
@@ -1673,6 +1879,8 @@ jobs:
     outputs:
       trusted: ${{ steps.pick.outputs.trusted }}
       cloud: ${{ steps.pick.outputs.cloud }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. The host's cmux mirror holds this
       # commit, so the step below reads it with no network; no ready mirror, a missing commit or any failure
@@ -1802,6 +2010,7 @@ jobs:
     # build, not only a warm one.
     timeout-minutes: 90
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
@@ -2231,8 +2440,35 @@ jobs:
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # The attest action calls the API with the job's token on its own, outside the gh budget wait above. A
+      # refusal for the installation's rate limit failed a whole NIGHTLY after its build was done
+      # ("Failed to persist attestation: API rate limit exceeded for installation"). One refusal now pauses
+      # 15 min, with no API call, and attests again; a second failure still fails the job.
       - name: Attest immutable SSH daemon assets
+        id: attest_daemon
         if: needs.decide.outputs.build_only != 'true'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
+        with:
+          subject-path: remote-daemon-assets/cmuxd-remote-*
+
+      - name: Pause before attesting again
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
+        # A fixed 15 min was not enough: run 47972178136 (1c88fdfdf, 12-08) was refused at 02:43Z and again at
+        # 02:58Z, inside the same rate-limit hour, and the built NIGHTLY failed. The repo's budget wait
+        # (gh_budget_wait.sh --reserve, which honors the job's deadline) holds until the job token's core budget is
+        # back; when it returns at once (the budget reads healthy or is unreadable), the old 15 min pause stands.
+        timeout-minutes: 42
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "2400"
+        run: |
+          started=$SECONDS
+          bash scripts/ci/gh_budget_wait.sh --reserve 100 || true
+          if (( SECONDS - started < 60 )); then sleep 900; fi
+
+      - name: Attest immutable SSH daemon assets (again)
+        if: needs.decide.outputs.build_only != 'true' && steps.attest_daemon.outcome == 'failure'
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with:
           subject-path: remote-daemon-assets/cmuxd-remote-*
@@ -2303,7 +2539,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLASSIC_NIGHTLY_MINI != '' && github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-x64' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), fromJSON(vars.RUNNER_POOLS || '{}').linux_2) && fromJSON(vars.RUNNER_POOLS || '{}').linux_2 || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-xl' || github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-need-secret' }}
     permissions:
       contents: read
     timeout-minutes: ${{ vars.CI_CLASSIC_NIGHTLY_MINI != '' && 150 || 30 }}
@@ -2396,7 +2632,10 @@ jobs:
           # actions/checkout is depth 1 here, so a bare `git log -1 -- cmux-tui` would answer
           # HEAD. The resolver deepens as needed and may bundle the newest *published*
           # client when the latest cmux-tui commit has no artifacts yet (it warns when it does).
-          cmux_tui_commit="$(./scripts/ci/resolve-cmux-tui-client-commit.sh --max-fallback 5)"
+          # A bounded ancestry walk can miss the last published client during a
+          # long publisher outage. latest/ is advanced only after its payload,
+          # so the nightly can keep moving with that last-known-good build.
+          cmux_tui_commit="$(./scripts/ci/resolve-cmux-tui-client-commit.sh --max-fallback 5 --fallback-latest)"
           [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]]
           echo "commit=$cmux_tui_commit" >> "$GITHUB_OUTPUT"
 
@@ -2414,7 +2653,7 @@ jobs:
     needs: [decide, build-nightly-app]
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLASSIC_NIGHTLY_MINI != '' && github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-x64' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), fromJSON(vars.RUNNER_POOLS || '{}').linux_2) && fromJSON(vars.RUNNER_POOLS || '{}').linux_2 || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-xl' || github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-need-secret' }}
     timeout-minutes: ${{ vars.CI_CLASSIC_NIGHTLY_MINI != '' && 128 || 8 }}
     permissions:
       # The queue janitor's pool snapshot (an artifact).
@@ -2481,7 +2720,7 @@ jobs:
   pick-classic-prepare-runner:
     needs: [decide, build-nightly-app]
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *') && needs.decide.outputs.build_only != 'true'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: 8
     permissions:
       contents: read
@@ -2959,16 +3198,40 @@ jobs:
       # "npm: command not found" and turned nightly red. setup-node makes the job
       # self-sufficient on any runner instead of assuming a preinstalled npm.
       - name: Set up Node
+        # Why: setup-node fails when the GitHub manifest is rate limited and the nodejs.org
+        # fallback drops (nightly run 48681600703); the next step installs node then.
+        continue-on-error: true
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "20"
+          node-version: "20.20.2"
+
+      - name: Check node is on PATH
+        timeout-minutes: 12
+        run: bash scripts/ci/ensure-setup-node.sh 20.20.2
 
       - name: Install build deps
         run: |
           CMUX_NODE_BIN="$(command -v node)"
+          # Native create-dmg dependencies use node-gyp. Reuse setup-node's
+          # headers so a transient nodejs.org outage cannot strand signing.
+          CMUX_NODE_DIR="$(cd "$(dirname "$CMUX_NODE_BIN")/.." && pwd)"
+          if [ -f "$CMUX_NODE_DIR/include/node/node.h" ]; then
+            export npm_config_nodedir="$CMUX_NODE_DIR"
+          fi
           export npm_config_prefix="$RUNNER_TEMP/npm-global"
+          # node-gyp builds create-dmg's fs-xattr against this Node's own headers, not a nodejs.org download (a timeout there failed Nightly macOS build, runs 48696664699 and 48707998315).
+          node_prefix="$(dirname "$(dirname "$(node -p process.execPath)")")"; [[ ! -f "$node_prefix/include/node/common.gypi" ]] || export npm_config_nodedir="$node_prefix"
           mkdir -p "$npm_config_prefix"
-          npm install --global "create-dmg@${CREATE_DMG_VERSION}"
+          # Why: node-gyp compiles create-dmg's fs-xattr and, without nodedir, downloads node's
+          # headers from nodejs.org; that fetch failing turned nightly run 48704193059 red. The
+          # node install already ships include/node, so point node-gyp at it, and retry npm.
+          npm_config_nodedir="$(dirname "$(dirname "$CMUX_NODE_BIN")")"
+          export npm_config_nodedir
+          for attempt in 1 2 3; do
+            npm install --global "create-dmg@${CREATE_DMG_VERSION}" && break
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep $((attempt * 15))
+          done
           wrapper_dir="$RUNNER_TEMP/create-dmg-wrapper"
           mkdir -p "$wrapper_dir"
           cat > "$wrapper_dir/create-dmg" <<EOF
@@ -3773,9 +4036,10 @@ jobs:
     # Apple accepts every exact DMG. This job remains only for private branch
     # artifacts, where no Apple ticket or release publication is involved.
     if: needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.should_publish != 'true' && (github.event_name != 'schedule' || github.event.schedule == '2,17,32,47 * * * *' || github.event.schedule == '5 8 * * *')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 30
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
       NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
       CHANNEL: ${{ needs.decide.outputs.channel }}
@@ -4171,7 +4435,7 @@ jobs:
     needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, resolve-nightly-cmux-tui-client, prepare-nightly-variant, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly]
     if: always() && needs.decide.outputs.should_publish == 'true' && (contains(needs.*.result, 'failure') || needs.publish-nightly.outputs.tag_status == 'stale')
     # Mini mode runs this keyless job on the Linux lane VM, every attempt: it needs no Mac (Leo: free the Macs).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLASSIC_NIGHTLY_MINI != '' && github.ref == 'refs/heads/main' && 'cmux-gcp-nightly-x64' || github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || contains(fromJSON('["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), fromJSON(vars.RUNNER_POOLS || '{}').linux_2) && fromJSON(vars.RUNNER_POOLS || '{}').linux_2 || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.ref == 'refs/heads/main' && 'cmux-need-xl' || github.run_attempt == 1 && 'cmux-need-xl' || 'cmux-need-secret' }}
     permissions:
       contents: read
       issues: write
@@ -4286,3 +4550,38 @@ jobs:
               // commit, which supersedes nothing), unless a newer publication already did.
               releaseTag: process.env.CHANNEL_RELEASE_TAG,
             });
+
+  # GitHub treats a graph made entirely of successful and skipped jobs as a successful run. Keep
+  # that from hiding a missed nightly: every non-publication must carry decide's explicit reason,
+  # while a normal publishing build records the notarization continuation handoff. This job is the
+  # final fail-closed witness and exposes the result for API consumers as well as in the summary.
+  publication-outcome:
+    needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly, report-nightly-failure]
+    if: "!cancelled()"
+    timeout-minutes: 5
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    permissions: {}
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
+      skip_reason: ${{ steps.outcome.outputs.skip_reason }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/nightly_publication_outcome.py
+          sparse-checkout-cone-mode: false
+      - name: Require a publication or an allowed skip
+        id: outcome
+        env:
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          SHOULD_BUILD: ${{ needs.decide.outputs.should_build }}
+          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          DECIDE_SKIP_REASON: ${{ needs.decide.outputs.skip_reason }}
+          BUILD_RESULT: ${{ needs.build-nightly-app.result }}
+          SIGN_RESULT: ${{ needs.build-sign-notarize-nightly.result }}
+          VERIFY_RESULT: ${{ needs.verify-signed-nightly.result }}
+          PUBLISH_RESULT: ${{ needs.publish-nightly.result }}
+          TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status }}
+          PROBE_MODE: ${{ inputs.probe_mode || 'off' }}
+          PROMOTE_SHA: ${{ inputs.promote_nightly_next_sha || '' }}
+        run: python3 scripts/ci/nightly_publication_outcome.py

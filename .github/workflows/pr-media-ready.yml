@@ -1,0 +1,49 @@
+name: PR media on ready for review
+
+# A draft gets no media from its CI runs (pr_media.py plan), and CI starts no run when a draft is marked ready.
+# Its first CI run after that was often a label event's (ready-to-land, say), and pr-media.yml now starts no
+# Pick tours job for a label-event CI run (ci.yml's run-name ends `;trigger=label`). So marking a same-repository
+# pull request ready dispatches pr-media.yml for it, as `gh workflow run pr-media.yml -f pr=<n>` does: the plan
+# reads the head's latest CI run, and waits for one still running. Nothing from the pull request is checked out
+# or run here: the job reads the event and calls the dispatch API, on a one-job pull request control VM.
+on:
+  pull_request_target:
+    types: [ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: pr-media-ready-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  dispatch:
+    if: ${{ github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_QUOTA_HOLD != '1' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate-control' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: pull_request_target with an actions-write token
+    timeout-minutes: 3
+    permissions:
+      actions: write # dispatch pr-media.yml
+    steps:
+      - name: Dispatch PR media for the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          REF: ${{ github.event.repository.default_branch }}
+        # Media is best-effort: an installation API rate limit (HTTP 403/429) must not turn the pull request red.
+        # One dispatch, no retry loop (the polling guard refuses loops on GitHub calls): limited, warn and pass.
+        # Any other error still fails.
+        run: |
+          if out=$(gh workflow run pr-media.yml --repo "$REPO" --ref "$REF" -f pr="$PR" 2>&1); then
+            printf '%s\n' "$out"
+            exit 0
+          fi
+          printf '%s\n' "$out"
+          case "$out" in
+            *"rate limit"*|*"HTTP 429"*)
+              echo "::warning::PR media not dispatched for #$PR: API rate limit for this installation. Rerun: gh workflow run pr-media.yml -f pr=$PR" ;;
+            *) exit 1 ;;
+          esac

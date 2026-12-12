@@ -85,6 +85,15 @@ class IOSSimulatorWorkflowTests(unittest.TestCase):
         )
         self.assertIn("selected_tests_passed_despite_xcodebuild_status", consumer)
 
+    def test_default_lane_skips_post_run_diagnostics_collection(self) -> None:
+        # The unfiltered default lane spent 600 s after every passing run in
+        # "Failure collecting diagnostics from simulator: Timed out after
+        # 600.0 seconds", which pushed slow hosts past the 25 min job ceiling.
+        consumer = job_block("ios-simulator")
+        skip_ui = consumer.index("XCODEBUILD_ARGS+=(-skip-testing:cmuxUITests)")
+        default_lane = consumer[consumer.rindex("else\n", 0, skip_ui) : consumer.index("fi\n", skip_ui)]
+        self.assertIn("-collect-test-diagnostics never", default_lane)
+
     def test_focused_family_and_package_only_routing(self) -> None:
         producer = job_block("ios-simulator-build")
         consumer = job_block("ios-simulator")

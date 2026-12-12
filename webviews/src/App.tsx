@@ -19,6 +19,7 @@ import {
 import {
   deleteComment as bridgeDeleteComment,
   diffCommentsBridgeAvailable,
+  openFileInEditor,
   saveComment as bridgeSaveComment,
 } from "./comments/bridge";
 import { CommentComposer } from "./comments/CommentComposer";
@@ -844,6 +845,9 @@ export function App({ config, initialStatus }: ConfigProps) {
                       item={item as DiffItem}
                       label={label}
                       onLoadDiff={() => dispatch({ type: "expand-item", itemId: item.id })}
+                      onOpenInEditor={bridgeAvailable && commentRepoRoot != null
+                        ? (path) => { void openFileInEditor(commentRepoRoot, path).catch(() => {}); }
+                        : null}
                       onToggleViewed={() => toggleViewed(item.id)}
                       viewedState={viewedStateOf(item as DiffItem)}
                     />
@@ -1076,21 +1080,27 @@ function useViewedFilesBootstrap(scope: ViewedScope | null, dispatch: React.Disp
  * large badge with a "Load diff" button while such a file is still collapsed.
  * Clicks stop propagating so Pierre's own header collapse toggle stays put.
  */
-function FileReviewControls({
+export function FileReviewControls({
   item,
   label,
   onLoadDiff,
+  onOpenInEditor,
   onToggleViewed,
   viewedState,
 }: {
   item: DiffItem;
   label: DiffViewerLabelResolver;
   onLoadDiff: () => void;
+  onOpenInEditor: ((path: string) => void) | null;
   onToggleViewed: () => void;
   viewedState: ViewedFileState;
 }) {
   const reason = item.fileDiff?.cmuxDeferredReason as DeferredDiffReason | undefined;
   const viewed = viewedState === "viewed";
+  // Deleted files have nothing left on disk to open.
+  const editorPath = onOpenInEditor != null && item.fileDiff != null && item.fileDiff.type !== "deleted"
+    ? fileDiffEditorPath(item.fileDiff)
+    : null;
   return (
     <span className="file-review-controls" data-viewed-state={viewedState}>
       {reason != null ? (
@@ -1127,6 +1137,85 @@ function FileReviewControls({
         <span className="file-review-checkbox" aria-hidden="true">{viewed ? <Icon name="check" /> : null}</span>
         <span className="file-review-viewed-label">{label("viewed")}</span>
       </button>
+      {editorPath != null && onOpenInEditor != null ? (
+        <FileActionsMenu label={label} onOpenInEditor={() => onOpenInEditor(editorPath)} />
+      ) : null}
+    </span>
+  );
+}
+
+function fileDiffEditorPath(fileDiff: any): string | null {
+  const path = fileDiff.name ?? fileDiff.newName;
+  return typeof path === "string" && path !== "" ? path : null;
+}
+
+/**
+ * Per-file "File actions" menu in the diff header. Holds file-level actions
+ * that act outside the viewer (today: Open in editor, via the user's preferred
+ * editor on the native side).
+ */
+function FileActionsMenu({
+  label,
+  onOpenInEditor,
+}: {
+  label: DiffViewerLabelResolver;
+  onOpenInEditor: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLSpanElement | null>(null);
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key !== "Escape") {
+        return;
+      }
+      if (event.type === "pointerdown" && rootRef.current?.contains(event.target as Node)) {
+        return;
+      }
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", close, true);
+    document.addEventListener("keydown", close, true);
+    return () => {
+      document.removeEventListener("pointerdown", close, true);
+      document.removeEventListener("keydown", close, true);
+    };
+  }, [open]);
+  return (
+    <span className="file-actions" ref={rootRef}>
+      <button
+        type="button"
+        className="file-actions-button"
+        title={label("fileActions")}
+        aria-label={label("fileActions")}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((value) => !value);
+        }}
+      >
+        <Icon name="dots" />
+      </button>
+      {open ? (
+        <span className="file-actions-menu" role="menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            onClick={(event) => {
+              event.stopPropagation();
+              setOpen(false);
+              onOpenInEditor();
+            }}
+          >
+            <Icon name="external" />
+            <span className="menu-label">{label("openInEditor")}</span>
+          </button>
+        </span>
+      ) : null}
     </span>
   );
 }

@@ -47,6 +47,51 @@ def make_private_dir() -> Path:
     return path
 
 
+def _cwd_of_each_process() -> dict[int, str]:
+    """pid -> cwd for this user's processes: /proc where there is one, else lsof (macOS), bounded."""
+    proc = Path("/proc")
+    found: dict[int, str] = {}
+    if (proc / "self/cwd").exists():
+        for entry in proc.iterdir():
+            if entry.name.isdigit():
+                with _suppress():
+                    found[int(entry.name)] = os.readlink(entry / "cwd")
+        return found
+    try:
+        out = subprocess.run(["/usr/sbin/lsof", "-n", "-P", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"],
+                             capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return found
+    pid = None
+    for line in out.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid = int(line[1:])
+        elif line.startswith("n") and pid is not None:
+            found[pid] = line[1:]
+    return found
+
+
+def end_processes_in(directory: Path) -> list[int]:
+    """SIGKILL this user's processes whose working directory is DIRECTORY or below it, and return their pids.
+    The fuzz sandbox is a 0700 directory of this user's own (_make_sandbox checks), so a process working there
+    is one this session's app started: its pty shells. Each is a session leader of its own, so ending the app
+    leaves them, and a login shell whose tty was revoked can spin at full CPU for days (build Macs, 2026-11-29:
+    9 of them, cwd /private/tmp/cmux-fuzz-home-fuzz, PPID 1). Owner by cwd, never by name; this process and its
+    ancestors are kept."""
+    root = os.path.realpath(directory)
+    keep = {os.getpid(), os.getppid(), 1}
+    ended: list[int] = []
+    for pid, cwd in _cwd_of_each_process().items():
+        if pid in keep or not (cwd == root or cwd.startswith(root + os.sep)):
+            continue
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            continue
+        ended.append(pid)
+    return sorted(ended)
+
+
 class AppSession:
     def __init__(self, app: Path, *, tag: str = "fuzz", workdir: Path, socket_path: str | None = None,
                  debug_log: Path | None = None):
@@ -190,6 +235,7 @@ class AppSession:
             self._last_returncode = self._proc.returncode
         self._proc = None
         self.pid = None
+        end_processes_in(self.sandbox)
         self.dismiss_reporters()
 
     def close(self) -> None:
@@ -209,6 +255,8 @@ class AppSession:
             if command == str(self.executable) and pid.isdigit() and int(pid) != os.getpid():
                 with _suppress():
                     os.kill(int(pid), signal.SIGKILL)
+        # And the shells those instances (or this session's) left working in the sandbox.
+        end_processes_in(self.sandbox)
         self.dismiss_reporters()
 
     @staticmethod

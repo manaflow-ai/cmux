@@ -21,6 +21,9 @@ describe("provision-next-plans.sh (the cmux NEXT Stripe catalog)", () => {
       expect(row[4]).toContain(`${offer.largestMachine.vcpus} vCPU and ${offer.largestMachine.memoryGib} GB RAM with a ${offer.maxDiskGib} GB disk`);
       expect(row[4]).toContain(`${offer.includedMachineMinutes.toLocaleString("en-US")} machine minutes included each month`);
     }
+    expect(rows[0]![4]).toContain("(37.5 hours on the standard machine)");
+    expect(rows[1]![4]).toContain("(937 hours on the standard machine)");
+    expect(rows[2]![4]).toContain("(3,750 hours on the standard machine)");
   });
 
   test("a live write needs the explicit confirmation", async () => {
@@ -49,7 +52,7 @@ cat >/dev/null
 printf '%s\\n' "$*" >> "${root}/calls.log"
 case "$*" in
   *"/products/search"*) cat "${root}/products.json" ;;
-  *"lookup_keys"*"cmux-next-plus-monthly-20"*) cat "${root}/prices.json" ;;
+  *"lookup_keys"*"cmux-next-plus-monthly-10"*) cat "${root}/prices.json" ;;
   *"lookup_keys"*) echo '{"data":[]}' ;;
   *"-X POST"*"/prices"*) echo '{"id":"price_new"}' ;;
   *) echo '{"id":"prod_existing"}' ;;
@@ -69,7 +72,7 @@ esac
 
 const goodPrice = (over: Record<string, unknown> = {}) => ({
   id: "price_ok",
-  unit_amount: 2000,
+  unit_amount: 1000,
   product: { id: "prod_existing", metadata: { app: "cmux", plan: "next_plus" } },
   active: true,
   currency: "usd",
@@ -102,17 +105,17 @@ describe("provision-next-plans.sh against Stripe (a fake one)", () => {
   test("a dashboard-made Price is reused with its own Product even before search finds it: no second Product", async () => {
     const out = await runAgainstFakeStripe(goodPrice(), ["test", "--apply"], false);
     expect(out.calls).not.toContain("Idempotency-Key: cmux-next-test-v1-product-next_plus");
-    expect(out.stderr).toContain("price price_ok (cmux-next-plus-monthly-20, 2000 cents a month) is current on product prod_existing");
+    expect(out.stderr).toContain("price price_ok (cmux-next-plus-monthly-10, 1000 cents a month) is current on product prod_existing");
     expect(out.stdout).toContain("STRIPE_PRICE_NEXT_PLUS_MONTHLY=price_ok");
   });
 
   test("a matching Price is current for Plus; creates carry a stable Idempotency-Key", async () => {
     const out = await runAgainstFakeStripe(null);
     expect(out.status).toBe(0);
-    expect(out.calls).toContain("Idempotency-Key: cmux-next-test-v1-price-cmux-next-plus-monthly-20");
+    expect(out.calls).toContain("Idempotency-Key: cmux-next-test-v1-price-cmux-next-plus-monthly-10");
     expect(out.calls).toContain("Idempotency-Key: cmux-next-test-v1-price-cmux-next-max-monthly-200");
     expect(out.stdout).toContain("STRIPE_PRICE_NEXT_PLUS_MONTHLY=price_new");
     const current = await runAgainstFakeStripe(goodPrice(), ["test"]);
-    expect(current.stderr).toContain("price price_ok (cmux-next-plus-monthly-20, 2000 cents a month) is current on product prod_existing");
+    expect(current.stderr).toContain("price price_ok (cmux-next-plus-monthly-10, 1000 cents a month) is current on product prod_existing");
   });
 });

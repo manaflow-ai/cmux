@@ -23,7 +23,7 @@ if [ -x "$helper" ]; then
     2) echo "take-canonical-root: controller holds a different root; canonical-root export is required" >&2; exit 1 ;;
     *) echo "take-canonical-root: could not hold a canonical root (helper exit $status)" >&2; exit 1 ;;
   esac
-elif [[ "${CMUX_PRODUCT_RUNNER:-}" == glaeda-* ]]; then
+elif [[ "${CMUX_PRODUCT_RUNNER:-}" == glaeda-* || "${CMUX_PRODUCT_RUNNER:-}" == mac-* ]]; then
   echo "take-canonical-root: owned runner has no Glaeda root helper" >&2
   exit 1
 fi

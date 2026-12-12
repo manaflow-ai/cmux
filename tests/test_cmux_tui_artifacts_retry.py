@@ -15,6 +15,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/cmux_tui_artifacts_retry.py"
@@ -37,7 +38,7 @@ def job(job_id, conclusion):
 
 def started(job_id, conclusion):
     """A job a runner took: it has a runner name and steps."""
-    return {**job(job_id, conclusion), "runner_name": "cmux-gcp-lane-build-x64-3", "runner_id": 41,
+    return {**job(job_id, conclusion), "runner_name": "cmux-need-l-3", "runner_id": 41,
             "steps": [{"name": "Set up job", "conclusion": "success"}]}
 
 
@@ -200,7 +201,7 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(cancelled.action, "skip")
 
     def test_a_run_cancelled_before_a_runner_took_it_is_retried(self):
-        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-gcp-lane-build-x64 from
+        # 2026-11-19, run 44445358522 (a6082e85): its tree preflight queued on cmux-need-l from
         # 02:34Z, the queue janitor cancelled it at 04:33Z with no runner, and nothing reran it, so the commit
         # never got a manifest or the mac-live.json `cmux app try` reads. The rerun is attempt 2 (Blacksmith).
         preflight = {**job(99, "cancelled"), "name": "cmux-tui tree preflight", "runner_name": "", "steps": []}
@@ -258,9 +259,6 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(retry.decide(run(conclusion="cancelled"), [job(2, "cancelled")], {}).action, "skip")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
 COMPILE_LOG = ("2026-11-23T20:45:31.0255786Z error[E0599]: no method named `lock_or_recover` found for struct `ChatLocks`\n"
                "2026-11-23T20:45:31.0263638Z error: could not compile `acpmux` (lib) due to 1 previous error\n")
 LEG = {"id": 5, "name": "build / build aarch64-unknown-linux-musl", "conclusion": "failure"}
@@ -292,10 +290,95 @@ class CompileErrorTests(unittest.TestCase):
     def test_main_holds_a_compile_red_run(self):
         self.assertEqual(self._main(COMPILE_LOG), [])
 
+    def test_main_holds_compile_red_when_shell_echo_mentions_a_runner_fault(self):
+        echoed_script = (
+            "2026-12-01T17:23:23.2661000Z ##[group]Run cargo build\n"
+            "2026-12-01T17:23:23.2672297Z \x1b[36;1m# rustc was SIGKILLed in an earlier run\x1b[0m\n"
+            "2026-12-01T17:23:23.2679000Z ##[endgroup]\n"
+        )
+        self.assertEqual(self._main(echoed_script + COMPILE_LOG), [])
+
     def test_main_reruns_a_runner_fault_or_unreadable_log(self):
-        for text in ("error: process didn't exit successfully (signal: 9, SIGKILL)\n", None):
+        killed = "error: process didn't exit successfully (signal: 9, SIGKILL)\n"
+        for text in (killed, COMPILE_LOG + killed, None):
             with self.subTest(text=text):
                 self.assertEqual(self._main(text), ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
+    def test_main_reruns_a_runner_fault_after_a_truncated_step_header(self):
+        interrupted_header = (
+            "2026-12-01T17:23:23.2661000Z ##[group]Run cargo build\n"
+            "2026-12-01T17:23:23.2672297Z \x1b[36;1mcargo build\x1b[0m\n"
+        )
+        for message in ("The runner was killed", "  The runner was killed",
+                        "##[error]The runner was killed", "##[error]\x1b[36;1mThe runner was killed\x1b[0m"):
+            with self.subTest(message=message):
+                killed = f"2026-12-01T17:23:23.2679000Z {message}\n"
+                self.assertEqual(self._main(COMPILE_LOG + interrupted_header + killed),
+                                 ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
+
+class RateLimitTests(unittest.TestCase):
+    """11-29 run 46307670379: the first GET died on a 403 with 0 of 5000 left and a reset two minutes off."""
+
+    @staticmethod
+    def refusal(code=403, **headers):
+        import email.message
+        import io
+        import urllib.error
+        msg = email.message.Message()
+        for key, value in headers.items():
+            msg[key] = value
+        return urllib.error.HTTPError("https://api.github.com/x", code, "Forbidden", msg,
+                                      io.BytesIO(b'{"message": "API rate limit exceeded for installation."}'))
+
+    @staticmethod
+    def ok():
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b'{"id": 1}'
+        return response
+
+    def limited(self, reset_in=120):
+        return self.refusal(**{"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1_000_000 + reset_in)})
+
+    def test_waits_for_the_named_reset_once_then_sends_again(self):
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[self.limited(), self.ok()]) as opened, \
+                patch.object(retry.time, "time", return_value=1_000_000.0), \
+                patch.object(retry.time, "sleep") as slept:
+            self.assertEqual(retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t"), {"id": 1})
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual([c.args[0] for c in slept.call_args_list], [120 + retry.RESET_SLACK_S])
+
+    def test_a_reset_past_the_job_deadline_fails_named_without_another_call(self):
+        # The real time.sleep stays in place: job_deadline.sleep checks the deadline only before a real sleep,
+        # and this wait does not fit, so it exits before sleeping.
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[self.limited(reset_in=1800)]) as opened, \
+                patch.object(retry.time, "time", return_value=1_000_000.0), \
+                patch.dict("os.environ", {"JOB_END_EPOCH": str(1_000_000 + 300)}), \
+                patch("sys.stderr") as err:
+            with self.assertRaises(SystemExit):
+                retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t")
+        self.assertEqual(opened.call_count, 1)
+        written = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("::error title=GitHub rate limit::", written)
+        self.assertIn("rate-limited until", written)
+
+    def test_a_permission_403_is_raised_not_waited_on(self):
+        denied = self.refusal(**{"x-ratelimit-remaining": "4000", "x-ratelimit-reset": "1000120"})
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[denied]) as opened, \
+                patch.object(retry.time, "sleep") as slept:
+            with self.assertRaises(retry.urllib.error.HTTPError):
+                retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t")
+        self.assertEqual(opened.call_count, 1)
+        slept.assert_not_called()
+
+    def test_retry_after_is_honored_and_other_codes_are_not_rate_limits(self):
+        self.assertEqual(retry.rate_limit_wait(self.refusal(429, **{"retry-after": "30"}), 0.0), 30.0)
+        self.assertIsNone(retry.rate_limit_wait(self.refusal(500, **{"x-ratelimit-remaining": "0"}), 0.0))
+
+    def test_the_workflow_records_its_deadline_and_has_room_to_wait(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-tui-artifacts-retry.yml").read_text()
+        self.assertIn("timeout-minutes: 15", text)
+        self.assertIn("bash scripts/ci/job_deadline.sh --set 15", text)
 
 
 if __name__ == "__main__":

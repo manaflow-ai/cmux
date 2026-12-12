@@ -152,6 +152,37 @@ describe("localized pricing page", () => {
     }
   });
 
+  test.each([["a signed-out visitor", null], ["a signed-in Pro subscriber", proUser]] as const)("the streamed shell lays out the same plan cards as the settled page for %s", async (_who, user) => {
+    // The personalized cards replace this shell after the account read. When
+    // the shell omits Plus, every reload reflows the grid from three columns
+    // to four (a visible layout shift).
+    stackConfigured = true;
+    currentUser = user;
+    let release!: () => void;
+    const pending = new Promise<typeof user>((resolve) => { release = () => resolve(user); });
+    getUser.mockImplementation(() => pending);
+    const element = await PricingPage({ params: Promise.resolve({ locale: "en" }) });
+    const stream = await renderToReadableStream(element);
+    const reader = stream.getReader();
+    try {
+      const first = await readInitialMain(reader);
+      release();
+      const settled = await renderSettled(await PricingPage({ params: Promise.resolve({ locale: "en" }) }));
+      const grids = (html: string) => html.match(/grid items-stretch gap-5 [^"]*/g) ?? [];
+      // The settled stream carries the shell, then the personalized sections
+      // that replace it; the replacements come last.
+      const shellGrids = grids(first);
+      expect(shellGrids.length).toBeGreaterThan(0);
+      expect(grids(settled).slice(-shellGrids.length)).toEqual(shellGrids);
+      expect(first).toContain("Get Plus");
+    } finally {
+      release();
+      while (!(await reader.read()).done) { /* Drain the completed response. */ }
+      getUser.mockImplementation(async () => currentUser);
+      currentUser = proUser;
+    }
+  });
+
   test("renders generic pricing when the Hexclave session read fails", async () => {
     stackConfigured = true;
     getUser.mockImplementation(async () => {

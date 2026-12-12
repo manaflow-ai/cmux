@@ -203,6 +203,13 @@ class OperationTests(unittest.TestCase):
         builds.assert_not_called()
 
 
+def headers(name, value):
+    import email.message
+    message = email.message.Message()
+    message[name] = value
+    return message
+
+
 class ReaderTests(unittest.TestCase):
     def test_one_bounded_availability_query(self):
         reader = publication.Reader("asc-secret", "github-secret")
@@ -226,6 +233,73 @@ class ReaderTests(unittest.TestCase):
         with patch.object(reader, "read", return_value={"sha": "b" * 40}):
             with self.assertRaises(ValueError):
                 reader.source("a" * 12)
+
+    def test_source_lookup_survives_exhausted_rest_budget(self):
+        # 2026-11-29: the repository's GITHUB_TOKEN REST budget hit 0 of 5000 and every
+        # publication-snapshot run died on GET commits/PREFIX with HTTP 403. GraphQL has its
+        # own budget and resolves the same abbreviated SHA.
+        import urllib.error
+        reader = publication.Reader("asc", "github")
+        limited = publication.ReadFailure("publication read failed: HTTP 403", 403,
+                                          headers("X-RateLimit-Remaining", "0"))
+        with patch.object(reader, "read", side_effect=limited), \
+             patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "a" * 40}}}}) as graphql:
+            self.assertEqual(reader.source("a" * 12), "a" * 40)
+        self.assertEqual(graphql.call_args.args[1], {"expression": "a" * 12})
+        forbidden = publication.ReadFailure("publication read failed: HTTP 403", 403,
+                                            headers("X-RateLimit-Remaining", "17"))
+        with patch.object(reader, "read", side_effect=forbidden), patch.object(reader, "graphql") as graphql:
+            with self.assertRaises(publication.ReadFailure):
+                reader.source("a" * 12)
+            graphql.assert_not_called()
+
+    def test_source_lookup_asks_for_the_sha_alone_not_a_large_commit_body(self):
+        # 2026-12-01: GET commits/PREFIX as JSON carried every file's patch, broke the
+        # 1 MB bound and failed the snapshot (job 142312359928).
+        class Response(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+        seen = []
+        def answer(opener, request, timeout=None):
+            seen.append(request.get_header("Accept"))
+            if request.get_header("Accept") == publication.SHA_ONLY:
+                return Response(b"a" * 40)
+            return Response(b"{" + b" " * 1_100_000 + b"}")
+        reader = publication.Reader("asc", "github")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", answer):
+            self.assertEqual(reader.source("a" * 12), "a" * 40)
+        self.assertEqual(seen, [publication.SHA_ONLY])
+
+    def test_graphql_fallback_requires_full_matching_sha(self):
+        import urllib.error
+        reader = publication.Reader("asc", "github")
+        limited = publication.ReadFailure("publication read failed: HTTP 429", 429, headers("Retry-After", "60"))
+        with patch.object(reader, "read", side_effect=limited), \
+             patch.object(reader, "graphql", return_value={"data": {"repository": {"object": {"oid": "b" * 40}}}}):
+            with self.assertRaises(ValueError):
+                reader.source("a" * 12)
+
+
+    def test_http_failure_names_status_path_message_and_rate_limit(self):
+        import email.message
+        import urllib.error
+        headers = email.message.Message()
+        headers["x-ratelimit-remaining"] = "0"
+        headers["x-ratelimit-reset"] = "1764421200"
+        body = io.BytesIO(b'{"message": "API rate limit exceeded for installation ID 1."}')
+        url = publication.GITHUB + "commits/" + "a" * 12
+        error = urllib.error.HTTPError(url, 403, "Forbidden", headers, body)
+        reader = publication.Reader("asc-secret", "gh-secret")
+        with patch.object(publication.urllib.request.OpenerDirector, "open", side_effect=error):
+            with self.assertRaises(RuntimeError) as raised:
+                reader.source("a" * 12)
+        text = str(raised.exception)
+        self.assertIn("HTTP 403 on api.github.com/repos/manaflow-ai/cmux/commits/aaaaaaaaaaaa", text)
+        self.assertIn("API rate limit exceeded", text)
+        self.assertIn("x-ratelimit-remaining=0", text)
+        self.assertNotIn("secret", text)
 
 
 if __name__ == "__main__":

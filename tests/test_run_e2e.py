@@ -28,8 +28,20 @@ LARGE = "blacksmith-12vcpu-macos-26"
 
 
 OLD = "blacksmith-6vcpu-macos-15"
-MINI = "glaeda-std-xcode-26.6"
-GUI_MINI = "glaeda-gui-std-xcode-26.6"
+# The owned Mac choice test-e2e.yml offers and its Xcode, read from the workflow (one source of truth): fixtures that
+# spelled glaeda-std-xcode-26.6 went stale when the owned Macs moved to Xcode 27.2 (cmux main 9a19fc6, 2026-12-07).
+def _workflow_runner_choices():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/test-e2e.yml").read_text())
+    return workflow["on" if "on" in workflow else True]["workflow_dispatch"]["inputs"]["runner"]["options"]
+
+
+MINI = next((label for label in _workflow_runner_choices() if label.startswith("glaeda-std-xcode-")), None)
+if MINI is None:
+    raise RuntimeError("test-e2e.yml offers no glaeda-std-xcode-* runner choice; these tests read the owned Mac from it")
+XCODE = MINI.removeprefix("glaeda-std-xcode-")
+XCODE_APP = f"/Applications/Xcode_{XCODE}.app"
+GUI_MINI = f"glaeda-gui-std-xcode-{XCODE}"
+ROOT_MINI = f"glaeda-root-std-xcode-{XCODE}"
 
 
 def e2e_run(runner, run_id, *, status="in_progress"):
@@ -261,7 +273,7 @@ class FocusedLauncherTests(unittest.TestCase):
              "head_repository": {"full_name": "manaflow-ai/cmux"},
              "referenced_workflows": [{"ref": "refs/pull/7/merge", "sha": MERGE}]}
     PRODUCTS = [{"id": 7, "name": "app-host-products-v1-k-1", "expired": False}]
-    ADMISSION_26 = [{"name": "macos / macOS compile admission", "labels": ["glaeda-root-std-xcode-26.6"]}]
+    ADMISSION_26 = [{"name": "macos / macOS compile admission", "labels": [ROOT_MINI]}]
 
     def ci_env(self, run=None, *, artifacts=PRODUCTS, jobs=ADMISSION_26, status="completed"):
         return {
@@ -1234,9 +1246,63 @@ class RunDiscoveryTests(unittest.TestCase):
                 normalize("cmuxTests/ModernTests/run", root)
 
     def test_runner_choices_match_the_workflow(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/test-e2e.yml").read_text())
-        choices = workflow["on" if "on" in workflow else True]["workflow_dispatch"]["inputs"]["runner"]["options"]
-        self.assertEqual(list(self.dispatch.RUNNERS), choices)
+        # RUNNERS is read from the workflow (workflow_runner_choices), so the two cannot differ; this checks the
+        # plain reader against PyYAML's reading of the same file.
+        self.assertEqual(list(self.dispatch.RUNNERS), _workflow_runner_choices())
+        self.assertIn(MINI, self.dispatch.OVERFLOW_POOLS)
+
+    def test_the_runner_reader_takes_only_the_dispatch_runner_options(self):
+        text = """on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      other:
+        type: choice
+        options:
+          - not-a-runner
+      runner:
+        # a comment
+        type: choice
+        options:
+          - auto
+          - "blacksmith-6vcpu-macos-26"  # quoted, with a comment
+          - glaeda-std-xcode-99.1
+      after:
+        default: x
+jobs:
+  runner:
+    options:
+      - never
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "w.yml"
+            path.write_text(text)
+            self.assertEqual(self.dispatch.workflow_runner_choices(path),
+                             ("auto", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-99.1"))
+            self.assertEqual(list(self.dispatch.workflow_runner_choices(path)),
+                             yaml.safe_load(text)[True]["workflow_dispatch"]["inputs"]["runner"]["options"])
+            # The list at the key's own indent, a trailing comment on a key, and a flow list.
+            same_indent = text.replace("        options:\n          - auto\n          - \"blacksmith",
+                                       "        options:\n        - auto\n        - \"blacksmith").replace(
+                "          - glaeda-std-xcode-99.1", "        - glaeda-std-xcode-99.1").replace(
+                "      runner:\n", "      runner:  # the pool\n")
+            for variant in (same_indent, text.replace(
+                    "        options:\n          - auto\n          - \"blacksmith-6vcpu-macos-26\"  # quoted, with a comment\n"
+                    "          - glaeda-std-xcode-99.1\n",
+                    "        options: [auto, \"blacksmith-6vcpu-macos-26\", glaeda-std-xcode-99.1]\n")):
+                with self.subTest(variant=variant[150:260]):
+                    self.assertNotEqual(variant, text)
+                    path.write_text(variant)
+                    self.assertEqual(self.dispatch.workflow_runner_choices(path),
+                                     ("auto", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-99.1"))
+                    self.assertEqual(list(self.dispatch.workflow_runner_choices(path)),
+                                     yaml.safe_load(variant)[True]["workflow_dispatch"]["inputs"]["runner"]["options"])
+            path.write_text("on:\n  workflow_dispatch:\n    inputs: {}\n")
+            with self.assertRaises(SystemExit):
+                self.dispatch.workflow_runner_choices(path)
+            with self.assertRaisesRegex(SystemExit, "cannot read"):
+                self.dispatch.workflow_runner_choices(Path(tmp) / "missing.yml")
 
     def test_waits_for_matching_dispatch_without_choosing_another_run(self):
         other = {"databaseId": 999, "displayTitle": "Other on mac @ " + HEAD + " [other]"}
@@ -1454,12 +1520,12 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
     def test_an_explicit_owned_pool_takes_its_root_runners(self):
         # glaeda gives an E2E build a canonical root: on the pool label a non-root runner took it, and two such
         # builds held both of a mini's roots while its root runner's compile admission waited (2026-09-28)
-        root = "glaeda-root-std-xcode-26.6"
+        root = ROOT_MINI
         for slots, want in (({MINI: 8, root: 4}, root), ({MINI: 8}, MINI), ({MINI: 8, root: 0}, MINI)):
             with self.subTest(slots=slots):
                 label = self.pool.resolve(MINI, "", overflow="", order="", max_queued="", measure=lambda: None,
                                           now=NOW, owned_slots=json.dumps(slots),
-                                          pr_xcode_app="/Applications/Xcode_26.6.app")
+                                          pr_xcode_app=XCODE_APP)
                 self.assertEqual(label, want)
         self.assertEqual(self.pool.resolve(root, "", overflow="", order="", max_queued="", measure=lambda: None,
                                            now=NOW, owned_slots=json.dumps({root: 4})), root)
@@ -1578,7 +1644,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
             "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}": "",
             "${{ vars.CI_PR_POOL_OWNED }}": "1",
             "${{ vars.CI_OWNED_POOL_SLOTS }}": json.dumps({MINI: 8}),
-            "${{ vars.CMUX_CI_XCODE_APP_PR }}": "/Applications/Xcode_26.6.app",
+            "${{ vars.CMUX_CI_XCODE_APP_PR }}": XCODE_APP,
             "${{ inputs.test_filter }}": "cmuxTests/ExampleTests",
             "${{ vars.CI_E2E_OWNED_UI }}": "",
         }
@@ -1634,8 +1700,10 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         checkout = next(step for step in job["steps"] if "actions/checkout" in step.get("uses", ""))
         paths = checkout["with"]["sparse-checkout"].split()
         # The App-token step's local action is the one other path it reads (#50533).
+        # mac_grants and warm_distance: siblings the pool scripts import (scripts/ci/sparse_sibling_import_lint.py).
         self.assertEqual(sorted(paths), [".github/actions/app-token-spread/", "scripts/ci/e2e_runner_pool.py",
-                                         "scripts/ci/pr_runner_pool.py", "scripts/ci/simple_pool_picker.py"])
+                                         "scripts/ci/mac_grants.py", "scripts/ci/pr_runner_pool.py",
+                                         "scripts/ci/simple_pool_picker.py", "scripts/ci/warm_distance.py"])
         self.assertIs(checkout["with"]["persist-credentials"], False)
         # No job gained write access for this: the rescue sweeper finds the run by its marker.
         for name, other in self.jobs.items():
@@ -1675,7 +1743,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
     # Owned Macs -----------------------------------------------------------
 
     def owned(self, *, running=0, queued=0, committed=0, age=5, owned="1", slots=None,
-              pin="/Applications/Xcode_26.6.app", requested="auto",
+              pin=XCODE_APP, requested="auto",
               test_filter="cmuxTests/ExampleTests", owned_ui=""):
         state = queue(age=age)
         state["pools"][MINI] = {"queued": queued, "running": running, "committed": committed}
@@ -1696,7 +1764,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         logs = []
         label = self.pool.resolve(
             "auto", "", overflow="", order="", max_queued="",
-            owned="1", owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_26.6.app",
+            owned="1", owned_slots=json.dumps({MINI: 8}), pr_xcode_app=XCODE_APP,
             test_filter="cmuxTests/ExampleTests",
             measure=lambda: self.pool.measure_load(client, now=NOW, live_owned={MINI: idle},
                                                    live_online=None if online is None else {MINI: online}),
@@ -1740,22 +1808,22 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_live_owned_needs_the_token_and_owned_pools(self):
         read = self.pool.read_live_owned
-        self.assertIsNone(read("manaflow-ai/cmux", {}, "1", "/Applications/Xcode_26.6.app"))
-        self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "", "/Applications/Xcode_26.6.app"))
+        self.assertIsNone(read("manaflow-ai/cmux", {}, "1", XCODE_APP))
+        self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "", XCODE_APP))
         runners = [{"status": "online", "busy": False, "labels": [{"name": MINI}]},
                    {"status": "online", "busy": True, "labels": [{"name": MINI}]}]
         with mock.patch.object(self.pool.pr_runner_pool.GitHub, "runners", return_value=runners):
-            idle, online = read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_26.6.app")
+            idle, online = read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", XCODE_APP)
             self.assertEqual((idle[MINI], online[MINI]), (1, 2))
         with mock.patch.object(self.pool.pr_runner_pool.GitHub, "runners", side_effect=RuntimeError("403")), \
                 mock.patch("sys.stderr"):
-            self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_26.6.app"))
+            self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", XCODE_APP))
 
     def test_main_routes_by_the_online_runners_not_the_slot_variable(self):
         root = self.pool.pr_runner_pool.root_label(MINI)
         runners = [{"status": "online", "busy": False, "labels": [{"name": MINI}, {"name": root}]}]
         argv = ["--requested", MINI, "--owned", "1", "--owned-slots", '{"std": 40}',
-                "--pr-xcode-app", "/Applications/Xcode_26.6.app"]
+                "--pr-xcode-app", XCODE_APP]
         env = {"ROUTE_TOKEN": "t", "GITHUB_REPOSITORY": "manaflow-ai/cmux"}
 
         def run(listing):
@@ -1835,7 +1903,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_the_ui_rule_holds_over_every_fallback_but_a_drained_fleet(self):
         move = dict(test_filter="cmuxUITests/A", owned="1", owned_ui="1", order="",
-                    owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_26.6.app")
+                    owned_slots=json.dumps({MINI: 8}), pr_xcode_app=XCODE_APP)
         for label in (SMALL, LARGE):
             self.assertEqual(self.pool.ui_owned_runner(label, **move), GUI_MINI)
         root = "glaeda-root-" + MINI.removeprefix("glaeda-")
@@ -1886,14 +1954,15 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         step = next(step for step in self.jobs["filter"]["steps"] if step.get("id") == "filter")
         self.assertIn("runner", self.jobs["filter"]["needs"])
         self.assertEqual(step["env"]["RUNNER_LABEL"], "${{ needs.runner.outputs.label }}")
-        self.assertIn('glaeda-*)', step["run"])
-        self.assertIn('record_video_effective="false"', step["run"].split("glaeda-*)", 1)[1])
+        # Both spellings of an owned Mac: glaeda-<class>-xcode-<v> and glaeda's version-free mac-* labels.
+        self.assertIn('glaeda-*|mac-*)', step["run"])
+        self.assertIn('record_video_effective="false"', step["run"].split("glaeda-*|mac-*)", 1)[1])
 
     def test_the_runner_job_marks_an_owned_run_for_the_rescue(self):
         steps = {step.get("name"): step for step in self.jobs["runner"]["steps"]}
         mark = steps["Mark a run on a persistent macOS pool"]
         # Attempt 2 of a full re-run is marked too, so the rescue can follow it.
-        self.assertEqual(mark["if"], "${{ startsWith(steps.pool.outputs.label, 'glaeda-') && github.run_attempt <= 2 }}")
+        self.assertEqual(mark["if"], "${{ (startsWith(steps.pool.outputs.label, 'glaeda-') || startsWith(steps.pool.outputs.label, 'mac-')) && github.run_attempt <= 2 }}")
         # The sweeper's listing marker has one fixed name: attempt 1 only.
         self.assertEqual(steps["Upload the owned-pool watch marker"]["if"],
                          "${{ steps.marker.outputs.path != '' && github.run_attempt == 1 }}")
@@ -2083,7 +2152,7 @@ class CIProductReuseTests(unittest.TestCase):
         self.find_run.assert_not_called()
 
     def test_any_owned_class_maps_to_the_owned_choice_test_e2e_offers(self):
-        for label in ("glaeda-root-std-xcode-26.6", "glaeda-root-light-xcode-26.6", "glaeda-xl-xcode-26.6"):
+        for label in (ROOT_MINI, f"glaeda-root-light-xcode-{XCODE}", f"glaeda-xl-xcode-{XCODE}"):
             with self.subTest(label):
                 self.dispatch.rerun.gh_api.side_effect = lambda path, label=label: {
                     "jobs": [{"name": "macos / macOS compile admission", "labels": [label]}]}

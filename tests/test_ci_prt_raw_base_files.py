@@ -31,7 +31,6 @@ CASES = {
     "risk-tier.yml": ("evidence", "Checkout the classifier at the tip of the pull request's base branch"),
     "merge-freeze.yml": ("check", "Checkout the checker from main"),
     "language-boundaries.yml": ("language-boundaries", "Check out the check and the manifest from the base commit"),
-    "intent-familiar-review.yml": ("warn", "Check out the warning script from the base commit"),
 }
 
 JOB_NAMES = {
@@ -45,7 +44,6 @@ BASE_SHAS = {
     "risk-tier.yml": None,  # resolves the base branch tip with a git ls-refs request
     "merge-freeze.yml": "${{ github.sha }}",
     "language-boundaries.yml": "${{ github.event.pull_request.base.sha }}",
-    "intent-familiar-review.yml": "${{ github.event.pull_request.base.sha }}",
 }
 
 

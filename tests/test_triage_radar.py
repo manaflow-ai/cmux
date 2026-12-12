@@ -145,6 +145,59 @@ class MainSafetyTests(unittest.TestCase):
         api.update_issue_body.assert_not_called()
 
 
+    def _run_main_with(self, api):
+        environment = {
+            "GH_TOKEN": "token",
+            "GH_REPO": "manaflow-ai/cmux",
+            "TRIAGE_RADAR_ISSUE": "13512",
+        }
+        with mock.patch.dict(MODULE.os.environ, environment, clear=True), mock.patch.object(
+            MODULE, "GitHub", return_value=api
+        ):
+            return MODULE.main()
+
+    def test_a_rate_limited_tick_is_skipped_not_failed(self):
+        # Run 48002972442: the radar issue PATCH got 403 "API rate limit exceeded for installation".
+        api = mock.Mock()
+        api.search.side_effect = [[], []]
+        api.issue.return_value = {
+            "title": MODULE.RADAR_TITLE_PREFIX,
+            "body": f"{MODULE.START_MARKER}\nold\n{MODULE.END_MARKER}",
+        }
+        api.update_issue_body.side_effect = MODULE.RateLimited("HTTP 403: API rate limit exceeded")
+        self.assertEqual(self._run_main_with(api), 0)
+        api.update_issue_body.assert_called_once()
+
+    def test_another_refusal_still_fails(self):
+        api = mock.Mock()
+        api.search.side_effect = RuntimeError("GitHub API request failed (HTTP 403: Resource not accessible)")
+        self.assertEqual(self._run_main_with(api), 1)
+
+    def test_rate_limit_is_read_from_status_headers_and_message(self):
+        import email.message
+        import urllib.error
+
+        def http_error(code, remaining=None):
+            headers = email.message.Message()
+            if remaining is not None:
+                headers["x-ratelimit-remaining"] = remaining
+            return urllib.error.HTTPError("https://api.github.com/x", code, "x", headers, None)
+
+        self.assertTrue(MODULE.is_rate_limited(http_error(429), ""))
+        self.assertTrue(MODULE.is_rate_limited(http_error(403, "0"), ""))
+        self.assertTrue(
+            MODULE.is_rate_limited(http_error(403), "API rate limit exceeded for installation")
+        )
+        self.assertTrue(
+            MODULE.is_rate_limited(http_error(403), "You have exceeded a secondary rate limit")
+        )
+        self.assertFalse(MODULE.is_rate_limited(http_error(403, "4000"), "Resource not accessible"))
+        self.assertFalse(MODULE.is_rate_limited(http_error(404), "rate limit"))
+        self.assertIsInstance(
+            MODULE.GitHub._failure(http_error(403, "0")), MODULE.RateLimited
+        )
+
+
 class WorkflowSafetyTests(unittest.TestCase):
     def test_workflow_has_narrow_permissions_and_serializes_updates(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -153,6 +206,15 @@ class WorkflowSafetyTests(unittest.TestCase):
         self.assertIn("pull-requests: read", workflow)
         self.assertIn("group: triage-radar", workflow)
         self.assertIn('TRIAGE_RADAR_ISSUE: "13512"', workflow)
+
+    def test_a_failed_refresh_is_run_once_more_before_the_job_fails(self):
+        # Run 47649160620 (2026-12-06 12:25Z) failed on one GitHub blip and kept main red for six hours.
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        first, _, retry = workflow.partition("- name: Refresh again after a failed attempt")
+        self.assertIn("id: refresh", first)
+        self.assertIn("continue-on-error: true", first.split("id: refresh", 1)[1])
+        self.assertIn("if: steps.refresh.outcome == 'failure'", retry)
+        self.assertIn("run: python3 scripts/ci/triage-radar.py", retry)
 
 
 if __name__ == "__main__":

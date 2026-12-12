@@ -19,13 +19,17 @@ mock.module("../app/[locale]/components/content-locale-link", () => ({ ContentLo
 mock.module("posthog-js", () => ({ default: { capture: () => {} } }));
 
 const { NavLinks } = await import("../app/[locale]/components/nav-links");
+const { siteHrefs } = await import("../app/[locale]/components/site-hrefs");
 
 describe("pricing navigation after rollout", () => {
   test.each([undefined, false, true])("pricing stays visible with remote value %s", (value) => {
     remoteValue = value;
     flagReads = 0;
-    const markup = renderToStaticMarkup(createElement(NavLinks));
-    expect(markup).toContain('href="/pricing"');
+    // Classic pricing keeps /pricing (shipped classic apps and Stripe returns open it).
+    const classic = renderToStaticMarkup(<NavLinks hrefs={siteHrefs("classic", "/", true)} />);
+    expect(classic).toContain('href="/pricing"');
+    const next = renderToStaticMarkup(<NavLinks hrefs={siteHrefs("next", "/", true)} />);
+    expect(next).toContain('href="/next/pricing"');
     expect(flagReads).toBe(0);
   });
 });

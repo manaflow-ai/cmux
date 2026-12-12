@@ -188,6 +188,102 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(MODULE.latest_tested_run(runs)["id"], 2)
         self.assertIsNone(MODULE.latest_tested_run([run(conclusion="cancelled")]))
 
+    def test_a_transient_gh_read_failure_is_retried(self):
+        # Run 46295286884: one `connection reset by peer` failed the whole issue sync.
+        calls, pauses = [], []
+        reset = subprocess.CalledProcessError(1, ["gh"], stderr='Get "https://api.github.com/...": read tcp: read: connection reset by peer')
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            if len(calls) < 3:
+                raise reset
+            return subprocess.CompletedProcess(cmd, 0, stdout='{"id": 7}\n', stderr="")
+
+        MODULE.subprocess.run = fake
+        try:
+            self.assertEqual(MODULE.gh_json_lines(["x"], sleep=pauses.append), [{"id": 7}])
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(pauses, list(MODULE.READ_BACKOFF_S[:2]))
+
+    def test_a_permanent_gh_read_failure_is_not_retried(self):
+        calls = []
+        real = MODULE.subprocess.run
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            raise subprocess.CalledProcessError(1, cmd, stderr="gh: Not Found (HTTP 404)")
+
+        MODULE.subprocess.run = fake
+        try:
+            with self.assertRaises(subprocess.CalledProcessError):
+                MODULE.gh_json_lines(["x"], sleep=lambda _s: None)
+        finally:
+            MODULE.subprocess.run = real
+        self.assertEqual(len(calls), 1)
+
+    def _fake_writes(self, outcomes):
+        """subprocess.run stand-in: each call takes the next outcome (an exception to raise, or None for ok)."""
+        calls = []
+
+        def fake(cmd, **kwargs):
+            calls.append(cmd)
+            outcome = outcomes[len(calls) - 1]
+            if outcome is not None:
+                raise outcome
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        return calls, fake
+
+    def _with_fake(self, fake, fn):
+        real = MODULE.subprocess.run
+        MODULE.subprocess.run = fake
+        try:
+            return fn()
+        finally:
+            MODULE.subprocess.run = real
+
+    # Run 48236585982 (2026-12-09): one secondary-limit 403 on the issue comment failed the whole sync job.
+    SCRAPING = ("gh: You have exceeded a secondary rate limit ... For more on scraping GitHub and how it may affect "
+                "your rights, please review our Terms of Service (HTTP 403)")
+
+    def test_a_secondary_limit_write_is_retried(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr=self.SCRAPING)
+        calls, fake = self._fake_writes([limited, None])
+        pauses = []
+        self.assertTrue(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(pauses, [MODULE.WRITE_BACKOFF_S[0]])
+
+    def test_a_write_still_limited_warns_instead_of_failing(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr="gh: API rate limit exceeded (HTTP 429)")
+        calls, fake = self._fake_writes([limited] * 5)
+        pauses = []
+        self.assertFalse(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual(len(calls), len(MODULE.WRITE_BACKOFF_S) + 1)
+        self.assertLessEqual(sum(pauses), MODULE.WRITE_DEADLINE_S)
+
+    def test_a_long_retry_after_gives_up_within_the_deadline(self):
+        limited = subprocess.CalledProcessError(1, ["gh"], stderr="HTTP 429 Retry-After: 3600")
+        calls, fake = self._fake_writes([limited] * 5)
+        pauses = []
+        self.assertFalse(self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=pauses.append)))
+        self.assertEqual((len(calls), pauses), (1, []))
+
+    def test_any_other_write_failure_still_fails(self):
+        denied = subprocess.CalledProcessError(1, ["gh"], stderr="gh: Resource not accessible by integration (HTTP 403)")
+        calls, fake = self._fake_writes([denied])
+        with self.assertRaises(subprocess.CalledProcessError):
+            self._with_fake(fake, lambda: MODULE.gh_write(["x"], sleep=lambda _s: None))
+        self.assertEqual(len(calls), 1)
+
+    def test_issue_writes_go_through_the_rate_limit_retry(self):
+        report = SCRIPT.read_text().split("def command_report", 1)[1].split("\ndef main", 1)[0]
+        self.assertNotIn('"gh", "api"', report)
+        self.assertIn("gh_write(", report)
+
     def test_issue_plan(self):
         plan = MODULE.issue_plan
         self.assertEqual(plan("failure", False, False), "open")
@@ -389,6 +485,8 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_actions_are_pinned_by_sha(self):
         for ref in re.findall(r"uses:\s*(\S+)", self.text):
+            if ref.startswith("./"):
+                continue  # an action in this repo, read at the checked-out commit
             self.assertRegex(ref, r"@[0-9a-f]{40}$")
 
     def test_report_only_follows_dispatched_ci_on_main(self):

@@ -4,8 +4,15 @@
 # live pool validation on every push.
 set -euo pipefail
 
-: "${BEFORE:?BEFORE is required}"
 : "${SHA:?SHA is required}"
+: "${RUNNER_POOLS:?RUNNER_POOLS is required}"
+
+if [[ -z "${BEFORE:-}" ]]; then
+  BEFORE="$(git rev-parse "${SHA}^" 2>/dev/null)" || {
+    echo "::error title=Runner pools::unable to find the scheduled run's previous commit" >&2
+    exit 1
+  }
+fi
 
 if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
   # Bound the fetch only in a checkout that is already shallow, so a full clone stays full.
@@ -22,21 +29,17 @@ if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
   exit 1
 fi
 
-set +e
-git diff --quiet "$BEFORE" "$SHA" -- .github/runners.json
-diff_status=$?
-set -e
-
-case "$diff_status" in
-  0)
-    echo 'pending=false' >> "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
-    ;;
-  1)
-    echo 'pending=true' >> "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
-    echo '::notice title=Runner pools::declaration changed; scheduled reconciliation will validate the new live value'
-    ;;
-  *)
-    echo "::error title=Runner pools::unable to compare $BEFORE to $SHA (git diff exited $diff_status)" >&2
-    exit "$diff_status"
-    ;;
-esac
+script_dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+args=(--before "$BEFORE" --sha "$SHA" --runner-pools "$RUNNER_POOLS")
+if [[ -n "${DECLARATION_NOW:-}" ]]; then
+  args+=(--now "$DECLARATION_NOW")
+fi
+if [[ -n "${DECLARATION_GRACE_SECONDS:-}" ]]; then
+  args+=(--grace-seconds "$DECLARATION_GRACE_SECONDS")
+fi
+pending_output="$(python3 "$script_dir/check_runner_pool_declaration.py" "${args[@]}")"
+pending="${pending_output%%$'\n'*}"
+printf '%s\n' "$pending" >> "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+if [[ "$pending" == pending=true ]]; then
+  printf '%s\n' "${pending_output#*$'\n'}"
+fi
