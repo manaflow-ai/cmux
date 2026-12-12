@@ -11,7 +11,7 @@
 // (POLISH.md right-click contract): Cut, Copy, Paste, Paste as Plain Text, Attach Files… and
 // Insert Mention; the edits run in the app (composerEdit.ts). Cmd-Z and Shift-Cmd-Z undo and redo
 // the text and the staged files on one line (attachmentUndo.ts).
-import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { pastedImageFiles, pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
 import { plainPasteWords } from "../../agent-session/acpmux/composer/plainPaste";
 import { PromptEditor, type PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
@@ -56,8 +56,6 @@ export interface ComposerProps {
   initialValue?: string;
   /** An inline edit: Cancel and Save replace Send; Escape cancels. */
   onCancel?(): void;
-  /** Optional context shown inside the composer above its editor, such as a thread reply target. */
-  replyContext?: ReactNode;
   /** Take the keyboard focus when it opens (an inline edit started from the keyboard). */
   focusOnOpen?: boolean;
   /** Send Later: queues the message for `at` (ms); resolves true when the owner took it. */
@@ -101,7 +99,6 @@ export function Composer({
   onEditLast,
   initialValue = "",
   onCancel,
-  replyContext,
   focusOnOpen,
   className,
   attachments,
@@ -434,7 +431,6 @@ export function Composer({
       }}
     >
       {dropping && <div className="hc-drop-hint">{t("attach.drop")}</div>}
-      {replyContext}
       <AttachmentTray items={files} strings={strings} onRemove={removeFile} onRetry={retryFile} />
       {showFormats && (
         <Toolbar label={t("format.toolbar")} className="hc-format">

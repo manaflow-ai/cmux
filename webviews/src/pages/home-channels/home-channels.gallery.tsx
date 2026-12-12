@@ -630,23 +630,19 @@ export default componentEntry<Props>({
         },
       },
       play: async (ctx) => {
+        // iMessage: replying inside a thread shows no reply-target strip (the thread above is the
+        // context); the composer only reads "Reply".
         const reply = ".lg-sheet .hc-msg:not(.head)";
         await ctx.waitFor(() => ctx.document.querySelector(reply));
         await ctx.hover({ selector: reply });
         await ctx.click({ role: "button", name: "Reply" });
-        await ctx.waitFor(() => {
-          const context = ctx.document.querySelector(".lg-sheet .hc-composer [data-reply-context]");
-          return (
-            context !== null &&
-            context.closest(".hc-composer") !== null &&
-            !ctx.document.querySelector(".lg-sheet-compose > .hc-thread-replying")
-          );
-        });
-        await ctx.click({ role: "button", name: "Cancel Reply" });
-        await ctx.waitFor(() => !ctx.document.querySelector(".lg-sheet .hc-composer [data-reply-context]"));
-        await ctx.hover({ selector: reply });
-        await ctx.click({ role: "button", name: "Reply" });
-        await ctx.waitFor(() => ctx.document.querySelector(".lg-sheet .hc-composer [data-reply-context]"));
+        await ctx.waitFor(() => ctx.document.querySelector(".lg-sheet .hc-composer [contenteditable]"));
+        await ctx.waitFor(
+          () =>
+            !ctx.document.querySelector(
+              ".lg-sheet .hc-thread-replying, .lg-sheet .hc-composer-reply-context, [data-reply-context]",
+            ),
+        );
         await ctx.waitFor(() => ctx.document.querySelector(".lg-sheet .hc-composer [contenteditable]"));
         await ctx.type("Shipping it.", { selector: ".lg-sheet .hc-composer [contenteditable]" });
         await ctx.press("Enter");

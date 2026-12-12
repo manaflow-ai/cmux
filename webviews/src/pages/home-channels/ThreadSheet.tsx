@@ -268,21 +268,6 @@ export function ThreadSheet({
           strings={strings}
           placeholder={t("composer.thread")}
           label={t("composer.thread")}
-          replyContext={
-            replyTo ? (
-              <div className="hc-composer-reply-context" data-reply-context>
-                <span>{format("thread.replyingTo", people.get(replyTo.author)?.name ?? replyTo.author)}</span>
-                <button
-                  type="button"
-                  className="hc-icon-button"
-                  aria-label={t("thread.cancelReply")}
-                  onClick={() => setReplyTo(undefined)}
-                >
-                  <HomeIcon name="close" size={14} />
-                </button>
-              </div>
-            ) : undefined
-          }
           disabled={!canSend}
           people={mentionable}
           attachments={attachments}

@@ -283,29 +283,6 @@ body,
   color: var(--page-text-3);
   letter-spacing: var(--text-caption--letter-spacing);
 }
-.hc-composer-reply-context {
-  display: flex;
-  align-items: center;
-  gap: var(--ds-space-2);
-  min-width: 0;
-  margin: var(--ds-space-1) var(--ds-space-3) 0;
-  padding: var(--ds-space-1) var(--ds-space-2);
-  border-inline-start: 2px solid var(--page-text-3);
-  border-radius: var(--ds-radius-control);
-  background: var(--hc-fill-strong);
-  font-size: var(--text-caption);
-  color: var(--page-text-2);
-  letter-spacing: var(--text-caption--letter-spacing);
-}
-.hc-composer-reply-context > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hc-composer-reply-context .hc-icon-button {
-  margin-inline-start: auto;
-}
 .hc-msg-gutter {
   display: flex;
   justify-content: center;
