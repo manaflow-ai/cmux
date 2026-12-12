@@ -12,7 +12,13 @@ import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
 import { RemoveGlyph } from "../composer/RemoveGlyph";
-import { removeAnnotation, clearAnnotations, annotationTag, type ResponseAnnotation } from "./annotationModel";
+import {
+  removeAnnotation,
+  clearAnnotations,
+  annotationTag,
+  useAnnotationNumberVersion,
+  type ResponseAnnotation,
+} from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
 import { useKeptHover } from "./useKeptHover";
@@ -26,12 +32,13 @@ export function AnnotationChip({
   sessionId,
   readOnly = false,
 }: {
-  annotations: readonly ResponseAnnotation[];
+  annotations: readonly (ResponseAnnotation & { number?: number })[];
   /** The chat whose draft the chip edits; unset with `readOnly`. */
   sessionId?: string;
   readOnly?: boolean;
 }) {
   const t = useT();
+  useAnnotationNumberVersion();
   const [chip, setChip] = useState<HTMLDivElement | null>(null);
   const { open, show, hideSoon, keep, close, card } = useKeptHover(chip);
   const editable = !readOnly && sessionId !== undefined;
@@ -122,7 +129,7 @@ export function AnnotationList({
   anchor: HTMLElement;
   /** Set to the card, so a pointer down in it does not count as outside. */
   cardRef?: { current: HTMLElement | null };
-  annotations: readonly ResponseAnnotation[];
+  annotations: readonly (ResponseAnnotation & { number?: number })[];
   /** The first row's number (a reply's "Annotation 3" lists only the third). */
   start?: number;
   /** Under the anchor (a reply's marker), not over it (the composer's chip). */
@@ -177,24 +184,30 @@ export function AnnotationList({
     >
       <ol className="cv-annotation-list__items">
         {annotations.map((annotation, index) => {
-          const number = index + start;
+          const number = annotation.number ?? index + start;
           const tag = annotationTag(annotation);
           // With no crop or tag, the quote takes the number's line (Lucas, 2026-12-06: "align our (1) with the quote").
           const inline = !tag && !annotation.image;
           const quote = <blockquote className="cv-annotation-list__quote">{annotation.text}</blockquote>;
+          const showNumber = annotations.length > 1;
           return (
-            <li key={annotation.id} className="cv-annotation-list__row">
+            <li
+              key={annotation.id}
+              className={`cv-annotation-list__row${showNumber ? "" : " cv-annotation-list__row--single"}`}
+            >
               <div className="cv-annotation-list__head" data-inline={inline ? "" : undefined}>
-                <span className="cv-annotation-list__lead">
-                  <Button
-                    bare
-                    className="cv-annotation-list__number"
-                    aria-label={t("annotation.markerLabel", { number })}
-                    onClick={() => onGo(annotation)}
-                  >
-                    {number}
-                  </Button>
-                </span>
+                {showNumber ? (
+                  <span className="cv-annotation-list__lead">
+                    <Button
+                      bare
+                      className="cv-annotation-list__number"
+                      aria-label={t("annotation.markerLabel", { number })}
+                      onClick={() => onGo(annotation)}
+                    >
+                      {number}
+                    </Button>
+                  </span>
+                ) : null}
                 {inline ? quote : null}
                 {annotation.image ? (
                   <img

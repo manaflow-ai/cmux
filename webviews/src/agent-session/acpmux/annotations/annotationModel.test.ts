@@ -4,7 +4,13 @@
 import { afterAll, expect, test } from "bun:test";
 import {
   DIRECTIVE_RE,
+  MAX_ANNOTATION_ATTACHMENT_CHARS,
+  MAX_ANNOTATION_ATTACHMENTS,
   addAnnotation,
+  addAnnotationAttachments,
+  annotationAttachmentName,
+  attachmentChars,
+  removeAnnotationAttachment,
   annotationDraft,
   applyViewerAnnotation,
   viewerAnnotationChange,
@@ -19,6 +25,9 @@ import {
   resetAnnotationStore,
   sentAnnotation,
   rememberSentAnnotations,
+  markAnnotationAnswered,
+  numberedAnnotations,
+  trackSentAnnotations,
   setAnnotationComment,
   withAnnotations,
   withoutAnnotationsBlock,
@@ -116,6 +125,32 @@ test("a reply's marker finds its annotation by id, else by its place in the late
     ["1", undefined],
   ]);
   expect([...':cmux-annotation{index="0"}'.matchAll(DIRECTIVE_RE)]).toEqual([]);
+});
+
+test("pending annotations keep one running number across sends and reset when cited", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "pending-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "pending-2", text: "second", source };
+  const third: ResponseAnnotation = { id: "pending-3", text: "third", source };
+  trackSentAnnotations("numbered-chat", [first]);
+  expect(numberedAnnotations([second], "numbered-chat").map((item) => item.number)).toEqual([2]);
+  trackSentAnnotations("numbered-chat", [second]);
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([3]);
+  markAnnotationAnswered(1, "pending-1");
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([2]);
+  markAnnotationAnswered(2, "pending-2");
+  expect(numberedAnnotations([third], "numbered-chat").map((item) => item.number)).toEqual([1]);
+  resetAnnotationStore();
+});
+
+test("the prompt carries its running index for the agent", () => {
+  resetAnnotationStore();
+  const first: ResponseAnnotation = { id: "prompt-1", text: "first", source };
+  const second: ResponseAnnotation = { id: "prompt-2", text: "second", source };
+  trackSentAnnotations("prompt-chat", [first]);
+  const block = annotationsBlock([second], "prompt-chat");
+  expect(block).toContain('"index":2');
+  resetAnnotationStore();
 });
 
 test("a paste's range moves back by the block, and one inside the block goes", () => {
@@ -302,4 +337,150 @@ test("the list tags a browser pick by its selector and a file or a diff by its n
   const diff = { kind: "diff", root: "/r", path: "src/b.ts", side: "additions", startLine: 4, endLine: 6 } as const;
   expect(annotationTag({ where: diff })).toBe("b.ts:4-6");
   expect(annotationTag({})).toBeNull();
+});
+
+// Files on a comment (Leo, 2026-12-12: "i also think attachment support for the annotations should be
+// doable; just make sure you guys review it so that it doesnt cause a weird crash or erroneous//
+// unexpected behaviour with data/state/rendering").
+const png = (id: string, data = "iVBORw0KGgo=") =>
+  ({ id, kind: "image", name: `${id}.png`, mimeType: "image/png", size: 8, data }) as const;
+const note = (id: string, text = "hello") =>
+  ({ id, kind: "text", name: `${id}.txt`, mimeType: "text/plain", size: text.length, text }) as const;
+
+test("files go on their comment, in order, and a removed one leaves the rest", () => {
+  const id = addAnnotation("chat-files", "text", source);
+  expect(addAnnotationAttachments("chat-files", id, [png("a"), note("b")])).toEqual({ added: 2, refused: [] });
+  expect(annotationDraft("chat-files").annotations[0]!.attachments?.map((file) => file.id)).toEqual(["a", "b"]);
+  removeAnnotationAttachment("chat-files", id, "a");
+  expect(annotationDraft("chat-files").annotations[0]!.attachments?.map((file) => file.id)).toEqual(["b"]);
+  removeAnnotationAttachment("chat-files", id, "b");
+  expect("attachments" in annotationDraft("chat-files").annotations[0]!).toBe(false);
+  // An unknown file or annotation changes nothing.
+  const before = annotationDraft("chat-files");
+  removeAnnotationAttachment("chat-files", id, "gone");
+  removeAnnotationAttachment("chat-files", "gone", "b");
+  expect(annotationDraft("chat-files")).toBe(before);
+  clearAnnotations("chat-files");
+});
+
+test("a comment keeps at most ten files and refuses the same file twice", () => {
+  const id = addAnnotation("chat-many", "text", source);
+  const twelve = Array.from({ length: 12 }, (_, index) => note(`n${index}`));
+  const { added, refused } = addAnnotationAttachments("chat-many", id, twelve);
+  expect(added).toBe(MAX_ANNOTATION_ATTACHMENTS);
+  expect(refused).toEqual(["n10.txt", "n11.txt"]);
+  removeAnnotationAttachment("chat-many", id, "n0");
+  expect(addAnnotationAttachments("chat-many", id, [note("n1"), note("n12")])).toEqual({
+    added: 1,
+    refused: ["n1.txt"],
+  });
+  clearAnnotations("chat-many");
+});
+
+test("the files of the whole draft stay within its size cap; a big file is refused, not truncated", () => {
+  const first = addAnnotation("chat-big", "one", source);
+  const second = addAnnotation("chat-big", "two", source);
+  const half = "A".repeat(MAX_ANNOTATION_ATTACHMENT_CHARS / 2);
+  expect(addAnnotationAttachments("chat-big", first, [png("p1", half)]).added).toBe(1);
+  // The other annotation's files count: one more half plus a byte is past the cap.
+  expect(addAnnotationAttachments("chat-big", second, [png("p2", `${half}A`)])).toEqual({
+    added: 0,
+    refused: ["p2.png"],
+  });
+  expect(addAnnotationAttachments("chat-big", second, [png("p3", half)]).added).toBe(1);
+  expect(attachmentChars(png("x", "abcd"))).toBe(4);
+  clearAnnotations("chat-big");
+});
+
+test("files read for an annotation removed meanwhile go nowhere", () => {
+  const id = addAnnotation("chat-gone", "text", source);
+  removeAnnotation("chat-gone", id);
+  expect(addAnnotationAttachments("chat-gone", id, [png("late")])).toEqual({ added: 0, refused: ["late.png"] });
+  expect(annotationDraft("chat-gone").annotations).toEqual([]);
+});
+
+test("stored files come back checked: a broken one is dropped, its annotation stays", () => {
+  const stored = {
+    id: "s1",
+    text: "text",
+    source,
+    where: fileAnnotation.where,
+    attachments: [
+      png("ok"),
+      note("words"),
+      { id: "no-bytes", kind: "image", name: "x.png", mimeType: "image/png", size: 1 },
+      { id: "no-text", kind: "text", name: "x.txt", mimeType: "text/plain", size: 1 },
+      { id: "", kind: "image", name: "x.png", mimeType: "image/png", data: "AA" },
+      { id: "odd", kind: "audio", name: "x.wav", mimeType: "audio/wav", data: "AA" },
+      { ...png("nan"), size: Number.NaN },
+      "not a file",
+      null,
+    ],
+  };
+  const change = viewerAnnotationChange({ op: "put", annotation: stored });
+  expect(change?.op).toBe("put");
+  const back = change?.op === "put" ? change.annotation : undefined;
+  expect(back?.attachments?.map((file) => file.id)).toEqual(["ok", "words", "nan"]);
+  expect(back?.attachments?.[2]?.size).toBe(0);
+  // Not an array: no files, the annotation stays.
+  const odd = viewerAnnotationChange({ op: "put", annotation: { ...stored, attachments: "x" } });
+  expect(odd?.op === "put" ? odd.annotation : undefined).toEqual({
+    id: "s1",
+    text: "text",
+    source,
+    where: fileAnnotation.where,
+  });
+});
+
+test("the block names each file as it goes, never its bytes; viewers never see the files", () => {
+  const one: ResponseAnnotation = { id: "b1", text: "one", source };
+  const two: ResponseAnnotation = {
+    id: "b2",
+    text: "two",
+    source,
+    attachments: [png("f", "SECRETBYTES"), note("g", "SECRETTEXT")],
+  };
+  const block = annotationsBlock([one, two]);
+  expect(block).toContain('"attachments":["Annotation 2 - f.png","Annotation 2 - g.txt"]');
+  expect(block).not.toContain("SECRETBYTES");
+  expect(block).not.toContain("SECRETTEXT");
+  expect(annotationAttachmentName(3, "plan.pdf")).toBe("Annotation 3 - plan.pdf");
+  // The block's names parse back to no files (the bytes went as their own blocks).
+  expect(parseAnnotatedPrompt(block)?.annotations[1]).toEqual({ id: "b2", text: "two", source });
+  applyViewerAnnotation("chat-view", { op: "put", annotation: { ...two, where: fileAnnotation.where } });
+  expect(viewerAnnotations(annotationDraft("chat-view"))[0]).not.toHaveProperty("attachments");
+  clearAnnotations("chat-view");
+});
+
+test("files survive a reload; storage too full for them keeps the words", () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const items = new Map<string, string>();
+  let roomy = true;
+  const store = {
+    getItem: (name: string) => items.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      if (!roomy && value.includes("iVBORw0KGgo=")) throw new Error("QuotaExceededError");
+      items.set(name, value);
+    },
+    removeItem: (name: string) => void items.delete(name),
+  } as Storage;
+  Object.defineProperty(globalThis, "localStorage", { value: store, configurable: true });
+  const key = "cmux.acpmux.responseAnnotationDrafts.v1";
+  annotationDraft("chat-keep");
+  const id = addAnnotation("chat-keep", "kept", source);
+  setAnnotationComment("chat-keep", id, "why");
+  addAnnotationAttachments("chat-keep", id, [png("k"), note("t")]);
+  flushAnnotationDrafts();
+  const saved = JSON.parse(store.getItem(key) ?? "{}") as Record<string, ResponseAnnotation[]>;
+  expect(saved["chat-keep"]?.[0]?.attachments?.map((file) => file.id)).toEqual(["k", "t"]);
+  roomy = false;
+  addAnnotationAttachments("chat-keep", id, [png("k2")]);
+  flushAnnotationDrafts();
+  const words = JSON.parse(store.getItem(key) ?? "{}") as Record<string, ResponseAnnotation[]>;
+  expect(words["chat-keep"]?.[0]).toEqual({ id, text: "kept", annotation: "why", source });
+  clearAnnotations("chat-keep");
+  flushAnnotationDrafts();
+  store.removeItem(key);
+  if (had) Object.defineProperty(globalThis, "localStorage", had);
+  else delete (globalThis as { localStorage?: Storage }).localStorage;
 });

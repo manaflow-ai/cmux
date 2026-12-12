@@ -6,7 +6,12 @@
 .cv-annotation-layer {
   --cv-annotation-edge: var(--acpmux-composer-edge, color-mix(in srgb, var(--agent-text) 14%, transparent));
   --cv-annotation-hover: var(--acpmux-pill-hover, color-mix(in srgb, var(--agent-text) 8%, transparent));
-  --cv-annotation-blue: #0285ff; /* colour-allow: the annotation marker's fixed info blue (Codex's), the same in light and dark */
+  /* The marker and its number take the person's theme (Leo, 2026-12-12: "just theme the annotation
+     numbering with the user's theme. the blue is unbearably garish."): the theme's accent and the ink
+     on it (cmux-theme-tokens app_theme.rs, as the unread marker reads them), the pane's text where a
+     page has no theme bridge. No fixed hue. */
+  --cv-annotation-accent: var(--cmux-app-accent, var(--agent-text));
+  --cv-annotation-on-accent: var(--cmux-app-on-accent, var(--agent-on-accent, var(--cmux-surface-solid, Canvas)));
   --cv-annotation-ease: cubic-bezier(0.23, 1, 0.32, 1);
   /* The reference's own measures, named once (as --cmux-menu-* names a menu's): the marker's 25 px
      teardrop, the editor's 22 px corner, and the field's 10 px inset that centres one 24 px line in
@@ -19,7 +24,8 @@
 }
 
 :root {
-  --cv-annotation-highlight: #128dff66; /* colour-allow: the annotated words' fixed info-blue wash, the same in light and dark */
+  /* The annotated words' wash: the theme's accent, faint, as the composer's selection tint mixes it. */
+  --cv-annotation-highlight: color-mix(in srgb, var(--cmux-app-accent, var(--cmux-accent, CanvasText)) 24%, transparent);
 }
 ::highlight(cmux-response-annotation),
 ::highlight(cmux-response-annotation-flash) {
@@ -117,9 +123,9 @@
   align-items: center;
   justify-content: center;
   border-radius: 50% 50% 50% 4px;
-  background: var(--cv-annotation-blue);
-  outline: 1px solid white;
-  color: white;
+  background: var(--cv-annotation-accent);
+  outline: 1px solid var(--cmux-surface-solid, Canvas);
+  color: var(--cv-annotation-on-accent);
   font-size: var(--text-caption);
   font-weight: var(--weight-strong);
   line-height: 1;
@@ -157,6 +163,24 @@
   animation: cv-annotation-editor-enter var(--cmux-motion-micro) var(--cmux-ease-out) both;
   --cv-annotation-font-size: var(--text-body);
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
+}
+/* The composer's material (Leo, 2026-12-12: "the annotation text boxes are styled differently from the
+   composer/other elements in the chat ui. it needs to be themed the same way."): its fill, ring and
+   drop (composerStates.css), which the transcript's scroller carries, since the editor is drawn in it
+   (AnnotationOverlay). A page with no composer keeps the card role's. (0,3,0) outranks the role's
+   values on the same element (surface.css). */
+.cv-annotation-layer .cv-annotation-editor.ui-surface {
+  --ui-surface-fill: var(--acpmux-composer-surface, var(--surface-card-fill));
+  --ui-surface-stroke: var(--acpmux-composer-edge, var(--surface-card-stroke));
+  --ui-surface-elevation: var(--acpmux-composer-shadow, var(--surface-card-elevation));
+}
+/* Drawn in its words' scroller layer (AnnotationOverlay): placed in the layer's content px, so the
+   compositor moves it with the words and the marker as the chat scrolls (Leo, 2026-12-12: "please fix
+   the annotation text box so that it ALSO has the fix for following the scroll like the annotation
+   number does"). The layer's raised stack keeps it under the composer dock; the scroller clips it. */
+.cv-annotation-layer .cv-annotation-editor.cv-annotation-editor--anchored {
+  position: absolute;
+  pointer-events: auto;
 }
 @keyframes cv-annotation-editor-enter {
   from {
@@ -230,7 +254,7 @@
   white-space: pre-wrap;
 }
 .cv-annotation-editor__field::placeholder {
-  color: var(--agent-muted);
+  color: var(--acpmux-composer-placeholder, var(--agent-muted));
 }
 .cv-annotation-editor__submit {
   position: absolute;
@@ -244,18 +268,122 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--agent-text);
-  color: var(--cmux-surface-solid, Canvas);
+  /* The composer's send disc (composerV2.css): soft with a dimmed glyph while the comment is empty,
+     the composer's accent fill once it holds words. */
+  background: var(--acpmux-pill-fill, var(--cv-annotation-hover));
+  color: var(--acpmux-send-off-fg, color-mix(in srgb, var(--agent-text) 45%, transparent));
   cursor: default;
+}
+.cv-annotation-editor__submit[data-ready] {
+  background: var(--acpmux-v2-accent, var(--agent-accent, var(--agent-text)));
+  color: var(--agent-accent-text, var(--cmux-surface-solid, Canvas));
 }
 .cv-annotation-editor__submit .acpmux-icon {
   width: 16px;
   height: 16px;
   stroke-width: 1.6;
 }
-.cv-annotation-editor__submit:hover,
+.cv-annotation-editor__submit:hover {
+  background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
+}
+.cv-annotation-editor__submit[data-ready]:hover {
+  background: color-mix(in srgb, var(--acpmux-v2-accent, var(--agent-accent, var(--agent-text))) 88%, var(--agent-text));
+}
 .cv-annotation-editor__save:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
+}
+/* Attach: the composer's paperclip, a quiet 28 px disc left of Send (a new comment) or after Delete. */
+.cv-annotation-editor__attach {
+  display: flex;
+  width: 28px;
+  height: 28px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--agent-muted);
+  cursor: default;
+}
+.cv-annotation-editor__body > .cv-annotation-editor__attach {
+  position: absolute;
+  right: calc(8px + 28px + 4px);
+  bottom: 8px;
+}
+.cv-annotation-editor[data-attaches] .cv-annotation-editor__field:not([data-mode="edit"]) {
+  right: calc(8px + 28px + 4px + 28px + 8px);
+}
+.cv-annotation-editor__attach:hover {
+  background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
+  color: var(--agent-text);
+}
+/* The comment's files: one 28 px row of chips that scrolls sideways, 16 px in like the words. */
+.cv-annotation-editor__files {
+  display: flex;
+  flex-shrink: 0;
+  height: 28px;
+  margin-bottom: 8px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 0 16px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.cv-annotation-editor__file {
+  display: inline-flex;
+  flex-shrink: 0;
+  height: 28px;
+  max-width: 160px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: var(--acpmux-pill-fill, var(--cv-annotation-hover));
+  color: var(--agent-text);
+  font-size: var(--text-caption);
+}
+.cv-annotation-editor__file[data-reading] {
+  width: 48px;
+  opacity: 0.6;
+}
+.cv-annotation-editor__file-thumb {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.cv-annotation-editor__file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cv-annotation-editor__file-remove {
+  display: flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--agent-muted);
+}
+.cv-annotation-editor__file-remove:hover {
+  background: var(--acpmux-pill-hover, var(--cv-annotation-hover));
+  color: var(--agent-text);
+}
+.cv-annotation-editor__file-note {
+  flex-shrink: 0;
+  color: var(--agent-muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
 }
 /* The tray: 28 px buttons 44 px down the 80 px editor, 8 px from its left, right and bottom edges, so
    their 14 px ends sit concentric in its 22 px corners (Lucas, 2026-12-06: "less padding but remain concentric"). */
@@ -442,6 +570,10 @@
 .cv-annotation-list__row + .cv-annotation-list__row {
   border-top: 1px solid var(--cv-annotation-edge);
 }
+.cv-annotation-list__row--single .cv-annotation-list__quote,
+.cv-annotation-list__row--single .cv-annotation-list__comment {
+  margin-inline-start: 0;
+}
 /* One line: the pin's number, the crop, the tag, then edit and delete at the end. */
 /* The 20 px number and a 4 px gap put the quote and comment at 24, on the spacing scale. */
 .cv-annotation-list__head {
@@ -484,8 +616,9 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--agent-accent);
-  color: var(--agent-on-accent, #fff);
+  /* The page's marker: the same themed disc and ink. */
+  background: var(--cmux-app-accent, var(--agent-text));
+  color: var(--cmux-app-on-accent, var(--agent-on-accent, var(--cmux-surface-solid, Canvas)));
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold, 600);
   font-variant-numeric: tabular-nums;
@@ -572,14 +705,18 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--agent-link, var(--agent-accent));
+  /* The theme's accented label ink, not the links' fixed blue (Leo, 2026-12-12: "the blue is unbearably
+     garish"); a quiet dashed underline says it opens something. */
+  color: var(--cmux-app-accent-text, var(--agent-text));
   font: inherit;
+  font-weight: var(--weight-medium, 500);
   vertical-align: baseline;
+  text-decoration: underline dashed 0.5px color-mix(in srgb, currentColor 45%, transparent);
   text-underline-offset: 2px;
   cursor: default;
 }
 .cv-annotation-ref:hover {
-  text-decoration: underline dashed 0.5px;
+  text-decoration-color: currentColor;
 }
 .cv-annotation-ref:focus-visible {
   outline: 2px solid var(--agent-accent);

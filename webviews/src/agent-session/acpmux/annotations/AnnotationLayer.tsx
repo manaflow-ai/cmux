@@ -3,6 +3,8 @@
 // pane (App.tsx). Annotations from a viewer (a file) are in the same draft: the transcript draws no
 // marker for them, since their words are not in it.
 import { useT } from "../i18n";
+import { readAttachments } from "../attachments";
+import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
 import {
   AnnotationOverlay,
@@ -12,11 +14,15 @@ import {
 } from "../../../annotations/AnnotationOverlay";
 import {
   addAnnotation,
+  addAnnotationAttachments,
+  removeAnnotationAttachment,
   annotationComposer,
   focusAnnotationEditor,
   openAnnotationEditor,
   removeAnnotation,
   setAnnotationComment,
+  numberedAnnotations,
+  useAnnotationNumberVersion,
   useAnnotationDraft,
   type ResponseAnnotation,
 } from "./annotationModel";
@@ -43,6 +49,8 @@ const transcriptSurface: AnnotationSurface<ResponseAnnotation, SelectionCandidat
 export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: string; doc?: Document }) {
   const t = useT();
   const draft = useAnnotationDraft(sessionId);
+  useAnnotationNumberVersion();
+  const numberedDraft = { ...draft, annotations: numberedAnnotations(draft.annotations, sessionId) };
   useViewerAnnotationBridge(sessionId, draft);
   const labels: AnnotationLabels = {
     addToChat: t("annotation.addToChat"),
@@ -55,10 +63,12 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     delete: t("annotation.delete"),
     cancel: t("annotation.cancel"),
     save: t("annotation.save"),
+    attach: t("composer.attachFiles"),
+    removeAttachment: (name) => t(ATTACHMENT_LABELS.removeAttachment, { name }),
   };
   const session = sessionId ?? "";
   const store: AnnotationOverlayStore<ResponseAnnotation, SelectionCandidate> = {
-    draft,
+    draft: numberedDraft,
     add: (candidate) => void addAnnotation(session, candidate.text, candidate.source),
     setComment: (id, comment) => setAnnotationComment(session, id, comment),
     remove: (id) => removeAnnotation(session, id),
@@ -71,6 +81,22 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
       annotationComposer(session)?.send([one], () => removeAnnotation(session, annotation.id));
     },
     closed: () => annotationComposer(session)?.focusPrompt(),
+    // Files on a comment are read as the composer reads its own (attachments.ts: its size and type
+    // rules, images metadata-free), then kept within the draft's caps (Leo, 2026-12-12: "i also think
+    // attachment support for the annotations should be doable").
+    attach: async (id, files) => {
+      const { attachments, errors } = await readAttachments(
+        files,
+        annotationComposer(session)?.takesImages?.() ?? true,
+      );
+      const { refused } = addAnnotationAttachments(session, id, attachments);
+      const notes = [
+        ...errors.map((error) => t(ATTACHMENT_LABELS[error.reason], { name: error.name })),
+        ...refused.map((name) => t(ATTACHMENT_LABELS.tooLarge, { name })),
+      ];
+      return notes.length ? notes.join(" · ") : undefined;
+    },
+    detach: (id, attachmentId) => removeAnnotationAttachment(session, id, attachmentId),
   };
   return (
     <AnnotationOverlay

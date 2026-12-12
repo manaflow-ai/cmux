@@ -10,6 +10,7 @@
 // l10n-allow-file: the prompt block is text for the agent, not the person, so it is not localized.
 import { useSyncExternalStore } from "react";
 import type { PasteRange } from "../conversation/promptCollapse";
+import type { ComposerAttachment } from "../attachments";
 
 /** Where an annotation's text is: a reply row (`data-row-id`) and character offsets in its text. */
 export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
@@ -41,7 +42,67 @@ export type ResponseAnnotation = {
   /** A browser pick's crop of its element (base64, no data: prefix): drawn in the chip's list and
    *  sent after the prompt's text as an image. Never in the block the agent reads. */
   image?: AnnotationImage;
+  /** Files the person attached to the comment (Leo, 2026-12-12: "attachment support for the
+   *  annotations should be doable"), read by the composer's reader (attachments.ts readAttachments):
+   *  an image's metadata-free preview, a PDF, or a text file. Sent after the prompt's text as the
+   *  composer's own attachments are (designSelection.ts annotationShots); the block the agent reads
+   *  names them. */
+  attachments?: readonly AnnotationAttachment[];
 };
+
+/** A file on an annotation's comment: the composer attachment's own fields for an image, PDF or text. */
+export type AnnotationAttachment = Pick<ComposerAttachment, "id" | "name" | "mimeType" | "size" | "data" | "text"> & {
+  kind: "image" | "document" | "text";
+};
+
+/** The most files one annotation carries. */
+export const MAX_ANNOTATION_ATTACHMENTS = 10;
+/** The most characters (base64 bytes and text) a chat's annotations' files carry together: 20 MiB, so
+ *  a message with all of them stays under acpmux's 31 MiB bound (attachments.ts MAX_DOCUMENT_BYTES)
+ *  with room for the composer's own files. A 10 MB PDF (13.4 MiB of base64) fits. */
+export const MAX_ANNOTATION_ATTACHMENT_CHARS = 20 * 1024 * 1024;
+
+/** The characters one file carries (its base64 bytes, or its text). */
+export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text">): number {
+  return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0);
+}
+
+/** `attachments` as an annotation keeps them: image, PDF and text files with their content, at most
+ *  MAX_ANNOTATION_ATTACHMENTS after the ones it `has`, and MAX_ANNOTATION_ATTACHMENT_CHARS with those
+ *  and the chat's `others` (characters its other annotations' files carry); `refused` counts what did
+ *  not fit. Any other attachment (a link, a recording) is not an annotation's. */
+export function fittingAttachments(
+  has: readonly AnnotationAttachment[],
+  attachments: readonly ComposerAttachment[],
+  others = 0,
+): { kept: AnnotationAttachment[]; refused: string[] } {
+  let count = has.length;
+  let chars = others + has.reduce((sum, item) => sum + attachmentChars(item), 0);
+  const ids = new Set(has.map((item) => item.id));
+  const kept: AnnotationAttachment[] = [];
+  const refused: string[] = [];
+  const nameOf = (value: unknown) => {
+    const name = value && typeof value === "object" ? (value as { name?: unknown }).name : undefined;
+    return typeof name === "string" && name ? name : "file";
+  };
+  for (const attachment of attachments) {
+    const item = attachmentOf(attachment);
+    if (!item || ids.has(item.id)) {
+      refused.push(nameOf(attachment));
+      continue;
+    }
+    const size = attachmentChars(item);
+    if (count >= MAX_ANNOTATION_ATTACHMENTS || chars + size > MAX_ANNOTATION_ATTACHMENT_CHARS) {
+      refused.push(item.name);
+      continue;
+    }
+    count++;
+    chars += size;
+    ids.add(item.id);
+    kept.push(item);
+  }
+  return { kept, refused };
+}
 
 /** The short mono tag a list row shows for where an annotation is: a browser pick's selector, a file's
  *  or a diff's name and lines (`notes.md:4-6`). Null for a reply's annotation: its quote says it all. */
@@ -138,6 +199,13 @@ export function resetAnnotationStore() {
   drafts.clear();
   dirty.clear();
   loaded = false;
+  pendingSent.clear();
+  sentById.clear();
+  sentByNumber.clear();
+  lastSent = [];
+  sentVersion++;
+  pendingVersion++;
+  for (const listener of pendingListeners) listener();
 }
 
 /** Writes the chats this pane changed into the shared record, leaving every other chat's as stored
@@ -160,8 +228,11 @@ export function flushAnnotationDrafts() {
       try {
         store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
       } catch {
-        // Full with crops: the words survive a reload, the crops only live for this page.
-        const words = [...record].map(([session, list]) => [session, list.map(({ image: _, ...item }) => item)]);
+        // Full with crops or files: the words survive a reload, the crops and files only live for this page.
+        const words = [...record].map(([session, list]) => [
+          session,
+          list.map(({ image: _, attachments: __, ...item }) => item),
+        ]);
         store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
       }
   } catch {
@@ -245,6 +316,45 @@ export function removeAnnotation(session: string, id: string) {
   write(session, { annotations, ...(editing ? { editing } : {}) }, true);
 }
 
+/** Adds files to annotation `id`'s comment, as many as fit (`fittingAttachments`); the names of those
+ *  that did not.
+ *  An annotation gone while its files were read takes none. */
+export function addAnnotationAttachments(
+  session: string,
+  id: string,
+  attachments: readonly ComposerAttachment[],
+): { added: number; refused: string[] } {
+  const draft = annotationDraft(session);
+  const target = draft.annotations.find((item) => item.id === id);
+  if (!target) return { added: 0, refused: attachments.map((file) => file.name) };
+  const others = draft.annotations.reduce(
+    (sum, item) =>
+      item.id === id ? sum : sum + (item.attachments ?? []).reduce((total, file) => total + attachmentChars(file), 0),
+    0,
+  );
+  const { kept, refused } = fittingAttachments(target.attachments ?? [], attachments, others);
+  if (!kept.length) return { added: 0, refused };
+  const annotations = draft.annotations.map((item) =>
+    item.id === id ? { ...item, attachments: [...(item.attachments ?? []), ...kept] } : item,
+  );
+  write(session, { ...draft, annotations }, true);
+  return { added: kept.length, refused };
+}
+
+/** Takes file `attachmentId` off annotation `id`'s comment. */
+export function removeAnnotationAttachment(session: string, id: string, attachmentId: string) {
+  const draft = annotationDraft(session);
+  let changed = false;
+  const annotations = draft.annotations.map((item) => {
+    if (item.id !== id || !item.attachments?.some((file) => file.id === attachmentId)) return item;
+    changed = true;
+    const { attachments: _, ...rest } = item;
+    const left = item.attachments.filter((file) => file.id !== attachmentId);
+    return left.length ? { ...rest, attachments: left } : rest;
+  });
+  if (changed) write(session, { ...draft, annotations }, true);
+}
+
 /** Drops the annotations `ids` names (the ones a send took), or all of them; closes the editor. */
 export function clearAnnotations(session: string, ids?: ReadonlySet<string>) {
   const draft = annotationDraft(session);
@@ -321,11 +431,14 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
 }
 
 /** The draft's annotations made in viewers, for the host to show in them. */
-export function viewerAnnotations(draft: AnnotationDraft): (ResponseAnnotation & { number: number })[] {
+export function viewerAnnotations(
+  draft: AnnotationDraft,
+  session?: string,
+): (ResponseAnnotation & { number: number })[] {
   // Each keeps its number in the whole draft, the one the agent reads, so a viewer's marker shows it.
-  // A crop stays in the chat: the viewers need the place and the number, not the image.
-  return draft.annotations.flatMap(({ image: _, ...item }, index) =>
-    item.where ? [{ ...item, number: index + 1 }] : [],
+  // A crop and files stay in the chat: the viewers need the place and the number, not the bytes.
+  return numberedAnnotations(draft.annotations, session).flatMap(({ image: _, attachments: __, ...item }) =>
+    item.where ? [item] : [],
   );
 }
 
@@ -350,6 +463,8 @@ export type AnnotationComposer = {
   send(annotations: readonly ResponseAnnotation[], taken: () => void): boolean;
   /** Puts focus back in the prompt. */
   focusPrompt(): void;
+  /** Whether the chat's agent takes images (`promptCapabilities.image`); a comment's picture is refused otherwise. */
+  takesImages?(): boolean;
 };
 const composers = new Map<string, AnnotationComposer>();
 export function setAnnotationComposer(session: string | undefined, composer: AnnotationComposer): () => void {
@@ -373,30 +488,43 @@ export const REQUEST_HEADING = "## My request:";
 export const ANNOTATION_DIRECTIVE = "cmux-annotation";
 
 const INSTRUCTION =
-  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), or an element picked on a web page when it names a `page` (its `where.details` describe the element), and may include a user comment. Treat items as Annotation 1, Annotation 2, and so on in array order. Use every selection as context and address every comment. " +
-  `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is its one-based array position and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
+  "Each item contains text selected from an earlier response, or from a file when it names one (with its lines; `side` old means removed lines of the diff, new means the current file), or an element picked on a web page when it names a `page` (its `where.details` describe the element), and may include a user comment. Each item has an `index` identifying its running Annotation number. Use every selection as context and address every comment. " +
+  `For every annotation you address, include \`:${ANNOTATION_DIRECTIVE}{index="N" id="ID"}\`, where N is the item's running index and ID is its exact id (omit the id attribute if absent). Do not use unstructured annotation labels.`;
 
 /** The block the agent reads before the person's words; empty for no annotations. */
-export function annotationsBlock(annotations: readonly ResponseAnnotation[]): string {
+export function annotationsBlock(annotations: readonly ResponseAnnotation[], session?: string): string {
   if (!annotations.length) return "";
-  // A crop goes as an image after the text (designSelection.ts annotationShots), not in the block.
-  const items = annotations.map(({ id, text, annotation, source, where }) =>
-    where?.kind === "browser"
-      ? { id, text, annotation, page: where.url, source, where }
-      : where
-        ? {
-            id,
-            text,
-            annotation,
-            file: where.path,
-            lines: linesOf(where),
-            ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
-            source,
-            where,
-          }
-        : { id, text, annotation, source },
+  // A crop and the comment's files go after the text (designSelection.ts annotationShots), not in the
+  // block: the block names the files, each as it goes ("Annotation 2 - plan.png").
+  const items = numberedAnnotations(annotations, session).map(
+    ({ id, text, annotation, source, where, attachments, number }) => {
+      const files = attachments?.length
+        ? { attachments: attachments.map((file) => annotationAttachmentName(number, file.name)) }
+        : {};
+      return where?.kind === "browser"
+        ? { id, index: number, text, annotation, ...files, page: where.url, source, where }
+        : where
+          ? {
+              id,
+              index: number,
+              text,
+              annotation,
+              ...files,
+              file: where.path,
+              lines: linesOf(where),
+              ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
+              source,
+              where,
+            }
+          : { id, index: number, text, annotation, ...files, source };
+    },
   );
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
+}
+
+/** The name a comment's file goes by, after the prompt and in the block: "Annotation 2 - plan.png". */
+export function annotationAttachmentName(number: number, name: string): string {
+  return `Annotation ${number} - ${name}`;
 }
 
 /** A file annotation's lines as the agent reads them: "12" or "12-18"; absent with no lines. */
@@ -407,14 +535,14 @@ function linesOf(where: Exclude<AnnotationWhere, BrowserWhere>): string | undefi
 }
 
 /** The prompt as it goes: the annotations block, then the person's words under "## My request:". */
-export function withAnnotations(prompt: string, annotations: readonly ResponseAnnotation[]): string {
-  const block = annotationsBlock(annotations);
+export function withAnnotations(prompt: string, annotations: readonly ResponseAnnotation[], session?: string): string {
+  const block = annotationsBlock(annotations, session);
   return block ? `${block}\n${REQUEST_HEADING}\n${prompt}` : prompt;
 }
 
 function annotationOf(value: unknown): ResponseAnnotation | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { id, text, annotation, source, where, image } = value as Record<string, unknown>;
+  const { id, text, annotation, source, where, image, attachments } = value as Record<string, unknown>;
   if (typeof id !== "string" || typeof text !== "string") return undefined;
   const from = (source ?? {}) as Record<string, unknown>;
   const messageId = typeof from.messageId === "string" ? from.messageId : "";
@@ -427,7 +555,34 @@ function annotationOf(value: unknown): ResponseAnnotation | undefined {
     source: { messageId, startOffset, endOffset },
     ...whereOf(where),
     ...imageOf(image),
+    ...attachmentsOf(attachments),
   };
+}
+
+/** A stored or sent annotation's files: each one checked, within the caps (`fittingAttachments`). */
+function attachmentsOf(value: unknown): { attachments?: AnnotationAttachment[] } {
+  if (!Array.isArray(value)) return {};
+  const { kept } = fittingAttachments([], value as ComposerAttachment[]);
+  return kept.length ? { attachments: kept } : {};
+}
+
+/** One file as an annotation keeps it, or undefined: an image or PDF with its base64 bytes, or a
+ *  text file with its text; a name, a type and a size. */
+function attachmentOf(value: unknown): AnnotationAttachment | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { id, kind, name, mimeType, size, data, text } = value as Record<string, unknown>;
+  if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof mimeType !== "string")
+    return undefined;
+  const bytes = typeof size === "number" && Number.isFinite(size) && size >= 0 ? size : 0;
+  if (kind === "image" || kind === "document") {
+    if (typeof data !== "string" || !data) return undefined;
+    return { id, kind, name, mimeType, size: bytes, data };
+  }
+  if (kind === "text") {
+    if (typeof text !== "string") return undefined;
+    return { id, kind, name, mimeType, size: bytes, text };
+  }
+  return undefined;
 }
 
 function imageOf(value: unknown): { image?: AnnotationImage } {
@@ -545,10 +700,97 @@ export function withRequest(original: string, request: string): string {
 
 // ---- Sent annotations, for a reply's "Annotation N" ------------------------------------------
 
+const DEFAULT_SESSION = "__default__";
 const sentById = new Map<string, { annotation: ResponseAnnotation; index: number }>();
+const sentByNumber = new Map<number, ResponseAnnotation>();
 let lastSent: readonly ResponseAnnotation[] = [];
 let sentVersion = 0;
 const sentListeners = new Set<() => void>();
+const pendingSent = new Map<string, ResponseAnnotation[]>();
+let pendingVersion = 0;
+const pendingListeners = new Set<() => void>();
+
+function sessionKey(session?: string): string {
+  return session || DEFAULT_SESSION;
+}
+
+function allPending(): ResponseAnnotation[] {
+  return [...pendingSent.values()].flat();
+}
+
+/** Gives pending annotations the numbers the person and agent share. Draft items follow outstanding sent items. */
+export function numberedAnnotations(
+  annotations: readonly ResponseAnnotation[],
+  session?: string,
+  extend = true,
+): (ResponseAnnotation & { number: number })[] {
+  const pending = pendingSent.get(sessionKey(session)) ?? [];
+  const numbers = new Map(pending.map((annotation, index) => [annotation.id, index + 1]));
+  let next = extend ? pending.length + 1 : 1;
+  return annotations.map((annotation) => ({
+    ...annotation,
+    number: numbers.get(annotation.id) ?? next++,
+  }));
+}
+
+/** Re-renders when pending annotation numbers change. */
+export function useAnnotationNumberVersion(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      pendingListeners.add(listener);
+      return () => void pendingListeners.delete(listener);
+    },
+    () => pendingVersion,
+    () => pendingVersion,
+  );
+}
+
+function emitPending() {
+  pendingVersion++;
+  for (const listener of pendingListeners) listener();
+}
+
+/** Records a newly accepted send and extends the running annotation sequence. */
+export function trackSentAnnotations(session: string | undefined, annotations: readonly ResponseAnnotation[]) {
+  if (!annotations.length) return;
+  rememberSentAnnotations(annotations);
+  const key = sessionKey(session);
+  const current = pendingSent.get(key) ?? [];
+  const ids = new Set(current.map((annotation) => annotation.id));
+  const added = annotations.filter((annotation) => !ids.has(annotation.id));
+  if (!added.length) return;
+  added.forEach((annotation, index) => sentByNumber.set(current.length + index + 1, annotation));
+  pendingSent.set(key, [...current, ...added]);
+  emitPending();
+}
+
+/** Removes annotations from the pending sequence when an accepted send later fails. */
+export function untrackSentAnnotations(session: string | undefined, annotations: readonly ResponseAnnotation[]) {
+  const ids = new Set(annotations.map((annotation) => annotation.id));
+  const key = sessionKey(session);
+  const current = pendingSent.get(key) ?? [];
+  const next = current.filter((annotation) => !ids.has(annotation.id));
+  if (next.length === current.length) return;
+  if (next.length) pendingSent.set(key, next);
+  else pendingSent.delete(key);
+  emitPending();
+}
+
+/** Marks a cited annotation answered, removing it from the running sequence. */
+export function markAnnotationAnswered(index: number, id?: string) {
+  const annotation = sentAnnotation(index, id);
+  if (!annotation) return;
+  let changed = false;
+  for (const [key, current] of pendingSent) {
+    const next = current.filter((item) => item.id !== annotation.id);
+    if (next.length !== current.length) {
+      changed = true;
+      if (next.length) pendingSent.set(key, next);
+      else pendingSent.delete(key);
+    }
+  }
+  if (changed) emitPending();
+}
 
 /** Notes a sent prompt's annotations, so a reply's marker can say what it points at. A reply drawn
  *  before its prompt's bubble (a cold open) hears it and draws its card then. */
@@ -580,7 +822,11 @@ export function useSentAnnotationsVersion(): number {
 export function sentAnnotation(index: number, id?: string): ResponseAnnotation | undefined {
   // An id names one annotation: an unknown one is no other turn's (or chat's) by its number.
   if (id) return sentById.get(id)?.annotation;
-  return lastSent[index - 1];
+  return (
+    sentByNumber.get(index) ??
+    allPending().find((annotation, pendingIndex) => pendingIndex + 1 === index) ??
+    lastSent[index - 1]
+  );
 }
 
 /** `:cmux-annotation{index="N" id="ID"}`, the id optional. */
