@@ -61,6 +61,9 @@ final class CountingView: NSView {
 
     var entered = 0
     override func mouseEntered(with event: NSEvent) { entered += 1 }
+
+    var exited = 0
+    override func mouseExited(with event: NSEvent) { exited += 1 }
 }
 
 @Suite("Hover in a window the pointer never enters")
@@ -98,6 +101,36 @@ struct RemoteLayerHoverTests {
 
         hover.refreshTrackingAreas(all: true)  // the window's size changed: every view again
         #expect(first.updates == before + 2)
+    }
+
+    @Test("a visible-rect area covers its view only, not what its ancestors show beyond it")
+    func visibleRectAreaStaysInItsView() {
+        // The sample's layout: a zone in the right column of a content view that does not clip (macOS 14 and later
+        // views do not clip to their bounds, so the zone's visibleRect reaches over the whole window).
+        let zone = CountingView()
+        let window = Self.window(with: zone)
+        zone.frame = NSRect(x: 120, y: 10, width: 60, height: 30)
+        let hover = RemoteLayerHover(window: window)
+        #expect(RemoteLayerHover.visibleArea(of: zone) == zone.bounds)
+
+        hover.moved(to: NSPoint(x: 40, y: 60), flags: [], timestamp: 0)  // left column: outside the zone
+        #expect(zone.entered == 0)
+        hover.moved(to: NSPoint(x: 150, y: 25), flags: [], timestamp: 0)  // inside it
+        #expect(zone.entered == 1)
+        hover.moved(to: NSPoint(x: 150, y: 80), flags: [], timestamp: 0)  // above it, same column
+        #expect(zone.exited == 1)
+    }
+
+    @Test("a view in a scroll view's clip covers only the part the clip shows")
+    func visibleRectAreaClipsToScrollView() {
+        let document = CountingView(frame: NSRect(x: 0, y: 0, width: 100, height: 400))
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        scroll.documentView = document
+        let window = Self.window(with: NSView())
+        window.contentView?.addSubview(scroll)
+        let area = RemoteLayerHover.visibleArea(of: document)
+        #expect(area.height <= 100)
+        #expect(area.width <= 100)
     }
 }
 

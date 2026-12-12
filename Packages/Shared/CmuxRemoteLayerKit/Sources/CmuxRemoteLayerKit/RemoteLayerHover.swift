@@ -125,10 +125,19 @@ final class RemoteLayerHover {
         guard !view.isHiddenOrHasHiddenAncestor else { return }
         let local = view.convert(point, from: nil)
         for area in view.trackingAreas {
-            let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+            let rect = area.options.contains(.inVisibleRect) ? visibleArea(of: view) : area.rect
             if rect.contains(local) { result[ObjectIdentifier(area)] = (area, view) }
         }
         for subview in view.subviews { collect(in: subview, at: point, into: &result) }
+    }
+
+    /// The part of `view` an `.inVisibleRect` area covers: its visible rect within its bounds. Since macOS 14 a view
+    /// does not clip to its bounds unless asked (`clipsToBounds`), and its `visibleRect` reaches past them to what its
+    /// ancestors show; taken alone, a hover area covered the whole window, so one view under every point of the pane
+    /// stayed entered and kept its cursor (2026-12-11: the sample's hover zone lit up over the gesture canvas, and the
+    /// text views never got their I-beam).
+    static func visibleArea(of view: NSView) -> NSRect {
+        view.visibleRect.intersection(view.bounds)
     }
 }
 
