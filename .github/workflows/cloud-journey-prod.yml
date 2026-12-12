@@ -411,8 +411,9 @@ jobs:
           # the claude stub (hourly) still proves a cold create boots at the size it asked for.
           skip=sync,pause
           if [ "$AGENT" = codex ] && [ "$MODEL" = stub ]; then skip=sync,pause,cold; fi
-          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy.
-          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default); fi
+          # idle_pause (dispatch): the pause and resume rows run, the idle one at the deployment's default policy. The agent test
+          # team predates new teams starting with cloud.idlePause on, so --team-idle-policy on sets it as a new team has it.
+          if [ "$IDLE_PAUSE" = 1 ]; then skip="${skip/pause,/}"; skip="${skip/,pause/}"; home_chat_args+=(--idle-pause default --team-idle-policy on); fi
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
