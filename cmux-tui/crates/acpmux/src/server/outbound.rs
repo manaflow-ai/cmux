@@ -102,6 +102,7 @@ pub(crate) fn is_tool_read(method: &str) -> bool {
             | method::MUX_RESOLVE
             | method::MUX_SESSION_SEARCH
             | method::MUX_WHO_ELSE
+            | method::MUX_WORKSPACE_ROSTER
             | method::MUX_MACHINE_INFO
             | method::MUX_MACHINE_FILES_CALL
             | method::MUX_MACHINE_PORTS_CALL

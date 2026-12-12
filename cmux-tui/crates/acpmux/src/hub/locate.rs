@@ -631,6 +631,18 @@ fn by_link<'a>(
         .filter(|s| s["agentSessionId"].as_str() == Some(link.session.as_str()))
         .filter(|s| family_of(s) == link.harness)
         .collect();
+    // A sender may issue a link before its harness assigns a native ID.
+    // Keep those links usable after that ID arrives. Native IDs win collisions.
+    if found.is_empty() && !link.session.starts_with("handle:") {
+        found.extend(summaries.iter().filter(|s| {
+            let Some(id) = s["sessionId"].as_str() else { return false };
+            let bare = s["peer"]
+                .as_str()
+                .and_then(|peer| id.strip_prefix(peer)?.strip_prefix('/'))
+                .unwrap_or(id);
+            bare == link.session && family_of(s) == link.harness
+        }));
+    }
     let on_hint =
         |s: &Value| link.host.as_deref().is_some_and(|h| host_of(s, own).eq_ignore_ascii_case(h));
     if found.is_empty()
@@ -835,6 +847,7 @@ impl<'q> Names<'q> {
         }
         if let Some(link) = self.link {
             return s.agent_session_id() == Some(link.session.as_str())
+                || r.receipt.mux_session_id == link.session
                 || link.session.strip_prefix("handle:").is_some_and(|handle| {
                     crate::session_handle::matches(s.handle(), &r.receipt.mux_session_id, handle)
                 });
@@ -882,6 +895,7 @@ impl Names<'_> {
         let handle = m.spoken_handle();
         if let Some(link) = self.link {
             return m.agent_session_id.as_deref() == Some(link.session.as_str())
+                || m.id == link.session
                 || link
                     .session
                     .strip_prefix("handle:")

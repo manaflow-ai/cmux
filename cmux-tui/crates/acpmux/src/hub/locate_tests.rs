@@ -21,6 +21,17 @@ fn ids(found: &[&Value]) -> Vec<String> {
 }
 
 #[test]
+fn workspace_roster_reply_links_survive_native_id_assignment() {
+    let mut rows = rows();
+    let early = link("cmux://agent/claude/m1");
+    assert_eq!(ids(&by_link(&rows, &early, "local").unwrap()), ["m1"]);
+    rows.push(json!({"sessionId":"hb/m4", "peer":"hb","family":"claude","agentSessionId":"m1"}));
+    assert_eq!(ids(&by_link(&rows, &early, "local").unwrap()), ["hb/m4"]);
+    let peer = link("cmux://agent/claude/m4");
+    assert_eq!(ids(&by_link(&rows, &peer, "local").unwrap()), ["hb/m4"]);
+}
+
+#[test]
 fn a_link_finds_its_harness_session_on_the_host_it_names_first() {
     let rows = rows();
     let here = link("https://cmux.com/deeplink/agent?harness=claude&session=a1");

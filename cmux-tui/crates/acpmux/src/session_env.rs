@@ -29,6 +29,11 @@ pub const ALLOWED_KEYS: &[&str] = &[
     // agent hooks inside it target that workspace (the same variable a cmux
     // terminal carries). Validated as a workspace id.
     "CMUX_WORKSPACE_ID",
+    // A terminal agent can be located even though its tab has no conversation.
+    // The current and legacy tab identifiers are data only, never socket paths.
+    "CMUX_TAB_ID",
+    "CMUX_TUI_TERMINAL_ID",
+    "CMUX_SURFACE_ID",
     // A Chief turn's seal (optchat-chief chief_profile.rs TURN_KEY_ENV): the
     // Chief host gives it to its own turn session only, never a subagent's,
     // so its tools socket answers the `chiefs` tool (make and edit other
@@ -113,6 +118,29 @@ pub(crate) fn is_workspace_id(value: &str) -> bool {
             .all(|(g, n)| g.len() == n && g.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+const TERMINAL_KEYS: [&str; 3] = ["CMUX_TAB_ID", "CMUX_TUI_TERMINAL_ID", "CMUX_SURFACE_ID"];
+
+fn valid_placement(key: &str, value: &str) -> bool {
+    if key == "CMUX_TUI_TERMINAL_ID" {
+        return value
+            .strip_prefix("term_")
+            .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    crate::workspace_roster::tab_id(value) == Ok(value)
+}
+
+/// The placement inherited by a foreground terminal agent. Do not copy
+/// other process variables, including socket paths or credentials.
+pub(crate) fn terminal_placement(
+    get: impl Fn(&str) -> Option<String>,
+) -> Option<(String, String, String)> {
+    let workspace = get("CMUX_WORKSPACE_ID").filter(|id| is_workspace_id(id))?;
+    TERMINAL_KEYS.into_iter().find_map(|key| {
+        let id = get(key).filter(|id| valid_placement(key, id))?;
+        Some((workspace.clone(), key.to_owned(), id))
+    })
+}
+
 /// The session env of `meta` (`_meta.acpmux.env`): empty when absent or
 /// null, else every key allowed and every value valid.
 pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError> {
@@ -173,6 +201,13 @@ pub fn parse(meta: Option<&Value>) -> Result<BTreeMap<String, String>, RpcError>
             return Err(refusal(
                 "env.value_refused",
                 format!("env.{key} must be a workspace id (a UUID)"),
+                Some(key),
+            ));
+        }
+        if TERMINAL_KEYS.contains(&key.as_str()) && !valid_placement(key, value) {
+            return Err(refusal(
+                "env.value_refused",
+                format!("env.{key} has an invalid terminal or tab identifier"),
                 Some(key),
             ));
         }
@@ -281,3 +316,7 @@ pub fn shown(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 pub fn present(meta: Option<&Value>) -> bool {
     meta.and_then(|m| m.get("env")).is_some_and(|v| !v.is_null())
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "session_env_roster_tests.rs"]
+mod workspace_roster_tests;

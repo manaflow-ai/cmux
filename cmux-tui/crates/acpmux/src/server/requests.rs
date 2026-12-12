@@ -1663,6 +1663,9 @@ async fn dispatch_method(
         method::MUX_WHO_ELSE => {
             hub.who_else(&params, conn.origin == Origin::Local, conn.origin == Origin::Peer).await
         }
+        method::MUX_WORKSPACE_ROSTER if conn.origin == Origin::Local => {
+            hub.workspace_roster(&params)
+        }
         // Counts this machine's own sends only: a peer's note would mix another daemon's callers.
         method::MUX_SEND_FANOUT if conn.origin == Origin::Local => {
             Ok(crate::send_fanout::handle(conn.caller(), &params, crate::store::now_ms()))
@@ -2147,14 +2150,21 @@ async fn dispatch_method(
                 (conn.origin == super::Origin::Peer && conn.auth.peer_daemon() && !web)
                     .then(|| mux_meta(&params).and_then(|m| m.get("messageSender")))
                     .flatten()
-                    .and_then(|sender| {
+                    .and_then(|raw| {
                         let mut sender: crate::protocol::MessageSender =
-                            serde_json::from_value(sender.clone()).ok()?;
+                            serde_json::from_value(raw.clone()).ok()?;
                         sender.display_name =
                             sender.display_name.filter(|n| crate::session_handle::valid(n));
-                        (!sender.name.is_empty() && !sender.session_id.is_empty())
-                            .then(|| serde_json::to_value(sender).ok())
-                            .flatten()
+                        if sender.name.is_empty() || sender.session_id.is_empty() {
+                            return None;
+                        }
+                        let mut sender = serde_json::to_value(sender).ok()?;
+                        crate::prompt_provenance::links::copy_peer(
+                            &mut sender,
+                            raw,
+                            provenance.as_ref(),
+                        );
+                        Some(sender)
                     });
             let mut on_accepted = Some(composer::on_accepted(hub, conn, &s, &params)?);
             // A key replaces its sender's queued prompts (`supersede.rs`), which knows agents and

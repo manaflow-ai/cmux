@@ -905,6 +905,7 @@ pub mod method {
     /// The other sessions, here and on peers, that work on the files, topic, branch or folder
     /// a query names (`hub/touched.rs`, `touched_files.rs`).
     pub const MUX_WHO_ELSE: &str = "_acpmux/who_else";
+    pub const MUX_WORKSPACE_ROSTER: &str = "_acpmux/workspace_roster";
     /// A send noted: the daemon answers when one caller sent the same prompt to many sessions
     /// within a minute (`send_fanout.rs`). It refuses nothing.
     pub const MUX_SEND_FANOUT: &str = "_acpmux/send_fanout";

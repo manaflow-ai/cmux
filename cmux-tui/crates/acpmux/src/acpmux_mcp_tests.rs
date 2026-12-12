@@ -89,6 +89,7 @@ fn the_tools_say_they_message_other_sessions_instead_of_the_shell() {
             "wrap_up",
             "settings_ask",
             "who_else",
+            "workspace_roster",
             "look",
             "goal_set",
             "goal_update",
