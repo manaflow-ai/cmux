@@ -240,8 +240,10 @@ pub(super) const GUIDES: &[Guide] = &[
         id), tab, pane and workspace. Drive a chat of this cmux session (never your own): `cmux \
         agents chat send CHAT -- TEXT` (agents_chat_send, an agent message), `chat read CHAT \
         --after N` (agents_chat_read), `chat state CHAT` (agents_chat_state: status, running, \
-        pending permissions), `chat interrupt CHAT` (agents_chat_interrupt, stops its turn) and \
-        `chat continue CHAT [TEXT]` (a nudge). Wait for its answer with agents_wait or read on \
+        pending permissions), `chat interrupt CHAT` (agents_chat_interrupt, stops its turn), \
+        `chat continue CHAT [TEXT]` (a nudge), `chat set-model CHAT MODEL`, `chat set-mode CHAT MODE`, \
+        `chat set-effort CHAT EFFORT` and `chat set-config CHAT CONFIG VALUE` to control a live \
+        chat. Wait for its answer with agents_wait or read on \
         from next_after. See a pane or tab: `cmux pane screenshot --target pane_ID --out PATH` or \
         `cmux tab screenshot --target tab_ID --out PATH` (browser pages come out blacked out; a \
         browser page's own pixels are `cmux browser page screenshot`).",

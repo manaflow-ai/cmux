@@ -11,7 +11,10 @@ import urllib.error
 import urllib.request
 from urllib.parse import urljoin, urlsplit
 
-import deadline_http
+import os  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import deadline_http  # noqa: E402
 
 
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")

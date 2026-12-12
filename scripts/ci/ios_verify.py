@@ -163,7 +163,15 @@ def gh_json(*args: str):
 
 
 def workers_from(spec: str) -> list[str]:
+    """SPEC's named workers, each checked against Leo's own Macs (FORBIDDEN_WORKERS, the registry's owner "leo").
+    Fails closed: with no registry read (a CI runner has none) the set is empty, and a named worker cannot be told from
+    one of Leo's GUI Macs, so it is refused; no names (automatic placement) needs no registry. cmux#79266 (2026-12-10):
+    CI read an empty set and passed one of his Macs. Detector: tests/test_ios_verify_forbidden.py."""
     out = [w.strip() for w in spec.split(",") if w.strip()]
+    if out and not FORBIDDEN_WORKERS:
+        raise SystemExit(f"ios verify: no fleet registry was read (FLEET_REGISTRY or the ws-sync deploy copy), so "
+                         f"{', '.join(out)} cannot be told from Leo's GUI Macs, which take no builds; set "
+                         "FLEET_REGISTRY, or name no workers for automatic placement")
     bad = [w for w in out if w.split(".")[0] in FORBIDDEN_WORKERS]
     if bad:
         raise SystemExit(f"ios verify: {', '.join(bad)} take no builds (Leo's GUI Macs); pick fleet minis")

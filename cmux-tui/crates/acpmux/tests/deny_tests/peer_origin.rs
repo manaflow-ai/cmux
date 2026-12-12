@@ -3,7 +3,6 @@
 //! dashboard token. The dashboard token alone, which every Web client
 //! holds, never makes a peer, and no RPC returns the peer token.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::config::{Config, StoreMode};

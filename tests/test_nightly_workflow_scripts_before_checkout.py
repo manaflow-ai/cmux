@@ -52,6 +52,13 @@ def scripts_before_checkout(workflow: dict) -> list[str]:
 
 
 class ScriptsBeforeCheckout(unittest.TestCase):
+    def test_nightly_source_adoption_uses_the_checked_out_tooling(self) -> None:
+        workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
+        self.assertIn(
+            'run: bash .publish-tooling/scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh',
+            workflow,
+        )
+
     def test_detector_catches_a_script_before_checkout(self) -> None:
         wf = {"jobs": {"a": {"steps": [{"name": "Select", "run": "bash .publish-tooling/scripts/ci/x.sh"},
                                        {"uses": "actions/checkout@v6"}]}}}

@@ -56,6 +56,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
 import argparse
 from dataclasses import dataclass
 import json
+import re
 import os
 import sys
 import time
@@ -65,12 +66,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_tui_tree_handoff import compile_error_failure  # noqa: E402
+import gh_http  # noqa: E402
 
 MAX_ATTEMPTS = 3
 API_ATTEMPTS = 3
 MAX_RATE_WAIT = 45
 CONFLICT_TITLE = "immutable-r2-conflict"
 TREE_PREFLIGHT_JOB = "cmux-tui tree preflight"
+# A platform failure a rerun can outlast; anything else in a refusal is the commit's own (SAME_FAILURE_SKIP).
+FLAKY_TEXT = re.compile(
+    r"rate limit|too many requests|\bHTTP 5\d\d\b|server error|Bad Gateway|Service Unavailable|Gateway Time-?out|"
+    r"lost communication|shutdown signal", re.IGNORECASE)
 TREE_PUBLISH_JOBS = ("publish tree-addressed cmux-tui",)
 # The reusable build workflow's legs: "build / build TARGET", "build-linux / build TARGET", and the
 # macOS fallback's legs under its own caller job.
@@ -158,6 +164,23 @@ def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], comp
             "skip",
             "a build leg failed on a Rust compile error: a rerun builds the same source and fails the same way",
         )
+    # SAME_FAILURE_SKIP (as cmux_tui_tree_handoff.same_failure): a tree preflight that refused with a titled error
+    # (an arm64-only commit manifest, an RC head that is a feat-cmux-next tip) refuses the same commit the same way.
+    # Only a platform failure in its message (5xx, rate limit, lost runner) is worth another attempt.
+    refused = [
+        f"{job['name']} ({note.get('title')})"
+        for job in failed
+        if job.get("name") == TREE_PREFLIGHT_JOB and job.get("conclusion") == "failure"
+        for note in annotations.get(job["id"], [])
+        if note.get("annotation_level") == "failure" and note.get("title")
+        and not FLAKY_TEXT.search(f"{note.get('title')} {note.get('message') or ''}")
+    ]
+    if refused:
+        return Decision(
+            "skip",
+            "the tree preflight refused: " + ", ".join(refused)
+            + "; a rerun of the same commit is refused the same way (SAME_FAILURE_SKIP)",
+        )
     return Decision("rerun-failed-jobs", "failed: " + ", ".join(job["name"] for job in failed))
 
 
@@ -177,8 +200,7 @@ def _api(method: str, url: str, token: str) -> object:
     # and wait out a short limit instead of leaving the failed publish unretried.
     for attempt in range(1, API_ATTEMPTS + 1):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                body = response.read()
+            _, body, _ = gh_http.request(request, 30, raise_errors=True)
             return json.loads(body) if body else None
         except urllib.error.HTTPError as err:
             detail = err.read().decode("utf-8", "replace")[:500]
@@ -196,8 +218,8 @@ def _log_text(url: str, token: str) -> str | None:
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
                                                    "X-GitHub-Api-Version": "2022-11-28"})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return response.read().decode("utf-8", "replace")
+        _, body, _ = gh_http.request(request, 60, raise_errors=True)
+        return body.decode("utf-8", "replace")
     except (urllib.error.URLError, OSError) as err:
         print(f"GET {url}: {err}", file=sys.stderr)
         return None

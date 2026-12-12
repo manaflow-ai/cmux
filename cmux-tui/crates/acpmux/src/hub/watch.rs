@@ -363,6 +363,9 @@ impl Hub {
                     crate::adopt_replay::PAGE_TURNS,
                 )
                 .unwrap_or(0);
+                // A forked transcript: what it copied shows from its parent (`fork_lineage.rs`), so the
+                // watch starts no earlier than its own work, and pages back into its lineage.
+                let start = start.max(super::fork_lineage::own_floor(&file));
                 Ok((start, super::native_history::mark(&mut input, start)))
             })
             .await;

@@ -29,12 +29,7 @@ EXEMPTIONS: dict[str, str] = {
     "cmux-next-hot-verify.yml": "push names only its own file, to register the workflow for dispatch; pull "
     "requests name the paths a no-build look can apply (web and Rust layers)",
     # #63833: same shape as cmux-next-hot-verify.yml; the pull request run only dispatches the verify run.
-    "cmux-next-ios-verify-auto.yml": "push names only its own file, to register the workflow for dispatch "
-    "(tests/test_ci_workflows_registered.py); pull requests name the iOS flows' compile and flow paths",
     # #55915 dropped this as stale, but the pull request trigger still has no paths (it never had any).
-    "cmux-tui-spec.yml": "pull requests start every run and the `changes` job decides from the diff "
-    "(cmux-tui-spec-changed.py); the push list is the same decision made by GitHub. The pull request trigger lists "
-    "only `types`, because feat-cmux-next requires `clippy (changed cmux-tui packages)` and a required check must report",
     # #55455: the push runs only the `seed` job, which fills the R2 dependency cache from its key's inputs; the
     # journey itself runs on pull requests, on the CLI paths it dials through.
     "cloud-journey-pr.yml": "push seeds the R2 cargo cache from its key's inputs (Cargo.lock, rust-toolchain.toml, "
@@ -57,14 +52,6 @@ EXEMPTIONS: dict[str, str] = {
 # patterns may appear on push without pull_request. Any other difference in the
 # workflow, including any path guarded only on pull requests, still fails.
 PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
-    "cas-replay.yml": (
-        "paths", frozenset({"webviews/**"}),
-        "Every web merge replays the published bundles on the base.",
-    ),
-    "cloudflare-relay.yml": (
-        "paths", frozenset({"scripts/cmux-next/cloud-journey*"}),
-        "A journey change on the base retries deployment of the relay it exercises.",
-    ),
     # A nightly repair must earn this commit's Release compile before promotion
     # carries it to nightly-next, so feat-cmux-next and main pushes also start
     # cmux-next.yml for the nightly release inputs (#21144).

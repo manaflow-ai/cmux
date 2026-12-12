@@ -1,0 +1,75 @@
+name: App quota reading
+
+# Leo, 2026-12-10: "we need to route our tokens better. we have like 30k+ so like we need that to be useing all our
+# apps". The fleet's broker reads every App it holds a key for; the Apps whose keys live only here (the pool Apps
+# behind CI_POOL_TOKEN_1/2, and this job's GITHUB_TOKEN) have no reading anywhere else. This job reads each one's
+# /rate_limit (free: it does not count against the hour) and uploads the readings as the app-quota-reading artifact,
+# which `now apps` reads, so its detector sees every installation. No value leaves the job; names and counts only.
+on:
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+concurrency:
+  group: app-quota-reading
+  cancel-in-progress: false
+
+jobs:
+  read:
+    if: github.repository == 'manaflow-ai/cmux'
+    # The pool tokens in a dispatchable job sit behind the ci-bot environment, as in stale-agent-prs.yml.
+    environment:
+      name: ci-bot
+      deployment: false
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 3
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
+    steps:
+      - name: Read each App's hour
+        timeout-minutes: 1
+        env:
+          T_github_token: ${{ github.token }}
+          T_quota_goblin_9008: ${{ secrets.CI_POOL_TOKEN_1 }}
+          T_quota_goblin_9009: ${{ secrets.CI_POOL_TOKEN_2 }}
+        run: |
+          mkdir -p reading
+          at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          {
+            echo "{\"at\": \"$at\", \"run_id\": \"$GITHUB_RUN_ID\", \"apps\": ["
+            sep=""
+            for var in T_github_token T_quota_goblin_9008 T_quota_goblin_9009; do
+              name=${var#T_}; name=${name//_/-}; t=${!var:-}
+              core='null'
+              if [ -n "$t" ]; then
+                core=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
+                  | python3 -c 'import json,sys; c=json.load(sys.stdin)["resources"]["core"]; print(json.dumps({k: c[k] for k in ("limit","remaining","reset")}))' \
+                  2>/dev/null) || core='null'
+                [ -n "$core" ] || core='null'
+              fi
+              echo "$sep{\"app\": \"$name\", \"core\": $core}"
+              sep=","
+            done
+            echo "]}"
+          } > reading/app-quota-reading.json
+          python3 -m json.tool reading/app-quota-reading.json
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          d = json.load(open("reading/app-quota-reading.json"))
+          print("| App | remaining | limit | reset |\n|---|---|---|---|")
+          for a in d["apps"]:
+              c = a["core"] or {}
+              print(f"| {a['app']} | {c.get('remaining', 'no reading')} | {c.get('limit', '')} | {c.get('reset', '')} |")
+          PY
+      - name: Upload the reading
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: app-quota-reading
+          path: reading/app-quota-reading.json
+          retention-days: 1  # retention-class: handoff

@@ -24,6 +24,7 @@ import itertools
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -97,6 +98,12 @@ class _Token(NamedTuple):
 
 def _token_spans(expression: str) -> list[_Token]:
     """Each token of one expression body with where it sits in it (tokens)."""
+    return list(_cached_token_spans(expression))
+
+
+@lru_cache(maxsize=1024)
+def _cached_token_spans(expression: str) -> tuple[_Token, ...]:
+    """Reuse successful tokenization by exact expression text; callers own their lists."""
     out: list[_Token] = []
     position = 0
     while position < len(expression):
@@ -108,7 +115,7 @@ def _token_spans(expression: str) -> list[_Token]:
             raise Unreadable(f"unreadable character {match.group(kind)!r} in {expression!r}")
         out.append(_Token(kind, match.group(kind), match.start(kind), match.end(kind)))
         position = match.end()
-    return out
+    return tuple(out)
 
 
 def tokens(expression: str) -> list[tuple[str, str]]:

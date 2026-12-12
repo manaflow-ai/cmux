@@ -13,21 +13,9 @@
 //!   retry, a cut turn's continuation, a turn cap's note, a suggested task's first reply, a forum
 //!   announcement. An app draws them apart from the steer rows, with none of the person's actions.
 
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Who put a queued prompt in the queue ([`of`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum QueueOrigin {
-    /// The person typed it: the composer's steer rows.
-    Person,
-    /// Another agent's message, or acpmux's notice or digest of such messages.
-    Agent,
-    /// acpmux's own prompt to the chat's agent: no steer row and none of the person's actions.
-    Acpmux,
-}
+pub use crate::protocol::session::QueueOrigin;
 
 /// The provenance kinds acpmux sets on its own prompts (never taken from a client:
 /// `prompt_provenance::of` drops them).

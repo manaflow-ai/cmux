@@ -2,7 +2,6 @@
 //! log in again on the modal picker before the user even sends a prompt."): a chat's sign-in
 //! from its own evidence, by session or by target, never a guess.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::profiles::AuthNotes;
@@ -502,6 +501,25 @@ async fn session_auth_follows_the_chats_own_newest_turn() {
         let v = c.call(method::MUX_SESSION_AUTH, bad).await;
         assert_eq!(v["error"]["code"], -32602, "{v}");
     }
+}
+
+/// An API-key refusal names the provider of the model that produced the failed turn.
+#[tokio::test]
+async fn session_auth_names_provider_from_the_failed_turn_model() {
+    let root = scratch("provider");
+    let hub = hub(&root);
+    let mut c = client(&hub);
+    let id = c.new_session(None).await;
+    hub.resolve(&id).unwrap().edit_meta_for_test(|meta| {
+        meta.model_request = Some("openrouter/deepseek/deepseek-v4".into());
+    });
+
+    c.prompt(&id, "fail-streamed: Internal error: This API key has expired. Create a new API key.")
+        .await;
+    let out = c.auth(json!({"sessionId": id})).await;
+    assert_eq!(out["state"], "expired", "{out}");
+    assert_eq!(out["credential"], "apiKey", "{out}");
+    assert_eq!(out["provider"], "openrouter", "{out}");
 }
 
 /// A chat in its own Claude home signs in there.

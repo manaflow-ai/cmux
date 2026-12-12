@@ -163,7 +163,36 @@ pool_disk() {
   [[ "$disk" == "$(pool_root)/$RUNNER_NAME/$triple" ]]
 }
 usable_disk() { mountpoint -q "$disk" 2>/dev/null || pool_disk; }
-free_bytes() { df -B1 --output=avail "$1" 2>/dev/null | tail -n 1 | tr -cd '0-9'; }
+df_bytes() {
+  local field="$1" path="$2" value column
+  value="$(df -B1 --output="$field" "$path" 2>/dev/null | tail -n 1 | tr -cd '0-9')"
+  if [[ -n "$value" ]]; then
+    printf '%s\n' "$value"
+    return 0
+  fi
+  case "$field" in
+    size) column=2 ;;
+    used) column=3 ;;
+    avail) column=4 ;;
+    *) return 1 ;;
+  esac
+  df -k "$path" 2>/dev/null | tail -n 1 | awk -v column="$column" '{print $column * 1024}'
+}
+free_bytes() { df_bytes avail "$1"; }
+du_bytes() {
+  if du --version >/dev/null 2>&1; then
+    du -sxB1 "$1" | cut -f1
+  else
+    du -sk "$1" | awk '{print $1 * 1024}'
+  fi
+}
+copy_without_overwriting() {
+  local source="$1" destination="$2"
+  if cp -a --update=none "$source" "$destination" 2>/dev/null; then
+    return 0
+  fi
+  cp -R -n "$source" "$destination"
+}
 # A pool tree below the free-space floor goes: the host's other jobs need the room more.
 pool_room() {
   pool_disk || return 0
@@ -244,7 +273,7 @@ restore() {
       local kept="$disk/cargo-registry"
       rm -f "$registry"
       mkdir -p "$registry"
-      [[ ! -d "$kept" ]] || cp -a --update=none "$kept/." "$registry/"
+      [[ ! -d "$kept" ]] || copy_without_overwriting "$kept/." "$registry/"
       rm -rf "$kept"
       echo "warm target: $registry was a link into the pool tree; made a directory again"
     fi
@@ -255,7 +284,7 @@ restore() {
   fi
   # Crates fetched before this step (cargo install) join the disk's registry.
   if [[ -d "$registry" && ! -L "$registry" ]]; then
-    cp -a --update=none "$registry/." "$disk/cargo-registry/"
+    copy_without_overwriting "$registry/." "$disk/cargo-registry/"
     rm -rf "$registry"
   fi
   mkdir -p "$(dirname "$registry")"
@@ -274,11 +303,16 @@ record() {
   # disk than measured never fills. Printed with the largest entries, so growth is attributable.
   local bound=$max_bytes disk_bytes prune="$repo/scripts/blacksmith-testbox-target-prune.sh"
   ! pool_disk || ((pool_max_bytes >= bound)) || bound=$pool_max_bytes
-  disk_bytes="$(df -B1 --output=size "$disk" 2>/dev/null | tail -n 1 | tr -cd '0-9')" || disk_bytes=""
+  disk_bytes="$(df_bytes size "$disk")" || disk_bytes=""
   if [[ -n "$disk_bytes" ]] && ((disk_bytes > 0 && disk_bytes * 8 / 10 < bound)); then
     bound=$((disk_bytes * 8 / 10))
   fi
-  df -B1 --output=size,used,avail "$disk" 2>/dev/null | sed 's/^/warm target: disk /' || true
+  local disk_df
+  if disk_df="$(df -B1 --output=size,used,avail "$disk" 2>/dev/null)"; then
+    printf '%s\n' "$disk_df" | sed 's/^/warm target: disk /'
+  else
+    df -k "$disk" 2>/dev/null | sed 's/^/warm target: disk /' || true
+  fi
   echo "warm target: prune bound $bound bytes (configured $max_bytes, disk ${disk_bytes:-unknown})"
   du -xB1 -d 2 "$target" 2>/dev/null | sort -rn | sed -n '2,9p' | sed "s#$target/##; s/^/warm target: largest /" || true
   # Keep the triple this leg built (3 = the prune's default stale days, then the kept entry):
@@ -289,7 +323,7 @@ record() {
   # never prunes, so a build never starts by removing warm output it would use.
   bash "$repo/scripts/ci/timeout.sh" 600 bash "$prune" "$target" "$bound" 3 "$triple" \
     || echo "warning: prune failed; recording as is" >&2
-  if (( $(du -sxB1 "$target" | cut -f1) > bound )); then
+  if (( $(du_bytes "$target") > bound )); then
     bash "$repo/scripts/ci/timeout.sh" 600 bash "$prune" "$target" "$bound" \
       || echo "warning: prune failed; recording as is" >&2
   fi

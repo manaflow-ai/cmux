@@ -1,0 +1,22 @@
+{
+  "name": "routing-capabilities",
+  "description": "The simulator renders workflow and job runs-on expressions, falls back to controller key labels, and rejects hosts that miss a served label or requested vCPU capacity.",
+  "workflow": "routing-workflow.yml",
+  "controller_key_labels": ["controller-key"],
+  "runners": {
+    "hosts": [
+      {"name": "workflow-host", "served_labels": ["workflow-label"], "vcpu_fits": true},
+      {"name": "controller-host", "served_labels": ["controller-key"], "vcpu_fits": true},
+      {"name": "small-host", "served_labels": ["blacksmith-8vcpu-linux"], "vcpu_fits": 4},
+      {"name": "other-host", "served_labels": ["other-label"], "vcpu_fits": true}
+    ]
+  },
+  "runs": [
+    {
+      "id": "routing",
+      "event": "push",
+      "sha": "2222222222222222222222222222222222222222",
+      "at": 0
+    }
+  ]
+}

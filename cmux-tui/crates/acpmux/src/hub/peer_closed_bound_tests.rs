@@ -151,7 +151,7 @@ fn wedge_a_peer_lookup_never_waits_behind_a_notice_waiting_on_the_rows_writer() 
         std::thread::spawn(move || {
             // A purge: before, it took the registry, then waited on the rows writer.
             let purge = PeerNotice::SessionChanged {
-                session: json!({"sessionId": "s2"}),
+                session: std::sync::Arc::new(json!({"sessionId": "s2"})),
                 kind: "purged".into(),
                 seq: 1,
             };
@@ -232,7 +232,9 @@ async fn a_chat_that_closes_drops_the_oldest_closed_row_past_the_bound() {
         "vm",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId": "live", "status": "closed", "updatedAt": 1_000}),
+            session: std::sync::Arc::new(
+                json!({"sessionId": "live", "status": "closed", "updatedAt": 1_000}),
+            ),
             kind: "status".into(),
             seq: 1,
         },
@@ -261,7 +263,7 @@ fn a_kept_closed_row_that_leaves_makes_the_next_link_read_the_whole_list() {
     let closed =
         |n: usize| json!({"sessionId": format!("c{n}"), "status": "closed", "updatedAt": 10 + n});
     let changed = |session: Value, kind: &str| PeerNotice::SessionChanged {
-        session,
+        session: std::sync::Arc::new(session),
         kind: kind.to_owned(),
         seq: 2,
     };
@@ -328,7 +330,11 @@ fn a_closed_row_the_bound_would_drop_is_neither_taken_nor_announced() {
         hub.apply_peer_notice(
             "vm",
             peer.generation,
-            PeerNotice::SessionChanged { session: closed(99, 1), kind: kind.into(), seq: 1 },
+            PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(closed(99, 1)),
+                kind: kind.into(),
+                seq: 1,
+            },
         );
     }
     assert_eq!(listed_ids(&hub), kept, "the bound keeps the same rows");
@@ -344,7 +350,11 @@ fn a_closed_row_the_bound_would_drop_is_neither_taken_nor_announced() {
     hub.apply_peer_notice(
         "vm",
         peer.generation,
-        PeerNotice::SessionChanged { session: closed(98, 1_000), kind: "status".into(), seq: 2 },
+        PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(closed(98, 1_000)),
+            kind: "status".into(),
+            seq: 2,
+        },
     );
     let ids = listed_ids(&hub);
     assert!(ids.contains(&"c98".to_owned()) && !ids.contains(&"c0".to_owned()), "{ids:?}");
@@ -373,7 +383,9 @@ fn under_the_bound_an_old_closed_row_still_comes_in() {
         "vm",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId": "old", "status": "closed", "updatedAt": 1}),
+            session: std::sync::Arc::new(
+                json!({"sessionId": "old", "status": "closed", "updatedAt": 1}),
+            ),
             kind: "cold_archive".into(),
             seq: 1,
         },

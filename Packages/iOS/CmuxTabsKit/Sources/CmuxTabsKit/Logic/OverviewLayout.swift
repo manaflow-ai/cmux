@@ -32,6 +32,18 @@ struct OverviewLayout: Equatable, Sendable {
     /// (`seenMinX` on) and the card, so it never brings the empty page from under the list into
     /// view at the list's edge. 0: the page is seen whole.
     var coveredLeading: CGFloat = 0
+    /// The bottom of a host's navigation bar over the grid (`TabsKitTheme.Metrics.hostBar`), in
+    /// screen points; 0 without one. The grid keeps a top row of `topRow` points below `safeTop`
+    /// for its controls; a host bar sits in that row. Where the bar runs past it (iPhone Duo's
+    /// inner display in landscape: the window's top inset is 0, its status bar in the side strip,
+    /// and the bar with the workspace's title and subtitle ends at 82 pt), everything below the
+    /// row moves down by the overflow (`barOverflow`). On iPhone the bar ends within the row
+    /// (54 pt below the window's top in portrait), so nothing moves.
+    var barBottom: CGFloat = 0
+    /// The top row below `safeTop`: the grid's own top controls, or a host's bar.
+    static let topRow: CGFloat = 54
+    /// How far a host's bar runs past the top row (0 when it fits).
+    var barOverflow: CGFloat { max(0, barBottom - (safeTop + Self.topRow)) }
 
     static let pinnedHeight: CGFloat = 30
 
@@ -122,7 +134,7 @@ struct OverviewLayout: Equatable, Sendable {
     /// Card top of the first row (122 on a 62 pt safe area).
     var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) }
     /// The pinned area's first row (where the grid starts without pins).
-    var pinnedTop: CGFloat { safeTop + 60 }
+    var pinnedTop: CGFloat { safeTop + 60 + barOverflow }
     var pinnedRows: Int { (pinned + 1) / 2 }
     var barRect: CGRect {
         let bottom = size.height - max(safeBottom, 20) - 4
@@ -233,8 +245,9 @@ struct OverviewLayout: Equatable, Sendable {
     /// top controls and the bottom bar.
     func isFullyVisible(_ index: Int, offset: CGFloat) -> Bool {
         let r = screenFrame(index, offset: offset)
-        // Below the top controls: 4 pt under the safe area, one bar control tall.
-        return r.minY >= safeTop + 4 + Self.control && r.maxY + Self.titleRow <= barRect.minY
+        // Below the top controls: 4 pt under the safe area, one bar control tall (and a host's
+        // bar where it runs past the top row).
+        return r.minY >= safeTop + 4 + Self.control + barOverflow && r.maxY + Self.titleRow <= barRect.minY
     }
 
     /// Scroll offset before zooming a page into card `index` (page -> grid,

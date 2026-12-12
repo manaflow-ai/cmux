@@ -150,7 +150,11 @@ Device proof on "Lawrence's iPhone" (E4058DA9-...) for K1, K2, T1-T3 once its Ta
 - KB2: printable hardware keys without Ctrl/Alt go through the text system (hardware IME such
   as Japanese Romaji keeps working); Ctrl, Alt and special keys go through
   `ghostty_surface_key`. Known limit: Kitty keyboard "report all keys" mode gets no press
-  events for plain printable keys.
+  events for plain printable keys. The two paths keep one order: the text system hands a key's
+  text to `insertText` later than `pressesBegan` runs for the next key, so a key the router
+  sends itself (Return, Esc, a Ctrl chord, an arrow, ⌘V) waits in `TerminalInputRouter` until
+  the text system has handed over every key pressed before it, for at most 1 s after its last
+  delivery (2026-12-12: Return after a fast burst ran the line 19 characters short).
 - KB3: the keyboard lead adds `setHostedField(_:send:animated:)` to `CmuxHomeRender`
   (additive, red test first); lane 16 is told to expect it.
 - KB4: the iOS native key code is the USB HID usage (ghostty-next PR 19, pin 59a70ffc6); the

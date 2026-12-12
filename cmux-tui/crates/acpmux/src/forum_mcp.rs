@@ -24,7 +24,7 @@ pub const SETTING_FORUM: &str = "experiments.forum";
 /// Whether sessions get the forum tools: only on a machine in a team or forum, not every chat.
 /// Leo, 2026-11-26: "identify all the weird opinoinated fleet things we shipped into the app and
 /// remove them". In a team or forum means a hosted forum team
-/// ([`crate::hub::forum_hosted::TEAM_ENV`]), the Forum page on ([`SETTING_FORUM`]), or rules
+/// ([`crate::forum_hosted_env::TEAM_ENV`]), the Forum page on ([`SETTING_FORUM`]), or rules
 /// already posted on this machine (`<ACPMUX_HOME>/forum/posts.jsonl`, posted from the app or
 /// `acpmux forum announce`).
 pub fn enabled() -> bool {
@@ -39,7 +39,7 @@ pub fn enabled() -> bool {
     let has_posts = std::fs::metadata(posts).is_ok_and(|m| m.len() > 0);
     enabled_from(
         env(SWITCH_ENV).as_deref(),
-        env(crate::hub::forum_hosted::TEAM_ENV).is_some(),
+        env(crate::forum_hosted_env::TEAM_ENV).is_some(),
         setting,
         has_posts,
     )

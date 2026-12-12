@@ -93,6 +93,13 @@ pub(crate) fn quiet() -> bool {
     *state().quiet.borrow()
 }
 
+#[cfg(all(test, feature = "hub-carrier"))]
+pub(crate) fn end_for_test() {
+    let state = state();
+    *state.since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    state.quiet.send_replace(false);
+}
+
 /// Waits until [`enter`].
 pub(crate) async fn entered() {
     let mut quiet = state().quiet.subscribe();

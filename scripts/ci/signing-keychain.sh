@@ -34,6 +34,7 @@
 # CMUX_SIGNING_KEYCHAIN_STATE_DIR). Outside CI there is no state, so unlock,
 # lock, delete and is-present do nothing and local signing is unchanged.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"

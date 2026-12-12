@@ -10,11 +10,16 @@ inputs = [
   "ci/steps.d/reload-relink-tests.toml",
   "scripts/reload.sh",
   "scripts/lib/tagged-reload-lock.py",
+  "scripts/ci/new_red_only.sh",
   "tests/test-execution.d/reload.toml",
   "tests/test_reload_relink_keeps_output.py",
   "tests/test_reload_relink_keeps_tag_lock.py",
 ]
+# A land gate fails only on a red the base lacks (tests/test_new_red_only.py). Both run; either red fails the step
+# (before, the first file's red was dropped: no set -e).
 run = '''
-python3 tests/test_reload_relink_keeps_output.py
-python3 tests/test_reload_relink_keeps_tag_lock.py
+status=0
+scripts/ci/new_red_only.sh "reload relink keeps output" -- python3 tests/test_reload_relink_keeps_output.py || status=1
+scripts/ci/new_red_only.sh "reload relink keeps tag lock" -- python3 tests/test_reload_relink_keeps_tag_lock.py || status=1
+exit "$status"
 '''

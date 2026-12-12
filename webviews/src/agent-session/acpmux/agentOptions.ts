@@ -1,4 +1,5 @@
 import type { AcpmuxSnapshot } from "./model";
+import { isEffortOption } from "./heldOptions";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 /// One ACP session config option (`configOptions[]`), as the session summary carries it.
@@ -32,7 +33,7 @@ export function extraConfigOptions(summary: AcpmuxSnapshot["summary"]): ConfigOp
     if (summary?.harness === "cloud-v2" && option.id === "agent") return false;
     if (isCodex && (option.id === "collaboration_mode" || option.category === "collaboration_mode")) return false;
     if (option.id === "model" || option.category === "model") return false;
-    if (option.category === "thought_level" || option.id === "effort" || option.id === "reasoning_effort") return false;
+    if (isEffortOption(option)) return false;
     if (option.id === "ultracode" || option.id === "fast-mode" || /fast[ _-]?mode/i.test(option.name ?? ""))
       return false;
     if (hasModes && (option.id === "mode" || option.category === "mode")) return false;

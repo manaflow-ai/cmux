@@ -159,6 +159,7 @@ enum HomeChiefOnboardingStrings {
         String(localized: "home.chiefOnboarding.setup.install.detail", defaultValue: "cmux runs its official installer.", bundle: .localizedModule)
     }
     static var install: String { String(localized: "home.chiefOnboarding.setup.install", defaultValue: "Install", bundle: .localizedModule) }
+    // retry-prompt-ok: runs the installer again, which installs software on this Mac: the person chooses
     static var tryAgain: String { String(localized: "home.chiefOnboarding.setup.tryAgain", defaultValue: "Try again", bundle: .localizedModule) }
     static var cancel: String { String(localized: "home.chiefOnboarding.setup.cancel", defaultValue: "Cancel", bundle: .localizedModule) }
     static func signInTitle(_ harness: String) -> String {

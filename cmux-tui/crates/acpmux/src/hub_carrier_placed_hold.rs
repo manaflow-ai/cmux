@@ -36,7 +36,8 @@ impl HubCarrier {
             let (mut ranked, mut answer) = (ranked, answer);
             let mut full: HashMap<String, tokio::time::Instant> = HashMap::new();
             let mut at = 0_usize;
-            loop {
+            'placed: loop {
+                crate::pause_quiet::awake().await;
                 // Nothing placed measured reachable (a probe missed at start, on a loaded Mac
                 // that just restarted its daemon): measure again in a while rather than leave
                 // the platform's longer relay to carry this machine for the registration's life.
@@ -49,7 +50,10 @@ impl HubCarrier {
                 }
                 let relay = ranked[at % ranked.len()].clone();
                 if let Some(until) = full.get(&relay).copied() {
-                    tokio::time::sleep_until(until).await;
+                    tokio::select! {
+                        () = tokio::time::sleep_until(until) => {}
+                        () = crate::pause_quiet::entered() => continue 'placed,
+                    }
                 }
                 let Some(registration) = self.clone().register_placed(websocket, &relay, &answer)
                 else {
@@ -90,6 +94,18 @@ impl HubCarrier {
                         break;
                     }
                     tokio::select! {
+                        () = crate::pause_quiet::entered() => {
+                            tracing::info!(
+                                "hub carrier: closing placed relay registration while machine pauses"
+                            );
+                            let _ = tokio::time::timeout(
+                                // timeout: best-effort close of a registration the pause already abandons; it re-registers on wake, so a slow close is cut at 300 ms
+                                std::time::Duration::from_millis(300),
+                                registration.shutdown(),
+                            )
+                            .await;
+                            continue 'placed;
+                        }
                         changed = state.changed() => {
                             if changed.is_err() {
                                 return;

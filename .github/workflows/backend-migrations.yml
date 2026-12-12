@@ -56,9 +56,11 @@ jobs:
   # fundamentally opposed to paying for ci when i exist"
   plan:
     if: ${{ (github.event_name != 'pull_request_target' || github.event.action == 'labeled' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (!(github.event_name == 'pull_request_target' && github.event.action == 'edited' && !github.event.changes.base && github.event.pull_request.base.ref == 'feat-cmux-next')) && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["backend:apply-migrations","full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled' && github.event.label.name != 'backend:apply-migrations')) }}
-    # A required merge gate started by pull_request_target: the required-gate JIT label alone, as apply-staging, apply-production
-    # and gate (tests/test_ci_fork_runner_routing.py): no variable or retry rung can move an outsider's event to another pool.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate' }} # ephemeral-required: pull_request_target; the required-gate JIT label, no spill
+    # pull_request_target runs this for a fork's pull request, so it pins GitHub-hosted Ubuntu: no variable or re-run
+    # spill picks its runner (tests/test_ci_fork_runner_routing.py, outsider-triggered rows). It holds a read-only
+    # token and no secret and runs base tooling; feat-cmux-next's ruleset requires no check, so a slow hosted pool
+    # delays the plan only.
+    runs-on: ubuntu-24.04 # github-hosted-required: pull_request_target runs a fork's pull request
     # Recent runs: 20s median, 51s max (GitHub API reads and a SQL lint). 30, not 10: the base checkout alone may
     # take 3 x 240 s on a mirrorless runner (Freestyle: "Checkout ... has timed out", 21 false reds in 24 h, 2026-11-27).
     timeout-minutes: 30

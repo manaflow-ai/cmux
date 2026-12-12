@@ -64,6 +64,7 @@ const SWITCHES: &[&str] = &[
     "--all-idle",
     "--after-turn",
     "--interrupt",
+    "--force",
     "--leave-dirty",
     "--carry-changes",
     "--dry-run",
@@ -86,7 +87,6 @@ const SPELLINGS: &[(&str, &str)] = &[
     ("--dry", "--dry-run"),
     ("-n", "--dry-run"),
     ("--wait", "--after-turn"),
-    ("--force", "--interrupt"),
     ("--dirty", "--leave-dirty"),
     ("--carry", "--carry-changes"),
     ("--with-changes", "--carry-changes"),
@@ -155,6 +155,9 @@ OPTIONS
   --all-idle              Every session here that is between turns (evacuate's default)
   --after-turn            Let a running turn end on its own, then move
   --interrupt             Stop a running turn instead of refusing the move
+  --force                 For --to here: bring the chat back even when this folder
+                          changed since it left (the Mac's state is kept under a
+                          backup ref). For another machine: --interrupt.
   --leave-dirty           Move a checkout with uncommitted changes; they stay here
   --carry-changes         Take a checkout's uncommitted changes along
   --cwd PATH              Run the sessions in this folder there; no worktree is made
@@ -318,10 +321,15 @@ fn acpmux_words(request: MoveRequest) -> Vec<String> {
         words.push("--all-idle".to_owned());
     }
     // `--timings` is this verb's: acpmux's move times nothing itself.
+    // acpmux has no `--force`: it is acpmux's `--interrupt` there. The Cloud v2 bridge
+    // reads `--force` itself (bring back over a changed folder, keeping a backup ref).
+    let interrupt = request.options.iter().any(|option| option == "--interrupt");
     words.extend(
         without_via(request.options)
             .into_iter()
-            .filter(|option| option != "--timings" && option != "--yes"),
+            .filter(|option| option != "--timings" && option != "--yes")
+            .filter(|option| !(interrupt && option == "--force"))
+            .map(|option| if option == "--force" { "--interrupt".to_owned() } else { option }),
     );
     // run_acp parses the final JSON value, but acpmux otherwise defaults to a
     // human report with no JSON to return to this command.

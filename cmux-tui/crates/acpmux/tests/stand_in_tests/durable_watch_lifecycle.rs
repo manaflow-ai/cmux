@@ -1,5 +1,6 @@
 //! Ordinary wake messages across local turns, peer outages and daemon crashes.
 #![cfg(unix)]
+// durable_watch_lifecycle/daemon.rs reaches it as `super::daemon_env`.
 use crate::daemon_env;
 #[path = "../durable_watch_lifecycle/daemon.rs"]
 mod daemon;
@@ -199,7 +200,9 @@ async fn remote_replay_checkpoints_pages_even_when_total_exceeds_request_deadlin
 #[tokio::test]
 async fn stalled_remote_reads_do_not_delay_local_wakes() {
     let mut a = Daemon::new().await;
-    let peer = Peer::new(Duration::from_secs(5), 100).await;
+    // Each remote page takes 60 s and the local wake gets 20 s: it still proves the local wake never waits for a
+    // remote read, and a loaded host (the whole suite in parallel) no longer misses a 2 s wall-clock bound.
+    let peer = Peer::new(Duration::from_secs(60), 100).await;
     peer.connect(&a).await;
     let sink = a.chat("coordinator").await;
     let local = a.chat("local-job").await;
@@ -209,7 +212,7 @@ async fn stalled_remote_reads_do_not_delay_local_wakes() {
     a.watch(&sink, sources, "ready", true, Some("finished")).await;
     peer.read_started().await;
     a.prompt(&local, "finished").await;
-    let wake = tokio::time::timeout(Duration::from_secs(2), next_wake(&mut notes))
+    let wake = tokio::time::timeout(Duration::from_secs(20), next_wake(&mut notes))
         .await
         .expect("local wake blocked by remote reads");
     assert!(wake.contains(&local));

@@ -159,10 +159,8 @@ impl Table {
 }
 
 fn write(dir: &Path, names: &[(String, String)]) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{FILE}.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec(names)?)?;
-    std::fs::rename(tmp, dir.join(FILE))
+    crate::home_fs::create_dir_all(dir, 0o700)?;
+    crate::home_fs::write(dir.join(FILE), serde_json::to_vec(names)?)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

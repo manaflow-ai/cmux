@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 
 /// How long a SIGTERM'd orphan gets to let go of the lock before SIGKILL.
 #[cfg(unix)]
-const TERM_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const TERM_WAIT: std::time::Duration = std::time::Duration::from_secs(3); // timeout: an orphan gets a short SIGTERM cleanup grace
 /// How long the lock is waited for after SIGKILL (the kernel frees it on exit).
 #[cfg(unix)]
-const KILL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const KILL_WAIT: std::time::Duration = std::time::Duration::from_secs(2); // timeout: wait briefly for the kernel to release the lock after SIGKILL
 #[cfg(unix)]
 const POLL: std::time::Duration = std::time::Duration::from_millis(50);
 

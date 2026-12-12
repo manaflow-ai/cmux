@@ -44,7 +44,7 @@ class DebugSlotGoesLive(unittest.TestCase):
         loop.git = lambda p, *a, check=True: ""
         loop.changed_files = lambda p, old, new: list(self.changed.get((old, new), []))
         loop.sync_submodules = lambda p: None
-        loop.resolve_daemons = lambda p, state: "release"
+        loop.resolve_daemons = lambda p, state, **k: "release"
 
         def fake_build(p, state):
             self.builds.append(state.get("build"))
@@ -128,6 +128,8 @@ class DebugSlotGoesLive(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["seconds"], round(out["total_s"], 3))
         self.assertIn("swift-live", rows[0]["source"])
+        self.assertEqual(rows[0]["rung"], "swift-live")
+        self.assertEqual(rows[0]["phases"], {k: v for k, v in out["phases"].items() if isinstance(v, (int, float))})
 
 
 if __name__ == "__main__":

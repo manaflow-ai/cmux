@@ -551,10 +551,14 @@ export function modelRouteUnresolved(output: string): boolean {
   return MODEL_ROUTE_UNRESOLVED.test(output);
 }
 
-/** A step's error the platform marked safe to ask again: `"retryable":true` in its answer, or acpmux's own restart. */
+/**
+ * A step's error the platform marked safe to ask again: `"retryable":true` in its answer, acpmux's own restart, or the
+ * VM provider's own outage code `cloud.provider.unavailable` (a step's error often keeps only the code: gateway E2E run
+ * 48977956213's client-session mint, HTTP 502).
+ */
 export function stepErrorRetryable(error: unknown): boolean {
   const m = String((error as Error)?.message ?? error);
-  return /"retryable"\s*:\s*true|\bretryable[ =:]+true\b|acpmux is restarting/i.test(m) && !/"retryable"\s*:\s*false/i.test(m);
+  return /"retryable"\s*:\s*true|\bretryable[ =:]+true\b|acpmux is restarting|\bcloud\.provider\.unavailable\b/i.test(m) && !/"retryable"\s*:\s*false/i.test(m);
 }
 /** A retryable step runs once more; a run retries at most this many steps, so a broken platform stays bounded. */
 export const STEP_RETRY_CAP = Number(process.env.CLOUD_JOURNEY_STEP_RETRY_CAP ?? 3);
@@ -8818,11 +8822,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       // An image whose cmux has no `machine keep-warm` skips.
       const warmAt = Date.now();
       try {
-        const r = await execNonEmpty(
-          exec,
-          // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
-          `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
-        );
+        const keepWarm = () =>
+          execNonEmpty(
+            exec,
+            // The guest's own cmux-tui (GUEST): the image has no `cmux` on PATH (run 46290987152).
+            `${GUEST}"$c" machine keep-warm --hours 1 --for "cloud journey" --json 2>&1; echo; "$c" machine keep-warm --hours 0 --for "cloud journey" --json 2>&1`,
+          );
+        let r = await keepWarm();
+        // Run 48596825725 (staging, 2026-12-10): the guest's one POST to the platform answered machine.unreachable
+        // (its transport error: 4.6-5.9 s, not the 1.1-3 s of a pass) on 3 of 4 tries (the pass came on a retry of the
+        // whole job); `machine request` over the same route passed each time. The hold is idempotent (hours 1, then 0
+        // ends it), so one more try tells a transport blip from a refusal; a second unreachable still fails the step.
+        if (/machine\.unreachable/.test(r.stdout) && !/"outcome"\s*:\s*"kept"/.test(r.stdout)) r = await keepWarm();
         const out = r.stdout.trim();
         const outcomes = [...out.matchAll(/"outcome"\s*:\s*"([a-z_]+)"/g)].map((m) => m[1]);
         if (verbNotOnImage("keep-warm", out, outcomes))

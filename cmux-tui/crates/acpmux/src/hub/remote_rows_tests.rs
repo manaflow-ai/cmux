@@ -530,3 +530,196 @@ fn the_exact_index_finds_every_row_a_walk_names_exactly() {
     rows.take_peer("b");
     assert!(rows.names.is_empty(), "no name entry is left behind");
 }
+
+/// Deterministic fleet-scale benchmark simulating `RemoteTable::write()` holds (12,000 rows across
+/// 30 peers, live published snapshot cloned for CoW sharing) under streaming `updatedAt` updates
+/// (256-row holds, matching `CHANGES_PER_HOLD`) and 1,000-row single-peer refresh.
+#[test]
+fn bench_remote_rows_streaming_updates_at_12000_rows() {
+    const PEERS: usize = 30;
+    const PER_PEER: usize = 400;
+    const BATCH: usize = 256;
+    const ROUNDS: usize = 10;
+
+    let make_row = |p: usize, s: usize, updated: u64, status: &str| {
+        let peer = format!("peer-{p}");
+        let mux = format!("01a1c7f2-{p:04}-{s:04}");
+        let receipt = SessionReceipt::new(&peer, &mux, None, 0);
+        let summary = json!({
+            "sessionId": mux,
+            "peer": peer,
+            "name": format!("{peer}/coord/lane-{s}"),
+            "handle": format!("lane-{s}"),
+            "status": status,
+            "updatedAt": updated,
+            "formerNames": [format!("old-{p}-{s}")],
+            "tags": {
+                "session.alias": format!("alias-{p}-{s}"),
+                "mux.parent": format!("parent-{p}"),
+                "mux.handle": format!("h-{s}"),
+            },
+        });
+        (receipt.qualified_id(), Arc::new(RemoteSession { peer, summary: summary.into(), receipt }))
+    };
+
+    let mut base = RemoteRows::default();
+    for p in 0..PEERS {
+        for s in 0..PER_PEER {
+            let (key, r) = make_row(p, s, 1_000 + s as u64, "running");
+            base.insert_shared(key, r);
+        }
+    }
+    assert_eq!(base.len(), PEERS * PER_PEER);
+
+    // Pre-build 10 rounds of 256 streaming updates (bumped updatedAt, toggled status), so timing
+    // isolates `RemoteRows::insert_shared` under a live published CoW snapshot.
+    let rounds: Vec<Vec<(String, Arc<RemoteSession>)>> = (0..ROUNDS)
+        .map(|round| {
+            let status = if round % 2 == 0 { "idle" } else { "running" };
+            (0..BATCH)
+                .map(|i| {
+                    let p = (round * 7 + i) % PEERS;
+                    let s = (round * 31 + i) % PER_PEER;
+                    make_row(p, s, 10_000 + (round * BATCH + i) as u64, status)
+                })
+                .collect()
+        })
+        .collect();
+
+    let route_before = base.route_changes;
+    let mut published = base;
+    let mut hold_us = Vec::with_capacity(ROUNDS);
+    for batch in rounds {
+        let start = std::time::Instant::now();
+        let mut copy = published.clone();
+        for (key, row) in batch {
+            copy.insert_shared(key, row);
+        }
+        published = copy;
+        hold_us.push(start.elapsed().as_micros());
+    }
+    let route_delta = published.route_changes - route_before;
+    let mut sorted = hold_us.clone();
+    sorted.sort_unstable();
+    let p50 = sorted[sorted.len() / 2];
+    let p95 = sorted[(sorted.len() * 95 / 100).min(sorted.len() - 1)];
+    let max = *sorted.last().unwrap();
+    let total: u128 = sorted.iter().sum();
+    let us_per_row = total as f64 / (ROUNDS * BATCH) as f64;
+    eprintln!(
+        "BENCH remote_rows_streaming rows=12000 batch={BATCH} rounds={ROUNDS} p50_ms={:.3} p95_ms={:.3} max_ms={:.3} us_per_row={:.2} route_changes_delta={route_delta}",
+        p50 as f64 / 1_000.0,
+        p95 as f64 / 1_000.0,
+        max as f64 / 1_000.0,
+        us_per_row,
+    );
+
+    // Single-peer refresh: 400 rows of peer-0 all bumping updatedAt under one writer hold.
+    let refresh: Vec<(String, Arc<RemoteSession>)> =
+        (0..PER_PEER).map(|s| make_row(0, s, 90_000 + s as u64, "running")).collect();
+    let start = std::time::Instant::now();
+    let mut copy = published.clone();
+    for (key, row) in refresh {
+        copy.insert_shared(key, row);
+    }
+    let refresh_us = start.elapsed().as_micros();
+    published = copy;
+    eprintln!(
+        "BENCH remote_rows_peer_refresh rows=12000 updated={PER_PEER} hold_ms={:.3} us_per_row={:.2}",
+        refresh_us as f64 / 1_000.0,
+        refresh_us as f64 / PER_PEER as f64,
+    );
+    assert_eq!(published.len(), PEERS * PER_PEER);
+}
+
+#[test]
+fn updated_at_and_closed_transitions_preserve_every_index_without_spurious_route_changes() {
+    let make = |mux: &str, status: &str, updated: u64, name: &str| {
+        let receipt = SessionReceipt::new("a", mux, None, 0);
+        let summary = json!({
+            "sessionId": mux,
+            "peer": "a",
+            "status": status,
+            "updatedAt": updated,
+            "name": name,
+            "handle": "fig-lane",
+            "formerNames": ["legacy-lane"],
+            "tags": {
+                "session.alias": "big+lane",
+                "mux.parent": "p1",
+                "mux.handle": "h1",
+            },
+        });
+        (
+            receipt.qualified_id(),
+            Arc::new(RemoteSession { peer: "a".into(), summary: summary.into(), receipt }),
+        )
+    };
+
+    let mut rows = RemoteRows::default();
+    let (k1, r1) = make("s1", "running", 100, "a/one");
+    let (k2, r2) = make("s2", "running", 150, "a/two");
+    rows.insert_shared(k1.clone(), r1);
+    rows.insert_shared(k2.clone(), r2);
+
+    // 1. Open -> open with bumped updatedAt: reorders open_order, leaves route_changes untouched.
+    let route_before = rows.route_changes;
+    let writes_before = rows.writes;
+    let (_, r1_next) = make("s1", "idle", 200, "a/one");
+    rows.insert_shared(k1.clone(), r1_next);
+    assert_eq!(rows.route_changes, route_before, "updatedAt bump alone does not change routes");
+    assert_eq!(rows.writes, writes_before + 2);
+    let ordered: Vec<&str> =
+        rows.in_order(None, true).filter_map(|r| r.summary.session_id()).collect();
+    assert_eq!(ordered, ["s1", "s2"]);
+    assert_eq!(rows.named("a/one").len(), 1);
+    assert_eq!(rows.exact_of_peer("a", "big lane").len(), 2);
+    assert_eq!(rows.with_pair(&("p1".into(), "h1".into())).count(), 2);
+
+    // 2. Open -> closed: bumps route_changes once, moves from open_order to closed_order/closed_by_peer.
+    let (_, r1_closed) = make("s1", "closed", 300, "a/one");
+    rows.insert_shared(k1.clone(), r1_closed);
+    assert_eq!(rows.route_changes, route_before + 1);
+    assert_eq!(rows.closed_count(), 1);
+    assert_eq!(rows.closed_of_peer("a"), 1);
+    let open: Vec<&str> =
+        rows.in_order(None, true).filter_map(|r| r.summary.session_id()).collect();
+    assert_eq!(open, ["s2"]);
+    let all: Vec<&str> =
+        rows.in_order(None, false).filter_map(|r| r.summary.session_id()).collect();
+    assert_eq!(all, ["s1", "s2"]);
+
+    // 3. Closed -> closed with bumped updatedAt: updates closed_order & closed_by_peer, no route_change.
+    let route_closed = rows.route_changes;
+    let (_, r1_closed2) = make("s1", "closed", 400, "a/one");
+    rows.insert_shared(k1.clone(), r1_closed2);
+    assert_eq!(rows.route_changes, route_closed);
+    assert_eq!(rows.closed_count(), 1);
+    assert_eq!(rows.closed_of_peer("a"), 1);
+    assert_eq!(rows.closed_of_peer_past("a", 0), vec![k1.clone()]);
+
+    // 4. Closed -> open: bumps route_changes, removes empty closed_by_peer bucket, restores open_order.
+    let (_, r1_reopen) = make("s1", "running", 500, "a/one");
+    rows.insert_shared(k1.clone(), r1_reopen);
+    assert_eq!(rows.route_changes, route_closed + 1);
+    assert_eq!(rows.closed_count(), 0);
+    assert_eq!(rows.closed_of_peer("a"), 0);
+    assert!(rows.closed_by_peer.is_empty());
+    let open: Vec<&str> =
+        rows.in_order(None, true).filter_map(|r| r.summary.session_id()).collect();
+    assert_eq!(open, ["s1", "s2"]);
+
+    // 5. Rename still falls through to full re-index and drops old name.
+    let (_, r1_renamed) = make("s1", "running", 600, "a/renamed");
+    rows.insert_shared(k1.clone(), r1_renamed);
+    assert!(rows.named("a/one").is_empty());
+    assert_eq!(rows.named("a/renamed").len(), 1);
+
+    // Clean removal leaves zero leaked entries in any index.
+    rows.take_peer("a");
+    assert!(rows.is_empty());
+    assert!(rows.open_order.is_empty());
+    assert!(rows.closed_order.is_empty());
+    assert!(rows.closed_by_peer.is_empty());
+    assert!(rows.names.is_empty());
+}

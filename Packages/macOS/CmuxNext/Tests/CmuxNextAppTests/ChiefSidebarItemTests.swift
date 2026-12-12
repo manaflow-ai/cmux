@@ -45,6 +45,50 @@ struct ChiefSidebarItemTests {
         #expect(Self.status([Self.lane("optchat-6b68ac4a-9", .idle), Self.lane("optchat-6b68ac4a-10", .failed)]) == .error)
     }
 
+    // Count the actual lane reads, independent of machine speed and compiler timings.
+    private nonisolated final class LaneReads { var count = 0 }
+    private nonisolated struct CountedLanes: Collection {
+        let lanes: [AgentActivityLane]
+        let reads: LaneReads
+        var startIndex: Int { lanes.startIndex }
+        var endIndex: Int { lanes.endIndex }
+        func index(after i: Int) -> Int { lanes.index(after: i) }
+        subscript(i: Int) -> AgentActivityLane {
+            reads.count += 1
+            return lanes[i]
+        }
+    }
+
+    @Test func chiefStatusVisitsEachLaneOnce() {
+        let lanes = (0..<10_000).map { i in
+            Self.lane(i % 100 == 0 ? "optchat-home-\(i)" : "ordinary-agent-\(i)", i % 29 == 0 ? .failed : .idle)
+        }
+        let reads = LaneReads()
+        let status = SidebarTransientItem.chiefStatus(lanes: CountedLanes(lanes: lanes, reads: reads))
+        #expect(status.activity == .idle)
+        #expect(status.badge == nil)
+        #expect(reads.count == lanes.count)
+    }
+
+    @Test func chiefStatusMatchesPriorAggregation() {
+        // Include equal turn numbers, a deduped name, a missing turn number, non-Chief
+        // sessions, and both active and ended subagents. The old two-pass expression is the oracle.
+        let names = ["optchat-home-0", "optchat-home-9", "optchat-home-9-2", "optchat--2",
+                     "optchat-sub-home-a1", "optchat-compact-home-3", "ordinary-agent"]
+        let states: [AgentActivityLane.State] = [.working, .input, .failed, .lost, .idle]
+        let pool = names.flatMap { name in states.map { Self.lane(name, $0) } }
+        for first in pool {
+            for second in pool {
+                let lanes = [first, second]
+                let turns = lanes.filter { ChiefSessionRole(name: $0.name) == .turn }
+                let attention = lanes.count(where: { ChiefSessionRole(name: $0.name) == .subagent && $0.state == .input })
+                let actual = SidebarTransientItem.chiefStatus(lanes: lanes)
+                #expect(actual.activity == SidebarTransientItem.chiefActivity(turns: turns))
+                #expect(actual.badge == (attention > 0 ? attention : nil))
+            }
+        }
+    }
+
     @Test func compactorsAndSubagentsAreNotTheChiefsTurns() {
         let status = SidebarTransientItem.chiefStatus(lanes: [Self.lane("optchat-compact-6b68ac4a-3", .working),
                                                               Self.lane("optchat-sub-6b68ac4a-a2", .input)])

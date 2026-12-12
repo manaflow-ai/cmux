@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 /// A hub with the fake agent behind a real Unix socket, and a client.
 async fn daemon() -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let profile = HarnessProfile {
         kind: Default::default(),
         argv: vec!["python3".into(), fake.into()],

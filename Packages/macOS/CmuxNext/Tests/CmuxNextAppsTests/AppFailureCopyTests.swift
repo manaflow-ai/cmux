@@ -36,7 +36,21 @@ import Testing
         #expect(copy.location == nil)
     }
 
-    @Test(arguments: ["scene op reused node id r1", "no such app", "removed", "the app is disabled"])
+    @Test(arguments: [
+        "no such app",
+        "mount: no such app",
+        "no such app/var/folders/fd/gnlv06wx1qd70d2kwn0pkrd00000gn/T/cmux-next-clipboard-images/clipboard-2026-12-07-001744-EFE15C5F.png",
+        "no such app/var/folders/fd/gnlv06wx1qd70d2kwn0pkrd00000gn/T/cmux-next-clipboard-images/clipboard-2026-12-09-215016-937EB81D.png",
+        "apps.unknown: no such app",
+    ])
+    func aMissingAppSaysItIsNotInstalled(reason: String) {
+        let copy = AppFailureCopy(reason: reason)
+        #expect(copy.title == "This section's app isn't installed")
+        #expect(copy.location == nil)
+        #expect(copy.detail == reason)
+    }
+
+    @Test(arguments: ["scene op reused node id r1", "removed", "the app is disabled"])
     func anyOtherFailureSaysItCouldNotLoad(reason: String) {
         let copy = AppFailureCopy(reason: reason)
         #expect(copy.title == "This section couldn't load")

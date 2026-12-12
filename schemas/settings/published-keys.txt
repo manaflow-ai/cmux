@@ -631,7 +631,6 @@ labs.chatMultiplayer
 labs.classicHome
 labs.commentThreads
 labs.connectionsUpcoming
-labs.hostsSidebar
 labs.liveCode
 labs.liveTree
 labs.machineJoin

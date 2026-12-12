@@ -27,12 +27,8 @@ import { TimeRangeEditor } from "./TimeRangeEditor";
 import { ToggleEditor } from "./ToggleEditor";
 import { SearchTemplateEditor } from "./SearchTemplateEditor";
 import { UrlEditor } from "./UrlEditor";
-import {
-  CLOUD_GITHUB_AUTH_MODE_KEY,
-  CLOUD_USE_MY_GITHUB_LOGIN_KEY,
-  CloudGitHubAuthModeEditor,
-  CloudGitHubLoginEditor,
-} from "../components/CloudGitHubRows";
+import { CloudGitHubAuthModeEditor, CloudGitHubLoginEditor } from "../components/CloudGitHubRows";
+import { CLOUD_GITHUB_AUTH_MODE_KEY, CLOUD_USE_MY_GITHUB_LOGIN_KEY } from "../components/cloudGitHubSync";
 import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
 import type { EditorProps } from "./types";
 import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";

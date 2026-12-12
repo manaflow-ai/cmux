@@ -150,9 +150,11 @@ jobs:
     needs: swift-results
     if: ${{ !cancelled() && (inputs.only == '' || inputs.only == 'swift-fleet' || inputs.only == 'swift') && needs.swift-results.result != 'skipped' }}
     # Only a registry or commit the public route cannot serve needs the private gateway.
-    runs-on: ${{ needs.swift-results.outputs.verdict == 'unavailable' && 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ needs.swift-results.outputs.verdict == 'unavailable' && 'cmux-ctl-linux-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    container: ubuntu:24.04
     permissions:
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 50
     steps:
       - name: Report the fleet verdict

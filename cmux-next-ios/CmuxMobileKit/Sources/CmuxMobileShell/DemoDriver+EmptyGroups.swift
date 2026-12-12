@@ -1,6 +1,7 @@
 #if os(iOS) && DEBUG
 import CmuxMobileModel
 import SwiftUI
+import UIKit
 
 /// `-cmux-mobile-demo workspaces-empty-groups`: the Workspaces list with the mock Mac Studio's
 /// groups (Ship open, Docs folded) and two groups no workspace is in ("Later" open, "Archive"
@@ -32,7 +33,9 @@ extension DemoDriver {
     private func toggleGroupFold(_ groupID: String, on macID: String) {
         let creator = shell.creator
         guard let group = creator.foldableGroups(on: macID).first(where: { $0.id == groupID }) else { return }
-        withAnimation(.smooth) { creator.setGroupCollapsed(group, on: macID, !group.isCollapsed) }
+        // As the header's tap: with Reduce Motion on, the fold lands at once.
+        let fold: Animation? = UIAccessibility.isReduceMotionEnabled ? nil : .smooth
+        withAnimation(fold) { creator.setGroupCollapsed(group, on: macID, !group.isCollapsed) }
     }
 }
 #endif

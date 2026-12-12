@@ -7,7 +7,6 @@
 //!
 //! Two hubs: B owns the sessions and serves WebSocket; A mirrors B as peer `b`.
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};

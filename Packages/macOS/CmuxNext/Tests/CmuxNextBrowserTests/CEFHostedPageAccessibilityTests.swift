@@ -32,14 +32,27 @@ import Testing
         return (page, prompt)
     }
 
+    /// Whether an AX client walking down from `elements` reaches `target`. The page window's content view can be an
+    /// element of its own on a newer macOS (then the button is its child, not the hosted view's): the walk is what an
+    /// AX client does, so the test reads the tree as one does.
+    static func reaches(_ elements: [Any], _ target: AnyObject, depth: Int = 6) -> Bool {
+        guard depth > 0 else { return false }
+        return elements.contains { element in
+            // A control can read as its cell.
+            if (element as AnyObject) === target || (element as? NSCell)?.controlView === target { return true }
+            let below: [Any] = (element as? NSView)?.accessibilityChildren() ?? (element as? NSAccessibilityElement)?.accessibilityChildren() ?? []
+            return reaches(below, target, depth: depth - 1)
+        }
+    }
+
     @Test func aHostedPageReadsItsPageWindowsTreeUnderTheCmuxWindow() {
         let (window, hosted) = makeHost()
         let (page, prompt) = makePageWindow(at: Self.content)
         window.addChildWindow(page, ordered: .above)
         #expect(hosted.pageWindowForAccessibility() === page)
         #expect(hosted.isAccessibilityElement())
-        #expect((hosted.accessibilityChildren() ?? []).contains { ($0 as AnyObject) === prompt },
-                "the page's elements read nowhere an AX client walks from the cmux window")
+        #expect(Self.reaches(hosted.accessibilityChildren() ?? [], prompt),
+                "the page's elements read nowhere an AX client walks from the cmux window: \(hosted.accessibilityChildren() ?? [])")
         page.close()
         window.close()
     }

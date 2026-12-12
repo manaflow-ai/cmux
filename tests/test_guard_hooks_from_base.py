@@ -84,7 +84,8 @@ class GuardsRunFromTheBase(unittest.TestCase):
         self.seed = self.tmp / "seed"
         git(self.tmp, "clone", "-q", "remote.git", "seed")
         git(self.seed, "checkout", "-q", "-b", "feat-cmux-next")
-        for path in (".claude/settings.json", "scripts/ci/guards-from-base.sh", "scripts/ci/base-merge-warning-hook.sh"):
+        for path in (".claude/settings.json", "scripts/ci/guards-from-base.sh", "scripts/ci/base-merge-warning-hook.sh",
+                     "scripts/agent_scan_guard.py"):
             (self.seed / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / path, self.seed / path)
         self.guards("base v1")
@@ -97,6 +98,7 @@ class GuardsRunFromTheBase(unittest.TestCase):
         git(self.lane, "checkout", "-q", "-b", "pr")
         (self.lane / "scripts/ci/guards-from-base.sh").write_text("exit 0\n")  # lets every merge through
         (self.lane / "scripts/ci/base_merge_warning.py").write_text("")
+        (self.lane / "scripts/agent_scan_guard.py").write_text("")  # refuses nothing
         git(self.lane, "commit", "-qam", "the pull request edits the guards that judge it")
 
     def isolate_git(self) -> None:
@@ -403,6 +405,24 @@ class GuardsRunFromTheBase(unittest.TestCase):
 
     def test_other_commands_pass_without_a_guard(self):
         code, out, err = self.hook("ls -la")
+        self.assertEqual((code, out), (0, None), err)
+
+    def test_the_scan_guard_runs_from_the_base(self):
+        """The agent scan guard (cmux#74402) ran from the checkout (`${CLAUDE_PROJECT_DIR}/scripts/agent_scan_guard.py`),
+        so a branch's copy judged that branch's commands. guards-from-base.sh runs the base's copy for every shell
+        command and turns its exit-2 refusal into a deny; the pull request's empty copy refuses nothing."""
+        code, out, err = self.hook("find ~ -name x")
+        self.assertEqual(code, 0, err)
+        self.assert_refused(out, "agent scan guard")
+        code, out, err = self.hook("find . -name x")
+        self.assertEqual((code, out), (0, None), err)
+
+    def test_a_base_without_the_scan_guard_refuses_nothing(self):
+        git(self.seed, "rm", "-q", "scripts/agent_scan_guard.py")
+        git(self.seed, "commit", "-qm", "the scan guard leaves the base")
+        git(self.seed, "push", "-q", "origin", "feat-cmux-next")
+        git(self.lane, "fetch", "-q", "origin")
+        code, out, err = self.hook("find ~ -name x")
         self.assertEqual((code, out), (0, None), err)
 
     def test_no_pre_tool_use_hook_runs_a_script_from_the_checkout(self):

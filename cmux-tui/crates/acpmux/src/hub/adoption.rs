@@ -648,13 +648,19 @@ impl Hub {
                 let Ok(mut input) = std::fs::File::open(&file) else {
                     return (Vec::new(), 0, None);
                 };
-                let page = crate::adopt_replay::claude_page_with_turns_open(
+                // A forked transcript starts with what it copied from its parent: that shows from the
+                // parent, so the seed starts at the fork's own work (`fork_lineage.rs`), and the
+                // cursor goes on there even when the whole fork fits in this page.
+                let floor = super::fork_lineage::own_floor(&file);
+                let page = crate::adopt_replay::claude_page_with_turns_from(
                     &mut input,
                     None,
                     crate::adopt_replay::PAGE_TURNS,
+                    floor,
                 );
-                let mark = super::native_history::mark(&mut input, page.start);
-                (page.turns, page.start, mark)
+                let before = if page.start == 0 { floor } else { page.start };
+                let mark = super::native_history::mark(&mut input, before);
+                (page.turns, before, mark)
             } else {
                 (crate::adopt_replay::read(&fam, &file), 0, None)
             }

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { shrinkVerdict } from "./ratchet-shrink.mjs";
 
 /**
  * Fast Refresh ratchet for webviews/src. React Fast Refresh keeps a component's state across a save
@@ -127,6 +128,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     );
     console.error(shrank.join("\n"));
   }
-  if (grew.length || shrank.length) process.exitCode = 1;
+  if (grew.length || shrinkVerdict("check-refresh-exports", shrank)) process.exitCode = 1;
   else console.log(`Fast Refresh exports checked (${counts.size} files, ${total} on the baseline).`);
 }

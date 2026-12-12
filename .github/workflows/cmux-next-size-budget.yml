@@ -247,6 +247,9 @@ jobs:
           filter: blob:none
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /webviews/
             /schemas/
             /scripts/
@@ -307,8 +310,13 @@ jobs:
           ref: ${{ github.sha }}
           path: .build/node-pin
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
+            scripts/cmux-next/bundle-size-pr.py
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)

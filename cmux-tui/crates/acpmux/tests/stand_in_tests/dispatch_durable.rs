@@ -1,7 +1,6 @@
 //! Durable workflow dispatch preserves peer permission checks and stable child identities.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/) and its hub reads the
 // registry the test writes.
 

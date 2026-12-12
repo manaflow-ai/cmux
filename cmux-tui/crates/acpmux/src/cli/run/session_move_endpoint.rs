@@ -111,13 +111,14 @@ impl Endpoint {
                 .name("lane-copy-wait".into())
                 .spawn(move || {
                     let result = (|| {
-                        if let Some(status) =
-                            process.wait_timeout(super::COPY_BOUND + Duration::from_secs(5))?
-                        {
+                        if let Some(status) = process.wait_timeout(
+                            // timeout: give the copy child a short cleanup grace after its transfer bound
+                            super::COPY_BOUND + Duration::from_secs(5),
+                        )? {
                             return Ok(status);
                         }
                         process.kill().context("ending an overdue lane-copy child")?;
-                        let _ = process.wait_timeout(Duration::from_secs(2));
+                        let _ = process.wait_timeout(Duration::from_secs(2)); // timeout: reap the killed copy child without blocking the move
                         bail!("lane-copy child exceeded the transfer deadline; source retained")
                     })();
                     // Dropping the managed handle also owns cleanup on wait errors.
@@ -141,7 +142,7 @@ impl Endpoint {
         if let Some(done) = self.stop() {
             done.await.context("lane-copy cleanup worker ended without a receipt")??;
         }
-        tokio::time::timeout(Duration::from_secs(2), self.child.wait())
+        tokio::time::timeout(Duration::from_secs(2), self.child.wait()) // timeout: child reaping is bounded after cancellation
             .await
             .context("reaping the lane-copy child timed out")??;
         Ok(())

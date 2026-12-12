@@ -21,6 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
 from select_package_tests import GLOBAL_INPUTS, UNRELATED_PREFIXES, UNRELATED_SUFFIXES, input_prefixes, package_dirs, under
 
 VERSION = 1

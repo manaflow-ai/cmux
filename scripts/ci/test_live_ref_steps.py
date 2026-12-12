@@ -401,19 +401,27 @@ class StalledFetchStillLaysTheTree(unittest.TestCase):
 
     def lay(self, stall_at):
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         (tmp / "bin").mkdir()
         real = shutil.which("git")
         (tmp / "bin/git").write_text(
             "#!/bin/bash\n"
-            f'if [[ " $* " == *" fetch "* ]]; then n=$(( $(cat {tmp}/n 2>/dev/null || echo 0) + 1 )); echo $n > {tmp}/n\n'
-            f'  [ "$n" = {stall_at} ] && exec sleep 60; fi\nexec {real} "$@"\n')
+            'if [[ " $* " == *" fetch "* ]]; then\n'
+            '  n=$(( $(cat "$FETCH_TEST_DIR/n" 2>/dev/null || echo 0) + 1 ))\n'
+            '  echo "$n" > "$FETCH_TEST_DIR/n"\n'
+            f'  if [ "$n" = {stall_at} ]; then\n'
+            '    if [[ " $* " == *" --depth=1 "* ]]; then : > "$2/.git/shallow.lock"; fi\n'
+            '    exec sleep 60\n'
+            '  fi\n'
+            'fi\n'
+            f'exec "{real}" "$@"\n')
         (tmp / "bin/git").chmod(0o755)
         start = time.monotonic()
-        r, ws, _, sha = Overlay.run_overlay(self, {"CI_INFRA_TOKEN": "t", "CI_INFRA_FETCH_CAP_S": "4",
-                                                   "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"})
+        r, ws, _, _ = Overlay.run_overlay(self, {"FETCH_TEST_DIR": str(tmp), "CI_INFRA_FETCH_CAP_S": "12"},
+                                          path_prefix=f"{tmp / 'bin'}:")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertLess(time.monotonic() - start, 40, r.stderr)
-        self.assertIn("stalled past its 4 s bound", r.stderr)
+        self.assertIn("stalled past its 12 s bound", r.stderr)
         self.assertEqual((ws / "scripts/ci/a.sh").read_text(), "new\n")
 
     def test_stalled_tree_fetch_is_retried(self):
@@ -454,6 +462,59 @@ class CheckRatchetTest(unittest.TestCase):
 
     def test_listed_workflow_not_wired_yet_is_skipped(self):
         self.assertEqual(self.run_check("nightly.yml", WF), 0)
+
+
+ONCE = """\
+on: push
+jobs:
+  a:
+    runs-on: x
+    steps:
+      - &co
+        name: Checkout
+        uses: &a-checkout actions/checkout@0123456789012345678901234567890123456789 # v6
+      - name: Checkout build ref (warm nightly-next builder)
+        run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - run: echo a
+  b:
+    runs-on: x
+    steps:
+      # No live-ref step: a guest leg with no secrets.
+      - *co
+      - run: echo b
+"""
+
+
+class OncePerJob(unittest.TestCase):
+    """cmux#78933: nightly.yml runs the overlay once per job (Leo: "stop having these jobs have so much duplication")."""
+
+    def test_one_overlay_after_the_last_tree_step_and_opt_out_honored(self):
+        out, n = M["apply"](ONCE, SCRIPT, once_per_job=True)
+        self.assertEqual(n, 1)
+        self.assertEqual(out.count("- &ci-infra-scripts"), 1)
+        self.assertNotIn("- *ci-infra-scripts", out)
+        self.assertLess(out.index("warm-checkout.sh"), out.index("- &ci-infra-scripts"))
+        self.assertLess(out.index("- &ci-infra-scripts"), out.index("echo a"))
+        self.assertNotIn("ci-infra-scripts", out[out.index("  b:"):])
+        self.assertEqual(M["apply"](out, SCRIPT, once_per_job=True), (out, 0))
+
+    def test_one_overlay_after_any_tree_step_of_the_job_passes(self):
+        out, _ = M["apply"](ONCE, SCRIPT, once_per_job=True)
+        later = out.replace("      - run: echo a", "      - *co\n      - run: echo a", 1)
+        self.assertNotEqual(later, out)
+        self.assertEqual(M["apply"](later, SCRIPT, once_per_job=True)[1], 0)
+        self.assertGreater(M["apply"](later, SCRIPT)[1], 0)  # the every-step rule still wants one after it
+
+    def test_nightly_check_is_once_per_job_and_catches_a_job_without_one(self):
+        out, _ = M["apply"](ONCE, SCRIPT, once_per_job=True)
+        check = CheckRatchetTest().run_check
+        self.assertEqual(check("nightly.yml", out), 0)
+        self.assertEqual(check("nightly.yml", out.replace("# No live-ref step", "# a leg")), 1)
+        linked = out.replace("# No live-ref step: a guest leg with no secrets.",
+                             "# Why: docs/ci/notes/2026-12-11-no-live-ref-step-the-leg.md")
+        self.assertNotEqual(linked, out)
+        self.assertEqual(check("nightly.yml", linked), 0)
+        self.assertEqual(M["ONCE_PER_JOB"], ("nightly.yml",))
 
 
 if __name__ == "__main__":

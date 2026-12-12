@@ -50,7 +50,7 @@ import Testing
     /// A host signed in to "user" with connections on and the paired list still loading, its
     /// dev auto-approve and Approve Phone Requests Automatically as given; hostd never starts.
     static func signedIn(devAutoApprove: IPhoneDevAutoApprove? = nil, autoApprovePhones: Bool = false,
-                         directory: URL) async -> IPhoneHostService {
+                         directory: URL) async throws -> IPhoneHostService {
         let host = IPhoneHostDaemonRetryTests.host(socket: IPhoneHostDaemonRetryTests.Socket(failures: .max),
                                                    reads: IPhoneHostDaemonRetryTests.Reads(), clock: ManualClock(),
                                                    directory: directory)
@@ -59,7 +59,7 @@ import Testing
         let toggle = IPhoneHostDaemonRetryTests.Toggle()
         host.follow(allowed: { toggle.on })
         // Connections on first; then the sign-in, whose list read finishes later.
-        await IPhoneHostDaemonRetryTests.until { host.allowed }
+        try await IPhoneHostDaemonRetryTests.until { host.allowed }
         host.accountChanged(IPhoneHostDaemonRetryTests.account)
         return host
     }
@@ -72,7 +72,7 @@ import Testing
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let dev = path == "dev auto-approve"
-        let host = await Self.signedIn(devAutoApprove: dev ? IPhoneDevAutoApproveTests.auto() : nil, autoApprovePhones: !dev,
+        let host = try await Self.signedIn(devAutoApprove: dev ? IPhoneDevAutoApproveTests.auto() : nil, autoApprovePhones: !dev,
                                  directory: directory)
         defer { host.stop() }
         let request = MobileHostPairRequest(phoneDeviceID: "p1", name: "iPhone", identityKey: Self.identity,
@@ -82,7 +82,7 @@ import Testing
         host.pairingEvent(.pairRequest(request))
         #expect(try Self.asked(host) == [], "\(path): held while the list loads")
         // The list comes in and the held request is decided by the app itself.
-        await IPhoneHostDaemonRetryTests.until { host.pairedStore.trusts(request) }
+        try await IPhoneHostDaemonRetryTests.until { host.pairedStore.trusts(request) }
         #expect(try Self.asked(host) == [], "\(path): let in, never asked")
         #expect(host.prompts.pending.isEmpty)
     }
@@ -91,13 +91,13 @@ import Testing
     @Test func aPhoneTheAppCannotLetInIsAsked() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let host = await Self.signedIn(directory: directory)
+        let host = try await Self.signedIn(directory: directory)
         defer { host.stop() }
         let request = MobileHostPairRequest(phoneDeviceID: "p1", name: "iPhone", identityKey: Self.identity,
                                             approvalKey: Self.approval, bundleID: "com.cmux.app")
         host.pairingEvent(.pairRequest(request))
-        await IPhoneHostDaemonRetryTests.until { host.pairedStore.current != nil }
-        await IPhoneHostDaemonRetryTests.until { !host.prompts.pending.isEmpty }
+        try await IPhoneHostDaemonRetryTests.until { host.pairedStore.current != nil }
+        try await IPhoneHostDaemonRetryTests.until { !host.prompts.pending.isEmpty }
         #expect(try Self.asked(host) == ["p1"])
         #expect(!host.pairedStore.trusts(request))
     }

@@ -35,7 +35,12 @@ Idle rule (cmuxterm-hq docs/ci/idle-pr-heads-2026-11-21.md, hq#16419): a head th
 pull request whose own last commit is more than 24 hours old gets the tier `none`: the router starts nothing, and
 ci.yml and cmux-next.yml run it like a draft. Base merges were 37% of PR runner-minutes over 11-13..19, most on
 PRs nobody was working on. A PR that is landing runs its full tier at the land's own merge run, a fresh commit
-brings the full tier back, and so does the `full-ci` label.
+brings the full tier back, and so does the `full-ci` label. A PR land-judge boarded on the merge train (the
+`merge-train` label, tools/land_judge/merge_train.py) is landing too: its base merge is the land's merge run, and land
+waits on that head's own checks. cmux#74661 at 252134c5b745 (2026-12-11): the base merge pushed for the train got
+`none`, "cmux next cef shim compile" skipped, and land-judge stopped compile_missing until a hand dispatch. Such a
+head is a landing head for every rule (the git-made base merge's cheap sync rule too): it runs the affected landing
+tier, the `land_affected` callees its changed paths reach. Detector: tests/test_ci_idle_rule_merge_train.py.
 
 Land rule (cmuxterm-hq goals/ci-runner-min-per-day-50k.md, cut 1): a ready head into feat-cmux-next from this
 repository, without the `ready-to-land` label (next-autoland's handoff label; land-judge adds it when asked to land),
@@ -216,6 +221,9 @@ FULL_CI = "full-ci"
 # The start of the red-head base merge rule's reason (head_tier docstring, cut b).
 RERUN_REASON = "rerun red only"
 LAND_LABEL = "ready-to-land"  # next_autoland.LABEL: the PR is handed off to land
+# land_judge/merge_train.py LABEL: land-judge boarded the PR on the merge train, so its base merge is the
+# land's own merge run and the idle rule never skips it (cmux#74661).
+TRAIN_LABEL = "merge-train"
 LAND_BASE = "feat-cmux-next"
 # A Leo ask's id (leo-asks): a pull request body naming one is handed off to land from its first head (the ask rule).
 ASK_ID = re.compile(r"\bask-[0-9a-f]{10}\b")
@@ -367,7 +375,7 @@ def green_previous(runs: list | None) -> bool:
                                 for run in newest.values())
 
 
-def runs_at(repo: str, sha: str, token: str) -> list | None:
+def _runs_at_api(repo: str, sha: str, token: str) -> list | None:
     """The Actions runs at commit SHA (up to 100, newest first), or None when they cannot be read."""
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token):
         return None
@@ -389,25 +397,90 @@ def runs_at(repo: str, sha: str, token: str) -> list | None:
     return data["workflow_runs"]
 
 
-def own_patch_key(repo: str, base: str, sha: str, token: str, blobs: bool = False) -> str | None:
-    """A key for the change commit SHA makes over its merge base with BASE: each changed file's name, status and
-    added and removed lines, without the hunk line numbers a newer base shifts (what `git patch-id` ignores too).
-    None when the compare cannot be read whole."""
-    if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token
-            and re.fullmatch(r"[\w./-]+", base)):
+def own_patch_key(repo: str, base: str, sha: str, token: str = "", blobs: bool = False) -> str | None:
+    """A key for the change commit SHA makes over its merge base with BASE (a branch name or a commit): each changed
+    file's name, status and added and removed lines, without the hunk line numbers a newer base shifts (what
+    `git patch-id` ignores too). None when the diff cannot be read whole.
+
+    Read with git from the job's own checkout, no API call (REPO and TOKEN stay for the callers' signature): the
+    compare API's two reads per head went out on the job token's shared hour (2026-12-10 11:21Z..12:03Z it ran dry and
+    the nightly's "Take the prebuilt app" took a 403)."""
+    if not (re.fullmatch(r"[0-9a-f]{40}", sha) and re.fullmatch(r"[\w./-]+", base)):
         return None
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     try:
-        import deadline_http  # the router's sparse checkout carries it beside this file
-        req = urllib.request.Request(
-            f"{API}/repos/{repo}/compare/{urllib.parse.quote(base, safe='')}...{sha}?per_page=300", headers={
-                "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
-                "X-GitHub-Api-Version": "2022-11-28"})
-        status, body, _ = read_with_spares(req, lambda r: deadline_http.request(r, VERDICT_SECONDS))
-        data = json.loads(body) if status == 200 else None
-    except Exception:  # fail open: an unread diff keeps the usual tier
+        return patch_key(local_compare(base, sha), blobs)
+    except (subprocess.SubprocessError, OSError, ValueError):  # fail open: an unread diff keeps the usual tier
         return None
-    return patch_key(data, blobs)
+
+
+FETCHED: set[tuple[str, int]] = set()  # (rev, depth) fetches this process made: one per ref per run
+BASE_TIPS: dict[str, str] = {}  # a branch name's tip as this run fetched it
+COMPARE_DEEPEN = (0, 200, 800)  # commits to deepen a shallow checkout by, in turn, while there is no merge base
+
+
+def local_compare(base: str, sha: str) -> dict | None:
+    """The compare API's answer for BASE...SHA built from the checkout: {"files": [{"filename", "previous_filename",
+    "status", "sha", "patch"}]}; a file with no hunk (binary, a pure rename or mode change) has no "patch", as the API
+    left it out. Commits only are fetched (blob:none; git reads the blobs it diffs on demand), nothing but git's
+    own transport. None when SHA or BASE or their merge base is not there."""
+    shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
+
+    def have(rev: str) -> bool:
+        return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+                              timeout=30).returncode == 0
+
+    def fetch(rev: str, depth: int) -> None:
+        if (rev, depth) in FETCHED:
+            return
+        FETCHED.add((rev, depth))
+        _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth}"] if shallow else []), "--filter=blob:none",
+             "origin", rev)
+
+    if not have(sha):
+        fetch(sha, 50)
+    if re.fullmatch(r"[0-9a-f]{40}", base):
+        if not have(base):
+            fetch(base, 50)
+        head = base
+    else:
+        if base not in BASE_TIPS:
+            fetch(base, 50)
+            BASE_TIPS[base] = _git("rev-parse", "FETCH_HEAD").strip()
+        head = BASE_TIPS[base]
+    merge_base = ""
+    for deepen in COMPARE_DEEPEN:
+        if deepen and not shallow:
+            break
+        if deepen:
+            _git("fetch", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
+        found = subprocess.run(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
+        if found.returncode == 0 and found.stdout.strip():
+            merge_base = found.stdout.strip()
+            break
+    if not merge_base:
+        return None
+    flags = ["--no-ext-diff", "--no-color", "--no-textconv", "--no-abbrev"]
+    raw = _git("diff", *flags, "-z", "--raw", merge_base, sha, "--").split("\0")
+    entries: list[dict] = []
+    index = 0
+    while index < len(raw) and raw[index].startswith(":"):
+        fields = raw[index].split()
+        letter = fields[4][0]
+        if letter in "RC":
+            entries.append({"filename": raw[index + 2], "previous_filename": raw[index + 1], "status": letter,
+                            "sha": fields[3]})
+            index += 3
+        else:
+            entries.append({"filename": raw[index + 1], "status": letter, "sha": fields[3]})
+            index += 2
+    blocks = re.split(r"(?m)^diff --git ", _git("diff", *flags, merge_base, sha, "--"))[1:]
+    if len(blocks) != len(entries):
+        return None
+    for entry, block in zip(entries, blocks):
+        start = block.find("\n@@ ")
+        if start >= 0 and "\nGIT binary patch" not in block and "\nBinary files " not in block:
+            entry["patch"] = block[start + 1:]
+    return {"files": entries}
 
 
 def patch_key(compare: dict | None, blobs: bool = False) -> str | None:
@@ -429,7 +502,7 @@ def patch_key(compare: dict | None, blobs: bool = False) -> str | None:
     return hashlib.sha256("\1".join(sorted(parts)).encode()).hexdigest()
 
 
-def land_status_at(repo: str, sha: str, token: str) -> str | None:
+def _land_status_at_api(repo: str, sha: str, token: str) -> str | None:
     """The state of the `cmux/land-tier` commit status at SHA (success, pending, ...), "" when it has none, or None
     when it cannot be read."""
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token):
@@ -629,7 +702,7 @@ def _get_json(url: str, token: str) -> object | None:
         return None
 
 
-def checks_at(repo: str, sha: str, token: str) -> list | None:
+def _checks_at_api(repo: str, sha: str, token: str) -> list | None:
     """Every check run at commit SHA (up to CHECK_PAGES pages), or None when they cannot all be read."""
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token):
         return None
@@ -645,7 +718,7 @@ def checks_at(repo: str, sha: str, token: str) -> list | None:
     return None
 
 
-def statuses_at(repo: str, sha: str, token: str) -> list | None:
+def _statuses_at_api(repo: str, sha: str, token: str) -> list | None:
     """The combined status's `statuses` at SHA (each context's newest), or None when unread or more than one page."""
     if not (re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha) and token):
         return None
@@ -655,6 +728,70 @@ def statuses_at(repo: str, sha: str, token: str) -> list | None:
     if int(data.get("total_count") or 0) > len(data["statuses"]):
         return None
     return data["statuses"]
+
+
+FACT_DIR_VAR = "HEAD_TIER_FACT_DIR"  # a folder of facts about commits, kept between jobs (ci.yml's actions/cache step)
+
+
+def _fact_file(kind: str, repo: str, sha: str) -> str | None:
+    folder = os.environ.get(FACT_DIR_VAR, "").strip()
+    if not (folder and re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and re.fullmatch(r"[0-9a-f]{40}", sha)):
+        return None
+    return os.path.join(folder, f"{kind}-{repo.replace('/', '_')}-{sha}.json")
+
+
+def cached_fact(kind: str, repo: str, sha: str, read, final):
+    """READ()'s answer for a fact about the fixed commit SHA, read once: a stored answer comes back with no call, and
+    an answer that FINAL(answer) calls settled (every run completed, a land status that is not pending) is stored
+    for the next job, rerun or workflow at the same head. An unread (None) or unsettled answer is not stored.
+    The commit's runs, statuses and checks went out on the job token's shared REST hour, about 8 calls a `changes`
+    job on 117 jobs (about 940 calls) in 20 minutes on 2026-12-10 11:03Z..11:22Z."""
+    path = _fact_file(kind, repo, sha)
+    if path:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                stored = json.load(handle)
+            if isinstance(stored, dict) and stored.get("sha") == sha and "value" in stored:
+                return stored["value"]
+        except (OSError, ValueError):
+            pass
+    value = read()
+    if path and value is not None and final(value):
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as handle:
+                json.dump({"sha": sha, "value": value}, handle)
+            os.replace(path + ".tmp", path)
+        except (OSError, TypeError, ValueError):
+            pass
+    return value
+
+
+def _all_completed(items: list) -> bool:
+    return bool(items) and all(isinstance(item, dict) and item.get("status") == "completed" for item in items)
+
+
+def runs_at(repo: str, sha: str, token: str) -> list | None:
+    """The Actions runs at commit SHA (cached once every run completed), or None when they cannot be read."""
+    return cached_fact("runs", repo, sha, lambda: _runs_at_api(repo, sha, token), _all_completed)
+
+
+def checks_at(repo: str, sha: str, token: str) -> list | None:
+    """Every check run at commit SHA (cached once every one completed), or None when they cannot all be read."""
+    return cached_fact("checks", repo, sha, lambda: _checks_at_api(repo, sha, token), _all_completed)
+
+
+def statuses_at(repo: str, sha: str, token: str) -> list | None:
+    """The combined status's `statuses` at SHA (cached once none is pending), or None when unread."""
+    return cached_fact("statuses", repo, sha, lambda: _statuses_at_api(repo, sha, token),
+                       lambda items: bool(items) and all(isinstance(i, dict) and i.get("state") != "pending"
+                                                          for i in items))
+
+
+def land_status_at(repo: str, sha: str, token: str) -> str | None:
+    """The state of `cmux/land-tier` at SHA (cached once success, failure or error), "" when none, None when unread."""
+    return cached_fact("land", repo, sha, lambda: _land_status_at_api(repo, sha, token),
+                       lambda state: state in ("success", "failure", "error"))
 
 
 def same_head_facts(event: dict) -> dict:
@@ -813,7 +950,9 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
     if full_ci_applies(event, one_shot):
         return "full", "full-ci label"
     land_on = (land_switch or "0").strip() not in ("0", "") and land_rule_applies(event)
-    landing = (LAND_LABEL in labels or for_ask(event) or eager_pulse(event)) and pr.get("draft") is not True
+    # A merge-train PR is landing (TRAIN_LABEL): its base merge is the land's merge run, never idle or a plain sync.
+    landing = ((LAND_LABEL in labels or TRAIN_LABEL in labels or for_ask(event) or eager_pulse(event))
+               and pr.get("draft") is not True)
     if (idle_switch or "1").strip() != "0" and not landing and event.get("action") == "synchronize" and idle(
             facts, time.time() if now is None else now):
         return "none", (f"this head only merges the base into a pull request with no commit of its own for "

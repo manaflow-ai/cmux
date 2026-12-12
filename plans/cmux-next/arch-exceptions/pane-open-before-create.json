@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-11",
+  "row": "app_lines",
+  "allow": 80,
+  "why": "Open a main-pane agent chat's right-side topology before the agent create resolves. The App glue must coordinate PaneController, AppServices, AgentTabPending, TabMirror, OutboundTab and TabMoves, which are App-owned types with no existing host seam. dockPendingChat starts the dock from the provisional tab, waits for the real tab, and awaits rollback completion before releasing the serialized open on create failure. The reusable move and mirror operations remain in their owning targets.",
+  "author": "lane/pane-open-8b03-codex",
+  "owner": "lane/pane-open-8b03-codex (move with MainPaneLayout during the App decomposition)",
+  "receipt": "Review (design_reference_review2, independent): SHIP at f0cdd76138ee561eadd8139218648d3dff19f1a3",
+  "expiry": "2027-01-11"
+}

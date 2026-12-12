@@ -185,6 +185,18 @@ class SideInstanceRemakeTests(unittest.TestCase):
         self.assertNotIn("CMUX_CAPTURE_SHELL_HOME", plain)
         self.assertFalse(home.exists())
 
+    def test_bundle_env_overrides_the_source_launch_environment(self):
+        nightly = self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next")
+        source = plistlib.load(open(nightly / "Contents/Info.plist", "rb"))
+        source["LSEnvironment"]["CLOUD_ENVIRONMENTS_ENABLED"] = "false"
+        plistlib.dump(source, open(nightly / "Contents/Info.plist", "wb"))
+        subprocess.run(["bash", str(SCRIPT), "make", "pr-1", "--from", str(nightly),
+                        "--bundle-env", "CLOUD_ENVIRONMENTS_ENABLED=true"],
+                       env=self.env, check=True, capture_output=True, text=True)
+        copy = Path(dict(line.split("=", 1) for line in (self.tmp / "side/pr-1/.side-instance").read_text().splitlines())["app"])
+        env = plistlib.load(open(copy / "Contents/Info.plist", "rb"))["LSEnvironment"]
+        self.assertEqual(env["CLOUD_ENVIRONMENTS_ENABLED"], "true")
+
     def test_remove_clears_the_current_identity(self):
         ident = self.make(self.app("nightly", "com.cmuxterm.app.nightly", "cmux-next"))
         state = self.state_of(ident)

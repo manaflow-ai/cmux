@@ -270,10 +270,17 @@ kill -0 "$APP_PID" 2>/dev/null || fail "app exited during the CLI smoke"
 
 if [[ "$CANARY" == 1 ]]; then
   STEP="canary: window, New Tab, agent prompt"
-  python3 "$SCRIPT_DIR/cmux-next/signed-app-canary-checks.py" \
+  if ! python3 "$SCRIPT_DIR/cmux-next/signed-app-canary-checks.py" \
     --socket "$SOCKET_PATH" --cli "$CLI_PATH" --acpmux-home "$ACPMUX_HOME_DIR" \
-    --harness "$CANARY_HARNESS" --cwd "$WORK_DIR/agent-cwd" \
-    || fail "a canary check failed"
+    --harness "$CANARY_HARNESS" --cwd "$WORK_DIR/agent-cwd"; then
+    # Capture the live app before the EXIT trap kills it. A New Tab timeout
+    # after a successful identify could be a daemon barrier or a UI stall.
+    if kill -0 "$APP_PID" 2>/dev/null; then
+      echo "--- sample of app pid $APP_PID (3 s) ---" >&2
+      /usr/bin/sample "$APP_PID" 3 -mayDie 2>/dev/null | head -n 160 >&2 || true
+    fi
+    fail "a canary check failed"
+  fi
 
   STEP="canary: ${CANARY_SECONDS}s with no crash"
   while (( SECONDS - LAUNCHED_AT < CANARY_SECONDS )); do

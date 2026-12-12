@@ -157,8 +157,8 @@ fn subagents_follow_the_engines_claude_harness() {
         "claude-gone": {"kind": "claude-stdio", "argv": ["/u/bin/claude"], "unavailable": "not found"},
         "codex": {"argv": ["/x/codex-acp"], "family": "codex"},
     }});
-    // The reported Mac: the default route is refused, the engine's is not.
-    assert!(plan(&answer, "claude").admitted.is_err());
+    // The default wrapper is admitted after the Chief wrapper-admission fix.
+    assert!(plan(&answer, "claude").admitted.is_ok());
     assert!(plan(&answer, "claude-sr2-pipe").admitted.is_ok());
     let engine = |harness: Option<&str>| EngineChoice {
         harness: harness.map(str::to_owned),

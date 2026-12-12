@@ -221,6 +221,31 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(root.querySelector(".imm-quiet-skip")).toBeNull();
     expect([...root.querySelectorAll("button")].some((el) => el.textContent?.includes("Skip step"))).toBe(false);
     await done();
+
+    // Beat 4 hides Next until the "1 new message" spotlight completes, then reveals Next.
+    const beat4Pending = await mount(
+      payload({
+        surface: "tourBottom",
+        stageIndex: 1,
+        beat: 4,
+        isCurrentBeatGated: true,
+        tourInteractiveComplete: false,
+      }),
+    );
+    expect(beat4Pending.root.querySelector(".imm-tour-controls")).toBeNull();
+    await beat4Pending.done();
+
+    const beat4Ready = await mount(
+      payload({
+        surface: "tourBottom",
+        stageIndex: 1,
+        beat: 4,
+        isCurrentBeatGated: false,
+        tourInteractiveComplete: true,
+      }),
+    );
+    await expectSends(beat4Ready.sent, button(beat4Ready.root, "imm-primary-pill imm-tour-next", "Next↵"), "advance");
+    await beat4Ready.done();
   });
 
   test("agents: Install, Sign In, Launch at Login and Next", async () => {

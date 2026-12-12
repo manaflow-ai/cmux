@@ -87,7 +87,16 @@ BASE_KEEP_PATHS = frozenset({".github/workflows/cmux-tui-artifacts.yml"})
 # (base_started() cannot help a run no runner has reached): no backend push run finished from 2026-12-05T16:49Z
 # to 03:00Z the next day (runs 47588352679 to 47598225414, each cancelled by a sweep), production two days behind, and each shed run's cancelled
 # deploy-staging job read as a red staging deploy in the production promote's soak window.
-BASE_SELF_COALESCING_PATHS = frozenset({".github/workflows/backend.yml"})
+# cmux#80030 gave five range-checking base workflows the same one-running, newest-pending push group (each run checks
+# every commit since its last verdict); a sweep cancelling the run that holds the group would starve them alike.
+BASE_SELF_COALESCING_PATHS = frozenset({
+    ".github/workflows/backend.yml",
+    ".github/workflows/cmux-next-head-compile.yml",
+    ".github/workflows/cmux-next-tip-compile.yml",
+    ".github/workflows/cmux-next-base-linux.yml",
+    ".github/workflows/cmux-next-live-code-seed.yml",
+    ".github/workflows/cmux-next-fast-tier-seed.yml",
+})
 # Base push workflows whose run answers every push since their last success, not one commit, so a newer push does
 # not replace it: cmux-next base autofix repairs all of that range and regenerates the settings and action exports at
 # the newest tip, and every other run of it defers its Mac exports to one carrier run. On 2026-11-24 the carrier's

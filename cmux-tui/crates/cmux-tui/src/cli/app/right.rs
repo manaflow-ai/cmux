@@ -59,8 +59,15 @@ pub(super) fn parse(args: &[String]) -> Result<AppCommand, UsageError> {
     if take {
         params.insert("take".into(), json!(true));
     }
-    if let AppCommand::Call { method: "browser.page.navigate", params: inner, .. } = &then
-        && let Some(url) = inner.get("url")
+    // A navigation's or a new tab's URL: with no tab of its own the agent gets one at that URL, never a
+    // blank one (the app answers `no_tab` for a verb with no URL and no tab to run on).
+    if let AppCommand::Call {
+        method: "browser.page.navigate" | "browser.page.new_tab",
+        params: inner,
+        ..
+    } = &then
+        && let Some(url) =
+            inner.get("url").filter(|url| url.as_str().is_some_and(|url| !url.is_empty()))
     {
         params.insert("url".into(), url.clone());
     }
@@ -99,7 +106,9 @@ pub(super) fn run(
     let navigated = resolved.get("navigated") == Some(&Value::Bool(true));
     let mut then = then;
     match &mut then {
-        AppCommand::Call { method: "browser.page.navigate", .. } if navigated => {
+        AppCommand::Call { method: "browser.page.navigate" | "browser.page.new_tab", .. }
+            if navigated =>
+        {
             return Ran::Done(super::super::wire::print_local_success(&resolved, global.output));
         }
         AppCommand::Call { params, .. }

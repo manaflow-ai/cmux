@@ -24,7 +24,7 @@ public final class FirstRunImportCardView: NSView {
     static let width: CGFloat = 360
 
     private let stack = NSStackView()
-    private let destination = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let destination = ThemedPopUpButton(frame: .zero, pullsDown: false)
     private var checkboxes: [ImportDataKind: NSButton] = [:]
     private let replaceLine = OnboardingLabel.make(OnboardingStrings.firstRunImportReplacesCookies,
                                                    font: Typography.system(size: TypeScale.caption), color: Palette.textSecondary, lines: 0)

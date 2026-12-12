@@ -675,7 +675,6 @@ CmuxNextAgentLanes	class	ChatsFeed	0	MIRROR	0	100	Packages/macOS/CmuxNext/Source
 CmuxNextAgentLanes	class	ChiefPaneTools	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/ChiefPaneTools.swift	Chief pane tools: status indicator view and action wiring
 CmuxNextAgentLanes	class	ChiefSidebar	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/ChiefSidebar.swift	from class ChiefSidebar:19: Chief sidebar items, subagent list, idle toggle persistence
 CmuxNextAgentLanes	class	PriorityClock	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarPriorityFeed.swift	from class SidebarPriorityFeed:16: priority feed: settings and rows
-CmuxNextAgentLanes	class	RemoteMachinesSidebar	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/RemoteMachinesSidebar.swift	from class RemoteMachinesSidebar:24: remote machine groups: page size 10, refresh 2 s, expanded persistence, grouping
 CmuxNextAgentLanes	class	SidebarChatHistoryFeed	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarChatHistoryFeed.swift	from class SidebarChatHistoryFeed:21: sidebar history windows (earlier/pinned) over chat index
 CmuxNextAgentLanes	class	SidebarPriorityFeed	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarPriorityFeed.swift	from class SidebarPriorityFeed:16: priority feed: settings and rows
 CmuxNextAgentLanes	class	SidebarPullRequestStore	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarSessionTreeFeed.swift	from class SidebarSessionTreeFeed:22: sidebar session tree: parent/child chats, grouping, ordering
@@ -685,7 +684,6 @@ CmuxNextAgentLanes	enum	ChiefSessionRole	0	LOGIC	100	0	Packages/macOS/CmuxNext/S
 CmuxNextAgentLanes	enum	ChiefToolStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/ChiefPaneTools.swift	from class ChiefPaneTools:15: Chief pane tools: status indicator view and action wiring
 CmuxNextAgentLanes	enum	DockMenuBuilder	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/DockMenuBuilder.swift	#33196: AppKit: builds the Dock icon's NSMenu (NSMenuItem rows, submenus, disabled section headers) from ready values; the chats, their Unread and Recent split and the harness and machine choices come from DockMenuChats and DockMenuController (counted as logic); no store, socket or disk read
 CmuxNextAgentLanes	enum	DockMenuStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/DockMenuBuilder.swift	Dock menu: localized strings only (String(localized:) values and their format arguments; no rule), as the PLATFORM Strings rows of this table
-CmuxNextAgentLanes	enum	RemoteMachinesStrings	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/RemoteMachinesSidebar.swift	from class RemoteMachinesSidebar:24: remote machine groups: page size 10, refresh 2 s, expanded persistence, grouping
 CmuxNextAgentLanes	enum	SidebarLaneFixture	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarLaneFixture.swift	from enum SidebarLaneFixture:10: debug fixture
 CmuxNextAgentLanes	enum	SidebarLaneStatus	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarLaneStatus.swift	from extension SidebarRowFeed:7: merge acpmux lane/turn/marks status into sidebar rows
 CmuxNextAgentLanes	enum	SidebarLocalLanes	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarLocalLanes.swift	from enum SidebarLocalLanes:11: local lanes per workspace in tab order
@@ -3682,8 +3680,6 @@ CmuxNextApps	extension	MediaAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources
 CmuxNextApps	extension	MediaAppOps.Command	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps+Card.swift	state/decision code: 5 branch lines, 0 funcs, 0 of 10 lines framework
 CmuxNextApps	extension	MediaAppOps.Track	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps+Card.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 7 lines framework
 CmuxNextApps	extension	PageAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/PageReaderScript.swift	state/decision code: 60 branch lines, 0 funcs, 3 of 152 lines framework
-CmuxNextApps	let	starterManifest	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 20 lines framework
-CmuxNextApps	let	starterScript	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 3 branch lines, 0 funcs, 0 of 42 lines framework
 CmuxNextApps	protocol	AgentInventoryReader	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/AgentInventoryReader.swift	protocol seam to daemon connection
 CmuxNextApps	protocol	AgentMemoryIndex	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/AgentMemoryIndex.swift	protocol seam
 CmuxNextApps	protocol	AppFeatureSettings	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Store/AppFeature.swift	from struct AppFeature:11: feature model: switch kinds, categories, setting key mapping
@@ -3766,7 +3762,6 @@ CmuxNextApps	struct	BundledAgentMemoryIndex	0	PLATFORM	0	0	Packages/macOS/CmuxNe
 CmuxNextApps	struct	BundledAppResources	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/AppPlatformResources.swift	from enum AppPlatformResources:10: bundle resource URLs and manifest directory listing (Bundle.module, FileManager)
 CmuxNextApps	struct	CalendarAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/CalendarAppOps.swift	state/decision code: 15 branch lines, 4 funcs, 0 of 58 lines framework
 CmuxNextApps	struct	CalendarEventRecord	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/CalendarAppOps.swift	state/decision code: 0 branch lines, 0 funcs, 0 of 23 lines framework
-CmuxNextApps	struct	CustomizeFolder	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Customization/CustomizeFolder.swift	state/decision code: 5 branch lines, 2 funcs, 1 of 29 lines framework
 CmuxNextApps	struct	MachineCatalogSource	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MachineCatalogSource.swift	catalog admission: dedupe ids, max 256 records, 128 KiB frame bound
 CmuxNextApps	struct	MediaAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/MediaAppOps.swift	state/decision code: 21 branch lines, 2 funcs, 0 of 90 lines framework
 CmuxNextApps	struct	PageAppOps	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Operations/PageAppOps.swift	state/decision code: 41 branch lines, 13 funcs, 0 of 153 lines framework
@@ -12316,7 +12311,6 @@ CmuxNextSidebar	enum	NotificationBadgeLook	0	PLATFORM	0	0	Packages/macOS/CmuxNex
 CmuxNextSidebar	enum	NotificationIconLook	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/NotificationBadgeLook.swift	from enum NotificationBadgeLook:11: badge look variants (debug tunable, drawing)
 CmuxNextSidebar	enum	OptionalUpdate	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SectionPatch.swift	section patch wire types
 CmuxNextSidebar	enum	ProfileBarLogic	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/ProfileBarLogic.swift	profile bar visibility, step with clamp, drag reorder index math
-CmuxNextSidebar	enum	RemoteMachineResourcesStyle	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarTunables.swift	debug tunable declarations and look enums
 CmuxNextSidebar	enum	RuleJSON	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarBridgeRules.swift	RuleJSON: JSON value encoder for rule requests
 CmuxNextSidebar	enum	RustEditMember	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarEdits.swift	RustEditMember: Codable re-declaration of sidebar_edits member enum
 CmuxNextSidebar	enum	RustEditNode	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarEdits.swift	RustEditNode: Codable re-declaration of sidebar_edits node enum
@@ -12346,7 +12340,6 @@ CmuxNextSidebar	enum	SidebarBuiltIn	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sourc
 CmuxNextSidebar	enum	SidebarCardAnchor	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarSurfaceIsland.swift	SidebarCardAnchor: card anchor enum
 CmuxNextSidebar	enum	SidebarChatsDesign	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Sections/SidebarChatsDesign.swift	AppKit/SwiftUI view, drawing, gesture or animation code
 CmuxNextSidebar	enum	SidebarChiefAvatar	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarChiefAvatar.swift	avatar value
-CmuxNextSidebar	enum	SidebarCollapseMotionVariant	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarTunables.swift	from enum RemoteMachineResourcesStyle:7: debug tunable declarations and look enums
 CmuxNextSidebar	enum	SidebarContextTarget	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarContextTarget.swift	right-click target value
 CmuxNextSidebar	enum	SidebarCreator	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarWorkspace.swift	SidebarCreator: workspace creator enum
 CmuxNextSidebar	enum	SidebarDensityTokens	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarDensityTokens.swift	AppKit/SwiftUI view, drawing, gesture or animation code
@@ -12421,7 +12414,6 @@ CmuxNextSidebar	enum	SidebarTabDropRefusal	0	PLATFORM	0	0	Packages/macOS/CmuxNex
 CmuxNextSidebar	enum	SidebarTabKind	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarTab.swift	tab kind and tab record copy
 CmuxNextSidebar	enum	SidebarTaskStatus	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarTaskStatus.swift	workspace task lane enum and cycling
 CmuxNextSidebar	enum	SidebarTreeFold	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarAgentState.swift	from enum SidebarAgentState:6: agent state ordering used by session tree roll-ups
-CmuxNextSidebar	enum	SidebarTunables	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarTunables.swift	from enum RemoteMachineResourcesStyle:7: debug tunable declarations and look enums
 CmuxNextSidebar	enum	SidebarTunedWeight	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarRowTuning.swift	SidebarTunedWeight: tunable text weight mapping
 CmuxNextSidebar	enum	SidebarUpdateButtonStyle	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardControls.swift	AppKit/SwiftUI view, drawing, gesture or animation code
 CmuxNextSidebar	enum	SidebarUpdateCardLayout	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarUpdateCardControls.swift	SidebarUpdateCardLayout: tunable card layout
@@ -12431,7 +12423,6 @@ CmuxNextSidebar	enum	SidebarUpdateToggleSize	0	LOGIC	100	0	Packages/macOS/CmuxNe
 CmuxNextSidebar	enum	SidebarWorkspaceAudio	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarWorkspaceAudio.swift	audio state value for a row
 CmuxNextSidebar	enum	SidebarWorkspaceKind	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SidebarWorkspace.swift	from enum UnreadState:6: workspace row facts copied from daemon, acpmux, OSC records
 CmuxNextSidebar	enum	SidebarWorkspacePress	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarListView+WorkspacePress.swift	SidebarWorkspacePress: press outcome enum
-CmuxNextSidebar	enum	SidebarWorkspaceTitleMotionVariant	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarTunables.swift	from enum RemoteMachineResourcesStyle:7: debug tunable declarations and look enums
 CmuxNextSidebar	enum	SpaceClick	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SpaceSwitcherLogic.swift	SpaceClick: what a space mark click does
 CmuxNextSidebar	enum	SpaceSwitcherStyle	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SpaceSwitcherStyle.swift	SpaceSwitcherStyle: tunable switcher style mapping
 CmuxNextSidebar	enum	SpaceWindowAction	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Model/SpaceWindowMarks.swift	SpaceWindowAction: switcher action enum
@@ -15622,11 +15613,8 @@ CmuxNextActions	typealias	ActionWork	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sourc
 CmuxNextAgentLanes	class	ArchivedPage	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarPriorityFeed.swift	from class ArchivedPage:179: The open Archived fold's page; observed, so Show More redraws.
 CmuxNextAgentLanes	class	ChiefDragIn	0	MIXED	50	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/ChiefDragIn.swift	NSEvent monitor and drag image plumbing PLATFORM ~50; drag start, busy and drop target decisions LOGIC ~50
 CmuxNextAgentLanes	class	DockMenuController	0	MIXED	50	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/DockMenuController.swift	NSMenu build and selector targets for the Dock menu PLATFORM ~50; chat choices refresh and wait state LOGIC ~50
-CmuxNextAgentLanes	class	HostsSidebar	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/HostsSidebar.swift	from class HostsSidebar:11: The native Hosts section. It consumes the same `MachineSectionRow.rows` snapshot as the Machines
 CmuxNextAgentLanes	class	PriorityChatTargetSource	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentPriorityChats+App.swift	from class PriorityChatTargetSource:19: The palette's list of Priority chats for a row action's `chat` argument, in rank order. Other
-CmuxNextAgentLanes	class	RemoteMachinesConnectionPresentation	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/RemoteMachinesConnectionPresentation.swift	from class RemoteMachinesConnectionPresentation:6: A peer's automatic reconnect keeps its last rows until the shared quiet bound.
 CmuxNextAgentLanes	class	SidebarApprovals	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarApprovals.swift	from class SidebarApprovals:19: Allow and Deny on the sidebar's Needs You tray and Priority rows (cmuxterm-hq#7794: a pending
-CmuxNextAgentLanes	class	SidebarMachineSections	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarMachineSections.swift	from class SidebarMachineSections:9: The per-window machine surfaces above the durable sidebar document.
 CmuxNextAgentLanes	enum	ChatOpenRoute	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/ChatOpenRoute.swift	from enum ChatOpenRoute:9: What Open Chat does with a daemon plan (Lawrence 2026-10-09): one click on a chat shows it in a
 CmuxNextAgentLanes	enum	CustomSidebarStrings	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/CustomSidebarStrings.swift	localized messages; strings
 CmuxNextAgentLanes	enum	DockMenuAction	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/DockMenuController.swift	from enum DockMenuAction:171: What a Dock menu row does.

@@ -18,7 +18,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import workflow_jobs  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent)); import fork_pool; fork_pool.install()  # noqa: E402,E702  (RFD 0272: reads the fork pool pick as its GitHub-hosted label)
 from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
+import owned_linux_spill as spill  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +35,10 @@ POOL_NETEM = """fromJSON('["cmux-linux","cmux-has-netem"]')"""
 POOL_DOCKER = """fromJSON('["cmux-linux","cmux-has-docker"]')"""
 # Credentialed jobs the generator leaves on the ephemeral pool ("admits only an ephemeral vendor runner").
 EPHEMERAL_POOL_JOBS = {("fast-checks.yml", "checks")}
+# Secret-free guard jobs #78308 moved to the owned ctl-linux slots (Leo: "IDLE CAPACITY IS WASTED CAPACITY"). Those
+# slots take only container jobs, so each must carry a job container; CI_CTL_LINUX is the overflow tail.
+CTL_TAIL = "|| vars.CI_CTL_LINUX || 'cmux-ctl-linux-x64' }}"
+CTL_POOL_JOBS = {("web-validation.yml", "changes")}
 TARGETS = {
     "app-platform.yml": {"check"},
     "cmux-next-terminal.yml": {"rust-terminal-linux", "swift-terminal-linux"},
@@ -58,6 +64,22 @@ def runs_on_text(job: dict, where: str) -> str:
 # The owned labels a light secret-holding router may name as a literal: the persistent pool, or its light slice
 # (cmux#78407, the slice every pool runner carries). Both stay ours; neither is read from a variable.
 OWNED_LIGHT_TAILS = ("|| 'cmux-linux' }}", "|| 'cmux-fleet-linux-x64-light' }}")
+# A secret other than GITHUB_TOKEN (the same detector as tests/test_secret_jobs_owned_only_overflow.py).
+SECRET = re.compile(r"\bsecrets\.(?!GITHUB_TOKEN\b)[A-Za-z0-9_]+|\bsecrets:\s*inherit\b")
+
+
+def raw_runs_on_line(path: Path, job_id: str) -> str:
+    """The job's `runs-on:` line as written, with its trailing comment (yaml drops the `# frozen-label` marker)."""
+    lines = path.read_text().splitlines()
+    head = next((i for i, line in enumerate(lines) if re.match(rf"^  {re.escape(job_id)}:\s*(?:#.*)?$", line)), None)
+    if head is None:
+        raise AssertionError(f"{path.name}: no job {job_id}")
+    for line in lines[head + 1:]:
+        if re.match(r"^  \S", line):
+            break
+        if line.startswith("    runs-on:"):
+            return line
+    raise AssertionError(f"{path.name}#{job_id}: no runs-on line")
 
 
 class RunnerSetTests(unittest.TestCase):
@@ -68,6 +90,20 @@ class RunnerSetTests(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
+        # Before: "A re-run spills off cmux-linux to Namespace (2026-12-10, Leo: "overflow on namespace too";
+        # cmux#80361); the route below is attempt 1's." cmux#80765 asserted that spill for this job. Why it changed:
+        # the job holds a secret and its runs-on line is `# frozen-label`, and secret jobs stay on owned labels
+        # (cmux#79871), so the push route never had the rung and the assertion was red on feat-cmux-next.
+        # Now: it holds a long-lived secret (the router's App key) and its runs-on line says `# frozen-label`, so its push
+        # route keeps the owned cmux-linux label on every attempt: no Namespace rung and no overflow read on it
+        # (cmux#79871, tests/test_secret_jobs_owned_only_overflow.py; tests/test_ci_owned_linux_spill.py skips frozen
+        # jobs the same way). Only the same-repo pull request's cmux-need-secret rung re-runs on Namespace (cmux#80171,
+        # that test's BASE_ROUTED); the route below is attempt 1's.
+        self.assertRegex(yaml.safe_dump(job), SECRET, "ci.yml#changes holds no secret: it may spill like any job")
+        self.assertIn("# frozen-label", raw_runs_on_line(WORKFLOWS / "ci.yml", "changes"))
+        self.assertFalse(spill.spills_on_rerun(runs_on, "cmux-linux"), runs_on)
+        self.assertNotIn("CI_OVERFLOW", runs_on)
+        runs_on = unrung(runs_on)
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
@@ -101,6 +137,8 @@ class RunnerSetTests(unittest.TestCase):
             with self.subTest(job=f"{workflow}#{name}"):
                 self.assertNotIn(f"{workflow}#{name}", declared)
                 runs_on = runs_on_text(yaml.safe_load((WORKFLOWS / workflow).read_text())["jobs"][name], f"{workflow}#{name}")
+                # A cmux-linux route spills to Namespace on a re-run (cmux#80361); the tail below is attempt 1's.
+                runs_on = unrung(runs_on)
                 # A fork's run keeps the label it had; every other run reads the pool.
                 runs_on = re.sub(r"\(github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name"
                                  r" != github\.repository && 'blacksmith-\d+vcpu-ubuntu-2404' \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)", r"\1", runs_on)
@@ -135,11 +173,17 @@ class RunnerSetTests(unittest.TestCase):
                         self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
                         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository", runs_on)
                         self.assertNotIn("needs.", runs_on)
+                    elif (workflow, name) in CTL_POOL_JOBS:
+                        self.assertTrue(runs_on.endswith(CTL_TAIL), runs_on)
+                        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
+                        container = str(jobs[name].get("container") or "")
+                        self.assertIn("vars.CI_CTL_LINUX_IMAGE", container, f"{workflow}#{name}: ctl-linux slots take only container jobs")
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
-                        # #68244 retired the Blacksmith re-run fallback for the fleet pool.
-                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}"), runs_on)
+                        # #68244 retired the Blacksmith re-run fallback for the fleet pool; #79679 (Leo: "get rid of the old
+                        # bad labels") moved the retired cmux-fleet-linux-x64 fallback to the owned cmux-linux label.
+                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-linux' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
                         self.assertTrue(POOL in runs_on or runs_on.endswith((f"|| {POOL_NETEM} }}}}", f"|| {POOL_DOCKER} }}}}")), runs_on)
@@ -174,7 +218,10 @@ class RunnerSetTests(unittest.TestCase):
         # cmux-linux held it 326 s and 421 s on 2026-11-25/26 for 25 s of work (pr-red-checks-comment.yml).
         job = yaml.safe_load((WORKFLOWS / "pr-red-checks-comment.yml").read_text(encoding="utf-8"))["jobs"]["comment"]
         runs_on = runs_on_text(job, "pr-red-checks-comment.yml#comment")
-        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to.
+        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to. A re-run spills off the one-job owned label
+        # to Namespace (#80167, tests/test_ci_owned_linux_spill.py), as the advisory job above does.
+        self.assertTrue(spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        runs_on = unrung(runs_on)
         self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):

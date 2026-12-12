@@ -257,7 +257,7 @@ struct ChatSnapshotStoreTests {
             try await put(["v": .number(1), "html": .string("<main>a</main>"), "draft": .string("half a \"thought\"\n\nmore")])
             #expect(await Self.served(resources)?.hasSuffix(";self.__cmuxRestoredChat=\"s-9\"" + tail) == true)
             try await put(["miss": .string("too large"), "draft": .string("half a \"thought\"\n\nmore")])
-            #expect(await Self.served(resources) == "self.__cmuxChatSnapshot=null;self.__cmuxChatSnapshotWhy=\"none: too large\";self.__cmuxChatSnapshotTheme=\"\";self.__cmuxRestoredChat=\"s-9\"" + tail)
+            #expect(await Self.served(resources) == "self.__cmuxChatSnapshot=null;self.__cmuxChatSnapshotWhy=\"none: too large\";self.__cmuxChatSnapshotTheme=\"\";self.__cmuxChatSnapshotAgentTheme=null;self.__cmuxRestoredChat=\"s-9\"" + tail)
             #expect(try await Self.get("s-9") == .null)
             try await put(["miss": .string("too large"), "draft": .string(String(repeating: "x", count: AgentPaneChatSnapshots.draftMaxUnits + 1))])
             #expect(await Self.served(resources)?.contains("__cmuxRestoredDraft") == false)

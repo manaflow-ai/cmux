@@ -6,7 +6,7 @@ public import Foundation
 /// that every case parses, so that fallback is never taken.
 public nonisolated enum StaticURL: String, CaseIterable {
     case documentation = "https://cmux.com/next/docs"
-    case pricing = "https://cmux.com/pricing"
+    case pricing = "https://cmux.com/next/pricing"
     /// Help > Troubleshooting and Support: docs, Discord, GitHub issues and email in one page.
     case support = "https://cmux.com/support"
     /// The cmux Discord (Manaflow's server; the invite README.md and cmux.com link).

@@ -486,7 +486,6 @@
     "machine.portList",
     "machine.reconnect",
     "machine.setIcon",
-    "machine.switch",
     "markAllNotificationsRead",
     "markWorkspaceDone",
     "moveSurfaceLeft",

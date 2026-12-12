@@ -1,6 +1,5 @@
 //! Watch RPC authority and actionable validation, through real connection dispatch.
 #![cfg(unix)]
-use crate::daemon_env;
 use acpmux::{config::Config, hub::Hub, server::Origin};
 use serde_json::json;
 

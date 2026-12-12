@@ -50,6 +50,7 @@
       "consumer": "cmuxterm-hq scripts/pr-preview/acpmux-bin.sh (git show)",
       "files": [
         "scripts/ci/cmux_tui_tree_key.py",
+        "scripts/ci/ci_process_tree.py",
         "scripts/cmux-next/cmux-tui-tree-inputs.txt"
       ]
     },
@@ -70,6 +71,7 @@
         "scripts/cmux-next/live_apply.py",
         "scripts/cmux-next/live-apply-rules.json",
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/ci/frame-pacing/console-session.sh",
         "scripts/ci/lib/signing-runtime-guard.sh",
         "scripts/e2e/ocr.swift",
@@ -86,6 +88,7 @@
       "consumer": "cmuxterm-hq .github/workflows/next-dogfood.yml dogfood (sparse checkout)",
       "files": [
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/measure/nightly-fresh-launch.py",
         "scripts/ci/nightly_next_artifact_check.py",
         "scripts/ci/release-signer/verify_appcast_item.py",
@@ -99,13 +102,15 @@
       "files": [
         "scripts/ci/relaunch_restore_check.py",
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/ci/stable_next_ui_journey.py",
         "scripts/ci/nightly_next_artifact_check.py",
         "scripts/ci/release-signer/verify_appcast_item.py",
         "scripts/ci/frame-pacing/console-session.sh",
         "scripts/ci/lib/signing-runtime-guard.sh",
         "cmux-tui/crates/acpmux/tests/fake_agent.py",
-        "scripts/ci/nightly_next_fix_forward.py"
+        "scripts/ci/nightly_next_fix_forward.py",
+        "scripts/ci/ci_process_tree.py"
       ]
     },
     {
@@ -115,6 +120,7 @@
         "scripts/ci/launch_stages.py",
         "scripts/ci/relaunch_restore_check.py",
         "scripts/ci/fresh_home_launch_smoke.py",
+        "scripts/ci/apfs_clone.py",
         "scripts/ci/stable_next_ui_journey.py",
         "scripts/ci/nightly_next_artifact_check.py",
         "scripts/ci/release-signer/verify_appcast_item.py",
@@ -122,7 +128,8 @@
         "scripts/ci/lib/signing-runtime-guard.sh",
         "scripts/cmux-next/safe_log.py",
         "cmux-tui/crates/acpmux/tests/fake_agent.py",
-        "scripts/ci/nightly_next_fix_forward.py"
+        "scripts/ci/nightly_next_fix_forward.py",
+        "scripts/ci/ci_process_tree.py"
       ]
     },
     {

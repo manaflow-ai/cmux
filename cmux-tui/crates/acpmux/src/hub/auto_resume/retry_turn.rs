@@ -63,6 +63,7 @@ fn refused(reason: &str, why: &str) -> RpcError {
 /// Without it a helper's report to a Chief mid-turn bounced to the dead letters (2026-12-07,
 /// delivery 01a25009-3d51 to `chief`: `retry.busy`).
 pub(crate) fn busy() -> RpcError {
+    // retry-prompt-ok: an RPC refusal marked retryable: the outbox retries it on its back-off, no person sees it
     let why = "a turn runs or is about to start in this chat; retry once it ends";
     RpcError::invalid_params(format!("retry.busy: {why}"))
         .with_data(json!({"reason": "retry.busy", "retryable": true}))
@@ -74,6 +75,7 @@ pub(crate) fn busy() -> RpcError {
 fn rate_limited(until: u64) -> RpcError {
     let at = crate::hub::rate_hold::until_line(until);
     let why =
+        // retry-prompt-ok: names the RPC reason code; the text says the chat goes on by itself at the reset
         format!("retry.rate_limited: {at}: the chat goes on by itself at the reset; Stop parks it");
     RpcError::invalid_params(why).with_data(json!({"reason": "retry.rate_limited", "until": until}))
 }

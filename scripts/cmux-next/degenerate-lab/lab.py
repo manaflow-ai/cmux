@@ -309,10 +309,22 @@ def ancestor_refused(path: Path) -> str | None:
     return None
 
 
+def tmp_roots() -> list[str]:
+    """Where a private TMPDIR may go when the out folder's ancestors are refused, in order: /tmp
+    first; a runner whose /tmp refuses mkdir (nightly-next run 48693603497, fixtures-x0.1-idle:
+    PermissionError) takes the next one that does not."""
+    roots = ["/tmp", "/var/tmp", "/dev/shm"]
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        roots.append(os.environ["XDG_RUNTIME_DIR"])
+    roots.append(str(Path.home() / ".cache"))
+    return roots
+
+
 def private_tmp(out: Path) -> Path:
     """A private TMPDIR the store takes. Under the run's out folder when its ancestors pass; a
     shared self-hosted runner puts the workspace under another user's home (runner28 in
-    /home/runner/work), which the store refuses, so then a private folder in /tmp."""
+    /home/runner/work), which the store refuses, so then a private folder in /tmp, or in the
+    first of [`tmp_roots`] that lets this user make one."""
     tmp = out / "tmp"
     tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp.chmod(0o700)
@@ -321,9 +333,19 @@ def private_tmp(out: Path) -> Path:
         return tmp
     import tempfile
 
-    tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir="/tmp"))
-    print(f"[lab] TMPDIR {tmp}: {why}", file=sys.stderr, flush=True)
-    return tmp
+    refused = []
+    for root in tmp_roots():
+        try:
+            if root != "/tmp":
+                Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir=root))
+        except OSError as error:
+            refused.append(f"{root}: {error}")
+            continue
+        note = f"; {'; '.join(refused)}" if refused else ""
+        print(f"[lab] TMPDIR {tmp}: {why}{note}", file=sys.stderr, flush=True)
+        return tmp
+    raise SystemExit(f"[lab] no private TMPDIR: {why}; {'; '.join(refused)}")
 
 
 def missing(path: Path, what: str) -> str | None:

@@ -80,7 +80,7 @@ impl UnderFloor {
 }
 
 /// A create at or past this host's `lanes.max_lanes`: started, with a warning.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct OverCap {
     pub live: usize,
     pub max: u64,
@@ -202,6 +202,40 @@ fn saturated_refusal(
     let data =
         json!({"live": over.live, "max": over.max, "saturated": why, "suggestedHost": suggested});
     super::subsession_guard::refusal(REASON, message, data)
+}
+
+/// How long a create the saturated hold refuses waits for a slot before it is refused.
+pub(crate) const SLOT_QUEUE_BOUND: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// How often the create at the head of the slot queue looks for room.
+const SLOT_POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The slot queue: whoever holds it is first in line, the rest wait for it in the order they came.
+fn slot_queue() -> &'static tokio::sync::Mutex<()> {
+    static QUEUE: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Whether `e` is [`saturated_refusal`]: the one refusal that waiting can lift.
+pub(crate) fn is_slot_refusal(e: &RpcError) -> bool {
+    e.data.as_ref().is_some_and(|d| {
+        d.get("reason").and_then(Value::as_str) == Some(REASON) && d.get("saturated").is_some()
+    })
+}
+
+/// `_acpmux/admission_waiting`'s params for a create waiting for a slot.
+fn slot_note(refusal: &RpcError) -> Value {
+    let field =
+        |k: &str| refusal.data.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
+    let secs = SLOT_QUEUE_BOUND.as_secs();
+    json!({
+        "warning": format!("This host is at its session cap and saturated: this start is waiting for a slot (up to {secs} s)."),
+        "live": field("live"),
+        "maxLanes": field("max"),
+        "scalingUp": false,
+        "queued": true,
+        "waitSecs": secs,
+    })
 }
 
 /// What the checks read, so a test can give its own.
@@ -552,7 +586,39 @@ impl Hub {
 
     /// Whether a new session may start here (module docs). Hold the returned
     /// guard until the create ends: until then it counts as a live session.
+    /// [`Hub::admit_new_once`], with a queue for a slot: a create the saturated hold would refuse
+    /// ([`is_slot_refusal`]) waits, in the order it came, up to [`SLOT_QUEUE_BOUND`] for the
+    /// host to have room (a session closed, the load fell), and starts then; only a create still
+    /// held at the bound is refused. A person's own start, a forced one and the Chief's are never
+    /// held, so never queued. The caller is told once that it waits for a slot
+    /// (`_acpmux/admission_waiting`, `queued: true`). The queue holds nothing while it waits: each
+    /// pass counts and reserves afresh.
     pub(crate) async fn admit_new(&self, ask: Ask<'_>) -> Result<Admitted<'_>, RpcError> {
+        let mut last = match self.admit_new_once(&ask).await {
+            Err(e) if is_slot_refusal(&e) => e,
+            done => return done,
+        };
+        if let Some(waiting) = &ask.waiting {
+            waiting(slot_note(&last));
+        }
+        let queued = tokio::time::timeout(SLOT_QUEUE_BOUND, async {
+            let _turn = slot_queue().lock().await;
+            loop {
+                tokio::time::sleep(SLOT_POLL).await;
+                match self.admit_new_once(&ask).await {
+                    Err(e) if is_slot_refusal(&e) => last = e,
+                    done => return done,
+                }
+            }
+        })
+        .await;
+        match queued {
+            Ok(done) => done,
+            Err(_) => Err(last),
+        }
+    }
+
+    async fn admit_new_once(&self, ask: &Ask<'_>) -> Result<Admitted<'_>, RpcError> {
         let flag = user_home().map(|h| h.join(".cache/worktree-reclaim/under-floor"));
         let read = tokio::task::spawn_blocking(move || {
             let (source, set) = registry_source();

@@ -121,10 +121,9 @@ pub struct CanGet {
 }
 
 fn priced(shape: Shape) -> Priced {
-    let per_hour = crate::hub::turn_cost::compute_usd_per_second(
-        f64::from(shape.vcpus),
-        f64::from(shape.memory_gib),
-    ) * 3600.0;
+    let per_hour =
+        crate::pricing::compute_usd_per_second(f64::from(shape.vcpus), f64::from(shape.memory_gib))
+            * 3600.0;
     Priced { shape, usd_per_hour: (per_hour * 100.0).round() / 100.0 }
 }
 

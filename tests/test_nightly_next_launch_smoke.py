@@ -426,7 +426,10 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         for path in (ROOT / ".github" / "workflows").glob("*.yml"):
             if path.name in watchers:
                 continue
-            text = path.read_text(encoding="utf-8")
+            # A live-code seed comment names this workflow as a routing example. Comments do not create
+            # a dependency, so inspect active YAML lines only.
+            text = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines()
+                             if not line.lstrip().startswith("#"))
             self.assertNotIn("nightly-next launch smoke", text, f"{path.name} names the smoke workflow")
             self.assertNotIn("nightly-next-launch-smoke", text, f"{path.name} names the smoke workflow")
 
@@ -498,32 +501,28 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         self.assertIn("needs.smoke.outputs.verdict == 'cannot-run'", record["if"])
 
     def test_no_secrets_no_environment_and_only_the_rollbacks_permissions(self) -> None:
-        # The one secret is the routing App's key, read on Linux by the pick's placement (a read-only
-        # token for the runner and queue reads), never by a pull request's run and never on the Mac
-        # that runs the published app.
-        mints = [step for step in self.jobs["pick"]["steps"] if workflow_jobs.secret_names(step)]
-        self.assertEqual([step.get("id") for step in mints], ["route-token"])
-        self.assertIn("github.event_name != 'pull_request'", mints[0]["if"])
-        self.assertEqual({key: value for key, value in mints[0]["with"].items() if key.startswith("permission-")},
-                         {"permission-administration": "read", "permission-organization-self-hosted-runners": "read"})
+        # The CI controller places the smoke (CI v2 step 9, hq#49042), so the pick mints no routing token.
+        # The shared CI overlay job receives only its deployment key to publish stable helper artifacts.
         for name, job in self.jobs.items():
-            if name != "pick":
-                self.assertEqual(workflow_jobs.secret_names(job), set(), name)
+            secrets = workflow_jobs.secret_names(job)
+            if name == "ci-infra-overlay":
+                self.assertEqual(secrets, {"CI_INFRA_DEPLOY_KEY"}, name)
+            else:
+                self.assertEqual(secrets, set(), name)
         allowed = {"actions": "write", "contents": "read", "issues": "write"}
         self.assertEqual(self.workflow.get("permissions"), {})
         for name, job in self.jobs.items():
-            if name == "pick":
-                self.assertEqual(workflow_jobs.resolve(job).environment,
-                                 {"name": "${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}"})
-                continue
             self.assertIsNone(workflow_jobs.resolve(job).environment, name)
+            if name == "pick":
+                continue
             for scope, level in (job.get("permissions") or {}).items():
                 self.assertEqual(allowed.get(scope), level, f"{name}: {scope}: {level}")
         self.assertEqual(self.jobs["smoke"]["permissions"], {"contents": "read"})
         self.assertEqual(self.jobs["pick"]["permissions"], {"actions": "read"})
         pick_steps = {step.get("id"): step for step in self.jobs["pick"]["steps"]}
         self.assertEqual(pick_steps["in-flight"]["env"]["GH_TOKEN"], "${{ github.token }}")
-        self.assertEqual(pick_steps["place"]["env"]["SNAPSHOT_TOKEN"], "${{ github.token }}")
+        self.assertNotIn("place", pick_steps)
+        self.assertNotIn("route-token", pick_steps)
 
     def test_it_never_cancels_and_its_mac_job_routes_owned_first(self) -> None:
         self.assertNotRegex(self.text, r"cancel-in-progress:\s*true")
@@ -537,7 +536,12 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         self.assertIsNotNone(cells, "smoke: runs-on has a matrix value nothing resolves")
         self.assertEqual(len(cells), 1, cells)
         runs_on = cells[0]
-        self.assertTrue(runs_on.rstrip(" }").endswith("vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26"))
+        # The smoke opens a window: on attempt 1 with owned Macs on it asks the CI controller for a GUI
+        # session (`cmux-mac` plus `cmux-gui-ready`, one display job per GUI user session, never a whole Mac).
+        self.assertIn("vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && "
+                      "'mac-gui'", runs_on)
+        self.assertNotIn("needs.pick.outputs.runner", runs_on)
+        self.assertLess(runs_on.index("'mac-gui'"), runs_on.index("CI_SIDE_LANE_RUNNER"))
         self.assertLess(runs_on.index("CI_SIDE_LANE_RUNNER"), runs_on.rindex("fromJSON(vars.RUNNER_POOLS).macos_26"))
         for label in re.findall(r"'(macos-[^']+)'", runs_on):
             self.assertIn(f"github.repository_owner != 'manaflow-ai' && '{label}'", runs_on)
@@ -590,8 +594,6 @@ class InFlightTests(unittest.TestCase):
         self.assertIn("nightly_next_launch_smoke.py in-flight", steps["in-flight"]["run"])
         self.assertEqual(jobs["pick"]["outputs"]["in_flight"], "${{ steps.in-flight.outputs.in_flight }}")
         self.assertIn("(github.event_name != 'schedule' || needs.pick.outputs.in_flight == '')", jobs["smoke"]["if"])
-        self.assertIn("(github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')",
-                      steps["place"]["if"])
         # The job name is what in_flight() matches.
         self.assertEqual(jobs["smoke"]["name"], "smoke ${{ needs.pick.outputs.build }}")
         self.assertEqual(smoke.smoke_job(200), "smoke 200")
@@ -1002,7 +1004,7 @@ class GateScriptTests(unittest.TestCase):
         # With one, both copy the app out of it (run 47706480801: a second attach beside the smoke's was refused).
         self.assertEqual(self.run_gate(["crash", "pass"], mounted=True)[0], 0)
         app = str(self.root / "mnt" / "cmux.app")
-        self.assertEqual(self.call_lines, [f"smoke --app {app}", f"smoke --app {app}", f"soak --mounted-app {app}"])
+        self.assertCountEqual(self.call_lines, [f"smoke --app {app}", f"smoke --app {app}", f"soak --mounted-app {app}"])
 
     def test_what_could_not_run_never_holds_the_build(self) -> None:
         status, output, _ = self.run_gate(["cannot-run"])

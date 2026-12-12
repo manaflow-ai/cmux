@@ -261,3 +261,7 @@ webviews/scripts/design-tokens-baseline.jsonl merge=cmux-baseline-v1
 # SHA-256 in pinned-licenses/MANIFEST.json. Never rewrite their bytes.
 cmux-tui/build-support/notices/ghostty/pinned-licenses/** -text -whitespace
 cmux-tui/build-support/notices/texts/** -text -whitespace
+
+# Each workflow's ci-infra-overlay `if` is generated (tests/test_ci_infra_overlay_steps.py --write) from the jobs
+# that need the overlay; scripts/merge-workflow-overlay-if.py merges around it (scripts/install-git-hooks.sh).
+.github/workflows/*.yml merge=cmux-overlay-if-v1

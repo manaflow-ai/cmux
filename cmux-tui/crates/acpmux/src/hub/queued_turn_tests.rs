@@ -3,7 +3,7 @@ use crate::hub::{Control, NewRequest, TurnInfo};
 
 /// A session of a test hub whose turn `turn-1` runs and has written its prompt.
 async fn written_turn() -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"}))
     .unwrap();

@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn the_doc_table_matches_the_constants() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/peer-liveness.md");
+        let path = crate::manifest_path("/docs/peer-liveness.md");
         let doc = std::fs::read_to_string(path).expect("docs/peer-liveness.md");
         let start = doc.find(BEGIN).expect("begin marker") + BEGIN.len();
         let end = doc.find(END).expect("end marker");

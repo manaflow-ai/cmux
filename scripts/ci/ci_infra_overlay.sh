@@ -39,18 +39,19 @@ fi
 # GIT_CONFIG_COUNT; the -c below drops any header, since an expired one fails even a public read.
 export GIT_TERMINAL_PROMPT=0
 job=${GITHUB_JOB:-this job}
-# Never trust preexisting bytes on a shared runner, including a previous step's runner temp.
-t="$work/tree"
 # Blobs come in one batch before checkout, and checkout never fetches lazily: run 48429980608's checkout stalled on a
 # promisor blob fetch ("curl 28 Operation too slow ... could not fetch 2f1b8e15 from promisor remote") and nothing
 # retried it. Each fetch is cut at CAP and tried 3 times, so one dropped connection ("Proxy CONNECT aborted", nightly
 # run 48300974528) or one stall never fails the job.
 cap=${CI_INFRA_FETCH_CAP_S:-40}
 u=https://github.com/manaflow-ai/cmux.git
-gx=(git -C "$t" -c http.https://github.com/.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20)
 eager() {  # eager REF PATH...: REF's trees, PATH's blobs in one batch, then a checkout with no lazy fetch
-  local r=$1 h oids i; shift
+  local r=$1 h oids i gx; shift
   for i in 1 2 3; do
+    # A timed-out shallow fetch can leave shallow.lock. Retry in a fresh repository under this step's private temp dir.
+    t="$work/tree-$i"
+    git init -q "$t" || fail "no room for the cmux-infra tree"
+    gx=(git -C "$t" -c http.https://github.com/.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20)
     bounded "$cap" "fetch try $i" "${gx[@]}" fetch -q --no-tags --depth=1 --filter=blob:none "$u" "$r" && break
     [ "$i" = 3 ] && return 1; sleep 3
   done
@@ -61,10 +62,10 @@ eager() {  # eager REF PATH...: REF's trees, PATH's blobs in one batch, then a c
     bounded "$cap" "blobs try $i" "${gx[@]}" fetch -q --no-tags --no-write-fetch-head --filter=blob:none --refetch "$u" $oids && break
     [ "$i" = 3 ] && return 1; sleep 3
   done
+  git -C "$t" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha \
+    || fail "no room for the cmux-infra tree"
   GIT_NO_LAZY_FETCH=1 "${gx[@]}" -c remote.origin.promisor=false checkout -q --detach "$h"
 }
-git init -q "$t" && git -C "$t" sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha \
-  || fail "no room for the cmux-infra tree"
 eager "$ref" scripts/ci/ .cmux-infra-sha || fail "$job could not fetch cmux's ci-infra $ref (public, no token)"
 src="$t/scripts/ci" && [ -d "$src" ] || fail "$job: cmux's ci-infra $ref has no scripts/ci"
 sha=$(tr -dc '0-9a-f' < "$t/.cmux-infra-sha") || sha=

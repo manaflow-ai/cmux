@@ -39,7 +39,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
 /// resident filler is room a real start takes.
 #[tokio::test]
 async fn a_hibernated_session_does_not_count_toward_the_cap() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -496,6 +496,19 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
     });
     assert!(!saturated_hold_on(Some(&fleet_on), Some("quiet"), none));
     assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
+}
+
+/// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
+#[test]
+fn only_the_saturated_refusal_waits_for_a_slot() {
+    let over = OverCap { live: 32, max: 16, machine: "m".into(), ..Default::default() };
+    let held = saturated_refusal(&over, "saturated:cpu", None, false);
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert_eq!(note["live"], json!(32));
+    assert_eq!(note["maxLanes"], json!(16));
+    assert!(!is_slot_refusal(&RpcError::internal("x".to_string())));
 }
 
 /// The refusal names the host, its count, why it is saturated and where to start instead.

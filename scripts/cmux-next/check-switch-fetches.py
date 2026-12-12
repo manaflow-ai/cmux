@@ -77,7 +77,7 @@ ALLOWED_LISTENERS = {
     "the page hides, so they don't replay on return; reads no data",
     (f"{ACPMUX}/list/useListArrivals.ts", "visibilitychange"): "forgets the rows still entering when "
     "the page hides, so they don't replay on return, as VirtualTranscript.tsx does; reads no data",
-    (f"{ACPMUX}/list/useListFolds.tsx", "visibilitychange"): "settles a fold in flight and removes its "
+    (f"{ACPMUX}/list/useListFolds.ts", "visibilitychange"): "settles a fold in flight and removes its "
     "copies as the page hides, so none stays frozen over the rows; reads no data",
     (f"{ACPMUX}/list/TanStackTranscript.tsx", "visibilitychange"): "re-runs deferred cold-open scroll "
     "positioning and re-pins bottom when a following tab shows again; reads no data",
@@ -143,6 +143,15 @@ ALLOWED_LISTENERS = {
     (f"{ACPMUX}/harnesses/HarnessesScreen.tsx", "focus"): "follow-up: re-reads harness health on "
     "every focus to catch a Sign In run in a terminal; should re-read only once one ran, as App.tsx "
     "`healthStale` does",
+    (f"{ACPMUX}/cloudStartOpened.ts", "visibilitychange"): "pauses and re-arms an opened cloud start's "
+    "show timer as the page hides or shows (`watchCloudChatShow`), so a hidden tab is never timed; reads no data",
+    (f"{ACPMUX}/cloudV2SetupWatch.ts", "focus"): "only while a cloud setup card waits for a connection "
+    "(`watchCloudV2Setup`, ended when one serves the family or the card goes): coming back reads "
+    "`cloud.setup.state` once, as GitHubConnectCard.tsx does",
+    (f"{ACPMUX}/cloudV2SetupWatch.ts", "visibilitychange"): "the cloud setup card's wait, as above",
+    (f"{ACPMUX}/newtab/PostOnboardingAgents.tsx", "focus"): "follow-up: re-reads every installed "
+    "agent's health on each focus to catch a sign-in run in another terminal; should re-read only once "
+    "one ran, as App.tsx `healthStale` does (same debt as HarnessesScreen.tsx)",
 }
 
 # path: why its mount read stays for now. Each names the change that removes it.

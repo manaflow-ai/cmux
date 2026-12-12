@@ -907,7 +907,15 @@ impl<H: Http> CloudClient<H> {
         now_wall_ms: u64,
     ) -> Value {
         let request = super::keep_warm::request(ask, &self.bound.machine);
-        let answer = patiently("the keep-warm request", || self.op(&request, now_wall_ms));
+        // Holding a machine warm sets one deadline, so repeating it cannot apply twice; a first
+        // request after a pause often finds its pooled connection dead and fails with no answer.
+        let answer = patiently("the keep-warm request", || {
+            let answer = self.op(&request, now_wall_ms);
+            if answer == Answer::Transport {
+                self.http.reset();
+            }
+            answer
+        });
         super::keep_warm::reply_for(&answer)
     }
 

@@ -181,17 +181,7 @@ pub fn advertised(config: &ArtifactsConfig, relay: Option<&MeshRelayConfig>) -> 
     })
 }
 
-/// The `artifacts` and `meshRelay` keys of config.json, read on their own (the server loads no
-/// profiles to answer `tools/list`).
-pub fn settings_from(text: &str) -> (ArtifactsConfig, Option<MeshRelayConfig>) {
-    let value: Value = serde_json::from_str(text).unwrap_or(Value::Null);
-    let artifacts = value
-        .get("artifacts")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
-    let relay = value.get("meshRelay").and_then(|v| serde_json::from_value(v.clone()).ok());
-    (artifacts, relay)
-}
+pub use crate::config::artifacts_settings_from as settings_from;
 
 /// The client for this server's life, when the tools are offered.
 pub fn from_config() -> Option<Arc<Artifacts>> {

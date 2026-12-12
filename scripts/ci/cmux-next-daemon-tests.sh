@@ -184,6 +184,16 @@ for attempt in 1 2 3; do
     echo "::error::cargo test ran no cmux_next_ test (the filter matched nothing)" >&2
     exit 1
   fi
+  # Only a Cargo fetch failure, a SIGKILLed rustc or a full disk is retried (cmux#52064's rule, which the move into
+  # this script in cmux#51800 dropped): a completed test failure and any unknown failure are terminal, the first log
+  # and status kept (a repeat of an assertion cost 4.65 min a run). cmux-next-member-tests.sh keeps the same words.
+  if ! grep -qE 'signal: 9, SIGKILL|No space left on device' "$log" && {
+    grep -q 'test result: FAILED' "$log" \
+      || ! grep -qiE 'spurious network error|failed to download|unable to update registry|failed to (fetch|get|query)|could not resolve host|couldn.t resolve host|connection (reset|refused|timed out)|operation timed out|ssl (connect )?error|http2 error|early eof|download of .* failed|registry index .*(failed|error)' "$log"
+  }; then
+    echo "::error::cmux_next_ daemon tests failed with a result that is not a Cargo fetch failure; not retried (first log and status kept)" >&2
+    exit "$status"
+  fi
   if [[ "$status" -ne 0 ]] && grep -q 'No space left on device' "$log"; then
     clean_own_target "attempt $attempt ran out of disk"
   fi

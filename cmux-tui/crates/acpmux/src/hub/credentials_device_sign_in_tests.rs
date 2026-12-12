@@ -22,7 +22,7 @@ use std::time::Duration;
 const KEY: &str = "sk-carried-fixture-key-value-0123456789";
 
 fn hub_at(root: &Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let home = root.join("home");
     std::fs::create_dir_all(home.join(".codex")).unwrap();
     // The carried key adds Codex's own `-c` overrides to the launch: the stand-in agent drops them.

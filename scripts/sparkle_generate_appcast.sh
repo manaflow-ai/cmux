@@ -215,7 +215,18 @@ if [[ -n "${SPARKLE_PREVIOUS_ARCHIVES_DIR:-}" ]]; then
   done
   echo "Previous archives available for deltas: $previous_count"
   if [[ "$previous_count" -gt 0 ]]; then
+    delta_compression="${SPARKLE_DELTA_COMPRESSION:-lzfse}"
+    case "$delta_compression" in
+      default|lzma|lzfse|lz4) ;;
+      *)
+        echo "Warning: unsupported SPARKLE_DELTA_COMPRESSION '${delta_compression}'; falling back to lzfse" >&2
+        delta_compression="lzfse"
+        ;;
+    esac
     delta_args=(--maximum-deltas "${SPARKLE_MAXIMUM_DELTAS:-2}")
+    if [[ "$delta_compression" != "default" ]]; then
+      delta_args+=(--delta-compression "$delta_compression")
+    fi
     # generate_appcast builds deltas one after another and reuses delta files
     # that already exist, so build them concurrently first. Deltas a keyless run
     # already built (SPARKLE_PREBUILT_DELTAS_DIR) are put in place instead, and

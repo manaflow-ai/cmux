@@ -55,3 +55,8 @@ async fn this_host_reads() {
     assert!(host.cpus >= 1);
     assert_eq!(host.interactive, cfg!(target_os = "macos"));
 }
+
+#[test]
+fn refresh_is_never_gated_when_the_gate_is_off() {
+    assert!(Host::refresh(false).is_ok());
+}

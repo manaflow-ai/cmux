@@ -1,5 +1,5 @@
-//! Whether this host may start the mirror's heavy work now: a whole-repository first fill, or a
-//! full repack of every pack.
+//! Whether this host may start the mirror's heavy work now: a whole-repository first fill or
+//! any repack, including a geometric one that can rewrite large packs.
 //!
 //! On an interactive Mac that work competes with the person at the keyboard. Leo's Mac,
 //! 2026-12-10: the NIGHTLY's cache started the first fill of manaflow-ai/cmux (an `index-pack` of
@@ -36,6 +36,16 @@ pub struct Host {
 impl Host {
     /// A host with no one at it: the server's view, every heavy step allowed.
     pub const SERVER: Host = Host { interactive: false, user_idle: None, cpu_pct: None, cpus: 1 };
+
+    /// A refresh does not need an idle keyboard. Avoid spawning ioreg for this check.
+    pub(crate) fn refresh(gate: bool) -> Result<(), String> {
+        if gate && cfg!(target_os = "macos") {
+            if crate::mirror::busy() {
+                return Err("CPU or disk busy".to_string());
+            }
+        }
+        Ok(())
+    }
 
     /// Reads this host.
     pub async fn now() -> Host {
