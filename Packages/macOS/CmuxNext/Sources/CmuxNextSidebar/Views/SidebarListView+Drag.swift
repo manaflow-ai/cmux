@@ -312,7 +312,7 @@ extension SidebarListViewComponents {
         var blockTarget: SidebarBlockGap?
         if let docTarget = hit.target {
             if let row = geometry.row(for: hit.slot) {
-                target = SidebarDocDrag.display(hit, row: row)
+                target = restingAmongPins(SidebarDocDrag.display(hit, row: row), drag)
             } else {
                 blockTarget = blockGap(docTarget, section: hit.slot.section, moving: drag.docItems ?? [])
             }

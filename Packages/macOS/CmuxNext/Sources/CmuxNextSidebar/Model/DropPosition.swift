@@ -16,6 +16,22 @@ public nonisolated struct DropPosition: Hashable, Sendable {
         self.group = group
         self.index = index
     }
+
+    /// This place as the document rests rows dropped at it among a group's members. A group lists its pinned members
+    /// first (the reducer's `pinned_side`): rows that keep a pin in the group rest no lower than the end of that run,
+    /// and rows without one no higher. A drag's gap opens here, so the gap is where the release lands. A place
+    /// outside a group is its own.
+    ///
+    /// - Parameters:
+    ///   - pinnedRun: How many of the group's members are pinned in it, the moved rows aside.
+    ///   - keepsPin: Whether the moved rows keep a pin in the group (a member pinned in a group, a pinned workspace
+    ///     of the Pinned band).
+    public func resting(pinnedRun: Int, keepsPin: Bool) -> DropPosition {
+        guard group != nil else { return self }
+        var rested = self
+        rested.index = keepsPin ? min(index, pinnedRun) : max(index, pinnedRun)
+        return rested
+    }
 }
 
 /// What a drag would do if released now.

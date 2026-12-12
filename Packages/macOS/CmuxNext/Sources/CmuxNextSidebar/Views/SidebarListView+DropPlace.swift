@@ -71,6 +71,40 @@ extension SidebarListViewComponents {
         }
     }
 
+    /// `look` (a document hit's drop look) with a gap among a group's members opened where the drop rests
+    /// (`DropPosition.resting`): a pinned row carried over a group's members with no pin shows its gap at the end of
+    /// the pinned ones, and a row with no pin carried over the pinned ones shows it under them. The gap was under the
+    /// pointer, and the release rested the row somewhere else. The drop is the document's
+    /// (`SidebarListDrag.docTarget`); this is its look only. Rows with a pin and rows without one dragged together rest
+    /// in two places: their gap stays under the pointer.
+    func restingAmongPins(_ look: DropTarget, _ drag: SidebarListDrag) -> DropTarget {
+        guard case let .position(position) = look, let id = position.group, let group = model.group(id),
+              let keepsPin = keepsPin(drag) else { return look }
+        // The group's pinned members are its first rows: the walk ends at the first one with no pin.
+        var run = 0
+        for member in group.workspaces where !drag.hiddenKeys.contains(.workspace(member.id)) {
+            guard member.isPinnedInGroup else { break }
+            run += 1
+        }
+        return .position(position.resting(pinnedRun: run, keepsPin: keepsPin))
+    }
+
+    /// Whether every row `drag` moves keeps a pin inside a group (a member pinned in its group, a pinned workspace of
+    /// the Pinned band), or none does; nil for both kinds together, and for a group.
+    private func keepsPin(_ drag: SidebarListDrag) -> Bool? {
+        switch drag.payload {
+        case let .workspaces(ids):
+            let pinned = ids.filter { model.workspace($0)?.isPinnedInGroup == true }.count
+            return pinned == ids.count ? true : pinned == 0 ? false : nil
+        case let .item(id):
+            // A band's item: its pinned workspaces keep their pin in a group; a link, a tab or an app has none.
+            guard drag.tileSource?.section == SidebarDocStore.pinnedSection else { return false }
+            return model.docDrag?.document?.records.items[id]?.body.workspace != nil
+        case .group:
+            return nil
+        }
+    }
+
     /// The base y whose hit puts a block drag's items back at their own place in `source`'s section, or nil when no
     /// probe at the edges of their vacated slot does (a section that refuses them, a slot gone from the base).
     func originHit(_ geometry: SidebarDocDragGeometry, source: (section: String, item: LayoutItemID), items: [String], x: CGFloat) -> CGFloat? {
