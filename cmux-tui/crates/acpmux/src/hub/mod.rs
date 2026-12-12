@@ -601,7 +601,6 @@ mod workflow_activity;
 pub(crate) mod workflow_ci;
 pub(crate) mod workflow_index;
 mod workflow_runs;
-mod workspace_roster;
 pub(crate) mod worktree_care;
 mod wrap_up_offer;
 mod xai;
