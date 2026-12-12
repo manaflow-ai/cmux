@@ -1,18 +1,17 @@
 import { NextRequest } from "next/server";
 
 import { AdminGrantConflictError, AdminTeamNotFoundError } from "../../../../../services/admin/proGrants";
-import { loadTeamEntitlements, setTeamEntitlementOverride } from "../../../../../services/admin/teamEntitlements";
+import {
+  loadTeamEntitlements,
+  parseTeamEntitlementRequestBody,
+  setTeamEntitlementOverride,
+} from "../../../../../services/admin/teamEntitlements";
 import { auditRequestId, withAdminAudit } from "../../../../../services/admin/auditLog";
 import {
   adminJsonResponse,
   readJsonBody,
   requireAdmin,
 } from "../../../../../services/admin/routeAuth";
-import {
-  parseTeamEntitlementOverrideInput,
-  TeamEntitlementOverrideInvalidError,
-  type TeamEntitlementOverride,
-} from "../../../../../services/vms/teamEntitlementOverride";
 import { enforceBrowserMutationProtection } from "../../../../../services/vms/routeHelpers";
 
 /** GET /api/admin/teams/entitlements?teamId= — the team's custom Cloud VM deal and its limits. */
@@ -29,14 +28,14 @@ export async function GET(request: NextRequest) {
   }
 }
 
-/** POST /api/admin/teams/entitlements { teamId, override: {...} | null } */
+/** POST /api/admin/teams/entitlements { teamId, override: {...} | null } or { teamId, preset } */
 export async function POST(request: NextRequest) {
   const protection = enforceBrowserMutationProtection(request);
   if (protection) return protection;
   const gate = await requireAdmin(request);
   if (!gate.ok) return gate.response;
 
-  const parsed = parseBody(await readJsonBody(request));
+  const parsed = parseTeamEntitlementRequestBody(await readJsonBody(request));
   // Audited from here on: a malformed body from an admin is still recorded.
   return withAdminAudit(
     {
@@ -44,7 +43,9 @@ export async function POST(request: NextRequest) {
       action: "team_entitlements_set",
       targetKind: "team",
       targetId: "teamId" in parsed ? parsed.teamId : null,
-      details: "override" in parsed ? { override: parsed.override } : { error: parsed.error },
+      details: "override" in parsed
+        ? { override: parsed.override, ...(parsed.preset ? { preset: parsed.preset } : {}) }
+        : { error: parsed.error },
       requestId: auditRequestId(request),
     },
     async () => {
@@ -62,21 +63,4 @@ export async function POST(request: NextRequest) {
       }
     },
   );
-}
-
-function parseBody(
-  body: unknown,
-): { teamId: string; override: TeamEntitlementOverride | null } | { teamId?: string; error: string } {
-  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "invalid_body" };
-  const { teamId, override } = body as { teamId?: unknown; override?: unknown };
-  if (typeof teamId !== "string" || !teamId.trim()) return { error: "invalid_team_id" };
-  if (override === undefined) return { teamId: teamId.trim(), error: "invalid_override" };
-  try {
-    return { teamId: teamId.trim(), override: parseTeamEntitlementOverrideInput(override) };
-  } catch (error) {
-    if (error instanceof TeamEntitlementOverrideInvalidError) {
-      return { teamId: teamId.trim(), error: `invalid_${error.field}` };
-    }
-    throw error;
-  }
 }

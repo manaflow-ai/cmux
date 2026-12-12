@@ -18,8 +18,10 @@ import { teamVmLimits, type TeamVmLimits } from "../vms/entitlements";
 import {
   overrideChangesLimits,
   TEAM_ENTITLEMENT_OVERRIDE_METADATA_KEY,
+  parseTeamEntitlementOverrideInput,
   teamEntitlementOverrideFromMetadata,
   teamEntitlementOverrideFromUnknown,
+  TeamEntitlementOverrideInvalidError,
   type TeamEntitlementOverride,
 } from "../vms/teamEntitlementOverride";
 import {
@@ -35,6 +37,70 @@ import {
 const CHANGE_METADATA_KEY = "cmuxAdminEntitlementChange";
 /** The deal's label and price; server-only so team members cannot read them. */
 const DEAL_TERMS_METADATA_KEY = "cmuxEntitlementDealTerms";
+
+export type TeamEntitlementPreset = {
+  readonly id: string;
+  /** Admin-facing name for the preset. */
+  readonly label: string;
+  /** The seat count this fixed-price offer was sized for. */
+  readonly seatCount: number;
+  readonly override: TeamEntitlementOverride;
+};
+
+/**
+ * Named operator deals. The limits stay in the existing override metadata so
+ * a preset and a hand-entered override use exactly the same entitlement path.
+ */
+export const TEAM_ENTITLEMENT_PRESETS = {
+  "team-8-800": {
+    id: "team-8-800",
+    label: "Team 8 / $800 per month",
+    seatCount: 8,
+    override: {
+      maxActiveVms: 40,
+      poolVcpus: 320,
+      poolMemoryMb: 640 * 1024,
+      maxMemoryMb: 64 * 1024,
+      planLabel: "Team (custom)",
+      monthlyPriceCents: 80_000,
+    },
+  },
+} as const satisfies Record<string, TeamEntitlementPreset>;
+
+export function getTeamEntitlementPreset(id: string): TeamEntitlementPreset | null {
+  return TEAM_ENTITLEMENT_PRESETS[id as keyof typeof TEAM_ENTITLEMENT_PRESETS] ?? null;
+}
+
+export type ParsedTeamEntitlementRequestBody =
+  | { readonly teamId: string; readonly override: TeamEntitlementOverride | null; readonly preset?: string }
+  | { readonly teamId?: string; readonly error: string };
+
+export function parseTeamEntitlementRequestBody(body: unknown): ParsedTeamEntitlementRequestBody {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { error: "invalid_body" };
+  const record = body as Record<string, unknown>;
+  const teamId = record.teamId;
+  if (typeof teamId !== "string" || !teamId.trim()) return { error: "invalid_team_id" };
+
+  if (record.preset !== undefined) {
+    if (record.override !== undefined) return { teamId: teamId.trim(), error: "invalid_body" };
+    if (typeof record.preset !== "string" || !record.preset.trim()) {
+      return { teamId: teamId.trim(), error: "invalid_preset" };
+    }
+    const preset = getTeamEntitlementPreset(record.preset.trim());
+    if (!preset) return { teamId: teamId.trim(), error: "invalid_preset" };
+    return { teamId: teamId.trim(), preset: preset.id, override: preset.override };
+  }
+
+  if (record.override === undefined) return { teamId: teamId.trim(), error: "invalid_override" };
+  try {
+    return { teamId: teamId.trim(), override: parseTeamEntitlementOverrideInput(record.override) };
+  } catch (error) {
+    if (error instanceof TeamEntitlementOverrideInvalidError) {
+      return { teamId: teamId.trim(), error: `invalid_${error.field}` };
+    }
+    throw error;
+  }
+}
 
 export type AdminEntitlementChange = {
   readonly byUserId: string;
