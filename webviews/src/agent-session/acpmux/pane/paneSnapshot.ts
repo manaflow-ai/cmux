@@ -3022,7 +3022,17 @@ export function paneSnapshotEffect({
         // place, keeps it across reload, and sends it the typed message and attachments. No review,
         // question or tab. Resolves once acpmux took the message; rejects on fork or send failure so
         // the composer keeps the message.
-        "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture, expectedSessionId }) => {
+        "chat.switchModel": async ({
+          harness,
+          model,
+          effort,
+          fast,
+          mode,
+          text,
+          attachments,
+          gesture,
+          expectedSessionId,
+        }) => {
           // A held send may reach this action after reconnect or navigation.
           // Refuse it before taking a gesture or starting a fork of a different chat.
           if (
