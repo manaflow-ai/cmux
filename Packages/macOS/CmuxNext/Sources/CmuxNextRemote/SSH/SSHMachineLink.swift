@@ -132,9 +132,6 @@ public actor SSHMachineLink {
     /// The stderr tail of the last link that exited.
     private var exitedOutput: String?
     private var socket: String?
-    /// Whether the running client's last report said it is connected (its ready line, then its snapshots): a
-    /// status of `connecting` over that client (an install's end, a Connect on a live link) is then the link up.
-    private var clientUp = false
     /// The running link's admin socket (``SSHLinkAdmin``).
     private var admin: SSHLinkAdmin?
     /// A person's open or Reconnect the link has not answered yet: its deadline, recorded before
@@ -195,10 +192,6 @@ public actor SSHMachineLink {
     public func handle(_ event: SSHConnectionMachine.Event) {
         let before = machine.status, renewalsBefore = machine.renewals
         machine.handle(event)
-        // A live client that last said connected is the link up: an install's end or a Connect over it leaves the machine at
-        // connecting, and no new client will report linkUp (rs-int-19 run 3, R10: "connecting" for 12 minutes).
-        let promoted = machine.status == .connecting && clientUp && socket != nil && child?.isRunning == true
-        if promoted { machine.handle(.linkUp) }
         let waits = machine.waitsForUser, renewals = machine.renewals
         waitsForUserMirror.withLock { $0 = waits }
         renewalsMirror.withLock { $0 = renewals }
@@ -209,11 +202,11 @@ public actor SSHMachineLink {
             personWait = nil
             tearDown()
         }
-        if promoted || machine.status != before || renewals != renewalsBefore { onStatus(machine.status) } // promoted: the session mirrored connecting already
+        if machine.status != before || renewals != renewalsBefore { onStatus(machine.status) }
     }
 
     public func socketPath() async throws -> String {
-        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { if machine.status == .connecting, clientUp { handle(.linkUp) }; return socket } // backup of handle(_:)'s promotion: a live, connected client read as connecting is up
+        if let socket, child?.isRunning == true, FileManager.default.fileExists(atPath: socket) { return socket }
         if let starting { return try await Self.value(of: starting) }
         startGeneration += 1
         let generation = startGeneration
@@ -351,7 +344,6 @@ public actor SSHMachineLink {
         }
         child = nil
         socket = nil
-        clientUp = false
         admin = nil
     }
 
@@ -464,7 +456,6 @@ public actor SSHMachineLink {
         }
         self.socket = socket
         personWait = nil
-        clientUp = true
         handle(.linkUp)
         watchExit(child)
         watchSnapshots(child)
@@ -582,9 +573,8 @@ public actor SSHMachineLink {
 
     private func linkReported(_ reporting: ChildProcess, connected: Bool) {
         guard child === reporting else { return }
-        clientUp = connected
         if connected {
-            if machine.status == .reconnecting || machine.status == .connecting { handle(.linkUp) } // connecting: an install's end or a Connect over this live client
+            if machine.status == .reconnecting { handle(.linkUp) }
         } else {
             handle(.linkInterrupted)
         }
@@ -595,7 +585,6 @@ public actor SSHMachineLink {
         exitedOutput = exited.stderrText
         child = nil
         socket = nil
-        clientUp = false
         handle(.linkLost)
     }
 }
