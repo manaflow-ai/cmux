@@ -304,8 +304,17 @@ final class PaletteContentView: NSView {
         list.layoutSubtreeIfNeeded()
         list.documentView?.layoutSubtreeIfNeeded()
         list.prepareForOffscreenCapture()
-        searchBar.needsDisplay = true
-        searchBar.displayIfNeeded()
+
+        // `cacheDisplay` can reuse a view's backing cache when a subtree was laid out off-window.
+        // Paint every descendant once after the reparenting, including text fields and table cells.
+        func displayTree(_ view: NSView) {
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+            for child in view.subviews { displayTree(child) }
+            view.needsDisplay = true
+            view.displayIfNeeded()
+        }
+        displayTree(body)
     }
     #endif
 
