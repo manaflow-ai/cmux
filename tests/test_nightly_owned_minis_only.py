@@ -109,6 +109,7 @@ HOSTED_DISPATCH_JOBS = {
 # supersede-queued-nightly-next (#78082) left the JIT label for the nightly-only Mac pool: no secret, an actions:
 # write github.token, and it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 HOSTED_DISPATCH_SECRETS = {"CMUX_BOT_APP_KEY", "CMUX_CI_POOL_KEYS"}
+HOSTED_DISPATCH_APP_SECRETS = {}
 # Leo's override (2026-11-08, "no. if this is still a good idea, we can still do it."): loop-run jobs on an ephemeral
 # VM (GitHub-hosted Ubuntu then, JIT_LABEL now). job -> why. Its whole-Mac hold on a fleet host (289-406 s a build, after 79-412 s queued behind keep-published-dsyms:
 # runs 42547726872, 42552327203, 42555458535, 42563930397) kept the signer from the next sign; a hosted job queued
@@ -174,6 +175,12 @@ NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubunt
 # these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
 RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
 RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}"
+# #80259 gave retry-nightly-next the release App key. It uses the reserved secret Linux control route, as
+# the other secret-bearing nightly controls do, so that key never reaches a shared mini.
+RESERVED_LINUX_CONTROLS = {
+    "retry-nightly-next": "dispatches nightly-next loop retries with the release App key on the reserved Linux control pool",
+}
+RESERVED_LINUX_CONTROL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
@@ -307,8 +314,13 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in HOSTED_DISPATCH_JOBS:
                 if (workflow_jobs.runs_on_cells(job) != [HOSTED_DISPATCH_RUNS_ON]
-                        or not credential_names(job) <= HOSTED_DISPATCH_SECRETS):
+                        or not credential_names(job) <= HOSTED_DISPATCH_SECRETS | HOSTED_DISPATCH_APP_SECRETS.get(name, set())):
                     failures[name] = "a post-feed dispatch takes the one-job JIT VM and holds only the dispatch keys"
+                continue
+            if name in RESERVED_LINUX_CONTROLS:
+                if (workflow_jobs.runs_on_cells(job) != [RESERVED_LINUX_CONTROL_RUNS_ON]
+                        or not credential_names(job) <= {"CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY"}):
+                    failures[name] = "a release control takes the reserved Linux label and holds only its release App keys"
                 continue
             if name in VM_HOST_JOBS:
                 if job.get("runs-on") != VM_HOST_RUNS_ON[name] or credential_names(job):
@@ -413,6 +425,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                and not (name == "decide" and parallel_decide)
                and name not in MATRIX_CONTROL_JOBS and name not in NIGHTLY_PINNED_JOBS
                and name not in NIGHTLY_PINNED_CREDENTIALED_JOBS and name not in RESERVED_MEMORY_JOBS
+               and name not in RESERVED_LINUX_CONTROLS
                and ((routes := manaflow_routes(name)) is None or any(OFF_THE_MINIS.search(route) for route in routes))}
         self.assertEqual(off, set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_PREFLIGHT_JOBS)
                          | set(HOSTED_DISPATCH_JOBS) | set(HOSTED_RESTORE_JOBS),
