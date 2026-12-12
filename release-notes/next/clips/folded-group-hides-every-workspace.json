@@ -1,0 +1,20 @@
+{
+  "caption": "Fold a group and every workspace in it leaves the sidebar, the one you are in too.",
+  "frameInterval": 0.25,
+  "settings": {"sidebar": {"hoverCards": {"enabled": false}}},
+  "steps": [
+    {"title": "Launch", "wait": 4},
+    {"title": "A workspace", "cmux": ["workspace", "new", "--name", "Notes"], "wait": 1.5},
+    {"title": "Another workspace", "cmux": ["workspace", "new", "--name", "Release notes"], "wait": 1.5},
+    {"title": "A third workspace", "cmux": ["workspace", "new", "--name", "Build"], "wait": 1.5},
+    {"title": "A group", "cmux": ["workspace", "group", "create", "--name", "Release"], "wait": 1},
+    {"title": "Notes joins it", "cmux": ["workspace", "group", "Release", "add", "--workspace", "name:Notes"], "wait": 1},
+    {"title": "Release notes joins it", "cmux": ["workspace", "group", "Release", "add", "--workspace", "name:Release notes"], "wait": 1},
+    {"title": "Build joins it", "cmux": ["workspace", "group", "Release", "add", "--workspace", "name:Build"], "wait": 1},
+    {"title": "Show Release notes", "cmux": ["workspace", "name:Release notes", "focus"], "wait": 1.5},
+    {"title": "Fold the group", "cmux": ["workspace", "group", "Release", "update", "--collapse"], "wait": 1.5, "clip": true},
+    {"title": "Open it again", "cmux": ["workspace", "group", "Release", "update", "--expand"], "wait": 1.5, "clip": true},
+    {"title": "At rest", "wait": 0.5}
+  ],
+  "crop": [0, 0, 0.32, 0.55]
+}
