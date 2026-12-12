@@ -165,7 +165,10 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and not reads_from_auxiliary_checkout and any(r in step_text for r in reads):
+            overlay_only = (str(step.get("uses", "")).startswith("actions/download-artifact@") and
+                            (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*")
+            if (tree and not laid and not overlay_only and not reads_from_auxiliary_checkout
+                    and any(r in step_text for r in reads)):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -188,8 +191,14 @@ class OverlaySteps(unittest.TestCase):
         for p in sorted(WORKFLOWS.glob("*.y*ml")):
             if p.name not in EXEMPT | {REUSABLE}:
                 bad += findings(p.name, p.read_text(), reads)
-        self.assertEqual(bad, [], f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
-                         "checkout:\n  " + "\n  ".join(bad))
+        # One subTest per finding, so each offender prints its own "FAIL: ... (finding=...)" line. One list assert
+        # printed a single FAIL line whatever it named, and new_red_only.sh compares those lines: with the base
+        # already red here (cmux-tui-tree-loop.yml), #80221 (8618d0afaec3) added the compile preflight job and the
+        # check read "red on the base too" and passed; #80357 (ff9421929799) then added 10 more jobs.
+        for finding in bad:
+            with self.subTest(finding=finding):
+                self.fail(f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
+                          f"checkout: {finding}")
 
     def test_the_guard_sees_a_missing_lay_step_and_a_stray_token(self) -> None:
         wf = """on: push

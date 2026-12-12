@@ -123,6 +123,8 @@ public struct ChiefConversationScreen: View {
                         .ignoresSafeArea(edges: .top)
                 }
             }
+            // A failed turn: the app's top toast with Try Again, under the header as above.
+            .modifier(ChiefFailureToast(session: session))
             .navigationBarOwned(.visible)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { barItems }
@@ -598,7 +600,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     // MARK: Chief's questions
 
-    /// The bar under the header: a failed turn, Chief unavailable, the Mac away (``ChiefQuestionBar``).
+    /// The bar under the header: the Mac away (``ChiefQuestionBar``). A failed turn is the app's top toast (``ChiefFailureToast``).
     lazy var questionBar: UIHostingController<ChiefQuestionBar> = {
         var bar = ChiefQuestionBar(session: session)
         bar.resized = { [weak self] in self?.view.setNeedsLayout() }
@@ -636,7 +638,14 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         UIView.animate(withDuration: duration) { band.alpha = alpha }
     }
 
+    /// Marks the header (and the bar under it) for the app's top toast (``TopBannerMarkView``): the
+    /// header's name hangs below the navigation bar, so a toast placed under the bar alone would
+    /// cover it. The shell's toast (a failed turn's, a workspace's) starts under the name instead,
+    /// where the root's own toast sits (``placeRootToast()``).
+    let toastMark = TopBannerMarkView()
+
     private func installQuestionBar() {
+        view.addSubview(toastMark)
         view.addSubview(topBand)
         addChild(questionBar)
         view.addSubview(questionBar.view)
@@ -679,6 +688,13 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         let bar = slashCeilingBelowQuestionBar
         let top = (bar > 0 ? bar : conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: view).y) + 4
         if abs(screenLink.toastTop - top) > 0.5 { screenLink.toastTop = top }
+    }
+
+    /// The toast mark from the top of the screen down to the header's bottom, or the bar's under it.
+    private func layoutToastMark() {
+        let bar = slashCeilingBelowQuestionBar
+        let bottom = bar > 0 ? bar : conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: view).y
+        toastMark.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: max(0, bottom))
     }
 
     /// The bottom of Chief's question bar while it shows, else 0: the `/` list stays below it.
@@ -951,6 +967,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()
         placeRootToast()
+        layoutToastMark()
         // The keyboard moved the field: the list follows it.
         if !slashSuggestions.isHidden { updateSlashSuggestions() }
     }

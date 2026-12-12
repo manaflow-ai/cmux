@@ -4,12 +4,12 @@
 /// brand; `None` is an id known to have no mark.
 pub(super) const LOOKUP: &[(&str, Option<&str>)] = &[
     ("acli", Some("rovodev")),
-    ("agy", Some("gemini")),
+    ("agy", Some("antigravity")),
     ("aider", Some("aider")),
     ("amazon-bedrock", Some("bedrock")),
     ("amp", Some("amp")),
     ("anthropic", Some("anthropic")),
-    ("antigravity", Some("gemini")),
+    ("antigravity", Some("antigravity")),
     ("azure", Some("azure")),
     ("baseten", Some("baseten")),
     ("bedrock", Some("bedrock")),
