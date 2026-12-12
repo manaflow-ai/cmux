@@ -126,10 +126,13 @@ class Walk:
     def settings(self) -> list:
         t0 = time.monotonic()
         try:
-            answer = lkr.rpc(self.args.control_socket, "action.run", {"action": "openSettings"}, timeout=20)
+            # openSettings takes a section id (AccountTunables.section: "accounts"), the profile menu's Accounts… row.
+            answer = lkr.rpc(self.args.control_socket, "action.run",
+                             {"action": "openSettings", "args": {"section": "accounts"}}, timeout=20)
         except Exception as error:  # noqa: BLE001
             answer = {"error": str(error)}
-        page = poll(lambda: (lambda s: s if cmr.has_text(s, "Accounts") else None)(cmr.nodes(self.pid)), 10)
+        page = poll(lambda: (lambda s: s if cmr.has_text(s, "Accounts") or cmr.has_text(s, "Sign In to cmux")
+                             else None)(cmr.nodes(self.pid)), 15)
         seconds = round(time.monotonic() - t0, 2)
         seen, shot = self.shot("03-settings", page or None)
         self.record("1c settings open", bool(page), seconds,

@@ -30,6 +30,10 @@ runs its effects. Sign-in window choice, invites and seat facts are in `cmux-tui
 
 Record each step that is slow, wrong, unclear or off-style here, with a screenshot.
 
+The walk runs on a fleet Mac as the CI step `lifecycle-accounts-walk` (`ci/steps.d/lifecycle-accounts-walk.toml`):
+`cmux-ci run --step lifecycle-accounts-walk --ref SHA` (on a lane VM, at an open PR's head). Its screenshots, the
+fresh-profile video and the step timings are in the run's `.build/accounts-walk/report.tgz`.
+
 | Step | Fresh | Existing | Bug | PR |
 |------|-------|----------|-----|----|
 | 1-5, 10-11 sign in, relaunch, sign out, back in | Two probes. Typed sign-in from signed out (steps 2-4 with the test account's email and password): `accounts-cmux-signin-probe.py`, flow `cmux-sign-in` of `accounts-nightly-probe.yml`, which holds the account secrets and runs on its cron once on main. Seeded fleet walk: `accounts-signin-seeded-walk.sh` (cmux-ci `--sign-in agent`, display worker, video) covers 4 signed in, 5 relaunch, 10 sign out, relaunch signed out and the hosted page opening in-app at a cmux origin, typing nothing | Same | none yet | #70809, #71702 |
