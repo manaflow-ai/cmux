@@ -117,7 +117,7 @@ final class TerminalFirstOpenRowsUITests: XCTestCase {
         print("CMUX_FIRST_OPEN_TRACE \(step)\n" + lines.joined(separator: "\n"))
     }
 
-    static let keys = ["termPhone", "termSent", "termHost", "macPTY", "termContent", "termMirror", "termGhostty", "termFreeze"]
+    static let keys = ["termPhone", "termSent", "termSends", "macLog", "termHost", "macPTY", "termContent", "termMirror", "termGhostty", "termFreeze"]
 
     static func describe(_ probe: [String: String]) -> String {
         keys.map { "\($0)=\(probe[$0] ?? "-")" }.joined(separator: " ")

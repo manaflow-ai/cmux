@@ -1196,6 +1196,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sizingLog.notice("resize \(size.columns, privacy: .public)x\(size.rows, privacy: .public) cause=\(why, privacy: .public)\(self.model.isTUI ? "-tui" : "", privacy: .public) attached=\(self.model.connectionState.isAttached, privacy: .public) (TUI \(self.model.isTUI, privacy: .public))")
         model.session.resize(columns: size.columns, rows: size.rows)
         model.ptyResizesSent += 1
+        #if DEBUG
+        debugSends.append("\(why)\(size.columns)x\(size.rows)")
+        if debugSends.count > 12 { debugSends.removeFirst(debugSends.count - 12) }
+        #endif
         if size != sentGrid {
             sentGridBefore = sentGrid
             sentGrid = size
@@ -2567,6 +2571,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         EdgeSwipeProbe.set("termPhone", "\(layout.phoneColumns)x\(tuiRows)")
         EdgeSwipeProbe.set("termHost", "\(appliedHostColumns.map(String.init) ?? "-")x\(appliedHostRows.map(String.init) ?? "-")")
         EdgeSwipeProbe.set("termSent", sentGrid.map { "\($0.columns)x\($0.rows)" } ?? "-")
+        EdgeSwipeProbe.set("termSends", debugSends.isEmpty ? "-" : debugSends.joined(separator: ","))
         let width = view.bounds.width - 2 * Self.sidePadding
         EdgeSwipeProbe.set("termWidthPct", width > 0 ? "\(Int((layout.surfaceWidth / width * 100).rounded()))" : "-")
     }
@@ -2574,6 +2579,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     #if DEBUG
     private var probeTimer: Timer?
+    /// The sizes this page sent, newest last (the probe's `termSends`).
+    private var debugSends: [String] = []
     #endif
 
     private var maxOffsetY: CGFloat {
