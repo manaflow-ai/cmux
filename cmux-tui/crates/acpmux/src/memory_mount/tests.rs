@@ -1012,14 +1012,9 @@ async fn a_first_pull_reports_its_progress_after_each_window() {
     assert_eq!(seen, vec![(0, 600), (256, 600), (512, 600), (600, 600)]);
 
     // A pull with nothing to do reports nothing.
-    seen_nothing(&client, b_root.path()).await;
-}
-
-async fn seen_nothing(client: &Client, root: &Path) {
-    let seen: Arc<Mutex<u32>> = Arc::default();
-    let mut b = machine(client, root, "b");
-    let log = seen.clone();
+    let quiet: Arc<Mutex<u32>> = Arc::default();
+    let log = quiet.clone();
     b.progress = Some(Box::new(move |_| *log.lock().unwrap() += 1));
     b.pass().await.unwrap();
-    assert_eq!(*seen.lock().unwrap(), 0);
+    assert_eq!(*quiet.lock().unwrap(), 0);
 }
