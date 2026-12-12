@@ -40,7 +40,7 @@ class Blobs:
 
     def __init__(self, root: Path):
         self.p = subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE,
-                                  stdout=subprocess.PIPE)
+                                  stdout=subprocess.PIPE, start_new_session=True)
         self.cache: dict[str, str] = {}
 
     def text(self, oid: str) -> str | None:

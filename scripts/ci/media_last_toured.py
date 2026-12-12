@@ -25,6 +25,9 @@ import datetime as dt
 import json
 import subprocess
 import sys
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 TOUR_JOB = "Tour the app"
 HEX40 = set("0123456789abcdef")
@@ -77,7 +80,7 @@ def failure(exc: BaseException) -> str:
 
 
 def gh_json(path: str):
-    out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True, timeout=30).stdout
+    out = run_bounded(["gh", "api", path], check=True, capture_output=True, text=True, timeout=30).stdout
     return json.loads(out)
 
 

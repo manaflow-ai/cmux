@@ -2,7 +2,7 @@
 """Whether a red test job is the base's or the pull request's own, judged per test.
 
 The one classifier every "red on the base, so not ours" decision uses for a job that runs tests: cmux's
-gh-merge-green excuse (scripts/ci/base_red_excuse.py), the next-batch queue, HQ's next-autoland and
+gh-merge-green excuse (scripts/ci/base_red_excuse.py), HQ's next-autoland and
 leo-workspace's lane tools load this file from feat-cmux-next rather than keep a copy.
 
 Why per test (2026-10-28): cmux#26346 landed while its own `cmux-next swift test` job was red. The job was red

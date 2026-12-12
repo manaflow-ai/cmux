@@ -45,6 +45,8 @@ import subprocess
 import sys
 import time
 import urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 BUILD_WORKFLOW = ".github/workflows/ios-internal-nightly.yml"
@@ -619,7 +621,7 @@ def changed_files(repo: str, base: str | None, head: str) -> list[str] | None:
     try:
         # --depth only in an already-shallow checkout; it would make a full clone shallow.
         depth = ["--depth=1"] if _git(repo, "rev-parse", "--is-shallow-repository").strip() == "true" else []
-        subprocess.run(["git", "-C", repo, "fetch", "-q", "--no-tags", *depth, "--filter=blob:none", "origin", base], capture_output=True, timeout=300)
+        run_bounded(["git", "-C", repo, "fetch", "-q", "--no-tags", *depth, "--filter=blob:none", "origin", base], capture_output=True, timeout=300)
         return [line for line in _git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if line]
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return None
@@ -632,14 +634,14 @@ def _git_has_builder_script(repo: str) -> bool | None:
     ref = f"refs/ios-internal-upstream/{branch}"
     try:
         depth = ["--depth=1"] if _git(repo, "rev-parse", "--is-shallow-repository").strip() == "true" else []
-        fetched = subprocess.run(["git", "-C", repo, "fetch", "-q", "--no-tags", *depth, "--filter=blob:none",
+        fetched = run_bounded(["git", "-C", repo, "fetch", "-q", "--no-tags", *depth, "--filter=blob:none",
                                   "origin", f"+{BUILDER_REF}:{ref}"], capture_output=True, timeout=300)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
         return None
     if fetched.returncode != 0:
         return None
     try:
-        found = subprocess.run(["git", "-C", repo, "ls-tree", "--name-only", ref, "--", BUILDER_SCRIPT],
+        found = run_bounded(["git", "-C", repo, "ls-tree", "--name-only", ref, "--", BUILDER_SCRIPT],
                                capture_output=True, text=True, timeout=60)
     except (subprocess.TimeoutExpired, OSError):
         return None
@@ -964,7 +966,7 @@ def tick() -> dict:
     now = dt.datetime.now(dt.timezone.utc)
     state = {"time": now.isoformat(), "host": os.uname().nodename}
     try:
-        line = subprocess.run(["git", "ls-remote", f"https://github.com/{REPO}.git", "refs/heads/feat-cmux-next"],
+        line = run_bounded(["git", "ls-remote", f"https://github.com/{REPO}.git", "refs/heads/feat-cmux-next"],
                               capture_output=True, text=True, timeout=60, check=True).stdout.split()
         state["feat_cmux_next"] = line[0] if line else None
     except Exception as error:  # network blips must not stop the loop

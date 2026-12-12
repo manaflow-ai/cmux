@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The required status checks on main, and the two ways this copy goes stale.
+"""The required status checks per branch (main's first), and the two ways this copy goes stale.
 
 GitHub holds the real list in a repository ruleset. It is not in this tree, and
 nobody who edits this file can see it change. `REQUIRED_CHECKS` below is a
@@ -48,6 +48,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 
@@ -65,6 +66,75 @@ REQUIRED_CHECKS = (
     "web / Web status",
 )
 
+# Required checks are per branch: each branch's ruleset requires its own list, and a
+# guard checks the list of the branch its checkout targets (checkout_branch below).
+# Regenerate an entry with the command above, BRANCH replaced by the key.
+REQUIRED_CHECKS_BY_BRANCH: dict[str, tuple[str, ...]] = {
+    "main": REQUIRED_CHECKS,
+    # feat-cmux-next's ruleset has no required_status_checks rule (its rules on
+    # 2026-12-12: deletion, non_fast_forward, pull_request). It deleted the CLA
+    # workflows (cmux#49088, cmux#75664), and nothing there requires web / Web status.
+    "feat-cmux-next": (),
+}
+
+# The checked-in name of the branch a tree targets, beside the workflows. It is not
+# under scripts/ci, so the ci-stable overlay never lays one branch's answer over another.
+BRANCH_MARKER = ".github/required-checks-branch"
+# Set to a REQUIRED_CHECKS_BY_BRANCH key to check that branch's list from any tree.
+BRANCH_OVERRIDE_ENV = "CMUX_REQUIRED_CHECKS_BRANCH"
+# The repository whose GITHUB_BASE_REF / GITHUB_REF name the tree's branch.
+CMUX_REPOSITORY = "manaflow-ai/cmux"
+
+
+def _branch_of_ref(ref: str | None) -> str | None:
+    """The branch in GITHUB_REF: refs/heads/X, or the X of a merge queue's
+    refs/heads/gh-readonly-queue/X/pr-N-SHA."""
+    if not ref or not ref.startswith("refs/heads/"):
+        return None
+    name = ref.removeprefix("refs/heads/")
+    if name.startswith("gh-readonly-queue/"):
+        name = name.removeprefix("gh-readonly-queue/").rsplit("/", 1)[0]
+    return name
+
+
+def checkout_branch(root: Path | str, environ: Mapping[str, str] | None = None) -> str:
+    """The branch whose required checks apply to the tree at ROOT.
+
+    In order: CMUX_REQUIRED_CHECKS_BRANCH (an unknown name raises); in a
+    manaflow-ai/cmux Actions run, a pull request's GITHUB_BASE_REF and a push's or
+    merge queue's GITHUB_REF, each only when it names a branch in
+    REQUIRED_CHECKS_BY_BRANCH (a stacked base such as lane/x falls through; another
+    repository's run, cmux-infra's guards, names its own branches, not the tree's);
+    the tree's BRANCH_MARKER (an unknown name raises); else main.
+    """
+    environ = os.environ if environ is None else environ
+    override = (environ.get(BRANCH_OVERRIDE_ENV) or "").strip()
+    if override:
+        if override not in REQUIRED_CHECKS_BY_BRANCH:
+            raise DriftCheckError(
+                f"{BRANCH_OVERRIDE_ENV}={override!r} names no branch in REQUIRED_CHECKS_BY_BRANCH "
+                f"({', '.join(sorted(REQUIRED_CHECKS_BY_BRANCH))})"
+            )
+        return override
+    if environ.get("GITHUB_REPOSITORY") == CMUX_REPOSITORY:
+        for candidate in (environ.get("GITHUB_BASE_REF"), _branch_of_ref(environ.get("GITHUB_REF"))):
+            if candidate in REQUIRED_CHECKS_BY_BRANCH:
+                return candidate
+    try:
+        marked = (Path(root) / BRANCH_MARKER).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return BRANCH
+    if marked not in REQUIRED_CHECKS_BY_BRANCH:
+        raise DriftCheckError(
+            f"{BRANCH_MARKER} names {marked!r}, which REQUIRED_CHECKS_BY_BRANCH does not list"
+        )
+    return marked
+
+
+def required_checks_for(root: Path | str, environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """The required contexts of the branch the tree at ROOT targets."""
+    return REQUIRED_CHECKS_BY_BRANCH[checkout_branch(root, environ)]
+
 # How many recently merged pull request heads to ask about production. Each
 # reads both paginated check endpoints. A required check reported on every one of these heads
 # before its pull request could merge, so a context absent from all of them is
@@ -75,6 +145,32 @@ MERGED_PULL_SAMPLE = 10
 
 class DriftCheckError(RuntimeError):
     """The reconciliation could not establish an answer. Never swallow this."""
+
+
+def required_contexts(payload: Any) -> frozenset[str]:
+    """Every context the rules endpoint's response requires; empty when no
+    required_status_checks rule applies (feat-cmux-next's ruleset). An error body or
+    a malformed rule still raises."""
+    if not isinstance(payload, list):
+        raise DriftCheckError(
+            f"the rules endpoint answered with {type(payload).__name__}, not a list of rules: "
+            f"{_excerpt(payload)}"
+        )
+    contexts: set[str] = set()
+    for rule in payload:
+        if not isinstance(rule, Mapping) or rule.get("type") != "required_status_checks":
+            continue
+        parameters = rule.get("parameters")
+        required = parameters.get("required_status_checks") if isinstance(parameters, Mapping) else None
+        if not isinstance(required, list):
+            raise DriftCheckError(
+                f"a required_status_checks rule has no list of checks: {_excerpt(rule)}"
+            )
+        for check in required:
+            if not isinstance(check, Mapping) or not isinstance(check.get("context"), str):
+                raise DriftCheckError(f"unrecognised required check entry: {_excerpt(check)}")
+            contexts.add(check["context"])
+    return frozenset(contexts)
 
 
 def contexts_from_rules(payload: Any) -> frozenset[str]:

@@ -23,6 +23,9 @@ import tarfile
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 WORKFLOW = "cmux-next-ios-kit.yml"
@@ -165,7 +168,7 @@ def table(rows: list[dict], need: int) -> str:
 # ---- cache and fetch -------------------------------------------------------------------------------------------
 
 def gh(args: list[str], out: Path | None = None) -> str:
-    done = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=900)
+    done = run_bounded(["gh", *args], capture_output=True, text=True, timeout=900)
     if done.returncode != 0:
         raise RuntimeError(done.stderr.strip()[:300])
     if out is not None:

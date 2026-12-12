@@ -7,9 +7,10 @@
 # each slot's incremental build compared against its own last build several tips back
 # (nightly_build_state.py). Here every dedicated slot builds from the same tree instead:
 #
-# - HOST_ROOT/src is this checkout cloned whole (canonical-build-root.sh: the old tree goes first,
-#   an APFS clone with an rsync fallback, .git and the products earlier steps put in the checkout
-#   come along), HOST_ROOT/DerivedData the kept DerivedData, HOST_ROOT/SourcePackages the packages.
+# - HOST_ROOT/src is this checkout (canonical-build-root.sh: synced in place when the workspace is on
+#   another volume, else the old tree goes first and an APFS clone with an rsync fallback replaces it;
+#   .git and the products earlier steps put in the checkout come along), HOST_ROOT/DerivedData the
+#   kept DerivedData, HOST_ROOT/SourcePackages the packages.
 #   The root is the same path on every nightly Mac.
 # - flock(2) on HOST_ROOT/lock through fd 9 (scripts/cmux-next/host_build_lock.py), never waited for. xcodebuild and
 #   every other child inherit fd 9, so the kernel holds the lock until the last of them exits,
@@ -46,7 +47,10 @@ nightly_host_root_take() {
   if git -C "$root/src" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     git -c core.hooksPath=/dev/null fetch --no-recurse-submodules -q --no-tags "$root/src" "+HEAD:refs/nightly-host/last-built" 2>/dev/null || true
   fi
-  if env -u GITHUB_ENV CMUX_CI_CANONICAL_ROOT="$root" scripts/ci/canonical-build-root.sh "$workspace" >&2 \
+  # The kept tree is synced in place when the workspace is on another volume (canonical-build-root.sh); .spm-cache
+  # (linked to HOST_ROOT/SourcePackages) and build-universal (removed) are prepare-host's, so the sync leaves them.
+  if env -u GITHUB_ENV CMUX_CI_CANONICAL_ROOT="$root" CMUX_CI_CANONICAL_KEEP=".spm-cache build-universal" \
+    scripts/ci/canonical-build-root.sh "$workspace" >&2 \
     && [[ "$(git -C "$root/src" rev-parse HEAD 2>/dev/null)" == "$head" ]] \
     && python3 scripts/ci/nightly_build_state.py prepare-host "$root"; then
     # shellcheck disable=SC2034 # read by app-build-release.sh

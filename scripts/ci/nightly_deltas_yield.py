@@ -56,6 +56,7 @@ from pathlib import Path
 # Run as a file (python3 .publish-tooling/scripts/ci/nightly_deltas_yield.py): its own directory holds deadline_http.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 QUIET_MINUTES = 2.0
 MAX_MINUTES = 40.0
@@ -109,7 +110,7 @@ def read_feed(url: str) -> str:
 
 
 def ls_remote(repo: str, branch: str) -> str:
-    out = subprocess.run(["git", "ls-remote", f"https://github.com/{repo}", f"refs/heads/{branch}"],
+    out = run_bounded(["git", "ls-remote", f"https://github.com/{repo}", f"refs/heads/{branch}"],
                          check=True, capture_output=True, text=True, timeout=60).stdout
     return out.split()[0] if out.split() else ""
 

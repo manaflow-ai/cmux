@@ -33,6 +33,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 LS_REMOTE_TIMEOUT_S = 30
 FETCH_TIMEOUT_S = 300
@@ -46,7 +48,7 @@ class Skip(Exception):
 
 def git(*args: str, env: dict[str, str] | None = None, timeout: int = GIT_TIMEOUT_S, data: bytes | None = None) -> str:
     try:
-        done = subprocess.run(["git", *args], input=data, capture_output=True, timeout=timeout,
+        done = run_bounded(["git", *args], input=data, capture_output=True, timeout=timeout,
                               env={**os.environ, **(env or {})})
     except subprocess.TimeoutExpired as error:
         raise Skip(f"git {args[0]} took over {timeout} s") from error
@@ -72,7 +74,7 @@ def rebuild(base_ref: str, remote: str) -> dict[str, str]:
         raise Skip("the checkout has tracked changes")
     shallow = git("rev-parse", "--is-shallow-repository").strip() == "true"
     git("fetch", "-q", "--no-tags", *(["--depth=1"] if shallow else []), remote, tip, timeout=FETCH_TIMEOUT_S)
-    patch = subprocess.run(["git", "diff", "--binary", "--full-index", "--no-renames", old_base, merge],
+    patch = run_bounded(["git", "diff", "--binary", "--full-index", "--no-renames", old_base, merge],
                            capture_output=True, timeout=GIT_TIMEOUT_S, check=True).stdout
     with tempfile.TemporaryDirectory() as scratch:
         index = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}

@@ -52,6 +52,7 @@ today; a reviewer catches a new one.
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import re
 import sys
 from pathlib import Path
@@ -122,7 +123,15 @@ def calls_with_own_token(step: dict, job: dict, workflow: dict, script: str = ""
 def shell_words(text: str) -> list[tuple[str, int]]:
     """The shell's words and operators with their offsets: quoted text joins its word but is not a
     keyword, comments and heredoc bodies are dropped, and `$(` opens a nested command."""
-    return _shell_words(text, 0, substitution=False)[0]
+    # Repeated consumers (script paths, API/sleep checks, loop parsing) often
+    # lex the identical text. Keep the cached tokens immutable and preserve
+    # this public function's fresh-list contract.
+    return list(_cached_shell_words(text))
+
+
+@lru_cache(maxsize=256)
+def _cached_shell_words(text: str) -> tuple[tuple[str, int], ...]:
+    return tuple(_shell_words(text, 0, substitution=False)[0])
 
 
 def _shell_words(text: str, i: int, *, substitution: bool) -> tuple[list[tuple[str, int]], int]:

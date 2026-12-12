@@ -35,6 +35,7 @@
     "land-tier-status": {"check_prefix": "land tier status post", "workflow": null, "gates": true},
     "machine-channel-pr-head": {"check_prefix": "machine channel PR head build", "workflow": "cmux machine channel", "gates": true},
     "motion-frames": {"check_prefix": "cmux-next motion frames", "workflow": "cmux-next motion frames", "gates": true},
+    "nightly-sim": {"check_prefix": "nightly-sim", "workflow": "nightly-sim", "gates": true},
     "nightly-pr-build": {"check_prefix": "nightly pr build", "workflow": "nightly pr build", "gates": true},
     "pipeline": {"check_prefix": "pr pipeline", "workflow": "pr pipeline", "gates": true},
     "pipeline-fail-fast": {"check_prefix": "head fail-fast after pr pipeline", "workflow": "head fail-fast", "gates": true},

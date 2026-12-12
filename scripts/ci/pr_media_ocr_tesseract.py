@@ -25,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 STILLS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 MOVING = frozenset({".gif", ".mp4", ".mov"})
@@ -102,12 +104,12 @@ def read_picture(path: Path) -> list[str]:
     lines: list[str] = []
     for mode in MODES:
         try:
-            done = subprocess.run(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
+            done = run_bounded(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
                                   capture_output=True, timeout=TIMEOUT, env=TOOL_ENV)
         except subprocess.TimeoutExpired:
             print(f"pr-media-ocr: {path.name} --psm {mode} ran past {TIMEOUT:g} s; reading it again with "
                   f"{RETRY_TIMEOUT:g} s", file=sys.stderr, flush=True)
-            done = subprocess.run(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
+            done = run_bounded(["tesseract", "stdin", "stdout", "--psm", mode], input=data,
                                   capture_output=True, timeout=RETRY_TIMEOUT, env=TOOL_ENV)
         if done.returncode != 0:
             raise RuntimeError(f"tesseract exited {done.returncode}")
@@ -119,10 +121,10 @@ def read_picture(path: Path) -> list[str]:
 def frames(media: Path, into: Path) -> list[Path]:
     """One PNG per second plus the last frame, identical frames dropped."""
     run = ["ffmpeg", "-nostdin", "-v", "error", "-y"]
-    subprocess.run([*run, "-i", str(media), "-vf", "fps=1", str(into / "%05d.png")],
+    run_bounded([*run, "-i", str(media), "-vf", "fps=1", str(into / "%05d.png")],
                    check=True, capture_output=True, timeout=600, env=TOOL_ENV)
     # The last frame: -update keeps overwriting one file, so it ends as the final frame.
-    subprocess.run([*run, "-i", str(media), "-update", "1", str(into / "last.png")],
+    run_bounded([*run, "-i", str(media), "-update", "1", str(into / "last.png")],
                    capture_output=True, timeout=600, env=TOOL_ENV)
     seen: set[str] = set()
     distinct = []

@@ -9,6 +9,9 @@ import os
 import re
 import subprocess
 import urllib.parse
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 
 NOTARY = "Notarize app ticket through final DMG"
@@ -43,7 +46,7 @@ def publishing(job, now):
 
 
 def api(path):
-    output = subprocess.run(
+    output = run_bounded(
         ["gh", "api", path],
         env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
         check=True,

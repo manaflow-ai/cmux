@@ -29,6 +29,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 GITHUB_REPO = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.IGNORECASE)
 # actions/checkout puts its own extraheader on these; a second header would make GitHub answer 400.
@@ -42,7 +44,7 @@ def token_from(environ) -> str:
 
 def resolved_files(root: Path) -> list[Path]:
     try:
-        listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "*Package.resolved"],
+        listed = run_bounded(["git", "-C", str(root), "ls-files", "-z", "--", "*Package.resolved"],
                                 check=True, capture_output=True, timeout=60).stdout
         names = [name for name in listed.decode().split("\0") if name]
     except (OSError, subprocess.SubprocessError):

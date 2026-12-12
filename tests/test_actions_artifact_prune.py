@@ -140,7 +140,7 @@ class Prune(unittest.TestCase):
 
     def test_the_rules_cover_every_build_package_upload(self):
         names = prune.rules()
-        self.assertEqual(len([n for n in names if n.startswith("cmux-tui-")]), 5)
+        self.assertEqual(len([n for n in names if n.startswith("cmux-tui-")]), 8)
         self.assertEqual(len([n for n in names if n.startswith("gallery-stage-")]), 0)
         workflow = (ROOT / ".github/workflows/cmux-tui-build-package.yml")
         if workflow.exists():

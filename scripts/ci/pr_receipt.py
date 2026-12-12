@@ -48,6 +48,8 @@ import urllib.request
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlencode
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -67,7 +69,7 @@ MACHINE_VARS = ("RUNNER_OS", "RUNNER_ARCH")
 
 def tree(root: Path, rev: str) -> dict[str, tuple[str, str]]:
     """{path: (mode, object id)} for every file of REV's tree (blob-less checkouts have the trees)."""
-    out = subprocess.run(["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", rev], check=True,
+    out = run_bounded(["git", "-C", str(root), "ls-tree", "-r", "-z", "--full-tree", rev], check=True,
                          capture_output=True, timeout=120).stdout.decode("utf-8", "surrogateescape")
     files = {}
     for entry in out.split("\0"):

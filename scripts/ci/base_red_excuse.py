@@ -562,7 +562,21 @@ def settled_answer(route: str):
 # window reads the same list another just read. A run that completed in that window is seen by the next judgment
 # after it; each run record in the list is still re-read live when its own state is asked for (run_now). 0 turns it
 # off (BASE_RED_EXCUSE_RUNS_SHARE_SECONDS). Detector: cmux/tests/test_base_red_excuse_runs_shared.py.
+# Only a branch's list (runs_shareable): a head's `runs?head_sha=` list is read live by each judgment (a newer run of
+# a failed job's workflow may have passed it since, cmux#71776), and a plain base window (BASE_WINDOW_ROUTE) is the
+# tip-keyed store's alone, so =off and an unknown tip read it live (test_base_red_excuse_base_window.py). A shared
+# list's records are this judgment's alone (note_live_runs seen_live=False, as a kept base window's), never the host's
+# seen time. SettledEvidence (test_base_red_excuse.py) went red when a retried judgment took a 120 s old head list
+# as its live state, 2026-12-11.
 RUNS_SHARE_SECONDS = float(os.environ.get("BASE_RED_EXCUSE_RUNS_SHARE_SECONDS") or 120.0)
+
+
+def runs_shareable(route: str) -> bool:
+    """Whether ROUTE is a branch's run list runs_shared_get may serve again (the rule above)."""
+    if RUNS_LIST.fullmatch(route) is None or BASE_WINDOW_ROUTE.fullmatch(route) is not None:
+        return False
+    params = urllib.parse.parse_qs(route.partition("?")[2])
+    return "branch" in params and "head_sha" not in params
 
 
 def runs_shared_key(route: str, paginate: bool, per_page: int) -> tuple:
@@ -571,7 +585,7 @@ def runs_shared_key(route: str, paginate: bool, per_page: int) -> tuple:
 
 def runs_shared_get(route: str, paginate: bool, per_page: int):
     """ROUTE's run list another judgment on this host read within RUNS_SHARE_SECONDS, or NOT_KEPT."""
-    if RUNS_SHARE_SECONDS <= 0 or RUNS_LIST.fullmatch(route) is None:
+    if RUNS_SHARE_SECONDS <= 0 or not runs_shareable(route):
         return NOT_KEPT
     kept = settled_get(route, runs_shared_key(route, paginate, per_page))
     if not isinstance(kept, dict) or not isinstance(kept.get("at"), (int, float)) or "list" not in kept:
@@ -583,7 +597,7 @@ def runs_shared_get(route: str, paginate: bool, per_page: int):
 
 def runs_shared_put(route: str, paginate: bool, per_page: int, found) -> None:
     """Keep FOUND, ROUTE's live run list, for runs_shared_get."""
-    if RUNS_SHARE_SECONDS > 0 and RUNS_LIST.fullmatch(route) is not None and isinstance(found, (dict, list)):
+    if RUNS_SHARE_SECONDS > 0 and runs_shareable(route) and isinstance(found, (dict, list)):
         settled_put(route, {"at": time.time(), "list": found}, runs_shared_key(route, paginate, per_page))
 
 
@@ -620,6 +634,45 @@ def settle(route: str, found) -> None:
                                    and max((job.get("run_attempt") or 1) for job in jobs) == state[0])
                                   or jobless_settled(found, state)):
             settled_put(route, found, state)
+
+# land-judge's host-wide jobs cache (2026-12-09, forge-land-no-github-read). This store and land-judge's own
+# (land_judge_heads.cached_jobs: a completed attempt's page, kept for good once every job in it names that attempt)
+# each kept a completed attempt's job list apart, so each process read the same run's jobs live again.
+# When land-judge names its module in JOBS_KEEPER_ENV (engine.classifier_env), each page of a completed run's jobs
+# (last_real_jobs' filter=all, base_run_jobs' filter=latest) is asked of it first, under the attempt run_now says the
+# run completed at, and a live page is kept there once it is that attempt's alone. A run not known completed, or no
+# module named, reads as before. Detector: tests/test_base_red_excuse.py JobsKeeper.
+JOBS_KEEPER_ENV = "BASE_RED_EXCUSE_JOBS_KEEPER"
+_JOBS_KEEPER: list = []
+
+
+def jobs_keeper():
+    """land_judge_heads, loaded from the file JOBS_KEEPER_ENV names (absolute), or None: never raises."""
+    if not _JOBS_KEEPER:
+        named, module = os.environ.get(JOBS_KEEPER_ENV, ""), None
+        if named and os.path.isabs(named) and os.path.isfile(named):
+            try:
+                spec = importlib.util.spec_from_file_location("land_judge_heads", named)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if not callable(getattr(module, "cached_jobs", None)):
+                    module = None
+            except Exception:  # noqa: BLE001  (no keeper: every page reads as before)
+                module = None
+        _JOBS_KEEPER.append(module)
+    return _JOBS_KEEPER[0]
+
+
+def kept_jobs_page(route: str, url: str, jq: str | None, read: Callable[[], object]):
+    """READ()'s answer for URL (a page of ROUTE, a run's jobs list), through land-judge's jobs cache when the run is
+    known completed (run_now) and a keeper is named; else READ() as before."""
+    found = SETTLED_RUN_JOBS.fullmatch(route)
+    keeper = jobs_keeper() if found is not None else None
+    state = completed_state(run_now(found["repo"], int(found["run"]))) if keeper is not None else None
+    if state is None:
+        return read()
+    # its get and put never raise: whatever does is READ()'s own, the judgement's as before
+    return keeper.cached_jobs(found["repo"], int(found["run"]), state[0], url, jq, read)
 
 
 # A completed run with no job (2026-12-10, cmux#78924): a workflow's push runs can end `failure` before any job
@@ -660,9 +713,9 @@ def jobless_settled(found, state: tuple) -> bool:
 # Detector: cmux/tests/test_base_red_excuse_base_window.py (cmux-infra).
 BASE_WINDOW_ENV = "BASE_RED_EXCUSE_BASE_WINDOW"
 BASE_WINDOW_KEEP_SECONDS = 600
-BASE_WINDOW_ROUTE = re.compile(rf"{_SETTLED_REPO}/actions/workflows/(?P<workflow>[^/?]+)/runs\?branch=(?P<base>[^&]+)"
+BASE_WINDOW_ROUTE = re.compile(rf"^{_SETTLED_REPO}/actions/workflows/(?P<workflow>[^/?]+)/runs\?branch=(?P<base>[^&]+)"
                          r"&per_page=(?P<per_page>\d+)")
-BRANCH_COMPARE = re.compile(rf"{_SETTLED_REPO}/compare/(?P<base>[^.]+)\.\.\.(?P<sha>[0-9a-f]{{40}})(?:\?.*)?")
+BRANCH_COMPARE = re.compile(rf"^{_SETTLED_REPO}/compare/(?P<base>[^.]+)\.\.\.(?P<sha>[0-9a-f]{{40}})(?:\?.*)?")
 SHA40 = re.compile(r"[0-9a-f]{40}")
 
 
@@ -947,13 +1000,13 @@ def conditional_read(args: list[str], root: Path) -> str | None:
             *(["--jq", jq] if jq is not None else [])]
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
         try:
-            process = subprocess.Popen(argv, stdout=output, stderr=errors, stdin=subprocess.DEVNULL)
+            process = subprocess.Popen(argv, stdout=output, stderr=errors, stdin=subprocess.DEVNULL, start_new_session=True)
         except OSError:
             return None
         try:
             process.wait(timeout=CONDITIONAL_SECONDS)
         except subprocess.TimeoutExpired:
-            process.kill()
+            terminate_tree(process)
             process.wait()
             return None
         if output.tell() > _evidence.MAX_OUTPUT:
@@ -1054,7 +1107,7 @@ class GitHub(_evidence.GitHub):
         if kept is not NOT_KEPT:
             return kept
         if (shared := runs_shared_get(route, paginate, per_page)) is not NOT_KEPT:
-            note_live_runs(RUNS_LIST.fullmatch(route)["repo"], shared)
+            note_live_runs(RUNS_LIST.fullmatch(route)["repo"], shared, seen_live=False)
             return shared
         found = self.live_json(route, paginate=paginate, per_page=per_page)
         settle(route, found)
@@ -1078,6 +1131,11 @@ class GitHub(_evidence.GitHub):
             return json_shape(url, found)
         if not paginate:
             return fetch(route)
+        if SETTLED_RUN_JOBS.fullmatch(route) is not None:
+            read_page = fetch
+
+            def fetch(url: str):  # noqa: F811  (each page of a run's jobs: land-judge's cache first)
+                return kept_jobs_page(route, url, jq, lambda: read_page(url))
         try:
             return _evidence.gh_pages.pages(fetch, route, per_page=per_page, workers=PAGE_WORKERS)
         except _evidence.gh_pages.PageCapError as error:
@@ -1329,7 +1387,7 @@ def mirror_git(mirror: Path, *args: str, lazy: bool = False) -> bytes:
     if not lazy:
         env["GIT_NO_LAZY_FETCH"] = "1"
     try:
-        done = subprocess.run(["git", "--git-dir", str(mirror), "--no-replace-objects", *args], capture_output=True,
+        done = run_bounded(["git", "--git-dir", str(mirror), "--no-replace-objects", *args], capture_output=True,
                               env=env, timeout=MIRROR_GIT_SECONDS, stdin=subprocess.DEVNULL, check=False)
     except subprocess.TimeoutExpired:
         raise MirrorMiss(f"git {args[0]} ran past {MIRROR_GIT_SECONDS} s") from None
@@ -1582,7 +1640,7 @@ def git_cache(repo: str) -> Callable[..., subprocess.CompletedProcess] | None:
         where = source_cache() / (repo.replace("/", "__") + ".git")
 
         def git(*args: str) -> subprocess.CompletedProcess:
-            return subprocess.run(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
+            return run_bounded(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
                                   timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
 
         try:
@@ -1591,7 +1649,7 @@ def git_cache(repo: str) -> Callable[..., subprocess.CompletedProcess] | None:
             pass  # an unlockable cache is still read, only never rebuilt
         if not (where / "HEAD").is_file():
             where.mkdir(parents=True, exist_ok=True)
-            if subprocess.run(["git", "init", "-q", "--bare", str(where)], capture_output=True,
+            if run_bounded(["git", "init", "-q", "--bare", str(where)], capture_output=True,
                               timeout=GIT_SECONDS, stdin=subprocess.DEVNULL).returncode:
                 return None
             try:
@@ -1746,9 +1804,12 @@ def source_text_if_present(repo: str, ref: str, path: str, github) -> str | None
     return github.blob_if_present(repo, ref, path)
 
 
-_spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
-test_reds = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(test_reds)
+test_reds = sys.modules.get("test_reds")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+if test_reds is None:
+    _spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
+    test_reds = importlib.util.module_from_spec(_spec)
+    sys.modules["test_reds"] = test_reds
+    _spec.loader.exec_module(test_reds)
 # Which step of a job printed each line of its log (step_owners) and the log without its passing steps' lines
 # (failed_steps_log): one standard-library file, the source cmuxterm-hq and leo-workspace vendor whole.
 _spec = importlib.util.spec_from_file_location("failed_steps_log", Path(__file__).with_name("failed_steps_log.py"))
@@ -1776,8 +1837,7 @@ SETUP_STEPS = frozenset({"Set up job", "Set up runner", "Initialize containers"}
 # red only when a web job under it is red, and was refused as "no failing test or error line to match" on every PR
 # whose web shard red the base shares (2026-11-09, cmux#39559, hq#8503). ios-e2e.yml's ios-e2e-status is red when
 # its backend or mac-ios-e2e job is (2026-11-15, cmux#41892: refused as "a summary red"; other_pr_setup_verdict).
-RUN_ROLLUPS = (("ci.yml", "ci-status"), ("ci-web.yml", "web-status", ("ci.yml", "web")),
-               ("ios-e2e.yml", "ios-e2e-status"))
+RUN_ROLLUPS = (("ci-web.yml", "web-status", ("cmux-next-web.yml", "web")), ("ios-e2e.yml", "ios-e2e-status"))
 ROUTED_ROLLUPS = (("ci-guards.yml", "guard-status"),)  # also reports each needed job's route (validate_guard_routes)
 ROLLUPS_FILE = Path(__file__).with_name("base_red_rollups.json")
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -1885,7 +1945,7 @@ def joined_legs(jobs: list[dict], name: str) -> dict | None:
 # `push: feat-cmux-next`, so its own base runs go stale and every red on a PR was refused as having no verdict at or
 # after its merge-base. batch_check maps a PR's red job to its batch check from the manifest alone, so a new suite is
 # covered by its entry, with no change here: a run of the suite's own workflow (J is 'J' on the PR, 'S / J' on the
-# base), or of a pull-request caller whose job calls the suite's workflow (ci.yml's `web` calls ci-web.yml: 'web / J'
+# base), or of a pull-request caller whose job calls the suite's workflow (cmux-next-web.yml's `web` calls ci-web.yml: 'web / J'
 # on the PR, 'S / J' on the base). Read before BASE_WORKFLOW_FOR, and like it only when the PR's own workflow has no
 # verdict at or after the merge-base. A suite skipped in the newest batch run has no verdict there (base_verdicts
 # passes it over for the previous batch run where it ran). The manifest is the one beside this script, else the
@@ -2561,11 +2621,13 @@ class FailedView:
     its FAILED and ERRORED sections, everything that may be its red; a base's keeps its FAILED ones, everything that
     may be base evidence, and the ERRORED ones its own failed rollup names red (rollup_vouched); any other ERRORED
     section is a continue-on-error step's: shown, never evidence. TEXT is the one way any comparator reads a log's
-    lines."""
-    __slots__ = ("job", "base", "steps", "sections", "_text")
+    lines. CHECKS: the indexes in STEPS of the continue-on-error checks its own failed rollup names red, whose finding
+    lines (CHECK_FINDING) are error lines too (step_errors)."""
+    __slots__ = ("job", "base", "steps", "sections", "checks", "_text")
 
-    def __init__(self, job: dict, base: bool, steps: list[dict], sections: list[tuple[int, str, list[str]]]):
-        self.job, self.base, self.steps, self.sections = job, base, steps, sections
+    def __init__(self, job: dict, base: bool, steps: list[dict], sections: list[tuple[int, str, list[str]]],
+                 checks: frozenset[int] = frozenset()):
+        self.job, self.base, self.steps, self.sections, self.checks = job, base, steps, sections, checks
         # Built once: every comparator reads a view's text, several times a judgment. Rebuilt per read, each read made
         # and freed two copies of a long log (the sections' join, then Steps' own), which glibc hands back to the OS
         # and faults in again above its trim threshold: view_text read 15x at 4x a HostileLog (PrLogReadersScale), 4x
@@ -2618,10 +2680,13 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
              else [(job, log)])
     joined_steps: list[dict] = []
     joined_sections: list[tuple[int, str, list[str]]] = []
+    joined_checks: set[int] = set()
     for part, part_log in parts:
         if not part_log.strip():
             continue
-        owned = step_owners(part, part_log, step_names=step_names)
+        part_names = (step_names.by_job.get(part.get("id"), STEP_NAMES_UNKNOWN)
+                      if isinstance(step_names, LegStepNames) else step_names)
+        owned = step_owners(part, part_log, step_names=part_names)
         if any(status == AMBIGUOUS for _, _, status in owned):
             return UNPLACED
         steps = [step for step in part.get("steps") or [] if step.get("conclusion") != "skipped"]
@@ -2636,7 +2701,7 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
         # commit: 'nope'", a missing rustfmt's warning).
         named = None if base else rollup_named(steps, owned, whole=True)
         keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
-        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
+        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, part_names) \
             if keep == (FAILED,) else frozenset()
         # A head ERRORED section of a strict step (its workflow step has no continue-on-error, _step_headers) whose
         # jobs-API conclusion is success is a step that passed and printed a live `##[error]`: a test's fixture
@@ -2655,8 +2720,11 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
                 sections.append((k, status, []))
             sections[-1][2].append(line)
         joined_sections += [(k + len(joined_steps), status, lines) for k, status, lines in sections]
+        # The checks its own failed rollup names red, whose finding lines step_errors reads (CHECK_FINDING).
+        checks = rollup_vouched(steps, owned) if base else (named or frozenset())
+        joined_checks |= {k + len(joined_steps) for k in checks}
         joined_steps += steps
-    return FailedView(job, base, joined_steps, joined_sections)
+    return FailedView(job, base, joined_steps, joined_sections, frozenset(joined_checks))
 
 
 def passed_strict(steps: list[dict], step_names) -> frozenset[int]:
@@ -2941,6 +3009,11 @@ class StepNames(dict):
     specs: dict | None = None  # {step number: its workflow step}, None when two workflow jobs could be it
 
 
+class LegStepNames(NamedTuple):
+    """The workflow step proof of each real job in a joined base verdict, keyed by its job ID."""
+    by_job: dict[int, dict[int, bool] | StepNamesUnknown]
+
+
 # One `steps.<id>.outcome == 'failure'` test, the whole of a gate's disjunct (_failure_gates).
 FAILURE_TEST = re.compile(r"""steps\.([A-Za-z_][A-Za-z0-9_-]*)\.outcome\s*==\s*'failure'""")
 
@@ -3078,11 +3151,15 @@ def _step_headers(declared: list[dict], api: list[dict], marks: list) -> dict[in
     return found
 
 
-def job_step_names(repo: str, job: dict, github, seen: dict, path=None) -> dict[int, bool] | StepNamesUnknown:
+def job_step_names(repo: str, job: dict, github, seen: dict, path=None
+                   ) -> dict[int, bool] | StepNamesUnknown | LegStepNames:
     """workflow_step_names for JOB, its workflow's PATH read from its run's record when not given (rest_run, once per
     run in SEEN; an unread record is STEP_NAMES_UNKNOWN). Read for every job: its headers (StepNames) let step_owners
     place a log whose steps are not one header each (_aligned_starts), not only a step named "Run ..." (cmux#41001,
     hq#9191: every step named, so neither was read and both logs went unplaced)."""
+    if isinstance(legs := job.get("legs"), list):
+        # A joined base check has a synthetic name and duplicate step numbers. Read each actual matrix job.
+        return LegStepNames({leg["id"]: job_step_names(repo, leg, github, seen, path) for leg in legs})
     if path is None:
         key = ("run-record", job.get("run_id"))
         if key not in seen:
@@ -3200,20 +3277,32 @@ def warning_led(line: str) -> bool:
     return match is not None and not WARNING_ERROR.search(line, 0, match.start() + len(match[0]) - len("WARNING:"))
 
 
+# A static check's own finding: a line naming a repo file (a directory, a name with an extension), with or without its
+# line, then `:` and the finding (`main-actor-work violation: Sources/A/B.swift: string scan inside a loop: ...`,
+# `    Sources/A/B.swift:263: while ...`). Such a check prints no `error:` of its own, only its runner's
+# `##[error]<its command>`, so a different finding in the same check (another file) once matched the base's red by
+# that command alone (cmux#45212, ported from cmux#45597). An error line only in a section of a check its job's failed
+# rollup names red (FailedView.checks): the failing check's own lines, its file's digits kept and its line number
+# masked (normalise_error).
+CHECK_FINDING = re.compile(r"(?<![\w/.+-])(?:[\w.+-]++/)+[\w+-][\w.+-]*\.[A-Za-z][A-Za-z0-9]*+:(?:\d+:)?(?:\s|$)")
+
+
 def step_errors(view: FailedView) -> set[tuple[str, str]]:
     """(the name of the step that printed it, the error line with numbers masked) for each error line of VIEW
-    (failed_view) signature() reads. judge() excuses a head error only when a base printed it from a failed step of
-    the same name."""
+    (failed_view) signature() reads, a named red check's finding lines (CHECK_FINDING) among them. judge() excuses a
+    head error only when a base printed it from a failed step of the same name."""
     text = view_text(view)
     scope = view.lines()
-    skip = test_reds.echoed(test_reds.log_lines(text))
+    raw_lines = test_reds.log_lines(text)
+    skip = test_reds.echoed(raw_lines)
     tests = set(test_reds.failed_in(text))
     job = view.job
     found: set[tuple[str, str]] = set()
-    for n, line in enumerate(lines_of(text)):
+    for n, line in enumerate(raw_lines):
         if n in skip or line.startswith(test_reds.TAP_MARKER) or SUMMARY_RED.match(line):
             continue
         if ((ERROR.search(line)
+             or (scope[n][1] in view.checks and CHECK_FINDING.search(line))
              or ((marker := JOB_ERROR.get(job.get("name", ""))) is not None and marker.search(line))
              or (not tests and ("default" in job.get("name", "").lower()
                                 or "snapshot" in job.get("name", "").lower())
@@ -3224,7 +3313,10 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
             k = scope[n][1]
             step = str(view.steps[k].get("name") or "")  # step-name: classify
             found.add((step, normalise_error(line)))
-    return found | step_last_lines(view, found)
+    # A view that names a failed test compares by that test (signature), never by a step's last line: the last line
+    # rule is for a step that named nothing (STEP_LAST_LINE); on a test step it charged Swift Testing's `✘ Test fake()
+    # failed` and the iOS kit's echoed summary as error lines (FailedViewIsTheOnlyReader, EchoedStepScriptIsNoEvidence).
+    return found | (step_last_lines(view, found) if not tests else set())
 
 
 # STEP_LAST_LINE (2026-12-10, cmux-infra#4625 at bd2b31ba): a shell step that fails by `exit 1` after printing its own
@@ -3255,6 +3347,11 @@ def step_last_lines(view: FailedView, found: set[tuple[str, str]]) -> set[tuple[
         clean = list(lines_of("\n".join(lines)))
         exits = [n for n, line in enumerate(clean) if PROCESS_EXIT.search(line)]
         if not exits:
+            continue
+        # A summary gate's red (SUMMARY_RED) is judged by the failed children it names, never by a line of its own:
+        # its last line is needs_verdict's stderr naming a child (`workflow-guard-tests: failure (route ...)`), which
+        # read as an error line made every Guard status red a routing error (validate_guard_routes).
+        if any(SUMMARY_RED.match(line) for line in clean):
             continue
         for line in reversed(clean[:exits[-1]]):
             if RUNNER_LINE.match(line) or WARNING.search(line) or BENIGN.match(line):
@@ -4356,11 +4453,81 @@ def test_compile_base_verdict(repo: str, base: str, sha: str, name: str, workflo
                   "this PR does not change")
 
 
+# A PR-only job of a workflow this PR changes (2026-12-11, hq#54852 and hq#54543): other PRs' heads are no witness for
+# it (other_pr_peer_verdict: the PR's own edit may be what turned it red), so every such red was refused "its red is
+# its own", though hq#54852 only edited .github/workflows/blob-size-check.yml (a path skills-tests.yml names) and its
+# 'Fleet rule lints' failed tools/test_unbounded_calls_lint.py's ratchet, red on main too. Its verdict is the same
+# job's tests at the PR's merge-base, which no base run gives (the base skips the job): workflow_edit_base_verdict
+# reads the Python tests the red names (merge_base_tests.failed_tests: unittest's FAIL and ERROR headers with their
+# workspace frames), runs those at the merge-base on cmux-ci (merge_base_tests.read: a receipt keyed by repo,
+# merge-base and command; the read with none starts the run and the next check reads it), and decides:
+# - the PR changes a failed test's file: its own (the refusal stands; the merge-base runs another test);
+# - the merge-base passes them: its own (refused, naming the run);
+# - the merge-base fails every test the head failed: the base's (excused);
+# - the merge-base fails fewer: the rest are its own (refused);
+# - no failed Python test named, no merge-base, no receipt yet: no verdict here, and the refusal stands with why.
+# Never an excuse without the merge-base's own red. Detector: tests/test_base_red_excuse_workflow_edit_merge_base.py.
+_MERGE_BASE_TESTS = None
+
+
+def merge_base_tests_module():
+    """merge_base_tests.py beside this script, loaded once."""
+    global _MERGE_BASE_TESTS
+    if _MERGE_BASE_TESTS is None:
+        spec = importlib.util.spec_from_file_location("merge_base_tests",
+                                                      Path(__file__).with_name("merge_base_tests.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MERGE_BASE_TESTS = module
+    return _MERGE_BASE_TESTS
+
+
+def workflow_edit_base_verdict(repo: str, name: str, sha: str, changed, text: str | None,
+                               evidence: "Evidence | None", edited: str, read=None) -> tuple[bool, str]:
+    """(True, the audit line) when red NAME at SHA, whose workflow this PR changes (EDITED: the refusal that says so),
+    failed only Python tests its merge-base fails too on cmux-ci (the rule above); (False, EDITED and why) when the rule
+    has no verdict; raises Refused when the merge-base shows the red is the PR's own. CHANGED: the PR's paths; TEXT:
+    the failed step's lines; READ: merge_base_tests.read (a test's fake)."""
+    try:
+        module = merge_base_tests_module()
+    except (OSError, ImportError, SyntaxError) as why:
+        return False, f"{edited}; merge_base_tests.py could not be loaded ({why})"
+    tests = module.failed_tests(text or "")
+    if not tests:
+        return False, f"{edited}; its log names no failed Python test to run at the merge-base"
+    if mine := sorted(set(tests) & set(changed or ())):
+        return False, f"{edited}; it changes {', '.join(mine)[:200]}, the failing test itself"
+    merge_base = evidence.merge_base(sha) if evidence is not None else None
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_base or ""):
+        return False, f"{edited}; no merge-base of {sha[:12]} to run its failed tests at"
+    named = "; ".join(f"{path}: {', '.join(names)}" for path, names in tests.items())[:400]
+    word, why, theirs = (read or module.read)(repo, merge_base, tests)
+    if word == "pass":
+        raise Refused(f"'{name}': this PR changes its workflow, and the tests it failed ({named}) pass at the "
+                      f"merge-base {merge_base[:12]} on cmux-ci ({why}), so the red is its own")
+    if word != "fail":
+        return False, (f"{edited}; its failed tests ({named}) at the merge-base {merge_base[:12]} have no cmux-ci "
+                       f"verdict yet ({why[:200]}); the next check reads it")
+    base_failed = {(module_name, test) for module_name, names in (theirs or {}).items() for test in names}
+    head_failed = {(Path(path).stem, test) for path, names in tests.items() for test in names}
+    if not base_failed:
+        return False, (f"{edited}; the merge-base {merge_base[:12]} fails on cmux-ci ({why}) but names no failed "
+                       "test to compare")
+    if own := sorted(head_failed - base_failed):
+        raise Refused(f"'{name}': this PR changes its workflow, and {', '.join(f'{m}.{t}' for m, t in own)[:300]} "
+                      f"pass(es) at the merge-base {merge_base[:12]} on cmux-ci ({why}), so the red is its own")
+    return True, (f"excused '{name}': the base's: this PR changes its workflow, and every test it failed ({named}) "
+                  f"fails at the merge-base {merge_base[:12]} on cmux-ci too ({why})")
+
+
 def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_info: dict, workflow: int,
-                          github, seen: dict | None = None) -> tuple[bool, str]:
+                          github, seen: dict | None = None, *, text: str | None = None,
+                          evidence: "Evidence | None" = None, read=None) -> tuple[bool, str]:
     """(True, the audit line) for red head JOB (NAME), whose workflow (WORKFLOW, its run WORKFLOW_INFO) has no BASE
     verdict, when it failed at the same first failed step on PR_ONLY_PEERS other PRs' heads that change none of the
-    workflow's files, and this PR changes none either (the rule above); else (False, why not)."""
+    workflow's files, and this PR changes none either (the rule above); else (False, why not). A PR that changes one
+    is read against the same failed tests at its merge-base instead (workflow_edit_base_verdict: TEXT, the failed
+    step's lines; EVIDENCE, the judgement's base; READ, merge_base_tests.read or a test's fake)."""
     path = str(workflow_info.get("path") or "").split("@", 1)[0]
     sha = str(job.get("head_sha") or workflow_info.get("head_sha") or "")
     if not path or not re.fullmatch(r"[0-9a-f]{40}", sha):
@@ -4375,8 +4542,9 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
         return False, f"its changed files and commits against {base} could not be read in full"
     changed, own_commits = own
     if mine := workflow_file_hits(changed, owned):
-        return False, (f"this PR changes the workflow's files ({', '.join(mine)[:300]}), so its red is its own: it "
-                       "must be green on it")
+        edited = (f"this PR changes the workflow's files ({', '.join(mine)[:300]}), so its red is its own: it must be "
+                  "green on it")
+        return workflow_edit_base_verdict(repo, name, sha, changed, text, evidence, edited, read)
     step = first_red_step(job)
     said = f"at step '{step}'" if step is not None else "at no step"
     branch = workflow_info.get("head_branch")
@@ -5652,6 +5820,14 @@ def fast_gates_said(log: str | None) -> str:
                " (those gates passed: they compare with the base themselves)." if based else ""))
 
 
+# cmux#79592 at 5d6f10dd (2026-12-10): the `fast gates` job (run 48645617930) died of "OSError: [Errno 28] No space left
+# on device" inside the crash ratchet, a runner's disk and nothing the change did, and the refusal said "the pull
+# request's own" (own_red). A log that shows the runner failing is no verdict on the change: unknown, run them again.
+FAST_GATES_RUNNER_TROUBLE = re.compile(
+    r"No space left on device|\[Errno 28\]|\bENOSPC\b|The runner has received a shutdown signal|"
+    r"lost communication with the server|The hosted runner encountered an error", re.I)
+
+
 def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | None:
     """The refusal for a failed cmux-next-fast-gates.yml `fast gates` or `post` job (FAST_GATES_JOBS), named bare or
     as a called workflow's `caller / job`; None for any other job. LOG, the job's log when read, names the failed
@@ -5662,9 +5838,96 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
     if name.rsplit(" / ", 1)[-1] != "fast gates":
         return (f"'{name}'{where} failed, so '{FAST_GATES_STATUS}' may be missing or stale on this head: re-run the "
                 "failed job to post it; the fast gates' verdict is never a base red")
+    if log and (trouble := FAST_GATES_RUNNER_TROUBLE.search(log)) is not None:
+        return (f"'{name}'{where} failed on its runner ({trouble[0]!r} in its log), not on the change: its verdict is "
+                "unknown, never the change's; run the fast gates again on the tip (re-run the failed job)")
     return (f"'{name}'{where} is the pull request's own: the fast gates ran on it merged with the base and already "
             "passed every red the base has too, never a base red; fix what its log says this change adds, or "
             "dispatch them again on the tip if that base is stale." + fast_gates_said(log))
+
+
+# cmux#79645 at 2026-12-11 07:07Z (run 48733744324): feat-cmux-next's nightly-sim.yml had a bare "${base[@]}" (#80205),
+# so the `measure bash 3.2 arrays` gate failed in every fast gates run on that base, each PR's dispatch alike (runs
+# 48730073607, 48733998231, 48735760651, 48737045111 for four other PRs), and a PR that touched only Rust was refused as
+# "the pull request's own": the gate compares nothing with the base, and the rule above never looked at the base's other
+# runs. A failed gate is the base's when another run of the workflow on a recent base commit, for another PR (or the
+# base's own push), failed the same gate and printed every line this run's section of it printed (timings and shas
+# aside). Anything else stays the PR's own. Detector: cmux/tests/test_base_red_fast_gates_base_shared.py.
+# The audit line leads with the red it excuses as land-judge names it (NAME: the status context, or the job's own name):
+# land-judge covers a red at exit 0 only by a line starting "excused '<that name>'" (rules/base_red.covered_by), and
+# cmux#79645 at fa2dc506 (2026-12-11 09:39Z) was refused "never named 'cmux-next/fast-gates' as excused" when the line
+# for that status said "excused 'fast gates' (run 48751195060)". Same contract as the same-tree status (cmux#37038).
+FAST_GATES_WORKFLOW = "cmux-next-fast-gates.yml"
+FAST_GATES_SHARED_RUNS = 4  # other runs' logs read at most, newest first
+FAST_GATE_NOISE = re.compile(r"^(?:real|user|sys) [\d.]+$")
+
+
+def _fast_gate_sections(log: str) -> dict[str, set[str]]:
+    """{gate: the lines of its group in LOG}, timing lines dropped, 40-hex shas and durations masked."""
+    sections: dict[str, set[str]] = {}
+    current: str | None = None
+    for line in test_reds.log_lines(log):
+        if (group := FAST_GATE_GROUP.match(line)) is not None:
+            current = group["gate"]
+            sections.setdefault(current, set())
+        elif FAST_GATE_END.match(line):
+            current = None
+        elif current is not None and (text := line.strip()) and not FAST_GATE_NOISE.match(text):
+            text = re.sub(r"\b[0-9a-f]{40}\b", "<sha>", text)
+            sections[current].add(re.sub(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b", "<t>", text))
+    return sections
+
+
+def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evidence: "Evidence",
+                           name: str = "fast gates") -> str | None:
+    """The audit line excusing NAME, the red that run RUN_ID's failed `fast gates` job gave (the job itself, or the
+    FAST_GATES_STATUS it posted), when every gate the job failed (its LOG, read here when None) also failed, with each
+    line it printed, in another run of FAST_GATES_WORKFLOW on one of the base's newest commits
+    (Evidence.status_commits) that gated another PR or the base itself; None otherwise."""
+    if evidence.parent is not None:
+        return None
+    if log is None:
+        job = next((job for job in last_real_jobs(repo, run_id, github)
+                    if str(job.get("name") or "").rsplit(" / ", 1)[-1] == "fast gates"
+                    and job.get("conclusion") == "failure"), None)
+        if job is None:
+            return None
+        log = github.log(repo, job)
+    failed, _, _ = fast_gates_reading(log or "")
+    if not failed or FAST_GATES_RUNNER_TROUBLE.search(log or ""):
+        return None
+    mine = _fast_gate_sections(log)
+    commits = set(evidence.status_commits())
+    listed = {run.get("id"): run for run in [*evidence.dispatches(FAST_GATES_WORKFLOW), *evidence.runs(FAST_GATES_WORKFLOW)]
+              if isinstance(run, dict)}
+    own_title = (listed.get(run_id) or github.json(f"repos/{repo}/actions/runs/{run_id}") or {}).get("display_title")
+    others = sorted((run for run in listed.values()
+                     if run.get("id") != run_id and run.get("head_sha") in commits
+                     and run.get("status") == "completed" and run.get("conclusion") == "failure"
+                     and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
+                    key=lambda run: run.get("created_at") or "", reverse=True)[:FAST_GATES_SHARED_RUNS]
+    left = list(failed)
+    proof: list[str] = []
+    for run in others:
+        if not left:
+            break
+        job = next((job for job in last_real_jobs(repo, run["id"], github)
+                    if str(job.get("name") or "").rsplit(" / ", 1)[-1] == "fast gates"
+                    and job.get("conclusion") == "failure"), None)
+        if job is None:
+            continue
+        theirs_log = github.log(repo, job)
+        theirs_failed, _, _ = fast_gates_reading(theirs_log)
+        theirs = _fast_gate_sections(theirs_log)
+        shared = [gate for gate in left if gate in theirs_failed and mine.get(gate, set()) <= theirs.get(gate, set())]
+        if shared:
+            proof.append(f"run {run['id']} ({run.get('display_title') or run.get('event')}) at "
+                         f"{str(run.get('head_sha'))[:12]}: {', '.join(map(repr, shared))}")
+            left = [gate for gate in left if gate not in shared]
+    if left:
+        return None
+    return (f"excused '{name}' (run {run_id}): every gate it failed failed the same way on the base, in fast gates "
+            f"runs that gated other changes: {'; '.join(proof)}")[:900]
 # The controller's required-checks pool posts its verdicts as commit statuses (manaflow-checks[bot]); a failed one says
 # "failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head=<sha>". cmux#49885 at 8b11f0c2
 # (2026-11-22): 'clippy (changed cmux-tui packages)' failed there while its Actions twin of the same name was skipped by
@@ -5675,6 +5938,8 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
 # pool_rerun_note makes that POST once per head). Its description names no failure, so the base sharing it excuses
 # nothing.
 import fleet_config  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 POOL_CONTROLLER_DEFAULT = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
@@ -5857,6 +6122,18 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         description = status.get("description") or ""
         tested = re.search(r"\bbase ([0-9a-f]{40})\b", description)
         run = re.search(r"/actions/runs/(\d+)", status.get("target_url") or "")
+        if tested is None:
+            # cmux#79592: a status naming no base (blank, short or malformed) says nothing of what the gates merged
+            # the head with, so it is no verdict on the change: unknown, run them again, never own_red.
+            raise Refused(f"'{name}': {state} with no base named in its status ({description[:80]!r}); the merge it "
+                          "judged is unknown, so this is no verdict on the change: dispatch the fast gates again on the tip")
+        if run and base:
+            try:  # a red the base's other fast gates runs share is the base's (fast_gates_base_shared)
+                if (shared := fast_gates_base_shared(repo, int(run[1]), None, github,
+                                                     evidence or Evidence(repo, base, github), name)) is not None:
+                    return f"{shared}; status on {sha}"
+            except (Refused, RuntimeError, OSError, ValueError, KeyError, TypeError):
+                pass  # unread: the refusal below stands
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
@@ -7850,6 +8127,10 @@ GUARD_WORKFLOWS = {
         "generated-files-base-red": "decides whether generated-files skips while the base is red (base_red_skip.py); "
                                     "it checks nothing itself",
     },
+    # The shared copy is tested in cmux-infra's reduced cmux mirror, which does not carry every product workflow.
+    # Activate this entry when the workflow exists so the copied classifier stays in sync in the product checkout.
+    **({"cmux-next-swift-typecheck.yml": {"swift-typecheck-fleet": _PLACE}}
+       if (WORKFLOWS / "cmux-next-swift-typecheck.yml").is_file() else {}),
 }
 GUARD_JOBS_FILE = Path(__file__).with_name("base_red_guard_jobs.json")
 GITHUB_NAME_MAX = 100  # GitHub cuts a longer job or check name to its first 97 characters and "..."
@@ -9268,7 +9549,7 @@ def compare_window(repo: str, base: str, name: str, head: tuple, head_view: Fail
 # sank the whole verdict, including the Skill policy reds that main shared. A unit stopped at its budget with under
 # a tenth of the budget in CPU is a hang, not a failure: a re-run says which (a PR that makes a test hang hangs
 # again, and the second red is judged as before: the land re-runs once). Any other red of the job keeps it a verdict.
-BUDGET_STOP = re.compile(r"##\[error\](?P<unit>.+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
+BUDGET_STOP = re.compile(r"##\[error\](?P<unit>(?:(?!##\[error\]).)+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
 UNIT_FAIL_ROW = re.compile(r"^\S+Z\s+FAIL\s+(?P<wall>[\d.]+) s\s+(?P<cpu>[\d.]+) s CPU\s+(?P<unit>.+?)\s*$", re.M)
 UNIT_FAIL_ANY = re.compile(r"^\S+Z\s+FAIL\s+[\d.]+ s\s+[\d.]+ s CPU\s", re.M)
 
@@ -9297,7 +9578,7 @@ def idle_budget_hang(log: str | None) -> str | None:
 # sank the whole verdict, including the Skill policy reds that main shared. A unit stopped at its budget with under
 # a tenth of the budget in CPU is a hang, not a failure: a re-run says which (a PR that makes a test hang hangs
 # again, and the second red is judged as before: the land re-runs once). Any other red of the job keeps it a verdict.
-BUDGET_STOP = re.compile(r"##\[error\](?P<unit>.+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
+BUDGET_STOP = re.compile(r"##\[error\](?P<unit>(?:(?!##\[error\]).)+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
 UNIT_FAIL_ROW = re.compile(r"^\S+Z\s+FAIL\s+(?P<wall>[\d.]+) s\s+(?P<cpu>[\d.]+) s CPU\s+(?P<unit>.+?)\s*$", re.M)
 UNIT_FAIL_ANY = re.compile(r"^\S+Z\s+FAIL\s+[\d.]+ s\s+[\d.]+ s CPU\s", re.M)
 
@@ -9982,7 +10263,7 @@ def github_token() -> str | None:
         if os.environ.get(name, "").strip():
             return os.environ[name].strip()
     try:
-        said = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)
+        said = run_bounded(["gh", "auth", "token"], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         return None
     token = said.stdout.strip()
@@ -10452,6 +10733,9 @@ class Head(NamedTuple):
     compile: "CompileErrors | None" = None
     # The base commit its run merged the head into (tested_base_of: actions/checkout's merge-ref line), or None.
     tested_base: str | None = None
+    # own_file_finding's refusal and the finding lines it rests on, judged against the base's newest verdict of the
+    # job before anything excuses it (own_finding_on_base), else None.
+    own_finding: "OwnFinding | None" = None
 
 
 # A stale tested base (2026-11-29, a PR in another repo): a pull_request run tests GitHub's merge ref, built when the
@@ -10768,6 +11052,69 @@ def own_file_finding(repo: str, base: str, sha: str, name: str, view: "FailedVie
             f"({findings[mine[0]][:300]}); a finding in a changed file is never a base red")
 
 
+class OwnFinding(NamedTuple):
+    """read_head's own_file_finding refusal (WHY) and every finding line of the head's failed steps that names a file
+    the PR changes (LINES, own_finding_key of each)."""
+    why: str
+    lines: frozenset
+
+
+def own_finding_key(line: str) -> str:
+    """A finding line as two runs of one check print it alike: without the runner's error prefix and outer blanks."""
+    return re.sub(r"^(?:##\[error\]|::error[^:]*::)", "", line.strip()).strip()
+
+
+def own_file_finding_lines(text: str) -> dict[str, set[str]]:
+    """{path: every finding line naming it (own_finding_key)} over TEXT, skipping units that exited 0, as
+    own_file_findings reads it but keeping each line, not only the first."""
+    found: dict[str, set[str]] = {}
+    passed = False
+    for line in test_reds.lines_of(text):
+        if match := GROUP_EXIT.match(line):
+            passed = match.group(1) == "0"
+            continue
+        if GROUP_END.match(line):
+            passed = False
+            continue
+        if not passed and (match := OWN_FILE_FINDING.match(line)):
+            found.setdefault(match.group(1).removeprefix("./"), set()).add(own_finding_key(line))
+    return found
+
+
+def own_finding_of(why: str | None, view: "FailedView", changed: list[str]) -> "OwnFinding | None":
+    """WHY (own_file_finding's refusal) with the finding lines of VIEW that name a file in CHANGED, or None."""
+    if why is None:
+        return None
+    lines = frozenset(line for path, said in own_file_finding_lines(view_text(view)).items()
+                      if touched_by(path, changed) for line in said)
+    return OwnFinding(why, lines)
+
+
+def own_finding_on_base(repo: str, base: str, name: str, own: OwnFinding, run: dict | None, found: dict | None,
+                        github, run_reads: dict) -> str:
+    """The audit note when every changed-file finding line of red job NAME (OWN) is printed word for word by BASE's
+    newest verdict of the job (RUN, its job FOUND), red; else Refused with OWN's refusal. Such a finding is the base's:
+    the PR edits the file and leaves the line the check refuses as the base has it. hq#52782 and hq#53241
+    (2026-12-11) each edited .github/workflows/skills-tests.yml; main's own skills-tests.yml step 'worktree-dedupe'
+    broke tests/test_steps_run_every_test.py, so 'Skill policy tests' printed `.github/workflows/skills-tests.yml:
+    tests-policy / ... stops the step when it fails` on main and on both heads alike, and both were refused as their
+    own red while the same red stopped every hq PR. A line the base does not print (hq#51480's
+    `build-fleet/fleet_client.py: 1 glaeda-* references`), a green or missing base verdict, or a base log not placed
+    by step keeps the refusal. The comparison runs before any excuse, so no excuse path skips it."""
+    if not own.lines or run is None or found is None or found.get("conclusion") != "failure":
+        raise Refused(own.why)
+    try:
+        _, view, _, _ = base_evidence(repo, base, name, run, found, github, run_reads)
+    except BaseUnplaced:
+        raise Refused(f"{own.why}; {base}'s newest verdict of it is not placed by step, so its lines are not "
+                      "compared") from None
+    theirs = {line for said in own_file_finding_lines(view_text(view)).values() for line in said}
+    if missing := sorted(own.lines - theirs):
+        raise Refused(f"{own.why}; {base} run {run.get('id')} does not print it ({missing[0][:300]})")
+    return (f"'{name}': the finding lines in the files the PR changes are {base}'s own, word for word in {base} run "
+            f"{run.get('id')} ({sorted(own.lines)[0][:200]})")
+
+
 # --- Web complexity's refusal of a trusted policy file: the gate's own design, not a red to compare ---------------
 # web/scripts/check-complexity.mjs runs from the base and, before it scans anything, refuses any merge whose copy of one
 # of its trusted policy files (.github/workflows/web-complexity-trusted.yml, scripts/ci/scope-web-complexity.py, ...)
@@ -10901,8 +11248,11 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
         raise Refused(f"'{name}': " + "; ".join(own.crashes + own.truncated[:1])[:800]
                       + " (a crash, a cut-short run or a failure no parser names is never a base red)")
 
+    # A finding in a changed file is the PR's own unless the base's newest verdict prints it word for word
+    # (own_finding_on_base, judged before any excuse).
+    own_finding = None
     if view is not UNPLACED and (mine := own_file_finding(repo, base, sha, name, view, github, run_reads)):
-        raise Refused(mine)
+        own_finding = own_finding_of(mine, view, pr_paths_once(repo, base, sha, github, run_reads)[1])
 
     def per_test(workflow_info: dict) -> str | None:
         return (gallery_crash_verdict(repo, base, name, job, head_log, workflow_info, github, evidence)
@@ -10915,7 +11265,7 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
                 unplaced_signature(job, head_log) if view is UNPLACED or bare else None,
                 compile_errors(test_reds.lines_of(head_log) if view is UNPLACED else list(lines_of(view_text(view))),
                                job),
-                tested_base_of(head_log, sha))
+                tested_base_of(head_log, sha), own_finding)
 
 
 def compile_base_evidence(repo: str, run: dict, found: dict, github, run_reads: dict) -> "CompileErrors":
@@ -11496,7 +11846,12 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
         if (own := fast_gates_job_red(name, job)) is not None:
             if name.rsplit(" / ", 1)[-1] == "fast gates":
                 try:  # its log names the failed gate; unread (quota, a lost log), the refusal stands without it
-                    own = fast_gates_job_red(name, job, lost_runner_log(repo, name, job, github))
+                    log = lost_runner_log(repo, name, job, github)
+                    own = fast_gates_job_red(name, job, log)
+                    if job.get("run_id") and (shared := fast_gates_base_shared(
+                            repo, int(job["run_id"]), log, github, evidence or Evidence(repo, base, github), name)):
+                        audit.append(shared)
+                        continue
                 except Exception:  # noqa: BLE001  the refusal is the same either way; only its detail is lost
                     pass
             raise Refused(own)
@@ -11545,7 +11900,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                 if rolled is not None and any(step == FFI_PIN_CHECK for step, _ in rolled[0]):
                     pinned, _ = ffi_pin_step_a(repo, base, sha, name, rolled[0], rolled[1] | {pin}, set(),
                                                set(u.crashes), github, seen=run_reads)
-        if pinned is not None:
+        if pinned is not None and got.own_finding is None:
             audit.append(pinned)
             continue
         workflow_info = run_reads.get(("run-record", job["run_id"]))
@@ -11569,11 +11924,11 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
         # bridge a green base run; it never changes the deterministic comparison when state is absent or invalid.
         known = ({} if view is UNPLACED
                  else test_reds.flaky_failures(view_text(view), name, workflow_info.get("name", ""), flake_state))
-        if base == "feat-cmux-next" and quarantined_only(view, known):
+        if base == "feat-cmux-next" and quarantined_only(view, known) and got.own_finding is None:
             audit.append(f"excused '{name}': quarantined base flakes: "
                          + "; ".join(f"{test} ({why})" for test, why in sorted(known.items())))
             continue
-        if (per_test := got.per_test(workflow_info)) is not None:
+        if got.own_finding is None and (per_test := got.per_test(workflow_info)) is not None:
             audit.append(per_test)
             continue
         # The newest base run where this job has a verdict decides whether it is red on the base.
@@ -11625,6 +11980,10 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             raise infra(name, job, f"its failed steps printed only GitHub's API rate-limit refusal {quota[:300]!r}")
         if (missing := setup_tool_missing(view)) is not None:
             raise infra(name, job, f"its failed setup action found no tool: {missing[:300]!r}")
+        if got.own_finding is not None:
+            # Refused unless the base's newest verdict prints the same finding lines; then compared as any red, so
+            # its note settles nothing and is not an audit line.
+            own_finding_on_base(vrepo, base, name, got.own_finding, base_run, base_job, github, run_reads)
         if base_run is None:
             if (old_base := retargeted_red(repo, base, sha, name, job, workflow_info, github, run_reads)) is not None:
                 audit.append(old_base)  # a red from the pull request's old base (retargeted_red)
@@ -11642,8 +12001,9 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             if shared:
                 audit.append(why_not)  # a setup red other PRs share (other_pr_setup_verdict)
                 continue
-            peers, why_not_peers = other_pr_peer_verdict(repo, base, name, job, workflow_info, workflow, github,
-                                                         run_reads)
+            peers, why_not_peers = other_pr_peer_verdict(
+                repo, base, name, job, workflow_info, workflow, github, run_reads,
+                text=view_text(view) if isinstance(view, FailedView) else None, evidence=evidence)
             if peers:
                 audit.append(why_not_peers)  # the workflow's red on other PRs' heads (other_pr_peer_verdict)
                 continue

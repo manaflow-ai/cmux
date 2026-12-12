@@ -81,8 +81,7 @@ engines() {
   local try
   # Another web-browser step's Chrome install can hold apt's lock: one more try a little later.
   for try in 1 2; do
-    # shellcheck disable=SC2086
-    (cd webviews && ./node_modules/.bin/playwright install $playwright_deps webkit) &&
+    (cd webviews && ../scripts/ci/playwright-install.sh webkit) &&
       ./scripts/ci/ensure-system-chrome.sh && ./scripts/ci/pin-browser-test-font.sh && return 0
     [ "$try" = 2 ] || sleep 30
   done

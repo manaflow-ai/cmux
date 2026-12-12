@@ -101,12 +101,14 @@ ENABLED_VALUE = "1"
 # keep-published-dsyms since #62030: it retains symbols on the one-job JIT VM (cmux-need-secret-nightly), off the signer.
 # nightly-next-hedge is not one since 2026-12-09: it signs nothing and compiles on the nightly build pool, off every signer
 # (Leo, 2026-12-09: "we should be able to just have a super locked down thing that just signs if we need to").
+# publish-nightly is not one since cmux#80769: it publishes from the one-job secret Linux VM (cmux-need-secret-nightly), as
+# docs/design/signer-service.md puts publishing on Linux (Leo asked that the signer only signs).
 # generate-nightly-deltas and nightly-next-deltas hold the Sparkle private key, so they sign on the trusted signer
 # behind the claim gate (cmux#78956 undoes cmux#78425's move to the shared pool; cmuxterm-hq
 # docs/design/signer-service.md: the key stays with the signer). The keyless build-nightly-deltas is not one.
 SIGNING_JOBS = {
     "nightly.yml": ("build-sign-notarize-nightly", "recover-nightly-next-notarization",
-                    "generate-nightly-deltas", "publish-nightly", "nightly-next-one",
+                    "generate-nightly-deltas", "nightly-next-one",
                     "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas"),
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),

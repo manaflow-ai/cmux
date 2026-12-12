@@ -91,6 +91,7 @@ import fresh_home_launch_smoke as smoke  # noqa: E402
 import relaunch_restore_check as l5  # noqa: E402
 import stable_next_ui_journey as ui  # noqa: E402
 import startup_paths as startup  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 PATHS = ("dock", "cmdq", "scripted", "update", "sparkle-update", "kill", "term",
          "fresh-install", "cold-cache", "loaded", "after-run")
@@ -178,7 +179,7 @@ def quit_app(app: App, path: str) -> tuple[str | None, int | None]:
         # still fails below when the app does not end, so an event that was never sent cannot pass.)
         script = (f'ObjC.import("AppKit"); var a = $.NSRunningApplication.runningApplicationWithProcessIdentifier({process.pid}); '
                   'if (a.isNil()) { "gone" } else { var sent = a.terminate; sent ? "sent" : "refused" }')
-        done = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=20)
+        done = run_bounded(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=20)
         if "sent" not in done.stdout:
             return f"the quit Apple event was not sent: {(done.stdout + done.stderr).strip()[:200]}", None
     elif path == "cmdq":
@@ -242,7 +243,7 @@ def press_cmd_q(app: App) -> str | None:
         ' var down = $.CGEventCreateKeyboardEvent(src, 12, true); $.CGEventSetFlags(down, 1048576);'
         ' var up = $.CGEventCreateKeyboardEvent(src, 12, false); $.CGEventSetFlags(up, 1048576);'
         f' $.CGEventPostToPid({pid}, down); $.CGEventPostToPid({pid}, up); "posted" }}')
-    done = subprocess.run(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=20)
+    done = run_bounded(["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=20)
     if "posted" in done.stdout:
         return None
     if "untrusted" in done.stdout and startup.cua_argv():
@@ -518,7 +519,7 @@ def owner_dirs(socket: str, bundle_id: str | None) -> str:
         parts.append(f"{base}: {error}")
     if bundle_id:
         key = f"cmuxNext.daemonSocket.{Path(socket).stem}"
-        read = subprocess.run(["defaults", "read", bundle_id, key], capture_output=True, text=True, timeout=10)
+        read = run_bounded(["defaults", "read", bundle_id, key], capture_output=True, text=True, timeout=10)
         parts.append(f"remembered {key}={read.stdout.strip() or 'none'}")
     return "; ".join(parts)[:600]
 
@@ -736,7 +737,7 @@ class Gamut:
         movie = self.out / f"{name}.mov"
         try:
             return subprocess.Popen(["screencapture", "-x", "-v", "-V", "22", str(movie)],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
         except OSError as error:
             log(f"video: {error}")
             return None
@@ -748,7 +749,7 @@ class Gamut:
         try:
             return subprocess.Popen(["/usr/bin/sample", str(self.app.process.pid), str(SAMPLE_S), "1", "-mayDie",
                                      "-file", str(self.out / f"{name}.sample.txt")],
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
         except OSError as error:
             log(f"sample: {error}")
             return None
@@ -1047,7 +1048,7 @@ class SparkleUpdate:
             row["prewarm_log"] = self.prewarm_lines()
             time.sleep(3)  # sleep-ok: an absence window; no relaunch by Sparkle within it is the check
             executable = str(self.bundle / "Contents" / "MacOS") + "/"
-            ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=20).stdout
+            ps = run_bounded(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=20).stdout
             relaunched = [line.split()[0] for line in ps.splitlines() if line.strip().split(None, 1)[-1].startswith(executable)]
             if relaunched:
                 return f"something relaunched the app (pid {', '.join(relaunched)}): the reopen would lose its environment"
@@ -1062,7 +1063,7 @@ def swap_bundle(bundle: Path, source: Path) -> None:
     staged = bundle.with_name(bundle.name + ".staged")
     if staged.exists():
         shutil.rmtree(staged)
-    subprocess.run(["ditto", str(source), str(staged)], check=True, timeout=600)
+    run_bounded(["ditto", str(source), str(staged)], check=True, timeout=600)
     old = bundle.with_name(bundle.name + ".old")
     if old.exists():
         shutil.rmtree(old)
@@ -1158,12 +1159,12 @@ def main(argv: list[str] | None = None) -> int:
             side.mkdir()
             previous = smoke.copy_app_from_dmg(Path(args.update_dmg), side)
             newer = root / "newer.app"
-            subprocess.run(["ditto", str(bundle), str(newer)], check=True, timeout=600)
+            run_bounded(["ditto", str(bundle), str(newer)], check=True, timeout=600)
         if "cold-cache" in args.paths:
             # Without passwordless sudo, cold-cache swaps in a copy no process has read (startup.make_cold).
             (root / "pristine").mkdir()
             gamut.pristine = root / "pristine" / bundle.name
-            subprocess.run(["ditto", str(bundle), str(gamut.pristine)], check=True, timeout=600)
+            run_bounded(["ditto", str(bundle), str(gamut.pristine)], check=True, timeout=600)
         if args.paths:
             bundle_id, _ = smoke.bundle_info(bundle)
             with smoke.DefaultsAside(bundle_id, root):

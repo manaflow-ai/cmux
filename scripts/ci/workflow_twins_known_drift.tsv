@@ -1,23 +1,46 @@
 # Twin jobs whose runner labels or GITHUB_TOKEN floor differ between main and feat-cmux-next,
 # written by scripts/ci/workflow_twins.py --write-known. Each is drift to fix with a twin PR; a row
 # leaves when its copies agree. A new difference fails the guard and never comes here.
+# 2026-12-12: cmux#79728 dropped feat-cmux-next's ci-infra-overlay job from auto-resume-nightly-notarization, nightly-next-*,
+# nightly-tag-permission-probe and resume-nightly-notarization, so their job ids now match main's and they compare as twins.
+# It changed no runs-on: these runners already differed, uncompared. Each leaves with the twin PR that converges it.
 .github/workflows/auth-refresh-tests.yml	auth-refresh-tests
+.github/workflows/auto-resume-nightly-notarization.yml	generate-deltas
+.github/workflows/auto-resume-nightly-notarization.yml	poll
+.github/workflows/auto-resume-nightly-notarization.yml	poll-outer
+.github/workflows/auto-resume-nightly-notarization.yml	poll-stapled
+.github/workflows/auto-resume-nightly-notarization.yml	preflight
+.github/workflows/auto-resume-nightly-notarization.yml	republish-deltas
+.github/workflows/auto-resume-nightly-notarization.yml	staple-outer
+.github/workflows/auto-resume-nightly-notarization.yml	staple-stapled
+.github/workflows/auto-resume-nightly-notarization.yml	verify-stapled
+.github/workflows/auto-resume-nightly-notarization.yml	wait-and-staple
 .github/workflows/build-ghosttykit.yml	build-ghosttykit
 .github/workflows/ci-guards.yml	guard-status
 .github/workflows/ci-guards.yml	workflow-guard-history
 .github/workflows/ci-guards.yml	workflow-guard-source-lints
 .github/workflows/ci-guards.yml	workflow-guard-submodule-forward-only
 .github/workflows/ci-guards.yml	workflow-guard-tests
-.github/workflows/ci-infra-overlay.yml	fetch
 .github/workflows/cmux-browser.yml	host-tests
 .github/workflows/cmux-next-dev-daily-dispatch.yml	dispatch
 .github/workflows/cmux-tui-release-delivery.yml	delivery
 .github/workflows/docs-deploy-reusable.yml	deploy
 .github/workflows/feature-flag-review-drift.yml	report
 .github/workflows/fleet-artifact-cdn.yml	deploy
+.github/workflows/nightly-next-feed-watch.yml	watch
+.github/workflows/nightly-next-launch-smoke.yml	crashed
+.github/workflows/nightly-next-launch-smoke.yml	smoke
+.github/workflows/nightly-next-train.yml	build
+.github/workflows/nightly-next-train.yml	drive
+.github/workflows/nightly-next-train.yml	pick-train-runner
+.github/workflows/nightly-next-update-e2e.yml	update
+.github/workflows/nightly-next-verdict.yml	write
+.github/workflows/nightly-tag-permission-probe.yml	probe
 .github/workflows/relay-tls.yml	diagnostic-presentation
 .github/workflows/relay-tls.yml	system-keychain
 .github/workflows/remote-daemon.yml	remote-daemon-macos-tests
+.github/workflows/resume-nightly-notarization.yml	resume
+.github/workflows/resume-nightly-notarization.yml	verify-stapled
 .github/workflows/tui-publish-pypi.yml	publish
 .github/workflows/update-homebrew.yml	update-cask
 .github/workflows/vercel-auth-health.yml	check

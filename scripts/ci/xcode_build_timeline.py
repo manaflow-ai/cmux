@@ -28,6 +28,9 @@ import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # (kind, pattern over the task's title and command signature), first match wins.
 KINDS = (
@@ -128,7 +131,7 @@ def report(summary: Mapping[str, Any], stream=sys.stdout) -> None:
 def read_log(args: argparse.Namespace) -> Mapping[str, Any]:
     if args.log_json:
         return json.loads(Path(args.log_json).read_text(encoding="utf-8"))
-    out = subprocess.run(["xcrun", "xcresulttool", "get", "log", "--type", "build", "--compact", "--path", args.xcresult],
+    out = run_bounded(["xcrun", "xcresulttool", "get", "log", "--type", "build", "--compact", "--path", args.xcresult],
                          capture_output=True, text=True, timeout=120, check=True).stdout
     return json.loads(out)
 
