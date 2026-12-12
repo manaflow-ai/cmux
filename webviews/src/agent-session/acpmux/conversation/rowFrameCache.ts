@@ -19,6 +19,9 @@ export type RowFrameInputs = {
   loadFade: boolean;
   /// The row's placed height while its contents are shelved (conversation/shelvedRows.ts), else 0.
   shelved: number;
+  /// The row keeps the content it last drew, far from the view (offscreenRows.ts `holdsDrawnContent`):
+  /// coming back into reach draws the frame again with the row's newest version.
+  held: boolean;
   older: unknown;
   repository: string | undefined;
   scope: unknown;
@@ -39,6 +42,7 @@ const INPUT_KEYS = [
   "enter",
   "loadFade",
   "shelved",
+  "held",
   "older",
   "repository",
   "scope",
@@ -89,6 +93,7 @@ export class RowFrameCache {
     enter: false,
     loadFade: false,
     shelved: 0,
+    held: false,
     older: undefined,
     repository: undefined,
     scope: undefined,

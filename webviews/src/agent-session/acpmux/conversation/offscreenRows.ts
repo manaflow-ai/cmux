@@ -88,6 +88,25 @@ export function mountsOffscreen(
   return top + height < viewTop - margin || top > viewTop + viewHeight + margin;
 }
 
+/// How far from the view, in view heights, a mounted row keeps the content it last drew
+/// (`holdsDrawnContent`).
+export const HELD_CONTENT_VIEWS = 2;
+
+/// Whether a mounted row placed at [top, top + height) is far enough from the view [viewTop, viewTop
+/// + viewHeight) to keep drawing the content it last drew instead of its newer version. A streaming
+/// reply held in the mounted window while the reader is scrolled far above it drew its whole markdown
+/// again on every token, off screen (transcript-scroll-roundtrip.bench.ts STREAM=1: 36.61 renders per
+/// token in WebKit with the reply about 25,700 px below the view; Leo, 2026-11-29: "i scroll up, i
+/// scroll down, stuff disappears and reappears and forgets where things were"). The held copy is
+/// measured as drawn, so its height stays true to what is on the page; once the reader comes within
+/// this margin the row draws its newest version, measured before it reaches the view. `viewHeight` 0
+/// (a followed view) holds none.
+export function holdsDrawnContent(top: number, height: number, viewTop: number, viewHeight: number): boolean {
+  if (!(viewHeight > 0)) return false;
+  const margin = viewHeight * HELD_CONTENT_VIEWS;
+  return top + height < viewTop - margin || top > viewTop + viewHeight + margin;
+}
+
 /// Whether a row placed at `top` with `height` (the thread's coordinates) is out of the view as it
 /// mounts, so an entrance on it would play for no one (cmuxterm-hq docs/design/transcript-animation-rules.md,
 /// rule 1; Leo, 2026-11-22: "i scroll down, some nonsense ABOVE folds...? and plays an animation!?").

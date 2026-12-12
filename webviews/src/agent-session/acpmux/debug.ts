@@ -21,7 +21,7 @@ import { tickWatch } from "./tickWatch";
 import { focusRoute } from "../../ui/focusRoute";
 import { wantAllSessions } from "./sessionPages";
 import { followTrace } from "./followTrace";
-import { composerChips, composerFrames, layoutWatch, type LayoutWatchOptions } from "./layoutWatch";
+import { composerChips, layoutWatch, type LayoutWatchOptions, composerFrames } from "./layoutWatch";
 import type { IdleProbeOptions } from "./idleProbe";
 import { queuedRowsState } from "./queuedRowsState";
 import { composerAttachmentsState } from "./composerAttachmentsState";
