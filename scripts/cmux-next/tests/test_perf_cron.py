@@ -1381,9 +1381,9 @@ class WebUiTests(unittest.TestCase):
         part = cron.PART_BY_NAME["memory-day"]
         self.assertIn("--suite=memory-day", part["args"])
         self.assertIn("--config=bench", part["args"], "the Release (bench) build people run, as memory-agents")
-        self.assertEqual(cron.part_for_row("memory.day_replay.total.mb_per_h@cmux20-bench"), "memory-day")
-        self.assertEqual(cron.part_for_row("memory.day_replay.cef_renderer.mb_per_h@cmux21"), "memory-day")
-        self.assertEqual(cron.part_for_row("memory.app_agents.ratio_vs_empty@cmux20-bench"), "memory-agents")
+        self.assertEqual(cron.part_for_row("memory.day_replay.total.mb_per_h@studio-bench"), "memory-day")
+        self.assertEqual(cron.part_for_row("memory.day_replay.cef_renderer.mb_per_h@studio2"), "memory-day")
+        self.assertEqual(cron.part_for_row("memory.app_agents.ratio_vs_empty@studio-bench"), "memory-agents")
         spec2 = importlib.util.spec_from_file_location("memory_day", os.path.join(HERE, "..", "memory-day-replay.py"))
         day = importlib.util.module_from_spec(spec2)
         spec2.loader.exec_module(day)
