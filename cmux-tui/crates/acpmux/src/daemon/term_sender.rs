@@ -52,21 +52,90 @@ pub(crate) async fn settled() -> Option<i32> {
     last()
 }
 
+/// [`settled`], clearing the stored sender so an ignored SIGTERM never masks a later genuine stop.
+pub(crate) async fn settled_and_clear() -> Option<i32> {
+    let pid = settled().await;
+    SENDER.store(0, Ordering::SeqCst);
+    pid
+}
+
+/// macOS `loginwindow` executable path. During an app update (e.g. Sparkle replacing the bundle on
+/// disk as the old app exits), `loginwindow` can hit a transient BTM lookup failure and sweep
+/// `SIGTERM` across the exiting app's subordinate processes (`cmuxterm-hq#6338`). Genuine logout or
+/// shutdown stops processes from `launchd` (pid 1), not `loginwindow`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+const LOGINWINDOW_PATH: &str =
+    "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow";
+
+/// Whether a `ps` command string belongs to macOS `loginwindow`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub(crate) fn is_loginwindow_command(command: &str) -> bool {
+    command.split_whitespace().next() == Some(LOGINWINDOW_PATH)
+}
+
+/// Whether `pid` is macOS `loginwindow` running an app-exit subordinate sweep (never pid 1/launchd).
+#[cfg(target_os = "macos")]
+pub(crate) fn is_app_exit_subordinate_sweep(pid: i32) -> bool {
+    if pid <= 1 {
+        return false;
+    }
+    ps_row(pid).is_some_and(|(_, command)| is_loginwindow_command(&command))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn is_app_exit_subordinate_sweep(_pid: i32) -> bool {
+    false
+}
+
+/// Resolves a received daemon `SIGTERM`: returns `None` if it came from macOS `loginwindow`'s
+/// app-exit subordinate sweep (logging that it was ignored), else `Some(described_sender)`.
+pub(crate) async fn accept_daemon_term() -> Option<Option<String>> {
+    let sender = settled_and_clear().await;
+    let from = sender.map(describe);
+    if sender.is_some_and(is_app_exit_subordinate_sweep) {
+        tracing::warn!(
+            "ignoring SIGTERM from {} (macOS app-exit subordinate sweep; preserving sessions)",
+            from.as_deref().unwrap_or("loginwindow")
+        );
+        return None;
+    }
+    Some(from)
+}
+
+/// Formats one line for `agent-host-signals.log` when an agent host receives `SIGTERM`.
+pub(crate) fn host_signal_line(session: &str, sender: Option<i32>, ignored: bool) -> String {
+    let from = sender.map(describe).unwrap_or_else(|| "an unknown sender".into());
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let pid = std::process::id();
+    if ignored {
+        format!(
+            "{now} agent host {pid} (session {session}) ignoring: SIGTERM from {from} (macOS app-exit subordinate sweep)
+"
+        )
+    } else {
+        format!(
+            "{now} agent host {pid} (session {session}) stopping: SIGTERM from {from}
+"
+        )
+    }
+}
+
+fn ps_row(pid: i32) -> Option<(i32, String)> {
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-o", "ppid=,command=", "-p", &pid.to_string()])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    parse_row(&String::from_utf8_lossy(&out.stdout))
+}
+
 /// The text the stop line gives the sender `pid`: its pid, then its parent and command line when
 /// the process table still lists it (`ps`, bounded by the process's own speed).
 pub(crate) fn describe(pid: i32) -> String {
-    let row = |pid: i32| -> Option<(i32, String)> {
-        let out = std::process::Command::new("/bin/ps")
-            .args(["-o", "ppid=,command=", "-p", &pid.to_string()])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        parse_row(&String::from_utf8_lossy(&out.stdout))
-    };
-    match row(pid) {
+    match ps_row(pid) {
         Some((ppid, command)) => {
-            let parent = row(ppid).map(|(_, c)| c).unwrap_or_else(|| "gone".into());
+            let parent = ps_row(ppid).map(|(_, c)| c).unwrap_or_else(|| "gone".into());
             format!("pid {pid} ({command}), parent {ppid} ({parent})")
         }
         None => format!("pid {pid} (already gone)"),
