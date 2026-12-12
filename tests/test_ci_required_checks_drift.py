@@ -28,6 +28,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -175,6 +176,54 @@ class ReportedContexts(unittest.TestCase):
         with mock.patch.object(checks.gh_http, "request", return_value=(403, b'{"message": "Resource not accessible"}', {})):
             with self.assertRaises(checks.DriftCheckError):
                 client.get("/repos/example/repo/rules/branches/main")
+
+    def test_a_rate_limit_past_the_bound_fails_named_with_its_reset(self) -> None:
+        # cmux run 48988833293 (PR #81339, 2026-12-12 15:02Z): a 403 "API rate limit exceeded for installation"
+        # read as "failed with HTTP 403", the same words as a permission refusal, so it was taken for the PR's red.
+        client = checks.GitHub("example/repo", None)
+        reset = int(time.time()) + 3600
+        headers = checks.gh_http.deadline_http.Headers({"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(reset)})
+        with mock.patch.object(checks.gh_http, "request", return_value=(
+                403, b'{"message": "API rate limit exceeded for installation."}', headers)):
+            with self.assertRaises(checks.DriftCheckError) as caught:
+                client.get("/repos/example/repo/commits/x/check-runs?per_page=100")
+        message = str(caught.exception)
+        self.assertIn("rate limited until " + time.strftime("%H:%MZ", time.gmtime(reset + 1)), message)
+        self.assertNotIn("failed with HTTP", message)
+
+    def test_a_secondary_rate_limit_is_named_too(self) -> None:
+        client = checks.GitHub("example/repo", None)
+        with mock.patch.object(checks.gh_http, "request", return_value=(
+                403, b'{"message": "You have exceeded a secondary rate limit."}', checks.gh_http.deadline_http.Headers({}))):
+            with self.assertRaises(checks.DriftCheckError) as caught:
+                client.get("/repos/example/repo/pulls?state=closed")
+        self.assertIn("rate limited", str(caught.exception))
+
+    def test_a_permission_403_names_no_rate_limit(self) -> None:
+        client = checks.GitHub("example/repo", None)
+        with mock.patch.object(checks.gh_http, "request", return_value=(
+                403, b'{"message": "Resource not accessible by integration"}', checks.gh_http.deadline_http.Headers({}))):
+            with self.assertRaises(checks.DriftCheckError) as caught:
+                client.get("/repos/example/repo/rules/branches/main")
+        self.assertIn("failed with HTTP 403", str(caught.exception))
+        self.assertNotIn("rate limited", str(caught.exception))
+
+    def test_a_spent_read_token_is_read_again_with_the_workflow_token(self) -> None:
+        # The job reads on the cmux-bot App's own budget; github.token's pool is only the fallback.
+        client = checks.GitHub("example/repo", "bot-token", "workflow-token")
+        limited = checks.gh_http.deadline_http.Headers(
+            {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + 3600)})
+        seen = []
+
+        def answer(request, seconds, **kwargs):
+            seen.append((request.get_header("Authorization"), kwargs.get("rate_budget_s")))
+            if len(seen) == 1:
+                return 403, b'{"message": "API rate limit exceeded for installation."}', limited
+            return 200, b'{"check_runs": []}', checks.gh_http.deadline_http.Headers({})
+
+        with mock.patch.object(checks.gh_http, "request", side_effect=answer):
+            self.assertEqual(client.get("/repos/example/repo/commits/x/check-runs?per_page=100"), {"check_runs": []})
+        self.assertEqual(seen, [("Bearer bot-token", 0.0), ("Bearer workflow-token", checks.RATE_LIMIT_WAIT_S)])
 
     def test_merged_sample_can_follow_a_page_of_unmerged_closures(self) -> None:
         client = checks.GitHub("example/repo", None)

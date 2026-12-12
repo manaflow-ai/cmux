@@ -26,6 +26,22 @@ cat > "$FAKE_BIN/create-dmg" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'create-dmg %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# Every create-dmg run must get a new, empty TMPDIR of its own (appdmg's scratch image lives there).
+if [ -n "$(ls -A "${TMPDIR:?}" 2>/dev/null)" ]; then
+  printf 'create-dmg-tmpdir-dirty %s\n' "$TMPDIR" >> "$CMUX_TEST_CALL_LOG"
+fi
+printf 'create-dmg-tmpdir %s\n' "$TMPDIR" >> "$CMUX_TEST_CALL_LOG"
+printf 'scratch\n' > "${TMPDIR%/}/scratch.dmg"
+# CMUX_TEST_CREATE_DMG_FAILS=N: the first N runs fail the way hdiutil did in run 48981756705.
+if [ -n "${CMUX_TEST_CREATE_DMG_FAILS:-}" ]; then
+  n="$(cat "$CMUX_TEST_CREATE_DMG_COUNT" 2>/dev/null || echo 0)"
+  printf '%s\n' "$((n + 1))" > "$CMUX_TEST_CREATE_DMG_COUNT"
+  if [ "$n" -lt "$CMUX_TEST_CREATE_DMG_FAILS" ]; then
+    mkdir -p "${@: -1}" && printf 'partial\n' > "${@: -1}/partial.dmg"
+    echo "hdiutil: create failed - Directory not empty" >&2
+    exit 1
+  fi
+fi
 # The DMG holds the app as it is when packaged: a staple added later is not inside it.
 if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ]; then
   rm -rf "$CMUX_TEST_DMG_APP_SNAPSHOT"
@@ -478,6 +494,31 @@ if [ ! -s "$DMG.notarization.state" ] || [ ! -s "$DMG.notarization.log" ] \
 fi
 rm -f "$TMP_DIR/staple-count" "$DMG.notarization.log"
 echo "PASS: accepted first-round submission survives exhausted staple retries"
+
+# Run 48981756705: hdiutil inside create-dmg failed with "Directory not empty" on the
+# stapled-app DMG. Each attempt gets its own new, empty TMPDIR, not the runner's shared one,
+# and a failed attempt is retried once on an emptied work dir.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state" "$TMP_DIR/create-dmg-count"
+if ! CMUX_TEST_CREATE_DMG_FAILS=1 CMUX_TEST_CREATE_DMG_COUNT="$TMP_DIR/create-dmg-count" CMUX_CREATE_DMG_RETRY_SECONDS=0 \
+  run_stapled >/dev/null 2>"$TMP_DIR/create-dmg-retry.err"; then
+  echo "FAIL: one transient create-dmg failure must not lose the build" >&2
+  cat "$TMP_DIR/create-dmg-retry.err" >&2
+  exit 1
+fi
+tmpdirs="$(grep '^create-dmg-tmpdir ' "$LOG" | cut -d' ' -f2-)"
+if [ "$(printf '%s\n' "$tmpdirs" | grep -c .)" -lt 3 ] \
+  || [ "$(printf '%s\n' "$tmpdirs" | sort -u | grep -c .)" != "$(printf '%s\n' "$tmpdirs" | grep -c .)" ] \
+  || grep -q '^create-dmg-tmpdir-dirty ' "$LOG" \
+  || printf '%s\n' "$tmpdirs" | grep -qv '/create-dmg-tmp\.' \
+  || ! grep -q 'Directory not empty' "$TMP_DIR/create-dmg-retry.err" \
+  || ! grep -q 'attached images:' "$TMP_DIR/create-dmg-retry.err"; then
+  echo "FAIL: every create-dmg run needs its own new, empty TMPDIR, and a failure must print that dir and the attached images" >&2
+  cat "$LOG" "$TMP_DIR/create-dmg-retry.err" >&2
+  exit 1
+fi
+rm -f "$TMP_DIR/create-dmg-count"
+echo "PASS: create-dmg runs on a new, empty TMPDIR each time and one hdiutil failure is retried"
 
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"

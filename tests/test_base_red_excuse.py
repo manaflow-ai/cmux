@@ -18524,7 +18524,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "workflow-file-lint.yml",
             # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
             # no cmux-infra overlay, so a red is the change's own.
-            "nightly-sim.yml"),
+            "nightly-sim.yml",
+            # Proves .github/actions/ci-infra-lay lays ci-infra/stable (cmux#81419, RFD 0284); runs only on a pull
+            # request that changes the action, so a red is that change's own.
+            "ci-infra-lay-smoke.yml"),
     }
 
     @classmethod

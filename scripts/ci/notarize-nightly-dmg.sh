@@ -196,6 +196,22 @@ elif [ "$SKIP_NOTARIZATION" = true ]; then
   echo "Skipping outer notarization for internal dogfood artifact"
 fi
 
+# create_dmg_attempt <app> <work>: one create-dmg run with a new, empty TMPDIR
+# of its own; on failure, print that dir and the attached images, then fail.
+create_dmg_attempt() {
+  local app="$1" work="$2" tmp status=0
+  tmp="$(mktemp -d "$DMG_TMP_DIR/create-dmg-tmp.XXXXXX")"
+  TMPDIR="$tmp/" "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work" || status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "create-dmg exited $status; its TMPDIR $tmp held:" >&2
+    ls -laR "$tmp" >&2 || true
+    echo "attached images:" >&2
+    "$HDIUTIL_TOOL" info >&2 || true
+  fi
+  rm -rf "$tmp"
+  return "$status"
+}
+
 # package_signed_dmg <app> <out-dmg> <empty work dir> [create-keychain]:
 # create-dmg, LZMA, sign. create-keychain makes the signing keychain just
 # before the signature (the DMG around the stapled app, after Apple's wait).
@@ -211,17 +227,22 @@ package_signed_dmg() {
   # app and codesign --verify failed with Permission denied. Modes are not
   # part of the signature, so this keeps the seal.
   chmod -R u+rwX,go+rX,go-w "$app"
-  # hdiutil inside create-dmg can fail once on its own: nightly-next run
-  # 48981756705 (2026-12-12) lost a notarized build to `hdiutil create ...
-  # -fs APFS: create failed - Directory not empty` on the DMG around the
-  # stapled app, the same step that had passed 5 minutes earlier in that job
-  # (1 of 12 failed nightlies, none of the green ones). Ask once more on an
-  # emptied work dir before the build is thrown away.
-  if ! "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"; then
-    echo "::warning title=nightly DMG::create-dmg failed once for $app; trying again on an empty work dir"
+  # create-dmg (appdmg) makes its scratch image with fs-temp in os.tmpdir() and
+  # hdiutil works next to it. Nightly-next run 48981756705 (2026-12-12) lost a
+  # notarized build to `hdiutil create <runner temp>/E5QKVS8.dmg -ov -fs APFS
+  # ...: create failed - Directory not empty` on the DMG around the stapled
+  # app, 5 minutes after the same step passed in that job; that TMPDIR was the
+  # runner's shared _work/_temp, which other steps and the host's disk passes
+  # also walk and write. Each attempt now gets its own new, empty TMPDIR inside
+  # this script's private temp dir, so nothing else shares that directory, and
+  # a failure prints what was in it and what was attached. One more attempt on
+  # a fresh dir stays as a stopgap until a recurrence's diagnostics name the
+  # writer.
+  if ! create_dmg_attempt "$app" "$work"; then
+    echo "::warning title=nightly DMG::create-dmg failed once for $app; trying again on an empty work dir and a new TMPDIR"
     find "$work" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-    sleep 5
-    "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"
+    sleep "${CMUX_CREATE_DMG_RETRY_SECONDS:-5}"
+    create_dmg_attempt "$app" "$work"
   fi
   created="$(find "$work" -maxdepth 1 -name '*.dmg' -print -quit)"
   if [ -z "$created" ]; then

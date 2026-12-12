@@ -320,36 +320,79 @@ def _excerpt(payload: Any) -> str:
     return text if len(text) <= 300 else text[:300] + "..."
 
 
-class GitHub:
-    """Fetch only. A failed request raises rather than returning a default."""
+def rate_limit_refusal(status: int, headers: Any, body: bytes) -> str | None:
+    """"rate limited until HH:MMZ" when answer STATUS is GitHub's rate limit, never a permission refusal.
 
-    def __init__(self, repo: str, token: str | None) -> None:
+    cmux run 48988833293 (PR #81339, 2026-12-12 15:02Z) failed on "GET .../check-runs failed with HTTP 403":
+    an installation limit worded like a permission 403, so it was read as the PR's own red. A real 403
+    returns None and stays "failed with HTTP 403"."""
+    if status not in (403, 429):
+        return None
+    until = gh_http.limited_until(headers)
+    if until:
+        return f"rate limited until {until}"
+    lowered = body.lower()
+    if status == 429 or b"rate limit" in lowered or b"abuse" in lowered:
+        return "rate limited (GitHub named no reset)"
+    return None
+
+
+class GitHub:
+    """Fetch only. A failed request raises rather than returning a default.
+
+    `token` is the cmux-bot App's, with its own budget; a refused read (401, 403, 429) is asked once more as
+    `fallback_token` (github.token), so the repository's shared GITHUB_TOKEN pool is only the fallback. The
+    read token gives up on a named rate limit at once (rate_budget_s 0); only the last token waits it out."""
+
+    REFUSED = (401, 403, 429)
+
+    def __init__(self, repo: str, token: str | None, fallback_token: str | None = None) -> None:
         self.repo = repo
         self.token = token
+        self.fallback_token = fallback_token if fallback_token and fallback_token != token else None
 
     def get(self, path: str) -> Any:
+        tokens = [self.token] + ([self.fallback_token] if self.fallback_token else [])
+        for index, token in enumerate(tokens):
+            last = index == len(tokens) - 1
+            status, body = self._read(path, token, RATE_LIMIT_WAIT_S if last else 0.0)
+            if status < 400:
+                try:
+                    return json.loads(body.decode("utf-8"))
+                except json.JSONDecodeError as error:
+                    raise DriftCheckError(f"GET {path} failed: {error}") from error
+            text = body.decode("utf-8", "replace")[:300]
+            if not last and status in self.REFUSED:
+                print(f"GET {path} refused on the read token (HTTP {status}); asking again with the workflow token")
+                continue
+            limited = rate_limit_refusal(status, self._headers, body)
+            if limited:
+                raise DriftCheckError(
+                    f"GET {path} {limited} (HTTP {status}): GitHub never served this read, so nothing was "
+                    f"reconciled; rerun after the reset. Not a permission refusal: {text}"
+                )
+            raise DriftCheckError(f"GET {path} failed with HTTP {status}: {text}")
+        raise AssertionError("unreachable")
+
+    _headers: Any = None
+
+    def _read(self, path: str, token: str | None, rate_budget_s: float) -> tuple[int, bytes]:
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "cmux-required-checks-drift",
         }
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(API + path, headers=headers, method="GET")
         # Through gh_http: cmux#79672's PR run (48976409048) went red on one 403 "API rate limit exceeded for
         # installation" that reset 5 min later. A rate limit that names its end is waited out within
         # RATE_LIMIT_WAIT_S (the job's timeout-minutes is 10); only a refusal that outlasts it is a failure.
         try:
-            status, body, _ = gh_http.request(request, 30, rate_budget_s=RATE_LIMIT_WAIT_S)
+            status, body, self._headers = gh_http.request(request, 30, rate_budget_s=rate_budget_s)
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
-        if status >= 400:
-            text = body.decode("utf-8", "replace")[:300]
-            raise DriftCheckError(f"GET {path} failed with HTTP {status}: {text}")
-        try:
-            return json.loads(body.decode("utf-8"))
-        except json.JSONDecodeError as error:
-            raise DriftCheckError(f"GET {path} failed: {error}") from error
+        return status, body
 
     def branch_rules(self, branch: str) -> Any:
         return self.get(f"/repos/{self.repo}/rules/branches/{urllib.parse.quote(branch)}")
@@ -411,7 +454,9 @@ def main() -> int:
     if not repo:
         print("FAIL: set GH_REPO (or GITHUB_REPOSITORY) to the owner/name to reconcile")
         return 1
-    github = GitHub(repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+    github = GitHub(
+        repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"), os.environ.get("GH_FALLBACK_TOKEN")
+    )
     try:
         live = contexts_from_rules(github.branch_rules(BRANCH))
         reported = {sha: github.reported_on(sha) for sha in github.merged_heads(BRANCH, MERGED_PULL_SAMPLE)}
