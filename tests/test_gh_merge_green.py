@@ -1492,12 +1492,27 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("review receipt", result.stderr)
 
-    def test_main_does_not_need_a_review_receipt(self):
+    def test_every_base_needs_a_review_receipt(self):
+        """2026-12-12: cmux-infra#6626 merged into main at 73a12743 with no review verdict at all: its
+        router-review got no reviewer slot, the chain went on, and the receipt gate ran only into
+        feat-cmux-next. A head merges into any base only with an independent SHIP for that exact head."""
+        old = reviews_fixture((f"Review (subagent, correctness first): SHIP at {'b' * 40}", "2026-10-21T05:00:00Z"))
+        for base in ("main",):
+            for name, reviews in (("none", reviews_fixture()), ("an older head", old)):
+                with self.subTest(base=base, receipt=name), tempfile.TemporaryDirectory() as directory:
+                    marker = Path(directory) / "merged"
+                    result = self.run_helper(directory, marker, full=False, base=base, reviews=reviews)
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertFalse(marker.exists())
+                    self.assertIn("no SHIP review receipt", result.stderr)
+
+    def test_main_merges_on_a_receipt_for_the_head(self):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "merged"
-            result = self.run_helper(directory, marker, full=False, base="main", reviews=reviews_fixture())
+            result = self.run_helper(directory, marker, full=False, base="main")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
+            self.assertIn("review receipt", result.stderr)
 
     def test_a_test_run_without_the_reviews_fixture_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
