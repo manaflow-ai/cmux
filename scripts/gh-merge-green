@@ -218,7 +218,10 @@ gh() {
     "$gh_bin" "$@" 2>"$errors" || status=$?
     pause=$((busy_pause << tries))
     # In a CI job, a pause that would run past the job's end (JOB_END_EPOCH) gives up instead.
-    if [ "$status" -ne 0 ] && [ "$tries" -lt 4 ] && grep -Eq 'login request slots.*stayed busy' "$errors" &&
+    # The gh-quota shim's hub wait expiring (exit 75, "is still running this call") means gh never ran: the call
+    # was not judged in time, so it is asked again like a busy slot (cmux#81680's final merge, 2026-12-12).
+    if [ "$status" -ne 0 ] && [ "$tries" -lt 4 ] &&
+        grep -Eq 'login request slots.*stayed busy|gh-quota: the gh hub .* is still running this call' "$errors" &&
         { [ -z "${JOB_END_EPOCH:-}" ] || [ $(($(date +%s) + pause + 90)) -lt "$JOB_END_EPOCH" ]; }; then
       sleep "$pause"
       tries=$((tries + 1))
@@ -1653,7 +1656,8 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
   else
     merge_error=$(cat "$merge_error_file")
     rm -f "$merge_error_file"
-    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | head -n 1 || true)
+    # The shim's own progress notes ("gh-quota: waiting up to 80s for the gh hub ...") are not gh's reason.
+    merge_reason=$(grep -v '^[[:space:]]*$' <<<"$merge_error" | grep -Ev '^gh-quota: (waiting up to|still waiting on)' | head -n 1 || true)
     refuse_with_details \
       "not merged: gh pr merge refused $ref at $sha: ${merge_reason:-no error text}" \
       "$merge_error" \
