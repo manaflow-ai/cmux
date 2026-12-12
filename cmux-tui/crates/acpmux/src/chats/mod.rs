@@ -86,6 +86,10 @@ struct State {
     watch_errors: Vec<String>,
     /// The sequence number of the last published change (0: none yet).
     seq: u64,
+    /// A chat appeared since the cache was last written (``CACHE_SAVE_EVERY``).
+    cache_dirty: bool,
+    /// When the cache was last written.
+    cache_saved_at: Option<std::time::Instant>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -116,6 +120,8 @@ impl ChatService {
                 watcher: None,
                 watch_errors: Vec::new(),
                 seq: 0,
+                cache_dirty: false,
+                cache_saved_at: None,
             }),
             changes,
             watching: Mutex::new((0, HashMap::new())),
@@ -125,7 +131,7 @@ impl ChatService {
         service.rewatch();
         let mut state = lock(&service.state);
         state.index.rescan_all();
-        service.save(&state.index);
+        service.save_cache(&mut state);
         state.index.take_structural_change();
         drop(state);
         service.start_text();
@@ -492,7 +498,7 @@ impl ChatService {
         state.settings_refused = settings_refused;
         state.watch_errors = errors;
         let old = std::mem::replace(&mut state.watcher, watcher);
-        self.save(&state.index);
+        self.save_cache(&mut state);
         state.index.take_structural_change();
         self.publish(&mut state, changes);
         drop(state);
@@ -523,10 +529,15 @@ impl ChatService {
             }
         }
         changes.extend(state.index.paths_changed(paths));
-        // The cache keeps read offsets with their counts, so a restart is
-        // correct from any saved state; save only when the chat set changed.
-        if state.index.take_structural_change() {
-            self.save(&state.index);
+        // The cache keeps read offsets with their counts, so a restart is correct from any saved
+        // state: a chat that appeared since the last write is scanned again at the next start. So a
+        // new chat waits for the timed write (every ``CACHE_SAVE_EVERY``), however fast agents start
+        // chats; a chat gone leaves the cache at once, as its text leaves `text-v2.bin`.
+        state.cache_dirty |= state.index.take_structural_change();
+        let gone = changes.iter().any(|change| matches!(change, ChatChange::Removed { .. }));
+        let due = gone || state.cache_saved_at.is_none_or(|at| at.elapsed() >= CACHE_SAVE_EVERY);
+        if state.cache_dirty && due {
+            self.save_cache(&mut state);
         }
         self.publish(&mut state, changes);
     }
@@ -575,6 +586,13 @@ impl ChatService {
         let _ = self.changes.send(Arc::new(numbered));
     }
 
+    /// Writes the cache and starts its ``CACHE_SAVE_EVERY`` over.
+    fn save_cache(&self, state: &mut State) {
+        self.save(&state.index);
+        state.cache_dirty = false;
+        state.cache_saved_at = Some(std::time::Instant::now());
+    }
+
     fn save(&self, index: &ChatIndex) {
         let path = cache_path(&self.sources);
         // Not under a lost home (`config::mark_home_lost`): it may be another daemon's now.
@@ -604,6 +622,12 @@ impl ChatService {
 fn recorded_roots_path(sources: &ChatSources) -> PathBuf {
     sources.acpmux_home.join("chat-roots.json")
 }
+
+/// The cache (`chat-index/v1.json`, about 23.5 MB at 2026-12-06's thousands of chats) is rewritten
+/// whole, synced, on each write: at most this often while new chats appear. Written on every new
+/// chat, one daemon dirtied 8.6 GB of file-backed memory in an hour (2.4 MB/s, a macOS "disk writes"
+/// report, NIGHTLY 2026-12-06 17:16-18:15), and every running build's daemon writes its own copy.
+const CACHE_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn cache_path(sources: &ChatSources) -> PathBuf {
     sources.acpmux_home.join("chat-index/v1.json")
@@ -768,3 +792,7 @@ mod follow_bench;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "parse_key_tests.rs"]
 mod parse_key_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "cache_save_tests.rs"]
+mod cache_save_tests;
