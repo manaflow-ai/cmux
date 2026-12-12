@@ -17,8 +17,10 @@ extension SidebarListViewComponents {
     /// A row view that leaves the list parks hidden in place: taking it out of the window and adding
     /// it back on each scroll realization re-registered its controls' constraints and window state
     /// (16% of the main thread while scrolling 1,000 rows, perf round 2). A view in another superview
-    /// (a lift) leaves it, and a view the pool evicts leaves the list.
+    /// (a lift) leaves it, and a view the pool evicts leaves the list. The row whose tile holds a held drag's press
+    /// stays as it is (`keepsHeldPress`): hidden, its tile got no more of that press.
     func recycle(_ view: SidebarRowView) {
+        if keepsHeldPress(view) { return }
         release(view)
         if view.superview === self { view.isHidden = true } else { view.removeFromSuperview() }
         for evicted in rowPool.put(view) where evicted.superview === self { evicted.removeFromSuperview() }
