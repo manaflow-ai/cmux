@@ -243,3 +243,51 @@ async fn reload_refuses_a_config_the_daemon_would_not_start_with() {
     assert!(refused.contains("wireguardStatic.listen"), "{refused}");
     assert_eq!(hub.config.read().await.session.memory_mb, None, "the refused file applied");
 }
+
+/// A preset the daemon saves while a reload reads config.json stays: the reload read the file
+/// without the config lock and then replaced every preset with its copy, so a Chief brain's
+/// presets, installed as the daemon started while the first ACP Registry fetch reloaded, were
+/// dropped (and the next save wrote the shortened list back): every Chief turn then failed with
+/// "a preset needs harness". Saves race reloads here; none may be lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn presets_saved_while_a_reload_reads_the_file_are_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config.json");
+    let mut config = Config {
+        path: Some(path.clone()),
+        profile_sources: ProfileSources::none(),
+        ..Config::default()
+    };
+    let profile = json!({"kind": "claude-stdio", "argv": ["true"]});
+    config.harnesses.insert("claude".into(), serde_json::from_value(profile).unwrap());
+    config.save().unwrap();
+    config.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&config.store, root.path()).unwrap();
+    let hub = Hub::new(config, store);
+    *hub.probe_only.lock().unwrap() = Some(Default::default());
+
+    const COUNT: usize = 30;
+    let saver = {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            for i in 0..COUNT {
+                let mut cfg = hub.config.write().await;
+                let preset = json!({"harness": "claude"});
+                cfg.presets.insert(format!("p{i}"), serde_json::from_value(preset).unwrap());
+                cfg.save().unwrap();
+                drop(cfg);
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        })
+    };
+    while !saver.is_finished() {
+        // A reload that met saves on every read says so; the next one tries again.
+        let _ = hub.reload_catalog().await;
+    }
+    saver.await.unwrap();
+    hub.reload_catalog().await.unwrap();
+    let cfg = hub.config.read().await;
+    for i in 0..COUNT {
+        assert!(cfg.presets.contains_key(&format!("p{i}")), "preset p{i} was lost by a reload");
+    }
+}

@@ -19,19 +19,40 @@ impl Hub {
         // invalid/missing file never replaces the last accepted configuration.
         // Nor does one the daemon would refuse to start with (`config/start_check.rs`): the next
         // restart would leave the daemon down, so the refusal is said now, to whoever reloaded.
-        let mut next = tokio::task::spawn_blocking(move || {
-            std::fs::metadata(&path)?;
-            let next = crate::config::Config::load_from_with(&path, &sources)?;
-            next.start_refusal()
-                .map_err(|e| e.context("the acpmux daemon would refuse to start with it"))?;
-            anyhow::Ok(next)
-        })
-        .await
-        .map_err(|e| RpcError::internal(e.to_string()))?
-        // With every cause (`{:#}`): the refusal's reason is the innermost one.
-        .map_err(|e| RpcError::invalid_params(format!("reload config: {e:#}")))?;
+        // The disk read runs without the config lock, and a preset or default saved meanwhile
+        // (a Chief brain installs its presets as the daemon starts, while the first ACP Registry
+        // fetch reloads) is not in the copy it read: applied, the copy dropped those presets, the
+        // next save wrote the shortened list back, and every Chief turn failed with "a preset
+        // needs harness". A save in between reads the file again.
+        let mut attempts = 0;
+        let (mut next, current) = loop {
+            let saves = self.config.read().await.saved.saves();
+            let (path, sources) = (path.clone(), sources.clone());
+            let next = tokio::task::spawn_blocking(move || {
+                std::fs::metadata(&path)?;
+                let next = crate::config::Config::load_from_with(&path, &sources)?;
+                next.start_refusal()
+                    .map_err(|e| e.context("the acpmux daemon would refuse to start with it"))?;
+                anyhow::Ok(next)
+            })
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?
+            // With every cause (`{:#}`): the refusal's reason is the innermost one.
+            .map_err(|e| RpcError::invalid_params(format!("reload config: {e:#}")))?;
+            let current = self.config.write().await;
+            if current.saved.saves() == saves {
+                break (next, current);
+            }
+            attempts += 1;
+            if attempts == 20 {
+                return Err(RpcError::internal(
+                    "reload config: config.json kept changing while it was read; reload again",
+                ));
+            }
+        };
         let (harnesses, default_harness, retained) = {
-            let mut current = self.config.write().await;
+            // The write lock taken with the read it checked, released at the end of this block.
+            let mut current = current;
             let mut retained = Vec::new();
             for session in self.sessions.lock().unwrap().values() {
                 let name = session.read_meta(|m| m.harness.clone());

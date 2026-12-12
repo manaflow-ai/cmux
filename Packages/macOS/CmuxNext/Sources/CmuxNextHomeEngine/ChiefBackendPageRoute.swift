@@ -42,7 +42,10 @@ package final class ChiefBackendPageRoute: PageProvider {
                 return ["id": .string(try await harnesses.addChiefBackend(backend))]
             case Self.prefix + "doctor":
                 guard let id = params["id"]?.stringValue, !id.isEmpty else { throw PageError.invalidParams("id is required") }
-                return try await harnesses.doctorChiefBackend(id: id, extra: params["chief"]?.stringValue.flatMap { $0.isEmpty ? nil : ["chief": true, "chiefId": $0] as [String: any Sendable] } ?? ["chief": true])
+                let report = try await harnesses.doctorChiefBackend(id: id, extra: params["chief"]?.stringValue.flatMap { $0.isEmpty ? nil : ["chief": true, "chiefId": $0] as [String: any Sendable] } ?? ["chief": true])
+                guard report["ok"]?.boolValue != true else { return report }
+                // Codex's app-server fails the ACP doctor by protocol alone (``ChiefDoctorCheck``).
+                return ChiefDoctorCheck.report(report, profile: (try? await harnesses.harnessList())?["harnesses"]?[id])
             default:
                 throw PageError.unknownOp(op)
             }

@@ -12,11 +12,11 @@ use std::sync::{Arc, Mutex};
 /// (`Config::on_disk_value`). Shared by the clones of a loaded config. None: no file was read
 /// (none was there, or the config was built in code).
 #[derive(Clone, Default)]
-pub struct SavedBase(Arc<Mutex<Option<Value>>>);
+pub struct SavedBase(Arc<Mutex<Option<Value>>>, Arc<std::sync::atomic::AtomicU64>);
 
 impl SavedBase {
     pub(super) fn new(base: Option<Value>) -> Self {
-        Self(Arc::new(Mutex::new(base)))
+        Self(Arc::new(Mutex::new(base)), Arc::default())
     }
 
     fn get(&self) -> Option<Value> {
@@ -25,6 +25,14 @@ impl SavedBase {
 
     fn set(&self, base: Value) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(base);
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// How many saves this process has made through this config. A catalog reload compares it
+    /// before its disk read and under the write lock: a save in between means the copy it read
+    /// lacks what that save wrote (`hub/catalog_reload.rs`).
+    pub fn saves(&self) -> u64 {
+        self.1.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
