@@ -4,13 +4,16 @@
 #
 #   scripts/cmux-next/nightly-app-ffi-tip-pin.sh
 #   scripts/cmux-next/nightly-app-ffi-tip-pin.sh --rev REV --check-only
+#   scripts/cmux-next/nightly-app-ffi-tip-pin.sh --rev REV --check-source-plan
 #
 # --check-only (with --rev, a commit other than HEAD) writes nothing, waits for nothing and builds nothing: exit 0
 # when REV's pin is already its FFI sources' release or that release is published, else 1. request-nightly-next.sh's
 # ffi_pin_current asks it, so a commit is promoted once a published release carries its FFI sources (run 47244232364,
 # 2026-12-04, was a commit the promotion's older, pin-only check would have refused while its release had been out
 # for 13 minutes). The nightly build itself does not stay red when that release is still missing: it compiles
-# CCmuxAppFFI from the checkout (below). Promotion does not start that compile.
+# CCmuxAppFFI from the checkout (below). --check-source-plan proves the selected checkout has the exact FFI
+# inputs and the from-source path is enabled. It does not fetch releases, build, repin or report a compile pass;
+# the nightly still compiles/links and reruns the FFI op-pin guard before publication.
 #
 # Why: app-build-release.sh refuses a nightly whose pinned CCmuxAppFFI is behind a merged FFI op the app calls
 # (check_app_ffi_ops.py --check-modified, cmux#72903: Nightly linked an old fallback_op after #72273 merged). The
@@ -49,12 +52,13 @@
 # CMUX_SWIFTPM_ARTIFACT_STORE (tests: the checksum-keyed store; unset uses the host's).
 set -euo pipefail
 
-rev=HEAD check_only=0
+rev=HEAD check_only=0 source_plan=0
 while (( $# )); do
   case "$1" in
     --rev) rev="${2:?--rev needs a commit}"; shift ;;
     --check-only) check_only=1 ;;
-    *) echo "usage: $0 [--rev REV] [--check-only]" >&2; exit 2 ;;
+    --check-source-plan) check_only=1; source_plan=1 ;;
+    *) echo "usage: $0 [--rev REV] [--check-only | --check-source-plan]" >&2; exit 2 ;;
   esac
   shift
 done
@@ -62,6 +66,13 @@ done
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+if (( source_plan )); then
+  [[ "${CMUX_NIGHTLY_APP_FFI_FROM_SOURCE:-1}" != 0 ]] || { echo "app FFI tip pin: from-source build disabled" >&2; exit 1; }
+  # The FFI input inventory is derived from this checkout, not arbitrary historical trees.
+  [[ "$(git rev-parse --verify "$rev^{commit}")" == "$(git rev-parse HEAD)" ]] || { echo "app FFI tip pin: source plan requires the selected checkout" >&2; exit 1; }
+  git cat-file -e "$rev:scripts/cmux-next/build-app-ffi.sh" || { echo "app FFI tip pin: selected commit has no FFI builder" >&2; exit 1; }
+  git cat-file -e "$rev:cmux-tui/crates/cmux-app-ffi/Cargo.toml" || { echo "app FFI tip pin: selected commit has no FFI crate" >&2; exit 1; }
+fi
 asset=CCmuxAppFFI.xcframework.zip
 pin_file=Packages/macOS/CmuxNext/app-ffi-pin.json
 manifest=Packages/macOS/CmuxNext/Package.swift
@@ -204,9 +215,15 @@ PY
 }
 
 specs=()
-while IFS= read -r path; do specs+=("$path"); done < <(bash scripts/cmux-next/check-app-ffi-pin.sh --list-inputs)
-while IFS= read -r path; do specs+=(":(exclude,literal)$path"); done < <(bash scripts/cmux-next/check-app-ffi-pin.sh --list-excluded)
+# Capture command status: process substitution can hide an input-discovery failure and leave a partial list.
+inputs="$(bash scripts/cmux-next/check-app-ffi-pin.sh --list-inputs)" || { echo "error: cannot discover FFI inputs" >&2; exit 1; }
+if (( source_plan )); then
+  grep -Fxq cmux-tui/crates/cmux-app-ffi <<<"$inputs" || { echo "error: FFI input inventory omits the root crate" >&2; exit 1; }
+fi
+while IFS= read -r path; do [[ -z "$path" ]] || specs+=("$path"); done <<<"$inputs"
 (( ${#specs[@]} > 0 )) || { echo "error: check-app-ffi-pin.sh --list-inputs named no FFI inputs" >&2; exit 1; }
+excluded="$(bash scripts/cmux-next/check-app-ffi-pin.sh --list-excluded)" || { echo "error: cannot discover excluded FFI inputs" >&2; exit 1; }
+while IFS= read -r path; do [[ -z "$path" ]] || specs+=(":(exclude,literal)$path"); done <<<"$excluded"
 
 # A shallow checkout's oldest commit looks like it added every file, so a last change found there is deepened past.
 # One bounded fetch does it: commits and trees only (--filter=blob:none, the path walk reads no file) back to a date
@@ -243,6 +260,11 @@ else
 fi
 if [[ "$pinned" == "$last" ]]; then
   echo "app FFI tip pin: the tree already pins cmux-app-ffi-$last, the release of HEAD's FFI sources"
+  exit 0
+fi
+
+if (( source_plan )); then
+  echo "app FFI tip pin: exact source plan for $rev (FFI inputs at $last); its nightly must build or verify a compatible release and rerun the op-pin check"
   exit 0
 fi
 
