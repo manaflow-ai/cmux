@@ -650,7 +650,24 @@ test("Vercel AI Gateway connects through Models without offering a fictitious CL
   const gateway = { ...pi, id: "vercel-ai-gateway", name: "Vercel AI Gateway" };
   let settings = 0;
   root = createRoot(host);
-  await act(async () => root!.render(<ModelPicker catalog={[claude, gateway]} harness="claude" model="opus" label="Opus" efforts={[]} recents={[]} onLand={()=>{}} onCombo={()=>{}} onHarness={()=>{}} onEffort={()=>{}} onAddAgent={()=>settings++} quick={{}}/>));
+  await act(async () =>
+    root!.render(
+      <ModelPicker
+        catalog={[claude, gateway]}
+        harness="claude"
+        model="opus"
+        label="Opus"
+        efforts={[]}
+        recents={[]}
+        onLand={() => {}}
+        onCombo={() => {}}
+        onHarness={() => {}}
+        onEffort={() => {}}
+        onAddAgent={() => settings++}
+        quick={{}}
+      />,
+    ),
+  );
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
   const doc = dom.window.document;
@@ -658,8 +675,10 @@ test("Vercel AI Gateway connects through Models without offering a fictitious CL
   await settle();
   const menu = doc.querySelector('.acpmux-cols [role="listbox"]')!;
   expect(menu.textContent).not.toContain("Install");
-  const connect=[...menu.querySelectorAll<HTMLElement>('[role="button"]')].find(b=>/connect/i.test(b.textContent??""));
+  const connect = [...menu.querySelectorAll<HTMLElement>('[role="button"]')].find((b) =>
+    /connect/i.test(b.textContent ?? ""),
+  );
   expect(connect).toBeDefined();
-  await act(async()=>connect!.click());
+  await act(async () => connect!.click());
   expect(settings).toBe(1);
 });

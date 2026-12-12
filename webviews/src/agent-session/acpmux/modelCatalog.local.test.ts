@@ -472,8 +472,8 @@ test("OpenCode aliases keep provider-qualified models and their own reasoning ch
       buildPickerCatalog({
         catalog: BUNDLED_MODEL_CATALOG,
         acpmux: [
-          { id: "opencode", models, topModels: models.map((m) => m.id) },
-          { id, models: own, topModels: own.length ? own.map((m) => m.id) : undefined },
+          { id: "opencode", name: "OpenCode", models, topModels: models.map((m) => m.id) },
+          { id, name: id, models: own, topModels: own.length ? own.map((m) => m.id) : undefined },
         ],
       }).harnesses.find((h) => h.id === id)!.models;
     expect(picker([]).map((m) => m.id)).toEqual([model]);

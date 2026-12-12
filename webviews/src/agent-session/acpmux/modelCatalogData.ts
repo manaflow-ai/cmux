@@ -480,6 +480,9 @@ export function buildPickerCatalog({
     const own = row.models.filter((model) => belongs(model.id));
     const source = own.length || row.topModels !== undefined || !shared ? row : shared;
     const models = source === row ? own : source.models.filter((model) => belongs(model.id));
+    // Named, non-OpenCode profiles may report native ids. Keep their explicit
+    // unqualified choices, but never borrow a different provider's ids.
+    if (!models.length && row.models.some((model) => !model.id.includes("/") && !isDefaultChoice(model))) return row;
     if (!models.length && !row.models.length && row.topModels === undefined) return row;
     return { ...row, models, topModels: source.topModels?.filter(belongs) ?? models.map((model) => model.id) };
   });
@@ -626,11 +629,6 @@ function catalogHarness(harness: CatalogHarness, members: AcpmuxHarness[], join:
     models.push(probedModel(probe, harness.id, join));
   }
   addSessionModels(sessionMenu(live, chosen, runs), harness.id, listed, join, probed, runs, hiddenReleases, models);
-  if (harness.id === "openrouter" || harness.id === "github-copilot") {
-    for (let i = models.length - 1; i >= 0; i--) {
-      if (!models[i]!.id.startsWith(harness.id + "/")) models.splice(i, 1);
-    }
-  }
   const releases = models.filter((model) => listed.some((pinned) => pinned.id === model.id));
   const offered = foldAliases(models, releases, runs, reported, join, (release, alias) =>
     aliasRow(listed, release, alias, harness.id, probed, join),
@@ -982,6 +980,12 @@ function addSessionModels(
   if (current) choices.push({ id: current });
   for (const choice of choices) {
     if (!choice.id) continue;
+    if (
+      (harnessId === "openrouter" || harnessId === "github-copilot") &&
+      choice.id.includes("/") &&
+      !choice.id.startsWith(harnessId + "/")
+    )
+      continue;
     const existing = models.find((model) => model.id === choice.id);
     if (existing) {
       // The running session can receive its provider's new list before the background probe.
@@ -1188,7 +1192,7 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
 }
 
 function familyOf(entry: AcpmuxHarness): string {
-  return entry.family ?? (entry.id === "github-copilot" ? entry.id : agentKey(entry.id) ?? entry.id);
+  return entry.family ?? (entry.id === "github-copilot" ? entry.id : (agentKey(entry.id) ?? entry.id));
 }
 
 function isCatalogHarness(value: unknown): value is CatalogHarness {

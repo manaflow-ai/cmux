@@ -94,7 +94,13 @@ const settle = () => act(async () => await new Promise((resolve) => setTimeout(r
 const doc = () => dom.window.document;
 
 /** acpmux's harness list as a dev build reported it (personal and internal routes removed). */
-const acpmux = (fixture as unknown as { catalog: AcpmuxSnapshot["catalog"] }).catalog;
+// The captured OpenCode menu under Copilot contains only other providers.
+// Add one qualified choice to exercise a real Copilot pick beside those decoys.
+const acpmux = (fixture as unknown as { catalog: AcpmuxSnapshot["catalog"] }).catalog.map((entry) => {
+  if (entry.id !== "github-copilot") return entry;
+  const model = { id: "github-copilot/gemini-4-neon", name: "Gemini 4 Neon" };
+  return { ...entry, models: [...entry.models, model], topModels: [...(entry.topModels ?? []), model.id] };
+});
 
 /** The picker's harness entries as the composer makes them from `catalog` (ComposerPickers). */
 async function pickerEntries(catalog?: ModelCatalog) {
@@ -303,7 +309,7 @@ const CASES: Case[] = [
   {
     query: "copilot neon",
     harness: /^github-copilot$/,
-    model: /gemini-4-neon$/,
+    model: /^github-copilot\/gemini-4-neon$/,
     effort: null,
     why: "harness word picks that harness",
   },
@@ -316,7 +322,13 @@ const CASES: Case[] = [
     why: "harness and model; the chat's level carries",
   },
   // Pi serves Opus 5.5 under several ids (direct and through other routes): any of them.
-  { query: "pi opus 5.5", harness: /^pi$/, model: /claude-opus-5[.-]5$/, effort: null, why: "router named by its harness" },
+  {
+    query: "pi opus 5.5",
+    harness: /^pi$/,
+    model: /claude-opus-5[.-]5$/,
+    effort: null,
+    why: "router named by its harness",
+  },
   // A level the model does not list: listed at its nearest level rather than an empty list.
   {
     query: "opus 4.5 max",
@@ -483,13 +495,27 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
       label: "a fork pick held at Medium without Fast, then a typed Fast",
       chat: forkHolding({ ...SOL_HELD, effort: "medium" }),
       query: "gpt 6.2 sol fast",
-      want: { level: LEVEL.medium, fast: true, harness: /^codex/, model: /^gpt-6\.2-sol$/, effort: "medium", landsFast: true },
+      want: {
+        level: LEVEL.medium,
+        fast: true,
+        harness: /^codex/,
+        model: /^gpt-6\.2-sol$/,
+        effort: "medium",
+        landsFast: true,
+      },
     },
     {
       label: "a fork pick held at Medium with Fast, then a typed level (Fast stays)",
       chat: forkHolding({ ...SOL_HELD, effort: "medium", fast: true }),
       query: "gpt 6.2 sol high",
-      want: { level: LEVEL.high, fast: true, harness: /^codex/, model: /^gpt-6\.2-sol$/, effort: "high", landsFast: true },
+      want: {
+        level: LEVEL.high,
+        fast: true,
+        harness: /^codex/,
+        model: /^gpt-6\.2-sol$/,
+        effort: "high",
+        landsFast: true,
+      },
     },
   ];
   for (const { label, chat, query, want } of cases)
@@ -529,7 +555,7 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
     expect(effort, JSON.stringify(landed)).toBe("xhigh");
   });
 
-  test('a level picked by hand under the query beats the typed one, also after a space is typed', async () => {
+  test("a level picked by hand under the query beats the typed one, also after a space is typed", async () => {
     const landed = await openPicker(undefined, forkHolding({ ...NEON_HELD, effort: "medium" }));
     await type("neon xhigh");
     await clickSetting("medium");
@@ -541,7 +567,10 @@ describe("a typed level or Fast over a model the chat runs or holds", () => {
     const before = landed.length;
     await pressReturn();
     // Return lands nothing new: Medium already landed.
-    expect(landed.slice(before).filter((pick) => pick.kind === "combo"), JSON.stringify(landed)).toEqual([]);
+    expect(
+      landed.slice(before).filter((pick) => pick.kind === "combo"),
+      JSON.stringify(landed),
+    ).toEqual([]);
   });
 
   // Guards (pass on 0f3d7d6ba45a too, fail on e4ff738c006e): the Fast switch and a provider pick already
@@ -776,13 +805,22 @@ describe("one value for what the settings column shows and lands", () => {
     const before = landed.length;
     await pressReturn();
     const after = landed.slice(before);
-    expect(after.some((pick) => "effort" in pick && pick.effort === "high"), context).toBe(false);
-    expect(after.some((pick) => "model" in pick && pick.model === "gpt-6.2-sol"), context).toBe(true);
+    expect(
+      after.some((pick) => "effort" in pick && pick.effort === "high"),
+      context,
+    ).toBe(false);
+    expect(
+      after.some((pick) => "model" in pick && pick.model === "gpt-6.2-sol"),
+      context,
+    ).toBe(true);
   });
 
   test("a provider pick, then the running provider again, lands the running provider", async () => {
     const chat = { ...deepseekChat(), model: "opencode/deepseek-v4-pro" };
-    const landed = await openPicker(undefined, { ...chat, effort: { levels: ["low", "medium", "high"], current: "medium" } });
+    const landed = await openPicker(undefined, {
+      ...chat,
+      effort: { levels: ["low", "medium", "high"], current: "medium" },
+    });
     await type("deepseek v4 pro");
     await clickSetting("OpenRouter");
     expect(lastCombo(landed), JSON.stringify(landed)).toMatchObject({ model: "openrouter/deepseek/deepseek-v4-pro" });
@@ -829,10 +867,22 @@ describe("a harness that is signed out or needs setup in search", () => {
         name: "Claude Code",
         models: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", efforts: ["low", "medium", "high", "xhigh"] }],
       },
-      { id: "antigravity", name: "Antigravity", family: "antigravity", models: [{ id: "default", name: "default (agent's choice)" }] },
+      {
+        id: "antigravity",
+        name: "Antigravity",
+        family: "antigravity",
+        models: [{ id: "default", name: "default (agent's choice)" }],
+      },
       { id: "gemini", name: "Gemini CLI", family: "gemini", models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }] },
       ...(opencode
-        ? [{ id: "opencode", name: "OpenCode", family: "opencode", models: [{ id: "google/gemini-4-neon", name: "Gemini 4 Neon" }] }]
+        ? [
+            {
+              id: "opencode",
+              name: "OpenCode",
+              family: "opencode",
+              models: [{ id: "google/gemini-4-neon", name: "Gemini 4 Neon" }],
+            },
+          ]
         : []),
     ],
   });
@@ -843,9 +893,11 @@ describe("a harness that is signed out or needs setup in search", () => {
     expect(highlighted(), listed().join("\n")).toMatchObject({ family: "opencode", id: "google/gemini-4-neon" });
     await pressReturn();
     // A chat start on OpenCode's Neon (the level the query named, as a harness that lists no levels lands it).
-    expect(landed.map((pick) => (pick.kind === "combo" ? { kind: pick.kind, harness: pick.harness, model: pick.model } : pick))).toEqual([
-      { kind: "combo", harness: "opencode", model: "google/gemini-4-neon" },
-    ]);
+    expect(
+      landed.map((pick) =>
+        pick.kind === "combo" ? { kind: pick.kind, harness: pick.harness, model: pick.model } : pick,
+      ),
+    ).toEqual([{ kind: "combo", harness: "opencode", model: "google/gemini-4-neon" }]);
   });
 
   test("with its sign-in still unknown, legacy Gemini CLI's Neon comes after a ready harness's while Antigravity works", async () => {
@@ -855,17 +907,24 @@ describe("a harness that is signed out or needs setup in search", () => {
     await type("neon xhigh");
     expect(highlighted(), listed().join("\n")).toMatchObject({ family: "opencode", id: "google/gemini-4-neon" });
     await pressReturn();
-    expect(landed.map((pick) => (pick.kind === "combo" ? { kind: pick.kind, harness: pick.harness, model: pick.model } : pick))).toEqual([
-      { kind: "combo", harness: "opencode", model: "google/gemini-4-neon" },
-    ]);
+    expect(
+      landed.map((pick) =>
+        pick.kind === "combo" ? { kind: pick.kind, harness: pick.harness, model: pick.model } : pick,
+      ),
+    ).toEqual([{ kind: "combo", harness: "opencode", model: "google/gemini-4-neon" }]);
   });
 
   test("a chat that runs on Gemini CLI keeps its own Neon first", async () => {
     const { signedOut: _known, entries, ...chat } = neonTab(true);
-    const gemini = { id: "gemini", name: "Gemini CLI", family: "gemini", models: [
-      { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
-      { id: "gemini-4-neon", name: "Gemini 4 Neon" },
-    ] };
+    const gemini = {
+      id: "gemini",
+      name: "Gemini CLI",
+      family: "gemini",
+      models: [
+        { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+        { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+      ],
+    };
     const landed = await openPicker(undefined, {
       ...chat,
       harness: "gemini",
@@ -875,7 +934,10 @@ describe("a harness that is signed out or needs setup in search", () => {
     await type("neon xhigh");
     expect(highlighted(), listed().join("\n")).toMatchObject({ family: "gemini", id: "gemini-4-neon" });
     await pressReturn();
-    expect(landed.some((pick) => "harness" in pick && pick.harness === "opencode"), JSON.stringify(landed)).toBe(false);
+    expect(
+      landed.some((pick) => "harness" in pick && pick.harness === "opencode"),
+      JSON.stringify(landed),
+    ).toBe(false);
   });
 
   test("when only a signed-out harness lists the model, Return opens its sign-in, not a chat start", async () => {
@@ -890,9 +952,8 @@ describe("a harness that is signed out or needs setup in search", () => {
 describe("search words delivered with the catalog", () => {
   test("a level spelling, a mode spelling and a model's name the delivered catalog adds change what the menu finds", async () => {
     const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
-    const { receiveModelCatalog, modelCatalogStateForTests, resetModelCatalogForTests } = await import(
-      "../src/agent-session/acpmux/modelCatalogHost"
-    );
+    const { receiveModelCatalog, modelCatalogStateForTests, resetModelCatalogForTests } =
+      await import("../src/agent-session/acpmux/modelCatalogHost");
     const { searchWords: _bundled, ...bundled } = BUNDLED_MODEL_CATALOG as ModelCatalog & { searchWords?: unknown };
     const delivered = {
       ...bundled,
@@ -951,7 +1012,12 @@ describe("space-separated x high and mode fit on harnesses without efforts", () 
     await type("neon x high");
     expect(highlighted(), listed().join("\n")).toMatchObject({ family: "antigravity", id: "gemini-4-neon" });
     await pressReturn();
-    expect(landed.at(-1)).toMatchObject({ kind: "combo", harness: "antigravity", model: "gemini-4-neon", effort: "xhigh" });
+    expect(landed.at(-1)).toMatchObject({
+      kind: "combo",
+      harness: "antigravity",
+      model: "gemini-4-neon",
+      effort: "xhigh",
+    });
   });
 
   test("opus ultracode ranks Claude Code ahead of routers with no efforts and lands ultracode even when Claude efforts are unlisted", async () => {
@@ -976,6 +1042,11 @@ describe("space-separated x high and mode fit on harnesses without efforts", () 
     await type("opus ultracode");
     expect(highlighted(), listed().join("\n")).toMatchObject({ family: "claude", id: "claude-opus-5-5" });
     await pressReturn();
-    expect(landed.at(-1)).toMatchObject({ kind: "combo", harness: "claude", model: "claude-opus-5-5", effort: "ultracode" });
+    expect(landed.at(-1)).toMatchObject({
+      kind: "combo",
+      harness: "claude",
+      model: "claude-opus-5-5",
+      effort: "ultracode",
+    });
   });
 });
