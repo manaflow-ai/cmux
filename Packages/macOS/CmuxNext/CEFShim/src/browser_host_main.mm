@@ -74,6 +74,7 @@ constexpr int kFromCmux = 3;
 int g_to_cmux = -1;
 int g_fork_api = 0;
 uint32_t (*g_set_layer_hosting)(int, int) = nullptr;
+int (*g_set_transparent_background)(int, int) = nullptr;
 CefRefPtr<CefBrowser> g_browser;
 bool g_creating = false;
 bool g_closing = false;
@@ -203,6 +204,14 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     g_browser = browser;
     g_creating = false;
+    // Keep Chromium's pre-first-paint canvas see-through. The helper window
+    // is transparent, so the pane's existing blank ground stays visible until
+    // the document paints its own background. This is the same fork behavior
+    // used by the in-process CEF path and avoids exposing Chromium's white
+    // default during startup and navigation.
+    if (g_set_transparent_background) {
+      g_set_transparent_background(browser->GetIdentifier(), 1);
+    }
     ScheduleHosting();
   }
   void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
@@ -225,7 +234,16 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
     SendText(cmux_host::kTitle, title.ToString());
   }
-  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool, bool, bool) override { ScheduleHosting(); }
+  void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool, bool) override {
+    // Keep the page canvas transparent while a navigation has no painted
+    // document yet. This preserves the pane's existing blank ground through
+    // both the initial host handoff and later navigations. Restore Chromium's
+    // normal page background after the load completes.
+    if (g_set_transparent_background) {
+      g_set_transparent_background(browser->GetIdentifier(), is_loading ? 1 : 0);
+    }
+    ScheduleHosting();
+  }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int, const CefString&) override {
     cmux_host::Header h;
     h.kind = cmux_host::kRendererGone;
@@ -509,6 +527,7 @@ int main(int argc, char* argv[]) {
     return 65;
   }
   if (auto version = reinterpret_cast<int (*)()>(dlsym(RTLD_DEFAULT, "cmux_cef_api_version"))) g_fork_api = version();
+  g_set_transparent_background = reinterpret_cast<int (*)(int, int)>(dlsym(RTLD_DEFAULT, "cmux_tab_set_transparent_background"));
   g_set_layer_hosting = reinterpret_cast<uint32_t (*)(int, int)>(dlsym(RTLD_DEFAULT, "cmux_browser_set_layer_hosting"));
   if (g_fork_api < 26 || !g_set_layer_hosting) {
     SendText(cmux_host::kError, "Chromium fork API " + std::to_string(g_fork_api) + " has no layer hosting (needs 26)");
