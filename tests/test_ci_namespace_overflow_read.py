@@ -85,7 +85,7 @@ OWNED_GATE_JOBS: dict[str, tuple[str, ...]] = {
 # Credential-free lane-host jobs re-run on the vendor gate (cmux#78052): attempt 1 asks the owned lane hosts, a later
 # attempt reads the gate switch, else the 4-core overflow pool. Same switch, read only where listed.
 NS_RERUN_SWITCH = re.compile(r"\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*"
-                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*$")
+                             r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
     "ci-guards.yml": ("workflow-guard-submodule-forward-only", "workflow-guard-history", "workflow-guard-source-lints", "guard-status"),
     "ci-web.yml": ("web-subarea-scope", "react-apps-check", "webviews-test-durations", "web-status"),

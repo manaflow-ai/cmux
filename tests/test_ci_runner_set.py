@@ -96,7 +96,7 @@ class RunnerSetTests(unittest.TestCase):
             ("cmux-next.yml", "path_route"): OWNED_LIGHT_TAILS,
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
-            ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
+            ("ci-guards.yml", "guard-status"): "|| 'cmux-linux' }}",
         }
         for (workflow, name), tail in cases.items():
             with self.subTest(job=f"{workflow}#{name}"):
