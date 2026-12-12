@@ -15,6 +15,7 @@ const inference = { "cmux.cloud": { inference: { state: "available", offer: [] }
 test("cmux Cloud off by release flag: no Cloud machines, places or Move to Cloud", () => {
   expect(cloudMachinesFromReply(machines)).toHaveLength(1);
   expect(gatedPlaceModes(["local", "cloud"], true)).toEqual(["local", "cloud"]);
+  expect(gatedPlaceModes(["local", "auto", "cloud"], false)).toEqual(["local", "auto", "cloud"]);
   setExperimentSwitches({ cloudRelease: false });
   expect(cloudMachinesFromReply(machines)).toEqual([]);
   expect(gatedPlaceModes(["local", "cloud"], true)).toEqual([]);

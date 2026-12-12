@@ -166,8 +166,7 @@ fn auto_cloud_is_the_files_boolean_flat_or_nested_and_false_wins() {
     use super::auto_cloud_from_config_text as auto_cloud;
     assert_eq!(auto_cloud(""), None);
     assert_eq!(auto_cloud("{}"), None);
-    // AutoCloud is behind the labs.autoCloud flag: each file that turns it on has the flag on too.
-    assert_eq!(auto_cloud(r#"{"labs.autoCloud": true, "cloud": {"autoCloud": true}}"#), Some(true));
+    assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": true}}"#), Some(true));
     assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": false}}"#), Some(false));
     assert_eq!(
         auto_cloud(r#"{"labs.autoCloud": true, "cloud.autoCloud": true}"#),
@@ -200,19 +199,19 @@ fn auto_cloud_is_the_files_boolean_flat_or_nested_and_false_wins() {
 }
 
 #[test]
-fn auto_cloud_is_off_while_the_labs_flag_is_off() {
+fn auto_cloud_ignores_the_legacy_labs_flag() {
     use super::auto_cloud_from_config_text as auto_cloud;
-    assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": true}}"#), Some(false), "no labs flag");
-    assert_eq!(auto_cloud(r#"{"cloud.autoCloud": true}"#), Some(false), "flat, no labs flag");
+    assert_eq!(auto_cloud(r#"{"cloud": {"autoCloud": true}}"#), Some(true), "nested");
+    assert_eq!(auto_cloud(r#"{"cloud.autoCloud": true}"#), Some(true), "flat");
     assert_eq!(
         auto_cloud(r#"{"labs.autoCloud": false, "cloud.autoCloud": true}"#),
-        Some(false),
-        "labs flag false"
+        Some(true),
+        "legacy Labs flag false"
     );
     assert_eq!(
         auto_cloud(r#"{"labs": {"autoCloud": "true"}, "cloud.autoCloud": true}"#),
-        Some(false),
-        "labs flag not a boolean"
+        Some(true),
+        "legacy Labs flag is not a boolean"
     );
     assert!(super::labs_auto_cloud_in(&serde_json::json!({"labs": {"autoCloud": true}})));
     assert!(super::labs_auto_cloud_in(&serde_json::json!({"labs.autoCloud": true})));

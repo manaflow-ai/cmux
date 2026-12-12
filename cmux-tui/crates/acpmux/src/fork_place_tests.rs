@@ -48,7 +48,7 @@ fn the_setting_is_on_only_for_a_json_true() {
     assert!(on(&json!({"labs": {"autoCloud": true}, "cloud": {"autoCloud": true}})));
     assert!(on(&json!({"labs.autoCloud": true, "cloud.autoCloud": true})));
     for doc in [
-        json!({"labs.autoCloud": true}),
+        json!({"cloud.autoCloud": false}),
         json!({"labs.autoCloud": true, "cloud": {"autoCloud": "true"}}),
         json!({"labs.autoCloud": true, "cloud.autoCloud": false}),
     ] {
@@ -57,14 +57,14 @@ fn the_setting_is_on_only_for_a_json_true() {
 }
 
 #[test]
-fn the_setting_is_off_while_the_labs_flag_is_off() {
+fn the_setting_ignores_the_legacy_labs_flag() {
     for doc in [
         json!({"cloud.autoCloud": true}),
         json!({"cloud": {"autoCloud": true}}),
         json!({"labs.autoCloud": false, "cloud.autoCloud": true}),
         json!({"labs.autoCloud": "true", "cloud.autoCloud": true}),
     ] {
-        assert!(!on(&doc), "{doc}");
+        assert!(on(&doc), "{doc}");
     }
 }
 

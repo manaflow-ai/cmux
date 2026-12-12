@@ -37,7 +37,7 @@ export function useSessionInfoCloud(
   const place = useCloudV2Place(header.place, session, lab, ownChat);
   return useMemo(() => {
     if (!place || !session) return undefined;
-    // AutoCloud is behind its feature flag (`labs.autoCloud`, autoCloudLab.ts): off, its choice is not offered.
+    // The app's offered list is authoritative. The legacy Labs argument remains for older payloads.
     const offered = place.modes?.length ? gatedPlaceModes(place.modes, lab) : [];
     const modes = offered.length ? offered : undefined;
     if (!toggle && !modes) return undefined;

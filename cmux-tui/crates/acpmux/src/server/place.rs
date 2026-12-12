@@ -468,24 +468,12 @@ pub(super) async fn place_chat(params: &Value) -> Value {
         let level = crate::host_pressure::level_for(&reading, crate::host_pressure::Level::Normal);
         HereBudget { level, over: verdict.over }
     });
-    let params = &auto_targets_gated(params, crate::placement::labs_auto_cloud_on());
     with_fork(place_chat_decision(params, here), params, crate::fork_place::enabled())
 }
 
-/// The `labs.autoCloud` gate on `_acpmux/place_chat` (AutoCloud not ready for launch): with the
-/// flag off (`labs` false), Auto (`where` absent or `auto`) weighs no targets, so the chat stays
-/// here and the reply says there was nowhere else. A named place or `here` is the person's own
-/// pick and is kept.
-pub(super) fn auto_targets_gated(params: &Value, labs: bool) -> Value {
-    let auto = matches!(params.get("where").and_then(Value::as_str), None | Some("auto"));
-    let mut params = params.clone();
-    if auto
-        && !labs
-        && let Some(obj) = params.as_object_mut()
-    {
-        obj.remove("targets");
-    }
-    params
+/// Compatibility helper for callers that still pass the removed Labs gate.
+pub(super) fn auto_targets_gated(params: &Value, _labs: bool) -> Value {
+    params.clone()
 }
 
 /// `reply` with fork placement's `fork` (`fork_place.rs`) when `cloud.autoCloud` is on: a chat
