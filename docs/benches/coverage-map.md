@@ -273,6 +273,7 @@ whether it fails on a number.
 | `SidebarFaceCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarFaceCostTests.swift` | none | no |
 | `SidebarFleetScaleBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarFleetScaleBenchTests.swift` | none | no (prints before and after at 583 machines, cmux#67633; expects equal sections and one machine-id index build) |
 | `SidebarDecorationCacheCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/SidebarDecorationCacheCostTests.swift` | none | yes: 0 decorations on an unchanged pass, 5 on a 5-entry edit, at 1,100 and 11,000 rows |
+| `SidebarGroupRuleCacheCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextSettingsTests/SidebarGroupRuleCacheCostTests.swift` | none | yes: rule matches = distinct anchor folders at 1,100 and 11,000 rows; warm pass < 5 ms at 1,100 rows |
 | `SidebarGroupDragLiftCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarGroupDragLiftCostTests.swift` | none | yes: a group's lift costs the same reducer calls at 1,000 rows as at 200 |
 | `SidebarGroupDragSlotsCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarGroupDragSlotsCostTests.swift` | none | yes: a held group drag costs the same reducer calls at 4,000 rows as at 200 |
 | `SidebarHoverCardRetargetBenchTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarHoverCardRetargetBenchTests.swift` | `CMUX_HOVER_RETARGET_BENCH` | p95 under 8 ms scaled |

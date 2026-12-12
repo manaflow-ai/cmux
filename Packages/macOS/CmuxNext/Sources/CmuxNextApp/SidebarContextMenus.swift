@@ -57,7 +57,7 @@ enum SidebarContextMenus {
             let menu = registry.makeContextMenu(for: .workspaceGroup, target: target)
             let group = model.group(id)
             // cmux.json `workspaceGroups.byCwd`: the group's own rows, after the menu's first group.
-            let configured = WorkspaceGroupConfigLook(config: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(), machines: services.machines)
+            let configured = WorkspaceGroupConfigLook(config: services.settings?.snapshot.workspaceGroups ?? WorkspaceGroupConfig(), machines: services.machines, entries: services.settings?.groupEntries)
                 .menuItems(for: group, target: target, registry: registry)
             if !configured.isEmpty {
                 var at = menu.items.firstIndex(where: \.isSeparatorItem) ?? menu.items.count
