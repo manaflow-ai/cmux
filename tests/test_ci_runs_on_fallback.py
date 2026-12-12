@@ -47,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runs_on_labels  # noqa: E402
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import step_run  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
@@ -286,6 +287,11 @@ SHARED_GROUP_ALLOWED = {
      "cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}"),
     # Dispatch-only, at the feat-cmux-next tip (main's screen-stream-eval-dispatch.yml starts it daily): every run
     # measures the same branch, so no head is evicted. gate-fallback is its no-gate.json record, not a compile route.
+    # Branch-tip only, as the tip compile above: a push of feat-cmux-next compiles the tip, and a newer tip that evicts a
+    # pending one compiles its commits too; cancel-in-progress is false, so a running compile is never cut. A dispatch
+    # from another branch keys by that ref and queues apart.
+    ("nightly-golden-compile.yml",
+     "nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}"),
     ("screen-stream-eval.yml",
      "screen-stream-eval-${{ inputs.targets || 'rd,webrtc' }}-${{ inputs.worker || 'default' }}"),
 }
@@ -876,7 +882,8 @@ class RunsOnFallbackTests(unittest.TestCase):
         import dev_landing_place
 
         readers = [job_id for path in workflows() for job_id, job in (load(path).get("jobs") or {}).items()
-                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in str(step.get("run"))
+                   # #73893 moved the step body to scripts/ci/cmux-next-steps/: read it through step_run.
+                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in step_run(step)
                           for step in job.get("steps") or [])]
         self.assertEqual(readers, ["dev-daily-place"], "the placements that hand a runs-on the reserved slot label")
         now = dt.datetime(2026, 11, 2, 10, 12, tzinfo=dt.timezone.utc)
@@ -922,8 +929,9 @@ class RunsOnFallbackTests(unittest.TestCase):
         expression = runs_on_text(fast)
         retry = expression.index("needs.macos-placement.outputs.retry_runner")
         deferred = expression.index("needs.macos-placement.outputs.deferred_runner")
-        # The legacy owned fallback, not the Blacksmith macOS off switch's side-lane read (note-350).
-        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
+        # The legacy owned fallback, not the Blacksmith macOS off switch's side-lane read (note-350). #75070 folded
+        # CI_SIDE_LANE_LABELS, set nowhere, out of it: the side label alone is what it reads.
+        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER")
         self.assertLess(retry, deferred)
         self.assertLess(deferred, legacy)
         self.assertIn(".github/workflows/cmux-next.yml", rescued_paths())

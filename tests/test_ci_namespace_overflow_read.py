@@ -51,6 +51,17 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # A Namespace runner label written into a runs-on: it would put the vendor ahead of our own pool.
 NS_LITERAL = re.compile(r"(?<![\w-])(?:nscloud-[\w.-]+|namespace-profile-[\w.-]+)")
 
+# Jobs our own pool cannot run at all, so Namespace is their first rung (Leo's order: our servers, then Namespace, then
+# Blacksmith; tests/test_ci_runs_on_routing_order.py). workflow -> {job's whole runs-on line: why}. Each names the line
+# exactly, so any other Namespace literal in that workflow still fails, and each line is marked ephemeral-required.
+OWNED_CANNOT_RUN: dict[str, dict[str, str]] = {
+    "machine-vault-e2e.yml": {
+        "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-16x32' }}":
+            "machine_join needs root and account secrets on a VM thrown away after the job: our dedicated servers are "
+            "persistent and our one-job VMs refuse sudo by design (tests/test_ci_owned_linux_secret_jobs_no_sudo.py)",
+    },
+}
+
 # A job on the busiest labels may read its own CI_LINUX_SPLIT slot between the gate switch and the overflow switch (#79936).
 NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*(?:fromJSON\(vars\.CI_LINUX_SPLIT \|\| '\{\}'\)\['[\w/-]+'\]\s*\|\|\s*)?"
                        r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
@@ -156,6 +167,9 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                         break
                     block.append(nxt.split(" #", 1)[0])
                 hit = NS_LITERAL.search(unrung(" ".join(block)))
+                if hit and line.strip().split(" #", 1)[0] in OWNED_CANNOT_RUN.get(path.name, {}) \
+                        and "ephemeral-required" in line:
+                    hit = None
                 with self.subTest(workflow=path.name, line=number):
                     self.assertIsNone(hit, f"{path.name}:{number} names the Namespace label "
                                       f"{hit.group(0) if hit else ''} in runs-on: our own pool comes first; reach "

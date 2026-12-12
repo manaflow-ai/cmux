@@ -31,11 +31,17 @@ now conflict here only when they change the same workflow's count.
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+# A re-run rung (owned_linux_spill.rung(): `github.run_attempt == 1 && 'OWNED' || 'nscloud-...'`, #77009) names two
+# literals and reads no variable. Read a runs-on as attempt 1 sees it (unrung), as the gate, secret-JIT, write-token
+# and Namespace-literal guards do, so the overflow switch ahead of a rung keeps its sanctioned tail.
+from owned_linux_spill import unrung  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
@@ -212,7 +218,7 @@ def linux_variable_lines() -> Counter:
     found: Counter = Counter()
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         for value in runs_on_values(path.read_text(encoding="utf-8")):
-            if VAR.search(OVERFLOW_SWITCH.sub("", value)) and is_linux(value):
+            if VAR.search(OVERFLOW_SWITCH.sub("", unrung(value))) and is_linux(value):
                 found[path.name] += 1
     return found
 
@@ -283,6 +289,15 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(is_linux(route))
         self.assertTrue(is_linux(route.replace("'cmux-need-xl'", "vars.LINUX_RUNNER || 'cmux-need-xl'")))
         self.assertTrue(is_linux(route.replace("vars.CI_NIGHTLY_ONLY_RUNNER", "vars.LINUX_RUNNER")))
+
+    def test_a_re_run_rung_after_the_overflow_switch_reads_only_the_switch(self) -> None:
+        fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        rung = "github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", unrung(fork + "vars.CI_OVERFLOW_LINUX || " + rung))))
+        # A variable anywhere else still counts, rung or not.
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", unrung(fork + "vars.LINUX_RUNNER || " + rung))))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", unrung(
+            fork + "github.run_attempt == 1 && vars.LINUX_RUNNER || 'nscloud-ubuntu-24.04-amd64-2x4' }}"))))
 
     def test_the_linux_split_reads_only_ahead_of_the_switch_tail(self) -> None:
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
