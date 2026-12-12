@@ -114,7 +114,7 @@ final class DevFrameOverlay {
         content.layer?.cornerRadius = 6
         panel.contentView = content
         let label = NSTextField(labelWithString: "")
-        label.font = Typography.system(.monospacedDigit, size: TypeScale.detail, weight: .medium)
+        label.font = Typography.system(.monospacedDigit, size: TypeScale.detail, weight: TypeScale.emphasis)
         label.textColor = .white
         content.addSubview(label)
         self.panel = panel

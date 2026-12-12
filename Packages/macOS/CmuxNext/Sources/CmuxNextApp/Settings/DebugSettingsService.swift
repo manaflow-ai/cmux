@@ -68,6 +68,8 @@ final class DebugSettingsService: InternalPageProvider {
     private var tabPages: [String: PageWebView] = [:]
     /// Where overrides persist (nil before launch or without dev tools).
     private(set) var fileURL: URL?
+    /// Values Debug Settings asks the app to pass to child daemons explicitly.
+    private(set) var devKnobsChildEnvironment: [String: String] = [:]
 
     #if DEBUG
     /// Dev knobs (a Debug compile only: DEV builds), beside this build's Debug Settings file.
@@ -240,6 +242,7 @@ extension DebugSettingsService: DevKnobsHost {
     var devKnobsAppSocket: String? { services.environment.launch.socketPath }
     func showDevKnobs() { try? show(selection: DebugSettingsSelection(id: "dev-knobs")) }
     func addPaletteProvider(_ provider: any PaletteProvider) { services.palette.sources.extraProviders.append(provider) }
+    func setDevKnobsChildEnvironment(_ values: [String: String]) { devKnobsChildEnvironment.merge(values) { _, new in new } }
 
     /// The page in `view` with the dev knobs, over the shared model (the HUD's page).
     func makeDebugSettingsPage(view: DebugSettingsPageProvider.View) -> PageWebView? {

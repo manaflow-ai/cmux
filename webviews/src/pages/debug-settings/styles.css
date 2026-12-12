@@ -509,7 +509,6 @@
   background: var(--page-selection);
   border-color: var(--page-text-3);
   color: var(--page-text);
-  font-weight: 600;
 }
 
 .ds-badge {

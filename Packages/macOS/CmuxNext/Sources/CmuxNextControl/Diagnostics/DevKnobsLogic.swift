@@ -84,7 +84,7 @@ public nonisolated struct DevFrameStats: Equatable, Sendable {
         if intervals.count < Self.capacity {
             intervals.append(ms)
         } else {
-            intervals[next] = ms
+            intervals.replaceSubrange(next..<(next + 1), with: CollectionOfOne(ms))
         }
         next = (next + 1) % Self.capacity
     }
@@ -107,7 +107,8 @@ public nonisolated struct DevFrameStats: Equatable, Sendable {
     /// The nearest-rank percentile of an ascending list.
     static func percentile(_ sorted: [Double], _ p: Double) -> Double {
         let rank = Int((p * Double(sorted.count)).rounded(.up))
-        return sorted[min(sorted.count - 1, max(0, rank - 1))]
+        let offset = min(sorted.count - 1, max(0, rank - 1))
+        return sorted.dropFirst(offset).first ?? 0
     }
 }
 #endif

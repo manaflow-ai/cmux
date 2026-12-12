@@ -24,5 +24,7 @@ public protocol DevKnobsHost: AnyObject {
     func showDevKnobs()
     /// Adds the dev knobs' rows to the Command Palette.
     func addPaletteProvider(_ provider: any PaletteProvider)
+    /// Supplies values that the app must pass explicitly to child daemons.
+    func setDevKnobsChildEnvironment(_ values: [String: String])
 }
 #endif

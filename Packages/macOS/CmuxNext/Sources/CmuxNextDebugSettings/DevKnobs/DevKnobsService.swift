@@ -43,7 +43,7 @@ public final class DevKnobsService {
     /// acpmux's disk switch (cmux-fault `disk.rs`); AcpmuxEnvironment passes it to an agent daemon in a Debug compile.
     public nonisolated static let diskFaultKey = "ACPMUX_TEST_DISK_FAULT_FILE"
 
-    @ObservationIgnored unowned let host: any DevKnobsHost
+    @ObservationIgnored weak var host: (any DevKnobsHost)?
     /// Bumped after every change the page shows: the values, a process, a note, the HUD.
     private(set) var revision = 0
 
@@ -59,7 +59,7 @@ public final class DevKnobsService {
     @ObservationIgnored private var relaunchNote: String?
     @ObservationIgnored private let writes = DispatchQueue(label: "com.cmuxterm.next.dev-knobs.write", qos: .utility)
     @ObservationIgnored private var processes: DevKnobsProcesses?
-    @ObservationIgnored private lazy var daemonFaults = DevKnobsDaemonFaults(daemon: host.devKnobsDaemon)
+    @ObservationIgnored private lazy var daemonFaults: DevKnobsDaemonFaults? = host.map { DevKnobsDaemonFaults(daemon: $0.devKnobsDaemon) }
     @ObservationIgnored let network = DevNetworkShaper()
     @ObservationIgnored private let frames = DevFrameOverlay()
     @ObservationIgnored private var hud: DevKnobsHUD?
@@ -88,16 +88,16 @@ public final class DevKnobsService {
     /// Reads `dev-knobs.json` beside Debug Settings' file (off the main thread) and applies it, so a relaunch
     /// keeps its knobs. Once, after Debug Settings has its file.
     public func start() {
-        guard fileURL == nil, let tunables = host.debugTunablesFile else { return }
+        guard fileURL == nil, let host, let tunables = host.debugTunablesFile else { return }
         let url = tunables.deletingLastPathComponent().appending(path: Self.fileName, directoryHint: .notDirectory)
         fileURL = url
-        // An agent daemon this app starts from now on reads the disk switch (AcpmuxEnvironment, Debug only).
-        if let diskSwitch { setenv(Self.diskFaultKey, diskSwitch.path, 1) }
+        // AcpmuxEnvironment copies this explicit child value into every agent daemon it starts.
+        if let diskSwitch { host.setDevKnobsChildEnvironment([Self.diskFaultKey: diskSwitch.path]) }
         CmuxEgress.setDebugShaper(network, protocolClassName: NSStringFromClass(DevNetworkProtocol.self))
         let processes = DevKnobsProcesses(folder: folder)
         processes.onChange = { [weak self] in self?.revision += 1 }
         self.processes = processes
-        daemonFaults.onChange = { [weak self] in self?.revision += 1 }
+        daemonFaults?.onChange = { [weak self] in self?.revision += 1 }
         host.addPaletteProvider(DevKnobsPalette.provider(knobs: self))
         let bin = Bundle.main.resourceURL?.appending(path: "bin/cmux", directoryHint: .notDirectory)
         writes.async {
@@ -194,7 +194,7 @@ public final class DevKnobsService {
     // MARK: Apply
 
     private func apply() {
-        guard loaded else { return }
+        guard loaded, let host else { return }
         read = SettingsRust.answer("devKnobs.read", ["source": .string(text)])
         var request: [String: JSONValue] = ["source": .string(text)]
         if let cmuxBin { request["cmux_bin"] = .string(cmuxBin) }
@@ -222,7 +222,7 @@ public final class DevKnobsService {
         let daemon = plan["daemon"]
         let faults = DevKnobsDaemonFaults.Faults(delayMs: daemon?["delay_ms"]?.intValue ?? 0, failPct: daemon?["fail_pct"]?.intValue ?? 0,
                                                  stall: daemon?["stall"]?.boolValue ?? false, log: daemon?["log"]?.stringValue)
-        daemonFaults.apply(faults)
+        daemonFaults?.apply(faults)
     }
 
     private func applyDisk() {
@@ -252,6 +252,7 @@ public final class DevKnobsService {
     }
 
     private func applyApp() {
+        guard let host else { return }
         let app = plan["app"]
         frames.apply(overlay: app?["fps_overlay"]?.boolValue ?? false, renderLog: app?["logs"]?["render"]?.stringValue)
         let flags = (app?["flags"]?.objectValue ?? [:]).compactMapValues(\.boolValue)
@@ -275,7 +276,7 @@ public final class DevKnobsService {
             hud?.close()
             return true
         }
-        let hud = self.hud ?? DevKnobsHUD { [weak self] in self?.host.makeDebugSettingsPage(view: .hud) }
+        let hud = self.hud ?? DevKnobsHUD { [weak self] in self?.host?.makeDebugSettingsPage(view: .hud) }
         hud.onChange = { [weak self] in self?.revision += 1 }
         self.hud = hud
         return hud.show()
@@ -283,7 +284,7 @@ public final class DevKnobsService {
 
     /// Opens Debug Settings on Dev Knobs (palette "Open Dev Knobs").
     func open() {
-        host.showDevKnobs()
+        host?.showDevKnobs()
     }
 
     /// Whether the HUD is open: Debug Settings keeps its model while it is.
@@ -293,7 +294,7 @@ public final class DevKnobsService {
     var notes: [String] {
         var out = (plan["notes"]?.arrayValue ?? []).compactMap(\.stringValue)
         if loaded, cmuxBin == nil, !(plan["processes"]?.arrayValue ?? []).isEmpty || read["changed"]?["load.cpuThreads"] != nil { out.append(DevKnobsStrings.noteNoCLI) }
-        if let note = daemonFaults.note { out.append(note) }
+        if let note = daemonFaults?.note { out.append(note) }
         if plan["disk"]?.stringValue != nil { out.append(DevKnobsStrings.noteDiskReach) }
         if network.shape.isActive { out.append(DevKnobsStrings.noteNetworkReach) }
         let app = plan["app"]
