@@ -1085,6 +1085,11 @@ validate_app_bundle() {
     "$SCRIPT_DIR/cmux-next/check-app-bundle.sh" "$app_path" >"$out_dir/bundle" 2>&1 &
     bundle_pid=$!
   fi
+  # No system symbol an older macOS lacks: a build with Logger.isEnabled(type:) died at launch on macOS 26
+  # (check-floor-imports.py). Fails under CI, warns locally.
+  if [[ -x "$SCRIPT_DIR/cmux-next/check-floor-imports.sh" ]]; then
+    "$SCRIPT_DIR/cmux-next/check-floor-imports.sh" "$app_path" || return 1
+  fi
   # A bench build must carry the bench marker (the flags reached the app's modules); any other build
   # must not (scripts/cmux-next/check-no-bench-hooks.sh, also run by the release and nightly pipelines).
   if [[ -x "$SCRIPT_DIR/cmux-next/check-no-bench-hooks.sh" ]]; then
