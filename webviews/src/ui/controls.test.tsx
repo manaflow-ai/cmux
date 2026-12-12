@@ -95,7 +95,7 @@ test("Button is a focusable button with our variant and size, and disabled silen
   );
   const [run, off] = [...doc.querySelectorAll<HTMLButtonElement>("button")];
   expect(run!.type).toBe("button");
-  expect(run!.dataset.variant).toBe("subtle");
+  expect(run!.dataset.variant).toBe("ghost");
   expect(run!.dataset.size).toBe("md");
   run!.focus();
   expect(doc.activeElement === run).toBe(true);
