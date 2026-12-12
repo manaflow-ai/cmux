@@ -27,22 +27,28 @@ public struct PaletteUiScene {
             ? ThemeInput.ghosttyDefault
             : ThemeInput(background: ThemeRGB(hex: 0xF4F6FA), foreground: ThemeRGB(hex: 0x202733))
         scope.setOverride(ThemeSpec("Palette fixture"), input: input, animated: false)
+        palette.configureScopes()
         var page = palette.commandsPage()
         page.initialQuery = "tab"
-        palette.show(page: page)
-        if let panel = palette.visiblePanel,
-           let content = panel.contentView as? PaletteContentView {
-            scope.adopt(panel)
-            panel.backgroundColor = .windowBackgroundColor
-            Task { @MainActor in
-                await palette.model.settle()
-                guard panel.isVisible else { return }
-                content.render()
-                FocusRoute(.system, "End editing for the Palette capture").moveKeyboard(in: panel, to: nil)
-                content.prepareForOffscreenCapture()
-            }
+        palette.model.reset(to: page)
+
+        // Build the capture hierarchy before attaching it. Switching the material on a visible
+        // panel reparents the field and table while AppKit is preparing the first frame.
+        let panel = PalettePanel(size: PaletteLayout.windowSize(palette.model.experiments))
+        scope.adopt(panel)
+        panel.backgroundColor = .windowBackgroundColor
+        let content = PaletteContentView(model: palette.model)
+        content.prepareForOffscreenCapture()
+        panel.contentView = content
+        panel.center()
+        panel.orderFront(nil)
+        Task { @MainActor in
+            await palette.model.settle()
+            guard panel.isVisible else { return }
+            content.render()
+            content.layoutSubtreeIfNeeded()
         }
-        return [registry, palette, scope]
+        return [registry, palette, scope, panel]
     }
 }
 #endif
