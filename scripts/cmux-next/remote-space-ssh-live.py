@@ -2097,7 +2097,9 @@ def removed_host():
     (one the Space pins: the bind changes only its follows) is UNVERIFIED: the Space was not empty. Ends with the Space's default session and follow set as R16 found them.
 
     The CLI's credential is a local terminal's (capture_cli_env): an earlier step's relaunch or close can end that
-    terminal (`credential_closed`), so R16 takes a new one first."""
+    terminal (`credential_closed`), so R16 takes a new one first, with the window in the Default Space (rs-int-16: made
+    while the window was in the host's Space, that This Mac workspace then showed there after the bind)."""
+    act("space.switch", {"space": "default"})
     capture_cli_env()
     real = S.get("host_session_id") or (machine() or {}).get("session_id")
     found = room_binding()
@@ -2116,10 +2118,11 @@ def removed_host():
                     "a window in the host's Space", 30) or []
 
     def pinned_left(samples):
-        """A window that stayed in the Space and still shows a host workspace: one the Space pins (the bind changed only
-        its follows), so the Space was not left empty and the rule had nothing to do."""
+        """A window that stayed in the Space and shows a workspace there (content, not the waiting view): one the Space
+        still shows (a pin; the bind changed only its follows), so the Space was not left empty and the rule had nothing
+        to do. The bug is the other case: the waiting view, or nothing selected, with no end."""
         last = {x["window"]: x for x in samples}
-        return [x for x in last.values() if x["space"] == S["space"] and x["selected"] in space_keys and x["shows"] == "content"]
+        return [x for x in last.values() if x["space"] == S["space"] and x["selected"] and x["shows"] == "content"]
 
     evidence = {"unknown_session": unknown, "found": found}
     try:
