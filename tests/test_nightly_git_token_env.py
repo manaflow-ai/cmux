@@ -101,6 +101,72 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertEqual(step["env"].get("FETCH_TOKEN"), "${{ github.token }}")
 
 
+    def test_source_mirror_hit_requires_the_resolved_build_not_the_workflow_commit(self) -> None:
+        probe = "Use the host's git mirror when it holds the build commit"
+        steps = [step for job in JOBS.values() for step in job.get("steps") or [] if step.get("name") == probe]
+        self.assertTrue(steps, probe)
+        for job_name, job in JOBS.items():
+            names = [s.get("name") for s in job.get("steps") or []]
+            if "Download the build source" in names:
+                self.assertIn(probe, names, job_name)
+                self.assertLess(names.index(probe), names.index("Download the build source"), job_name)
+                needs = job.get("needs") or []
+                self.assertIn("resolve-nightly-cmux-tui-client", [needs] if isinstance(needs, str) else needs, job_name)
+            elif probe in names:
+                self.fail(f"{job_name} probes the mirror with no download to skip")
+        self.assertNotIn("CMUX_SRC_LOCAL", the_step()["run"])
+        step = steps[0]
+        self.assertEqual(step["env"]["BUILD_SOURCE_SHA"], "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            mirror = root / "mirror"
+            mirror.mkdir()
+            repo = mirror / "cmux.git"
+            env = git_fixture_env.fixture_env({
+                "PATH": os.environ["PATH"], "HOME": str(root),
+                "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
+            })
+            subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(repo)],
+                           env=env, check=True, timeout=30)
+            work = root / "work"
+            subprocess.run(["git", "init", "-q", "-b", "main", str(work)], env=env,
+                           check=True, timeout=30)
+            subprocess.run(["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t",
+                            "commit", "-qm", "fixture", "--allow-empty"], env=env, check=True, timeout=30)
+            sha = subprocess.check_output(["git", "-C", str(work), "rev-parse", "HEAD"],
+                                          env=env, text=True, timeout=30).strip()
+            subprocess.run(["git", "-C", str(work), "push", "-q", str(repo), "HEAD:refs/heads/main"],
+                           env=env, check=True, timeout=30)
+            missing = "f" * 40
+            output = root / "github_env"
+            marker = repo / "glaeda-verified"
+            repair = repo / "glaeda-repair-pending"
+            for build, workflow, ready, repairing, expected in (
+                (sha, missing, True, False, "1"),
+                (missing, sha, True, False, "0"),
+                ("", sha, True, False, "0"),
+                ("HEAD", sha, True, False, "0"),
+                (sha, sha, False, False, "0"),
+                (sha, sha, True, True, "0"),
+            ):
+                with self.subTest(build=build, workflow=workflow, ready=ready, repairing=repairing):
+                    for path, present in ((marker, ready), (repair, repairing)):
+                        if present:
+                            path.touch()
+                        else:
+                            path.unlink(missing_ok=True)
+                    output.write_text("")
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", step["run"]], cwd=root, capture_output=True, text=True, timeout=30,
+                        env={**env, "GITHUB_ENV": str(output),
+                             "GLAEDA_GIT_MIRROR_DIR": str(mirror), "BUILD_SOURCE_SHA": build,
+                             "GITHUB_SHA": workflow, "CMUX_SRC_LOCAL": "1"},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
+                                     {"CMUX_SRC_LOCAL": expected})
+
+
 class HeaderTest(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()

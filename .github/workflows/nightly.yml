@@ -249,9 +249,6 @@ jobs:
         run: |
           # Why: docs/ci/nightly-workflow-notes/2026-11-28-mac-git-token-header.md
           set -euo pipefail
-          # Why: docs/ci/nightly-workflow-notes/2026-12-10-mac-source-from-local-mirror.md
-          m=/Users/Shared/cmux-build-fleet/git/cmux.git
-          ! git --git-dir=$m cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
           [ -n "${FETCH_TOKEN:-}" ] || exit 0
           header=$(printf 'x-access-token:%s' "$FETCH_TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$header"
@@ -1266,6 +1263,22 @@ jobs:
             echo 'CMUX_RC_INPUTS_EXACT=1' >> "$GITHUB_ENV"
           else
             echo "::warning::RC input mirror did not serve the expected source; using the normal source fallback"
+          fi
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-mac-source-from-local-mirror.md
+      # Its own step, beside the download it skips: only these jobs need resolve-nightly-cmux-tui-client.
+      - &nightly-source-local-probe
+        name: Use the host's git mirror when it holds the build commit
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          BUILD_SOURCE_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+        run: |
+          set -euo pipefail
+          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
+          echo CMUX_SRC_LOCAL=0 >>"$GITHUB_ENV"
+          if [[ "${BUILD_SOURCE_SHA:-}" =~ ^[0-9a-f]{40}$ && -f "$m/glaeda-verified" && ! -e "$m/glaeda-repair-pending" ]] &&
+             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' git --no-replace-objects --git-dir="$m" cat-file -e "$BUILD_SOURCE_SHA^{commit}" 2>/dev/null; then
+            echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
           fi
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
       - &nightly-source-download-first
@@ -2530,6 +2543,7 @@ jobs:
         run: echo "The original run's daemon assets were retained by the unsigned resume."
 
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -2913,6 +2927,7 @@ jobs:
       fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
     steps:
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -2962,6 +2977,7 @@ jobs:
       red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
     steps:
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3146,6 +3162,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3376,6 +3393,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3495,6 +3513,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -4118,6 +4137,7 @@ jobs:
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -4237,6 +4257,7 @@ jobs:
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
     steps:
       - *github-token-for-git
+      - *nightly-source-local-probe
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
