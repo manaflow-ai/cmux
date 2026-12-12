@@ -44,7 +44,10 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux'
     name: golden Release compile
     # A side-lane Mac, not the nightly slot (glaeda admits only nightly jobs there): this compile never signs.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-12c","cmux-mem-16g","cmux-warm-golden"]', github.run_id, github.run_attempt)) }}
+    # xcode-27.2 is a floor the grant checks against the Mac's installed Xcodes: without it a Mac with no Xcode 27.2
+    # takes the job and select-ci-xcode.sh fails in a minute (xcode-pin-missing), which cancels nothing but burns the
+    # one golden slot while feat-cmux-next moves on. Keep it at the Xcode CMUX_CI_XCODE_APP_MACOS_26 names.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-size-12c","cmux-mem-16g","cmux-warm-golden","xcode-27.2"]', github.run_id, github.run_attempt)) }}
     # Every run from the merge (12-04 23:48Z) to 02:51Z hit 45 min and was cancelled, so no commit got the status
     # and the promote held nightly-next at 8e1a9c60 while feat-cmux-next moved on. Run 47460318684: the op-pin
     # check 01:21-01:31, then 20 min waiting for an app FFI release (01:31-01:51), then the FFI build and the
