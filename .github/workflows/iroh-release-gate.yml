@@ -21,7 +21,7 @@ jobs:
     with:
       name: iroh-release-gate
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   resolve-ref:
     uses: ./.github/workflows/resolve-dispatch-ref.yml

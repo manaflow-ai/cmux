@@ -255,12 +255,11 @@ pub async fn start_configured(hub: &Arc<Hub>) -> Option<MeshRelay> {
     }
     let control = Arc::new(
         MeshControlHook::new(control_from, ledger)
-            .with_own_user(Arc::new(crate::cli::cloud_join::machine_user_id)),
+            .with_own_user(Arc::new(crate::cloud_join::machine_user_id)),
     );
     // A joined relay's reconnect: a machine joined before the hub recorded capabilities states
     // them then, too.
-    let on_reconnect =
-        joined.then_some(crate::cli::cloud_join::state_capabilities_on_reconnect as fn());
+    let on_reconnect = joined.then_some(crate::cloud_join::state_capabilities_on_reconnect as fn());
     // A joined machine is capacity for its team's placement (RFD 0004 step 3).
     let capacity_every = joined.then_some(super::joined_capacity::EVERY);
     let options = RelayOptions { on_reconnect, capacity_every, ..RelayOptions::default() };
@@ -359,7 +358,7 @@ async fn read_book(
     own_daemon: Option<&str>,
     budget: Duration,
 ) {
-    let Some(own_user) = crate::cli::cloud_join::machine_user_id() else {
+    let Some(own_user) = crate::cloud_join::machine_user_id() else {
         return;
     };
     let book = match tokio::time::timeout(budget, client.sessions()).await {
@@ -992,15 +991,9 @@ impl ControlHook for MeshControlHook {
             // a grant added to the file counts at the next reload, with no restart.
             let allowed = self.current_allowed(hub).await;
             // Read the recorded person only when a `sameUser` entry could use it.
-            let own_user = allowed
-                .iter()
-                .any(|entry| entry.same_user)
-                .then(|| (self.own_user)())
-                .flatten();
-            if !allowed
-                .iter()
-                .any(|entry| entry.allows(&message.from, own_user.as_deref(), op))
-            {
+            let own_user =
+                allowed.iter().any(|entry| entry.same_user).then(|| (self.own_user)()).flatten();
+            if !allowed.iter().any(|entry| entry.allows(&message.from, own_user.as_deref(), op)) {
                 return Some(Ack::refused("mesh.control_not_allowed"));
             }
             // A mixed grant may allow the daemon without matching its user. Only the
@@ -1026,9 +1019,7 @@ impl ControlHook for MeshControlHook {
                 // A rename, retry, hold or tag through the hub is a change: only a sender trusted with a lifecycle op
                 // here may make one (`read::WRITE_METHODS`), never one granted `read` alone.
                 let writes = ["start", "resume", "stop"].iter().any(|op| {
-                    allowed
-                        .iter()
-                        .any(|entry| entry.allows(&message.from, own_user.as_deref(), op))
+                    allowed.iter().any(|entry| entry.allows(&message.from, own_user.as_deref(), op))
                 });
                 return Some(read::answer(hub, message, writes).await);
             }
@@ -1473,7 +1464,7 @@ pub async fn deliver(
     own_daemon: Option<&str>,
 ) -> Option<Ack> {
     // Sender display metadata alone must never change legacy session delivery semantics.
-    let own_user = crate::cli::cloud_join::machine_user_id();
+    let own_user = crate::cloud_join::machine_user_id();
     let team = team_delivery(message, own_user.as_deref());
     if team
         && !hub.config.read().await.mesh_relay.as_ref().is_some_and(|relay| relay.team_messaging)

@@ -3,6 +3,7 @@ import type { Translate } from "./i18n";
 import { withoutSkillDollars, type SkillCatalog } from "./slashCommands";
 import { answerPreview } from "./conversation/nextStepAsk";
 import { withoutAnnotationsBlock } from "./annotations/annotationModel";
+import { withoutAttachedFileNotes } from "./attachments";
 
 export type QueuedEntry = AcpmuxSnapshot["queue"][number];
 
@@ -13,7 +14,7 @@ export function shownText(entry: QueuedEntry, t: Translate, skills?: SkillCatalo
   if (!retry) {
     // An answer to an ask reads as the answer, then the question it answers (nextStepAsk.ts).
     // A response annotations block (annotationModel.ts) is the agent's note, not the person's words.
-    const prompt = withoutAnnotationsBlock(entry.prompt);
+    const prompt = withoutAttachedFileNotes(withoutAnnotationsBlock(entry.prompt));
     const answered = answerPreview(prompt);
     if (answered) return `${withoutSkillDollars(answered.answer, skills)}\n${answered.question}`;
     return withoutSkillDollars(prompt, skills);

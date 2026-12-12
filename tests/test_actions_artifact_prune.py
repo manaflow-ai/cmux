@@ -305,7 +305,10 @@ class Workflow(unittest.TestCase):
             "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
             "pr-media": ("41 6 * * 1", "pr-media"),
         }
-        self.assertEqual(set(workflow["jobs"]), set(routes))
+        # RFD 0284's overlay caller lays cmux-infra's scripts/ci for the routes; it is no task of its own, and its shape
+        # is tests/test_ci_infra_overlay_steps.py's.
+        self.assertEqual(set(workflow["jobs"]), set(routes) | {"ci-infra-overlay"})
+        self.assertEqual(workflow["jobs"]["ci-infra-overlay"]["uses"], "./.github/workflows/ci-infra-overlay.yml")
         for name, (cron, task) in routes.items():
             with self.subTest(job=name):
                 job = workflow["jobs"][name]

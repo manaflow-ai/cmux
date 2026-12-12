@@ -21,6 +21,8 @@ use crate::chief_policy::ChiefPolicy;
 use crate::cloud_acp::{Adapter as CloudAcpAdapter, Effects as CloudAcpEffects};
 use crate::config::{AcpmuxTarget, ServiceConfig};
 use crate::control;
+use crate::lane_mark::{Lane, LaneGuard, mark_remote};
+pub use crate::lane_mark::{PHONE_LANE_CAPABILITY, REMOTE_MARK_ID};
 use crate::policy::{DaemonPolicy, MAXIMUM_LINE_BYTES, Verdict};
 
 /// Who opened the channel.
@@ -59,6 +61,14 @@ pub async fn serve(
         peer = peer.device_id,
         "channel opened"
     );
+    crate::timeline::Event::new("channel", "open")
+        .phone(&peer.device_id)
+        .id("service", crate::traffic::Kind::of_service(&service, &args).name())
+        .id("op", &service)
+        .code("lane", if format!("{lane:?}").eq_ignore_ascii_case("input") { "input" } else { "bulk" })
+        .flag("own_stream", sender.on_input_stream())
+        .num("channel", u64::from(sender.id()))
+        .emit();
     let gate = if config.pairing.is_none() || service == "auth" {
         crate::pairing::Gate::Paired
     } else {
@@ -133,7 +143,10 @@ pub async fn serve(
             let whole_mac = !machine && crate::folders::enabled();
             file(&config, &args, &sender, service == "file-preview", whole_mac).await
         }
-        "upload" => crate::upload::serve(&config, &peer, machine, &args, &sender, receiver).await,
+        "upload" | "upload-resume" => {
+            let resumable = service == "upload-resume";
+            crate::upload::serve(&config, &peer, machine, resumable, &args, &sender, receiver).await
+        }
         "version" => version(&config, &sender).await,
         "machine" => {
             let grants = machine_grants.and_then(Result::ok).unwrap_or_default();
@@ -235,7 +248,10 @@ const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
-pub const CAPABILITIES: [&str; 7] = [
+/// `daemon-deflate-stream-v1`: a `daemon` channel opened with `compression: "deflate-stream"`
+/// gets its lines as one deflate stream (cmux-mobile-link `stream_deflate.rs`). A phone asks
+/// only a host that lists it, so it never has to tell a frame from a line of an older host.
+pub const CAPABILITIES: [&str; 8] = [
     "removal-v1",
     "file-preview-v1",
     "localhost-forward-v1",
@@ -243,7 +259,10 @@ pub const CAPABILITIES: [&str; 7] = [
     "cloud-acpmux-v1",
     "needs-you-v1",
     "appearance-v1",
+    DAEMON_DEFLATE_STREAM,
 ];
+/// In [`CAPABILITIES`]: the host frames a `daemon` channel that asks as one deflate stream.
+pub const DAEMON_DEFLATE_STREAM: &str = "daemon-deflate-stream-v1";
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
 pub const BROWSER_STREAM: &str = "browser-stream-v1";
 /// With [`BROWSER_STREAM`]: `browser {"video": "track"}` carries the page's
@@ -564,7 +583,9 @@ enum LinePolicy {
     Daemon(DaemonPolicy),
     /// A machine peer's daemon lane.
     Machine(crate::machine_policy::MachinePolicy),
-    Chief(ChiefPolicy),
+    /// The Chief lane, and the phone hostd marks it as before its first line if the owner dials the
+    /// app's acpmux, or else judges by its record ([`Lane::Chief`]): `None` for a machine peer.
+    Chief(ChiefPolicy, Option<(String, Lane)>),
 }
 
 impl LinePolicy {
@@ -576,7 +597,7 @@ impl LinePolicy {
         match self {
             Self::Daemon(policy) => (policy.evaluate(line), None),
             Self::Machine(policy) => (policy.evaluate(line), None),
-            Self::Chief(policy) => {
+            Self::Chief(policy, _) => {
                 let verdict = policy.evaluate(line);
                 let canonical = matches!(verdict, Verdict::Forward)
                     .then(|| {
@@ -593,7 +614,7 @@ impl LinePolicy {
     fn reply(&self, line: Vec<u8>) -> Option<Vec<u8>> {
         match self {
             Self::Daemon(_) | Self::Machine(_) => Some(line),
-            Self::Chief(policy) => {
+            Self::Chief(policy, _) => {
                 let body = line.strip_suffix(b"\n").unwrap_or(&line);
                 let mut out = policy.filter_reply(body)?;
                 out.push(b'\n');
@@ -641,7 +662,7 @@ async fn daemon(
         _ => config.tui_socket_dir.join(format!("{session}.sock")),
     };
     if let Some(chief) = &config.chief_socket
-        && path.to_string_lossy().eq_ignore_ascii_case(&chief.to_string_lossy())
+        && path.to_string_lossy().eq_ignore_ascii_case(&chief.path.to_string_lossy())
     {
         return Err(Refusal::new("bad_request", "invalid session name"));
     }
@@ -658,7 +679,12 @@ async fn daemon(
     let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone());
     // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
-    let deflate = crate::link_deflate::asked(args);
+    // A terminal's channel asks for one deflate stream over all its lines instead
+    // (cmux-mobile-link `stream_deflate.rs`): its lines are small and alike.
+    let framing = DaemonFraming::asked(args);
+    if matches!(framing, DaemonFraming::Stream(_)) {
+        tracing::info!(session, "daemon channel sends its lines as one deflate stream");
+    }
     splice(
         &path,
         session,
@@ -667,7 +693,7 @@ async fn daemon(
         sender,
         receiver,
         peer.session_exposure.clone(),
-        deflate,
+        framing,
     )
     .await
 }
@@ -682,7 +708,7 @@ async fn chief(
     sender: &ChannelSender,
     receiver: ChannelReceiver,
 ) -> Result<(), Refusal> {
-    let Some(path) = config.chief_socket.clone() else {
+    let Some(owner) = config.chief_socket.as_ref() else {
         return Err(Refusal::new("unavailable", "Chief is not set up on this Mac"));
     };
     // Paired: this phone's question answers need its signature (chief_answers.rs).
@@ -696,80 +722,24 @@ async fn chief(
         None => ChiefPolicy::new(),
     };
     let policy = if machine { policy.for_machine() } else { policy };
-    splice(&path, "chief", LinePolicy::Chief(policy), None, sender, receiver, None, false).await
+    // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
+    let lane = (!machine).then(|| (peer.device_id.clone(), Lane::Chief(owner.app_acpmux.clone())));
+    splice(
+        &owner.path,
+        "chief",
+        LinePolicy::Chief(policy, lane),
+        None,
+        sender,
+        receiver,
+        None,
+        DaemonFraming::Text,
+    )
+    .await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
 /// sends, long-running `wait-for` reads and close handling never wait on this timer.
 const SIDE_COMPLETION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// The id of hostd's own `set-client-info` that marks a phone's or a machine's daemon
-/// connection as a remote device's lane ([`mark_remote`]).
-pub const REMOTE_MARK_ID: &str = "cmux-mobile-host-remote-mark";
-
-/// How long the daemon may take to answer the remote mark before the channel is refused.
-const REMOTE_MARK_WAIT: Duration = Duration::from_secs(10);
-
-/// Marks a phone's (or a machine peer's) daemon connection as a remote device's lane before any
-/// of its own lines: `set-client-info` with `remote: true` and the link's device id, answered
-/// before hostd writes the first phone line. The daemon judges whether a line may reach an
-/// incognito workspace when it reads the line (cmux-tui `incognito_remote.rs`) and runs
-/// `set-client-info` later, on the connection's queue, so the phone's own `set-client-info`
-/// (rewritten the same way by the lane's policy) can come too late, or never. The answer is
-/// hostd's, never the phone's. A refused or missing answer refuses the channel: without the mark
-/// the phone would see what the Mac keeps off remote devices.
-async fn mark_remote<R, W>(reader: &mut R, write: &mut W, device: &str, label: &str) -> Result<(), Refusal>
-where
-    R: tokio::io::AsyncBufRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
-{
-    mark_remote_within(reader, write, device, label, REMOTE_MARK_WAIT).await
-}
-
-/// [`mark_remote`], waiting at most `wait` for the daemon's answer (tests shorten it).
-async fn mark_remote_within<R, W>(
-    reader: &mut R,
-    write: &mut W,
-    device: &str,
-    label: &str,
-    wait: Duration,
-) -> Result<(), Refusal>
-where
-    R: tokio::io::AsyncBufRead + Unpin,
-    W: tokio::io::AsyncWrite + Unpin,
-{
-    let unavailable = |why: &str| Refusal::new("unavailable", format!("cmux-tui session {label}: {why}"));
-    let mut request = serde_json::json!({
-        "cmd": "set-client-info",
-        "id": REMOTE_MARK_ID,
-        "remote": true,
-        "device_id": device,
-    })
-    .to_string();
-    request.push('\n');
-    write.write_all(request.as_bytes()).await.map_err(|e| unavailable(&e.to_string()))?;
-    timeout(wait, async {
-        loop {
-            let mut line = Vec::new();
-            match reader.read_until(b'\n', &mut line).await {
-                Ok(0) | Err(_) => return Err(unavailable("closed before it marked this connection remote")),
-                Ok(_) => {}
-            }
-            // Nothing else is asked on this connection yet; any other line is not the phone's.
-            let Ok(answer) = serde_json::from_slice::<Value>(&line) else { continue };
-            if answer.get("id").and_then(Value::as_str) != Some(REMOTE_MARK_ID) {
-                continue;
-            }
-            return if answer.get("ok").and_then(Value::as_bool) == Some(true) {
-                Ok(())
-            } else {
-                Err(unavailable("refused to mark this connection remote"))
-            };
-        }
-    })
-    .await
-    .map_err(|_| unavailable("did not answer the remote mark"))?
-}
 
 /// Splices one phone channel to a daemon socket. Responses and refusals
 /// reach the phone as whole lines, never interleaved.
@@ -782,7 +752,7 @@ async fn splice(
     sender: &ChannelSender,
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
-    deflate: bool,
+    mut framing: DaemonFraming,
 ) -> Result<(), Refusal> {
     // The daemon lane: a new terminal opens in its pane's folder (with_pane_folder).
     let terminal_folders =
@@ -790,9 +760,9 @@ async fn splice(
     // A machine peer's group, pin and place requests are checked against the Mac's own state.
     let machine = matches!(policy, LinePolicy::Machine(_));
     let reply_phone = match &policy {
-        LinePolicy::Daemon(daemon) => Some(daemon.device_id().to_owned()),
-        LinePolicy::Machine(machine) => Some(machine.device_id().to_owned()),
-        LinePolicy::Chief(_) => None,
+        LinePolicy::Daemon(daemon) => Some((daemon.device_id().to_owned(), Lane::Phone)),
+        LinePolicy::Machine(machine) => Some((machine.device_id().to_owned(), Lane::Machine)),
+        LinePolicy::Chief(_, lane) => lane.clone(),
     };
     let socket = UnixStream::connect(path)
         .await
@@ -800,11 +770,13 @@ async fn splice(
     let (daemon_read, mut daemon_write) = socket.into_split();
     let mut daemon_reader = BufReader::with_capacity(64 * 1024, daemon_read);
     // A phone's or a machine's lane is a remote device's before its first line reaches the daemon.
-    // The Chief lane is unmarked: it reaches the Chief's conversation owner (`cmux-chief-*`,
-    // chief_policy.rs), a session of conversations the person opens as on the Mac, never the
-    // Mac's workspaces where an incognito one lives.
-    if let Some(device) = &reply_phone {
-        mark_remote(&mut daemon_reader, &mut daemon_write, device, label).await?;
+    // A phone's Chief lane is marked that phone's lane only, not a remote device's: it reaches the
+    // Chief's conversation owner (`cmux-chief-*`, chief_policy.rs), a session of conversations
+    // the person opens as on the Mac, never the Mac's workspaces where an incognito one lives.
+    // An older daemon, or a Chief lane left unmarked, leaves hostd to judge the lane's agent verbs.
+    let mut marked = LaneGuard::default();
+    if let Some((device, lane)) = &reply_phone {
+        marked = mark_remote(&mut daemon_reader, &mut daemon_write, device, lane, label).await?;
     }
     let (lines_tx, mut lines_rx) = mpsc::channel::<Vec<u8>>(256);
     // The daemon lane: the phone's terminal size claims, released when it
@@ -825,7 +797,8 @@ async fn splice(
     let daemon_exposure = exposure.clone();
     let request_exposure = daemon_exposure.clone();
     let answers = Arc::clone(&pending);
-    let mut from_daemon = tokio::spawn(async move {
+    let (held_tx, mut held_rx) = crate::lane_buffer::buffer(crate::lane_buffer::LANE_BUFFER_BYTES);
+    let daemon_socket = tokio::spawn(async move {
         let mut reader = daemon_reader;
         loop {
             let mut line = Vec::new();
@@ -839,10 +812,21 @@ async fn splice(
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
-                    if daemon_lines.send(line).await.is_err() {
+                    // Held for the link, not sent at its speed: the daemon's socket is read
+                    // while a slow link drains (lane_buffer.rs).
+                    if held_tx.send(line).await.is_err() {
                         return;
                     }
                 }
+            }
+        }
+    });
+    // The held lines, to the link in order. Ends when the daemon's reader has ended and every
+    // line it read is handed on, so the daemon closing still means "nothing more to send".
+    let mut from_daemon = tokio::spawn(async move {
+        while let Some(held) = held_rx.recv().await {
+            if daemon_lines.send(held.line).await.is_err() {
+                return;
             }
         }
     });
@@ -977,7 +961,10 @@ async fn splice(
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
                 }
-                if let Some(answer) = daemon_exposure_refusal(&line, request_exposure.as_ref()) {
+                let refused = marked.refusal(&line).await;
+                if let Some(answer) =
+                    refused.or_else(|| daemon_exposure_refusal(&line, request_exposure.as_ref()))
+                {
                     crate::creation_log::log_refused(&line, &answer);
                     if refusals.send(answer).await.is_err() {
                         return;
@@ -995,7 +982,7 @@ async fn splice(
                 // A reply to a terminal notification is answered locally. Keep it
                 // in the input task so it cannot be confused with an ordinary rewrite.
                 if matches!(verdict, Verdict::Forward)
-                    && let (Some(path), Some(phone)) = (&terminal_folders, &reply_phone)
+                    && let (Some(path), Some((phone, _))) = (&terminal_folders, &reply_phone)
                     && is_notification_reply(&line)
                 {
                     let mut answer = crate::mailbox_apply::answer_notification_reply(
@@ -1080,7 +1067,11 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
-                    if sender.send(daemon_frame(deflate, line).await).await.is_err() {
+                    let Some(frame) = framing.frame(line).await else {
+                        ended = "the line compressor failed";
+                        break;
+                    };
+                    if sender.send(frame).await.is_err() {
                         ended = "the phone's channel is gone";
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
@@ -1113,8 +1104,10 @@ async fn splice(
                 // The phone closed or broke policy; drain what the daemon
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
-                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(daemon_frame(deflate, line).await).await;
+                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref())
+                        && let Some(frame) = framing.frame(line).await
+                    {
+                        let _ = sender.send(frame).await;
                     }
                 }
                 break;
@@ -1124,8 +1117,10 @@ async fn splice(
                 // nothing while its lines queued here), or when it stops.
                 ended = "the daemon closed its connection";
                 while let Ok(line) = lines_rx.try_recv() {
-                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
-                        let _ = sender.send(daemon_frame(deflate, line).await).await;
+                    if let Some(line) = exposed_daemon_line(line, exposure.as_ref())
+                        && let Some(frame) = framing.frame(line).await
+                    {
+                        let _ = sender.send(frame).await;
                     }
                 }
                 break;
@@ -1136,6 +1131,7 @@ async fn splice(
     side_workers.abort_all();
     to_daemon.abort();
     from_daemon.abort();
+    daemon_socket.abort();
     Ok(())
 }
 
@@ -1160,11 +1156,52 @@ fn daemon_exposure_refusal(
     Some(answer)
 }
 
-/// A daemon line as the link frame: a compressed envelope for a phone that asked (`deflate`) when
-/// the line is long enough to gain (`link_deflate::frame`), else the line as it is. The envelope
-/// carries the line's text without its newline: the phone reads where it ends from its header.
-async fn daemon_frame(deflate: bool, line: Vec<u8>) -> Bytes {
-    if !deflate || line.len() < crate::link_deflate::MIN_BYTES {
+/// How a `daemon` channel's lines cross the link.
+enum DaemonFraming {
+    /// As text.
+    Text,
+    /// A compressed envelope per long line (`link_deflate.rs`), for a phone that asked with
+    /// `compression: "deflate"`.
+    Envelopes,
+    /// One deflate stream over every line (cmux-mobile-link `stream_deflate.rs`), for a phone
+    /// that asked with `compression: "deflate-stream"`. `None` once the compressor failed: the
+    /// stream cannot go on, and the channel ends.
+    Stream(Option<cmux_mobile_link::stream_deflate::StreamEncoder>),
+}
+
+impl DaemonFraming {
+    fn asked(args: &Value) -> Self {
+        if cmux_mobile_link::stream_deflate::asked(args) {
+            Self::Stream(Some(cmux_mobile_link::stream_deflate::StreamEncoder::new()))
+        } else if crate::link_deflate::asked(args) {
+            Self::Envelopes
+        } else {
+            Self::Text
+        }
+    }
+
+    /// A daemon line as the link frame. An envelope carries the line's text without its
+    /// newline (the phone reads where it ends from its header) and only when it is long
+    /// enough to gain (`link_deflate::frame`); the stream carries every line whole, newline
+    /// included. `None` when the stream's compressor failed: no later line could be read, so
+    /// the channel ends.
+    async fn frame(&mut self, line: Vec<u8>) -> Option<Bytes> {
+        match self {
+            Self::Text => Some(Bytes::from(line)),
+            Self::Envelopes => Some(envelope_frame(line).await),
+            Self::Stream(encoder) => {
+                let framed = encoder.as_mut().and_then(|encoder| encoder.frames(&line));
+                if framed.is_none() {
+                    *encoder = None;
+                }
+                framed
+            }
+        }
+    }
+}
+
+async fn envelope_frame(line: Vec<u8>) -> Bytes {
+    if line.len() < crate::link_deflate::DAEMON_MIN_BYTES {
         return Bytes::from(line);
     }
     let text_end = if line.last() == Some(&b'\n') { line.len() - 1 } else { line.len() };
@@ -1416,6 +1453,10 @@ async fn acpmux(
     // The phone reads compressed envelopes (`link_deflate.rs`, CMUX-563).
     let deflate = crate::link_deflate::asked(args);
     let mut message = MessageAssembler::default();
+    // What this channel's bytes are, for the minute's `chat traffic` line (`chat_traffic.rs`).
+    let mut asked = crate::chat_traffic::Asked::default();
+    // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
+    let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
     let mut listening = !as_phone;
     let mut exposure = peer.session_exposure.clone();
     let mut bound_sessions = HashSet::<String>::new();
@@ -1447,6 +1488,16 @@ async fn acpmux(
             event = receiver.recv() => match event {
                 Some(ChannelEvent::Data(bytes)) => {
                     let Some(text) = message.push(&bytes)? else { continue };
+                    // Which chats the phone shows (`acpmux_row_pace.rs`): answered here, it
+                    // changes only when a row goes, and acpmux never sees it.
+                    if let Some(reply) = rows.note_hint(&text, std::time::Instant::now()) {
+                        if let Some(reply) = reply
+                            && sender.send(Bytes::from(reply.into_bytes())).await.is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     let hidden = exposure.as_ref().is_some_and(|receiver| crate::acpmux_policy::restricted(&receiver.borrow()));
                     let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden).await else {
                         tracing::warn!("acpmux request refused: its session could not be resolved");
@@ -1486,12 +1537,43 @@ async fn acpmux(
                         let methodless = match &value { Value::Array(items) => items.iter().all(|item| item.get("method").is_none()), other => other.get("method").is_none() };
                         if methodless { for id in crate::acpmux_policy::response_ids(&text) { server_reply_ids.remove(&id); } }
                     }
+                    // A phone draws no time breakdown: its rows come without one (`acpmux_lean.rs`).
+                    let text = match (machine, crate::acpmux_lean::initialize(&text)) {
+                        (false, Some(lean)) => lean,
+                        _ => text,
+                    };
+                    // A phone's follow of its chat list goes on only while it may see what it
+                    // saw when it read the list (`acpmux_list_follow.rs`).
+                    let text = crate::acpmux_list_follow::request(&text, &peer.device_id, &latest).unwrap_or(text);
+                    asked.note(&text);
+                    rows.note_request(&text);
                     if ws_sink.send(Message::Text(text.into())).await.is_err() {
                         break;
                     }
                 }
                 _ => break,
             },
+            // A held row's interval ended.
+            _ = async {
+                match rows.due(std::time::Instant::now()) {
+                    Some(at) => tokio::time::sleep_until(at.into()).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let mut lost = false;
+                // Judged again by what the phone may see now, not when the row was held.
+                let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
+                for text in rows.flush(std::time::Instant::now()) {
+                    let Some(text) = crate::acpmux_policy::filter_response(&text, &state, &bound_sessions) else { continue };
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
+                        lost = true;
+                        break;
+                    }
+                }
+                if lost { break; }
+            }
             message = ws_source.next() => match message {
                 Some(Ok(Message::Text(text))) => {
                     let state = exposure.as_ref().map(|receiver| receiver.borrow().clone()).unwrap_or_default();
@@ -1511,7 +1593,10 @@ async fn acpmux(
                             }
                         }
                     }
-                    if sender.send(crate::link_deflate::frame(deflate, &text).await).await.is_err() {
+                    let Some(text) = rows.take(text, std::time::Instant::now()) else { continue };
+                    let framed = crate::link_deflate::frame(deflate, &text).await;
+                    crate::chat_traffic::count(&text, framed.len(), &mut asked);
+                    if sender.send(framed).await.is_err() {
                         break;
                     }
                 }
@@ -1532,6 +1617,20 @@ async fn acpmux(
         }
     }
     let _ = ws_sink.close().await;
+    let paced = rows.stats();
+    if paced.replaced > 0 || paced.told > 0 {
+        tracing::info!(
+            phone = %peer.device_id,
+            every_ms = rows.every().as_millis() as u64,
+            rows_sent = paced.sent,
+            rows_sent_bytes = paced.sent_bytes,
+            rows_replaced = paced.replaced,
+            rows_replaced_bytes = paced.replaced_bytes,
+            open_told = paced.told,
+            open_last = paced.open,
+            "acpmux channel closed: the rows of chats not open on the phone went at a low rate"
+        );
+    }
     if restarting {
         // The daemon is being taken over (RFD 0082 path 5): the phone opens a fresh channel at
         // once and asks its reads in flight again there, instead of reading an `eof` as a lost
@@ -1914,16 +2013,38 @@ async fn file(
     // A distinct service keeps old hosts' raw file bytes from being mistaken for
     // metadata. Read the size from this descriptor, after all confinement checks,
     // so the phone can check free storage before accepting the file's contents.
+    // The header also says when the file was last modified and which bytes follow: a phone may
+    // ask for a part (a first screen, the rest after a link drop, a seek in a video) or for no
+    // bytes at all (is my copy still this file?); `file_range`. `file` stays the whole file.
+    let range = if preview_metadata {
+        crate::file_range::Range::of(args, metadata.len(), crate::file_range::modified_millis(&metadata))
+    } else {
+        crate::file_range::Range::whole(metadata.len())
+    };
     if preview_metadata
-        && sender.send(Bytes::from(serde_json::json!({"size": metadata.len()}).to_string())).await.is_err()
+        && sender
+            .send(Bytes::from(range.header_tagged(
+                metadata.len(),
+                crate::file_range::modified_millis(&metadata),
+                Some(&crate::file_range::tag(&metadata)),
+            )))
+            .await
+            .is_err()
     {
         return Ok(());
+    }
+    let mut file = file;
+    if range.start > 0 {
+        use tokio::io::AsyncSeekExt as _;
+        file.seek(std::io::SeekFrom::Start(range.start))
+            .await
+            .map_err(|e| Refusal::new("io", e.to_string()))?;
     }
     // Any size streams (Leo: "arbitrarily large files of any type"): one buffer at a time,
     // each send waiting for room in the channel's bounded queue, so memory stays bounded
     // whatever the file's size. The read stops at the size the file had when it was
     // opened, so a file that keeps growing (a log) still ends.
-    let mut file = file.take(metadata.len());
+    let mut file = file.take(range.count);
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = file.read(&mut buffer).await.map_err(|e| Refusal::new("io", e.to_string()))?;
@@ -2341,7 +2462,8 @@ mod tests {
                 "cloud-directory-v1",
                 "cloud-acpmux-v1",
                 "needs-you-v1",
-                "appearance-v1"
+                "appearance-v1",
+                DAEMON_DEFLATE_STREAM
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -2358,6 +2480,7 @@ mod tests {
                 "cloud-acpmux-v1",
                 "needs-you-v1",
                 "appearance-v1",
+                DAEMON_DEFLATE_STREAM,
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
             ]
@@ -2552,54 +2675,6 @@ mod tests {
         assert_eq!(lines[0]["remote"], true);
         assert!(lines[0]["device_id"].is_string());
         assert_eq!(lines[1]["cmd"], "list-workspaces");
-    }
-
-    /// T45: the mark is one `set-client-info` with `remote: true` and the link's device id, and it
-    /// is done only when the daemon answers it; a refusal, or a daemon that closes first, refuses
-    /// the channel, so no phone line reaches a connection the daemon treats as the Mac's own.
-    #[tokio::test]
-    async fn the_remote_mark_waits_for_its_answer_and_a_refusal_refuses_the_channel() {
-        let mark = |reply: &str| {
-            let reply = reply.to_owned();
-            async move {
-                let mut read = std::io::Cursor::new(reply.into_bytes());
-                let mut write = Vec::new();
-                let result = mark_remote(&mut read, &mut write, "phone-7", "main").await;
-                let sent: Vec<Value> = String::from_utf8(write)
-                    .unwrap()
-                    .lines()
-                    .map(|line| serde_json::from_str(line).unwrap())
-                    .collect();
-                (result, sent)
-            }
-        };
-        let answered = format!(
-            "{}\nnot json\n{}\n",
-            serde_json::json!({"event":"client-changed"}),
-            serde_json::json!({"id":REMOTE_MARK_ID,"ok":true,"data":{}})
-        );
-        let (result, sent) = mark(&answered).await;
-        assert!(result.is_ok());
-        assert_eq!(
-            sent,
-            [
-                serde_json::json!({"cmd":"set-client-info","id":REMOTE_MARK_ID,"remote":true,"device_id":"phone-7"})
-            ]
-        );
-        let refused = format!("{}\n", serde_json::json!({"id":REMOTE_MARK_ID,"ok":false,"error":"no"}));
-        assert_eq!(mark(&refused).await.0.unwrap_err().code, "unavailable");
-        // Another request's answer is not the mark's; the daemon closes before answering it.
-        let other = format!("{}\n", serde_json::json!({"id":"p1","ok":true}));
-        assert_eq!(mark(&other).await.0.unwrap_err().code, "unavailable");
-        assert_eq!(mark("").await.0.unwrap_err().code, "unavailable");
-        // A daemon that keeps the connection open and never answers: refused once the wait ends.
-        let (daemon, hostd) = tokio::io::duplex(1024);
-        let (read, mut write) = tokio::io::split(hostd);
-        let mut read = BufReader::new(read);
-        let waited =
-            mark_remote_within(&mut read, &mut write, "phone-7", "main", Duration::from_millis(50)).await;
-        assert_eq!(waited.unwrap_err().code, "unavailable");
-        drop(daemon);
     }
 
     #[tokio::test]
@@ -2799,8 +2874,8 @@ mod session_exposure_queue_tests {
         use flate2::read::DeflateDecoder;
         use std::io::Read as _;
         let line = page_line(200);
-        assert!(line.len() >= crate::link_deflate::MIN_BYTES);
-        let framed = daemon_frame(true, line.clone()).await;
+        assert!(line.len() >= crate::link_deflate::DAEMON_MIN_BYTES);
+        let framed = envelope_frame(line.clone()).await;
         assert_eq!(framed[0], crate::link_deflate::MARKER);
         let text_len = u32::from_be_bytes(framed[1..5].try_into().unwrap()) as usize;
         assert_eq!(text_len, line.len() - 1, "the newline is not in the envelope");
@@ -2818,11 +2893,44 @@ mod session_exposure_queue_tests {
     #[tokio::test]
     async fn small_lines_lines_of_a_phone_that_did_not_ask_and_non_text_lines_stay_as_they_are() {
         let small = b"{\"id\":\"m1\",\"ok\":true}\n".to_vec();
-        assert_eq!(&daemon_frame(true, small.clone()).await[..], &small[..]);
+        assert_eq!(&envelope_frame(small.clone()).await[..], &small[..]);
         let large = page_line(200);
-        assert_eq!(&daemon_frame(false, large.clone()).await[..], &large[..]);
-        let mut binary = vec![0xFF; crate::link_deflate::MIN_BYTES + 10];
+        assert_eq!(&DaemonFraming::Text.frame(large.clone()).await.unwrap()[..], &large[..]);
+        let mut binary = vec![0xFF; crate::link_deflate::DAEMON_MIN_BYTES + 10];
         binary.push(b'\n');
-        assert_eq!(&daemon_frame(true, binary.clone()).await[..], &binary[..]);
+        assert_eq!(&envelope_frame(binary.clone()).await[..], &binary[..]);
+    }
+
+    #[tokio::test]
+    async fn a_terminal_channel_that_asks_gets_every_line_in_one_deflate_stream() {
+        use cmux_mobile_link::stream_deflate::{MARKER, StreamDecoder};
+        let mut framing = DaemonFraming::asked(&serde_json::json!({"compression": "deflate-stream"}));
+        assert!(matches!(framing, DaemonFraming::Stream(Some(_))));
+        let mut decoder = StreamDecoder::new();
+        let (mut wire_bytes, mut text_bytes) = (0, 0);
+        for index in 0..200 {
+            // A screen redraw as the daemon sends it: PTY bytes in base64, alike from one to the next.
+            let screen = format!(
+                "\u{1b}[{};1H\u{1b}[38;5;246m    let value = {index};\u{1b}[0m\u{1b}[K",
+                index % 45 + 1
+            );
+            let data = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, screen);
+            let mut line = format!(r#"{{"event":"output","surface":12,"data":"{data}"}}"#).into_bytes();
+            line.push(b'\n');
+            let frame = framing.frame(line.clone()).await.unwrap();
+            assert_eq!(frame[0], MARKER);
+            let mut out = Vec::new();
+            decoder.feed(&frame, &mut out).unwrap();
+            assert_eq!(out, line, "line {index} reads whole from its own frame");
+            wire_bytes += frame.len();
+            text_bytes += line.len();
+        }
+        assert!(wire_bytes * 3 < text_bytes, "{wire_bytes} of {text_bytes}");
+        // A phone that asks for nothing, or for envelopes, gets what it got before.
+        assert!(matches!(DaemonFraming::asked(&serde_json::json!({})), DaemonFraming::Text));
+        assert!(matches!(
+            DaemonFraming::asked(&serde_json::json!({"compression": "deflate"})),
+            DaemonFraming::Envelopes
+        ));
     }
 }

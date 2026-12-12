@@ -4,6 +4,7 @@ import { Button } from "../../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../../ui/Dialog";
 import { keyedIconProps } from "../../../ui/DialogButton";
 import { focusRoute } from "../../../ui/focusRoute";
+import { defaultAccountLabel, resolveAccountLabel, useAccountLabels } from "../../shared/accountLabels";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
 import { useSettingsState, useStore } from "../context";
@@ -30,9 +31,15 @@ import { ModelEndpointForm } from "./ModelEndpointForm";
 import { ModelKeyForm } from "./ModelKeyForm";
 import type { RowAction } from "./ModelConnectionRow";
 import { ModelProviderMark } from "./ModelProviderMark";
+import { InlineAddAccountDrawer, disconnectStackMembers, refreshModelsAndHarnesses } from "./ModelProviderStack";
+import { stackById, stackRouteForCatalogId, type StackItem } from "./modelStacks";
 import { ChiefHost } from "../../home-channels/chiefEditing";
 import { chatgptErrorText, markOf, modelEndpointBackend, type Run } from "./modelConnections";
 import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
+
+/** Stacks whose first sign-in opens their own drawer from Add Provider. Antigravity keeps its own
+ * form below: it installs agy first when it is missing. */
+const SIGN_IN_STACKS = new Set(["grok", "copilot"]);
 
 export function ModelConnectionDialog({
   visit,
@@ -90,17 +97,24 @@ export function ModelConnectionDialog({
   // the dialog asks for an update from that record only, never from a sign-in reply.
   const claudeUpdateNeeded =
     useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
-  const accountSignIn = useSettingsSignIn(() => void store.refreshModels());
+  const accountLabels = useAccountLabels();
+  const accountSignIn = useSettingsSignIn(() => {
+    void store.refreshModels();
+    if (!cloud) void store.runHarnesses({ action: "refresh" });
+    onClose();
+  });
   const heading = useRef<HTMLDivElement>(null);
   const focusHeading = useCallback((node: HTMLDivElement | null) => {
     heading.current = node;
     focusRoute(node, "system", "Focus the current model connection dialog heading", { preventScroll: true });
   }, []);
-  const connection = rowAction?.connection;
-  const directClaude = provider?.kind === "claude-login" || (provider?.id === "claude-login" && !target);
+  const connection = rowAction && "connection" in rowAction ? rowAction.connection : undefined;
+  const harnessAccount = rowAction?.kind === "disconnect" ? rowAction.harnessAccount : undefined;
+  const directClaude = provider?.kind === "claude-login" || provider?.id === "claude-login";
   const standaloneChatGPT = models?.personal.connections.some(
     (row) => row.id === target && row.kind === "chatgpt-plan",
   );
+  const chatgptAccount = models?.personal.connections.find((row) => row.id === target && row.kind === "chatgpt-plan");
   const localClaudeUnavailable =
     !cloud && directClaude
       ? claudeUpdateNeeded
@@ -113,7 +127,10 @@ export function ModelConnectionDialog({
   // ChatGPT's device code, the fallback the person asked for (a browser that cannot reach localhost).
   const [useCode, setUseCode] = useState(false);
   // A device attempt already on screen (its code, its failure) stays the device form.
-  const chatgptDeviceShown = (models?.deviceProvider ?? "chatgpt") === "chatgpt" && !!models?.chatgptDevice;
+  const chatgptDeviceShown =
+    (models?.deviceProvider ?? "chatgpt") === "chatgpt" &&
+    !!models?.chatgptDevice &&
+    (models?.deviceTarget ?? undefined) === target;
   // A Claude Code below the minimum (acpmux `CLAUDE_AUTH_MIN_VERSION`): the dialog's one action
   // updates it in place, no red text (Leo 2026-12-08: "it's telling me to update for some reason").
   const updateClaude = !cloud && directClaude && claudeUpdateNeeded;
@@ -132,11 +149,39 @@ export function ModelConnectionDialog({
           ? "codex"
           : undefined
       : undefined;
+  // A first sign-in for a provider with no stack yet (SuperGrok, Copilot) gets the
+  // same drawer its stack shows, opened on the picked way. Its API key keeps the key form below.
+  const pickedRoute = provider ? stackRouteForCatalogId(provider.id) : null;
+  const pickedSignInStack =
+    pickedRoute && SIGN_IN_STACKS.has(pickedRoute.stackId) && pickedRoute.methodId !== "key" ? pickedRoute : null;
+  const unifiedMultiMethodStack =
+    !cloud && !rowAction && !target && !edit && !useSettingsClaudeLogin
+      ? directClaude
+        ? stackById("claude")
+        : provider?.id === "chatgpt"
+          ? stackById("codex")
+          : pickedSignInStack
+            ? stackById(pickedSignInStack.stackId)
+            : undefined
+      : undefined;
   const dismiss = () => {
     if (accountFamily) accountSignIn.card.onCancel?.();
     onDismiss();
   };
   const replacingClaudeToken = rowAction?.kind === "replaceClaudeToken";
+  const rowActionLabel = connection
+    ? resolveAccountLabel(
+        connection.id,
+        defaultAccountLabel(connection.id, connection.label, connection.email),
+        accountLabels,
+      )
+    : harnessAccount
+      ? resolveAccountLabel(
+          harnessAccount.id,
+          defaultAccountLabel(harnessAccount.id, harnessAccount.name, harnessAccount.email),
+          accountLabels,
+        )
+      : "";
   const title = rowAction
     ? t(
         replacingClaudeToken
@@ -144,7 +189,7 @@ export function ModelConnectionDialog({
           : rowAction.kind === "rename"
             ? "settingsWindow.models.renameTitle"
             : "settingsWindow.models.disconnectTitle",
-        rowAction.connection.label,
+        rowActionLabel,
       )
     : provider
       ? edit
@@ -153,18 +198,27 @@ export function ModelConnectionDialog({
           ? t(cloud ? "settingsWindow.models.claude.cloudTitle" : "settingsWindow.models.claude.title")
           : providerDialogTitle(provider)
       : "";
-  const revokeCopilot = rowAction?.kind === "disconnect" && connection?.kind === "copilot-plan";
+  const disconnectMembers = rowAction?.kind === "disconnect" ? rowAction.members : undefined;
+  const revokeCopilot =
+    rowAction?.kind === "disconnect" &&
+    (connection?.kind === "copilot-plan" ||
+      disconnectMembers?.some((m) => m.kind === "connection" && m.connection.kind === "copilot-plan") === true);
+  const hasChatGPTPlan =
+    connection?.kind === "chatgpt-plan" ||
+    disconnectMembers?.some((m) => m.kind === "connection" && m.connection.kind === "chatgpt-plan") === true;
   const description =
     rowAction?.kind === "disconnect"
-      ? t(
-          rowAction.connection.kind === "chatgpt-plan"
-            ? "settingsWindow.models.removeChatGPT"
-            : "settingsWindow.models.removeConfirm",
-        )
+      ? t(hasChatGPTPlan ? "settingsWindow.models.removeChatGPT" : "settingsWindow.models.removeConfirm")
       : undefined;
   const mark =
     provider?.mark ??
-    (connection?.kind === "endpoint" ? ENDPOINT_MARK : connection ? { agent: markOf(connection) } : undefined);
+    (connection?.kind === "endpoint"
+      ? ENDPOINT_MARK
+      : connection
+        ? { agent: markOf(connection) }
+        : harnessAccount
+          ? { agent: harnessAccount.family === "codex" ? "openai" : harnessAccount.family }
+          : undefined);
   return (
     <Dialog
       open={!!(provider || rowAction)}
@@ -197,7 +251,14 @@ export function ModelConnectionDialog({
     >
       {(provider || rowAction) && models && (
         <div
-          key={JSON.stringify([visit, provider?.id, target, edit?.id, rowAction?.kind, connection?.id])}
+          key={JSON.stringify([
+            visit,
+            provider?.id,
+            target,
+            edit?.id,
+            rowAction?.kind,
+            connection?.id ?? harnessAccount?.id,
+          ])}
           className="models-dialog-content"
           data-models-dialog={provider?.id ?? rowAction?.kind}
         >
@@ -259,6 +320,8 @@ export function ModelConnectionDialog({
           {rowAction && !replacingClaudeToken && (
             <ModelRowActionForm
               action={rowAction}
+              models={models}
+              cloud={cloud}
               busy={busy}
               error={error}
               setSaving={setSaving}
@@ -266,7 +329,21 @@ export function ModelConnectionDialog({
               onClose={onClose}
             />
           )}
-          {accountFamily &&
+          {unifiedMultiMethodStack && (
+            <InlineAddAccountDrawer
+              stack={unifiedMultiMethodStack}
+              initialMethod={tokenPending ? "token" : devicePending ? "device" : pickedSignInStack?.methodId}
+              inDialog
+              models={models}
+              busy={busy}
+              error={error}
+              panelRun={run}
+              onClose={onClose}
+              onCancel={dismiss}
+            />
+          )}
+          {!unifiedMultiMethodStack &&
+            accountFamily &&
             (accountSignIn.running ? (
               <DeviceSignInCard
                 family={accountFamily}
@@ -309,6 +386,8 @@ export function ModelConnectionDialog({
                             "codex",
                             target ?? null,
                             () => void store.runHarnesses(terminalSignIn("codex", target ?? null)),
+                            undefined,
+                            "device",
                           )
                         }
                       >
@@ -336,51 +415,62 @@ export function ModelConnectionDialog({
               />
             </form>
           )}
-          {!accountFamily && !updateClaude && directClaude && !(allowClaudeToken && tokenPending) && (
-            <ClaudeLoginForm
-              models={models}
-              cloud={cloud}
-              busy={busy}
-              run={run}
-              onClose={onClose}
-              onCancel={onDismiss}
-              replace={target}
-              recover={recoverClaude}
-              blocked={claudeAttemptBlocked}
-              allowConnected={useSettingsClaudeLogin}
-              unavailable={localClaudeUnavailable}
-              error={error}
-            />
-          )}
-          {allowClaudeToken && !claudePending && !accountSignIn.running && !updateClaude && (
-            <ClaudeSetupTokenForm
-              compact={!!accountFamily || directClaude}
-              state={models.claudeToken}
-              unavailable={localClaudeUnavailable}
-              busy={busy}
-              run={run}
-              error={tokenPending || accountFamily ? error : null}
-              onDone={onClose}
-              onCancel={onDismiss}
-            />
-          )}
-          {provider && (provider.kind === "api-key" || provider.kind === "openai-endpoint") && (
-            <ProviderConnectForm
-              provider={provider}
-              models={models}
-              cloud={cloud}
-              busy={busy}
-              edit={edit}
-              target={target}
-              setSaving={setSaving}
-              onKeyReplaced={onKeyReplaced}
-              error={error}
-              run={run}
-              onClose={onClose}
-              onDismiss={onDismiss}
-            />
-          )}
-          {!accountFamily &&
+          {!unifiedMultiMethodStack &&
+            !accountFamily &&
+            !updateClaude &&
+            directClaude &&
+            !(allowClaudeToken && tokenPending) && (
+              <ClaudeLoginForm
+                models={models}
+                cloud={cloud}
+                busy={busy}
+                run={run}
+                onClose={onClose}
+                onCancel={onDismiss}
+                replace={target}
+                recover={recoverClaude}
+                blocked={claudeAttemptBlocked}
+                allowConnected={useSettingsClaudeLogin}
+                unavailable={localClaudeUnavailable}
+                error={error}
+              />
+            )}
+          {!unifiedMultiMethodStack &&
+            allowClaudeToken &&
+            !claudePending &&
+            !accountSignIn.running &&
+            !updateClaude && (
+              <ClaudeSetupTokenForm
+                compact={!!accountFamily || directClaude}
+                state={models.claudeToken}
+                unavailable={localClaudeUnavailable}
+                busy={busy}
+                run={run}
+                error={tokenPending || accountFamily ? error : null}
+                onDone={onClose}
+                onCancel={onDismiss}
+              />
+            )}
+          {!unifiedMultiMethodStack &&
+            provider &&
+            (provider.kind === "api-key" || provider.kind === "openai-endpoint") && (
+              <ProviderConnectForm
+                provider={provider}
+                models={models}
+                cloud={cloud}
+                busy={busy}
+                edit={edit}
+                target={target}
+                setSaving={setSaving}
+                onKeyReplaced={onKeyReplaced}
+                error={error}
+                run={run}
+                onClose={onClose}
+                onDismiss={onDismiss}
+              />
+            )}
+          {!unifiedMultiMethodStack &&
+            !accountFamily &&
             provider?.kind === "subscription" &&
             !directClaude &&
             !browserPending &&
@@ -406,12 +496,28 @@ export function ModelConnectionDialog({
                 data-chatgpt-browser=""
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!busy) void run({ action: "connectChatGPT" });
+                  if (!busy) {
+                    void run({
+                      action: "connectChatGPT",
+                      ...(target ? { id: target } : {}),
+                      ...(cloud ? { servesCloud: true } : {}),
+                    });
+                  }
                 }}
               >
+                {chatgptAccount?.email && (
+                  <output className="row-help">
+                    {t("settingsWindow.models.chatgpt.deviceSignedIn", chatgptAccount.email)}
+                  </output>
+                )}
                 {(models.chatgpt.error || error) && (
                   <ConnectionError>
-                    {models.chatgpt.error ? chatgptErrorText(models.chatgpt.error) : error}
+                    {models.chatgpt.error
+                      ? chatgptErrorText(models.chatgpt.error, {
+                          actual: models.chatgpt.actual ?? undefined,
+                          expected: models.chatgpt.expected ?? undefined,
+                        })
+                      : error}
                   </ConnectionError>
                 )}
                 <ConnectionFooter
@@ -456,8 +562,16 @@ export function ModelConnectionDialog({
             ))}
           {/* ChatGPT signs in with a device code (the Connect above). The browser form only shows a
               browser sign-in already running (its wait and Cancel); it never starts one beside Connect. */}
-          {browserPending && !devicePending && !accountSignIn.running && (
-            <ChatGPTBrowserForm models={models} busy={busy} failure={null} run={run} onClose={onClose} />
+          {!unifiedMultiMethodStack && browserPending && !devicePending && !accountSignIn.running && (
+            <ChatGPTBrowserForm
+              models={models}
+              busy={busy}
+              failure={null}
+              target={target}
+              servesCloud={cloud}
+              run={run}
+              onClose={onClose}
+            />
           )}
         </div>
       )}
@@ -584,8 +698,29 @@ function LocalSignInForm({
   const [failure, setFailure] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const starting = useRef(false);
+  // agy is here and the daemon runs in-place sign-ins: Google's page opens in the default browser and
+  // the card takes the code it shows, no terminal tab (acpmux `account_sign_in`, family antigravity).
+  const accountSignIn = useSettingsSignIn(() => {
+    void refreshModelsAndHarnesses(store);
+    onClose();
+  });
+  const googleInPlace =
+    isGoogleSignIn(signIn) &&
+    !target &&
+    accountSignIn.inPlace &&
+    !!harnesses?.harnesses.some((row) => row.id === MAC_GOOGLE_SIGN_IN_HARNESS && !row.problem);
   const start = async () => {
     if (busy || starting.current) return;
+    if (googleInPlace) {
+      setFailure(null);
+      accountSignIn.begin("antigravity", null, () => {
+        void store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS }).then((reply) => {
+          if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
+          else onClose();
+        });
+      });
+      return;
+    }
     starting.current = true;
     setSaving(true);
     setWaiting(true);
@@ -596,15 +731,24 @@ function LocalSignInForm({
         // Accounts list knows no "antigravity", so that answered "Something went wrong" every time.
         const reply = await store.runHarnesses({ action: "signIn", id: MAC_GOOGLE_SIGN_IN_HARNESS });
         if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
-        else onClose();
+        else {
+          void store.refreshModels();
+          onClose();
+        }
       } else if (target) {
         const reply = await store.runHarnesses({ action: "accountSignIn", account: target });
         if (!reply.ok) setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
-        else onClose();
+        else {
+          void store.refreshModels();
+          onClose();
+        }
       } else {
         const refusal = await store.runAccounts({ action: "reauth", provider: signIn });
         if (refusal) setFailure(refusal);
-        else onClose();
+        else {
+          void refreshModelsAndHarnesses(store);
+          onClose();
+        }
       }
     } catch (error) {
       setFailure(userMessage(error, SETTINGS_SENTENCES));
@@ -614,6 +758,20 @@ function LocalSignInForm({
       setSaving(false);
     }
   };
+  if (accountSignIn.running)
+    return (
+      <div className="models-form">
+        <DeviceSignInCard
+          family={accountSignIn.running.family}
+          view={accountSignIn.running.view}
+          {...accountSignIn.card}
+          onCancel={() => {
+            accountSignIn.card.onCancel?.();
+            onCancel();
+          }}
+        />
+      </div>
+    );
   return (
     <form
       className="models-form"
@@ -638,6 +796,8 @@ function LocalSignInForm({
 
 function ModelRowActionForm({
   action,
+  models,
+  cloud,
   busy,
   error,
   setSaving,
@@ -645,6 +805,8 @@ function ModelRowActionForm({
   onClose,
 }: {
   action: RowAction;
+  models: ModelsState;
+  cloud: boolean;
   busy: boolean;
   error: string | null;
   setSaving(saving: boolean): void;
@@ -652,47 +814,77 @@ function ModelRowActionForm({
   onClose(): void;
 }) {
   const store = useStore();
-  const { connection } = action;
-  const [draft, setDraft] = useState(connection.label);
+  const connection = "connection" in action ? action.connection : undefined;
+  const [draft, setDraft] = useState(connection?.label ?? "");
   const [failure, setFailure] = useState<string | null>(null);
   const pending = useRef(false);
   const rename = action.kind === "rename";
   const name = draft.trim();
-  const endpoint = connection.endpoint;
+  const endpoint = connection?.endpoint;
   const valid =
-    !rename || (!!name && name !== connection.label && (!endpoint || new TextEncoder().encode(name).length <= 100));
+    !rename ||
+    (!!connection &&
+      !!name &&
+      name !== connection.label &&
+      (!endpoint || new TextEncoder().encode(name).length <= 100));
   const submit = async () => {
     if (!valid || busy || pending.current) return;
+    if (action.kind === "disconnect") {
+      const members: StackItem[] =
+        action.members && action.members.length > 0
+          ? action.members
+          : action.connection
+            ? [{ kind: "connection", connection: action.connection }]
+            : action.harnessAccount
+              ? [{ kind: "harness-account", account: action.harnessAccount }]
+              : [];
+      pending.current = true;
+      setSaving(true);
+      setFailure(null);
+      try {
+        const result = await disconnectStackMembers({
+          store,
+          run,
+          members,
+          hasOtherStackAccounts: action.hasOtherStackAccounts === true,
+          cloud,
+        });
+        if (result.ok) {
+          onClose();
+        } else if (result.error) {
+          setFailure(result.error);
+        }
+      } catch (reason) {
+        setFailure(userMessage(reason, SETTINGS_SENTENCES));
+      } finally {
+        pending.current = false;
+        setSaving(false);
+      }
+      return;
+    }
+    if (!connection) return;
     if (!endpoint) {
-      const { id, credentialInstance } = connection;
-      const instance = credentialInstance ?? null;
-      if (await run(rename ? { action: "rename", id, instance, name } : { action: "remove", id, instance })) onClose();
+      const live = models.personal.connections.find((c) => c.id === connection.id);
+      const instance = connection.credentialInstance ?? live?.credentialInstance ?? null;
+      if (await run({ action: "rename", id: connection.id, instance, name })) {
+        if (!cloud) await refreshModelsAndHarnesses(store);
+        onClose();
+      }
       return;
     }
     pending.current = true;
     setSaving(true);
     setFailure(null);
     try {
-      if (rename) {
-        await new ChiefHost(store.chiefCalls).addBackend(
-          modelEndpointBackend(
-            { ...endpoint, name, models: endpoint.models.join(","), apiKey: "" },
-            { id: connection.provider, own: true, typedKey: connection.signedIn },
-            { revision: endpoint.revision },
-          ),
-        );
-      } else {
-        const reply = await store.runAgents({
-          action: "remove",
-          id: connection.provider,
-          endpointRevision: endpoint.revision,
-        });
-        if (!reply.ok) {
-          setFailure(userMessage(reply.error, SETTINGS_SENTENCES));
-          return;
-        }
-      }
-      await store.refreshModels();
+      await new ChiefHost(store.chiefCalls).addBackend(
+        modelEndpointBackend(
+          { ...endpoint, name, models: endpoint.models.join(","), apiKey: "" },
+          { id: connection.provider, own: true, typedKey: connection.signedIn },
+          { revision: endpoint.revision },
+        ),
+      );
+      if (cloud) await store.refreshModels();
+      else await refreshModelsAndHarnesses(store);
       onClose();
     } catch (reason) {
       setFailure(userMessage(reason, SETTINGS_SENTENCES));

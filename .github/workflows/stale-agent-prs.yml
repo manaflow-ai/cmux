@@ -45,7 +45,7 @@ jobs:
     with:
       name: stale-agent-prs
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   stale-agent-prs:
     if: github.repository == 'manaflow-ai/cmux'
@@ -55,7 +55,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: pull-requests:write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: pull-requests:write token
     # A full pass reads every scored PR's files: about 12 minutes for 300 PRs locally.
     timeout-minutes: 45
     needs: ci-infra-overlay

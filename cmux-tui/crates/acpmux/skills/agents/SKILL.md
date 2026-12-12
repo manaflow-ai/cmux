@@ -190,7 +190,7 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | the session that started it or first gave it work | a prompt, its own turn | yes | `send --wait` prints it |
 | another session, with `--wait` | a question in its inbox | yes | `send --wait` prints that turn's reply |
 | another session, with `--no-wait` | an action in its inbox | not at once: it goes with its next turn, or wakes it by its deadline (15 minutes for an action, 60 for an FYI; `--within 90s` sooner) | it answers with `inbox_reply` or the `send` tool |
-| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | that turn's report comes back to you (to your subagent, if one asked); not to a session on another machine |
+| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | it answers with `inbox_reply` or the `send` tool; its turn's text stays in its own chat |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
 - `--class question` or `block` always wakes the receiver; `result` (an
@@ -272,15 +272,22 @@ prints on stderr that the receiver cannot reply yet. Run the
 `cmux agent register NAME --code ...` line the message gives; replies then reach
 `HOST/NAME`, and your later sends carry that address. Send again what still
 needs an answer. The message itself is sent either way; no second code goes
-while one waits. A chat registered before (say `desktop-zoe`) that restarted
-gets its code under that name and keeps its address.
+while one waits. A chat registered before (say `desktop-zoe`) whose Claude Code
+restarted with `--resume` (the desktop app's restart, `claude --resume ID`) is
+taken over by its first send in one step, no code; any other restart gets its
+code under that name and keeps its address. A chat left `closed` by its old
+process reopens once its conversation runs again: at its registration, at a
+delivery into it, or when its transcript grows while a live process runs it.
 
 The daemon checks who runs the shell by the kernel's process tree, never by
 what you type. A Claude Code session's message opens with its own
 `CLAUDE_CODE_MESSAGING_TOKEN` (the inbox Claude Code documents for a script or
 hook) and arrives as another session's message, under its inbound rules. While
-the app is closed the message waits as `bridge.not_running`; register again
-after the session restarts, unless the renew hook is installed
+the app is closed the message waits as `bridge.not_running`, and a
+registration a restart left stale as `bridge.registration_stale`: a
+`send --no-wait` that meets either exits 1 with `NOT delivered`, the live
+process and the transcript, while the message stays queued (do not resend it).
+Register again after the session restarts, unless the renew hook is installed
 (`cmux-tui/crates/acpmux/docs/register.md`). Which harness can send, receive, steer and wake:
 `cmux-tui/crates/acpmux/docs/address-book.md`.
 
@@ -511,6 +518,8 @@ cmux agent chats roots                         # which folders the index reads, 
 cmux agent board                               # this machine's branches, read-only (`--json` for scripts)
 cmux agent resolve 'https://cmux.com/deeplink/agent?harness=claude&session=…'   # the session a link, id or name names
 cmux agent who-else src/lib.rs --topic "resize lag" # live and recent sessions here and on peers on these files or topic
+cmux agent who --workspace current               # every agent in this cmux workspace: harness, host, state, goal, agent and tab links
+cmux agent who --tab cmux-nightly://tab/tab_…      # the agent resident in a tab (any build's link), or "no agent in this tab"
 cmux agent history NAME                            # what a session did, one turn per line
 cmux agent ledger --since 30d --by pr          # what turns cost, per repo, pull request, day, model or account
 cmux agent bead ls cx-cus7j.230                # the sessions working on a tracker bead
@@ -532,9 +541,11 @@ surface, one line each in `cmux agent --help`: `race` and `compare` (one task on
 several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 (move a chat to another harness), `briefs` and `task` (tracked work), `watch`
 (wake me when others finish), `inbox` and `deliver` (durable messages, reports),
-`trigger` (wake a Cloud chat on a CI failure or PR comment), `forum`, `run-ask`
+`trigger` (wake a Cloud chat on a CI failure or PR comment), `hooks` (hook providers every
+chat gets on its own stream), `forum`, `run-ask`
 (run an accepted forum run ask here or through the scheduler), `bridge`,
-`desktop` and `register` (desktop apps), `group` (sidebar
+`desktop` and `register` (desktop apps), `mac` (the folders your other
+machines may read here), `group` (sidebar
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,

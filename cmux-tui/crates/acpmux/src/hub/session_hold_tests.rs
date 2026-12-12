@@ -5,7 +5,7 @@ use super::*;
 /// A hub with one open chat on the stand-in agent, its store in memory.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -389,7 +389,7 @@ async fn a_warm_starts_no_stopped_chat() {
     let (hub, s) = chat().await;
     hub.kill(&s, false).await.unwrap();
     hub.hold_stopped(&s).await;
-    let warmed = hub.warm_sessions(&[s.id.clone()], 4, false, true).await;
+    let warmed = hub.warm_sessions(std::slice::from_ref(&s.id), 4, false, true).await;
     assert!(warmed.is_empty(), "{warmed:?}");
     assert_eq!(s.status(), SessionStatus::Closed, "a warm reopened a stopped chat");
 }

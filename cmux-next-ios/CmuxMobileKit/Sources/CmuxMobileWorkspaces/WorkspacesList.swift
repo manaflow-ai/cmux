@@ -5,6 +5,7 @@ import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -138,7 +139,7 @@ public struct WorkspacesList: View {
     }
 
     /// The listed Macs: every cmux build as its own Mac (`MacRoster`).
-    var macs: [MacDevice] { macText.roster(store.activeTeam).visible }
+    var macs: [MacDevice] { macText.roster(store.activeTeam, connection: store.macConnection).visible }
     /// A remembered Mac that is no longer listed reads as All Macs.
     var scope: MacScope { MacFilter.resolve(filter.scope(in: store.activeTeam), macs: macs) }
     private var scopedMac: MacDevice? { scope.macID.flatMap { id in macs.first { $0.id == id } } }
@@ -215,6 +216,14 @@ public struct WorkspacesList: View {
     var updatesOverRows: Bool {
         guard isRefreshing, launchState.allowsUpdatingNotice, startingWait == nil else { return false }
         return !Self.listShowsPlaceholder(inbox)
+    }
+
+    /// Which read keeps the list refreshing, as the session timeline's word (the first that applies).
+    var updatingRule: TimelineWord {
+        if store.teamDataState == .loading { return "team_loading" }
+        if showsPartialList { return "mac_list_partial" }
+        if macs.contains(where: { store.macListReading.contains($0.id) }) { return "mac_list_reading" }
+        return inbox.isUpdating ? "inbox_updating" : "none"
     }
 
     /// A Mac shows only part of its list while the rest is read: "Updating…" shows at once (the
@@ -1497,7 +1506,8 @@ public struct WorkspacesList: View {
             newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
             agentDestinations: NewAgentChatDestination.all(creator),
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
-            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
+            unavailable: { newWorkspaceUnavailable() }
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
@@ -1546,7 +1556,14 @@ struct WorkspacesRefreshWatch: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: host.updatesOverRows, initial: true) { _, on in gate.update(down: on) }
+            .onChange(of: host.updatesOverRows, initial: true) { was, on in
+                // Why "Updating…" would show, for the session timeline: what is still being read.
+                if on, SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", ["trigger": "list_refresh", "rule": host.updatingRule]) }
+                gate.update(down: on)
+                // The refresh over the rows ended: where "Updating…" goes (shown or not yet past
+                // its quiet bound), the end of each Mac's list load (`WorkspaceListLoad`).
+                if was, !on { WorkspaceListLoadRecorder.shared.updatingCleared() }
+            }
             .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
                                                        partial: host.showsPartialList), initial: true) { _, shown in
                 if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }

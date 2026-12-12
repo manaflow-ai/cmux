@@ -470,7 +470,7 @@ pub async fn pull(
     } else {
         let answer = fetch(&hub, &record.credential).await;
         if matches!(answer, Answer::Revoked) {
-            let _ = crate::cli::cloud_join::record_auth_result(&record.credential, true, false);
+            let _ = crate::cloud_join::record_auth_result(&record.credential, true, false);
         }
         answer
     };

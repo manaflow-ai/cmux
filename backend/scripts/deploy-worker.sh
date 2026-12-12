@@ -126,6 +126,18 @@ if [ -n "$no_secrets" ]; then
 else
   ./node_modules/.bin/wrangler deploy "${config[@]}" --env "$env_name" "${extra[@]}" "${off[@]}" "${tag[@]}" --secrets-file "$secrets"
 fi
+# The front Worker (wrangler.front.jsonc, src/front.ts): the small Worker for the root, the wire ticket and the
+# wire sockets; it reaches this Worker over a service binding and binds its Durable Objects by script_name (no
+# class, migration or data moves). It is deployed after this Worker so its bindings resolve, and it owns the API's
+# public hostname (front-config.ts FRONT_ROUTES). It holds no private secret: it verifies install tokens with this
+# Worker's public keys and reads Stack teams through this Worker's FrontLink entrypoint (src/front-link.ts), so it
+# gets no secrets file. Previews have no front.
+case "$target" in
+  preview-*) ;;
+  *)
+    bun scripts/front-config.ts --check
+    ./node_modules/.bin/wrangler deploy --config wrangler.front.jsonc --env "$env_name" "${tag[@]}" ;;
+esac
 if [ -n "$worker" ] && [ "${CMUX_RELEASE_VERIFY_STEP:-}" != 1 ]; then
   bun "$rails" verify --worker "$worker" --url "$origin" --routes release-smoke.json --previous-file "$previous" \
     --changed-since "${CMUX_RELEASE_CHANGED_SINCE:-}" --source-dir . --wrangler ./node_modules/.bin/wrangler

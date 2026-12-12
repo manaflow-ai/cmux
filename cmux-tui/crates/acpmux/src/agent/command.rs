@@ -496,6 +496,10 @@ fn build_harness_command(
         // one, which proves no caller (`cli_caller.rs`, bench round 4 A5).
         if let Some(bin) = crate::cli_caller::own_bin() {
             cmd.env(crate::cli_caller::BIN_ENV, bin);
+            #[cfg(target_os = "macos")]
+            if !remote_environment {
+                cmd.env(crate::warm_shell::ENABLE_ENV, "1");
+            }
         }
         // Opt-in (off unless ACPMUX_HOOK_TOKEN_FILE names a file): a local Claude Code session
         // gets that file's token as HOOK_DAEMON_TOKEN, so an http hook can send
@@ -555,6 +559,10 @@ fn build_harness_command(
                 let mac = cfg!(target_os = "macos");
                 let mut pins =
                     session_tmp::env_for(&dir, agent, blank, mac, runtime.as_deref(), uid);
+                let app_host = session_tmp::listening_app_browser_host(
+                    crate::agent_tools::app_daemon_socket(),
+                );
+                session_tmp::app_browser_host_pin(&mut pins, agent, blank, app_host);
                 if family_name == "claude" {
                     // Only the profile's own value wins: one the daemon
                     // inherited (started from a Claude) is another session's.

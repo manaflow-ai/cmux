@@ -22,6 +22,32 @@ import Testing
 
     struct Cut: Error {}
 
+    /// Closed until `open`: everyone who waits at it goes on then, and whoever comes after does not wait.
+    final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func open() {
+            let ready: [CheckedContinuation<Void, Never>] = lock.withLock {
+                isOpen = true
+                defer { waiting = [] }
+                return waiting
+            }
+            for waiter in ready { waiter.resume() }
+        }
+
+        func passed() async {
+            await withCheckedContinuation { continuation in
+                let through: Bool = lock.withLock {
+                    if !isOpen { waiting.append(continuation) }
+                    return isOpen
+                }
+                if through { continuation.resume() }
+            }
+        }
+    }
+
     /// A read cut at `after` (the channel stalled), then read again with what it kept.
     static func cutRead(_ daemon: Daemon, at cut: Int, kept: Kept) async {
         do {
@@ -131,7 +157,7 @@ import Testing
                 return holdsSnapshot
             }
             // Long enough that the requests of one window overlap.
-            try? await Task.sleep(for: .milliseconds(20))
+            try? await Task.sleep(for: .milliseconds(20)) // test: the fake Mac's answer time, so a window's requests overlap; load only lengthens it
             lock.withLock { running -= 1 }
             var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": 7, "groups": [] as [Any]]
             if params["since"] != nil {
@@ -195,18 +221,31 @@ import Testing
     @Test func aWindowedReadGoesOnAndStartsOverLikeASerialOne() async throws {
         let daemon = WindowDaemon(total: 120) { _ in 12 }
         let kept = Kept()
+        // The link is cut once the read has kept a place. Cut whenever its request came, the cut
+        // could come before the page the joined rows wait for (the pages after it had arrived, in
+        // any order, and none was joined): nothing was kept, and the test had nothing to go on from
+        // (once on a loaded host, 2026-12-12).
+        let keptOne = Gate()
         do {
             _ = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true,
-                                                  macID: "mac", window: 4, saved: { kept.save($0) }) { json in
+                                                  macID: "mac", window: 4, saved: { resume in
+                kept.save(resume)
+                if resume != nil { keptOne.open() }
+            }) { json in
                 let params = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-                if let after = params["after"] as? Int, after >= 60 { throw Cut() }
+                if let after = params["after"] as? Int, after >= 60 {
+                    await keptOne.passed()
+                    throw Cut()
+                }
                 return await daemon.answer(json)
             }
             Issue.record("the cut read finished")
         } catch {}
         let resume = try #require(kept.resume)
         #expect(resume.next == resume.rows.count)
-        #expect(resume.rows.count >= 12 && resume.rows.count <= 60)
+        // The first page (12 rows) and at least one request's (9); at most every row before the cut
+        // (the requests from 12 to 57, 9 rows each).
+        #expect(resume.rows.count >= 21 && resume.rows.count <= 66)
         let before = daemon.requests.count
         let reply = try await WorkspaceSync.wholeList(params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true,
                                                       resume: resume, macID: "mac", window: 4,

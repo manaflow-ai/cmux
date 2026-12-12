@@ -173,6 +173,27 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(result["tabs"]["long"]["state"], "unattributed")
         self.assertEqual(result["tabs"]["short"]["state"], "unattributed")
 
+    def test_several_clients_in_one_pid_attribute_the_page(self):
+        # cmux-ci step 18c063f6: the short tab had clients [6, 13] and came back unattributed.
+        result = self.placement([page(1, "L", 10), page(2, "S", 20, 21)],
+                                [helper(10, 100), helper(20, 200), helper(21, 200)])
+        self.assertTrue(result["pair_exclusive"])
+        self.assertEqual(result["tabs"]["short"]["pid"], 200)
+        self.assertEqual(result["unattributed_browsers"], [])
+
+    def test_clients_in_different_pids_report_split(self):
+        result = self.placement([page(1, "L", 10), page(2, "S", 20, 21)],
+                                [helper(10, 100), helper(20, 200), helper(21, 201)])
+        self.assertFalse(result["pair_exclusive"])
+        self.assertEqual(result["tabs"]["short"], {"state": "split", "browser": 2, "clients": (20, 21),
+                                                   "pids": [200, 201]})
+
+    def test_several_clients_cohosted_with_another_page(self):
+        result = self.placement([page(1, "L", 10), page(2, "S", 20, 21)],
+                                [helper(10, 100), helper(20, 100), helper(21, 100)])
+        self.assertEqual(result["tabs"]["short"]["state"], "cohosted")
+        self.assertEqual(result["tabs"]["short"]["other_browsers"], [1])
+
     def test_unattributed_third_page_makes_pair_isolation_unproven(self):
         result = self.placement([page(1, "L", 10), page(2, "S", 20), page(3, None)],
                                 [helper(10, 100), helper(20, 200)])

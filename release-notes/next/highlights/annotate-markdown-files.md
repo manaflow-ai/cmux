@@ -1,6 +1,6 @@
 title: Annotate markdown files for the agent
 category: new
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: annotations.overlay/markers
 
 Select text in a markdown file an agent opened and choose Add to chat. The comment joins that chat's annotations chip,

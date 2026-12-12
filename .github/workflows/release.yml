@@ -23,7 +23,7 @@ jobs:
     with:
       name: release
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The release environment allows only main, rc/** and v* tags, so a run on any other ref (a dispatch on
   # feat-cmux-next, 2026-12-08/09: runs 48149796284 .. 48278570557) could only fail, and each failure counted as a base
@@ -63,7 +63,9 @@ jobs:
       contents: read
     uses: ./.github/workflows/ios-screenshots.yml
     with:
-      ref: ${{ github.ref }}
+      # A branch can advance while the reusable workflow is queued. Keep its
+      # captures on the same immutable source commit as this release.
+      ref: ${{ github.sha }}
       languages: "en-US,de-DE,fr-FR,ar-SA,es-ES,zh-Hant,zh-Hans,ko,ja"
       upload: false
 
@@ -93,6 +95,8 @@ jobs:
         with:
           # Shallow: the helper only needs ghostty's HEAD. A full fetch of every
           # cmux branch and tag ran past this job's 20 min on two Macs (run 48110395355).
+          # Pin the helper source to the release event, even for a branch dispatch.
+          ref: ${{ github.sha }}
           submodules: recursive
 
       - name: Install zig
@@ -159,6 +163,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # Keep the resolver's tree key and RELEASE_SHA on the same commit.
+          ref: ${{ github.sha }}
           submodules: false
 
       - name: Resolve this commit's cmux-tui client
@@ -210,8 +216,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -222,8 +228,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -307,14 +313,10 @@ jobs:
           # The job token can write release assets. Steps that need it get it as
           # GH_TOKEN; it is not left in .git/config for the build and runtime checks.
           persist-credentials: false
+          # A queued release must build the event commit, not a later branch tip.
+          ref: ${{ github.sha }}
           submodules: recursive
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -567,8 +569,8 @@ jobs:
       # step fills the cache from the private R2 bucket with the read-only key
       # (the GitHub release with CMUX_CEF_READ_TOKEN is the fallback); only
       # this step gets the key. x86_64 Macs get the engine only when the
-      # manifest has an x86_64 artifact. With no readable source the app ships the browser
-      # as unavailable (warned below).
+      # manifest has an x86_64 artifact. "Report the embedded Chromium engine"
+      # fails the release when either slice is missing (require-cef-archs.sh).
       - name: Fetch the Chromium engine
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
@@ -617,6 +619,7 @@ jobs:
         env:
           # The App Store signing key (scripts/ci/store-signing-key.sh): a 0600 file for this step only.
           STORE_SIGNING_KEY: ${{ secrets.CMUX_STORE_SIGNING_KEY }}
+          CMUX_CLOUD_V2_BRIDGE_TARGET: universal
         run: |
           set -euo pipefail
           scripts/ci/store-signing-key.sh start
@@ -631,20 +634,65 @@ jobs:
             scripts/cmux-next/build-web-bundles.sh --force
           fi
           scripts/cmux-next/build-web-bundles.sh --verify
+          if [ -x scripts/cmux-next/build-cloud-v2-bridge.sh ] && [ -f cloud-ts/apps/cmux-bridge/src/main.ts ]; then
+            scripts/cmux-next/build-cloud-v2-bridge.sh
+          fi
 
       # cmux-next ships three helpers beside the app, like nightly-next: the OptChat Chief
       # (bin/optchat-chief), the iPhone host (bin/cmux-mobile-host) and the Screen Sharing helper
       # (Contents/Library/<app> Helper.app). They build in the background beside the
       # Release build with nightly-next's scripts; "Bundle the OptChat Chief, the iPhone host and
       # the Screen Sharing helper" joins them, and sign-cmux-bundle.sh signs and stamps them.
+      - name: Resolve the iPhone host build identity
+        id: mobile-host-key
+        if: steps.guard_release_assets.outputs.skip_all != 'true' && startsWith(github.ref, 'refs/heads/rc/')
+        continue-on-error: true
+        env:
+          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+        run: |
+          set -euo pipefail
+          if [[ -f scripts/ci/nightly_mobile_host_reuse.py ]]; then
+            SOURCE_KEY="$(python3 scripts/ci/nightly_mobile_host_reuse.py source-key --revision "$GITHUB_SHA" --archs "$NIGHTLY_COMPILE_ARCHS")"
+            SOURCE_KEY="$SOURCE_KEY" bash scripts/ci/nightly-steps/app-mobile-host-key.sh
+          fi
+
+      - name: Restore the published iPhone host
+        id: mobile-host-cache
+        if: steps.mobile-host-key.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .nightly-mobile-host
+          key: nightly-mobile-host-v1-${{ steps.mobile-host-key.outputs.key }}
+
       - name: Start the OptChat Chief, iPhone host and Screen Sharing helper builds
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        env:
+          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+          REUSE_KEY: ${{ steps.mobile-host-key.outputs.key }}
+          TOOLCHAIN_KEY: ${{ steps.mobile-host-key.outputs.toolchain }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci/nightly-steps/chief-build.sh
+          bash scripts/ci/nightly-steps/app-build-mobile-host.sh
+
+      # The RC's guard (app-build-release.sh, BUILD_TRACK rc): never link a CCmuxAppFFI behind a merged FFI op
+      # the app calls. A stale committed pin moves, in this checkout only, to the published release of HEAD's
+      # FFI sources, else to a CCmuxAppFFI compiled from this checkout with both slices (NIGHTLY_COMPILE_ARCHS):
+      # an arm64-only one fails the x86_64 link on every _cmux_* symbol (rc/v2.0.0 run 48504326134).
+      - name: Pin the app FFI to this commit's FFI sources (arm64 + x86_64)
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
           NIGHTLY_COMPILE_ARCHS: arm64 x86_64
         run: |
           set -euo pipefail
-          bash scripts/ci/nightly-steps/chief-build.sh
-          bash scripts/ci/nightly-steps/app-build-mobile-host.sh
+          if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
+            bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
+            python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
+            # A from-source archive can carry another checksum at the pinned URL than a cached one.
+            python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --prepare-app-ffi Packages/macOS/CmuxNext .spm-cache || \
+              echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
+          fi
 
       - name: Build universal app (Release)
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -670,13 +718,10 @@ jobs:
           # An app built for the fleet benches keeps the debug.* commands; it never ships.
           ./scripts/cmux-next/check-no-bench-hooks.sh "$app"
           framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
-          if [[ -d "$framework" ]]; then
-            echo "Chromium engine embedded: $(/usr/bin/lipo -archs "$framework/Versions/A/Chromium Embedded Framework")"
-            # Chromium's license notices must ship with the engine (not CEF's sample page).
-            ./scripts/cmux-next/check-cef-credits.sh "$app"
-          else
-            echo "::warning title=No Chromium engine::The CEF artifact was not readable (secrets CMUX_CEF_R2_*); this release ships the browser as unavailable."
-          fi
+          # A release offers Intel and Apple silicon installs; both need their engine slice.
+          ./scripts/cmux-next/require-cef-archs.sh "$app" "arm64 x86_64"
+          # Chromium's license notices must ship with the engine (not CEF's sample page).
+          ./scripts/cmux-next/check-cef-credits.sh "$app"
 
       - name: Build and embed verified SSH daemon assets
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -726,14 +771,18 @@ jobs:
           [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "resolve-release-cmux-tui-client produced no commit" >&2; exit 1; }
           manifest_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json"
           # Only main and rc/** pushes build an Intel cmux-tui; a tree first published from
-          # feat-cmux-next has none (cmux-next is Apple silicon only, 2026-11-12). Such a
-          # release, tag or dry run, bundles an arm64-only CLI, and "Generate Sparkle
-          # appcast" offers its item to Apple silicon only, so Intel classic installs stay
-          # on classic (plans/cmux-next/classic-handoff-go-live-RUNBOOK.md, B0b).
+          # feat-cmux-next has none. A release ships Intel too, so it is cut from an rc/**
+          # commit (whose push built x86_64-apple-darwin) or fails here. An arm64-only CLI
+          # with an arm64-gated appcast item would leave every Intel Mac on classic.
+          # A dry run may still bundle arm64 only, with a warning.
           tui_arch=universal
           if ! curl -fsSL --retry 3 "$manifest_url" \
               | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["binaries"].get("cmux-tui-x86_64-apple-darwin") else 1)'; then
-            echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this release bundles an arm64-only bin/cmux and its appcast item requires arm64."
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+              echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
+              exit 1
+            fi
+            echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this dry run bundles an arm64-only bin/cmux and its appcast item requires arm64."
             tui_arch=arm64
             echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
           fi
@@ -787,7 +836,13 @@ jobs:
               echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
           done
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR"
-          [[ "$SDK_VERSION" == 26.* ]]
+          # The SDK of the Xcode "Select Xcode" chose (DEVELOPER_DIR): 27 on the macOS 26
+          # pool's Xcode 27.2 pin (scripts/ci/xcode-pins.txt), never below 26 (Liquid Glass).
+          SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"
+          SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"
+          echo "Selected Xcode SDK major: $SELECTED_SDK_MAJOR"
+          (( SELECTED_SDK_MAJOR >= 26 ))
+          [[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]
 
       - name: Verify bundled Ghostty theme picker helper
         if: steps.guard_release_assets.outputs.skip_all != 'true'

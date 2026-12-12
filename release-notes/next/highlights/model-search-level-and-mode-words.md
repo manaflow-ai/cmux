@@ -1,6 +1,6 @@
 title: Model search finds a model with its level and Ultracode
 category: improved
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: agent-pane.model-picker/quick-search-level-mode
 before: agent-pane.model-picker/quick-search-field-typed
 

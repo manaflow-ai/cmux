@@ -64,14 +64,14 @@ jobs:
     with:
       name: mobile-worker-dev-deploy
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Applies the pending expand files of backend/db/drizzle-mysql to cmux-next-vitess development, so
   # the Worker deployed next never reads a column the database lacks. One queue with backend.yml's
   # vitess-development job, which runs its suites on the same branch.
   dev-db:
     environment: cmux-next-development
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
       cancel-in-progress: false
@@ -224,7 +224,7 @@ jobs:
   dev-db-after:
     needs: [deploy-dev]
     environment: cmux-next-development
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: credentialed job, frozen to today's label
     concurrency:
       group: cmux-next-vitess-development
       cancel-in-progress: false

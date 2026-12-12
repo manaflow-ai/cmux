@@ -132,7 +132,8 @@ for alias in cmux-tui acpmux; do
   ln -s cmux "$app/Contents/Resources/bin/$alias"
 done
 ''')
-        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'], RUNNER_TEMP=str(self.root))
+        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'],
+                        RUNNER_TEMP=str(self.root), CMUX_CI_REQUIRED_MACOS_SDK_MAJOR='26')
         self.context = {'inputs': {'release_archs': 'default'}, 'vars': {'CI_RELEASE_BUILD_ARCHS': ''},
                         'steps': {}, 'needs': {}, 'github': {'token': 'fixture-no-token'}}
 

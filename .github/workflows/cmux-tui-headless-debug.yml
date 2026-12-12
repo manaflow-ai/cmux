@@ -64,7 +64,7 @@ jobs:
     with:
       name: cmux-tui-headless-debug
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   build:
     name: headless debug cmux-tui

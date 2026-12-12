@@ -37,6 +37,11 @@ use std::time::Instant;
 
 const WORKSPACES: usize = 1_500;
 const TABS: usize = 3_500;
+
+/// `CMUX_LIST_SYNC_BENCH_WORKSPACES` / `_TABS` size the Mac (default 1,500 / 3,500).
+fn sized(name: &str, default: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
 const CHANGES_PER_SECOND: [f64; 2] = [20.0, 8.0];
 const AWAY_SECONDS: f64 = 30.0;
 /// The mobile host's threshold (`link_deflate::MIN_BYTES`).
@@ -241,6 +246,8 @@ impl Link {
 }
 
 struct Run {
+    rtt: f64,
+    bits_per_second: f64,
     first_rows: f64,
     whole: f64,
     bytes_down: usize,
@@ -274,8 +281,10 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             None => break,
         }
     }
-    assert!(rows >= WORKSPACES / 2);
+    assert!(rows >= sized("CMUX_LIST_SYNC_BENCH_WORKSPACES", WORKSPACES) / 2);
     Run {
+        rtt: link.profile.rtt,
+        bits_per_second: link.profile.bits_per_second,
         first_rows: first_rows.unwrap() - start,
         whole: now - start,
         bytes_down: link.bytes_down,
@@ -321,7 +330,7 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             None => break,
         }
     }
-    assert!(rows >= WORKSPACES / 2);
+    assert!(rows >= sized("CMUX_LIST_SYNC_BENCH_WORKSPACES", WORKSPACES) / 2);
     if let Some((epoch, seq)) = cursor {
         let (at, reply) = link.send(
             churn,
@@ -333,6 +342,8 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         assert!(reply.get("delta").is_some() || reply.get("since_stale").is_some(), "{reply}");
     }
     Run {
+        rtt: link.profile.rtt,
+        bits_per_second: link.profile.bits_per_second,
         first_rows: first_rows.unwrap() - start,
         whole: now - start,
         bytes_down: link.bytes_down,
@@ -357,11 +368,21 @@ fn open(root: &Path) -> Arc<Mux> {
     .unwrap()
 }
 
+/// The whole list's time split: a round trip per page waiting (the serial reads), the bytes at
+/// the link's rate, and the rest (daemon, deflate, inflate); `pipelined` is the same bytes read
+/// with every page asked at once (one round trip, then the bytes and the CPU back to back).
 fn line(name: &str, case: &str, arm: &str, run: &Run) -> String {
+    let waiting = run.replies as f64 * run.rtt;
+    let transfer = run.bytes_down as f64 * 8.0 / run.bits_per_second;
+    let pipelined = run.rtt + transfer.max(run.server + run.deflating) + run.inflating;
     format!(
-        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s, {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s",
+        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s (round trips {:.3} s, transfer {:.3} s, cpu {:.3} s; pipelined {:.3} s), {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s",
         run.first_rows,
         run.whole,
+        waiting,
+        transfer,
+        (run.whole - waiting - transfer).max(0.0),
+        pipelined,
         run.bytes_down,
         run.text_down,
         run.replies,
@@ -502,7 +523,9 @@ fn list_deflate_bench() {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
     let mux = open(&root);
-    for index in 0..WORKSPACES {
+    let workspaces = sized("CMUX_LIST_SYNC_BENCH_WORKSPACES", WORKSPACES);
+    let tabs = sized("CMUX_LIST_SYNC_BENCH_TABS", TABS).max(workspaces);
+    for index in 0..workspaces {
         mux.new_workspace(
             Some(format!("Workspace {index}: a task an agent works on")),
             Some((80, 24)),
@@ -518,7 +541,7 @@ fn list_deflate_bench() {
             })
             .collect::<Vec<_>>()
     });
-    for index in 0..TABS - WORKSPACES {
+    for index in 0..tabs - workspaces {
         mux.new_tab_as(
             &crate::Actor::Daemon,
             Some(panes[index % panes.len()]),

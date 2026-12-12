@@ -17,7 +17,7 @@ pub(crate) fn caller_deadline(timeout: Option<u64>) -> Result<Option<tokio::time
     timeout
         .map(|seconds| {
             tokio::time::Instant::now().checked_add(Duration::from_secs(seconds)).ok_or_else(|| {
-                crate::cli::errors::AppError::usage("--timeout is too large for this clock").into()
+                crate::errors::AppError::usage("--timeout is too large for this clock").into()
             })
         })
         .transpose()
@@ -30,7 +30,7 @@ pub(crate) async fn before_deadline<T>(
 ) -> Result<T> {
     match deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, future).await.map_err(|_| {
-            crate::cli::errors::AppError::timeout("prompt deadline passed").with_session(id)
+            crate::errors::AppError::timeout("prompt deadline passed").with_session(id)
         })?,
         None => future.await,
     }
@@ -125,8 +125,8 @@ async fn reconnect_prompt(
 ) -> Result<Arc<Client>> {
     before_deadline(deadline, id, reconnect_after_update()).await.map_err(|reconnect| {
         if reconnect
-            .downcast_ref::<crate::cli::errors::AppError>()
-            .is_some_and(|a| a.code == crate::cli::errors::Code::Timeout)
+            .downcast_ref::<crate::errors::AppError>()
+            .is_some_and(|a| a.code == crate::errors::Code::Timeout)
         {
             reconnect
         } else {
@@ -139,9 +139,7 @@ async fn reconnect_prompt(
 /// ([`daemon_restarting_error`]). Every prompt path (queue, stream, wait, send) reconnects to
 /// the next daemon on it, or tells the caller to send again with the same prompt id.
 pub(crate) fn daemon_closed_error(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<crate::cli::errors::AppError>()
-        .is_some_and(|app| app.detail == "daemon_closed")
+    error.downcast_ref::<crate::errors::AppError>().is_some_and(|app| app.detail == "daemon_closed")
         || error.is::<crate::client::TransportClosed>()
         || daemon_restarting_error(error)
 }
@@ -169,15 +167,14 @@ pub(crate) fn refused_before_create(error: &anyhow::Error) -> bool {
 
 /// The turn's failure as `agent_error`. ACP internal (-32603) or parse (-32700) errors with
 /// nothing produced are the only retryable failures.
-fn agent_error(e: &anyhow::Error, id: &str, produced: bool) -> crate::cli::errors::AppError {
+fn agent_error(e: &anyhow::Error, id: &str, produced: bool) -> crate::errors::AppError {
     let msg = e.to_string();
     let retryable = !produced
         && (msg.contains("-32603")
             || msg.contains("-32700")
             || msg.to_lowercase().contains("internal error"));
-    let mut app =
-        crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "agent_error", msg)
-            .with_session(id);
+    let mut app = crate::errors::AppError::new(crate::errors::Code::Runtime, "agent_error", msg)
+        .with_session(id);
     if retryable {
         app = app.retryable();
     }
@@ -322,7 +319,7 @@ impl PromptId {
     /// `acpmux new` with a prompt, which a subagent runs in its lead's session as it runs
     /// `acpmux send`. The lane then reads that subagent as its sender, and its reports reach it.
     pub(crate) fn naming_this_caller(mut self) -> Self {
-        self.subagent = crate::cli::sender::subagent_of_this_process().map(|s| s.to_value());
+        self.subagent = crate::sender::subagent_of_this_process().map(|s| s.to_value());
         self
     }
 
@@ -397,8 +394,8 @@ impl PromptId {
     /// The error for a connection that closed while this prompt was in
     /// flight: the prompt may have started, and resending it is safe.
     pub(crate) fn closed(&self, client: &Client, session: &str, context: &str) -> anyhow::Error {
-        crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::Runtime,
+        crate::errors::AppError::new(
+            crate::errors::Code::Runtime,
             "daemon_closed",
             format!(
                 "{} The prompt may have started; send it again with --prompt-id {} to get its outcome without running it twice.",
@@ -630,7 +627,7 @@ impl OnPermission {
             "wait" => Ok(Self::Wait),
             "deny" => Ok(Self::Deny),
             "fail" => Ok(Self::Fail),
-            other => Err(crate::cli::errors::AppError::usage(format!(
+            other => Err(crate::errors::AppError::usage(format!(
                 "--on-permission must be wait, deny or fail, got {other:?}"
             ))
             .into()),
@@ -760,7 +757,7 @@ enum PromptMode {
 
 struct PromptRun {
     result: Result<Value>,
-    steered: crate::cli::steer_reply::SteerReply,
+    steered: crate::steer_reply::SteerReply,
     activity: bool,
     asked: u64,
     denied: u64,
@@ -793,8 +790,8 @@ async fn run_prompt(
         mux.set(READS_REPLY_META, json!(true));
     }
     let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
-    let mut steered = crate::cli::steer_reply::SteerReply::new(&prompt.id, opts.steer);
-    let mut end_wait: Option<crate::cli::steer_reply::EndWait> = None;
+    let mut steered = crate::steer_reply::SteerReply::new(&prompt.id, opts.steer);
+    let mut end_wait: Option<crate::steer_reply::EndWait> = None;
     let started = tokio::time::Instant::now();
     let mut activity = false;
     let mut saw_pending = false;
@@ -819,7 +816,7 @@ async fn run_prompt(
                 Some(answer) => break answer,
                 None => {
                     let turn = steered.turn().unwrap_or_default().to_owned();
-                    let end = crate::cli::steer_reply::wait_end(client.clone(), id.to_owned(), turn);
+                    let end = crate::steer_reply::wait_end(client.clone(), id.to_owned(), turn);
                     end_wait = Some(Box::pin(end));
                     continue;
                 }
@@ -832,7 +829,7 @@ async fn run_prompt(
                         return Err(timed_out(client, id, opts, &steered, &mut turn).await);
                     }
                 if !activity {
-                    return Err(crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "prompt_stalled", format!("no update from the agent within {}s of sending; the turn keeps running (acpmux last {id} to check)", opts.stall_secs)).with_session(id).into());
+                    return Err(crate::errors::AppError::new(crate::errors::Code::Runtime, "prompt_stalled", format!("no update from the agent within {}s of sending; the turn keeps running (acpmux last {id} to check)", opts.stall_secs)).with_session(id).into());
                 }
             }
             n = notes.recv() => {
@@ -840,7 +837,7 @@ async fn run_prompt(
                 let Message::Notification { method: m, params } = m else { continue };
                 if m == method::MUX_DISCONNECTED { return Err(prompt.closed(client, id, "streaming the session")); }
                 let p = params.unwrap_or(Value::Null);
-                if crate::cli::resolve::routed_id(&p).ok().as_deref() != Some(id) { continue; }
+                if crate::resolve::routed_id(&p).ok().as_deref() != Some(id) { continue; }
                 if let Some(answer) = steered.heard(&m, &p) { break answer; }
                 if agent_activity(&m, &p) {
                     activity = true;
@@ -881,8 +878,8 @@ async fn run_prompt(
     };
     if fail_permission || (asked > 0 && denied == asked && opts.on_permission == OnPermission::Deny)
     {
-        return Err(crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::PermissionDenied,
+        return Err(crate::errors::AppError::new(
+            crate::errors::Code::PermissionDenied,
             "all_denied",
             format!("every permission in the turn was denied ({denied}/{asked})"),
         )
@@ -1022,7 +1019,7 @@ async fn stream_prompt_once(
     }
 }
 
-pub(crate) use super::plain_attach::plain_attach;
+pub(crate) use crate::cli::plain_attach::plain_attach;
 
 pub(crate) fn print_item(item: &Item) {
     match item {
@@ -1058,18 +1055,18 @@ async fn timed_out(
     client: &Arc<Client>,
     id: &str,
     opts: CollectOpts,
-    steered: &crate::cli::steer_reply::SteerReply,
+    steered: &crate::steer_reply::SteerReply,
     turn: &mut tokio::task::JoinHandle<Result<Value>>,
 ) -> anyhow::Error {
     let secs = opts.timeout.unwrap_or(0);
     if steered.in_another_turn() {
         let text = format!("no reply after {secs}s; the turn it steered into runs on");
-        return crate::cli::errors::AppError::timeout(text).with_session(id).into();
+        return crate::errors::AppError::timeout(text).with_session(id).into();
     }
     let _ = client.notify(method::SESSION_CANCEL, json!({"sessionId": id})).await;
     let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), turn).await;
     let text = format!("turn cancelled after {secs}s");
-    crate::cli::errors::AppError::timeout(text).with_session(id).into()
+    crate::errors::AppError::timeout(text).with_session(id).into()
 }
 
 /// Send a prompt and return the reply without printing. Honors the timeout
@@ -1105,7 +1102,7 @@ pub(crate) async fn collect_reply(
                     continue;
                 }
                 let retryable = e
-                    .downcast_ref::<crate::cli::errors::AppError>()
+                    .downcast_ref::<crate::errors::AppError>()
                     // A closed connection is retryable for the caller (resend
                     // with the same --prompt-id), never here under a new id:
                     // the turn may have run.
@@ -1176,9 +1173,9 @@ async fn collect_once(
     // there and read its reply (`hub_reply.rs`), never `no_turn`.
     if !prompt.resend
         && steered.turn().is_none()
-        && let Some(sent) = crate::cli::hub_reply::mesh_prompt(&result)
+        && let Some(sent) = crate::hub_reply::mesh_prompt(&result)
     {
-        return crate::cli::hub_reply::wait(&client, id, &result, &sent, deadline).await;
+        return crate::hub_reply::wait(&client, id, &result, &sent, deadline).await;
     }
     let mut reply = t
         .items
@@ -1226,8 +1223,8 @@ async fn collect_once(
         && steered.turn().is_none()
         && let Some(why) = ran_no_turn(&result, activity, &reply)
     {
-        return Err(crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::Runtime,
+        return Err(crate::errors::AppError::new(
+            crate::errors::Code::Runtime,
             "no_turn",
             format!("the daemon answered the prompt without running a turn: {why}"),
         )
@@ -1258,7 +1255,7 @@ fn ran_no_turn(result: &Value, activity: bool, reply: &str) -> Option<String> {
 }
 
 /// The end of the turn a steer went into, once `end_wait` is armed; never before.
-async fn ended(end_wait: &mut Option<crate::cli::steer_reply::EndWait>) -> Result<Value> {
+async fn ended(end_wait: &mut Option<crate::steer_reply::EndWait>) -> Result<Value> {
     match end_wait.as_mut() {
         Some(wait) => wait.await,
         None => std::future::pending().await,
@@ -1411,7 +1408,7 @@ mod prompt_tests {
     async fn daemon_with_env(
         env: BTreeMap<String, String>,
     ) -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut harnesses = BTreeMap::new();
         harnesses.insert(
             "fake".to_owned(),
@@ -1641,9 +1638,9 @@ mod prompt_tests {
         assert_eq!(last_replies(&client, &id, 1).await.unwrap(), vec!["the reply".to_owned()]);
         // `session tail --since`: every event after the cursor, through the newest.
         let mut after = Vec::new();
-        crate::cli::session_tail::stream_after(&client, &id, 0, None, |page| {
+        crate::session_tail::stream_after(&client, &id, 0, None, |page| {
             after.extend(page);
-            Ok(crate::cli::session_tail::Flow::Go)
+            Ok(crate::session_tail::Flow::Go)
         })
         .await
         .unwrap();
@@ -1711,8 +1708,8 @@ fn daemon_error_text_is_not_a_transport_restart() {
         crate::client::DaemonError(crate::rpc::RpcError::internal("daemon connection closed"));
     let wire: anyhow::Error = wire.into();
     assert!(!daemon_closed_error(&wire));
-    let agent: anyhow::Error = crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Runtime,
+    let agent: anyhow::Error = crate::errors::AppError::new(
+        crate::errors::Code::Runtime,
         "agent_error",
         "-32603: daemon connection closed",
     )

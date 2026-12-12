@@ -61,7 +61,7 @@ jobs:
     with:
       name: ios-cmux-testflight
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Marketing version and build number, decided where the App Store Connect key may be (read only: the
   # record's App Store versions and newest builds), before the archive, which holds no secret.
@@ -112,6 +112,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci
+            # The next step runs this local action again; this checkout replaces the copy brought above.
+            .github/actions/mirror-checkout/action.yml
+            /.gitmodules
           sparse-checkout-cone-mode: false
       # The built commit's project.yml, read as data: its AppStore MARKETING_VERSION is the version floor.
       - name: Check out the built commit's project.yml (host git mirror)
@@ -134,6 +137,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             cmux-next-ios/project.yml
+            /.gitmodules
+            scripts/ci/deadline_http.py
+            scripts/ci/ios_cmux_testflight.py
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -163,6 +169,7 @@ jobs:
     name: Archive AppStore configuration (unsigned, no secrets)
     needs: [stamp]
     if: "!cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
     # cmux INTERNAL's archive runs-on, verbatim (see that job's notes).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
     timeout-minutes: 90
@@ -222,7 +229,7 @@ jobs:
               echo "::warning::fetch of $SHA stalled or failed; asking again in $wait s"
               sleep "$wait"
             fi
-            if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
                  -c "http.https://github.com/.extraheader=$auth" \
                  fetch --no-tags --prune --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"; then
               fetched=1
@@ -300,12 +307,8 @@ jobs:
           CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ needs.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ needs.stamp.outputs.build_number }}
-          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): the iPhone project's DSN into the build and the
-          # dSYM upload. Unset secrets are empty: the app then builds with Sentry off and no dSYMs are uploaded.
-          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
+          # No Sentry secret here: this job builds a dispatched sha's code on a shared Mac with no environment. The
+          # signer (upload, the release environment) stamps the DSN into the bundle and uploads the dSYMs.
         run: |
           set -euo pipefail
           cd "$SRC"
@@ -334,7 +337,7 @@ jobs:
         with:
           name: cmux-mobile-internal-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/handoff/
-          retention-days: 3  # retention-class: report
+          retention-days: 2  # retention-class: rerun
           if-no-files-found: error
           compression-level: 0
 
@@ -553,7 +556,7 @@ jobs:
           printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_BASE64" | base64 --decode > "$cert"
           security delete-keychain "$keychain" >/dev/null 2>&1 || true
           security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
+          security set-keychain-settings -lut 3300 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$cert" -k "$keychain" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
           rm -f "$cert"
@@ -606,6 +609,13 @@ jobs:
         id: upload
         env:
           CMUX_MOBILE_CI_ASC: "1"
+          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): testflight-build.sh --from-archive stamps the
+          # iPhone project's DSN into the unsigned bundle before it signs, and uploads the archive's dSYMs. Unset
+          # secrets are empty: the app then ships with Sentry off and no dSYMs are uploaded.
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/archive"

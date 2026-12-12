@@ -240,7 +240,7 @@ pub(super) async fn handle(
                         &sources,
                         &admin::EndpointKey {
                             value: key.as_deref().map(String::as_str),
-                            store: &crate::cli::harness_secret::run_store,
+                            store: &crate::harness_secret::run_store,
                             taken: &endpoint_id_taken(&cfg, &sources, p.replace),
                         },
                     )
@@ -254,12 +254,12 @@ pub(super) async fn handle(
             }
             let registry = match &p.registry {
                 Some(rid) => {
-                    let reg = crate::cli::harness_registry::registry(false)
+                    let reg = crate::harness_registry::registry(false)
                         .await
                         .map_err(|e| RpcError::internal(format!("{e:#}")))?;
                     // An agent the saved copy lacks may be new: fetch once.
                     let reg = if reg.agent(rid).is_none() {
-                        crate::cli::harness_registry::registry(true)
+                        crate::harness_registry::registry(true)
                             .await
                             .map_err(|e| RpcError::internal(format!("{e:#}")))?
                     } else {
@@ -287,7 +287,7 @@ pub(super) async fn handle(
             let revision = text("endpointRevision").map(str::to_owned);
             let cfg = hub.config.read().await.clone();
             let removed = tokio::task::spawn_blocking(move || {
-                let forget: &dyn Fn(&_) -> _ = &crate::cli::harness_secret::run_delete;
+                let forget: &dyn Fn(&_) -> _ = &crate::harness_secret::run_delete;
                 admin::remove_checked(
                     &id,
                     &cfg,
@@ -375,7 +375,7 @@ pub(super) async fn handle(
             let cfg = hub.config.read().await.clone();
             let stored = tokio::task::spawn_blocking(move || {
                 admin::secret_set(&id, &key, value.as_str(), &cfg, &|cmd| {
-                    crate::cli::harness_secret::run_store(cmd)
+                    crate::harness_secret::run_store(cmd)
                 })
             })
             .await
@@ -420,7 +420,7 @@ pub(super) async fn handle(
         }
         method::MUX_REGISTRY => {
             let refresh = params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
-            let reg = crate::cli::harness_registry::registry(refresh)
+            let reg = crate::harness_registry::registry(refresh)
                 .await
                 .map_err(|e| RpcError::internal(format!("{e:#}")))?;
             admin::registry_value(&reg, &crate::config::which)
@@ -429,7 +429,7 @@ pub(super) async fn handle(
         method::MUX_HARNESS_UPDATE => return hub.update_harnesses(params).await,
         method::MUX_SESSIONS_RESTART_HARNESS => {
             let harnesses = id_set(params, "harnesses", "harnesses must be harness ids")?;
-            let sessions = id_set(params, "sessions", "sessions must be session ids")?;
+            let sessions = restart_sessions(params)?;
             // `session restart --cwd`: one named chat moves to the folder first, through the same
             // remote-folder checks its spawn runs (`Hub::set_restart_cwd`).
             if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
@@ -477,7 +477,17 @@ const START_MODE: &str = "start-mode-v1";
 /// marked a start-mode notice (`hub/start_mode.rs`), which only local
 /// connections get (a remote-origin connection's chats get no start mode).
 pub(super) fn watch_note(conn: &super::Conn, note: Value) {
-    if let Some(state) = note.get(super::connections::CONNECTIONS_NOTE) {
+    if let Some(change) = note.get(crate::account_lifecycle::NOTE) {
+        // An account's lifecycle change: this machine's own, never to Web or a peer.
+        if !conn.origin.web_class()
+            && conn.client_features.hears_any(&[crate::capabilities::ACCOUNTS_EVENTS])
+        {
+            conn.send(&crate::rpc::Message::notification(
+                method::MUX_ACCOUNTS_CHANGED,
+                change.clone(),
+            ));
+        }
+    } else if let Some(state) = note.get(super::connections::CONNECTIONS_NOTE) {
         // Model connections (`server/connections.rs`): this machine's own, never to Web or a peer.
         if !conn.origin.web_class()
             && conn.client_features.hears_any(&[crate::capabilities::CONNECTIONS_EVENTS])
@@ -511,9 +521,13 @@ pub(super) fn watch_note(conn: &super::Conn, note: Value) {
 /// was hidden hears only the latest. Peer state notes ride their own feed (`peer_states.rs`).
 pub(super) fn same_note_kind(a: &Value, b: &Value) -> bool {
     let kind = |note: &Value| {
-        [super::connections::CONNECTIONS_NOTE, crate::hub::start_mode::START_MODE_NOTE]
-            .iter()
-            .position(|key| note.get(*key).is_some())
+        [
+            super::connections::CONNECTIONS_NOTE,
+            crate::hub::start_mode::START_MODE_NOTE,
+            crate::account_lifecycle::NOTE,
+        ]
+        .iter()
+        .position(|key| note.get(*key).is_some())
     };
     kind(a) == kind(b)
 }
@@ -533,5 +547,37 @@ fn id_set(
             .map(Some)
             .ok_or_else(|| RpcError::invalid_params(error)),
         Some(_) => Err(RpcError::invalid_params(error)),
+    }
+}
+
+/// The sessions a `restart_harness` request names: `sessions`, or the one `sessionId` a request
+/// forwarded from another machine carries (`session restart HOST/NAME`; `sessionId` wins).
+fn restart_sessions(
+    params: &Value,
+) -> Result<Option<std::collections::BTreeSet<String>>, RpcError> {
+    if let Some(one) = params.get("sessionId").and_then(Value::as_str) {
+        return Ok(Some(std::iter::once(one.to_owned()).collect()));
+    }
+    id_set(params, "sessions", "sessions must be session ids")
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod restart_sessions_tests {
+    use super::*;
+
+    #[test]
+    fn a_forwarded_restart_names_its_one_session() {
+        let p = json!({"sessions": [], "sessionId": "abc", "cwd": "/w"});
+        let got = restart_sessions(&p).unwrap().unwrap();
+        assert_eq!(got.into_iter().collect::<Vec<_>>(), vec!["abc".to_owned()]);
+    }
+
+    #[test]
+    fn sessions_alone_and_an_empty_list_keep_their_meaning() {
+        let some = restart_sessions(&json!({"sessions": ["a", "b"]})).unwrap().unwrap();
+        assert_eq!(some.len(), 2);
+        // An empty list names nobody: an older owner of a forwarded request restarts nothing.
+        assert!(restart_sessions(&json!({"sessions": []})).unwrap().unwrap().is_empty());
+        assert!(restart_sessions(&json!({})).unwrap().is_none());
     }
 }

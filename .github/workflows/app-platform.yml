@@ -53,7 +53,7 @@ jobs:
     with:
       name: app-platform
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   check:
     name: app platform (runtime, SDK, samples, first-party forks)

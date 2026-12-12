@@ -293,4 +293,49 @@ struct CmuxFeatureFlagsTests {
         #expect(events.first?["event"] as? String == "onboarding_stage_viewed")
         cont.finish()
     }
+
+    @Test func onboardingMobileQRURLDefaultsRefreshesPrefersValueOverVariantAndHonorsOverride() async {
+        let defaults = freshDefaults()
+        let qrURLKey = CmuxFeatureFlag.onboardingMobileQRURL.key
+        let remoteURL = "https://testflight.apple.com/join/Custom99"
+        let transport = CmuxFeatureFlagsTransport { req in
+            let json = """
+            {
+              "env": "production",
+              "etag": "\\"qr1\\"",
+              "evaluatedAt": "2026-12-09T12:00:00Z",
+              "ttlSeconds": 300,
+              "flags": {
+                "\(qrURLKey)": { "key": "\(qrURLKey)", "value": "\(remoteURL)", "variant": "beta-v2", "reason": "rule_match", "revision": 3 }
+              }
+            }
+            """
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(json.utf8), resp)
+        }
+
+        let store = CmuxFeatureFlagsStore(
+            apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") },
+            telemetryAllowed: { false },
+            channel: "nightly",
+            appVersion: "2.0.0",
+            defaults: defaults,
+            environment: [:],
+            transport: transport
+        )
+
+        #expect(store.peekString(.onboardingMobileQRURL) == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(await store.refresh())
+        #expect(store.peekString(.onboardingMobileQRURL) == remoteURL)
+        #expect(store.string(.onboardingMobileQRURL) == remoteURL)
+
+        let overrideURL = "https://testflight.apple.com/join/LocalTest"
+        let overridden = CmuxFeatureFlagsStore(
+            apiBaseURL: { nil },
+            defaults: freshDefaults(),
+            environment: [CmuxFeatureFlagsStore.envOverrideKey: "\(qrURLKey)=\(overrideURL)"]
+        )
+        #expect(overridden.peekString(.onboardingMobileQRURL) == overrideURL)
+        #expect(overridden.string(.onboardingMobileQRURL) == overrideURL)
+    }
 }

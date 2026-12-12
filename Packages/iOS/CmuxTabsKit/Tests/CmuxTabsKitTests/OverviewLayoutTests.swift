@@ -294,4 +294,39 @@ struct OverviewLayoutTests {
         let locations = g.pageFadeStops(shown: 1).map { $0.location }
         #expect(locations == locations.sorted())
     }
+
+    /// Under a host's navigation bar the grid starts below the bar where the bar runs past the
+    /// grid's top row. iPhone Duo's inner display in landscape: the window's top inset is 0 (the
+    /// status bar is in the side strip) and the bar with the workspace's title and subtitle ends
+    /// at 82 pt, so the first row starts at 88, not 60 under the subtitle. On iPhone the bar ends
+    /// within the row, portrait and landscape, and nothing moves: not the first row, not the band,
+    /// and not which cards count as fully on screen at any scroll offset.
+    @Test func gridStartsBelowAHostBar() {
+        let duo = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 4,
+                                 safeLeading: 320, safeTrailing: 84, wholePageCards: true, barBottom: 82)
+        #expect(duo.card(0).minY == 88)
+        #expect(duo.topEdgeBand == 88)
+        #expect(!duo.isFullyVisible(0, offset: 10))
+        let pinned = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 4, pinned: 2,
+                                    safeLeading: 320, safeTrailing: 84, wholePageCards: true, barBottom: 82)
+        #expect(pinned.pinnedTop == 88)
+        // iPhone 17 Pro portrait (bar 54 pt under a 62 pt top) and landscape (no top inset, a
+        // compact bar), against the same layout without a bar.
+        let phones: [(CGSize, CGFloat, CGFloat, CGFloat)] = [
+            (CGSize(width: 402, height: 874), 62, 34, 62 + 54),
+            (CGSize(width: 874, height: 402), 0, 21, 44),
+            (CGSize(width: 874, height: 402), 0, 21, 54),
+        ]
+        for (size, top, bottom, bar) in phones {
+            let withBar = OverviewLayout(size: size, safeTop: top, safeBottom: bottom, count: 9, barBottom: bar)
+            let plain = OverviewLayout(size: size, safeTop: top, safeBottom: bottom, count: 9)
+            #expect(withBar.card(0) == plain.card(0))
+            #expect(withBar.topEdgeBand == plain.topEdgeBand)
+            for offset in stride(from: CGFloat(0), through: 400, by: 0.5) {
+                for i in 0..<9 {
+                    #expect(withBar.isFullyVisible(i, offset: offset) == plain.isFullyVisible(i, offset: offset))
+                }
+            }
+        }
+    }
 }

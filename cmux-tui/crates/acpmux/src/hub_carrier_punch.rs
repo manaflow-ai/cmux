@@ -8,9 +8,15 @@
 //! a machine it has no private route to, the two trade candidates through the relay and both
 //! open toward each other at once:
 //!
-//! - Candidates ([`local_candidates`]): this machine's LAN IPv4 and global IPv6 addresses on the
-//!   listening port, and the router's mapping of that port when PCP or NAT-PMP grants one
-//!   ([`portmap`]). Tailscale's ranges stay Tailscale's; a container or VM bridge's
+//! - Candidates ([`local_candidates`]): this machine's tailnet addresses first ([`tailnet_ip`]),
+//!   then the router's mapping of the listening port when PCP or NAT-PMP grants one
+//!   ([`portmap`]), then its global IPv6 and LAN IPv4 addresses. A tailnet address is a Braid
+//!   transport under the same session (RFD 0164, "Tailnet carrier"): the connection carries the
+//!   same Noise handshake and node keys as every other path, and an ACL that drops it only makes
+//!   that candidate miss while the others race on. Leo, 2026-12-10: "if they have access to our
+//!   wifi/tailnet then they can communicate. simple". Before, Tailscale's ranges were never
+//!   offered, and two machines whose only working path was the tailnet rode the relay at
+//!   300-580 ms against a 15 ms direct tailnet round trip. A container or VM bridge's
 //!   ([`host_bridge`]) is never offered, and a far candidate that is one of this machine's own
 //!   addresses ([`own_address`]) is never opened toward.
 //! - The offer ([`DIRECT_OFFER_SERVICE`]): one JSON line each way on a kept relay stream. A
@@ -219,9 +225,25 @@ impl std::fmt::Display for PunchMiss {
     }
 }
 
-/// Whether `ip` is one a machine on another network might reach this one at: a LAN IPv4 (a
-/// machine on the same LAN), a public IPv4 on the interface, or a global or unique-local IPv6.
-/// Never loopback, link-local, multicast or Tailscale's ranges (100.64/10, fd7a:115c:a1e0::/48).
+/// Whether `ip` is in Tailscale's ranges (100.64/10, fd7a:115c:a1e0::/48): a tailnet address,
+/// offered first and opened toward first ([`local_candidates`], [`usable_toward`]).
+pub fn tailnet_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 100 && (o[1] & 0xc0) == 64
+        }
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
+        }
+    }
+}
+
+/// Whether `ip` is one a machine on another network might reach this one at outside the
+/// tailnet: a LAN IPv4 (a machine on the same LAN), a public IPv4 on the interface, or a global
+/// or unique-local IPv6. Never loopback, link-local, multicast or Tailscale's ranges (those are
+/// [`tailnet_ip`], offered on their own).
 pub fn candidate_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -252,23 +274,33 @@ pub fn candidate_ip(ip: IpAddr) -> bool {
 
 /// The candidates of a machine listening on `port` with these interface addresses and its
 /// `mapped` public addresses (the router's mapping, then the port's STUN-read public address,
-/// [`reflexive`]): the mapped first (reachable from anywhere), then IPv6 (no NAT between two
-/// IPv6 hosts), then LAN IPv4. Deduplicated, at most [`MAX_CANDIDATES`].
+/// [`reflexive`]): tailnet addresses first (the path is already open when both machines are on
+/// the tailnet, and they are never cut by the cap), then the mapped (reachable from anywhere),
+/// then IPv6 (no NAT between two IPv6 hosts), then LAN IPv4. Deduplicated, at most
+/// [`MAX_CANDIDATES`].
 pub fn local_candidates(
     port: u16,
     addresses: impl IntoIterator<Item = IpAddr>,
     mapped: impl IntoIterator<Item = SocketAddr>,
 ) -> Vec<SocketAddr> {
+    let mut tailnet = Vec::new();
     let mut v6 = Vec::new();
     let mut v4 = Vec::new();
-    for ip in addresses.into_iter().filter(|ip| candidate_ip(*ip)) {
+    for ip in addresses {
+        if tailnet_ip(ip) && !ip.is_unspecified() {
+            tailnet.push(SocketAddr::new(ip, port));
+            continue;
+        }
+        if !candidate_ip(ip) {
+            continue;
+        }
         match ip {
             IpAddr::V6(_) => v6.push(SocketAddr::new(ip, port)),
             IpAddr::V4(_) => v4.push(SocketAddr::new(ip, port)),
         }
     }
     let mut out = Vec::new();
-    for candidate in mapped.into_iter().chain(v6).chain(v4) {
+    for candidate in tailnet.into_iter().chain(mapped).chain(v6).chain(v4) {
         if !out.contains(&candidate) && out.len() < MAX_CANDIDATES {
             out.push(candidate);
         }
@@ -306,7 +338,8 @@ fn usable_toward_from(candidates: &[SocketAddr], own: impl Fn(IpAddr) -> bool) -
     let mut out: Vec<SocketAddr> = Vec::new();
     for c in candidates {
         let ip = c.ip();
-        let ok = c.port() != 0 && (ip.is_loopback() || (candidate_ip(ip) && !own(ip)));
+        let ok = c.port() != 0
+            && (ip.is_loopback() || ((candidate_ip(ip) || tailnet_ip(ip)) && !own(ip)));
         if ok && !out.contains(c) && out.len() < MAX_CANDIDATES {
             out.push(*c);
         }

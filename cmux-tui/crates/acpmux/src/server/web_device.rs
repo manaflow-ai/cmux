@@ -259,7 +259,7 @@ async fn enroll(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcErro
         })?;
     let device_key = device_key(params)?;
     let origin = hub_origin(hub).await?;
-    let token = crate::cli::cloud_join::mint_join_token(&origin, &access, "web")
+    let token = crate::cloud_join::mint_join_token(&origin, &access, "web")
         .await
         .map_err(|_| refused("the hub refused to mint a join token for this device"))?;
     // cmux-platform's web redeem: `{token, platform: "web", hostname, wgPublicKey}`. The hub
@@ -278,7 +278,7 @@ async fn enroll(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcErro
     }
     let body: cmux_cloud_client::types::JoinRedeem = serde_json::from_value(body)
         .map_err(|_| RpcError::internal("the join request is not the hub's shape"))?;
-    let client = crate::cli::cloud_join::hub_client(&origin, None)
+    let client = crate::cloud_join::hub_client(&origin, None)
         .map_err(|_| RpcError::internal("the hub client could not be built"))?;
     let redeemed = match client.machine_redeem_redeem(&body).await {
         Ok(answer) => serde_json::to_value(answer.into_inner()).unwrap_or_default(),
@@ -341,7 +341,7 @@ pub(super) async fn admit(
 
 async fn verify_owner(hub: &Hub, client: &HttpHub) -> Result<(), RpcError> {
     let origin = hub_origin(hub).await?;
-    let (team, user) = crate::cli::cloud_join::browser_app_owner(&origin).ok_or_else(|| {
+    let (team, user) = crate::cloud_join::browser_app_owner(&origin).ok_or_else(|| {
         owner_error("device.host_not_joined", "This daemon needs an active account join.")
     })?;
     let identity = client.browser_identity(&origin).await.map_err(|_| match client.refused() {

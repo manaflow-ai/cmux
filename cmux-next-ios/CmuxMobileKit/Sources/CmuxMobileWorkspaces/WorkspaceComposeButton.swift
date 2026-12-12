@@ -20,7 +20,7 @@ private let theme = CmuxMobileTheme.standard
 struct WorkspaceComposeButton: View, Equatable {
     let creator: WorkspaceCreator
     /// The Mac a tap creates on: the filtered Mac, else the preferred one. Nil: no Mac can take a
-    /// workspace now, so the button shows dimmed and does nothing.
+    /// workspace now, so the button shows dimmed and a tap on it says why (`unavailable`).
     let target: MacDevice?
     /// The Mac row is offered only under All Macs; with one Mac filtered, the filter menu is where
     /// the Mac changes.
@@ -43,6 +43,8 @@ struct WorkspaceComposeButton: View, Equatable {
     var createOn: (NewWorkspaceStart, String?, String) -> Void = { _, _, _ in }
     /// Browse Folders…: the person may see the target Mac's folders, or will be asked to.
     var browsesFolders = false
+    /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
+    var unavailable: () -> Void = {}
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -79,6 +81,17 @@ struct WorkspaceComposeButton: View, Equatable {
     static let panelRadius: CGFloat = pillHeight / 2 + pillInset
     /// The panel's widest, on an iPad or an unfolded phone (Slack's is a phone's width there too).
     static let panelMaxWidth: CGFloat = 400
+    /// The list left in view above the open panel, so a tap there closes it: a quarter of the room,
+    /// never less than 120 pt (Aziz, 2026-12-10: with Open Recent open the panel reached the top
+    /// bar and left nothing to tap out on).
+    static let tapOutShare: CGFloat = 0.25
+    static let tapOutMin: CGFloat = 120
+
+    /// The open panel's tallest in a room `height` high: the room less the gap under it and the
+    /// tap-out space above it; past that its options scroll.
+    static func maxPanelHeight(in height: CGFloat) -> CGFloat {
+        max(height - gap - max(height * tapOutShare, tapOutMin), size)
+    }
 
     /// The morph. Measured from Slack's (Aziz's recording, 2026-12-07, at 60 fps, each frame's distance
     /// to the settled one): it opens 96% of the way in about 200 ms, overshoots a little and settles by
@@ -99,7 +112,7 @@ struct WorkspaceComposeButton: View, Equatable {
                     .allowsHitTesting(isOpen)
                     .accessibilityHidden(true)
                 morph(panelWidth: max(panelWidth, Self.size),
-                      maxPanelHeight: max(proxy.size.height - Self.gap - 8, Self.size))
+                      maxPanelHeight: Self.maxPanelHeight(in: proxy.size.height))
                     .padding(.trailing, theme.metrics.sideMargin)
                     .padding(.bottom, Self.gap)
             }
@@ -172,10 +185,17 @@ struct WorkspaceComposeButton: View, Equatable {
                 .accessibilityHidden(!open)
             pill(panelWidth: panelWidth)
                 .padding(open ? Self.pillInset : 0)
+                // Its own accessibility container, so the pill keeps its own frame: without it, the
+                // glass the panel is drawn in gives the pill the whole panel's frame on iOS 27, and
+                // VoiceOver's focus and activation land mid-panel, on another option.
+                .accessibilityElement(children: .contain)
         }
         .frame(width: open ? panelWidth : Self.size, height: open ? panelHeight : Self.size, alignment: .bottomTrailing)
         .clipShape(shape)
         .glassEffect(.regular.interactive(!open), in: shape)
+        // Its touch area is its shape, said outright: on iOS 26.5 the dimmed pill (its opacity below)
+        // lost its own, and the tap fell to the workspace row under it.
+        .contentShape(shape)
         .shadow(color: .black.opacity(open ? 0.18 : 0), radius: 24, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(open ? .isModal : [])
@@ -191,7 +211,7 @@ struct WorkspaceComposeButton: View, Equatable {
                 let current = creator.tapStart(on: mac.id)
                 run { create(current.start, current.directory) }
             } else {
-                guard target != nil else { return }
+                guard target != nil else { return unavailable() }
                 theme.haptics.impactLight()
                 setOpen(true)
             }
@@ -211,7 +231,10 @@ struct WorkspaceComposeButton: View, Equatable {
                 .contentShape(.capsule)
         }
         .buttonStyle(ComposePressStyle())
-        .disabled(target == nil)
+        // Dimmed with no Mac to take a workspace, never disabled: a disabled button takes no touch,
+        // so a tap on it went through to the row under it (Aziz, 2026-12-09: "clicks go to the
+        // workspace row underneath it" while the list was dimmed). It takes the tap and says why.
+        // Its touch area is the glass shape's (`morph`): on iOS 26.5 this dimmed pill lost its own.
         .opacity(target == nil ? 0.45 : 1)
         .accessibilityLabel("New Workspace")
         .accessibilityHint(pillHint)
@@ -226,8 +249,9 @@ struct WorkspaceComposeButton: View, Equatable {
             : "Creates a workspace with a terminal on \(displayName(mac))"
     }
 
-    /// The options at their natural height, measured so the panel grows to it; past the room above
-    /// the button (a short screen, Accessibility sizes) they scroll.
+    /// The options at their natural height, measured so the panel grows to it; past its tallest (a
+    /// row opened in place, a short screen, Accessibility sizes) they scroll, with no indicator (Aziz,
+    /// 2026-12-10: "ideally no scroll knob"), and a row that opens scrolls up to show its choices.
     @ViewBuilder private func optionsList(scrolls: Bool, height: CGFloat) -> some View {
         let options = optionsStack
             .fixedSize(horizontal: false, vertical: true)
@@ -240,9 +264,16 @@ struct WorkspaceComposeButton: View, Equatable {
                 }
             }
         if scrolls {
-            ScrollView { options }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: height)
+            ScrollViewReader { reader in
+                ScrollView { options }
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: height)
+                    .onChange(of: expanded) { _, section in
+                        guard let section else { return }
+                        withAnimation(Self.openAnimation.unlessReduceMotion) { reader.scrollTo(section, anchor: .top) }
+                    }
+            }
         } else {
             options
         }
@@ -266,7 +297,7 @@ struct WorkspaceComposeButton: View, Equatable {
                                         detail: "A web page on \(displayName(mac))") { run { create(.browser, nil) } }
                         .accessibilityIdentifier("workspaces.newBrowser")
                 }
-                // 2. Open a place: a recent folder, the Mac's folders, or a typed path.
+                // 2. Open a place: a recent folder, or the Mac's folders (where a typed path goes too).
                 if !recents.isEmpty || options.directories {
                     ComposeOptionDivider()
                     if !recents.isEmpty { openRecent }
@@ -278,8 +309,10 @@ struct WorkspaceComposeButton: View, Equatable {
                         }
                         .accessibilityIdentifier("workspaces.browseFolders")
                     }
-                    if options.directories {
-                        // The Mac's Open Folder… (⌘O): a typed path.
+                    if options.directories, !browsesFolders {
+                        // The Mac's Open Folder… (⌘O), a typed path: only where the Mac's folders can't
+                        // be browsed (Don't Allow, an older Mac). Otherwise it is Browse Folders…'s Go to
+                        // Folder…, not a row of its own (Aziz, 2026-12-10).
                         ComposeOptionButton(symbol: "folder.badge.plus", title: "Open Folder…", detail: "Type a path") {
                             run {
                                 folderText = ""
@@ -314,6 +347,7 @@ struct WorkspaceComposeButton: View, Equatable {
                                      : "In a folder on one of your Macs",
                                  isExpanded: expanded == .agentChat) { toggle(.agentChat) }
                 .accessibilityIdentifier("workspaces.newAgentChatOn")
+                .id(ComposeSection.agentChat)
             if expanded == .agentChat {
                 VStack(spacing: 0) {
                     if destinations.count == 1, let only = destinations.first {
@@ -352,6 +386,7 @@ struct WorkspaceComposeButton: View, Equatable {
                                  detail: harnesses.map(Self.agentName).formatted(.list(type: .or)),
                                  isExpanded: expanded == .agentWorkspace) { toggle(.agentWorkspace) }
                 .accessibilityIdentifier("workspaces.newAgentWorkspace")
+                .id(ComposeSection.agentWorkspace)
             if expanded == .agentWorkspace {
                 VStack(spacing: 0) {
                     ForEach(harnesses, id: \.self) { harness in
@@ -373,6 +408,7 @@ struct WorkspaceComposeButton: View, Equatable {
                              detail: recents.prefix(3).map(Self.folderName).joined(separator: ", "),
                              isExpanded: expanded == .recent) { toggle(.recent) }
             .accessibilityIdentifier("workspaces.openRecent")
+            .id(ComposeSection.recent)
         if expanded == .recent {
             VStack(spacing: 0) {
                 ForEach(recents, id: \.self) { directory in
@@ -392,6 +428,7 @@ struct WorkspaceComposeButton: View, Equatable {
         ComposeDisclosureRow(symbol: "desktopcomputer", title: "Mac", detail: displayName(mac),
                              isExpanded: expanded == .mac) { toggle(.mac) }
             .accessibilityIdentifier("workspaces.compose.mac")
+            .id(ComposeSection.mac)
         if expanded == .mac {
             VStack(spacing: 0) {
                 ForEach(macs) { candidate in

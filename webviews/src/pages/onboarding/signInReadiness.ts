@@ -8,7 +8,7 @@
 // list is as it was.
 import { useMemo } from "react";
 import type { Strings } from "../shared/i18n";
-import type { AccountFamily, AccountRunParams, SignInView } from "../shared/signIn/accountSignIn";
+import type { AccountFamily, AccountRunParams, SignInFamily, SignInView } from "../shared/signIn/accountSignIn";
 import type { ActiveSignIn } from "../shared/signIn/AccountSwitcher";
 import { agentFamily, type ProviderReadinessProps, type ReadinessRow } from "../shared/signIn/ProviderReadiness";
 import { useSignInStrings } from "../shared/signIn/strings";
@@ -25,7 +25,7 @@ function failureReason(strings: Strings, view: SignInView): string {
 }
 
 /** The agent row that installs or signs in to a provider (Claude Code: Claude, Codex: ChatGPT). */
-function agentFor(state: OnboardingState, family: AccountFamily) {
+function agentFor(state: OnboardingState, family: SignInFamily) {
   return state.agents?.rows.find((row) => agentFamily(row.id) === family);
 }
 

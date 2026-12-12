@@ -1,4 +1,5 @@
 import CmuxConnectivityTelemetry
+import CmuxMobileAgentChat
 import CmuxMobileTransport
 import Foundation
 import OSLog
@@ -44,13 +45,40 @@ extension AcpmuxHub {
         "_acpmux/events", "_acpmux/models", "_acpmux/attachment", "_acpmux/status",
     ]
 
-    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. A
-    /// daemon take-over (``AcpmuxConnection/restartingCode``) is one: the next daemon answers the
-    /// read again on the next channel (RFD 0082 path 5).
+    /// The Mac's refusals of a channel that a fresh one answers: its credential, which the Mac app
+    /// replaced with a newer one (``AgentStartCopy/replacedReason``; the next channel carries the
+    /// new one), and its Full access, which the person changed since it connected
+    /// (``AgentStartCopy/accessChangedReason``; the next channel is served by the setting now).
+    nonisolated static let channelRefusals: Set<String> = [AgentStartCopy.replacedReason, AgentStartCopy.accessChangedReason]
+
+    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. So
+    /// are the Mac's ``channelRefusals``. A daemon take-over (``AcpmuxConnection/restartingCode``)
+    /// is one: the next daemon answers the read again on the next channel (RFD 0082 path 5).
     nonisolated static func isChannelFailure(_ error: any Error) -> Bool {
+        if let refused = error as? AcpmuxConnection.RPCError { return channelRefusals.contains(refused.reason ?? "") }
         guard let error = error as? LinkError else { return false }
         return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof", AcpmuxConnection.restartingCode]
             .contains(error.code)
+    }
+
+    /// An older Mac's `device.revoked`: one whose acpmux does not name `device.replaced` among its
+    /// reasons (``reasons``, `initialize` `_meta.acpmux.reasons`) said `device.revoked` for a
+    /// credential its Mac app replaced too, which a fresh channel answers. Its first one is taken
+    /// for a refused channel (a read is asked again, a prompt held, on a fresh channel); refused
+    /// again there, or the fresh channel refused, it is the removal. A Mac that names its reasons
+    /// says `device.revoked` only for a phone the person removed: the removal at once.
+    func mayBeRefusedChannel(_ error: any Error) -> Bool {
+        (error as? AcpmuxConnection.RPCError)?.reason == AgentStartCopy.removedReason
+            && !reasons.contains(AgentStartCopy.replacedReason)
+    }
+
+    /// After a prompt's failure: a channel the Mac refused (``channelRefusals``, or an older Mac's
+    /// first `device.revoked`: ``mayBeRefusedChannel(_:)``), which may stay open until the Mac
+    /// closes it, is replaced now, so the prompt held for the next channel goes.
+    func recoverRefused(_ channel: AcpmuxConnection, _ error: any Error) async {
+        guard let refused = error as? AcpmuxConnection.RPCError,
+              Self.isChannelFailure(refused) || mayBeRefusedChannel(refused) else { return }
+        await recover(from: channel, why: refused.reason ?? "refused", method: "session/prompt")
     }
 
     /// The current channel, or the next one if it is coming back (bounded by ``readyGrace``).
@@ -72,7 +100,8 @@ extension AcpmuxHub {
 
     /// `body` on the current channel; for a read in ``steadyMethods``, recovered and retried once.
     /// `stallWatch`: a read unanswered past ``stallAfter`` recovers the channel (its own reply then
-    /// fails as closed, and it is asked again on the new channel).
+    /// fails as closed, and it is asked again on the new channel). An older Mac's `device.revoked`
+    /// is retried so once too (``mayBeRefusedChannel(_:)``); its second is the read's answer.
     func steady<T: Sendable>(_ method: String, stallWatch: Bool,
                              _ body: @MainActor (AcpmuxConnection) async throws -> T) async throws -> T {
         guard steadyReads else {
@@ -89,13 +118,18 @@ extension AcpmuxHub {
         defer { watch?.cancel() }
         do {
             return try await body(first)
-        } catch where Self.isChannelFailure(error) && !Task.isCancelled {
+        } catch where (Self.isChannelFailure(error) || mayBeRefusedChannel(error)) && !Task.isCancelled {
             // A read that ran out its own deadline is probed like a stalled one (`recover`): a
             // channel that still answers keeps it, and the read fails alone.
-            await recover(from: first, why: (error as? LinkError)?.code ?? "other", method: method)
+            let why = (error as? LinkError)?.code ?? (error as? AcpmuxConnection.RPCError)?.reason ?? "other"
+            await recover(from: first, why: why, method: method)
             // Not replaced (its link is down and comes back on its own, or nothing recovers this
             // hub): asking the same channel again would only wait again.
             if connection === first { throw error }
+            // An older Mac refused the fresh channel itself with `device.revoked`: the removal.
+            if mayBeRefusedChannel(error), let refused = refusedBind, refused.reason == AgentStartCopy.removedReason {
+                throw refused
+            }
             let next = try await liveConnection()
             let answer = try await body(next)
             ConnectivityTelemetry.shared.record(.hub, "read_recovered", outcome: .success,

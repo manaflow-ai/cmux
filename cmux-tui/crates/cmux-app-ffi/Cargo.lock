@@ -326,6 +326,7 @@ dependencies = [
  "cmux-home-rules",
  "cmux-interactivity",
  "cmux-keymap",
+ "cmux-launch-draft",
  "cmux-launch-image",
  "cmux-launch-record",
  "cmux-launch-shell",
@@ -657,6 +658,13 @@ name = "cmux-keymap"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "cmux-launch-draft"
+version = "0.1.0"
+dependencies = [
  "serde_json",
 ]
 

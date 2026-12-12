@@ -40,7 +40,9 @@
 //!   login); for Antigravity and OpenCode, which keep one login and list no accounts, their own
 //!   store as `agent_login` reads it (Antigravity's Google token or a Gemini key; OpenCode's
 //!   `auth.json`), with no `account` or `label`. A store that cannot be read counts as not signed
-//!   in. `ways`: how the family signs in, best first ([`SIGN_IN_WAYS`]).
+//!   in. Codex with no signed-in account is still `ready`, with `route` saying how, when it runs
+//!   through a route of its own (the sr2 wrapper, a `model_provider` with its credential:
+//!   [`routed`], cmux#79890). `ways`: how the family signs in, best first ([`SIGN_IN_WAYS`]).
 //!
 //! Who may ask: exactly who may run an agent's sign-in here (`agent_login::allowed`, one rule for
 //! both): this machine's unix socket and its app, and the owner's own peer daemon (the person's
@@ -57,7 +59,7 @@
 //! every program, path and variable comes from this daemon. Nothing here logs, traces or
 //! answers a code beyond `userCode` in the start reply, or any token.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
@@ -72,6 +74,12 @@ use crate::rpc::{RpcError, method};
 
 #[cfg(all(test, acpmux_tests_server))]
 mod tests;
+
+/// The account lifecycle recorded around [`handle`], and the methods that read it.
+pub(super) mod lifecycle;
+mod state;
+/// Sign-ins and sign-outs made outside cmux, pushed as account changes.
+pub(super) mod watch;
 
 /// The methods `handle` answers.
 pub(super) const METHODS: &[&str] = &[
@@ -259,6 +267,12 @@ pub fn drop_home(agent: Agent, home: &Path, made: bool) {
     if !made || login::signed_in_at(agent, home) {
         return;
     }
+    // On macOS Claude Code keeps its OAuth token in the login Keychain keyed by config dir
+    // and writes `oauthAccount` to `.claude.json` (never `.credentials.json`). Keep the home
+    // when Claude reports signed in there so its Keychain entry is not orphaned.
+    if agent == Agent::Claude && super::accounts::claude_login(Some(home)).signed_in {
+        return;
+    }
     if let Err(e) = crate::home_fs::remove_dir_all(home)
         && e.kind() != std::io::ErrorKind::NotFound
     {
@@ -297,15 +311,111 @@ fn lock_pending() -> std::sync::MutexGuard<'static, HashMap<String, Pending>> {
     pending().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether an add in progress holds `id`.
-fn adding(id: &str) -> bool {
+fn reserved() -> &'static StdMutex<HashSet<String>> {
+    static RESERVED: OnceLock<StdMutex<HashSet<String>>> = OnceLock::new();
+    RESERVED.get_or_init(Default::default)
+}
+
+fn lock_reserved() -> std::sync::MutexGuard<'static, HashSet<String>> {
+    reserved().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn adding_pending(id: &str) -> bool {
     lock_pending().values().any(|p| p.add.as_ref().is_some_and(|a| a.id == id))
+}
+
+/// Whether an add in progress (reserved before start or running in `pending`) holds `id`.
+#[cfg(test)]
+fn adding(id: &str) -> bool {
+    lock_reserved().contains(id) || adding_pending(id)
+}
+
+/// RAII reservation of a newly allocated account ID across async `make_home` / `start_in`.
+struct ReservedId(Option<String>);
+
+impl ReservedId {
+    fn reserve_new(
+        family: &str,
+        listed: &[Value],
+        typed: Option<&str>,
+        user_home: &Path,
+    ) -> (String, String, Self) {
+        let mut reserved = lock_reserved();
+        let (id, name) = new_account(family, listed, typed, |id| {
+            reserved.contains(id) || adding_pending(id) || account_home(user_home, id).exists()
+        });
+        reserved.insert(id.clone());
+        (id.clone(), name, Self(Some(id)))
+    }
+
+    fn release(&mut self) {
+        if let Some(id) = self.0.take() {
+            lock_reserved().remove(&id);
+        }
+    }
+}
+
+impl Drop for ReservedId {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn normalized_email(email: Option<&str>) -> Option<String> {
+    email.map(str::trim).filter(|e| !e.is_empty()).map(str::to_ascii_lowercase)
+}
+
+/// Which account of an email a plan names: "personal" for every personal plan (one email has one
+/// personal account), else the org plan (team, enterprise, business, edu). None: no plan.
+fn account_kind(plan: Option<&str>) -> Option<String> {
+    let plan = normalized_email(plan)?;
+    let org = ["enterprise", "business", "team", "edu"].into_iter().find(|k| plan.contains(k));
+    Some(org.unwrap_or("personal").to_owned())
+}
+
+/// If another signed-in account in `family` is the same login (same normalized email, and the
+/// same account kind when both name a plan), return its id. One email can hold more than one
+/// account (a personal ChatGPT Plus and a Team workspace, a Claude Pro and a Team org): both can
+/// be added.
+fn duplicate_email_account(
+    family: &str,
+    new_email: Option<&str>,
+    new_plan: Option<&str>,
+    listed: &[Value],
+) -> Option<String> {
+    let needle = normalized_email(new_email)?;
+    let new_kind = account_kind(new_plan);
+    listed.iter().find_map(|row| {
+        if field(row, "family") != Some(family) || !flag(row, "signedIn") {
+            return None;
+        }
+        let existing = normalized_email(field(row, "email"))?;
+        let kinds_differ = matches!(
+            (&new_kind, account_kind(field(row, "plan"))),
+            (Some(a), Some(b)) if *a != b
+        );
+        (existing == needle && !kinds_differ)
+            .then(|| field(row, "id").unwrap_or_default().to_owned())
+    })
 }
 
 /// Ends an add that will not be listed: its home goes if it made it.
 fn abandon(p: Pending) {
     if let Some(add) = p.add {
         drop_home(p.agent, &add.home, add.made);
+    }
+}
+
+/// How a sign-in reaches the provider (`flow` param). `browser`: Codex's own Sign in with ChatGPT
+/// (`agent_login::Flow::Browser`); `device`: its device code. None: the browser on a person's own
+/// computer (an org's ChatGPT workspace can turn device codes off, and then `codex login
+/// --device-auth` only shows an error page), the device code on a cmux Cloud image (no browser there).
+pub(crate) fn sign_in_flow(asked: Option<&str>, cloud_image: bool) -> login::Flow {
+    match asked {
+        Some("browser") => login::Flow::Browser,
+        Some("device") => login::Flow::Default,
+        _ if cloud_image => login::Flow::Default,
+        _ => login::Flow::Browser,
     }
 }
 
@@ -396,6 +506,7 @@ pub(super) async fn handle(
 }
 
 async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+    let mut reservation: Option<ReservedId> = None;
     let (agent, account, route, home, add) = match (text(params, "account"), text(params, "family"))
     {
         (Some(_), Some(_)) => {
@@ -443,9 +554,9 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                 let listed = accounts(hub).await?;
                 let user_home = dirs::home_dir()
                     .ok_or_else(|| RpcError::internal("no home folder for a new account"))?;
-                let (id, name) = new_account(family, &listed, text(params, "name"), |id| {
-                    adding(id) || account_home(&user_home, id).exists()
-                });
+                let (id, name, guard) =
+                    ReservedId::reserve_new(family, &listed, text(params, "name"), &user_home);
+                reservation = Some(guard);
                 let home = account_home(&user_home, &id);
                 let file = add_file(family, &name, &home)?;
                 let made = {
@@ -468,11 +579,24 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             return Err(e);
         }
     };
-    // `flow: "browser"`: Codex's own Sign in with ChatGPT (`agent_login::Flow::Browser`).
-    let flow = match text(params, "flow") {
-        Some("browser") => login::Flow::Browser,
-        _ => login::Flow::Default,
-    };
+    if agent == Agent::Claude {
+        // Supersede any abandoned unsubmitted Claude sign-in for this store so restarting the
+        // dialog does not stay stuck on `busy` until the prior attempt expires.
+        let target_store = home.clone().unwrap_or_else(|| cli.store(Agent::Claude));
+        if let Some(superseded) = login::cancel_unsubmitted_claude(&target_store).await {
+            let stale = {
+                let mut table = lock_pending();
+                match table.get(&superseded) {
+                    Some(p) if !p.busy => table.remove(&superseded),
+                    _ => None,
+                }
+            };
+            if let Some(stale) = stale {
+                abandon(stale);
+            }
+        }
+    }
+    let flow = sign_in_flow(text(params, "flow"), machine(hub).cloud_image());
     let started =
         match login::start_in_flow(&machine(hub), &cli, agent, home.as_deref(), None, flow).await {
             Ok(s) => s,
@@ -489,6 +613,9 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         login_id.clone(),
         Pending { agent, account: account.clone(), route, add, busy: false },
     );
+    if let Some(mut guard) = reservation {
+        guard.release();
+    }
     // An add nobody finished or cancelled: its home goes with the sign-in's expiry.
     let _expiry = hub.scope.spawn_until_cancelled("account-sign-in-expiry", async move {
         tokio::time::sleep(login::EXPIRY.saturating_add(std::time::Duration::from_secs(5))).await;
@@ -594,12 +721,67 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let mut git = None;
     let account = match (&p.add, p.agent) {
         (Some(add), _) => {
-            let (dir, _) = routes::places(&*hub.config.read().await);
+            let family = add.file.families.first().cloned().unwrap_or_default();
+            let add_agent = p.agent;
+            let add_home = add.home.clone();
+            let new_login = tokio::task::spawn_blocking(move || match add_agent {
+                Agent::Codex => super::accounts::codex_login(&add_home),
+                Agent::Claude => super::accounts::claude_login(Some(&add_home)),
+                _ => super::accounts::Login::default(),
+            })
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+            let new_email = new_login.email;
+            let listed = accounts(hub).await?;
+            if let Some(existing_id) = duplicate_email_account(
+                &family,
+                new_email.as_deref(),
+                new_login.plan.as_deref(),
+                &listed,
+            ) {
+                if let Ok(cli) = cli(hub, p.agent).await {
+                    let _ = login::sign_out_in(&cli, p.agent, Some(&add.home)).await;
+                }
+                let cleanup_agent = p.agent;
+                let cleanup_home = add.home.clone();
+                let cleanup_made = add.made;
+                let _ = tokio::task::spawn_blocking(move || {
+                    drop_home(cleanup_agent, &cleanup_home, cleanup_made);
+                })
+                .await;
+                let shown_email = new_email.as_deref().map(str::trim).unwrap_or("this email");
+                return Err(error(LoginError::new(
+                    "already_signed_in",
+                    format!("{shown_email} is already signed in as {existing_id}"),
+                )));
+            }
+            let config = hub.config.read().await.clone();
+            let (dir, state) = routes::places(&config);
             let (id, file) = (add.id.clone(), add.file.clone());
-            let written =
-                tokio::task::spawn_blocking(move || routes::add(dir.as_deref(), &id, &file, false))
-                    .await
-                    .map_err(|e| RpcError::internal(e.to_string()));
+            let family_for_bind = family.clone();
+            let written = tokio::task::spawn_blocking(move || {
+                let res = routes::add(dir.as_deref(), &id, &file, false)?;
+                if !family_for_bind.is_empty()
+                    && !super::accounts::has_usable_default(
+                        dir.as_deref(),
+                        &state,
+                        &family_for_bind,
+                    )
+                {
+                    let scope = format!("family:{family_for_bind}");
+                    if let Err(e) = routes::set_default_binding(&config, &scope, Some(&id)) {
+                        tracing::warn!(
+                            scope = %scope,
+                            account = %id,
+                            error = %e,
+                            "account sign-in: auto-bind default for newly added account"
+                        );
+                    }
+                }
+                Ok::<_, routes::RouteError>(res)
+            })
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()));
             match written {
                 Ok(Ok(_)) => {
                     super::connections::announce_later(hub);
@@ -632,7 +814,17 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             }
             Err(_) => p.account.clone(),
         },
-        (None, _) => p.account.clone(),
+        (None, _) => {
+            if let Some(account_id) = p.account.clone() {
+                let (dir, state) = routes::places(&*hub.config.read().await);
+                let _ = tokio::task::spawn_blocking(move || {
+                    super::accounts::enable_account(dir.as_deref(), &state, &account_id);
+                })
+                .await;
+                super::connections::announce_later(hub);
+            }
+            p.account.clone()
+        }
     };
     if p.agent != Agent::Github {
         let m = machine(hub);
@@ -699,8 +891,19 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
         .with_data(json!({"reason": reason::UNSUPPORTED}))),
         Target::Listed { id, .. } => {
             let (dir, state) = routes::places(&*hub.config.read().await);
-            let backup = routes::remove(dir.as_deref(), &state, &id)
-                .map_err(|e| crate::hub::route_error(&e))?;
+            let removing = id.clone();
+            let (backup, was_default_families) = tokio::task::spawn_blocking(move || {
+                let was_default =
+                    super::accounts::default_families_for(dir.as_deref(), &state, &removing);
+                let backup = routes::remove(dir.as_deref(), &state, &removing)
+                    .map_err(|e| crate::hub::route_error(&e))?;
+                Ok::<_, RpcError>((backup, was_default))
+            })
+            .await
+            .map_err(|e| RpcError::internal(e.to_string()))??;
+            for family in was_default_families {
+                fallback_default_after_disable_or_remove(hub, &family, &id).await;
+            }
             super::connections::announce_later(hub);
             Ok(json!({"account": id, "removed": true, "backup": backup}))
         }
@@ -725,10 +928,182 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
             if let Err(e) = hub.login_changed(agent.name(), &store, route).await {
                 tracing::warn!(agent = agent.name(), error = %e.message, "account sign-out: mark chats");
             }
+            fallback_default_after_sign_out(hub, &family, &id).await;
             super::connections::announce_later(hub);
         }
     }
     Ok(json!({"account": id, "signedIn": false}))
+}
+
+/// When the family's default account signs out and another enabled, signed-in, usable account
+/// for that family exists, promote that account to the family default so new chats stay usable.
+pub(super) async fn fallback_default_after_sign_out(
+    hub: &Arc<Hub>,
+    family: &str,
+    signed_out_id: &str,
+) {
+    let config = hub.config.read().await.clone();
+    let family = family.to_owned();
+    let signed_out_id = signed_out_id.to_owned();
+    let _ = tokio::task::spawn_blocking(move || {
+        fallback_default_in_config(&config, &family, &signed_out_id, false);
+    })
+    .await;
+}
+
+/// Promote the next eligible account for `family` after disabling or removing an account that
+/// was previously the family's default (its binding has already been cleared by disable/remove).
+pub(super) async fn fallback_default_after_disable_or_remove(
+    hub: &Arc<Hub>,
+    family: &str,
+    removed_id: &str,
+) {
+    let config = hub.config.read().await.clone();
+    let family = family.to_owned();
+    let removed_id = removed_id.to_owned();
+    let _ = tokio::task::spawn_blocking(move || {
+        fallback_default_in_config(&config, &family, &removed_id, true);
+    })
+    .await;
+}
+
+fn fallback_default_in_config(
+    config: &crate::config::Config,
+    family: &str,
+    excluded_id: &str,
+    force_was_default: bool,
+) {
+    let (dir, state) = routes::places(config);
+    let bindings = routes::bindings(&state);
+    let builtin_excluded = excluded_id == super::accounts::CLAUDE_LOGIN_ID
+        || excluded_id == routes::CODEX_LOGIN_ROUTE_ID;
+    let was_global_default = bindings.global.as_deref() == Some(excluded_id);
+    if !force_was_default {
+        let builtin_active = if excluded_id == super::accounts::CLAUDE_LOGIN_ID {
+            super::accounts::claude_login_enabled(&bindings)
+        } else if excluded_id == routes::CODEX_LOGIN_ROUTE_ID {
+            routes::find(dir.as_deref(), excluded_id).is_ok_and(|r| !r.file.disabled)
+        } else {
+            false
+        };
+        let was_default =
+            super::accounts::is_default(&bindings, family, excluded_id, builtin_active);
+        if !was_default {
+            if was_global_default {
+                let _ = routes::set_default_binding(config, "global", None);
+            }
+            return;
+        }
+    }
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let order = |id: &str| {
+        bindings.connection_order.iter().position(|entry| entry == id).unwrap_or(usize::MAX)
+    };
+    // Sort key: (explicit connection_order position, tier [0 = subscription, 1 = API key], id).
+    let mut candidates: Vec<(usize, u8, String, Option<String>)> = Vec::new();
+    for route in routes::load(dir.as_deref()).0 {
+        if route.id == excluded_id
+            || route.id == routes::CODEX_LOGIN_ROUTE_ID
+            || route.id == super::accounts::CLAUDE_LOGIN_ID
+            || route.file.disabled
+            || !route.serves(family)
+        {
+            continue;
+        }
+        let usable = match route.file.kind {
+            routes::RouteKind::DirectSubscription => {
+                let folder = route.file.account_home.as_deref().map(PathBuf::from);
+                match family {
+                    "codex" => folder.as_deref().is_some_and(|p| {
+                        login::signed_in_at(Agent::Codex, p)
+                            || super::accounts::codex_login(p).signed_in
+                    }),
+                    "claude" => {
+                        folder.as_deref().is_some_and(|p| login::signed_in_at(Agent::Claude, p))
+                            || super::accounts::claude_login(folder.as_deref()).signed_in
+                    }
+                    _ => false,
+                }
+            }
+            routes::RouteKind::ClaudeToken => {
+                route.file.secret.is_some()
+                    && route.file.claude_token_expires_at.is_none_or(|exp| now_secs < exp)
+            }
+            routes::RouteKind::ChatgptPlan => {
+                crate::chatgpt::store::metadata(&state, &route.id).is_some_and(|r| r.signed_in())
+                    && matches!(crate::chatgpt::store::available(&state, &route.id), Ok(true))
+            }
+            routes::RouteKind::DirectApiKey => route.file.secret.is_some(),
+            routes::RouteKind::GrokPlan
+            | routes::RouteKind::CopilotPlan
+            | routes::RouteKind::KimiPlan => {
+                crate::subscriptions::Provider::for_kind(route.file.kind).is_some_and(|provider| {
+                    provider.signed_in(&state, &route.id)
+                        && matches!(provider.available(&state, &route.id), Ok(true))
+                })
+            }
+            _ => false,
+        };
+        if !usable {
+            continue;
+        }
+        let tier = if route.file.kind == routes::RouteKind::DirectApiKey { 1 } else { 0 };
+        candidates.push((order(&route.id), tier, route.id.clone(), Some(route.id.clone())));
+    }
+    if family == "codex"
+        && excluded_id != routes::CODEX_LOGIN_ROUTE_ID
+        && let Ok(builtin) = routes::find(dir.as_deref(), routes::CODEX_LOGIN_ROUTE_ID)
+        && !builtin.file.disabled
+    {
+        let folder = builtin
+            .file
+            .account_home
+            .as_deref()
+            .map(PathBuf::from)
+            .or_else(crate::route_shadow::codex_base);
+        if folder.as_deref().is_some_and(|p| super::accounts::codex_login(p).signed_in) {
+            candidates.push((
+                order(routes::CODEX_LOGIN_ROUTE_ID),
+                0,
+                routes::CODEX_LOGIN_ROUTE_ID.to_owned(),
+                None,
+            ));
+        }
+    }
+    if family == "claude"
+        && excluded_id != super::accounts::CLAUDE_LOGIN_ID
+        && super::accounts::claude_login_enabled(&bindings)
+        && super::accounts::claude_login(None).signed_in
+    {
+        candidates.push((
+            order(super::accounts::CLAUDE_LOGIN_ID),
+            0,
+            super::accounts::CLAUDE_LOGIN_ID.to_owned(),
+            None,
+        ));
+    }
+    candidates
+        .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
+    let scope = format!("family:{family}");
+    let mut promoted = false;
+    for (_, _, _, next_bound) in candidates {
+        if routes::set_default_binding(config, &scope, next_bound.as_deref()).is_ok() {
+            promoted = true;
+            break;
+        }
+    }
+    if was_global_default {
+        let _ = routes::set_default_binding(config, "global", None);
+    }
+    if !promoted
+        && !builtin_excluded
+        && bindings.families.get(family).map(String::as_str) == Some(excluded_id)
+    {
+        let _ = routes::set_default_binding(config, &scope, None);
+    }
 }
 
 /// GitHub's rows of `_acpmux/accounts`: gh's github.com accounts, read in at most
@@ -785,7 +1160,12 @@ async fn readiness(hub: &Hub, params: &Value) -> Result<Value, RpcError> {
             (Some(cli), Agent::Antigravity | Agent::OpenCode) => Some(own_sign_in(hub, cli, agent)),
             _ => None,
         };
-        providers.push(provider(family, found.is_some(), own, &rows));
+        let answer = provider(family, found.is_some(), own, &rows);
+        let route = match (&found, agent) {
+            (Some(cli), Agent::Codex) => crate::harness_health::codex_route(&cli.program, &cli.env),
+            _ => None,
+        };
+        providers.push(routed(answer, route.as_deref()));
     }
     Ok(json!({ "providers": providers }))
 }
@@ -803,6 +1183,21 @@ fn own_sign_in(hub: &Hub, cli: &Cli, agent: Agent) -> bool {
         }
         _ => login::signed_in_at(agent, &cli.store(agent)),
     }
+}
+
+/// A family that no account signs in but that runs through a working route of its own is
+/// `ready` with that `route` and no `account` (cmux#79890): Codex through the sr2 wrapper, or a
+/// `model_provider` with its credential (`harness_health::codex_route`, the rule the harness
+/// check shares). `codex login status` says "Not logged in" there while Codex works, so Chief
+/// and first run must not send the person to sign in. Any other answer stays as it is.
+pub fn routed(mut answer: Value, route: Option<&str>) -> Value {
+    if let Some(route) = route
+        && answer.get("state").and_then(Value::as_str) == Some("signInRequired")
+    {
+        answer["state"] = json!("ready");
+        answer["route"] = json!(route);
+    }
+    answer
 }
 
 /// One family's readiness: `notInstalled`, `signInRequired`, or `ready` with the default

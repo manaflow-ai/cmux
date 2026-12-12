@@ -105,7 +105,16 @@ impl Hub {
     async fn retention_loop(hub: std::sync::Weak<Self>, wake: Arc<tokio::sync::Notify>) {
         {
             let mut last: Option<std::time::Instant> = None;
-            let mut pressure = store_pressure::PressureClock::default();
+            // The pass clock outlives the daemon: kept in memory only, every start measured at
+            // once and began the backoff again at CHECK_EVERY. A developer Mac whose disk sat
+            // under the free floor from files acpmux does not hold, 2026-12-08..10: 45 starts,
+            // 310 passes that freed nothing, 4.6 h of walking the store, where the backoff
+            // allows about 60.
+            let clock_file = hub.upgrade().and_then(|hub| hub.pressure_clock_path());
+            let mut pressure = clock_file
+                .as_deref()
+                .map_or_else(Default::default, store_pressure::PressureClock::load);
+            let mut archive = store_pressure::ArchivePressure::default();
             loop {
                 {
                     let Some(hub) = hub.upgrade() else { return };
@@ -151,22 +160,31 @@ impl Hub {
                     if pressure.due(std::time::Instant::now()) {
                         let store = hub.config.read().await.store.clone();
                         let relieve = hub.clone();
+                        let mut archive_state = std::mem::take(&mut archive);
                         let report = tokio::task::spawn_blocking(move || {
-                            relieve.relieve_store_pressure(&store)
+                            let report = relieve.relieve_store_pressure(&store, &mut archive_state);
+                            (archive_state, report)
                         })
                         .await;
-                        let (still_over, freed) = match &report {
-                            Ok(Some(report)) => (
-                                report["stillOver"] == json!(true),
-                                store_pressure::pass_freed(report),
-                            ),
-                            Ok(None) => (false, false),
+                        let (still_over, freed) = match report {
+                            Ok((state, report)) => {
+                                archive = state;
+                                report.as_ref().map_or((false, false), |report| {
+                                    (
+                                        report["stillOver"] == json!(true),
+                                        store_pressure::pass_freed(report),
+                                    )
+                                })
+                            }
                             Err(e) => {
                                 tracing::warn!("store pressure pass: {e}");
                                 (true, false)
                             }
                         };
                         pressure.measured(std::time::Instant::now(), still_over, freed);
+                        if let Some(path) = &clock_file {
+                            pressure.save(path);
+                        }
                         false
                     } else {
                         true
