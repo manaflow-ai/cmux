@@ -10,7 +10,7 @@ fn chat(session: &str, state: &str) -> Session {
     Session {
         session: session.into(),
         name: Some(session.into()),
-        harness: Some("claude-sr2".into()),
+        harness: Some("agent-a".into()),
         family: Some("claude".into()),
         state: state.into(),
         workspace_id: Some(A.into()),
@@ -22,7 +22,7 @@ fn conversation() -> Value {
     json!({
         "id": TAB, "pane_id":"pane_x", "content_kind":"conversation", "name": "Example",
         "extra":{"conversation":{"agent_session":{
-            "session":"mux", "harness":"claude-sr2", "host":"install:mac-a", "host_name":"mac"
+            "session":"mux", "harness":"agent-a", "host":"install:mac-a", "host_name":"mac"
         }}}
     })
 }
@@ -36,7 +36,7 @@ fn app_binding_is_enriched_and_agent_link_uses_the_harness_identity() {
     assert_eq!(
         serde_json::to_value(rows).unwrap(),
         json!([{
-            "session":"mux", "name":"mux", "title":"Review", "harness":"claude-sr2",
+            "session":"mux", "name":"mux", "title":"Review", "harness":"agent-a",
             "host":"install:mac-a", "host_name":"mac", "state":"live", "tab_id":TAB,
             "pane_id":"pane_x", "agent_link":"cmux://agent/claude/agent-id",
             "tab_link":format!("cmux://tab/{TAB}"), "source":"tab"
@@ -51,7 +51,7 @@ fn snapshot_binding_survives_a_missing_peer() {
     assert_eq!(row.session.as_deref(), Some("mux"));
     assert_eq!(row.name.as_deref(), Some("Example"));
     assert_eq!(row.state, "unknown");
-    assert_eq!(row.agent_link.as_deref(), Some("cmux://agent/claude-sr2/mux"));
+    assert_eq!(row.agent_link.as_deref(), Some("cmux://agent/agent-a/mux"));
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn moving_to_a_different_tab_and_workspace_overrides_original_env() {
     let tabs = [
         json!({"id":OLD, "content_kind":"terminal", "workspace_id":A}),
         json!({"id":TAB, "content_kind":"conversation", "workspace_id":B,
-            "agent":{"session":"acp:agent-id", "bound":true, "harness":"claude-sr2"}}),
+            "agent":{"session":"acp:agent-id", "bound":true, "harness":"agent-a"}}),
     ];
     assert!(join(A, None, &tabs, &sessions).is_empty());
     let rows = join(B, None, &tabs, &sessions);
@@ -181,7 +181,7 @@ fn the_apps_extra_agent_names_the_resident_session() {
             "extra":{"agent":agent,
                 "conversation":{"agent_session":{"session":"stale","harness":"codex"}}}})
     };
-    let bound = [tab(json!({"session":"mux","harness":"claude-sr2","host":"install:mac-a",
+    let bound = [tab(json!({"session":"mux","harness":"agent-a","host":"install:mac-a",
         "host_name":"mac","bound":true}))];
     let row = resolve_tab(&format!("cmux-rc://tab/{TAB}"), &bound, &[]).unwrap().unwrap();
     assert_eq!(row.session.as_deref(), Some("mux"));

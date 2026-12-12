@@ -862,7 +862,7 @@ mod workspace_roster_tests {
     #[test]
     fn list_row_gains_agent_and_tab_links_when_ids_are_present() {
         let mut row = json!({
-            "family": "claude", "harness": "claude-sr2",
+            "family": "claude", "harness": "agent-a",
             "agentSessionId": "01a26287-0000-4000-8000-000000000001",
             "tabId": "tab_0123456789abcdef0123456789abcdef"
         });

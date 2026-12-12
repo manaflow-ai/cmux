@@ -23,7 +23,7 @@ fn remote_row_keeps_peer_identity_and_workspace_placement() {
         "agentSessionId": "native-1",
         "name": "Reviewer",
         "title": "Check the roster",
-        "harness": "claude-sr2",
+        "harness": "agent-a",
         "family": "claude",
         "status": "running",
         "workspaceId": WORKSPACE,

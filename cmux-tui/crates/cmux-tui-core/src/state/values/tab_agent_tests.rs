@@ -13,7 +13,7 @@ fn a_bound_chat_names_its_session_harness_host_and_links() {
     let agent = tab_agent(
         TAB,
         &fields(json!({"conversation": {"agent_session": {
-            "host": "install:mac-1", "host_name": "Studio", "harness": "claude-sr2",
+            "host": "install:mac-1", "host_name": "Studio", "harness": "agent-a",
             "session": "01a26287-6a52-4f39-9b1e-2c7d3e4f5a6b",
         }}})),
     )
@@ -21,9 +21,9 @@ fn a_bound_chat_names_its_session_harness_host_and_links() {
     assert_eq!(
         agent,
         json!({
-            "session": "01a26287-6a52-4f39-9b1e-2c7d3e4f5a6b", "harness": "claude-sr2",
+            "session": "01a26287-6a52-4f39-9b1e-2c7d3e4f5a6b", "harness": "agent-a",
             "host": "install:mac-1", "host_name": "Studio", "bound": true,
-            "agent_link": "cmux://agent/claude-sr2/01a26287-6a52-4f39-9b1e-2c7d3e4f5a6b",
+            "agent_link": "cmux://agent/agent-a/01a26287-6a52-4f39-9b1e-2c7d3e4f5a6b",
             "tab_link": format!("cmux://tab/{TAB}"),
         })
     );

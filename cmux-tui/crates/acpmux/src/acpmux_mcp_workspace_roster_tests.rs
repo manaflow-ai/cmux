@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn bounded_roster_keeps_complete_links_and_counts_missing_neighbors() {
-    let link = format!("cmux://agent/claude-sr2/{}", "a".repeat(100));
+    let link = format!("cmux://agent/agent-a/{}", "a".repeat(100));
     let row = json!({"session":"s", "name":"agent", "title":"🙂".repeat(500),
         "agent_link":link, "tab_link":"cmux://tab/tab_0123456789abcdef0123456789abcdef"});
     let answer = json!({"workspace":"ws_a", "sessions":vec![row; 40]});
