@@ -1480,6 +1480,27 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   insufficient space cancels the preview and removes the partial temporary file.
   Older hosts refuse this service with `unknown_service`; clients must not parse the
   legacy `file` service's raw bytes as metadata.
+  **Ranges (added 2026-12-11, backward compatible).** A read may name a part of the
+  file, and the header says what the file is: `{"size","offset","modified","tag"}`,
+  plus `"length"` when the phone asked for one. Args (numbers, or text as a phone's
+  args are):
+  - `length`: at most that many bytes are sent. `length` 0 sends the header alone:
+    the phone's question "is my kept copy still this file?".
+  - `offset` with `modified`: the bytes start at `offset` when `modified` is the
+    one an earlier header gave for this file (its modification time in ms) and the
+    offset is inside it. Otherwise the read starts at 0 and the header's `offset`
+    says so, so a reader never joins bytes of two different files.
+  - `tag` is what a kept copy is checked against: it changes whenever the bytes may
+    have (size, modification and status-change times to the nanosecond, inode,
+    volume). The phone keeps a finished read with its tag (`PreviewCopyCache`, per
+    account and Mac, emptied at sign-out) and opens the kept copy only after a
+    `length` 0 read answered the same size and tag; with no answer it reads the
+    file again, so a kept copy is never shown on the phone's word alone.
+  The phone uses these for: a file opened again (one header each way instead of the
+  file), a first screen before the rest, a read that goes on after a link drop, and
+  a seek in a video. A Mac before this ignores the args, answers `{"size"}` alone and
+  sends the whole file; a header without `offset` reads as "from the start, all of
+  it", and a header without `tag` keeps nothing.
 - `upload`: `{"name","size","cwd"?}` (`size` a number or a decimal string).
   The phone sends exactly `size` bytes as data frames. The Mac writes them to
   a new file and answers one data frame `{"path","size"}`, then `eof`. With
@@ -1491,6 +1512,25 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   `bad_request`, `io`) is answered `{"error","message"}` before the channel
   closes with that code. The name is made safe, and an existing file is never
   replaced (`name 2.ext`, ...).
+- `upload-resume` (added 2026-12-11): `upload` that goes on after a link drop.
+  `{"name","size","id","sha256","cwd"?}`: `id` is the phone's name for this upload
+  (8 to 64 letters, digits or dashes: a UUID), `sha256` the hex SHA-256 of the whole
+  file. The Mac answers first, before any byte: `{"offset": N}`, the bytes it
+  already holds of this upload (0 for a new one). The phone sends bytes `N..size`.
+  A channel that ends early keeps what arrived (under `<uploads>/.resume/<phone>/`,
+  per paired phone, for 24 h after its last byte, at most 64 uploads a phone); the
+  phone opens `upload-resume` again with the same args on its next link and goes
+  on from the new `offset`. When all bytes are in, the Mac hashes the file: only a
+  file whose hash is `sha256` is saved, exactly as `upload` saves (a new file,
+  nothing replaced), and answered `{"path","size"}`. Any other bytes are dropped
+  and answered `hash_mismatch`; the next open starts at 0. A finished upload opened
+  again (the phone lost the link before it read the answer) is answered
+  `{"offset": size}` and the same `{"path","size"}`: no second copy. A second open
+  while the first channel of the same upload is still being served is `busy`; the
+  phone opens again shortly. The same `id` with another `size` or `sha256` is
+  another upload. Older Macs refuse the service with `unknown_service`, and the
+  phone then sends the file with `upload`. The phone uses it for files of 256 KiB
+  and more (`LinkUpload.Resume`).
 
   Since 2026-11-24, a resumable upload may add `upload_id` and `offset`.
   `upload_id` is exactly 36 lowercase hexadecimal or `-` characters, and
@@ -2011,6 +2051,7 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `cloud-acpmux-v1` | hostd `version` | (2026-11-01) The host drives an owned Cloud machine's agents through the Mac carrier (`cloud-acpmux`). |
 | `needs-you-v1` | hostd `version` | The host serves `needs-you`: the Mac app's own open Feed requests. |
 | `appearance-v1` | hostd `version` | (2026-11-12) The host serves `appearance` and `appearance-wallpaper`: the Mac's theme and wallpaper. |
+| `daemon-deflate-stream-v1` | hostd `version` | (2026-12-11) A `daemon` channel opened with `compression: "deflate-stream"` gets its lines as one deflate stream ("Terminal output on the link"). |
 | `pair-requests-v1` | hostd `version` | The host serves `pair-requests`: a paired device answers a pairing request waiting on this Mac. |
 | `phone-frames-v1` | hostd `version` | The host serves `phone-frames`: the phone's terminal scroll frame times, logged to `phone-frames.jsonl` on the Mac. |
 | `tab-snapshots-v1` | hostd `version` | (2026-11-22) The host serves `tabs`: every tab's title, favicon, thumbnail or terminal screen text, each picture sent once by hash and then only changes. |
@@ -2755,6 +2796,42 @@ Compatibility: a daemon without the capability gets no
 history); a Mac app whose lane refuses the field gets the same attach without
 it; a phone that does not declare the capability keeps getting whole
 `resized` replays.
+
+## Terminal output on the link (`deflate-stream`; added 2026-12-11, backward compatible)
+
+A terminal's output reaches the phone as the daemon's `output` lines: the PTY
+bytes in base64 inside JSON, 1.34 times what the terminal wrote, a line per PTY
+read. The per-message envelope (`compression: "deflate"`, the list's and
+acpmux's) does not fit them: a read is a few hundred bytes to 4 KiB, under the
+envelope's 16 KiB floor, and each would be compressed with no memory of the one
+before. So a terminal's channel has ONE compressor for its whole life.
+
+- **Asking.** The Mac's host lists `daemon-deflate-stream-v1` in `version`. A
+  phone opens a terminal's attach `daemon` channel with
+  `{"compression":"deflate-stream"}` only on a Mac that listed it, and with no
+  args otherwise (an older Mac, or one whose `version` has not answered yet):
+  an older Mac never sees the argument, an older phone never sends it.
+- **Frames.** Every daemon line the host sends on that channel, its newline
+  included, goes through the channel's raw deflate stream (RFC 1951, fastest
+  level), flushed (sync flush) at the end of each link message:
+  `0x01 | deflate length (u32 BE) | deflate bytes`. A message of more than
+  256 KiB is cut into frames of 256 KiB of input. A frame ends on a byte
+  boundary and holds everything written so far, so a keystroke's echo is
+  readable when its own frame arrives. A receiver refuses a frame longer than
+  1 MiB or one that inflates past 4 MiB, and closes the channel (`protocol`):
+  nothing after a bad frame can be read.
+- **Text beside frames.** Lines the host writes itself before the splice (the
+  daemon-readiness line) stay text. At the start of a line, `0x01` opens a
+  frame and any other byte a line of text through its newline; JSON never
+  starts with `0x01`.
+- **Where it is read.** The phone's link inflates below Swift
+  (cmux-mobile-link-ffi `ChannelHandle.recv`): `DaemonClient` reads the same
+  lines either way. The phone's requests on the channel (attach, resize) are
+  not compressed.
+- **Measured** (`verify/terminal-latency.md`): on recorded terminal output
+  (a pager, `ls -laR`, `git log --stat`, a coloured diff, vim paging through a
+  file) the link carries 2.7 to 5.7 times fewer bytes than the lines; a
+  one-byte echo is 18 bytes instead of 46.
 
 ## Hidden terminals stream nothing (phone; added 2026-11-14)
 

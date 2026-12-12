@@ -171,10 +171,6 @@ path = "tests/test_ci_cef_shim_compile_route.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_compile_ts_runner_fits.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_change_areas.py"
 lane = "linux-guard"
 
@@ -262,6 +258,10 @@ path = "tests/test_ci_cmux_tui_tree_targets.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_compile_output_cache.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_compile_preflight.py"
 lane = "linux-guard"
 
@@ -271,6 +271,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_compile_test_plan.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_compile_ts_runner_fits.py"
 lane = "linux-guard"
 
 [[test]]
