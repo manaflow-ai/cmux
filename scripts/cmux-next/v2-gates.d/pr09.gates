@@ -1,0 +1,2 @@
+# Row 9a: the daemon's listener is ready within 100 ms of exec at god size. A line is GROUP FILTER; see run-v2-gates.sh.
+acpmux-v2-connection v2_pr09_listen_start

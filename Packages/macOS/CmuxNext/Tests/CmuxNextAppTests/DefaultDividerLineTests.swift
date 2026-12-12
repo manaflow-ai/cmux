@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextDesign
 @testable import CmuxNextLayout
 import CmuxNextSettings
+import CmuxNextDesignTestSupport
 import Testing
 
 extension MainPaneGutterSuites {
