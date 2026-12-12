@@ -644,6 +644,37 @@ fn a_quit_flush_shows_its_reason() {
     assert_eq!(op("overlay.quitParticipantDeadline", json!({})), 3.0);
 }
 
+// Golden: QuitFlushOutcome.swift:22-28 (`reason`: saved none, failed its own words, timedOut
+// `QuitFlushStrings.timedOut`) and :31-35 (the `quitFlush.KIND` keys); QuitUnsavedParticipant.swift
+// :42-48 (`QuitFlushError.reason`: conflict and readOnly localized, failed verbatim).
+
+#[test]
+fn a_quit_flush_reason_names_its_localized_kind() {
+    let kind = |result: Value| op("overlay.quitFlushReasonKind", json!({"result": result}));
+    assert_eq!(kind(json!({"kind": "saved"})), Value::Null); // QuitFlushOutcome.swift:24
+    assert_eq!(kind(json!({"kind": "failed", "reason": "disk full"})), Value::Null); // :25
+    assert_eq!(kind(json!({"kind": "timedOut"})), "timedOut"); // :26, :34
+    let error = |error: Value| op("overlay.quitFlushErrorReasonKind", json!({"error": error}));
+    // QuitUnsavedParticipant.swift:44 and QuitFlushOutcome.swift:32
+    assert_eq!(error(json!({"kind": "conflict", "name": "notes.md"})), "conflict");
+    // QuitUnsavedParticipant.swift:45 and QuitFlushOutcome.swift:33
+    assert_eq!(error(json!({"kind": "readOnly", "name": "a.txt"})), "readOnly");
+    // QuitUnsavedParticipant.swift:46
+    assert_eq!(error(json!({"kind": "failed", "message": "no space"})), Value::Null);
+}
+
+#[test]
+fn a_quit_flush_reason_without_a_kind_is_shown_as_given() {
+    // A kindless reason is the text the Swift side shows verbatim (QuitFlushOutcome.swift:25,
+    // QuitUnsavedParticipant.swift:46); the English reason op agrees.
+    let failed = json!({"kind": "failed", "reason": "disk full"});
+    assert_eq!(op("overlay.quitFlushReasonKind", json!({"result": failed})), Value::Null);
+    assert_eq!(op("overlay.quitFlushReason", json!({"result": failed})), "disk full");
+    let error = json!({"kind": "failed", "message": "no space"});
+    assert_eq!(op("overlay.quitFlushErrorReasonKind", json!({"error": error})), Value::Null);
+    assert_eq!(op("overlay.quitFlushErrorReason", json!({"error": error})), "no space");
+}
+
 // MARK: ToastUndoStepWithoutToastTests (CmuxNextDesignTests/ToastUndoStepWithoutToastTests.swift)
 
 fn attach(inverse: &str, filling: Option<u64>) -> Value {
