@@ -1,0 +1,48 @@
+
+running 1 test
+handoff_gap_initialized: take-over 0 done
+handoff_gap_initialized: take-over 1 done
+handoff_gap_initialized: take-over 2 done
+handoff_gap_initialized: take-over 3 done
+handoff_gap_initialized: take-over 4 done
+handoff_gap_initialized: take-over 5 done
+handoff_gap_initialized: take-over 6 done
+handoff_gap_initialized: take-over 7 done
+handoff_gap_initialized: take-over 8 done
+handoff_gap_initialized: take-over 9 done
+handoff_gap_initialized: take-over 10 done
+handoff_gap_initialized: take-over 11 done
+handoff_gap_initialized: take-over 12 done
+handoff_gap_initialized: take-over 13 done
+handoff_gap_initialized: take-over 14 done
+handoff_gap_initialized: take-over 15 done
+handoff_gap_initialized: take-over 16 done
+handoff_gap_initialized: take-over 17 done
+handoff_gap_initialized: take-over 18 done
+handoff_gap_initialized: take-over 19 done
+handoff_gap_initialized: take-over 0: 344 ms
+handoff_gap_initialized: take-over 1: 153 ms
+handoff_gap_initialized: take-over 2: 148 ms
+handoff_gap_initialized: take-over 3: 150 ms
+handoff_gap_initialized: take-over 4: 148 ms
+handoff_gap_initialized: take-over 5: 164 ms
+handoff_gap_initialized: take-over 6: 154 ms
+handoff_gap_initialized: take-over 7: 154 ms
+handoff_gap_initialized: take-over 8: 153 ms
+handoff_gap_initialized: take-over 9: 151 ms
+handoff_gap_initialized: take-over 10: 140 ms
+handoff_gap_initialized: take-over 11: 148 ms
+handoff_gap_initialized: take-over 12: 152 ms
+handoff_gap_initialized: take-over 13: 142 ms
+handoff_gap_initialized: take-over 14: 151 ms
+handoff_gap_initialized: take-over 15: 153 ms
+handoff_gap_initialized: take-over 16: 144 ms
+handoff_gap_initialized: take-over 17: 155 ms
+handoff_gap_initialized: take-over 18: 156 ms
+handoff_gap_initialized: take-over 19: 153 ms
+handoff-gap-initialized: p50_ms=152 p95_ms=164 max_ms=344 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20
+HANDOFF_GAP_INITIALIZED {"duplicate_events":0,"events_seen":140,"failed_requests":0,"gaps_ms":[344,153,148,150,148,164,154,154,153,151,140,148,152,142,151,153,144,155,156,153],"lost_events":0,"max_ms":344,"n":20,"p50_ms":152,"p95_ms":164,"path":"acpmux-take-over-initialized","prompt_answer":{"id":2,"jsonrpc":"2.0","result":{"_meta":{"acpmux":{"promptId":"01a26bf9-463d-7062-8112-14d10c340bbe","turnId":"01a26bf9-463e-738e-9e4c-03b8fe95c3c7","turnSeq":10}},"stopReason":"cancelled"}},"prompt_cut":false,"redials":0,"schema":"acpmux.handoff-gap-initialized.v1","unknown_turns":0,"unreached":0}
+test handoff_gap::handoff_gap_initialized_across_take_overs_under_load ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 223 filtered out; finished in 9.91s
+

@@ -1,0 +1,39 @@
+failures:
+    server::cancel_prompt_tests::the_daemons_stop_leaves_queued_and_running_prompts_to_the_next_daemon
+
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 12301 filtered out; finished in 1.50s
+
+error: test failed, to rerun pass `-p acpmux --lib`
+T=/home/cmux/.cache/fast-checks/target/1ed8d12ac27185a63dd75453ff7e7cbbfc7dd5ff
+fix exe=/home/cmux/.cache/fast-checks/target/1ed8d12ac27185a63dd75453ff7e7cbbfc7dd5ff/debug/deps/durable_agents-fccad12b5a8ad791
+base exe=/home/cmux/.cache/fast-checks/target/1ed8d12ac27185a63dd75453ff7e7cbbfc7dd5ff/debug/deps/durable_agents-fccad12b5a8ad791
+fix 1 rc=0 handoff-gap-initialized: p50_ms=149 p95_ms=176 max_ms=772 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[176,162,152,144,148,148,772,160,149,147,166,167,147,162,149,147,161,159,144,148]
+base 1 rc=0 handoff-gap-initialized: p50_ms=148 p95_ms=171 max_ms=345 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[345,147,144,143,145,136,136,150,156,171,157,160,148,158,159,146,145,159,142,160]
+load 2.59 2.44 8.71
+base 2 rc=0 handoff-gap-initialized: p50_ms=151 p95_ms=334 max_ms=4427 failed=2 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[334,150,136,143,155,160,138,151,147,157,151,162,138,140,142,152,152,151,315,4427]
+fix 2 rc=0 handoff-gap-initialized: p50_ms=147 p95_ms=157 max_ms=164 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[152,145,139,141,151,148,143,145,153,143,148,147,153,157,144,142,164,156,144,157]
+load 2.72 2.50 8.50
+fix 3 rc=0 handoff-gap-initialized: p50_ms=150 p95_ms=157 max_ms=157 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[150,152,151,151,144,140,151,148,153,157,148,144,155,141,157,144,153,149,149,156]
+base 3 rc=0 handoff-gap-initialized: p50_ms=151 p95_ms=344 max_ms=2035 failed=1 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[344,151,153,145,139,143,152,158,161,151,155,150,151,153,135,147,2035,161,152,144]
+load 2.53 2.46 8.33
+base 4 rc=0 handoff-gap-initialized: p50_ms=149 p95_ms=160 max_ms=344 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[344,144,142,154,160,147,153,148,154,149,155,144,142,158,156,142,151,144,154,147]
+fix 4 rc=0 handoff-gap-initialized: p50_ms=145 p95_ms=158 max_ms=159 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[158,150,151,151,143,147,143,154,142,159,141,134,144,155,145,142,140,151,156,138]
+load 2.02 2.34 8.13
+fix 5 rc=0 handoff-gap-initialized: p50_ms=152 p95_ms=160 max_ms=161 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[156,139,143,152,160,145,157,152,161,147,154,154,138,140,150,157,160,139,145,152]
+base 5 rc=0 handoff-gap-initialized: p50_ms=150 p95_ms=160 max_ms=355 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[355,145,150,150,147,158,157,156,154,148,160,148,143,156,148,151,148,142,151,151]
+load 1.80 2.25 7.91
+base 6 rc=0 handoff-gap-initialized: p50_ms=150 p95_ms=194 max_ms=337 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[337,151,139,150,142,139,138,145,155,173,146,154,151,148,149,152,152,150,158,194]
+fix 6 rc=0 handoff-gap-initialized: p50_ms=148 p95_ms=158 max_ms=165 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[165,142,152,145,158,142,152,149,140,148,144,156,145,155,156,148,146,157,150,148]
+load 3.20 2.49 7.84
+fix 7 rc=0 handoff-gap-initialized: p50_ms=149 p95_ms=170 max_ms=171 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[163,147,139,151,160,144,150,145,147,157,171,170,149,156,143,150,149,137,155,149]
+base 7 rc=0 handoff-gap-initialized: p50_ms=152 p95_ms=164 max_ms=344 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[344,153,148,150,148,164,154,154,153,151,140,148,152,142,151,153,144,155,156,153]
+load 2.54 2.40 7.67
+base 8 rc=0 handoff-gap-initialized: p50_ms=149 p95_ms=162 max_ms=350 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[350,149,142,154,148,149,148,146,154,162,148,162,148,147,144,153,157,156,160,144]
+fix 8 rc=0 handoff-gap-initialized: p50_ms=148 p95_ms=160 max_ms=161 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[153,145,144,157,161,152,151,146,145,140,148,160,149,144,156,147,146,148,153,151]
+load 2.44 2.40 7.53
+fix 9 rc=0 handoff-gap-initialized: p50_ms=153 p95_ms=161 max_ms=167 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[158,157,154,159,148,157,153,151,134,153,157,159,161,140,143,152,156,167,148,144]
+base 9 rc=0 handoff-gap-initialized: p50_ms=150 p95_ms=168 max_ms=343 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[343,144,138,141,155,152,156,160,150,168,146,159,139,163,161,149,148,148,137,157]
+load 3.39 2.60 7.46
+base 10 rc=0 handoff-gap-initialized: p50_ms=152 p95_ms=168 max_ms=340 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[340,151,155,152,146,150,161,141,154,162,155,144,152,154,155,145,168,138,145,152]
+fix 10 rc=0 handoff-gap-initialized: p50_ms=149 p95_ms=162 max_ms=163 failed=0 lost_events=0 dup_events=0 unknown_turns=0 n=20 "gaps_ms":[144,137,140,160,147,148,147,154,151,153,162,153,149,147,151,145,149,155,163,140]
+load 2.81 2.52 7.30
