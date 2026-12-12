@@ -45,7 +45,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     /// The Stashed Tabs page (``StashPageProvider``): the daemon's `stash.list` and `stash.import`
     /// through the relay, restore and delete in the app. `route` `#/import` opens its OneTab box.
     func stashWebPage(route: String?) -> PageWebView? {
@@ -85,7 +84,6 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
-
     /// The App Store's `cmux.apps.*` calls: the daemon relay behind the native consent card of
     /// ``AppsPageConfirmations`` (the card reads the listing first so it can name the scopes). The
     /// App Store page and the `app.install` / `app.remove` actions (CLI, palette, MCP) share it, so
@@ -120,7 +118,6 @@ struct PageFactory {
         if let page { PageConnectionWatch(page: page, store: services.machines.local.store).start() }
         return page
     }
-
     /// The Cloud page's provider for `cloud`: the Cloud app server's ops through the credential relay.
     static func cloudProvider(cloud account: CloudService) -> CloudPageProvider {
         CloudPageProvider(op: account.appOps,
@@ -131,7 +128,6 @@ struct PageFactory {
                                                              team: account?.auth.teamID, signInBackend: account?.configuration.signInBackendLine)
                           })
     }
-
     /// Settings' engine options: WebKit, so an open claims the pool's painted spare (``PageWebKitReason/pooledInstantOpen``).
     static let settingsEngineOptions = PageEngineOptions(requiresWebKit: .pooledInstantOpen)
 
