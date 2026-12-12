@@ -142,7 +142,10 @@ impl CmuxClient {
             rows: optional(rows),
             activate: None,
             after: Optional::Missing,
+            place: Optional::Missing,
             split: Optional::Missing,
+            transaction: Optional::Missing,
+            workspace: Optional::Missing,
         })?;
         let created = || -> Option<FrontendBrowserTabCreated> {
             Some(FrontendBrowserTabCreated {
@@ -176,6 +179,7 @@ impl CmuxClient {
                 Update::Clear => Optional::Null,
                 Update::Set(profile_id) => Optional::Value(profile_id),
             },
+            engine: Optional::Missing,
         })?;
         let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::to_string);
         let updated = || -> Option<FrontendBrowserTabUpdated> {

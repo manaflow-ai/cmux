@@ -8,6 +8,11 @@ import Foundation
 /// is final, and a block whose following block starts before the last line can no longer
 /// change. An update keeps those blocks and parses from the first block that could still
 /// change: one or two blocks per streamed chunk instead of the whole message.
+///
+/// What an update costs follows the size of that last block, not of the message, and it reads
+/// the block's bytes, not its characters (`MarkdownStreamTail`, `MarkdownParser`'s line split
+/// and trims): the answer's last block can be a 5,000-line code block or a 100 KB paragraph,
+/// and the update runs on the main thread for every stretch of text shown.
 public struct MarkdownStreamParse: Sendable {
     public private(set) var source = ""
     /// The blocks of `source`.
@@ -17,6 +22,11 @@ public struct MarkdownStreamParse: Sendable {
     public private(set) var displayed: [MarkdownBlock] = []
     /// Lines the last update parsed (the whole message, or just its tail).
     public private(set) var lastParsedLines = 0
+    /// How many of `displayed`'s first blocks the last update left as they were (their ids and
+    /// content): a reader of the blocks rebuilds only what follows them.
+    public private(set) var unchangedDisplayed = 0
+    /// Where `displayed` starts to differ from `blocks` (the tail `MarkdownStreamTail` edited).
+    private var displayedFrom = 0
     private var isStreaming = false
     /// Each block's first line and that line's UTF-8 offset in `source`.
     private var starts: [Start] = []
@@ -34,9 +44,15 @@ public struct MarkdownStreamParse: Sendable {
     }
 
     public mutating func update(_ text: String, isStreaming streaming: Bool) {
-        if streaming == isStreaming, Self.sameText(text, source) { return }
+        if streaming == isStreaming, Self.sameText(text, source) {
+            unchangedDisplayed = displayed.count
+            return
+        }
         isStreaming = streaming
         let restart = restartPoint(for: text)
+        // Blocks before `kept` are the old ones; shown as they were where neither the old nor
+        // the new display edited them.
+        let shownBefore = displayedFrom
         let tail = restart.offset == 0 ? text : String(Substring(text.utf8[text.utf8.index(text.utf8.startIndex, offsetBy: restart.offset)...]))
         let parser = MarkdownParser(text: tail)
         let parsed = parser.parseWithStarts()
@@ -55,7 +71,9 @@ public struct MarkdownStreamParse: Sendable {
         if streaming, !blocks.isEmpty {
             // `MarkdownStreamTail` edits the text after the message's last blank line, which
             // can start before the block parsed again: show from the block holding it.
-            let lastBlank = text.range(of: "\n\n", options: .backwards).map { text.utf8.distance(from: text.startIndex, to: $0.upperBound) } ?? 0
+            // A scan of the text's bytes from its end: Foundation's backwards search answered in
+            // UTF-16, and turning that into an index walked the whole answer on every update.
+            let lastBlank = MarkdownScan.afterLastBlankLine(text)
             var from = kept
             while from > 0, starts[from].offset > lastBlank { from -= 1 }
             let region = from == kept ? tail
@@ -63,9 +81,12 @@ public struct MarkdownStreamParse: Sendable {
             let shown = MarkdownStreamTail(region).displayed
             let regionBlocks = shown == region && from == kept ? parsed.blocks : MarkdownParser(text: shown).parse()
             displayed = Array(blocks[..<from]) + regionBlocks.enumerated().map { MarkdownBlock(id: from + $0.offset, kind: $0.element.kind) }
+            displayedFrom = from
         } else {
             displayed = blocks
+            displayedFrom = blocks.count
         }
+        unchangedDisplayed = min(kept, shownBefore, displayedFrom)
     }
 
     /// Where to parse from: the first block that `text` (the old source plus more) could

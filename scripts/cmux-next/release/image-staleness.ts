@@ -159,10 +159,14 @@ const resolveToken = (token: string, index: Map<string, Array<{ file: string; va
   if (files.length) {
     const inModule = found.filter((c) => files.includes(c.file) || files.some((f) => f.endsWith("/mod.rs") && c.file.startsWith(f.slice(0, -"mod.rs".length))) || files.some((f) => c.file.startsWith(f.slice(0, -".rs".length) + "/")))
     if (distinct(inModule).length === 1) return inModule[0]!.value
-    // A re-export in the module file: `use path::OTHER as NAME;` or `use path::NAME;`.
+    // A re-export in the module file: `use path::OTHER as NAME;` or `use path::NAME;`, or a constant that names
+    // another: `const NAME: &str = path::OTHER;` (the index holds only string literals).
     for (const file of files) {
       const text = stripComments(reader.read(file) ?? "")
-      const alias = text.match(new RegExp(`\\buse\\s+([\\w:]+)::(\\w+)\\s+as\\s+${name}\\s*;`)) ?? text.match(new RegExp(`\\buse\\s+([\\w:]+)::(${name})\\s*;`))
+      const alias =
+        text.match(new RegExp(`\\buse\\s+([\\w:]+)::(\\w+)\\s+as\\s+${name}\\s*;`)) ??
+        text.match(new RegExp(`\\buse\\s+([\\w:]+)::(${name})\\s*;`)) ??
+        text.match(new RegExp(`\\bconst\\s+${name}\\s*:\\s*&\\s*(?:'static\\s+)?str\\s*=\\s*([\\w:]+)::(\\w+)\\s*;`))
       if (!alias || depth >= 4) continue
       // A relative path (`use open_url::X`) names a child of this module first.
       const path = alias[1]!.split("::")
@@ -178,11 +182,57 @@ const resolveToken = (token: string, index: Map<string, Array<{ file: string; va
   throw new Error(`cannot resolve capability ${token} (${found.length} constants named ${name}: ${found.map((c) => c.file).join(", ") || "none"}); teach image-staleness.ts this form`)
 }
 
-const splitTopLevel = (text: string): Array<string> =>
-  text
-    .split(",")
-    .map((t) => t.replace(/\s+/g, "").trim())
-    .filter(Boolean)
+/** Whether a `#[cfg(...)]` predicate holds on the Linux images (no cfg holds everywhere). */
+const linuxCfg = (cfg: string): boolean => !cfg || (!/not\s*\(/.test(cfg) && /unix|linux/.test(cfg))
+
+/** The body of the first `vec![...]` in text, matched by bracket depth: an element's
+ * `#[cfg(unix)]` attribute holds a `]` of its own. `end` is the index after the closing `]`. */
+const vecLiteral = (text: string): { body: string; end: number } | null => {
+  const open = text.match(/vec!\s*\[/)
+  if (!open || open.index === undefined) return null
+  const start = open.index + open[0].length
+  let depth = 1
+  let quoted = false
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!
+    if (quoted) {
+      if (ch === "\\") i++
+      else if (ch === '"') quoted = false
+    } else if (ch === '"') quoted = true
+    else if (ch === "[") depth++
+    else if (ch === "]" && --depth === 0) return { body: text.slice(start, i), end: i + 1 }
+  }
+  return null
+}
+
+/** The vec's elements split on top-level commas, each with the cfg predicate of its
+ * `#[cfg(...)]` attribute ("" when it has none). */
+const vecElements = (body: string): Array<{ cfg: string; token: string }> => {
+  const parts: Array<string> = []
+  let depth = 0
+  let quoted = false
+  let from = 0
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!
+    if (quoted) {
+      if (ch === "\\") i++
+      else if (ch === '"') quoted = false
+    } else if (ch === '"') quoted = true
+    else if (ch === "[" || ch === "(") depth++
+    else if (ch === "]" || ch === ")") depth--
+    else if (ch === "," && depth === 0) {
+      parts.push(body.slice(from, i))
+      from = i + 1
+    }
+  }
+  parts.push(body.slice(from))
+  return parts
+    .map((part) => {
+      const attr = part.trim().match(/^#\[cfg\(([\s\S]*)\)\]\s*([\s\S]*)$/)
+      return { cfg: attr ? attr[1]!.trim() : "", token: (attr ? attr[2]! : part).replace(/\s+/g, "") }
+    })
+    .filter((e) => e.token)
+}
 
 /** The tip's capability list from cmux-tui source (see the file comment). */
 export const tipCapabilities = (reader: SourceReader): TipCapabilities => {
@@ -193,16 +243,15 @@ export const tipCapabilities = (reader: SourceReader): TipCapabilities => {
   const always = new Set<string>()
   const conditional = new Set<string>()
   const advertised = fnBody(text, "advertised_capabilities")
-  const vec = advertised.match(/vec!\s*\[([\s\S]*?)\]/)
+  const vec = vecLiteral(advertised)
   if (!vec) throw new Error(`${CAPABILITIES_RS}: advertised_capabilities has no vec![...]`)
-  for (const token of splitTopLevel(vec[1]!)) always.add(resolveToken(token, index, reader))
+  // An element counts on Linux unless its `#[cfg(...)]` excludes Linux, as a push after the vec does.
+  for (const { cfg, token } of vecElements(vec.body)) if (linuxCfg(cfg)) always.add(resolveToken(token, index, reader))
   // Statements after the vec: a push counts on Linux unless its cfg excludes Linux; an extend is a machine-dependent list.
-  const rest = advertised.slice(advertised.indexOf(vec[0]) + vec[0].length)
+  const rest = advertised.slice(vec.end)
   for (const m of rest.matchAll(/(#\[cfg\(([^\]]*)\)\]\s*)?capabilities\.(push|extend)\(([^;]*)\);/g)) {
-    const cfg = m[2] ?? ""
-    const linux = !cfg || (!/not\s*\(/.test(cfg) && /unix|linux/.test(cfg))
     if (m[3] === "extend") continue
-    if (linux) always.add(resolveToken(m[4]!.trim(), index, reader))
+    if (linuxCfg(m[2] ?? "")) always.add(resolveToken(m[4]!.trim(), index, reader))
   }
   const identify = fnBody(text, "identify_capabilities")
   let depth = 0

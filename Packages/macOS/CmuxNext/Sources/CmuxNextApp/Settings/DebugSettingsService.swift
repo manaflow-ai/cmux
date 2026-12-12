@@ -8,13 +8,15 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextChiefViews
 import CmuxNextCompat
+import CmuxNextControl
+import CmuxNextDaemon
 import CmuxNextDaemonRecovery
 import CmuxNextDesign
-import CmuxNextFeed
 import CmuxNextFloating
 import CmuxNextGitHubViewer
 import CmuxNextHistory
 import CmuxNextHomeModel
+import CmuxNextHostPressureTunables
 import CmuxNextIcons
 import CmuxNextLayout
 import CmuxNextMacScreen
@@ -35,12 +37,12 @@ enum TunableCatalog {
     static var all: [TunableDescriptor] {
         // The Chief view gallery's toggle (its own line, so the busy list below merges cleanly).
         ChiefViewsPage.tunables +
-        DesignTunables.all + [IconFamily.tunable.descriptor] + LayoutTunables.all + TabTunables.all + SidebarTunables.all + DragTunables.all
+        DesignTunables.all + InTreePages.all + [IconFamily.tunable.descriptor] + LayoutTunables.all + TabTunables.all + SidebarTunables.all + DragTunables.all + BrowserChromeTuning.descriptors
             + [AgentPaneTunables.sessionInfo.descriptor]
-            + AgentActivityTunables.all + AppsTunables.all + PageTunables.all + AgentPaneTunables.all + PaletteTunables.all + ServerTunables.all + DaemonTunables.all + FeedTunables.all
-            + SettingsPresentation.tunables + NewTabTunables.all + WhatsNewTunables.all + WorkspaceAutoNameTunables.all + QuickComposerTunables.all + ChiefPetTunables.all + HomeTunables.all + HomeTunables.headerPanels + [SidebarToggleIcon.tunable.descriptor] + BrowserPageTunables.all + AccountTunables.all + GitHubViewerTunables.all
-            + TitlebarHistoryTunables.all + CloudTunables.all
-            + HangFileTunables.all + HostPressureTunables.all + BrowserHostTunables.all + MacScreenTunables.all
+            + AgentActivityTunables.all + AppsTunables.all + PageTunables.all + AgentPaneTunables.all + PaletteTunables.all + ServerTunables.all + DaemonTunables.all
+            + SettingsPresentation.tunables + NewTabTunables.all + WhatsNewTunables.all + WorkspaceAutoNameTunables.all + QuickComposerTunables.all + HomeTunables.all + HomeTunables.headerPanels + HomeTunables.messagingControls + [SidebarToggleIcon.tunable.descriptor] + BrowserPageTunables.all + AccountTunables.all + GitHubViewerTunables.all
+            + TitlebarHistoryTunables.all
+            + HangFileTunables.all + FocusLogTunables.all + HostPressureTunables.all + BrowserHostTunables.all + MacScreenTunables.all + VariantSwitch.all.map(\.descriptor)
     }
 }
 
@@ -78,21 +80,24 @@ final class DebugSettingsService: InternalPageProvider {
         controller?.window ?? services.pages.window(showing: .debugSettings, windows: services.windows.controllers)?.window
     }
 
-    /// Registers the catalog and activates the store (dev tools only).
-    func start() {
-        guard isAvailable else { return }
-        let store = TunableStore.shared
-        store.register(TunableCatalog.all)
-        for registerRenames in [AgentPaneTunables.registerRenames] { registerRenames(store) }
+    /// Reads `debug-tunables.json` off the main thread at launch (DEV and NIGHTLY only).
+    nonisolated static func startLaunchRead(launch: LaunchIdentity, environment: [String: String] = ProcessInfo.processInfo.environment, devTools: Bool = DevTools.isEnabled) -> Task<TunableStore.LaunchRead?, Never> {
+        TunableStore.startLaunchRead(enabled: devTools, resolve: { Self.fileURL(environment: environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build) },
+                                     prepare: { ClassicFolderItemsMove().moveDebugTunables(to: $0, tag: launch.tag, bundleID: launch.bundleID) })
+    }
+
+    /// Registers the catalog and activates the store before any window lays out (dev tools only).
+    func start(launch preloaded: TunableStore.LaunchRead? = nil, store: TunableStore = .shared, applyProcessSideEffects: Bool = true) {
+        guard isAvailable else { return InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil)) }
+        store.register(TunableCatalog.all); AgentPaneTunables.registerRenames(store)
         let launch = services.environment.launch
-        let url = Self.fileURL(environment: ProcessInfo.processInfo.environment, tag: launch.tag,
-                               bundleID: launch.bundleID, build: launch.build)
-        fileURL = url
-        store.activate(file: url)
-        // CmuxNextCloud does not see tunables; Release keeps CloudAuth's default (automatic).
+        let url = preloaded?.fileURL ?? Self.fileURL(environment: ProcessInfo.processInfo.environment, tag: launch.tag, bundleID: launch.bundleID, build: launch.build)
+        if preloaded == nil { ClassicFolderItemsMove().moveDebugTunables(to: url, tag: launch.tag, bundleID: launch.bundleID) }
+        fileURL = url; if let preloaded { store.activate(launch: preloaded) } else { store.activate(file: url) }
+        guard applyProcessSideEffects else { return }
         services.cloud.auth.signInWindow = { .init(rawValue: AccountTunables.signInWindow.value.rawValue) ?? .automatic }
-        // The store loads the file off the main actor, after the first icons draw: the family is read here.
-        IconPack.useOverlay(Self.launchIconFamily(url).overlay)
+        IconPack.useOverlay((preloaded != nil ? IconFamily.tunable.value(in: store) : Self.launchIconFamily(url)).overlay)
+        InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: true, file: url))
     }
 
     /// Debug Settings `icons.family` as the override file holds it at launch (`pack` without one).
@@ -102,24 +107,22 @@ final class DebugSettingsService: InternalPageProvider {
         return (TunableFile.decode(data)[IconFamily.tunable.key] as? String).flatMap(IconFamily.init(rawValue:)) ?? .pack
     }
 
-    /// `~/Library/Application Support/cmux/<tag or channel>/debug-tunables.json`
-    /// for a build that keeps its app names (``BuildIdentity/keepsAppNames``),
-    /// `cmux/builds/<key>/debug-tunables.json` for every other build, so no
-    /// build reads another's tunables (per-build isolation S5, cx-is1kf.6);
-    /// or the `CMUX_NEXT_DEBUG_TUNABLES_FILE` override.
+    /// `~/Library/Application Support/cmux-next/<tag or channel>/debug-tunables.json`
+    /// (``ClassicFolderItemsMove/debugTunables(tag:bundleID:)``, moved once at ``start()``) for a build
+    /// that keeps its app names (``BuildIdentity/keepsAppNames``), the folder of its daemon state
+    /// under `cmux-next` for every other build, so no build reads another's tunables (per-build
+    /// isolation S5, cx-is1kf.6); or the `CMUX_NEXT_DEBUG_TUNABLES_FILE` override.
     nonisolated static func fileURL(environment: [String: String], tag: String?, bundleID: String?,
                                     build: BuildIdentity? = nil,
                                     home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         if let path = environment[fileOverrideKey]?.trimmingCharacters(in: .whitespaces), !path.isEmpty {
             return URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
         }
-        let cmux = home.appending(path: "Library/Application Support/cmux")
-        if let build, !build.keepsAppNames, let state = build.daemonStateDirectory(appSupport: cmux) {
+        let next = DaemonLauncher.nextSupport(home.appending(path: "Library/Application Support"))
+        if let build, !build.keepsAppNames, let state = build.daemonStateDirectory(appSupport: next) {
             return state.deletingLastPathComponent().appending(path: "debug-tunables.json")
         }
-        let folder = tag ?? (bundleID.map { $0.hasPrefix(DevTools.nightlyBundleID) ? "nightly" : "dev" } ?? "dev")
-        return cmux.appending(path: folder)
-            .appending(path: "debug-tunables.json")
+        return next.appending(path: ClassicFolderItemsMove.debugTunables(tag: tag, bundleID: bundleID))
     }
 
     /// Opens (or brings back) the window. Throws when this build has no

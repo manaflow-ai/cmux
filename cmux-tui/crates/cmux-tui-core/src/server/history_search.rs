@@ -32,7 +32,7 @@ pub(crate) struct HistorySearchParams {
 
 pub(super) fn search(mux: &Mux, client: u64, params: HistorySearchParams) -> anyhow::Result<Value> {
     anyhow::ensure!(
-        mux.control_clients.is_unix(client),
+        mux.control_clients().is_unix(client),
         "history search requires a trusted local connection"
     );
     let Some(index) = mux.history_search() else {

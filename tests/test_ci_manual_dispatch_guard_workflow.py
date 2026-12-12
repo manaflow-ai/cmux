@@ -1,47 +1,15 @@
 #!/usr/bin/env python3
-"""Contracts for the privileged manual-dispatch cancellation watcher."""
+"""Contracts for the manual-dispatch guard's CI-side check and its non-main dispatch route."""
 
 from pathlib import Path
 import unittest
 
 import yaml
 from test_seed_derived_data import evaluate, github_context
+import workflow_jobs
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github" / "workflows" / "ci-manual-dispatch-guard.yml"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
-
-
-def trigger(document: dict) -> dict:
-    return document.get("on", document.get(True))
-
-
-def test_watcher_is_requested_ci_workflow_run() -> None:
-    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    event = trigger(document)
-    assert event["workflow_run"] == {"workflows": ["CI"], "types": ["requested"], "branches": ["main"]}
-    assert document["env"]["SOURCE_WORKFLOW_PATHS"] == ".github/workflows/ci.yml"
-    assert document["permissions"] == {}
-    watcher_env = document["jobs"]["guard"]["steps"][-1]["env"]
-    for key in ("SOURCE_EVENT_NAME", "SOURCE_REPOSITORY", "SOURCE_REF_NAME", "SOURCE_SHA", "SOURCE_RUN_ID", "SOURCE_COVERAGE_FINGERPRINT"):
-        assert key in watcher_env
-    assert "GITHUB_EVENT_NAME" not in watcher_env
-
-
-def test_only_manual_dispatches_get_a_writer() -> None:
-    document = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    guard = document["jobs"]["guard"]
-    assert guard["if"] == (
-        "github.event.workflow_run.path == '.github/workflows/ci.yml' && "
-        "github.event.workflow_run.event == 'workflow_dispatch' && "
-        "github.event.workflow_run.head_branch == 'main'"
-    )
-    assert guard["permissions"] == {
-        "actions": "write",
-        "contents": "read",
-        "pull-requests": "read",
-    }
-    assert "scripts/ci/manual_dispatch_guard.py" in guard["steps"][-1]["run"]
 
 
 def test_ci_changes_job_remains_read_only() -> None:
@@ -59,7 +27,9 @@ def test_ci_changes_job_remains_read_only() -> None:
 
 def test_non_main_dispatch_remote_daemon_uses_picked_owned_side_runner() -> None:
     workflow = yaml.safe_load((CI.parent / "remote-daemon.yml").read_text())
-    route = workflow["jobs"]["remote-daemon-macos-tests"]["runs-on"]
+    cells = workflow_jobs.runs_on_cells(workflow["jobs"]["remote-daemon-macos-tests"])
+    assert cells is not None and len(cells) == 1, cells
+    route = cells[0]
     context = github_context("workflow_dispatch", ref="refs/heads/topic")
     context["github"].update(repository="manaflow-ai/cmux", run_attempt=1,
                              workflow_ref="manaflow-ai/cmux/.github/workflows/ci.yml@refs/heads/topic")
@@ -67,10 +37,15 @@ def test_non_main_dispatch_remote_daemon_uses_picked_owned_side_runner() -> None
     assert evaluate(route, context) == "glaeda-side-std-xcode-26.6"
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    suite = unittest.TestSuite()
-    for name, function in sorted(globals().items()):
-        if name.startswith("test_"):
-            suite.addTest(unittest.FunctionTestCase(function))
-    if not unittest.TextTestRunner().run(suite).wasSuccessful():
-        raise SystemExit(1)
+    import unittest
+
+    unittest.main()

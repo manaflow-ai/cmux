@@ -395,3 +395,79 @@ fn a_retracted_reply_stays_in_the_thread_but_not_in_the_stats() {
     );
     assert_eq!(stats(&mut home), (json!([]), json!([])));
 }
+
+/// Imports `count` plain messages of the local user into `conversation`, in
+/// batches the socket takes, one second apart from 2026-01-01.
+fn import_messages(home: &mut Conn, conversation: &str, count: usize) {
+    const BATCH: usize = 500;
+    for start in (0..count).step_by(BATCH) {
+        let messages: Vec<Value> = (start..count.min(start + BATCH))
+            .map(|index| {
+                let (day, second) = (index / 86_400, index % 86_400);
+                json!({"client_msg_id": format!("{conversation}-{index}"), "author": "user_local",
+                       "created_at": format!("2026-01-{:02}T{:02}:{:02}:{:02}.000Z",
+                                             day + 1, second / 3600, second / 60 % 60, second % 60),
+                       "parts": [{"type": "text", "text": format!("message {index}: {}", "x".repeat(400))}]})
+            })
+            .collect();
+        let imported = home.request(
+            "conversation-import",
+            json!({"conversation": conversation, "messages": messages}),
+        );
+        assert_eq!(imported["skipped"], 0, "{conversation} batch at {start}");
+    }
+}
+
+/// The time of one `conversation-snapshot` read of the newest `tail`.
+fn snapshot_time(home: &mut Conn, conversation: &str, tail: u32) -> Duration {
+    let started = Instant::now();
+    let page =
+        home.request("conversation-snapshot", json!({"conversation": conversation, "tail": tail}));
+    assert_eq!(page["messages"].as_array().map(Vec::len), Some(tail as usize));
+    started.elapsed()
+}
+
+/// A page costs the same in a long chat as in a short one. The thread stats
+/// of a page's roots read through `message_by_thread`; they used to read the
+/// whole conversation per root (the planner took the primary key), so the
+/// phone's first page of the 8.6k-message Home Chief took 1.0 s on the Mac
+/// and its history sync 98 s, all of it in these stats.
+#[test]
+fn a_page_of_a_long_conversation_costs_what_a_page_of_a_short_one_does() {
+    let server = HeadlessServer::start("conversation-page-cost");
+    let mut home = Conn::open(&server.socket);
+    let short = create(&mut home, "short");
+    let long = create(&mut home, "long");
+    import_messages(&mut home, &short, 500);
+    import_messages(&mut home, &long, 20_000);
+    // Replies in the long chat too, so its roots have stats to read.
+    for index in 0..3 {
+        let root = home
+            .request("conversation-snapshot", json!({"conversation": long, "tail": 1 + index * 7}))
+            ["messages"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let reply = send(&mut home, &long, &format!("reply-{index}"), "in thread", Some(&root));
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    let threads = home.request("conversation-snapshot", json!({"conversation": long, "tail": 500}));
+    assert_eq!(threads["threads"].as_array().map(Vec::len), Some(3), "{}", threads["threads"]);
+
+    // The fastest of five reads each, taken in turn: other tests running beside this one
+    // only ever add time, so the minimum is each page's own cost.
+    let (mut short_time, mut long_time) = (Duration::MAX, Duration::MAX);
+    for _ in 0..5 {
+        short_time = short_time.min(snapshot_time(&mut home, &short, 500));
+        long_time = long_time.min(snapshot_time(&mut home, &long, 500));
+    }
+    eprintln!(
+        "snapshot tail 500, fastest of 5: 500-message chat {short_time:?}, 20k-message chat {long_time:?}"
+    );
+    // 40x the messages: a scan per root made the long page about 45x slower (5.3 s against
+    // 117 ms on the Rust builder); through the index both pages cost about the same.
+    assert!(
+        long_time <= short_time * 10 + Duration::from_millis(500),
+        "a 500-message page of a 20k-message chat took {long_time:?}, of a 500-message chat {short_time:?}"
+    );
+}

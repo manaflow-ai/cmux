@@ -17,6 +17,7 @@ import { resolveDiffViewerAppearance } from "./appearance";
 import { sidebarCommentEntries, type CommentAnnotation, type SidebarCommentEntry } from "./comments/annotations";
 import { diffCommentsBridgeAvailable } from "./comments/bridge";
 import { CommentComposer } from "./comments/CommentComposer";
+import { labelGutterUtilityButton } from "./comments/gutterUtilityLabel";
 import { resolveCommentLabels } from "./comments/labels";
 import { SavedComment } from "./comments/SavedComment";
 import { useCommentsBootstrap } from "./comments/useCommentsBootstrap";
@@ -27,6 +28,8 @@ import { diffItemKind, orderItemsByKind } from "./diff-kind-groups";
 import { filterDiffItems, isDiffFileFilterActive } from "./file-filter";
 import { createDiffViewerLabelResolver, shouldAssertMissingLabels } from "./labels";
 import { codeViewOptions, workerHighlighterOptions, type DiffViewerOptions } from "./pierre-options";
+import { useDiffCodeLineHeight } from "./diff-viewer/useDiffCodeLineHeight";
+import { diffChromeRows, useDiffDensityScale } from "./diff-viewer/density";
 import { applyDiffViewerStatusToDocument, createDiffViewerStatus } from "./status";
 import { NO_HOST_CAPABILITIES, UNCOMMITTED_BASE_REF } from "./toolbar-model";
 import {
@@ -76,6 +79,11 @@ import {
 } from "./diff-viewer/state";
 import { FileHeader } from "./diff-viewer/FileHeader";
 import { diffGitSource, useDiffStageAction } from "./diff-viewer/git";
+import {
+  PullRequestActionButton,
+  PullRequestActionStatus,
+  usePullRequestAction,
+} from "./diff-viewer/PullRequestAction";
 import { diffRevertSource, revertScopeOf } from "./diff-viewer/revert";
 import {
   DIFF_BULK_BAR_ROOM,
@@ -83,6 +91,7 @@ import {
   HunkHoverActions,
   hunkHoverCallbacks,
   useDiffRevert,
+  type HoveredLine,
   type HunkHoverHandle,
 } from "./diff-viewer/RevertControls";
 import {
@@ -103,6 +112,8 @@ import { DiffPill, Toolbar } from "./diff-viewer/Toolbar";
 import { WorkerRenderOptionsSync } from "./diff-viewer/WorkerRenderOptionsSync";
 import { useKindOrder, type KindOrderHandlers } from "./diff-viewer/useKindOrder";
 import { useSyncedRef } from "./diff-viewer/useSyncedRef";
+import { DiffChatAnnotations, type DiffAnnotationHost } from "./diff-viewer/DiffChatAnnotations";
+import { diffAnnotate } from "./diff-viewer/diffAnnotationStore";
 import { useViewedFilesBootstrap, useViewerPrefsBootstrap } from "./diff-viewer/bootstrap";
 import {
   closeFileSearch,
@@ -114,6 +125,8 @@ import {
 import { useDiffComments } from "./diff-viewer/useDiffComments";
 import { InlinePreview, isPreviewAnnotation, previewItemFor, type PreviewCache } from "./diff-viewer/InlinePreview";
 import { useRevealPath } from "./diff-viewer/reveal";
+import { usePlainEnglish } from "./diff-viewer/usePlainEnglish";
+import { PlainEnglishView } from "./diff-viewer/PlainEnglishView";
 import {
   registerDiffViewerThemes,
   useDeferredHydration,
@@ -209,9 +222,11 @@ export function App({ config, initialStatus }: ConfigProps) {
   }, [activeSessionSource, payload.repoOptions, payload.title, payloadRepoRoot, resolvedSessionSource]);
   const bridgeAvailable = diffCommentsBridgeAvailable() && commentRepoRoot != null;
   const commentLabels = resolveCommentLabels(payload);
+  const addCommentLabel = commentLabels.addComment;
   const comments = useDiffComments({
     bridgeAvailable,
     canSend: payload.commentsSend === true,
+    commentsThreads: payload.commentsThreads === true,
     dispatch,
     latestState,
     repoRoot: commentRepoRoot,
@@ -243,11 +258,21 @@ export function App({ config, initialStatus }: ConfigProps) {
   // The auto layout draws unified while the viewer is too narrow for two readable sides.
   const fits = splitFits(state.viewerWidth);
   const drawnOptions = useMemo(() => drawnDiffOptions(state.options, fits), [state.options, fits]);
+  // The code line at the tab's zoom (Cmd-= / Cmd-- / Cmd-0): the virtualizer's row metric follows it.
+  const codeLineHeight = useDiffCodeLineHeight();
+  // The file header bar at the app density (diff-viewer/density.ts): the virtualizer's header metric follows it.
+  const headerHeight = diffChromeRows(useDiffDensityScale()).header;
   const renderedCodeViewOptions = useMemo(() => {
-    const options = codeViewOptions(drawnOptions, appearance);
+    const options = codeViewOptions(drawnOptions, appearance, codeLineHeight, headerHeight);
     options.onGutterUtilityClick = ((range: SelectedLineRange, context: { item: DiffItem }) =>
       gutterClick.current(range, context)) as any;
-    Object.assign(options, hunkHoverCallbacks(hunkHover));
+    const hover = hunkHoverCallbacks(hunkHover);
+    Object.assign(options, hover);
+    // Pierre moves its gutter "+" onto the line before calling onLineEnter; name it for VoiceOver.
+    options.onLineEnter = ((line: HoveredLine & { numberElement?: Element }, record: { item: DiffItem }) => {
+      hover.onLineEnter(line, record);
+      labelGutterUtilityButton(line.numberElement, addCommentLabel);
+    }) as any;
     options.onLineClick = ((click: DiffLineClick, context: { item: DiffItem }) =>
       lineClick.current(click, context.item)) as any;
     if (bulkBarRoom) options.layout = { paddingTop: 0, gap: 1, ...options.layout, paddingBottom: DIFF_BULK_BAR_ROOM };
@@ -257,7 +282,17 @@ export function App({ config, initialStatus }: ConfigProps) {
         reportFirstHunk(diffPageClient(), latestState.current.items.length);
     }) as any;
     return options;
-  }, [appearance, gutterClick, lineClick, drawnOptions, bulkBarRoom, latestState]);
+  }, [
+    addCommentLabel,
+    appearance,
+    gutterClick,
+    lineClick,
+    drawnOptions,
+    bulkBarRoom,
+    latestState,
+    codeLineHeight,
+    headerHeight,
+  ]);
   const closeActiveSession = useCallback(() => {
     const activeSession = activeSessionRef.current;
     if (!transport) {
@@ -349,6 +384,29 @@ export function App({ config, initialStatus }: ConfigProps) {
     [canPreview, state.options.richPreview, visibleItems],
   );
   const itemsById = useMemo(() => new Map(visibleItems.map((item) => [item.id, item])), [visibleItems]);
+  // Selected code annotates the chat that owns the tab (DiffChatAnnotations.tsx); the review
+  // comments in the gutter stay as they are.
+  const annotationRoot = useSyncedRef(payload.commentsSend === true ? commentRepoRoot : null);
+  const annotationItems = useSyncedRef(itemsById);
+  const annotationHost = useMemo<DiffAnnotationHost>(
+    () => ({
+      root: () => annotationRoot.current ?? null,
+      files: () =>
+        (codeViewRef.current?.getInstance()?.getRenderedItems() ?? []).flatMap((rendered) =>
+          rendered.type === "diff"
+            ? [
+                {
+                  element: rendered.element,
+                  item: annotationItems.current.get(rendered.id) ?? (rendered.item as DiffItem),
+                },
+              ]
+            : [],
+        ),
+      scroller: () => codeViewRef.current?.getInstance()?.getContainerElement() ?? null,
+      annotate: diffAnnotate,
+    }),
+    [annotationItems, annotationRoot],
+  );
   const filteredTreeSource = useMemo(
     () => filteredFileTreeSource(state.treeSource, state.fileFilter, treeItems),
     [state.fileFilter, state.treeSource, treeItems],
@@ -488,6 +546,9 @@ export function App({ config, initialStatus }: ConfigProps) {
         labels={commentLabels}
         onDelete={() => comments.remove(metadata.comment)}
         onSaveMessage={(message) => comments.editMessage(metadata.comment, message, item.fileDiff)}
+        onReply={(message) => comments.reply(metadata.comment, message)}
+        onResolve={(resolved) => comments.resolve(metadata.comment, resolved)}
+        threads={comments.threaded}
       />
     );
   };
@@ -710,6 +771,25 @@ export function App({ config, initialStatus }: ConfigProps) {
     state.items,
     revealFile,
   );
+  // Plain English (diff-viewer/PlainEnglishView.tsx): the diff read as one sentence per hunk.
+  const plainEnglish = usePlainEnglish({
+    config: config as DiffPageConfig,
+    items: visibleItems,
+    onOpenInDiff: (itemId, lineNumber, side) => {
+      if (latestState.current.items.some((item) => item.id === itemId && item.collapsed)) revealItem(itemId);
+      // The code view is still there under the sentences: it scrolls once they are gone.
+      requestAnimationFrame(() =>
+        codeViewRef.current?.scrollTo({
+          type: "line",
+          id: itemId,
+          lineNumber,
+          side,
+          align: "center",
+          behavior: "instant",
+        }),
+      );
+    },
+  });
   const find = useDiffFind({
     items: visibleItems,
     open: state.findOpen,
@@ -778,6 +858,8 @@ export function App({ config, initialStatus }: ConfigProps) {
     if (op === "commit") setCommitOpen(false);
     if (op !== "push") refreshRef.current();
   });
+  const pullRequestAction = usePullRequestAction(gitSource);
+  const pullRequestDisabled = commitOpen || git.state?.phase === "busy" || git.status?.detached === true;
   const stageAction = useDiffStageAction(
     gitSource,
     resolvedSessionSource ?? activeSessionSource,
@@ -835,6 +917,7 @@ export function App({ config, initialStatus }: ConfigProps) {
   return (
     <div
       id="app"
+      style={{ "--cmux-diff-file-header-height": `${headerHeight}px` } as React.CSSProperties}
       data-file-search-open={state.fileSearchOpen}
       data-file-filter-active={isDiffFileFilterActive(state.fileFilter)}
     >
@@ -890,7 +973,9 @@ export function App({ config, initialStatus }: ConfigProps) {
                   git={git}
                   formOpen={commitOpen}
                   onToggleForm={() => setCommitOpen((open) => !open)}
+                  disabled={pullRequestAction.busy}
                 />
+                <PullRequestActionButton action={pullRequestAction} disabled={pullRequestDisabled} />
               </span>
             ) : null}
             <DiffPill
@@ -919,6 +1004,8 @@ export function App({ config, initialStatus }: ConfigProps) {
               onReload={refresh}
               onSetLayout={setLayout}
               onSetOption={setOption}
+              plainEnglish={plainEnglish.pill}
+              onTogglePlainEnglish={plainEnglish.toggle}
               state={state}
             />
           </>
@@ -931,7 +1018,13 @@ export function App({ config, initialStatus }: ConfigProps) {
             instead of the pill's Commit and Push below 600 px. */}
         {gitTools ? (
           <span className="diff-git-tools diff-git-tools-row">
-            <GitToolbarButtons git={git} formOpen={commitOpen} onToggleForm={() => setCommitOpen((open) => !open)} />
+            <GitToolbarButtons
+              git={git}
+              formOpen={commitOpen}
+              onToggleForm={() => setCommitOpen((open) => !open)}
+              disabled={pullRequestAction.busy}
+            />
+            <PullRequestActionButton action={pullRequestAction} disabled={pullRequestDisabled} />
           </span>
         ) : null}
         {(filesChanged || machineUnavailable) && (
@@ -942,10 +1035,12 @@ export function App({ config, initialStatus }: ConfigProps) {
             </button>
           </output>
         )}
+        {gitTools && <PullRequestActionStatus action={pullRequestAction} />}
         <GitWriteBar
           git={git}
           formOpen={commitOpen}
           onCloseForm={() => setCommitOpen(false)}
+          disabled={pullRequestAction.busy}
           reloadKey={state.renderGeneration}
         />
       </div>
@@ -956,11 +1051,25 @@ export function App({ config, initialStatus }: ConfigProps) {
         <FilesSidebar
           commentEntries={commentEntries}
           commentLabels={commentLabels}
+          commentsReview={
+            comments.canPost && comments.review
+              ? {
+                  review: comments.review,
+                  onPost: comments.post,
+                  postState: comments.postState,
+                  posted: comments.posted,
+                  postError: comments.postError,
+                }
+              : undefined
+          }
           commentsSendState={comments.sendState}
+          commentsThreads={comments.threaded}
           hasDraft={state.draft != null}
           label={label}
           onSelectComment={selectCommentEntry}
           onSendComments={comments.canSend ? comments.send : undefined}
+          onReplyComment={comments.reply}
+          onResolveComment={comments.resolve}
           onActivateItem={activateTreeFile}
           onSelectItem={scrollToItem}
           onToggleViewedPath={toggleViewedPath}
@@ -974,6 +1083,7 @@ export function App({ config, initialStatus }: ConfigProps) {
         <main
           id="viewer"
           ref={viewerRef}
+          data-plain-english={plainEnglish.on || undefined}
           aria-label={label("diffViewer")}
           // Cmd-click on a line number opens the file; it must not also select lines (Pierre).
           onPointerDownCapture={(event) => {
@@ -1036,6 +1146,24 @@ export function App({ config, initialStatus }: ConfigProps) {
                       renderCommentAnnotation(annotation as CommentAnnotation, item as DiffItem)
                     )
                   }
+                />
+              ) : null}
+              {state.items.length > 0 ? (
+                <DiffChatAnnotations
+                  page={diffPageClient()}
+                  root={payload.commentsSend === true ? (commentRepoRoot ?? null) : null}
+                  host={annotationHost}
+                  label={label}
+                />
+              ) : null}
+              {/* Over the code view, which stays as it was beneath: Open in diff lands on its hunk. */}
+              {plainEnglish.on && state.items.length > 0 ? (
+                <PlainEnglishView
+                  files={plainEnglish.files}
+                  store={plainEnglish.store}
+                  label={label}
+                  codeOptions={renderedCodeViewOptions as Record<string, unknown>}
+                  onOpenInDiff={plainEnglish.openInDiff}
                 />
               ) : null}
             </WorkerPoolContextProvider>

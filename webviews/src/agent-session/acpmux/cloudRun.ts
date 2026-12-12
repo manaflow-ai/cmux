@@ -1,58 +1,112 @@
 /// Cloud as where a new chat runs (Labs, leo-workspace design/cloud-work-mode.md): the environment
-/// picker's Cloud row (EnvironmentPicker `runMode` "cloud") makes the chat's first send a
-/// `cloud.startChat` to the host (AgentPaneCloudStart). The host takes a Cloud machine sized for
-/// the chat, copies the chat's folder there and opens the chat there with this prompt; this tab,
-/// which never started a chat, then closes. Nothing asks for a machine, a size or an environment.
-/// The host shows the progress and any failure as its own toast, and the chat shows them under the
-/// message (CloudStartView, cloudStartProgress.ts); the prompt stays in the composer until the chat
-/// opens on the machine.
+/// picker's Cloud row (EnvironmentPicker `runMode` "cloud") makes the first send a `cloud.startChat`
+/// to the host (AgentPaneCloudStart). The host takes a sized Cloud machine, copies the chat's folder
+/// there and opens the chat with this prompt; this tab then closes. Nothing asks for a machine, size
+/// or environment. The host toasts progress and failure; the chat shows them under the message
+/// (CloudStartView, cloudStartProgress.ts). The prompt stays in the composer until the chat opens.
 
+import { type AutoLanding } from "./autoWhereModel";
+import { shownChatFolder } from "./folderlessCloud";
+import { isCloneFolder } from "./githubRepos";
 import { isAgentHome } from "./sessionList";
 import { pickFolder } from "./startFolderModel";
 import type { ComposerAttachment } from "./attachments";
+import type { CloudSize } from "./cloudPlans";
+import type { CloudEnvVar } from "./cloudOptions/types";
 
 /// What the page hands the host. `home`: the chat has no project folder on this Mac, so nothing is
-/// copied and the chat starts in the machine's own home folder (cloudStartFolder).
+/// copied and it starts in the machine's home (cloudStartFolder).
 export type CloudStart = {
   task: string;
+  autoLanding?: AutoLanding;
   attachments?: ComposerAttachment[];
   cwd?: string;
   home?: boolean;
   harness?: string;
   model?: string;
+  /** The Cloud picker's selection, made independently of this Mac's. */
+  cloudOnly?: true;
+  /** Permission mode picked before the first send (cloudModePick.ts); none: the machine's start mode. */
+  mode?: string;
+  /** The picker's effort for `model` (AgentPaneCloudStart `effort`). */
+  effort?: string;
+  /** Connection (route id) chosen in the Account menu; none: family default. Sent to the edge as
+   *  `x-cmux-connection` (cmux-tui/docs/model-connections.md). */
+  account?: string;
   environment?: string;
-  reservationKey?: string;
-  /** A native gesture ticket reserved before waiting for a Cloud machine lease. */
+  machine?: string;
+  /** Native gesture ticket reserved before waiting for a Cloud machine lease. */
   gestureTicket?: string;
-  /** The send again after `cloud.signIn` signed in: the host's kept click authorizes it (resumeSignedIn). */
+  /** Resend after `cloud.signIn`: the host's kept click authorizes it (cloudSignIn.ts startAfterSignIn). */
   signedIn?: true;
+  /** The plan card's Switch to <team>: the host switches team, then starts. */
+  team?: string;
+  /** This tab's empty local chat, which the start replaces; the host closes the tab once the Cloud chat
+   *  opens (AgentPaneHandOff). */
+  replacesChat?: string;
+  /** Largest size the plan gives; none: the plan last read (`cloudMachine.list`), when active. The host
+   *  asks it, disk grown, for a folder past it that the plan's disk holds (AgentPaneCloudStart `planMax`). */
+  planMax?: CloudSize;
+  /** The Cloud options' machine size (cloudOptions/); none: Settings > Cloud > Default Machine Size. */
+  size?: CloudSize;
+  /** The Cloud options' snapshot id the machine boots from; none: a fresh machine. */
+  snapshot?: string;
+  /** The Cloud options' variables, each for the folder or its dependencies (a value or a vault secret's name). */
+  envVars?: CloudEnvVar[];
+  /** The Cloud options' hosted MCP server ids; none: every server the account has. */
+  mcpServers?: string[];
 };
 
-/// Which folder a Cloud chat starts in: the chat's project on this Mac, copied to the machine, when
-/// it has one; else the machine's home folder, with nothing copied (a chat in no project, or one
-/// whose folder is home or above it, which is never copied). Leo, 2026-10-31: "whenever i start a
+/// The variables as the app's `cloud.startChat` takes them: without the page's own `secret` note (types.ts), so
+/// what the app is sent, and a start's key, are what they were before the note existed.
+export function appEnvVars(vars: readonly CloudEnvVar[]): Omit<CloudEnvVar, "secret">[] {
+  return vars.map(({ secret: _secret, ...rest }) => rest);
+}
+
+/// Folder a Cloud chat starts in: the chat's Mac project, copied over, else the machine's home with
+/// nothing copied (no project, or a folder that is home or above, never copied). Leo, 2026-10-31:
+/// "whenever i start a
 /// chat it should be able to send me to cloud autommatically".
 export function cloudStartFolder(project: string | undefined): { cwd: string } | { home: true } {
+  // A GitHub repo or Git URL from the folder menu (githubRepos.ts): the machine clones it, nothing copied.
+  if (isCloneFolder(project)) return { cwd: project! };
   const folder = project?.replace(/\/+$/, "");
-  // `/`, `/Users`, a home folder: never copied (NewTabScreen's homeOrAbove, CloudMoveFolder isTooBroad).
+  // `/`, `/Users`, a home folder: never copied (NewTabScreen homeOrAbove, CloudMoveFolder isTooBroad).
   if (!folder?.startsWith("/") || /^(?:\/(?:Users|home)(?:\/[^/]+)?)?$/.test(folder)) return { home: true };
-  // A no-project chat's private agent-home folder (sessionList.ts isAgentHome) is no project either:
-  // never copied.
+  // A no-project chat's agent-home folder (sessionList.ts isAgentHome) is never copied.
   if (isAgentHome(folder)) return { home: true };
+  // Chief's home (`~/.cmux/chief/<account>`, BuildIdentity.swift) is what a "No folder" tab reports;
+  // copying it once took 3,602 files, 1.2 GB, refused as not git.
+  if (/\/\.cmux\/chief(?:\/|$)/.test(folder)) return { home: true };
   return { cwd: folder };
+}
+
+/// Cloud start folder for a composer send: the folder the chip shows (`shownChatFolder`), else `home`,
+/// nothing copied. Never one the chip doesn't show: a New Tab page's inherited `cwd` once went as the
+/// project of a "No folder" chip, asking about a 23 GB copy. `summary` is the composer's
+/// (App.tsx `composerSnapshot`, picked folder included).
+export function composerCloudStartFolder(
+  summary: Parameters<typeof shownChatFolder>[0],
+): ReturnType<typeof cloudStartFolder> {
+  return cloudStartFolder(shownChatFolder(summary, "local", false));
+}
+
+/// Folder chip a New Tab Cloud send restores on the composer when it ends without opening a chat: the
+/// folder it named, `""` (No folder) for a home start, undefined (unchanged) if neither. Before, the
+/// card read "cmuxterm-hq" over a "No folder" chip (cmux#63348).
+export function cloudPageFolderBack(start: { cwd?: string; home?: boolean }): string | undefined {
+  if (start.cwd) return start.cwd;
+  return start.home ? "" : undefined;
 }
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
-/// The New Tab page's project pick goes to the host on its click (workspace.useFolder), so a Cloud
-/// send copies it (#29789): cloud.startChat copies only the pane's own folders. It is attached
-/// whenever Cloud may be offered to this new chat (`offerable`), not only once the host answered
-/// what the tab already sent (`sandbox.checked`): a pick made while that check was out was never
-/// sent, and the Cloud start then failed with pathOutsideRoots. A project folder granted to a tab
-/// the check then hands to a run is harmless. Only a folder Cloud would copy (cloudStartFolder);
-/// a home or root answer asks nothing here (the local start still asks on Return).
-/// `granted` gets the folder and its grant's promise, so a Cloud send of that folder made right
-/// after the pick waits for it instead of racing it (cloudFolderGrants).
+/// The New Tab project pick goes to the host on click (workspace.useFolder) so a Cloud send copies it
+/// (#29789): cloud.startChat copies only the pane's own folders. Attached whenever Cloud may be
+/// offered (`offerable`), not only after `sandbox.checked`: a pick made during the check was never
+/// sent and the start failed with pathOutsideRoots. Only folders Cloud would copy (cloudStartFolder);
+/// home or root asks nothing. `granted` gets the folder and its grant promise so a Cloud send right
+/// after the pick waits for it (cloudFolderGrants).
 export function newTabProjectPick(
   callNative: Native,
   offerable: boolean,
@@ -61,37 +115,37 @@ export function newTabProjectPick(
   if (!offerable) return {};
   return {
     onProjectPicked: (cwd) => {
-      if (!("cwd" in cloudStartFolder(cwd))) return;
+      // A GitHub repository is no Mac folder: nothing to grant.
+      if (!("cwd" in cloudStartFolder(cwd)) || isCloneFolder(cwd)) return;
       const grant = pickFolder(callNative, cwd, () => undefined);
       granted?.(cwd, grant);
     },
   };
 }
 
-/// How long a Cloud send waits for its folder's grant (workspace.useFolder) before it goes anyway.
-/// A grant that never answers must not hold the composer forever: past this the start goes, and a
-/// folder still not granted gets the host's worded "pick the folder" refusal (#34406), with the
-/// prompt still in the composer.
+/// Max wait for a Cloud send's folder grant (workspace.useFolder) before it goes anyway. A grant that
+/// never answers must not hold the composer; an ungranted folder gets the host's "pick the folder"
+/// refusal (#34406), prompt kept.
 export const CLOUD_FOLDER_GRANT_WAIT_MS = 3000;
 
-/// The folder grants the page's Cloud picks made (the composer's Cloud row, the New Tab project
-/// pick), by folder as cloudStartFolder spells it. A Cloud start waits for the grant of the folder it
-/// sends, never another pick's, and at most `waitMs`. A grant leaves once it settles.
+/// Folder grants made by the page's Cloud picks (composer Cloud row, New Tab pick), keyed as
+/// cloudStartFolder spells it. A start waits only for its own folder's grant, at most `waitMs`. A
+/// settled grant is removed.
 export function cloudFolderGrants(waitMs: number = CLOUD_FOLDER_GRANT_WAIT_MS) {
   const grants = new Map<string, Promise<unknown>>();
   return {
-    /// A grant of `cwd` is out. A folder Cloud never copies is never sent, so nothing waits for it.
+    /// A grant of `cwd` is out. Folders Cloud never copies are never sent, so nothing waits.
     granting(cwd: string, grant: Promise<unknown>): void {
       const folder = cloudStartFolder(cwd);
-      if (!("cwd" in folder)) return;
+      if (!("cwd" in folder) || isCloneFolder(folder.cwd)) return;
       grants.set(folder.cwd, grant);
       const leave = () => {
         if (grants.get(folder.cwd) === grant) grants.delete(folder.cwd);
       };
       grant.then(leave, leave);
     },
-    /// Settles once the grant of `cwd` settles (either way), or after `waitMs`; at once with none.
-    /// The timer is cleared when the grant wins, so nothing is left running.
+    /// Settles when the grant of `cwd` settles (either way) or after `waitMs`; at once with none. The
+    /// timer is cleared when the grant wins.
     settled(cwd: string | undefined): Promise<void> {
       const grant = cwd ? grants.get(cwd) : undefined;
       if (!grant) return Promise.resolve();
@@ -109,30 +163,36 @@ export function cloudFolderGrants(waitMs: number = CLOUD_FOLDER_GRANT_WAIT_MS) {
 
 export type CloudFolderGrants = ReturnType<typeof cloudFolderGrants>;
 
-/// The pane's Cloud start (App.tsx `startCloud`): one at a time (oneCloudStart), and the host call
-/// goes once the grant of the folder it sends has settled or the wait ran out (cloudFolderGrants).
-export function grantedCloudStart(
-  callNative: (method: string, params?: Record<string, unknown>) => Promise<unknown>,
-  grants: CloudFolderGrants,
-): (start: CloudStart, key?: string, signingIn?: boolean) => Promise<CloudStartAnswer> | undefined {
-  return oneCloudStart((method, params) =>
-    grants.settled(typeof params.cwd === "string" ? params.cwd : undefined).then(() => callNative(method, params)),
+/// A new chat whose only start is an agent or model pick (harness switch, no chat yet) still runs in
+/// Cloud: the pick goes with the start (`heldPick`) and its local session is the one replaced
+/// (``pickedChatCloudCall``).
+export function pickOnlyNewChat(page: {
+  fresh: boolean;
+  sessionId?: string;
+  summarySessionId?: string;
+  switching: boolean;
+  selectionPending: boolean;
+  quick: boolean;
+}): boolean {
+  return (
+    page.fresh && !page.sessionId && !page.summarySessionId && page.switching && !page.selectionPending && !page.quick
   );
 }
 
-/// The host's answer: ok, or a code with the host's own words when it has them.
-/// `retryable`: another try of the same start can help (the machine didn't connect, a copy timed out), so the card offers Retry.
-export type CloudStartAnswer = { ok: true } | { ok: false; code: string; message?: string; retryable?: boolean };
+/// The host's answer: ok, or a code with the host's words. `retryable`: retrying can help (machine
+/// didn't connect, copy timed out), so the card offers Retry.
+export type CloudStartAnswer =
+  | { ok: true }
+  | { ok: false; code: string; message?: string; retryable?: boolean; details?: unknown };
 
-/// Keeps the failed first-send prompt in the composer while Cloud account sign-in runs, then
-/// resumes it once. Concurrent clicks share one browser callback, and a later click after a
-/// successful callback cannot send the prompt a second time.
+/// Keeps the failed first-send prompt in the composer during Cloud sign-in, then resumes it once.
+/// Concurrent clicks share one browser callback; a later click can't send it twice.
 export type CloudSignInRetry = (() => Promise<boolean>) & { reset: () => void };
 
 export function makeCloudSignInRetry(resume: () => Promise<CloudStartAnswer> | undefined): CloudSignInRetry {
   let inFlight: Promise<boolean> | undefined;
   let resumed = false;
-  // A reset (another card) makes an older retry's late answer count for nothing.
+  // A reset (another card) voids an older retry's late answer.
   let epoch = 0;
   const retry = (() => {
     if (resumed) return Promise.resolve(false);
@@ -161,95 +221,132 @@ export function makeCloudSignInRetry(resume: () => Promise<CloudStartAnswer> | u
   return retry;
 }
 
-/// A `cloud.signIn` that signed in starts nothing itself (`cloud_signed_in`): the host keeps the
-/// click for that exact start, and the page sends it again only while it still waits for it
-/// (`stillWaiting`). A page that left Cloud meanwhile sends nothing, so its prompt never starts behind
-/// it; its `cloud.signInCancel` drops the kept click, so a send again already out starts nothing either.
-export function resumeSignedIn(
-  answer: CloudStartAnswer,
-  stillWaiting: () => boolean,
-  again: () => Promise<CloudStartAnswer> | undefined,
-): Promise<CloudStartAnswer> {
-  if (answer.ok || answer.code !== "cloud_signed_in") return Promise.resolve(answer);
-  const withdrawn: CloudStartAnswer = { ok: false, code: "cloud_sign_in_cancelled" };
-  if (!stillWaiting()) return Promise.resolve(withdrawn);
-  return again() ?? Promise.resolve(withdrawn);
+/// Whether this page's chat runs on another machine (Cloud machine via handshake, SSH, or a summary
+/// naming one). New chats already start there and the host refuses `cloud.startChat` from it
+/// (AgentPaneHandOff `chatIsElsewhere`, CloudStartChat). Offering Cloud made Enter end in "Cloud isn't
+/// available for this chat" (cmux#47679): never offered or picked there.
+export function pageOnOtherMachine(page: {
+  cloudMachineID?: string | undefined;
+  origin?: string | undefined;
+  summary?: { peer?: string | undefined; hostKind?: string | undefined } | undefined;
+}): boolean {
+  return (
+    page.cloudMachineID !== undefined ||
+    page.origin === "remote" ||
+    page.origin === "peer" ||
+    Boolean(page.summary?.peer) ||
+    page.summary?.hostKind === "cloud"
+  );
 }
 
-/// A page-side refusal before anything goes to the host: Cloud is picked but not offered now
-/// (a chat is starting here). Attachment contents go with the prompt; the native host checks them
-/// before provisioning and uploads them before opening the chat. A refused prompt stays in the composer.
-export function cloudPageRefusal(offered: boolean): "cloud_not_now" | undefined {
-  return offered ? undefined : "cloud_not_now";
+/** What the pane shows: its chat, and which New Tab page (`newTabGeneration`) it shows. */
+export type CloudIdentityView = { session?: string; generation: number };
+
+/**
+ * Whether the Cloud identity the last handshake gave still names this pane's chat. A send from a
+ * fresh draft adopts its new session and keeps it; another chat or New Tab page drops it until that
+ * page's own handshake.
+ */
+export function cloudIdentityKept(previous: CloudIdentityView, next: CloudIdentityView): boolean {
+  return (
+    previous.generation === next.generation && (previous.session === undefined || previous.session === next.session)
+  );
 }
 
-/// Sends `start` to the host and resolves to its answer; never rejects. The host answers once the
-/// chat opens on the machine (a new machine boots in minutes), or with why it didn't.
-export async function startCloudChat(
-  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-  start: CloudStart,
-  key: string = crypto.randomUUID(),
-  signingIn = false,
-): Promise<CloudStartAnswer> {
-  const params: Record<string, unknown> = { task: start.task, key };
-  if (start.attachments?.length) params.attachments = start.attachments;
-  if (start.cwd) params.cwd = start.cwd;
-  else if (start.home) params.home = true;
-  if (start.harness) params.harness = start.harness;
-  if (start.model) params.model = start.model;
-  if (start.environment) params.environment = start.environment;
-  if (start.reservationKey) params.reservationKey = start.reservationKey;
-  if (start.gestureTicket) params.gestureTicket = start.gestureTicket;
-  if (start.signedIn) params.signedIn = true;
-  try {
-    await call(signingIn ? "cloud.signIn" : "cloud.startChat", params);
-    return { ok: true };
-  } catch (error) {
-    const { code, message, userMessage, retryable } = (error ?? {}) as {
-      code?: unknown;
-      message?: unknown;
-      userMessage?: unknown;
-      retryable?: unknown;
-    };
-    const words = typeof userMessage === "string" ? userMessage : typeof message === "string" ? message : undefined;
-    return {
-      ok: false,
-      code: typeof code === "string" && code ? code : "unavailable",
-      ...(words ? { message: words } : {}),
-      ...(retryable === true ? { retryable: true } : {}),
-    };
-  }
+/**
+ * Whether the pane still shows the same new chat after its session changed: an empty chat whose
+ * agent or model pick opened another session here (`emptyLocalChat`), on the same New Tab page.
+ */
+export function sameNewChat(
+  shown: CloudIdentityView,
+  next: CloudIdentityView,
+  emptyLocalChat: boolean,
+  switching: boolean,
+): boolean {
+  if (!emptyLocalChat || next.session === undefined || shown.generation !== next.generation) return false;
+  return shown.session === undefined || switching;
 }
 
-/// One start at a time from a page: while one waits on the host (a new machine boots in minutes),
-/// another Return starts nothing and says nothing, instead of a second start the host refuses.
-export function oneCloudStart(
-  call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
-): (start: CloudStart, key?: string, signingIn?: boolean) => Promise<CloudStartAnswer> | undefined {
-  let waiting = false;
-  return (start, key, signingIn) => {
-    if (waiting) return undefined;
-    waiting = true;
-    return startCloudChat(call, start, key, signingIn).finally(() => {
-      waiting = false;
-    });
+/// Why Cloud can't start from this tab yet, before anything goes to the host:
+/// - `cloud_checking`: the host hasn't said what this tab holds (`sandbox.checked`: the `sandbox.state`
+///   read is out or took over 15 s). The send waits and then goes itself (``cloudSendAfterCheck``).
+/// - `cloud_chat_starting`: a chat is starting in this tab and its session would replace the Cloud
+///   start: open a new chat for Cloud.
+/// Leo 2026-11-10 got a reasonless "Cloud isn't available for this chat" because his tab's check
+/// hadn't answered. Attachments go with the prompt; the host checks and uploads them. A refused prompt
+/// stays in the composer.
+export type CloudNotNow = "cloud_checking" | "cloud_chat_starting";
+export function cloudPageRefusal(tab: { offerable: boolean; checked: boolean }): CloudNotNow | undefined {
+  if (!tab.offerable) return "cloud_chat_starting";
+  return tab.checked ? undefined : "cloud_checking";
+}
+
+/// Whether the composer still shows what it showed when a Cloud send was held (raw text and chips),
+/// so the start may clear it and a second Return can't resend. An edited prompt stays. Compared raw:
+/// the send's text is trimmed and expanded.
+export function heldPromptShown(
+  shown: { text: string; attachments: { id: string }[] } | undefined,
+  sent: { text: string; attachments: { id: string }[] } | undefined,
+): boolean {
+  if (!shown || !sent || shown.text !== sent.text || shown.attachments.length !== sent.attachments.length) return false;
+  return shown.attachments.every((attachment, index) => attachment.id === sent.attachments[index]?.id);
+}
+
+/// The one Cloud send waiting on the tab's check (`cloud_checking`): a newer send replaces it, it goes
+/// once Cloud is offered, and leaving Cloud (other mode, a chat here, another New Tab) drops it.
+export function cloudSendAfterCheck() {
+  let held: (() => void) | undefined;
+  let what: { prompt: string; cwd?: string } | undefined;
+  return {
+    /// `prompt` and `cwd`: what the send carries, for a refusal's New Cloud chat (``take``).
+    hold(send: () => void, carried?: { prompt: string; cwd?: string }) {
+      held = send;
+      what = carried;
+    },
+    waiting: () => held !== undefined,
+    /// The check refused: the held send is dropped and what it carried comes back.
+    take(): { prompt: string; cwd?: string } | undefined {
+      const carried = held ? what : undefined;
+      held = undefined;
+      what = undefined;
+      return carried;
+    },
+    /// Cloud is offered: the held send goes, once. True if one went.
+    offered(): boolean {
+      const send = held;
+      held = undefined;
+      what = undefined;
+      send?.();
+      return send !== undefined;
+    },
+    drop() {
+      held = undefined;
+      what = undefined;
+    },
   };
 }
 
+/// Whether the composer's agent runs on this Mac, given `chatLocal`: a new chat with Cloud picked runs
+/// its agent on the machine, whose sign-in the start handles. This Mac's harness health then neither
+/// shows nor holds Send: a Mac with a built-in such as UniiChat unsigned kept every Cloud send under
+/// "unii isn't signed in" (Cloud composer journey, run 42953585969).
+export function composerAgentLocal(chatLocal: boolean, runMode: string | undefined, sessionId?: string | null) {
+  return chatLocal && !(runMode === "cloud" && !sessionId);
+}
+
 /// Where a Cloud start's key is kept between sends: the page's `localStorage`. The agent panes share
-/// one in-memory web data store (AgentPaneView+Warmup), so it outlives a page reload or a closed tab
-/// but not an app relaunch.
+/// one in-memory web data store (AgentPaneView+Warmup): survives reload or tab close, not relaunch.
 export type CloudStartKeyStore = {
   getItem(name: string): string | null;
   setItem(name: string, value: string): void;
 };
 
 const CLOUD_START_KEYS = "cmux.cloudStart.keys";
-/// A kept key older than this is a new send: the host's ledger has long settled that start.
+/// A kept key older than this is a new send: the host's ledger has settled that start.
 const CLOUD_START_KEY_TTL_MS = 24 * 60 * 60 * 1000;
 
-/// What makes two sends the same start: the prompt, its chips (by id, name and size, never their
-/// bytes), the folder, the agent, the model and the environment. An edited prompt is a new start.
+/// What makes two sends the same start: prompt, chips (id, name, size, never bytes), folder, agent,
+/// model, environment. An edited prompt or another team (plan card's Switch to <team>) is a new start.
 export function cloudStartFingerprint(start: CloudStart): string {
   const chips = (start.attachments ?? []).map((chip) => [chip.id, chip.kind, chip.name, chip.size]);
   const text = JSON.stringify([
@@ -260,8 +357,20 @@ export function cloudStartFingerprint(start: CloudStart): string {
     start.harness ?? null,
     start.model ?? null,
     start.environment ?? null,
+    ...(start.machine ? [`machine:${start.machine}`] : []),
+    // Only a team-switching send names it, so other starts keep their key.
+    ...(start.team ? [start.team] : []),
+    // Another mode is another start; no pick keeps the old key.
+    ...(start.mode ? [`mode:${start.mode}`] : []),
+    // Same for effort and account: naming neither keeps the key.
+    ...(start.effort || start.account ? [start.effort ?? null, start.account ?? null] : []),
+    // The Cloud options: another size, snapshot, variables or servers is another start; none keeps the key.
+    ...(start.size ? [`size:${start.size}`] : []),
+    ...(start.snapshot ? [`snapshot:${start.snapshot}`] : []),
+    ...(start.envVars?.length ? [`env:${JSON.stringify(appEnvVars(start.envVars))}`] : []),
+    ...(start.mcpServers ? [`mcp:${start.mcpServers.join(",")}`] : []),
   ]);
-  // FNV-1a, two 32-bit lanes: a short stable name for the entry, never the prompt itself.
+  // FNV-1a over two 32-bit lanes: a short stable name for the entry, never the prompt.
   let a = 0x811c9dc5;
   let b = 0x01000193;
   for (let index = 0; index < text.length; index++) {
@@ -272,8 +381,7 @@ export function cloudStartFingerprint(start: CloudStart): string {
   return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
 }
 
-/// The page's store, or none (a page with no `localStorage`, or one that throws): keys then live
-/// only as long as the page.
+/// The page's store, or none if `localStorage` is missing or throws; keys then last only as long as the page.
 function pageKeyStore(): CloudStartKeyStore | undefined {
   try {
     return typeof localStorage === "undefined" ? undefined : localStorage;
@@ -282,12 +390,8 @@ function pageKeyStore(): CloudStartKeyStore | undefined {
   }
 }
 
-/// One key per start the person asked for (#33493). A retry of a start whose answer was lost or
-/// failed (the same prompt sent again from the composer, also after a page reload) reuses its first
-/// key, so the host's ledger (cmux-tui `link/start_chat_cli.rs`, keyed by it) reaches the machine
-/// that start made or is making instead of creating a second one. The key is forgotten once the
-/// start opened its chat, or the cap card sent the prompt here instead; a changed prompt, folder,
-/// agent, model or environment is a new start with a new key.
+/// One key per start the person asked for (#33493). A retry of a start whose answer was lost or failed (same prompt, even after a reload) reuses its key, so the host's ledger (cmux-tui `link/start_chat_cli.rs`) reaches the machine already made or being made instead of creating a second.
+/// The key is forgotten once the start opened its chat or the cap card sent the prompt here. A changed prompt, folder, agent, model or environment is a new start.
 export function cloudStartKeys(
   store: CloudStartKeyStore | undefined = pageKeyStore(),
   now: () => number = Date.now,
@@ -311,14 +415,14 @@ export function cloudStartKeys(
       // A full or refused store keeps nothing: the key still holds for this page's retries below.
     }
   };
-  // This page's own keys, so a store that refuses writes still dedupes the retries made here.
+  // Local keys, so a store that refuses writes still dedupes retries made here.
   const local: Kept = {};
   const fresh = (entry: { key: string; at: number } | undefined, at: number) =>
     entry && typeof entry.key === "string" && typeof entry.at === "number" && at - entry.at < CLOUD_START_KEY_TTL_MS
       ? entry
       : undefined;
   return {
-    /// The key for `start`: the kept one while its start has not opened a chat, else a new one, kept.
+    /// The kept key while its start has not opened a chat, else a new kept one.
     keyFor(start: CloudStart): string {
       const at = now();
       const name = cloudStartFingerprint(start);
@@ -331,9 +435,7 @@ export function cloudStartKeys(
       write(kept);
       return key;
     },
-    /// The start sent with `start` ended in `answer`: one that opened its chat, or whose prompt goes
-    /// to a chat on this Mac, is done, and the next send of the same prompt is a new start. A failure
-    /// keeps the key: the start may have made its machine, and the retry must reach it.
+    /// A start that opened its chat, or whose prompt goes to a chat on this Mac, is done; the next send of the same prompt is new. A failure keeps the key: the machine may exist, and the retry must reach it.
     ended(start: CloudStart, answer: CloudStartAnswer) {
       if (!answer.ok && !cloudRunsHere(answer)) return;
       const name = cloudStartFingerprint(start);
@@ -345,19 +447,55 @@ export function cloudStartKeys(
   };
 }
 
-/// A failure the card already says in the host's words (with Retry when another try can help, or the
-/// sign-in's own reason), so the page says nothing more.
+/// The team a Cloud send switches to (the plan card's Switch to <team>). It stays with its start, so the card's Retry names the same team and start key. It clears when that start ends in a chat (or on this Mac), or on `reset` (leaving Cloud or the chat).
+export function cloudStartTeam() {
+  let team: string | undefined;
+  return {
+    pick(id: string) {
+      team = id;
+    },
+    forSend(): string | undefined {
+      return team;
+    },
+    ended(answer: CloudStartAnswer) {
+      if (answer.ok || cloudRunsHere(answer)) team = undefined;
+    },
+    reset() {
+      team = undefined;
+    },
+  };
+}
+
+/// A failure the card already states in the host's words (with Retry if useful, or the sign-in reason), so the page adds nothing.
 export function cloudStartSaid(answer: CloudStartAnswer): boolean {
   return (
     !answer.ok &&
-    ["cloud_start_failed", "cloud_plan_required", "cloud_chat_already_started", "cloud_prompt_changed"].includes(
-      answer.code,
-    )
+    [
+      "cloud_start_failed",
+      "cloud_plan_required",
+      "cloud_chat_already_started",
+      "cloud_prompt_changed",
+      "cloud_setup_required",
+    ].includes(answer.code)
   );
 }
 
-/// The host's card at the plan's machine cap answered Run on This Mac (CloudMachineCap.runHereCode): no machine was
-/// made, and the page sends the kept prompt to a chat on this Mac instead.
+/// The host's cap card answered Run on This Mac (CloudMachineCap.runHereCode): no machine was made; the page sends the kept prompt to a chat on this Mac.
 export function cloudRunsHere(answer: CloudStartAnswer): boolean {
   return !answer.ok && answer.code === "run_on_this_mac";
+}
+
+/// The picker's effort and account for a Cloud start (cmux-tui/docs/model-connections.md, "The picker's model and account in Cloud"): the composer's effort, and the chat's route if the Account menu bound one. A route that is not a connection id (acpmux `cloud_model_plane::is_connection_id`) is dropped.
+/// `machine`: the agent picked for the machine (cloudAgentPick.ts). Its level goes first; this Mac's chat level only for that same agent (cmux#59716).
+export function cloudPickExtras(
+  summary: { effort?: string; route?: string; harness?: string } | undefined,
+  machine?: { harness: string; effort?: string },
+): {
+  effort?: string;
+  account?: string;
+} {
+  const picked = machine?.effort ?? (machine && machine.harness !== summary?.harness ? undefined : summary?.effort);
+  const effort = picked && picked !== "default" && picked.length <= 128 ? picked : undefined;
+  const account = summary?.route && /^[A-Za-z0-9._:@-]{1,128}$/.test(summary.route) ? summary.route : undefined;
+  return { ...(effort ? { effort } : {}), ...(account ? { account } : {}) };
 }

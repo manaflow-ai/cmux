@@ -116,6 +116,27 @@ fn asks_the_token_route_as_the_vm_install_for_its_team() {
     assert!(!note.contains(SECRET));
 }
 
+/// cmux#66109: GitHub's newer installation tokens (~390 bytes, with `-` and `.`) are handed to git
+/// and gh; before, every mint on a Cloud machine was refused as `integration.bad_answer`.
+#[test]
+fn a_newer_format_installation_token_is_handed_over() {
+    let long = format!("ghs_{}.{}-{}", "a".repeat(200), "B".repeat(120), "c9_".repeat(20));
+    assert!(long.len() > 380);
+    let answer = Answer::Http {
+        status: 200,
+        body: json!({ "token": long, "expires_at": "2026-10-25T02:00:00Z", "repo": "manaflow-ai/cmux",
+                      "permissions": { "contents": "write", "metadata": "read" }, "token_id": "0123456789abcdef" }),
+    };
+    let reply = reply_for(&ask(json!({ "contents": "write" })), &answer);
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["token"], long);
+    for bad in ["ghs_", "ghs_a b", "ghs_a/b", "ghp_abc", "Bearer ghs_abc"] {
+        assert!(!super::github::installation_token(bad), "{bad}");
+    }
+    assert!(super::github::installation_token(&format!("ghs_{}", "a".repeat(2044))));
+    assert!(!super::github::installation_token(&format!("ghs_{}", "a".repeat(2045))));
+}
+
 #[test]
 fn a_policy_refusal_is_passed_through_without_a_bearer_retry() {
     let fake = Fake::default();
@@ -173,6 +194,49 @@ fn rate_limits_and_transport_errors_become_refusals() {
 }
 
 #[test]
+fn a_refusal_keeps_a_github_configure_page_and_drops_any_other_url() {
+    let a = ask(json!({ "contents": "read" }));
+    let page = "https://github.com/organizations/acme/settings/installations/9";
+    let refused = |url: &str| {
+        let body =
+            json!({ "error": { "code": "policy.denied", "message": "m", "configure_url": url } });
+        reply_for(&a, &Answer::Http { status: 403, body })["error"].clone()
+    };
+    assert_eq!(
+        refused(page),
+        json!({ "code": "policy.denied", "message": "m", "configure_url": page })
+    );
+    for other in [
+        "http://github.com/settings/installations/9",
+        "https://evil.example/settings",
+        "https://github.com.evil.example/x",
+        "https://github.com/settings?token=x",
+        "https://github.com/",
+    ] {
+        assert_eq!(refused(other), json!({ "code": "policy.denied", "message": "m" }), "{other}");
+    }
+}
+
+#[test]
+fn a_refusal_keeps_a_known_deny_reason_and_drops_any_other() {
+    let a = ask(json!({ "contents": "read" }));
+    let refused = |reason: &str| {
+        let body =
+            json!({ "error": { "code": "policy.denied", "message": "m", "reason": reason } });
+        reply_for(&a, &Answer::Http { status: 403, body })["error"].clone()
+    };
+    for reason in super::github::DENY_REASONS {
+        assert_eq!(
+            refused(reason),
+            json!({ "code": "policy.denied", "message": "m", "reason": reason })
+        );
+    }
+    for other in ["", "something_new", "repo_not_granted\nx", "<script>"] {
+        assert_eq!(refused(other), json!({ "code": "policy.denied", "message": "m" }), "{other:?}");
+    }
+}
+
+#[test]
 fn asks_are_checked_before_they_reach_the_api() {
     let bad = |v: Value| TokenAsk::from_json(&v).is_err();
     assert!(bad(json!({ "repo": "manaflow-ai", "permissions": { "contents": "read" } })));
@@ -226,7 +290,7 @@ fn a_200_must_carry_every_field_for_the_asked_repo() {
     let read = ask(json!({ "contents": "read" }));
     let wider = Answer::Http { status: 200, body: full() };
     assert_eq!(reply_for(&read, &wider)["ok"], true, "write covers read");
-    for token in ["bearer-1", "ghs_", "ghp_personal0000", "ghs_a.b"] {
+    for token in ["bearer-1", "ghs_", "ghp_personal0000", "ghs_a b", "ghs_a/b"] {
         let mut odd = full();
         odd["token"] = json!(token);
         assert_eq!(reply(odd)["error"]["code"], "integration.bad_answer", "{token}");
@@ -302,25 +366,24 @@ impl Http for Gated {
 }
 
 #[test]
-fn asks_over_the_limit_are_answered_busy_at_once() {
-    use super::github_minter::MAX_PENDING;
+fn asks_past_the_old_queue_cap_all_wait_their_turn() {
+    // Past the 8 waiting asks the minter once answered `busy` at once.
+    let past_old_cap = 17;
     let fake = Fake::default();
-    fake.0.lock().unwrap().answers.extend((0..MAX_PENDING).map(|_| minted()));
+    fake.0.lock().unwrap().answers.extend((0..past_old_cap).map(|_| minted()));
     let (http, release, _reached) = gated(fake);
     let minter: Minter<Gated> = Minter::spawn(fixed_now, no_log, Arc::default()).unwrap();
     minter.bound(client_with(http));
     let a = ask(json!({ "contents": "write" }));
     let mut held = Vec::new();
-    for _ in 0..MAX_PENDING {
+    for _ in 0..past_old_cap {
         let (ours, theirs) = UnixStream::pair().unwrap();
         // Before the reply: macOS refuses socket options once the peer closed.
         ours.set_read_timeout(Some(std::time::Duration::from_secs(10))).unwrap();
         minter.ask(Ok(a.clone()), theirs);
         held.push(ours);
     }
-    // The first is minting and the rest wait: one more is busy at once.
-    assert_eq!(ask_minter(&minter, Ok(a))["error"]["code"], "busy");
-    for _ in 0..MAX_PENDING {
+    for _ in 0..past_old_cap {
         release.send(()).unwrap();
     }
     for ours in held {

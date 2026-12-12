@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextDaemon
 
@@ -14,10 +15,10 @@ extension WindowManager {
     /// daemon), placed in window `windowID` when given (see `claimNew`).
     /// Returns its id.
     func createWorkspace(cwd: String? = nil, on daemon: DaemonService? = nil, into windowID: String? = nil,
-                         frame: CGRect? = nil, newTabPage: Bool = false, inputToken: String? = nil) async -> String? {
+                         frame: CGRect? = nil, newTabPage: Bool = false, inputToken: String? = nil, profile: ProfileID? = nil) async -> String? {
         let daemon = daemon ?? services.daemon
         var spawn = WorkspaceSpawn(cwd: cwd, newTabPage: newTabPage)
-        spawn.inputToken = inputToken
+        (spawn.inputToken, spawn.profile) = (inputToken, profile)
         do {
             return try await createWorkspace(spawn, on: daemon, into: windowID, frame: frame)
         } catch {
@@ -46,27 +47,37 @@ extension WindowManager {
     /// the window opens once the daemon reports the workspace.
     @discardableResult
     /// `holdingKeysFrom`: Cmd-Shift-N's window; keys typed there meanwhile go to the new page (cx-kql5h).
-    func newWindow(frame: CGRect? = nil, holdingKeysFrom keyWindow: NSWindow? = nil) -> String {
+    /// `space`: the window opens on that space (a window is a view of a space, as in Arc), its first workspace pinned there.
+    /// `preparing`: makes `space` first (New Window's own space, `RoomHandlers.create`); the keys are held from the call on.
+    func newWindow(frame: CGRect? = nil, space: ProfileID? = nil, holdingKeysFrom keyWindow: NSWindow? = nil,
+                   preparing: (@MainActor () async throws -> Void)? = nil) -> String {
         let windowID = UUID().uuidString.lowercased(), input = services.keyRouter.newTabInputCoordinator
         let keys = input.beginIncoming(in: keyWindow, followsNewWindow: true)
+        if let space, preparing == nil { state(for: windowID).enterProfile(space) }
         Task { [services] in
-            let made = await createWorkspace(into: windowID, frame: frame, newTabPage: true, inputToken: keys)
+            if let preparing {
+                do { try await preparing() } catch { input.endIncoming(keys, pageMade: false); return services.daemon.logger.error("new window failed: \(String(describing: error), privacy: .public)") }
+                if let space { state(for: windowID).enterProfile(space) }
+            }
+            let made = await createWorkspace(into: windowID, frame: frame, newTabPage: true, inputToken: keys, profile: space)
             input.endIncoming(keys, pageMade: made != nil); withExtendedLifetime(services) {}
         }
         return windowID
     }
 
-    /// Dock click, Show cmux: the last closed window comes back with its
-    /// workspaces; with none registered, a new window with a new workspace.
+    /// Dock click, Show cmux, an open of the running app (a launcher, `open -a`, a hand-off): a window it has comes forward, else the
+    /// last closed one, else one new window, never a second while it opens (Leo 2026-11-11: "double clicking from [a launcher], caused this").
     func reopenOrCreateWindow() {
-        if !reopenClosedWindow() { newWindow() }
+        if let shown = active { if NSApp.isHidden { NSApp.unhide(nil) }; return bringToFront(shown) }
+        guard !reopenClosedWindow(), !reopenCreating else { return }
+        reopenCreating = true; Task { _ = await createWorkspace(into: UUID().uuidString.lowercased(), newTabPage: true); reopenCreating = false }
     }
 
-    /// `preferred` when that window is open (the launch window is, before the restore: `awaitsRestore`),
-    /// else a new window id. A second window left the launch window on Home (dogfood gate v2.2.3, `type`).
+    /// `preferred` when open (the launch window is, before the restore: `awaitsRestore`; dogfood gate v2.2.3), else the active window: a closed or
+    /// unknown id never opens a second window (Leo 2026-11-16: "Why that open up a new space actually?"). Only nil asks for a new window id.
     func targetWindow(preferring preferred: String?) -> String {
-        if let preferred, registry.value.window(preferred)?.isOpen == true || awaitsRestore(preferred) { return preferred }
-        return UUID().uuidString.lowercased()
+        let opens = { (id: String) in self.registry.value.window(id)?.isOpen == true || self.awaitsRestore(id) }
+        return preferred.flatMap { opens($0) ? $0 : active.map(\.state.id).flatMap { opens($0) ? $0 : nil } } ?? UUID().uuidString.lowercased()
     }
 
     /// The launch window before the restore applied the saved registry (`restored`, set in that turn) or gave
@@ -78,6 +89,7 @@ extension WindowManager {
     /// The launch window took its saved window's id (`adoptLaunchWindow`): what was asked for under the old id goes with it.
     func launchWindowAdopted(from old: String, as new: String) {
         guard old != new else { return }
+        registry.closeSelection.renamed(window: old, to: new)
         for (id, window) in claims.pending where window == old { claims.pending[id] = new }
         for (id, placement) in pendingPlacements where placement.window == old { pendingPlacements[id]?.window = new }
         if let frame = pendingFrames.removeValue(forKey: old) { pendingFrames[new] = frame }
@@ -118,6 +130,7 @@ extension WindowManager {
     /// A create into a window failed or a close cancelled it: its row goes, and its claim unless it listed (#31502).
     func createFailed(_ id: String, _ error: any Error) -> any Error {
         PendingWorkspaceRows.shared.remove(id)
+        services.machines.local.store.personal.forgetExpectedPin(key: id)
         if claims.release(failed: id, listed: services.machines.workspace(id: id) != nil) { repairSelections(previous: membersByWindow) }
         for controller in controllers where controller.state.workspaceID == id { controller.showWorkspace(requested: id) }  // it waited (awaits)
         return error

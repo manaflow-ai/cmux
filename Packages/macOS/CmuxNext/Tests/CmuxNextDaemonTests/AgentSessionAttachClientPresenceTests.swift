@@ -24,6 +24,38 @@ import CmuxNextCompat
         #expect(sent[3]["visible"] as? Bool == false)
     }
 
+    @Test func aDaemonWithAttentionGetsTheReadCutoverFields() async throws {
+        let daemon = try PresenceDaemon(capabilities: [
+            "agent-session-attach-v1", "agent-session-presence-v1", "agent-session-attention-v1",
+        ])
+        defer { daemon.stop() }
+        let client = AgentSessionAttachClient(surface: 7) { DaemonEndpoint(socketPath: daemon.path) }
+        try await client.view(true, attending: false, seenSeq: 41)
+        await client.close()
+        let sent = daemon.frames
+        #expect(sent.map { $0["cmd"] as? String } == ["identify", "set-client-info", "agent-session-view"])
+        #expect(sent[2]["visible"] as? Bool == true)
+        #expect(sent[2]["attending"] as? Bool == false)
+        #expect(sent[2]["seen_seq"] as? Int == 41)
+    }
+
+    /// acpmux's answer to the view (`{lastReturn?, readThrough?}`) comes back to the caller: the
+    /// person may have read the chat on another device, and the page draws no line over what they
+    /// read (`_acpmux/view` `readThrough`, cmux#75990). It was dropped here before.
+    @Test func theViewAnswerComesBackToTheCaller() async throws {
+        let daemon = try PresenceDaemon(
+            capabilities: ["agent-session-attach-v1", "agent-session-presence-v1", "agent-session-attention-v1"],
+            answers: ["agent-session-view": ["readThrough": 40, "lastReturn": ["since": 12, "turns": 2] as [String: any Sendable]]]
+        )
+        defer { daemon.stop() }
+        let client = AgentSessionAttachClient(surface: 7) { DaemonEndpoint(socketPath: daemon.path) }
+        let answer = try await client.view(true, attending: true, seenSeq: nil)
+        await client.close()
+        let object = try JSONSerialization.jsonObject(with: answer) as? [String: Any]
+        #expect(object?["readThrough"] as? Int == 40)
+        #expect((object?["lastReturn"] as? [String: Any])?["since"] as? Int == 12)
+    }
+
     @Test func anOlderDaemonGetsNoNewVerbAndNoEcho() async throws {
         let daemon = try PresenceDaemon(capabilities: ["agent-session-attach-v1"])
         defer { daemon.stop() }
@@ -103,8 +135,8 @@ import CmuxNextCompat
     }
 }
 
-/// A unix socket that answers `identify` with `capabilities` and every other command `ok`, and
-/// records each request.
+/// A unix socket that answers `identify` with `capabilities`, a command in `answers` with its
+/// data, and every other command `ok`, and records each request.
 nonisolated final class PresenceDaemon: @unchecked Sendable {  // the fd is written once in init and closed once in stop
     let path: String
     private let descriptor: Int32
@@ -114,7 +146,19 @@ nonisolated final class PresenceDaemon: @unchecked Sendable {  // the fd is writ
         recorded.withLock { $0 }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
-    init(capabilities: [String]) throws {
+    func waitForFrame(_ command: String, timeout: Duration = .seconds(5)) async -> [String: Any]? {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            if let frame = frames.first(where: { $0["cmd"] as? String == command }) { return frame }
+            guard ContinuousClock.now < deadline else { return nil }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    private let answers: [String: [String: any Sendable]]
+
+    init(capabilities: [String], answers: [String: [String: any Sendable]] = [:]) throws {
+        self.answers = answers
         path = FileManager.default.temporaryDirectory
             .appendingPathComponent("asp-\(UUID().uuidString.prefix(8)).sock").path
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -153,7 +197,8 @@ nonisolated final class PresenceDaemon: @unchecked Sendable {  // the fd is writ
                 buffer.removeSubrange(buffer.startIndex...newline)
                 guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let id = object["id"] else { continue }
                 recorded.withLock { $0.append(line) }
-                let data: [String: Any] = object["cmd"] as? String == "identify" ? identity : [:]
+                let cmd = object["cmd"] as? String ?? ""
+                let data: [String: Any] = cmd == "identify" ? identity : answers[cmd] ?? [:]
                 guard var reply = try? JSONSerialization.data(withJSONObject: ["id": id, "ok": true, "data": data]) else { continue }
                 reply.append(0x0A)
                 _ = reply.withUnsafeBytes { send(client, $0.baseAddress, reply.count, 0) }

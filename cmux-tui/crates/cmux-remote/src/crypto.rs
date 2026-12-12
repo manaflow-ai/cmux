@@ -7,8 +7,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine;
 use bytes::Bytes;
+use cmux_braid_session::{Capabilities, EARLY_DATA_MAX_BYTES, LinkFacts, NOISE_XX, Pattern};
 use cmux_link::carrier_grant::CarrierGrant;
-use cmux_remote_protocol::{Lane, REMOTE_PROTOCOL_VERSION, Service, SessionId};
+use cmux_remote_protocol::{
+    Lane, ProtocolRange, REMOTE_PROTOCOL_MIN, REMOTE_PROTOCOL_VERSION, Service, SessionId,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use snow::params::NoiseParams;
@@ -18,11 +21,9 @@ use zeroize::Zeroizing;
 use crate::link::{FrameLink, LinkError};
 
 const HANDSHAKE_NAME: &str = "cmux-remote-noise";
-const NOISE_XX: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 /// The Noise protocol of a link without an invitation. acpmux's hub carrier pins its hash to
 /// WireGuard's, since it reuses the machine's WireGuard key as this static key.
 pub const NOISE_XX_PROTOCOL: &str = NOISE_XX;
-const NOISE_XX_PSK3: &str = "Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s";
 const NOISE_MAX_MESSAGE: usize = 65_535;
 const NOISE_TAG_BYTES: usize = 16;
 const NOISE_NONCE_BYTES: usize = 8;
@@ -120,6 +121,16 @@ pub struct ClientHandshake {
     pub generation: u64,
     pub connection_attempt: ConnectionAttemptId,
     pub resume: BTreeMap<Lane, u64>,
+    /// The daemon said, in an earlier welcome, that it takes Noise IK: with `expected_daemon`
+    /// set and no bearer secret in the hello, the link runs IK and its welcome is back one round
+    /// trip sooner (`cmux_braid_session::choose`).
+    pub daemon_takes_ik: bool,
+    /// Early data: encoded reliable Control frames (the reconnect's replay) for the hello, filled
+    /// only when the daemon's welcome offered `early_data`. They ride only an IK link of
+    /// generation 1 or later with no bearer secret (`cmux_braid_session::may_send_early`), at most
+    /// `EARLY_DATA_MAX_BYTES`; on any other link they are left out, and the session's replay after
+    /// the link commits sends them either way.
+    pub early: Vec<Bytes>,
     /// Bounds the prelude and Noise exchange of one link, the phase a live
     /// daemon answers immediately with no human involved. An endpoint that
     /// accepts the transport and then never speaks (a preview-gateway edge
@@ -245,13 +256,18 @@ pub struct ServiceAuthority {
     /// source of who the person is ([`Service::Acpmux`] names them to acpmux
     /// from it).
     grant: Option<Arc<CarrierGrant>>,
+    /// The session came over this machine's own user (kernel-verified unix peer or an SSH
+    /// login, [`InboundAuthEvidence::Kernel`] / [`InboundAuthEvidence::Ssh`]): its
+    /// `mux-control` streams carry the owner's role stamp ([`Self::mux_role`]), so a
+    /// personal box's daemon serves it the owner's file ops (a `cmux ssh --repo` seed).
+    same_owner: bool,
 }
 
 impl ServiceAuthority {
     /// Refuse every service. Callers add authority deliberately rather than
     /// inheriting access when the protocol gains a new service.
     pub fn none() -> Self {
-        Self { services: Box::new([]), grant: None }
+        Self { services: Box::new([]), grant: None, same_owner: false }
     }
 
     /// Preserve the service access held by devices before service-scoped
@@ -268,6 +284,7 @@ impl ServiceAuthority {
                 Service::ComputerUse,
             ]),
             grant: None,
+            same_owner: false,
         }
     }
 
@@ -279,7 +296,7 @@ impl ServiceAuthority {
                 unique.push(service);
             }
         }
-        Self { services: unique.into_boxed_slice(), grant: None }
+        Self { services: unique.into_boxed_slice(), grant: None, same_owner: false }
     }
 
     /// This authority, held by the session `grant` admitted.
@@ -297,6 +314,23 @@ impl ServiceAuthority {
     pub fn grant(&self) -> Option<&Arc<CarrierGrant>> {
         self.grant.as_ref()
     }
+
+    /// This authority, held by a session this machine's own user opened (kernel or SSH
+    /// evidence): see [`Self::mux_role`].
+    pub fn same_owner(mut self) -> Self {
+        self.same_owner = true;
+        self
+    }
+
+    /// The role to stamp on each `mux-control` stream (`mux_carrier_role.rs`): the grant's
+    /// signed role, the owner's for a same-owner session, and `None` (no stamp) otherwise.
+    pub fn mux_role(&self) -> Option<Option<cmux_link::token::VmKind>> {
+        match &self.grant {
+            Some(grant) => Some(grant.vm_kind),
+            None if self.same_owner => Some(Some(cmux_link::token::VmKind::Owner)),
+            None => None,
+        }
+    }
 }
 
 impl Default for ServiceAuthority {
@@ -306,6 +340,7 @@ impl Default for ServiceAuthority {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct AuthGrant {
     pub device_id: String,
     pub daemon_name: String,
@@ -317,6 +352,9 @@ pub struct AcceptedSecureLink {
     pub link: SecureLink,
     pub grant: AuthGrant,
     pub resume: BTreeMap<Lane, u64>,
+    /// Early data from an IK resume's first message (`ClientHandshake::early`), checked against
+    /// the session when the link registers.
+    pub early: Vec<Bytes>,
     pub session: SessionId,
     pub lane: Lane,
     pub lanes: Vec<Lane>,
@@ -326,12 +364,30 @@ pub struct AcceptedSecureLink {
 
 pub(crate) struct VerifiedSecureLink {
     link: SecureLink,
+    /// The prelude's `protocol`, the version the client frames at until the welcome.
+    named_protocol: u8,
     request: AuthRequest,
     connection_attempt: ConnectionAttemptId,
     resume: BTreeMap<Lane, u64>,
+    early: Vec<Bytes>,
+}
+
+/// The range a client's prelude offers: `protocol` up to `protocol_max`.
+fn client_range(prelude: &ClientPrelude) -> ProtocolRange {
+    match prelude.protocol_max {
+        Some(max) if max > prelude.protocol => ProtocolRange { min: prelude.protocol, max },
+        _ => ProtocolRange::exactly(prelude.protocol),
+    }
 }
 
 impl VerifiedSecureLink {
+    /// The version to name in the welcome: only when it differs from the prelude's `protocol`,
+    /// so a welcome to a client that offered one version stays what older builds send.
+    fn chosen_protocol(&self) -> Option<u8> {
+        let chosen = self.link.frame_version();
+        (chosen != self.named_protocol).then_some(chosen)
+    }
+
     pub(crate) fn auth_kind(&self) -> AuthKind {
         self.request.mode
     }
@@ -371,7 +427,12 @@ pub enum AuthKind {
 #[derive(Debug, Serialize, Deserialize)]
 struct ClientPrelude {
     name: String,
+    /// The version the client frames at until the welcome names another: its floor, so a daemon
+    /// from before ranges (which serves exactly this) still reads it.
     protocol: u8,
+    /// The client's newest version (hq RFD 0224). Absent: the client speaks only `protocol`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protocol_max: Option<u8>,
     auth: AuthKind,
     invitation_id: Option<String>,
     session: SessionId,
@@ -379,6 +440,10 @@ struct ClientPrelude {
     lanes: Vec<Lane>,
     generation: u64,
     connection_attempt: ConnectionAttemptId,
+    /// The Noise pattern that follows. Absent (an older client): XX, or XXpsk3 with an
+    /// invitation. Part of the prologue, so a relay that rewrites it breaks the handshake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pattern: Option<Pattern>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -389,6 +454,10 @@ struct ClientHello {
     /// to the daemon's static key, never in the plaintext prelude.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grant: Option<String>,
+    /// Early data (`ClientHandshake::early`), each frame base64. Absent from an older client; an
+    /// older daemon ignores it, and the frames reach it in the replay after the commit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    early: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -398,6 +467,14 @@ struct ServerWelcome {
     daemon_name: Option<String>,
     device_id: Option<String>,
     revocation_generation: Option<u64>,
+    /// What this daemon's handshake takes beyond XX. Absent from an older daemon, which an
+    /// older client never reads either.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capabilities: Option<Capabilities>,
+    /// The CMXR version the daemon picked from the prelude's range; both sides frame at it from
+    /// here on. Absent: the prelude's `protocol` (a daemon from before ranges, or no choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    protocol: Option<u8>,
 }
 
 pub struct SecureLink {
@@ -410,10 +487,21 @@ pub struct SecureLink {
     /// out in nonce order even when two tasks send at once.
     send_order: tokio::sync::Mutex<()>,
     send_nonce: AtomicU64,
+    /// The CMXR version this link's frames use ([`FrameLink::frame_version`]).
+    frame_version: std::sync::atomic::AtomicU8,
     /// The nonce the next record must carry. The transport is stateless, so this is the only
     /// replay guard: a record whose nonce is not exactly this one (a duplicate, a reorder or a
     /// skip, as a relay in the middle could make) fails the link for good.
     receive_nonce: AtomicU64,
+    /// The daemon's welcome is still unread ([`initiate_secure_link_pipelined`]): the first
+    /// receive reads and checks it before handing back any record.
+    welcome_pending: std::sync::atomic::AtomicBool,
+    /// The pattern this link's handshake ran.
+    pattern: Pattern,
+    /// The daemon's welcome said it takes IK (set once the welcome is read).
+    peer_takes_ik: std::sync::atomic::AtomicBool,
+    /// The daemon's welcome said it takes early data (set once the welcome is read).
+    peer_takes_early_data: std::sync::atomic::AtomicBool,
 }
 
 /// `receive_nonce` once the link has failed; no record can carry it.
@@ -435,8 +523,35 @@ impl SecureLink {
         self.remote_static
     }
 
+    /// The Noise pattern this link's handshake ran.
+    pub fn pattern(&self) -> Pattern {
+        self.pattern
+    }
+
+    /// Whether the daemon's welcome said it takes IK, so the next link may run it. False until
+    /// the welcome is read (a pipelined link reads it with its first receive).
+    pub fn peer_takes_ik(&self) -> bool {
+        self.peer_takes_ik.load(Ordering::Acquire)
+    }
+
+    /// Whether the daemon's welcome said it takes early data in an IK link's first message.
+    pub fn peer_takes_early_data(&self) -> bool {
+        self.peer_takes_early_data.load(Ordering::Acquire)
+    }
+
     /// Fails the link on the first bad record: no later record is accepted and the inner link
     /// is closed.
+    fn note_welcome(&self, welcome: &ServerWelcome) {
+        let capabilities = welcome.capabilities.unwrap_or_default();
+        self.peer_takes_ik.store(capabilities.ik, Ordering::Release);
+        self.peer_takes_early_data.store(capabilities.early_data, Ordering::Release);
+        if let Some(version) =
+            welcome.protocol.filter(|version| ProtocolRange::ours().contains(*version))
+        {
+            self.frame_version.store(version, Ordering::Release);
+        }
+    }
+
     async fn fail_receive(&self, reason: String) -> LinkError {
         self.receive_nonce.store(RECEIVE_FAILED, Ordering::Release);
         let _ = self.inner.close().await;
@@ -456,6 +571,10 @@ impl FrameLink for SecureLink {
 
     fn terminal_control_drain_active(&self) -> bool {
         self.inner.terminal_control_drain_active()
+    }
+
+    fn frame_version(&self) -> u8 {
+        self.frame_version.load(Ordering::Acquire)
     }
 
     async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
@@ -481,6 +600,41 @@ impl FrameLink for SecureLink {
     }
 
     async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
+        if self.welcome_pending.swap(false, Ordering::AcqRel) {
+            // The daemon ends a link it will not serve (a stale generation,
+            // a grant no longer current, a full pending table) without a
+            // word: say which step it ended in, so a resume names it
+            // (`no_welcome`) instead of the plain `link_closed`.
+            let Some(encoded) = self.receive_record().await? else {
+                return Err(LinkError::Transport(
+                    "the daemon closed the link before its welcome".into(),
+                ));
+            };
+            let welcome: ServerWelcome = serde_json::from_slice(&encoded)
+                .map_err(|error| LinkError::Protocol(format!("handshake JSON failed: {error}")))?;
+            self.note_welcome(&welcome);
+            if !welcome.accepted {
+                let _ = self.inner.close().await;
+                return Err(LinkError::Protocol(format!(
+                    "daemon rejected device: {}",
+                    welcome.error.unwrap_or_else(|| "no reason given".into())
+                )));
+            }
+        }
+        self.receive_record().await
+    }
+
+    async fn close(&self) -> Result<(), LinkError> {
+        self.inner.close().await
+    }
+
+    fn closed_by(&self) -> Option<String> {
+        self.inner.closed_by()
+    }
+}
+
+impl SecureLink {
+    async fn receive_record(&self) -> Result<Option<Bytes>, LinkError> {
         let Some(ciphertext) = self.inner.receive().await? else { return Ok(None) };
         if ciphertext.len() > NOISE_MAX_MESSAGE {
             return Err(LinkError::FrameTooLarge {
@@ -522,13 +676,42 @@ impl FrameLink for SecureLink {
         plaintext.truncate(size);
         Ok(Some(Bytes::from(plaintext)))
     }
-
-    async fn close(&self) -> Result<(), LinkError> {
-        self.inner.close().await
-    }
 }
 
 pub async fn initiate_secure_link(
+    link: Box<dyn FrameLink>,
+    config: ClientHandshake,
+) -> Result<SecureLink, CryptoError> {
+    let secure = complete_handshake(link, config).await?;
+    let welcome: ServerWelcome = receive_secure_json(&secure).await?;
+    secure.note_welcome(&welcome);
+    if !welcome.accepted {
+        return Err(CryptoError::Unauthorized(
+            welcome.error.unwrap_or_else(|| "daemon rejected device".into()),
+        ));
+    }
+    Ok(secure)
+}
+
+/// [`initiate_secure_link`] that returns once the Noise handshake is done, without waiting for
+/// the daemon's welcome: the caller's first record rides right behind the last handshake
+/// message, saving a round trip. The welcome is read and checked by the first receive, so a
+/// refusal still fails the link before any answer is handed back. Records sent before then go
+/// only to the pinned daemon key; use it only with `expected_daemon` set and an auth that never
+/// waits on a human (an invitation's welcome can).
+pub async fn initiate_secure_link_pipelined(
+    link: Box<dyn FrameLink>,
+    config: ClientHandshake,
+) -> Result<SecureLink, CryptoError> {
+    if config.expected_daemon.is_none() {
+        return Err(CryptoError::Link("a pipelined handshake needs a pinned daemon key".into()));
+    }
+    let secure = complete_handshake(link, config).await?;
+    secure.welcome_pending.store(true, Ordering::Release);
+    Ok(secure)
+}
+
+async fn complete_handshake(
     link: Box<dyn FrameLink>,
     config: ClientHandshake,
 ) -> Result<SecureLink, CryptoError> {
@@ -548,9 +731,36 @@ pub async fn initiate_secure_link(
         }
         _ => None,
     };
+    let facts = LinkFacts {
+        invitation: psk.is_some(),
+        pinned_peer: config.expected_daemon.is_some(),
+        peer_takes_ik: config.daemon_takes_ik,
+        carries_bearer_secret: grant.is_some(),
+    };
+    let pattern = cmux_braid_session::choose(facts);
+    // The caller fills `early` only for a daemon that offered it; the pattern, the generation and
+    // the bearer secret are checked here, where the hello is built.
+    let early = if cmux_braid_session::may_send_early(facts, config.generation, true) {
+        let mut total = 0_usize;
+        config
+            .early
+            .iter()
+            .take_while(|frame| {
+                total = total.saturating_add(frame.len());
+                total <= EARLY_DATA_MAX_BYTES
+            })
+            .map(|frame| base64::engine::general_purpose::STANDARD.encode(frame))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let prelude = ClientPrelude {
         name: HANDSHAKE_NAME.into(),
-        protocol: REMOTE_PROTOCOL_VERSION,
+        // Make before break: frame at the floor every daemon in range serves, offer the newest.
+        // With one version in the range the prelude stays byte for byte what older builds send.
+        protocol: REMOTE_PROTOCOL_MIN,
+        protocol_max: (REMOTE_PROTOCOL_VERSION > REMOTE_PROTOCOL_MIN)
+            .then_some(REMOTE_PROTOCOL_VERSION),
         auth,
         invitation_id,
         session: config.session,
@@ -558,6 +768,8 @@ pub async fn initiate_secure_link(
         lanes: config.lanes,
         generation: config.generation,
         connection_attempt: config.connection_attempt,
+        // An XX link keeps the prelude an older daemon reads byte for byte.
+        pattern: (pattern == Pattern::Ik).then_some(Pattern::Ik),
     };
     validate_lanes(prelude.lane, &prelude.lanes)?;
     let prelude_bytes = serde_json::to_vec(&prelude).map_err(CryptoError::Json)?;
@@ -570,8 +782,7 @@ pub async fn initiate_secure_link(
     let handshake_phase = async {
         send_bytes(&*link, Bytes::copy_from_slice(&prelude_bytes)).await?;
 
-        let params: NoiseParams =
-            noise_pattern(psk.is_some()).parse().map_err(CryptoError::Noise)?;
+        let params: NoiseParams = pattern.noise_name().parse().map_err(CryptoError::Noise)?;
         let mut builder = snow::Builder::new(params)
             .prologue(&prelude_bytes)
             .map_err(CryptoError::Noise)?
@@ -580,9 +791,28 @@ pub async fn initiate_secure_link(
         if let Some(psk) = psk {
             builder = builder.psk(3, psk).map_err(CryptoError::Noise)?;
         }
+        let hello = serde_json::to_vec(&ClientHello {
+            device_name: config.device_name,
+            resume: config.resume,
+            grant,
+            early,
+        })
+        .map_err(CryptoError::Json)?;
+        // IK is chosen only with a pinned key.
+        if let Some(expected) = config.expected_daemon.filter(|_| pattern == Pattern::Ik) {
+            // `-> e es s ss` with the hello, `<- e ee se`: the daemon's key is the pinned one
+            // by construction, and its proof (msg2 decrypting) arrives with the welcome.
+            builder = builder.remote_public_key(&expected).map_err(CryptoError::Noise)?;
+            let mut handshake = builder.build_initiator().map_err(CryptoError::Noise)?;
+            write_handshake(&*link, &mut handshake, &hello).await?;
+            read_first_handshake(&*link, &mut handshake).await?;
+            let transport =
+                handshake.into_stateless_transport_mode().map_err(CryptoError::Noise)?;
+            return Ok((transport, expected));
+        }
         let mut handshake = builder.build_initiator().map_err(CryptoError::Noise)?;
         write_handshake(&*link, &mut handshake, &[]).await?;
-        read_handshake(&*link, &mut handshake).await?;
+        read_first_handshake(&*link, &mut handshake).await?;
 
         let remote_static = handshake_remote_static(&handshake)?;
         if config.expected_daemon.is_some_and(|expected| expected != remote_static) {
@@ -592,12 +822,6 @@ pub async fn initiate_secure_link(
             });
         }
 
-        let hello = serde_json::to_vec(&ClientHello {
-            device_name: config.device_name,
-            resume: config.resume,
-            grant,
-        })
-        .map_err(CryptoError::Json)?;
         write_handshake(&*link, &mut handshake, &hello).await?;
         let transport = handshake.into_stateless_transport_mode().map_err(CryptoError::Noise)?;
         Ok((transport, remote_static))
@@ -618,14 +842,7 @@ pub async fn initiate_secure_link(
                 return Err(CryptoError::HandshakeTimeout { timeout: config.handshake_timeout });
             }
         };
-    let secure = secure_link(link, transport, remote_static)?;
-    let welcome: ServerWelcome = receive_secure_json(&secure).await?;
-    if !welcome.accepted {
-        return Err(CryptoError::Unauthorized(
-            welcome.error.unwrap_or_else(|| "daemon rejected device".into()),
-        ));
-    }
-    Ok(secure)
+    secure_link(link, transport, remote_static, pattern)
 }
 
 pub async fn accept_secure_link(
@@ -644,52 +861,40 @@ pub(crate) async fn verify_secure_link(
     authenticator: &dyn ServerAuthenticator,
     inbound: InboundAuthEvidence,
 ) -> Result<VerifiedSecureLink, CryptoError> {
-    let prelude_bytes = receive_bytes(&*link).await?;
-    let prelude: ClientPrelude =
-        serde_json::from_slice(&prelude_bytes).map_err(CryptoError::Json)?;
-    if prelude.name != HANDSHAKE_NAME {
-        return Err(CryptoError::BadPrelude("unexpected handshake name".into()));
-    }
-    if prelude.protocol != REMOTE_PROTOCOL_VERSION {
-        return Err(CryptoError::BadPrelude(format!("unsupported protocol {}", prelude.protocol)));
-    }
-    validate_lanes(prelude.lane, &prelude.lanes)?;
-
-    let invitation_secret =
-        match prelude.auth {
-            AuthKind::Invitation => {
-                let id = prelude
-                    .invitation_id
-                    .as_deref()
-                    .ok_or_else(|| CryptoError::BadPrelude("invitation id is required".into()))?;
-                Some(authenticator.invitation_secret(id).await?.ok_or_else(|| {
-                    CryptoError::Unauthorized("unknown or expired invitation".into())
-                })?)
+    // Every failure before this side's first Noise write is answered with a refusal frame naming
+    // it (crypto_refusal.rs), so the client fails with the reason, not a bare closed link.
+    let Opened { prelude, pattern, frame_version, mut handshake, first_payload } =
+        match open_responder(&*link, identity, authenticator).await {
+            Ok(opened) => opened,
+            Err(PreNoiseFailure { error, refusal }) => {
+                if let Some(refusal) = refusal.or_else(|| refusal::refusal_for(&error)) {
+                    refusal::refuse_handshake(link, &refusal, &error.to_string(), true).await;
+                }
+                return Err(error);
             }
-            AuthKind::Enrolled | AuthKind::Carrier | AuthKind::Grant => None,
         };
-
-    let params: NoiseParams =
-        noise_pattern(invitation_secret.is_some()).parse().map_err(CryptoError::Noise)?;
-    let mut builder = snow::Builder::new(params)
-        .prologue(&prelude_bytes)
-        .map_err(CryptoError::Noise)?
-        .local_private_key(identity.private_key())
-        .map_err(CryptoError::Noise)?;
-    if let Some(secret) = &invitation_secret {
-        builder = builder.psk(3, secret).map_err(CryptoError::Noise)?;
-    }
-    let mut handshake = builder.build_responder().map_err(CryptoError::Noise)?;
-    read_handshake(&*link, &mut handshake).await?;
     write_handshake(&*link, &mut handshake, &[]).await?;
-    let hello_payload = read_handshake(&*link, &mut handshake).await?;
+    // IK's `-> e es s ss` carried the hello and `<- e ee se` finished it; XX's hello is message 3.
+    let hello_payload = if pattern == Pattern::Ik {
+        first_payload
+    } else {
+        read_handshake(&*link, &mut handshake).await?
+    };
     let remote_static = handshake_remote_static(&handshake)?;
     let hello: ClientHello = serde_json::from_slice(&hello_payload).map_err(CryptoError::Json)?;
+    if pattern == Pattern::Ik && hello.grant.is_some() {
+        // IK's first message is not forward secret; a grant never rides it.
+        return Err(CryptoError::BadPrelude("a carrier grant needs an XX link".into()));
+    }
+    let early = hello_early(&hello, pattern, prelude.auth, prelude.generation)?;
     let transport = handshake.into_stateless_transport_mode().map_err(CryptoError::Noise)?;
-    let secure = secure_link(link, transport, remote_static)?;
+    let secure = secure_link(link, transport, remote_static, pattern)?;
+    secure.frame_version.store(frame_version, Ordering::Release);
+    let named_protocol = prelude.protocol;
 
     Ok(VerifiedSecureLink {
         link: secure,
+        named_protocol,
         request: AuthRequest {
             mode: prelude.auth,
             invitation_id: prelude.invitation_id,
@@ -706,6 +911,7 @@ pub(crate) async fn verify_secure_link(
         },
         connection_attempt: prelude.connection_attempt,
         resume: hello.resume,
+        early,
     })
 }
 
@@ -724,6 +930,12 @@ pub(crate) async fn authorize_secure_link(
                     daemon_name: Some(grant.daemon_name.clone()),
                     device_id: Some(grant.device_id.clone()),
                     revocation_generation: Some(grant.revocation_generation),
+                    capabilities: Some(Capabilities {
+                        ik: true,
+                        early_data: true,
+                        ..Capabilities::default()
+                    }),
+                    protocol: verified.chosen_protocol(),
                 },
             )
             .await?;
@@ -738,6 +950,8 @@ pub(crate) async fn authorize_secure_link(
                     daemon_name: None,
                     device_id: None,
                     revocation_generation: None,
+                    capabilities: None,
+                    protocol: None,
                 },
             )
             .await;
@@ -749,12 +963,51 @@ pub(crate) async fn authorize_secure_link(
         link: verified.link,
         grant,
         resume: verified.resume,
+        early: verified.early,
         session: verified.request.session,
         lane: verified.request.lane,
         lanes: verified.request.lanes,
         generation: verified.request.generation,
         connection_attempt: verified.connection_attempt,
     })
+}
+
+/// A hello's early data, decoded: only on an IK link of a reconnect with no bearer secret
+/// (`cmux_braid_session::may_send_early`), at most `EARLY_DATA_MAX_BYTES`. Anything else is
+/// refused rather than dropped: a client that sends it is not one this build wrote.
+fn hello_early(
+    hello: &ClientHello,
+    pattern: Pattern,
+    auth: AuthKind,
+    generation: u64,
+) -> Result<Vec<Bytes>, CryptoError> {
+    if hello.early.is_empty() {
+        return Ok(Vec::new());
+    }
+    let facts = LinkFacts {
+        invitation: auth == AuthKind::Invitation,
+        pinned_peer: pattern == Pattern::Ik,
+        peer_takes_ik: pattern == Pattern::Ik,
+        carries_bearer_secret: hello.grant.is_some(),
+    };
+    if !cmux_braid_session::may_send_early(facts, generation, true) {
+        return Err(CryptoError::BadPrelude(
+            "early data rides only an IK resume with no grant or invitation".into(),
+        ));
+    }
+    let mut total = 0_usize;
+    let mut early = Vec::with_capacity(hello.early.len());
+    for frame in &hello.early {
+        let frame = base64::engine::general_purpose::STANDARD
+            .decode(frame)
+            .map_err(|_| CryptoError::BadPrelude("early data is not base64".into()))?;
+        total = total.saturating_add(frame.len());
+        if total > EARLY_DATA_MAX_BYTES {
+            return Err(CryptoError::BadPrelude("early data is over its cap".into()));
+        }
+        early.push(Bytes::from(frame));
+    }
+    Ok(early)
 }
 
 fn validate_lanes(primary: Lane, lanes: &[Lane]) -> Result<(), CryptoError> {
@@ -770,14 +1023,11 @@ fn validate_lanes(primary: Lane, lanes: &[Lane]) -> Result<(), CryptoError> {
     Ok(())
 }
 
-fn noise_pattern(invitation: bool) -> &'static str {
-    if invitation { NOISE_XX_PSK3 } else { NOISE_XX }
-}
-
 fn secure_link(
     inner: Box<dyn FrameLink>,
     transport: snow::StatelessTransportState,
     remote_static: [u8; 32],
+    pattern: Pattern,
 ) -> Result<SecureLink, CryptoError> {
     let link_maximum = inner.maximum_frame_bytes();
     let maximum_plaintext = link_maximum
@@ -793,7 +1043,13 @@ fn secure_link(
         remote_static,
         send_order: tokio::sync::Mutex::new(()),
         send_nonce: AtomicU64::new(0),
+        // The prelude's `protocol`: the version a client frames at before the welcome.
+        frame_version: std::sync::atomic::AtomicU8::new(REMOTE_PROTOCOL_MIN),
         receive_nonce: AtomicU64::new(0),
+        welcome_pending: std::sync::atomic::AtomicBool::new(false),
+        pattern,
+        peer_takes_ik: std::sync::atomic::AtomicBool::new(false),
+        peer_takes_early_data: std::sync::atomic::AtomicBool::new(false),
     })
 }
 
@@ -816,17 +1072,8 @@ async fn read_handshake(
     handshake: &mut snow::HandshakeState,
 ) -> Result<Vec<u8>, CryptoError> {
     let message =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
-    if message.len() > NOISE_MAX_MESSAGE {
-        return Err(CryptoError::PayloadTooLarge(message.len()));
-    }
-    let mut payload = vec![0_u8; NOISE_MAX_MESSAGE];
-    let size = handshake.read_message(&message, &mut payload).map_err(CryptoError::Noise)?;
-    if size > HANDSHAKE_PAYLOAD_MAX {
-        return Err(CryptoError::PayloadTooLarge(size));
-    }
-    payload.truncate(size);
-    Ok(payload)
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
+    read_handshake_message(handshake, &message)
 }
 
 fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32], CryptoError> {
@@ -834,6 +1081,12 @@ fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32],
         .get_remote_static()
         .and_then(|key| key.try_into().ok())
         .ok_or(CryptoError::MissingRemoteStatic)
+}
+
+/// The link ended mid-handshake: [`CryptoError::UnexpectedEof`], naming who ended it when the
+/// transport says ([`FrameLink::closed_by`]: a relay's close code and reason).
+fn handshake_eof<L: FrameLink + ?Sized>(link: &L) -> CryptoError {
+    CryptoError::UnexpectedEof { closed_by: link.closed_by() }
 }
 
 async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoError> {
@@ -845,7 +1098,7 @@ async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoEr
 
 async fn receive_bytes(link: &dyn FrameLink) -> Result<Bytes, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     if encoded.len() > HANDSHAKE_PAYLOAD_MAX {
         return Err(CryptoError::PayloadTooLarge(encoded.len()));
     }
@@ -861,7 +1114,7 @@ async fn receive_secure_json<T: for<'de> Deserialize<'de>>(
     link: &SecureLink,
 ) -> Result<T, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     serde_json::from_slice(&encoded).map_err(CryptoError::Json)
 }
 
@@ -875,7 +1128,11 @@ pub enum CryptoError {
     BadPrelude(String),
     PayloadTooLarge(usize),
     MissingRemoteStatic,
-    UnexpectedEof,
+    /// The link ended before the handshake did; `closed_by` names who ended it when the
+    /// transport says (a relay circuit's close code and reason).
+    UnexpectedEof {
+        closed_by: Option<String>,
+    },
     DaemonKeyMismatch {
         expected: String,
         actual: String,
@@ -890,6 +1147,11 @@ pub enum CryptoError {
     HandshakeTimeout {
         timeout: Duration,
     },
+    /// The client's remote protocol is outside this daemon's range (hq RFD 0224).
+    VersionIncompatible(cmux_remote_protocol::VersionIncompatible),
+    /// The target refused the handshake before Noise finished and said why
+    /// (crypto_refusal.rs); retryable or not as it marked it.
+    Refused(HandshakeRefusal),
 }
 
 impl fmt::Display for CryptoError {
@@ -907,19 +1169,64 @@ impl fmt::Display for CryptoError {
             Self::MissingRemoteStatic => {
                 formatter.write_str("Noise handshake omitted remote static key")
             }
-            Self::UnexpectedEof => formatter.write_str("link closed during handshake"),
+            Self::UnexpectedEof { closed_by: None } => {
+                formatter.write_str("link closed during handshake")
+            }
+            Self::UnexpectedEof { closed_by: Some(who) } => {
+                write!(formatter, "link closed during handshake: {who}")
+            }
             Self::DaemonKeyMismatch { expected, actual } => {
                 write!(formatter, "daemon key mismatch: expected {expected}, got {actual}")
             }
-            Self::Unauthorized(message) => write!(formatter, "authorization failed: {message}"),
+            Self::Unauthorized(message) => {
+                write!(formatter, "authorization failed: {message}")?;
+                match unauthorized_next_step(message) {
+                    Some(step) => write!(formatter, "; {step}"),
+                    None => Ok(()),
+                }
+            }
             Self::HandshakeTimeout { timeout } => write!(
                 formatter,
                 "secure link handshake timed out after {}ms: the endpoint accepted the \
                  connection but never completed the cmux remote handshake",
                 timeout.as_millis()
             ),
+            Self::VersionIncompatible(refusal) => write!(
+                formatter,
+                "{}: {}",
+                refusal.code(),
+                refusal.message("the client", "the daemon")
+            ),
+            Self::Refused(refusal) => {
+                write!(formatter, "the target refused the handshake: {}", refusal.reason)
+            }
         }
     }
 }
 
 impl std::error::Error for CryptoError {}
+
+#[path = "crypto_open.rs"]
+mod open;
+use open::{Opened, PreNoiseFailure, open_responder, read_first_handshake, read_handshake_message};
+
+#[path = "crypto_refusal.rs"]
+pub(crate) mod refusal;
+pub use refusal::HandshakeRefusal;
+
+#[cfg(test)]
+#[path = "crypto_refusal_tests.rs"]
+mod refusal_tests;
+
+#[path = "crypto_next_step.rs"]
+mod next_step;
+use next_step::unauthorized_next_step;
+
+#[cfg(test)]
+#[path = "crypto_next_step_tests.rs"]
+mod next_step_tests;
+
+/// Lockstep: the IK prelude field and welcome offer, read by builds on either side of them.
+#[cfg(test)]
+#[path = "crypto_lockstep_tests.rs"]
+mod lockstep_tests;

@@ -10,11 +10,13 @@ name: iOS E2E
 #
 # No workflow-level path filter on purpose: the route job decides skips so the
 # ios-e2e-status aggregate always reports a deterministic conclusion.
-# The pull_request trigger stays off until the owner approves promotion (see
-# docs/ci/ios-e2e.md). The workflow is dispatchable while infrastructure and
-# the product path are validated.
-# pull_request:
+# Pull requests into feat-cmux-next run it (Leo, 2026-11-14: "ios e2e yes on
+# feat next"); a docs-only diff skips the Mac job in `route`. It stays
+# dispatchable on any branch the `ios-e2e` environment allows.
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    branches: [feat-cmux-next]
   workflow_dispatch:
     inputs:
       backend_only:
@@ -25,8 +27,9 @@ on:
 permissions:
   contents: read
 
-# Trust boundary. Only workflow_dispatch runs this lane, which needs write
-# access. Every job that joins the tailnet or reads a secret runs in the
+# Trust boundary. A dispatch needs write access; a pull request runs the
+# secret-fenced jobs only when its head is in this repository (a fork PR is a
+# neutral skip). Every job that joins the tailnet or reads a secret runs in the
 # `ios-e2e` environment, whose deployment branch policy is the allow-list, and
 # joins with GitHub OIDC against the federated Tailscale identity "cmux iOS E2E
 # protected manual runs" (this workflow, workflow_dispatch, environment
@@ -37,10 +40,12 @@ permissions:
 # (docs/ci/ios-e2e.md#secrets-and-tailnet-identity).
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ios-e2e-pr-{0}', github.event.pull_request.number) || format('ios-e2e-{0}', github.run_id) }}
+  group: ${{ github.event_name == 'pull_request' && format('ios-e2e-pr-{0}', github.event.pull_request.number) || format('ios-e2e-{0}', github.run_id) }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # Deterministic backend name: the macOS job must address the backend while
   # both run, and job outputs only publish when a job completes. run_attempt
   # keeps a rerun from colliding with a not-yet-expired ephemeral node.
@@ -58,14 +63,75 @@ env:
   IROH_RELAY_SHA256: 3d6c37a66f8b21da620f9d83ce4682639aa2de9910bbf1e8e7981cf8478964ea
 
 jobs:
+  ci-infra-overlay:
+    if: ${{ ((github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && vars.IOS_E2E_PR_TAILNET == 'true' && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) || (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-e2e
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  # Full-ci base merge carry (scripts/ci/head_tier.py, full_carry): a full-ci or ready-to-land label on a head that
+  # is only a base merge onto a head whose full run passed carries that run, so route answers false and no e2e job
+  # starts. Its tier is "none" only then; any lookup error, an overlap with the change's own files, a merge with its
+  # own edits, or no full run at the parent leaves it empty and everything runs. vars.CI_FULL_CI_BASE_MERGE_CARRY ==
+  # '0' turns it off.
+  full-carry:
+    name: full-ci base merge carry
+    # Only where a root job below would run on this event: with full-ci (or CI_LAND_FULL_PER_PR, which runs the full
+    # tier on ready-to-land); otherwise those jobs skip anyway and this job's runner decides nothing. The PR
+    # tailnet gate (vars.IOS_E2E_PR_TAILNET) is route's too.
+    if: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && vars.IOS_E2E_PR_TAILNET == 'true' && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ios-e2e/full-carry'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 3
+    env:
+      GH_HTTP_DEADLINE_S: "120"  # head_tier.py reads through gh_http: give up inside timeout-minutes
+    continue-on-error: true
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
+    outputs:
+      tier: ${{ steps.carry.outputs.tier }}
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Full-ci base merge carry
+        id: carry
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          CI_FULL_CI_BASE_MERGE_CARRY: ${{ vars.CI_FULL_CI_BASE_MERGE_CARRY || '1' }}
+          GH_TOKEN: ${{ github.token }}
+        run: if [ -f scripts/ci/head_tier.py ]; then python3 -I scripts/ci/head_tier.py; fi
+
   route:
     # Cheap Linux layer so every PR gets a routed conclusion once the trigger
     # is promoted. The classifier integration remains intentionally explicit.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    # While the repo variable IOS_E2E_PR_TAILNET is not 'true', a pull_request
+    # run could only ever route run_e2e=false, so neither this job nor
+    # ios-e2e-status starts a runner (a job-level `if:` is judged server-side;
+    # both report skipped). RFD 0023 "one router per push": route plus status
+    # cost about 0.54 runner-min per feat-cmux-next PR head and decided
+    # nothing (211 route runs, 237 runner-min in 4 h, 2026-11-21 02:00Z-06:00Z).
+    # With the variable on, both run exactly as before; a dispatch always runs.
+    needs: full-carry
+    if: ${{ (!cancelled() && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (github.event_name != 'pull_request' || vars.IOS_E2E_PR_TAILNET == 'true'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ios-e2e/route'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
-      run_e2e: ${{ steps.decide.outputs.run_e2e }}
-      run_clients: ${{ steps.decide.outputs.run_clients }}
+      run_e2e: ${{ needs.full-carry.outputs.tier == 'none' && 'false' || steps.decide.outputs.run_e2e }}
+      run_clients: ${{ needs.full-carry.outputs.tier == 'none' && 'false' || steps.decide.outputs.run_clients }}
       backend_tag: ${{ steps.decide.outputs.backend_tag }}
       web_changed: ${{ steps.decide.outputs.web_changed }}
     steps:
@@ -73,7 +139,7 @@ jobs:
       # which is most of this job's time and gates the macOS job's start.
       - name: Checkout
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Depth 2 reaches both parents of a PR merge commit, which is all
           # the backend-tag path check needs to diff.
@@ -86,27 +152,47 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BACKEND_ONLY: ${{ inputs.backend_only }}
+          # Off until the Tailscale trust credential behind TS_E2E_OIDC_CLIENT_ID
+          # admits pull_request runs: today it admits only this workflow's
+          # workflow_dispatch, so every PR run's tailnet join was refused 403 and
+          # every PR into feat-cmux-next went red with no base run to compare
+          # (since #42973). Set the repo variable IOS_E2E_PR_TAILNET=true once
+          # the credential is widened.
+          PR_TAILNET: ${{ vars.IOS_E2E_PR_TAILNET }}
         run: |
           set -euo pipefail
           run_clients=true
           if [ "${BACKEND_ONLY:-false}" = "true" ]; then
             run_clients=false
           fi
-          # TODO(ios-e2e): integrate scripts/ci/detect_ci_change_areas.py so
-          # docs-only and unrelated diffs skip the expensive Mac job. Until
-          # then the lane runs in shadow mode when dispatched.
           run_e2e=true
           web_changed=false
           if [ "$EVENT_NAME" = "pull_request" ]; then
             if git rev-parse -q --verify HEAD^2 >/dev/null; then
-              if git diff --name-only HEAD^1 HEAD | grep -Eq '^web/'; then
+              changed=$(git diff --name-only HEAD^1 HEAD)
+              if grep -Eq '^web/' <<<"$changed"; then
                 web_changed=true
+              fi
+              # A diff of only prose and images reaches neither app: skip the
+              # backend and the Mac job (it gates on run_clients alone, so
+              # clear that too); ios-e2e-status still concludes green.
+              app_paths=$(grep -Ev '(\.md$|^docs/|^plans/|^release-notes/|^images/|^art/)' <<<"$changed" || true)
+              if [ -n "$changed" ] && [ -z "$app_paths" ]; then
+                run_e2e=false
+                run_clients=false
               fi
             else
               # Isolate a rebase or detached edge rather than mutating the
               # shared stack when the changed-file diff is unavailable.
               web_changed=true
             fi
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "${PR_TAILNET:-}" != "true" ] && [ "$run_e2e" = "true" ]; then
+            run_e2e=false
+            run_clients=false
+            msg="pull_request runs skip the tailnet jobs until the Tailscale trust credential admits them (repo variable IOS_E2E_PR_TAILNET is not true); dispatch the workflow to run the lane"
+            echo "::notice::$msg"
+            echo "- route: $msg" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ "$web_changed" = "true" ] && [ -n "${PR_NUMBER:-}" ]; then
             backend_tag="ci${PR_NUMBER}"
@@ -129,12 +215,17 @@ jobs:
     # macOS job touches its done-file; the macOS job therefore does not
     # `needs:` it and waits on its health endpoints instead.
     needs: route
-    if: >-
-      success()
-      && needs.route.outputs.run_e2e == 'true'
-      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
-    timeout-minutes: 150
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_e2e == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # The backend needs a fresh host with root and Docker: it starts Postgres in Docker, edits /etc/hosts and
+    # joins the tailnet as a new node. Owned hosts give none of that. They already run Tailscale (run
+    # 46363566973, 2026-11-30), where the tailnet preflight refuses by design, and their run user has neither
+    # the docker group nor sudo. Since 2026-12-04 owned hosts also serve cmux-need-secret and GCP serves
+    # no JIT label, so this job failed there on its first Docker call (run 47393547622: "permission denied
+    # while trying to connect to the docker API"; `sudo: a password is required`). It takes GitHub-hosted
+    # Ubuntu, the one-job label for root / fresh-host jobs (#69303, scripts/ci/check_runs_on_pools.py ONE_JOB_MARK).
+    runs-on: ubuntu-24.04 # ephemeral-required: joins the tailnet as a fresh host, runs Docker and sudo, holds the ios-e2e environment
+    # Outlives the macOS job's 340 (GitHub-hosted jobs stop at 360).
+    timeout-minutes: 355
     environment: ios-e2e
     permissions:
       contents: read
@@ -143,14 +234,30 @@ jobs:
       # Only what the backend runs: a full checkout of this repository is the
       # slowest step otherwise.
       - name: Checkout backend sources
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: |
             workers/iroh-v2
             workers/presence
             scripts/e2e
+          # Cone mode always checks out the repository root's files, the Node pins setup-node
+          # reads below included (tests/test_ci_change_areas.py _pins_a_checkout_has).
           sparse-checkout-cone-mode: true
+
+      # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
+      - name: Is this runner's own Bun package cache warm
+        id: bun-warm
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          d="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}"
+          if [[ "${RESTORE_ON_WARM:-}" != 1 && -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+            echo "warm=true" >> "$GITHUB_OUTPUT"
+            echo "$d is already filled from this runner's earlier jobs; the cache archive is not unpacked over it"
+          fi
+        env:
+          RESTORE_ON_WARM: ${{ vars.CI_BUN_CACHE_RESTORE_WARM }}
 
       # Bun's package cache, not node_modules, and actions/cache, not a sticky
       # disk: a sticky-disk key is repository-wide, so any branch's workflow
@@ -160,6 +267,7 @@ jobs:
       # --frozen-lockfile` checks packages against the lockfile's integrity
       # hashes as it links them from this cache.
       - name: Restore Bun package cache
+        if: steps.bun-warm.outputs.warm != 'true'
         id: bun-cache
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -167,16 +275,28 @@ jobs:
           key: ios-e2e-bun-${{ hashFiles('workers/iroh-v2/bun.lock', 'workers/presence/bun.lock') }}
           restore-keys: ios-e2e-bun-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # wrangler requires Node 22; the runner image ships 20.
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22"
+          node-version-file: .node-version-22
 
       # Postgres's image pull runs behind the installs.
       - name: Install dependencies
@@ -193,7 +313,7 @@ jobs:
           wait "$pull"
 
       - name: Save Bun package cache
-        if: steps.bun-cache.outputs.cache-hit != 'true'
+        if: ${{ (steps.bun-cache.outputs.cache-hit != 'true') && steps.bun-warm.outputs.warm != 'true' && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ~/.bun/install/cache
@@ -225,34 +345,46 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP/iroh-relay" ./iroh-relay
 
       - name: Save iroh-relay archive
-        if: steps.relay-cache.outputs.cache-hit != 'true'
+        if: ${{ (steps.relay-cache.outputs.cache-hit != 'true') && (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/iroh-relay-archive
           key: iroh-relay-${{ env.IROH_RELAY_VERSION }}-${{ env.IROH_RELAY_SHA256 }}
 
-      # A runner that already runs Tailscale (a self-hosted fleet host) would
-      # have its own node re-registered and then logged out by the join below.
-      - name: Refuse a runner that already runs Tailscale
-        run: ./scripts/e2e/require-fresh-tailnet-host.sh
-
-      - name: Join tailnet
-        uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
-        with:
-          oauth-client-id: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
-          audience: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
-          tags: tag:e2e-backend
-          hostname: ${{ env.CMUX_E2E_BACKEND_TAILNET_HOSTNAME }}
+      # Its own userspace tailscaled with its own socket and in-memory state:
+      # the runner host is itself a tailnet node, and joining through the
+      # host's daemon would re-register that node and then log it out.
+      - name: Join tailnet (isolated node)
+        env:
+          TS_OIDC_CLIENT_ID: ${{ vars.TS_E2E_OIDC_CLIENT_ID }}
+          TS_OIDC_AUDIENCE: ${{ vars.TS_E2E_OIDC_AUDIENCE }}
+          TS_TAGS: tag:e2e-backend
+          TS_HOSTNAME: ${{ env.CMUX_E2E_BACKEND_TAILNET_HOSTNAME }}
           # Tailscale SSH server: the macOS job releases this holder as
           # `runner`, the only SSH the ACL grants into tag:e2e-backend.
-          args: --ssh
+          TS_EXTRA_ARGS: --ssh
+        run: ./scripts/e2e/tailnet-join-isolated.sh up
 
+      # The ACL admits Tailscale SSH into tag:e2e-backend as `runner` only, and
+      # the macOS job's release is `ssh runner@... touch` of the done-file that
+      # `backend-up.sh hold` waits for. A two-slot pool VM (runner name ending
+      # -2) runs this job as runner2, so check what the release needs: a local
+      # runner account that can write the done-file where this job sees it.
       - name: Check the SSH login user
         run: |
-          [ "$(id -un)" = runner ] || {
-            echo "::error::[infra-preflight] backend runs as $(id -un); the tailnet ACL admits SSH as runner only"
+          set -euo pipefail
+          job_user="$(id -un)"
+          [ "$job_user" = runner ] && exit 0
+          fail() {
+            echo "::error::[infra-preflight] backend runs as $job_user and $1; the tailnet ACL admits SSH as runner only"
             exit 1
           }
+          id -u runner >/dev/null 2>&1 || fail "this host has no runner account"
+          probe="$(dirname "$CMUX_E2E_BACKEND_DONE_FILE")/e2e-backend-ssh-probe-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          sudo -n -u runner touch "$probe" 2>/dev/null || fail "runner cannot write $(dirname "$probe")"
+          [ -f "$probe" ] || fail "runner's $(dirname "$probe") is not this job's"
+          sudo -n -u runner rm -f "$probe"
+          echo "backend runs as $job_user; runner can write the done-file directory, so the release reaches this hold"
 
       - name: Start per-run backend
         env:
@@ -271,9 +403,9 @@ jobs:
         if: needs.route.outputs.run_clients == 'true'
         # Above the macOS job's own ceiling, so the backend is never the first
         # thing to disappear under a live client.
-        timeout-minutes: 140
+        timeout-minutes: 345
         env:
-          CMUX_E2E_WAIT_TIMEOUT_SECONDS: "8100"
+          CMUX_E2E_WAIT_TIMEOUT_SECONDS: "20400"
         run: ./scripts/e2e/backend-up.sh hold
 
       - name: Upload backend logs
@@ -283,14 +415,17 @@ jobs:
           name: ios-e2e-backend-logs-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-backend/logs
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
-      # Runs after the log upload. Blacksmith runners are ephemeral, but the
-      # job must not rely on that: stop every process and delete the files
+      # Runs after the log upload. The runner host outlives the job: stop every process and delete the files
       # that hold the Stack server key and the per-run keys.
       - name: Stop per-run backend
         if: always()
         run: ./scripts/e2e/backend-up.sh down
+
+      - name: Leave tailnet (isolated node)
+        if: always()
+        run: ./scripts/e2e/tailnet-join-isolated.sh down
 
   mac-ios-e2e:
     # The Mac and simulator share one runner. That removes the runner-to-runner
@@ -299,16 +434,24 @@ jobs:
     # Deliberately not `needs: backend`: the backend holds until this job
     # releases it, so waiting for its completion would deadlock.
     needs: route
-    if: >-
-      success()
-      && needs.route.outputs.run_clients == 'true'
-      && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_IOS || vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    timeout-minutes: 120
+    if: ${{ github.event_name != 'pull_request' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_clients == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # A one-job hosted Mac: the tailnet join needs a fresh host. MACOS_RUNNER_IOS and
+    # MACOS_RUNNER_PR name owned Macs that already run Tailscale, where
+    # require-fresh-tailnet-host.sh fails by design, and the Blacksmith Macs are retired (#68244).
+    # 240 minutes: on the 3-core hosted image with no build cache the helper Rust builds take
+    # 43 minutes and the Mac app build was still running after 55 more when the old 120-minute
+    # ceiling cancelled run 48024282187 (also 47901138144); the simulator build and the test follow.
+    runs-on: macos-26 # ephemeral-required: joins the tailnet as a fresh host; an owned Mac already runs Tailscale (require-fresh-tailnet-host.sh)
+    # A cold "Build and launch Mac app" took 2 h 46 min (run 48049421757) and 3 h 33 min (run
+    # 48159895440: 43 min of helper Rust builds, then xcodebuild 9732 s); at 240 the second was
+    # cancelled before the iOS build started, with no verdict. The build caches below make a warm run
+    # far shorter; 340 still fits a cold one (a 260-minute build, the 10-minute iOS build, the flows).
+    timeout-minutes: 340
     environment: ios-e2e
     permissions:
       contents: read
       id-token: write
+      actions: read  # reload.sh's same-tree cmux-tui run check reads the artifacts runs
     env:
       CMUX_E2E_TAG: ${{ needs.route.outputs.backend_tag }}
       CMUX_IROH_V2_FORCE_RELAY: "1"
@@ -321,7 +464,7 @@ jobs:
       SWIFT_BACKTRACE: interactive=no,timeout=0s,symbolicate=off,color=no
     steps:
       - name: Checkout cmux
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           submodules: recursive
@@ -337,16 +480,26 @@ jobs:
           brew_bin="$(brew --prefix)/bin"
           export PATH="$brew_bin:$PATH"
           echo "$brew_bin" >> "$GITHUB_PATH"
-          if ! command -v axe >/dev/null 2>&1; then
-            brew install cameroncooke/axe/axe
-          fi
-          command -v axe >/dev/null 2>&1 || {
+          # Not the Homebrew tap: its formula's install DSL fails on the
+          # runners' Homebrew (job 132861077367).
+          ./scripts/install-axe-ci.sh || {
             echo "::error::[infra-preflight] axe is missing from the simulator runner"
             exit 1
           }
 
       - name: Ensure iOS simulator runtime
         run: xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+
+      # reload.sh builds the cmux-next web bundles, and build-web-bundles.sh
+      # refuses a bun older than webviews/package.json's devEngines pin. The
+      # Blacksmith macOS image's bun is not that version, so "Build and launch
+      # Mac app" failed with "the cmux-next web bundles need bun 1.4.4 or
+      # newer" (run 46190737696). Pin it here as ci-macos.yml's Mac jobs do.
+      - name: Set up Bun for the cmux-next web bundles
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          no-cache: true
+          bun-version: "1.4.4"
 
       - name: Materialize CI auth profile
         env:
@@ -373,6 +526,13 @@ jobs:
       - name: Refuse a runner that already runs Tailscale
         run: ./scripts/e2e/require-fresh-tailnet-host.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       - name: Join tailnet
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
@@ -381,6 +541,19 @@ jobs:
           tags: tag:ci
           # The macOS install dominated this step (44 s); reuse it across runs.
           use-cache: "true"
+          # Keep the runner's own DNS: with MagicDNS as the system resolver a
+          # hosted macos-26 image resolves no public name, and the app build's
+          # libtailscale fetch failed on "Could not resolve host: github.com"
+          # (run 46603788832, 2026-12-01). Peers are reached by `tailscale ip`
+          # (backend-env.sh hosts, the release below), never by MagicDNS.
+          args: --accept-dns=false
+
+      # --accept-dns=false is not enough on macOS: the action itself sets the
+      # runner's DNS to 100.100.100.100 when the tailnet has MagicDNS, and that
+      # resolver then answers no public name (files.cmux.com unreadable, runs
+      # 46986922167 and 47142737742 stuck in the same-tree wait and cancelled).
+      - name: Give the runner back its own DNS
+        run: ./scripts/ci/macos-tailnet-keep-dns.sh
 
       - name: Point the apps at this run's backend
         run: |
@@ -409,16 +582,15 @@ jobs:
       - name: Boot fresh named simulator
         run: |
           set -euo pipefail
-          # Newest available iOS runtime, then the newest iPhone it supports.
-          # "iPhone" productFamily also lists iPod touch, and the last device
-          # type overall may have no runtime on the image.
-          read -r runtime devtype < <(xcrun simctl list runtimes -j | python3 -c '
-          import json, sys
-          runtimes = [r for r in json.load(sys.stdin)["runtimes"]
-                      if r.get("isAvailable") and r.get("platform") == "iOS"]
-          if not runtimes:
-              sys.exit("no available iOS runtime")
-          runtime = max(runtimes, key=lambda r: [int(x) for x in r["version"].split(".")])
+          # The fleet's pinned iOS runtime when the host has it, else the
+          # newest (scripts/ci/ios_sim_runtime.py --prefer-pin), then the
+          # newest iPhone it supports. "iPhone" productFamily also lists iPod
+          # touch, and the last device type overall may have no runtime on the image.
+          runtimes_json="$(xcrun simctl list runtimes -j)"
+          runtime_id="$(printf '%s' "$runtimes_json" | python3 -I scripts/ci/ios_sim_runtime.py --prefer-pin --runtime-only)"
+          read -r runtime devtype < <(printf '%s' "$runtimes_json" | RUNTIME_ID="$runtime_id" python3 -c '
+          import json, os, sys
+          runtime = next(r for r in json.load(sys.stdin)["runtimes"] if r["identifier"] == os.environ["RUNTIME_ID"])
           phones = [d for d in runtime.get("supportedDeviceTypes", [])
                     if d.get("productFamily") == "iPhone" and d["name"].startswith("iPhone")]
           if not phones:
@@ -433,15 +605,216 @@ jobs:
           echo "CMUX_E2E_SIM_UDID=$udid" >> "$GITHUB_ENV"
           echo "simulator: $udid ($devtype, $runtime)"
 
-      - name: Build and launch Mac app
+      # The app bundles the cmux-tui built from its own tree, which only
+      # cmux-tui-artifacts.yml publishes, and only once per coalesced window on a
+      # busy feat-cmux-next: run 46180311876 waited for tree c380fa48 of
+      # deea1f8e, which no run would publish, and failed. When HEAD's tree is not
+      # published, bundle the newest published tree within 24 h whose
+      # daemon-capabilities.json is HEAD's, as nightly.yml and reload-build.yml
+      # do (older-tree-for-tip.sh; Leo, 2026-11-26: "cant we just accept the
+      # nightly using an older tui version"). No such tree: reload.sh waits for
+      # HEAD's own, as before.
+      - name: Pick the cmux-tui tree to bundle
         run: |
           set -euo pipefail
-          ./scripts/reload.sh \
-            --tag "$CMUX_E2E_TAG" \
-            --launch \
-            --auth-profile agent \
-            --credentials-file "$HOME/.secrets/cmuxterm-dev.env" \
-            --swift-frontend-workaround
+          older_rc=0
+          older="$(bash scripts/cmux-next/older-tree-for-tip.sh)" || older_rc=$?
+          case "$older_rc" in
+            0)
+              key="$(sed -n 's/^key=//p' <<<"$older")"
+              [[ "$key" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cmux-tui tree::older-tree-for-tip.sh printed no key"; exit 1; }
+              echo "::warning title=cmux-tui tree fallback::HEAD's cmux-tui tree is not published; bundling tree $key ($(sed -n 's/^tree_from=//p' <<<"$older")), as the nightly does"
+              echo "CMUX_TUI_TREE_KEY=$key" >> "$GITHUB_ENV"
+              ;;
+            3) echo "HEAD's own cmux-tui tree is published" ;;
+            *) echo "::warning title=cmux-tui tree::no published tree within 24 h with HEAD's daemon-capabilities.json (exit $older_rc); waiting for HEAD's own" ;;
+          esac
+
+      # The cold build was this job's cost: nothing was reused on the hosted image, so every run
+      # compiled the three helper binaries (optchat-chief, cmux-mobile-host, the Screen Sharing
+      # helper) and the whole Debug app from scratch on 3 cores. Restore what earlier runs built, as
+      # reload-build.yml does: the helper binaries, which their build scripts key by their inputs (an
+      # entry for other inputs is never used; the script builds beside it), and the Debug DerivedData,
+      # with tracked-source mtimes derived from blob ids so Xcode recompiles only what changed.
+      - name: Prepare the build caches
+        id: build_cache
+        run: |
+          set -euo pipefail
+          xcode_key="$(xcodebuild -version | awk 'NR == 1 { v = $2 } NR == 2 { b = $3 } END { printf "xcode-%s-%s", v, b }')"
+          runner_key="$(uname -s)-$(sw_vers -productVersion)-$(uname -m)"
+          workspace_key="$(printf '%s' "$GITHUB_WORKSPACE" | shasum -a 256 | cut -c1-12)"
+          # DerivedData and the build database hold absolute paths and one architecture's objects:
+          # never restore them across an Xcode, OS, architecture or checkout path change.
+          prefix="$(printf 'ios-e2e-mac-v1-%s-%s-ws%s' "$xcode_key" "$runner_key" "$workspace_key" | tr -c 'A-Za-z0-9._-' '-')"
+          run_key="run-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          {
+            echo "helpers_prefix=${prefix}-helpers-"
+            echo "helpers_key=${prefix}-helpers-${run_key}"
+            echo "derived_data_prefix=${prefix}-deriveddata-"
+            echo "derived_data_key=${prefix}-deriveddata-$(git rev-parse HEAD)-${run_key}"
+          } >> "$GITHUB_OUTPUT"
+
+          helpers="$GITHUB_WORKSPACE/.ci-helper-cache"
+          mkdir -p "$helpers"
+          {
+            echo "CMUX_NEXT_OPTCHAT_CHIEF_CACHE=$helpers/optchat-chief"
+            echo "CMUX_NEXT_MOBILE_HOST_CACHE=$helpers/cmux-mobile-host"
+            echo "CMUX_NEXT_SCREEN_HELPER_CACHE=$helpers/screen-sharing-helper"
+          } >> "$GITHUB_ENV"
+          # optchat-chief keys its binary by commit unless it is input-keyed, so without this every
+          # push missed. Its input key names the rustc identity, so install the toolchain first and
+          # pin both keys here: rustup installing it mid-build changed the key between the build and
+          # reload.sh's lookup of the binary just built (cmux-next-perf-budgets.yml, run 41154112683).
+          toolchain="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' cmux-tui/rust-toolchain.toml)"
+          arch="$(uname -m)"; [[ "$arch" == aarch64 ]] && arch=arm64
+          # shellcheck source=scripts/lib/rust-targets.sh
+          source scripts/lib/rust-targets.sh
+          if [[ -n "$toolchain" ]] && ensure_rust_toolchain "$toolchain" --profile minimal >/dev/null &&
+            input_key="$(python3 scripts/cmux-next/optchat-chief-input-key.py --archs "$arch" --toolchain "$toolchain")" &&
+            environment_key="$(python3 scripts/cmux-next/optchat-chief-input-key.py --environment --archs "$arch" --toolchain "$toolchain")" &&
+            [[ "$input_key" =~ ^[0-9a-f]{64}$ && "$environment_key" =~ ^[0-9a-f]{64}$ ]]; then
+            {
+              echo "CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1"
+              echo "CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEY=$input_key"
+              echo "CMUX_NEXT_OPTCHAT_CHIEF_ENVIRONMENT_KEY=$environment_key"
+            } >> "$GITHUB_ENV"
+            echo "optchat-chief input key ${input_key:0:16}, environment ${environment_key:0:16}"
+          else
+            echo "::warning title=optchat-chief cache::no input key on this checkout; optchat-chief stays keyed by commit and rebuilds"
+          fi
+
+      - name: Restore the helper binaries
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        env:
+          # A slow cache loses to building, never stalls the job.
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
+        with:
+          path: .ci-helper-cache
+          key: ${{ steps.build_cache.outputs.helpers_key }}
+          restore-keys: ${{ steps.build_cache.outputs.helpers_prefix }}
+
+      - name: Restore the Debug DerivedData
+        id: restore_derived_data
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
+        with:
+          # The build database, compiler outputs and Debug products an incremental build needs;
+          # not SourcePackages, logs or indexes (reload-build.yml's set).
+          path: |
+            .ci-reload-derived-data/Build/Intermediates.noindex
+            .ci-reload-derived-data/Build/Products/Debug
+            .ci-reload-derived-data/ModuleCache.noindex
+            .ci-reload-derived-data/SDKStatCaches.noindex
+          key: ${{ steps.build_cache.outputs.derived_data_key }}
+          restore-keys: ${{ steps.build_cache.outputs.derived_data_prefix }}
+
+      # actions/checkout gives every tracked source a fresh mtime, newer than the restored outputs,
+      # so Xcode would recompile a restored DerivedData as if it were cold. reload-build.yml's
+      # normalization: a stable pre-2020 mtime from each blob id, so an unchanged file keeps its
+      # signature across runs and a changed one gets a new one.
+      - name: Normalize tracked source mtimes for Xcode
+        env:
+          RESTORE_OUTCOME: ${{ steps.restore_derived_data.outcome }}
+          MATCHED_KEY: ${{ steps.restore_derived_data.outputs.cache-matched-key }}
+        run: |
+          set -euo pipefail
+          if [[ "$RESTORE_OUTCOME" != success ]]; then
+            echo "::warning title=DerivedData cache::restore failed ($RESTORE_OUTCOME); building cold"
+            rm -rf .ci-reload-derived-data
+          fi
+          mkdir -p .ci-reload-derived-data
+          echo "DerivedData: ${MATCHED_KEY:-no earlier build restored}"
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          base_seconds = 978_307_200
+          span_seconds = 15 * 365 * 24 * 60 * 60
+          records = subprocess.check_output(
+              ["git", "ls-files", "--recurse-submodules", "--stage", "-z"]
+          ).split(b"\0")
+          normalized = 0
+          for record in records:
+              if not record:
+                  continue
+              metadata, raw_path = record.split(b"\t", 1)
+              mode, object_id, stage = metadata.split()
+              if mode == b"160000" or stage != b"0":
+                  continue
+              path = os.fsdecode(raw_path)
+              if not os.path.lexists(path):
+                  continue
+              digest = object_id.decode("ascii")
+              seconds = base_seconds + int(digest[:12], 16) % span_seconds
+              nanoseconds = int(digest[12:20], 16) % 1_000_000_000
+              mtime_ns = seconds * 1_000_000_000 + nanoseconds
+              os.utime(path, ns=(mtime_ns, mtime_ns), follow_symlinks=False)
+              normalized += 1
+          print(f"normalized {normalized} Git-tracked source mtimes")
+          PY
+
+      - name: Build and launch Mac app
+        id: mac_build
+        # Not DNS: runs 47142737742 and 47255663283 sat in reload.sh's same-tree cmux-tui
+        # wait (up to 2700 s) for a tree whose publisher run was cancelled. The run check
+        # read GitHub unauthenticated from a shared runner IP, got "unknown" and never
+        # failed fast. The token lets it see the ended run; the cap bounds the rest.
+        # The cap is above a cold build: this step took 2 h 46 min and 3 h 33 min on this runner (runs
+        # 48049421757, 48159895440), so a 75-minute cap made every cold run red. A run that restores
+        # the caches above builds only what changed.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_TREE_WAIT_SECONDS: "900"
+          DERIVED_DATA_MATCHED: ${{ steps.restore_derived_data.outputs.cache-matched-key }}
+        timeout-minutes: 260
+        run: |
+          set -euo pipefail
+          derived_data="$GITHUB_WORKSPACE/.ci-reload-derived-data"
+          run_reload() {
+            ./scripts/reload.sh \
+              --tag "$CMUX_E2E_TAG" \
+              --derived-data "$derived_data" \
+              --launch \
+              --auth-profile agent \
+              --credentials-file "$HOME/.secrets/cmuxterm-dev.env" \
+              --swift-frontend-workaround
+          }
+          rc=0
+          run_reload || rc=$?
+          if [[ "$rc" -ne 0 && -n "${DERIVED_DATA_MATCHED:-}" ]]; then
+            # A stale or corrupt restored DerivedData costs one failed attempt, never a red run.
+            echo "::warning title=DerivedData cache::the build from the restored DerivedData failed (exit $rc); retrying once from cold"
+            rm -rf "$derived_data"
+            mkdir -p "$derived_data"
+            rc=0
+            run_reload || rc=$?
+          fi
+          exit "$rc"
+
+      # Saved right after the build, so a red E2E flow still leaves the next run warm. Each save is a
+      # new run-keyed entry the next restore takes as the newest under the prefix.
+      - name: Save the helper binaries
+        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .ci-helper-cache
+          key: ${{ steps.build_cache.outputs.helpers_key }}
+
+      - name: Save the Debug DerivedData
+        if: ${{ !cancelled() && steps.mac_build.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            .ci-reload-derived-data/Build/Intermediates.noindex
+            .ci-reload-derived-data/Build/Products/Debug
+            .ci-reload-derived-data/ModuleCache.noindex
+            .ci-reload-derived-data/SDKStatCaches.noindex
+          key: ${{ steps.build_cache.outputs.derived_data_key }}
 
       - name: Build iOS simulator app
         run: |
@@ -514,7 +887,7 @@ jobs:
           name: ios-e2e-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/e2e-evidence
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Stop tagged Mac app
         if: always()
@@ -537,8 +910,10 @@ jobs:
         # its own bounded wait. The /etc/hosts line goes too.
         if: always()
         run: |
+          # The join keeps the runner's DNS (--accept-dns=false): address the peer by its tailnet IP.
+          backend_ip="$(tailscale ip -4 "$CMUX_E2E_BACKEND_TAILNET_HOSTNAME" 2>/dev/null || true)"
           ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 \
-            "runner@${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}" "touch '${CMUX_E2E_BACKEND_DONE_FILE}'" \
+            "runner@${backend_ip:-$CMUX_E2E_BACKEND_TAILNET_HOSTNAME}" "touch '${CMUX_E2E_BACKEND_DONE_FILE}'" \
             || echo "::warning::[infra-preflight] could not release ${CMUX_E2E_BACKEND_TAILNET_HOSTNAME}; its hold expires at its own bound"
           ./scripts/e2e/backend-env.sh unhosts
 
@@ -554,8 +929,10 @@ jobs:
     # and the Mac job failed. Fork PRs are a neutral skip because secret-fenced
     # jobs cannot run there.
     needs: [route, backend, mac-ios-e2e]
-    if: always()
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux }}
+    # Same tailnet gate as `route` (RFD 0023 "one router per push"): with it
+    # off, a pull_request run starts no runner here either.
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (!cancelled() && (github.event_name != 'pull_request' || vars.IOS_E2E_PR_TAILNET == 'true')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ios-e2e/ios-e2e-status'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Aggregate
@@ -569,6 +946,23 @@ jobs:
           IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           set -euo pipefail
+          needs_verdict() {  # scripts/ci/needs_verdict.py SHELL_RULE, copied verbatim (tests/test_needs_verdict.py)
+            local what=$1 failed="" unjudged="" pair name result; shift
+            for pair in "$@"; do
+              name=${pair%%=*}; result=${pair#*=}
+              if [[ "$name" == *"?" ]]; then name=${name%"?"}; [[ "$result" == skipped ]] && result=success; fi
+              case "${result%%[ :]*}" in
+                success) ;;
+                failure|invalid) failed+=" $name: $result;" ;;
+                *) unjudged+=" $name ${result:-none}," ;;
+              esac
+            done
+            if [[ -n "$failed" ]]; then echo "::error::summary red: $what:${failed%;}"; return 1; fi
+            if [[ -n "$unjudged" ]]; then
+              echo "::error::no verdict: $what:${unjudged%,}; nothing it summarizes was judged: re-run the run"; return 3
+            fi
+            echo "$what: every job passed"
+          }
           {
             echo "### iOS E2E"
             echo "- route: $ROUTE_RESULT (run_e2e=${RUN_E2E:-<unset>}, backend tag=${BACKEND_TAG:-<unset>})"
@@ -578,25 +972,16 @@ jobs:
             echo "- conclusion: neutral skip (fork PR; secret-fenced job cannot run)" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          if [ "$ROUTE_RESULT" != "success" ]; then
-            echo "::error::route job did not succeed ($ROUTE_RESULT)"
-            exit 1
-          fi
-          if [ "$RUN_E2E" != "true" ]; then
-            echo "- conclusion: pass (route skipped the lane)" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          fail=0
-          if [ "$BACKEND_RESULT" != "success" ]; then
-            echo "::error::backend: $BACKEND_RESULT (needed because route said run)"
-            fail=1
-          fi
-          if [ "$RUN_CLIENTS" = "true" ] && [ "$MAC_IOS_RESULT" != "success" ]; then
-            echo "::error::mac-ios-e2e: $MAC_IOS_RESULT (needed because route said run)"
-            fail=1
-          fi
-          if [ "$fail" -ne 0 ]; then
-            echo "- conclusion: FAIL" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          echo "- conclusion: pass" >> "$GITHUB_STEP_SUMMARY"
+          # One verdict over the route, backend and client jobs (scripts/ci/needs_verdict.py): a job that judged nothing
+          # (cancelled, abandoned, skipped though the route said run) is no verdict, never a pass and never this change's red,
+          # and any failure wins. A job the route did not ask for may skip ("job?="); with no route verdict nothing is asked for.
+          backend=backend mac=mac-ios-e2e
+          if [ "$RUN_E2E" != "true" ]; then backend+="?"; mac+="?"; elif [ "$RUN_CLIENTS" != "true" ]; then mac+="?"; fi
+          verdict=0
+          needs_verdict "iOS E2E" "route=$ROUTE_RESULT" "$backend=$BACKEND_RESULT" "$mac=$MAC_IOS_RESULT" || verdict=$?
+          case "$verdict" in
+            0) echo "- conclusion: pass$([ "$RUN_E2E" != "true" ] && echo ' (route skipped the lane)')" ;;
+            3) echo "- conclusion: no verdict" ;;
+            *) echo "- conclusion: FAIL" ;;
+          esac >> "$GITHUB_STEP_SUMMARY"
+          exit "$verdict"

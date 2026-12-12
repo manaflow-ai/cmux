@@ -3,6 +3,7 @@ import AppKit
 import CmuxNextBridge
 import CmuxNextDesign
 @testable import CmuxNextLayout
+@testable import CmuxNextTerminal
 import CmuxNextTestSupport
 import Testing
 
@@ -18,7 +19,12 @@ import Testing
 /// so the program redraws before the tick shows the press (``ReduceMotionKeyResizeGridTests``). It still never waits for
 /// a spring: the next tick shows it, and it asks for that tick.
 ///
-/// The rig's driver is manual: the test steps the one frame tick.
+/// The test ends the key's turn as the main run loop does before it steps the tick: a size drawn ahead goes to Ghostty
+/// in the terminal presenter's pass, a run-loop observer at the end of the key's turn. Since the user's rule
+/// (2026-11-28, superseding RESIZE P0 21) the snap waits for no such pass and no program: the next tick shows it.
+///
+/// The rig's driver is manual: the test ends the key's turn and steps the one frame tick. For its last press it ends no
+/// turn and steps the ticks of the wait's bound.
 @MainActor
 @Suite(.serialized, .closesItsWindows)
 struct KeyResizeReduceMotionKeyTurnTests {
@@ -26,8 +32,11 @@ struct KeyResizeReduceMotionKeyTurnTests {
 
     /// Reduce Motion, then pane animations off: each press moves p2's host at the next frame tick (not in the key's turn,
     /// where its terminal gets its size ahead with its grid), and that one tick shows it all: nothing is left waiting.
+    /// Then one press whose key's turn never ends (no presenter pass comes between the ticks, as when a real key and the
+    /// display tick run in one wake of the main run loop): the snap waits for no pass, so the press shows at the first
+    /// tick.
     @Test(arguments: [true, false])
-    func aPressWithNoSpringMovesThePaneAtTheNextFrameTick(reduceMotion: Bool) throws {
+    func aPressWithNoSpringMovesThePaneAtTheNextFrameTick(reduceMotion: Bool) async throws {
         let rig = Ground.Rig(Ground.column(Ground.pair), focused: "p2")
         defer { rig.close() }
         rig.root.context.reduceMotionOverride = reduceMotion ? true : nil
@@ -37,14 +46,42 @@ struct KeyResizeReduceMotionKeyTurnTests {
         defer { DesignSettings.shared.paneAnimations = paneAnimations }
         try #require(rig.root.context.reduceMotion || !rig.root.context.animatesPaneLayout, "the press would spring")
         let host = try #require(rig.root.context.hosts["p2"])
+        let surfaces = try ["p1", "p2"].map { try PaneContentPolicyTests.surface($0, in: rig) }
         for direction in [LayoutDirection.left, .right, .left] {
             let before = host.frame
             #expect(PaneResize.press("p2", direction, model: rig.model, view: rig.root))
             #expect(host.frame == before, "a \(direction) press with no spring moved p2 in the key's turn, before its terminal had its grid")
             #expect(try rig.screen.frameInput.presentationWaiting, "a \(direction) press with no spring did not wait for the next frame tick")
+            #expect(await Self.endKeyTurn(surfaces), "a \(direction) press's sizes drawn ahead did not go to Ghostty in 1 s of main turns")
+            #expect(host.frame == before, "a \(direction) press with no spring moved p2 before the next frame tick")
             _ = rig.frame()
             #expect(host.frame != before, "a \(direction) press with no spring did not move p2 at the next frame tick (\(before))")
             #expect(!(try rig.screen.frameInput.presentationWaiting), "a \(direction) press with no spring left its presentation waiting after the tick")
         }
+        // No pass comes: nothing is awaited from the press to the last tick, so the main run loop never ends a turn and
+        // the size drawn ahead never goes to Ghostty. The snap must not wait for it.
+        // The frame ticks RESIZE P0 21's snap waited at most for its terminals: a snap that waits again shows within them.
+        let before = host.frame, bound = 4
+        try #require(PaneResize.press("p2", .right, model: rig.model, view: rig.root), "the last press moved nothing")
+        // A press that drew no size ahead would show at the first tick whatever the snap waits for.
+        #expect(surfaces.contains { $0.frameOwnership.pendingAhead != nil }, "the last press drew no size ahead: the snap has nothing to wait for")
+        var ticks = 0
+        while host.frame == before, ticks <= bound {
+            _ = rig.frame()
+            ticks += 1
+        }
+        #expect(host.frame != before && ticks == 1,
+                "a press whose turn's presenter pass never came: p2 moved \(host.frame != before) in \(ticks) frame ticks; it must move at the first")
+    }
+
+    /// The rest of the key's turn, as the main run loop ends it: the presenter's pass before the commit gives Ghostty each
+    /// size drawn ahead. A frame of the last tick still on its way to Ghostty keeps that size for a later pass, so turns
+    /// go on until no size waits to go (at most 1 s). Whether none waits.
+    static func endKeyTurn(_ surfaces: [TerminalSurfaceView]) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        repeat {
+            await TerminalKeyResizeFrameTests.commit()
+        } while surfaces.contains(where: { $0.frameOwnership.pendingAhead != nil }) && ContinuousClock.now < deadline
+        return !surfaces.contains { $0.frameOwnership.pendingAhead != nil }
     }
 }

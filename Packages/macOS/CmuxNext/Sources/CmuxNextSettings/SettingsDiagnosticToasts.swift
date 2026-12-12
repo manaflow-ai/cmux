@@ -13,7 +13,9 @@ import CmuxNextDesign
 /// toast names closes it. An agent or a hand edit that writes the file past
 /// `cmux settings set` no longer fails silently. The app turns it on with
 /// `SettingsController.start(announcingDiagnostics: true)`; Debug Settings
-/// `settings.diagnosticToast` keeps it up until closed or turns it off.
+/// `settings.diagnosticToast` shows it for 12 seconds or until closed. Off by default (Leo
+/// 2026-11-25: "make it stop showing the customization not applied/reviewd and stuff popup
+/// tosts"): the refused value is shown inline at its Settings row, not popped.
 @MainActor
 final class SettingsDiagnosticToasts {
     static let toastID = "settings-diagnostics"
@@ -64,11 +66,26 @@ final class SettingsDiagnosticToasts {
 
     private func showPending() {
         let style = SettingsDiagnosticToastStyle.tunable.value
-        guard style != .off, let first = pending.first, let window = NSApp?.keyWindow ?? NSApp?.mainWindow else { return }
+        guard style != .off, let first = pending.first,
+              let window = Self.window(style: style, key: NSApp?.keyWindow, main: NSApp?.mainWindow,
+                                       ordered: NSApp?.orderedWindows ?? []) else { return }
         shown = show(first, more: pending.count > 1, style: style, in: window)
         notices.announced(pending)
         pending = []
         save()
+    }
+
+    /// The window a notice shows in. The key or main window; while the app is inactive it has neither
+    /// (AppKit reports both as nil), so a notice that stays until closed goes to the frontmost visible
+    /// window that can be main, where the person finds it on coming back. A 12-second toast keeps
+    /// waiting for a key window, since it would run out unseen in the background. Before this, a
+    /// refusal written while cmux was in the background (an agent's edit, the pair-e2e rig launched
+    /// with CMUX_NEXT_NO_ACTIVATE=1) showed nothing until a window became key.
+    static func window(style: SettingsDiagnosticToastStyle, key: NSWindow?, main: NSWindow?,
+                       ordered: [NSWindow]) -> NSWindow? {
+        if let window = key ?? main { return window }
+        guard style == .untilClosed else { return nil }
+        return ordered.first { $0.isVisible && $0.canBecomeMain && !$0.isMiniaturized }
     }
 
     private func save() {
@@ -129,12 +146,12 @@ nonisolated enum SettingsDiagnosticToastStyle: String, Sendable, CaseIterable, T
     static let tunable = Tunable<SettingsDiagnosticToastStyle>.choice(
         "settings.diagnosticToast", SettingsPresentation.tunableSection, "Ignored cmux-next.json values",
         help: "How the app tells the person about a cmux-next.json value this build refuses.",
-        default: .toast, code: "SettingsDiagnosticToastStyle.tunable")
+        default: .off, code: "SettingsDiagnosticToastStyle.tunable")
 }
 
 enum SettingsDiagnosticStrings {
     private static func text(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .module)
+        String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 
     private static func format(_ key: StaticString, _ value: String.LocalizationValue, _ arguments: any CVarArg...) -> String {

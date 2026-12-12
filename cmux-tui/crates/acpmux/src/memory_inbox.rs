@@ -27,6 +27,10 @@ pub const HEADING: &str = "## Learned in chats";
 const MAX_FILE: u64 = 512 * 1024;
 /// The most dismissed facts kept per folder.
 const MAX_DISMISSED: usize = 200;
+/// The most learned facts one wrap-up may offer.
+pub(crate) const WRAP_UP_MAX_LEARNED: usize = 3;
+/// The most characters kept from one learned fact.
+pub(crate) const WRAP_UP_MAX_FACT: usize = 200;
 
 /// The facts a wrap-up's arguments carry: trimmed, one line each, at most three.
 pub fn learned_facts(args: &Value) -> Vec<String> {
@@ -47,7 +51,7 @@ pub fn learned_facts(args: &Value) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(clean_fact)
         .filter(|f| !f.is_empty())
-        .take(crate::acpmux_mcp::WRAP_UP_MAX_LEARNED)
+        .take(WRAP_UP_MAX_LEARNED)
         .collect()
 }
 
@@ -55,7 +59,7 @@ pub fn learned_facts(args: &Value) -> Vec<String> {
 fn clean_fact(fact: &str) -> String {
     let line = fact.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let line = line.trim_start_matches(['-', '*', '•']).trim();
-    line.chars().take(crate::acpmux_mcp::WRAP_UP_MAX_FACT).collect()
+    line.chars().take(WRAP_UP_MAX_FACT).collect()
 }
 
 /// What makes a turn one that taught something: a correction from the person, or a command that
@@ -303,7 +307,26 @@ static WRITING: Mutex<()> = Mutex::new(());
 /// ones added. The file is replaced whole or not at all, never through a link, and never
 /// committed.
 pub fn write(cwd: &Path, rel: &str, facts: &[String]) -> Result<Vec<String>, String> {
+    use cmux_tui_util::retry::{Attempt, Patience};
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    // A file another program writes meanwhile (an editor's save, an agent's append) is read and
+    // merged again, for a few seconds: the person's Accept is never answered "try again".
+    Patience::new(format!("{rel} to stop changing"), REWRITE_WAIT).quiet().run(|| {
+        write_once(cwd, rel, facts).map_err(|e| {
+            if crate::folder_instructions::is_changed_while(&e, rel) {
+                Attempt::Retry(e)
+            } else {
+                Attempt::Fail(e)
+            }
+        })
+    })
+}
+
+/// How long [`write`] reads and merges a file again while it keeps changing.
+const REWRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// One read, merge and replace of [`write`].
+fn write_once(cwd: &Path, rel: &str, facts: &[String]) -> Result<Vec<String>, String> {
     let read = read_stamped(cwd, rel)?;
     let stamp = read.as_ref().map(|(_, stamp)| *stamp);
     let existing = read.map(|(text, _)| text).unwrap_or_default();
@@ -355,8 +378,8 @@ impl Dismissed {
         list.drain(..over);
         if let Ok(bytes) = serde_json::to_vec(&all) {
             let tmp = self.path.with_extension("json.tmp");
-            if std::fs::write(&tmp, bytes).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.path);
+            if crate::home_fs::write(&tmp, bytes).is_ok() {
+                let _ = crate::home_fs::rename(&tmp, &self.path);
             }
         }
     }
@@ -393,6 +416,6 @@ pub fn take(session: &str) -> bool {
     SIGNALS.lock().unwrap_or_else(|e| e.into_inner()).remove(session).is_some_and(|s| s.taught())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "memory_inbox_tests.rs"]
 mod tests;

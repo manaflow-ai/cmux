@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 240
-// Leo 2026-10-28, on the compact model menu: "AND I THINK IT'S ALL SO STUPIDLY SPACED AND STYLED
-// IT'S FUCKING TONKA TOYS". Real Chromium lays the menu out with the pane's styles and holds it to a
+// Leo 2026-10-28, on the compact model menu: "And I think it's all so stupidly spaced and styled
+// it's tonka toys". Real Chromium lays the menu out with the pane's styles and holds it to a
 // native macOS menu's density: 28px rows, 24px submenu rows, 13px chrome type, a small
 // switch, the check centred on its label's line, and no fade-in when it opens.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -8,6 +8,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
+import { MODEL_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("model-menu-density.browser.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -107,7 +108,7 @@ await requireBrowserLane("model-menu-density.browser.test.ts", async () => {
     const page = await opened();
     await page.keyboard.press("Escape");
     await page.locator(".acpmux-quick-menu").waitFor({ state: "detached" });
-    await page.click(".acpmux-model .acpmux-picker-button");
+    await page.click(MODEL_PICKER);
     const shown = await page.$eval(".acpmux-quick-menu", (menu) => ({
       opacity: getComputedStyle(menu).opacity,
       animations: menu.getAnimations({ subtree: false }).length,

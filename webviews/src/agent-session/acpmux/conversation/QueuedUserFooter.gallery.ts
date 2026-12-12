@@ -4,9 +4,14 @@ import type { PlayContext } from "../../../gallery/play";
 import { assistant, chat, user } from "../../../gallery/fixtures/acpmux";
 
 const TEXT = "Use the cache directory for the next run";
+// A finished turn before the running one: its prompt is the sent row the waiting steers measure
+// against. The running turn's prompt sits right over the live "Working for" clock, so its action row
+// is centred in the block gap (conversation.css `.acpmux-row--before-indicator`), not a sent row's gap.
+const earlierTurn = () => [user("Run the tests", 8), assistant("All 42 tests pass.", 7)];
 const snapshot = (steer: "waiting" | "landed" = "waiting") => {
   const state = chat(
     [
+      ...earlierTurn(),
       user("Check the cache", 4),
       assistant("Checking the cache.", 3, { streaming: true }),
       user(TEXT, 1, { steer, steerPromptId: "p-footer-gallery" }),
@@ -19,10 +24,12 @@ const snapshot = (steer: "waiting" | "landed" = "waiting") => {
   };
 };
 // Three waiting steers, oldest first: only the newest offers Send now (#31419), the earlier ones keep
-// Copy, Retry and × on hover; each row's last control ends on its own bubble's right edge.
+// Copy, Retry and × on hover. The three stick together as one group (#61546): the newest's last control
+// ends on its bubble's right edge, the upper ones' controls sit beside their bubbles.
 const stack = () => {
   const state = chat(
     [
+      ...earlierTurn(),
       user("Check the cache", 4),
       assistant("Checking the cache.", 3, { streaming: true }),
       user("Use the cache dir, not tmp", 1.5, { id: "user-steer-1", steer: "waiting", steerPromptId: "p-steer-1" }),
@@ -54,16 +61,35 @@ const checkAligned = (ctx: PlayContext) => {
     }
     return { right: right - bubble.right, top: copy.top - bubble.bottom };
   };
+  // Rows in a group of the person's own messages (#61546): an upper one's actions sit beside its
+  // bubble, bottom-aligned (conversation.css `.acpmux-row--before-own-message`), not under it.
+  const grouped = (row: Element) => row.closest(".acpmux-row--before-own-message") !== null;
   const rows = [...ctx.document.querySelectorAll(".cv-user")].filter((row) => row.querySelector(".cv-user__bubble"));
-  const sent = rows.find((row) => !row.querySelector(".cv-user__pending"));
+  const sent = rows.find(
+    (row) => !row.querySelector(".cv-user__pending") && !grouped(row) && !row.closest(".acpmux-row--before-indicator"),
+  );
   const waiting = rows.filter((row) => row.querySelector(".cv-user__pending"));
   if (!sent || waiting.length === 0) throw new Error("no sent prompt or waiting steer to compare");
   const reference = copyGlyph(sent);
   for (const row of waiting) {
+    if (grouped(row)) {
+      const bubble = row.querySelector(".cv-user__bubble")!.getBoundingClientRect();
+      const actions = row.querySelector(".cv-user__actions")!.getBoundingClientRect();
+      if (actions.right > bubble.left || actions.bottom > bubble.bottom + 1 || actions.top < bubble.top - 1)
+        throw new Error(
+          `a grouped waiting steer's controls are not beside its bubble (controls ${actions.left.toFixed(1)}-${actions.right.toFixed(1)} x ${actions.top.toFixed(1)}-${actions.bottom.toFixed(1)}, bubble ${bubble.left.toFixed(1)} x ${bubble.top.toFixed(1)}-${bubble.bottom.toFixed(1)})`,
+        );
+      continue;
+    }
     const box = copyGlyph(row);
-    if (Math.abs(box.right) > 1) throw new Error("a waiting steer's last control is not on its bubble's right edge");
+    if (Math.abs(box.right) > 1)
+      throw new Error(
+        `a waiting steer's last control is not on its bubble's right edge (${box.right.toFixed(1)} px off)`,
+      );
     if (Math.abs(box.top - reference.top) > 1)
-      throw new Error("a waiting steer's controls are not the sent row's gap under the bubble");
+      throw new Error(
+        `a waiting steer's controls are not the sent row's gap under the bubble (${box.top.toFixed(1)} px, sent ${reference.top.toFixed(1)} px)`,
+      );
   }
 };
 const preview = (gap?: string) => async (ctx: PlayContext) => {
@@ -113,6 +139,27 @@ const checkRest = async (ctx: PlayContext) => {
   for (const send of ctx.document.querySelectorAll<HTMLElement>(".cv-user__send-now"))
     if (getComputedStyle(send.closest(".cv-user__actions")!).opacity !== "1") throw new Error("Send now hides at rest");
 };
+/// G03: the queued row's actions are keyboard reachable. Focus shows the hover group in the room it
+/// keeps hidden, so Send now does not move. `how` says what takes focus: the transcript's row stop
+/// (↑/↓ in the transcript), or Tab onto Send now. `quiet` draws the rejected look (focus shows only
+/// Send now, the group stays hidden) for comparison.
+const QUEUED_ROW = "article.acpmux-user:has(.cv-user__pending)";
+const focusShows =
+  (how: "row" | "send-now", quiet = false) =>
+  async (ctx: PlayContext) => {
+    const getComputedStyle = (element: Element) => ctx.document.defaultView!.getComputedStyle(element);
+    const send = ctx.find({ selector: ".cv-user__send-now" });
+    const before = send.getBoundingClientRect().right;
+    await ctx.focus({ selector: how === "row" ? QUEUED_ROW : ".cv-user__send-now" });
+    const group = ctx.find({ selector: ".cv-user__queued-hover" }) as HTMLElement;
+    if (quiet) {
+      group.style.opacity = "0";
+      return;
+    }
+    await ctx.waitFor(() => getComputedStyle(group).opacity === "1");
+    if (Math.abs(send.getBoundingClientRect().right - before) > 0.5) throw new Error("Send now moved when focus came");
+    checkOrder(ctx);
+  };
 export default agentPaneEntry({
   id: "agent-pane.queued-user-footer",
   title: "Queued user footer",
@@ -138,13 +185,28 @@ export default agentPaneEntry({
       snapshot: snapshot(),
       play: preview("12px"),
     },
+    "focus-row": {
+      note: "Chosen (G03): the keyboard on the queued row (the transcript's row stop) shows Copy, Retry, × and Send now, as hover does; nothing moves.",
+      snapshot: snapshot(),
+      play: focusShows("row"),
+    },
+    "focus-send-now": {
+      note: "Tab onto Send now: the rest of the group shows with it, so × and Copy are one Tab away and visible.",
+      snapshot: snapshot(),
+      play: focusShows("send-now"),
+    },
+    "focus-quiet": {
+      note: "Rejected (the old look): the row has keyboard focus but only Send now shows; Copy and × stay hidden until the pointer comes.",
+      snapshot: snapshot(),
+      play: focusShows("row", true),
+    },
     rest: {
       note: "At rest, as Claude desktop: a waiting steer shows only Send now under its bubble; Copy, Retry and × wait for hover.",
       snapshot: snapshot(),
       play: checkRest,
     },
     stack: {
-      note: "Three waiting steers, oldest first, hovering the newest: Copy, Retry, × then Send now; only the newest offers Send now, and every row ends on its bubble's right edge, the sent row's gap under it.",
+      note: "Three waiting steers, oldest first, hovering the newest: Copy, Retry, × then Send now; only the newest offers Send now and ends on its bubble's right edge, the sent row's gap under it; the upper steers, stuck to it as one group, keep their controls beside their bubbles.",
       snapshot: stack(),
       play: async (ctx) => {
         await ctx.hover({ text: TEXT });

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import CmuxNextHomeModel
 public import Foundation
 
@@ -39,7 +40,7 @@ public nonisolated struct HomeChiefAvatars: Sendable {
 
     /// The app's cache folder for Chief pictures.
     public static var defaultCache: URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let caches = NextSupport.cachesDirectory()
         return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "cmux", isDirectory: true)
             .appendingPathComponent("ChiefAvatarRegistry", isDirectory: true)
     }
@@ -67,27 +68,18 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         await read(chiefs: [chief])[chief]
     }
 
-    /// The header's avatar of Chief `chief`: its picture's bytes, else its text, else the bytes of
-    /// the picture file `fallback` (the chosen pet character). Files are read off the main actor.
-    public func headerAvatar(chief: String, fallback: URL?) async -> (text: String?, picture: Data?) {
-        let avatar: (text: String?, picture: Data?)
+    /// The header's avatar of Chief `chief`: its picture's bytes, else its text. Files are read off the main actor.
+    public func headerAvatar(chief: String) async -> (text: String?, picture: Data?) {
         switch await read(chief: chief) {
-        case .picture(let url)?: avatar = (nil, await Task.detached { try? Data(contentsOf: url) }.value)
-        case .text(let text)?: avatar = (text, nil)
-        case nil: avatar = (nil, nil)
+        case .picture(let url)?: (nil, await Task.detached { try? Data(contentsOf: url) }.value)
+        case .text(let text)?: (text, nil)
+        case nil: (nil, nil)
         }
-        return await Self.orFallback(avatar, fallback)
     }
 
-    /// The header's avatar from a Chief's files alone (a cloud Chief has no registry here), else
-    /// the bytes of `fallback`.
-    public static func headerAvatar(files: HomeChiefFiles, fallback: URL?) async -> (text: String?, picture: Data?) {
-        await orFallback(await Task.detached { files.headerAvatar() }.value, fallback)
-    }
-
-    private static func orFallback(_ avatar: (text: String?, picture: Data?), _ fallback: URL?) async -> (text: String?, picture: Data?) {
-        guard avatar.text == nil, avatar.picture == nil, let fallback else { return avatar }
-        return (nil, await Task.detached { try? Data(contentsOf: fallback) }.value)
+    /// The header's avatar from a Chief's files alone (a cloud Chief has no registry here).
+    public static func headerAvatar(files: HomeChiefFiles) async -> (text: String?, picture: Data?) {
+        await Task.detached { files.headerAvatar() }.value
     }
 
     /// `refs`: the registry's pictures (nil: no registry, or it cannot be reached).
@@ -184,15 +176,9 @@ public nonisolated struct HomeChiefAvatars: Sendable {
     }
 }
 
-/// The media type the registry keeps for `data` (PNG, JPEG, GIF or WebP, at most 1 MiB), from its bytes.
+/// The media type the registry keeps for `data` (PNG, JPEG, GIF or WebP, at most 1 MiB), from its bytes:
+/// Rust's `chief_settings.registryMediaType` (cmux-home-rules `chief_settings/picture.rs`).
 private nonisolated func registryMediaType(of data: Data) -> String? {
-    guard data.count <= 1024 * 1024 else { return nil }
-    let bytes = [UInt8](data.prefix(12))
-    if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "image/png" }
-    if bytes.starts(with: [0xFF, 0xD8, 0xFF]) { return "image/jpeg" }
-    if bytes.starts(with: [0x47, 0x49, 0x46, 0x38]) { return "image/gif" }
-    if bytes.count >= 12, bytes.starts(with: [0x52, 0x49, 0x46, 0x46]), Array(bytes[8..<12]) == [0x57, 0x45, 0x42, 0x50] {
-        return "image/webp"
-    }
-    return nil
+    let request = HomeRules.ChiefPictureBytesRequest(head: data.prefix(12).map(Int.init), length: UInt64(data.count))
+    return try? HomeRules.call("chief_settings.registryMediaType", request) as String?
 }

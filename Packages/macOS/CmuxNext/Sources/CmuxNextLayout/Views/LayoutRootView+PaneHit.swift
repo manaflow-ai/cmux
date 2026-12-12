@@ -14,4 +14,22 @@ extension LayoutRootView {
         guard !frame.isNull, frame.contains(local) else { return nil }
         return (pane, convert(frame, from: view))
     }
+
+    /// Displayed frame of `pane` in this view's coordinates (active screen only).
+    public func frame(of pane: PaneID) -> CGRect? {
+        guard let active = model.activeScreenID, let view = screenViews[active], let rect = view.displayedFrame(of: pane) else { return nil }
+        return convert(rect, from: view)
+    }
+    /// Pane bounds after a keyboard split, before the pane exists; nil when the preview cannot predict it.
+    public func newSplitPaneSize(splitting pane: PaneID, zone: PaneDropZone) -> CGSize? {
+        guard let active = model.activeScreenID, let view = screenViews[active] else { return nil }
+        return view.newSplitPaneSize(splitting: pane, zone: zone)
+    }
+
+    /// Pane content size after inserting a new pane at an existing divider, before the daemon reply.
+    public func newDividerPaneSize(splitting split: SplitID, ratio: Double) -> CGSize? {
+        guard let active = model.activeScreenID, let view = screenViews[active] else { return nil }
+        return view.newDividerPaneSize(splitting: split, ratio: ratio)
+    }
+
 }

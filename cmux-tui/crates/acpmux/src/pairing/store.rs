@@ -15,6 +15,15 @@ pub struct Store {
     pub tickets: Vec<TicketRecord>,
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// This daemon's own pairing origin (`Pairing::origin`), made at its first read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+}
+
+/// An origin when the OS random generator fails: this process's clock and id, unique enough to
+/// keep two daemons' keys apart (`Pairing::app_phone_key`).
+pub(super) fn fallback_origin() -> String {
+    format!("{}-{}", crate::store::now_ms(), std::process::id())
 }
 
 /// One minted ticket.
@@ -79,11 +88,11 @@ impl TicketRecord {
             "role": self.role.as_str(),
             "label": self.label,
             "state": self.state(now_ms).as_str(),
-            "created_at": crate::server::iso(self.created_ms),
-            "expires_at": crate::server::iso(self.expires_ms),
-            "used_at": self.used_ms.map(crate::server::iso),
+            "created_at": crate::clock_text::iso(self.created_ms),
+            "expires_at": crate::clock_text::iso(self.expires_ms),
+            "used_at": self.used_ms.map(crate::clock_text::iso),
             "used_by": self.used_by,
-            "revoked_at": self.revoked_ms.map(crate::server::iso),
+            "revoked_at": self.revoked_ms.map(crate::clock_text::iso),
         })
     }
 }
@@ -103,10 +112,14 @@ pub struct Device {
     pub ticket: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_ms: Option<u64>,
-    /// The person let this machine run chats in Full access (`super::full_access`).
-    /// Off unless set: a record saved before the setting existed reads as off.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub full_access: bool,
+    /// The person's own Full-access choice for this machine (`super::full_access`),
+    /// None until the person sets it. Unset, a `phone` is on and every other role off
+    /// ([`Device::full_access_on`]). Only the person issues a phone's credential
+    /// (`server/pairing.rs` `issue`), so an agent on this machine never gets an
+    /// on-by-default record. A phone record saved before the default changed has no
+    /// field, so it reads as on too; an explicit off is now saved as `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_access: Option<bool>,
 }
 
 impl Device {
@@ -115,18 +128,24 @@ impl Device {
             "id": self.id,
             "name": self.name,
             "role": self.role.as_str(),
-            "created_at": crate::server::iso(self.created_ms),
+            "created_at": crate::clock_text::iso(self.created_ms),
             "ticket_id": self.ticket,
-            "revoked_at": self.revoked_ms.map(crate::server::iso),
-            "full_access": self.full_access,
+            "revoked_at": self.revoked_ms.map(crate::clock_text::iso),
+            "full_access": self.full_access_on(),
         })
+    }
+
+    /// The setting as it stands: the person's choice, else on for a phone and off
+    /// for every other role.
+    pub fn full_access_on(&self) -> bool {
+        self.full_access.unwrap_or(self.role == Role::Phone)
     }
 
     /// Whether the setting covers this record now: a live `client` machine
     /// or `phone` with it on. A read-only or daemon-role record never drives
     /// chats here.
     pub fn grants_full_access(&self) -> bool {
-        self.full_access && self.revoked_ms.is_none() && self.role.drives_chats()
+        self.full_access_on() && self.revoked_ms.is_none() && self.role.drives_chats()
     }
 }
 
@@ -297,7 +316,7 @@ impl Store {
             created_ms: now_ms,
             ticket,
             revoked_ms: None,
-            full_access: false,
+            full_access: None,
         };
         self.devices.push(device.clone());
         Ok(device)
@@ -384,7 +403,7 @@ impl Store {
             ))
             .with_data(json!({"reason": "full_access_role"})));
         }
-        d.full_access = on;
+        d.full_access = Some(on);
         Ok(d.clone())
     }
 

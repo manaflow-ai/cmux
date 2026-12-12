@@ -171,6 +171,34 @@ impl Mux {
         })
     }
 
+    /// `new-frontend-browser-tab {idempotency_key, workspace}`
+    /// (`frontend-browser-tab-workspace-v1`): the keyed creation of a tab in
+    /// a workspace (its first tab when it is empty). The fingerprint names
+    /// the workspace by its public id, which survives a restart.
+    pub(crate) fn new_frontend_browser_tab_in_workspace_keyed_as(
+        self: &Arc<Self>,
+        actor: &Actor,
+        workspace: WorkspaceId,
+        record: FrontendBrowserRecord,
+        key: &str,
+        placement: FrontendTabPlacement,
+    ) -> anyhow::Result<FrontendBrowserTabOutcome> {
+        let workspace_id = self.with_state(|state| {
+            state
+                .workspaces
+                .iter()
+                .find(|item| item.id == workspace)
+                .map(|item| item.public_id.to_string())
+                .with_context(|| format!("unknown workspace {workspace}"))
+        })?;
+        let fingerprint = json!({"workspace": workspace_id, "record": &record});
+        let url = record.url.clone();
+        self.keyed_frontend_browser_tab_with(key, record, fingerprint, |browser_id| {
+            let fields = frontend_browser_fields(browser_id, placement);
+            self.new_browser_tab_in_workspace_with_fields_as(actor, url, workspace, fields)
+        })
+    }
+
     /// `new-frontend-browser-tab {idempotency_key, pane, split}`
     /// (`frontend-browser-tab-split-v1`): the keyed creation of a tab in a
     /// new pane split from `split.pane`. The fingerprint names the split
@@ -184,17 +212,45 @@ impl Mux {
         size: Option<(u16, u16)>,
         key: &str,
     ) -> anyhow::Result<FrontendBrowserTabOutcome> {
-        let pane_id = self.with_state(|state| {
-            state.resource_indexes.pane_ids.get(&split.pane).cloned().context("unknown pane")
+        let (pane_id, around_split) = self.with_state(|state| {
+            let pane_id = state
+                .resource_indexes
+                .pane_ids
+                .get(&split.pane)
+                .cloned()
+                .context("unknown pane")?;
+            let around_split = split
+                .around
+                .map(|around| {
+                    state
+                        .resource_indexes
+                        .split_ids
+                        .get(&around)
+                        .map(ToString::to_string)
+                        .context("unknown split")
+                })
+                .transpose()?;
+            Ok::<_, anyhow::Error>((pane_id, around_split))
         })?;
+        let mut split_fp = json!({
+            "direction": split.direction,
+            "pane_id": &split.pane_id,
+            "split_id": &split.split_id,
+        });
+        if let Some(around_split) = around_split
+            && let Some(obj) = split_fp.as_object_mut()
+        {
+            obj.insert("around_split".into(), Value::String(around_split));
+        }
+        if let Some(sizing) = split.sizing
+            && let Some(obj) = split_fp.as_object_mut()
+        {
+            obj.insert("sizing".into(), Value::String(sizing.as_str().to_string()));
+        }
         let fingerprint = json!({
             "pane": pane_id,
             "record": &record,
-            "split": {
-                "direction": split.direction,
-                "pane_id": &split.pane_id,
-                "split_id": &split.split_id,
-            },
+            "split": split_fp,
         });
         let url = record.url.clone();
         self.keyed_frontend_browser_tab_with(key, record, fingerprint, |browser_id| {
@@ -272,7 +328,7 @@ impl Mux {
             let mut registry =
                 self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             registry.put_frontend_browser(id, &record, Some(&write))?;
-            self.reload_presentation(&registry)?;
+            self.patch_frontend_browser_registered(id, &record, None);
         }
         // A failed keyed creation keeps its rows, so a retry resumes it.
         create(&browser_id).map(KeyedFrontendBrowser::Created)

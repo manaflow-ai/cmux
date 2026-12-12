@@ -1,6 +1,7 @@
 // cmux NEXT action catalog data. Edit by hand: this is the source of truth.
 //! The `NotificationActionCatalog` actions.
 
+use super::args;
 use crate::model::*;
 use crate::text::t;
 
@@ -8,6 +9,50 @@ const GROUP: &str = "NotificationActionCatalog";
 
 #[rustfmt::skip]
 pub static ACTIONS: &[Action] = &[
+    // Brings back every toast kind the person hid with a toast's Don't Show Again (Lawrence 2026-11-12); a
+    // button on Settings > Notifications.
+    Action {
+        id: "toasts.showHidden",
+        group: GROUP,
+        title: t("ActionCatalog", "action.toasts.showHidden", "Show Hidden Toasts Again"),
+        keywords: &["toast", "toasts", "notice", "hidden", "don't show again", "never show", "reset", "restore"],
+        category: "notifications",
+        symbol: "text.bubble",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "action toasts-show-hidden",
+        ..Action::DEFAULT
+    },
+    // The Feed page's native UI ops (feed-page.md 2): the page passes an item id; the item itself is read
+    // from the daemon's feed client, never taken from the caller. Open Feed Item without an item does nothing (the Inbox page is gone).
+    Action {
+        id: "feed.openItem",
+        group: GROUP,
+        title: t("ActionCatalog", "action.feed.openItem", "Open Feed Item"),
+        keywords: &["feed", "inbox", "open", "item"],
+        category: "notifications",
+        symbol: "arrow.up.forward.square",
+        surfaces: KEYBOARD,
+        surface_plan: SurfacePlan { palette: Decision::Exempt("liveInput"), cli: Some(Decision::Exempt("liveInput")), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::FEED_ITEM.optional()],
+        cli_name: "action feed-open-item",
+        ..Action::DEFAULT
+    },
+    // Person-only: it types `gh pr review --approve` or a comment into a terminal, so only the person's own
+    // click or key in the Feed page starts it, never page script.
+    Action {
+        id: "feed.githubAction",
+        group: GROUP,
+        title: t("ActionCatalog", "action.feed.githubAction", "Run a Feed Item's GitHub Action"),
+        keywords: &["feed", "inbox", "github", "pull request", "review", "approve", "comment", "checkout"],
+        category: "notifications",
+        symbol: "arrow.triangle.pull",
+        surfaces: KEYBOARD,
+        surface_plan: SurfacePlan { palette: Decision::Exempt("liveInput"), cli: Some(Decision::Exempt("liveInput")), context_menu_exemption: Some("noTargetSurface"), ..SurfacePlan::DEFAULT },
+        arguments: &[args::FEED_ITEM, args::FEED_GITHUB_ACTION, args::FEED_COMMENT.optional()],
+        cli_name: "action feed-github-action",
+        is_person_only: true,
+        ..Action::DEFAULT
+    },
     Action {
         id: "showNotifications",
         group: GROUP,
@@ -33,6 +78,37 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "action agent-jump-to-next-needing-input",
         main_menu: Some("window"),
         focuses: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "agent.triage.next",
+        group: GROUP,
+        title: t("ActionCatalog", "action.agent.triage.next", "Go to Longest-Waiting Agent"),
+        keywords: &["agent", "triage", "blocked", "waiting", "oldest", "approval", "question", "plan", "needs input", "next"],
+        default_shortcut: Some(Shortcut { key: ";", modifiers: CTRL | CMD }),
+        category: "notifications",
+        symbol: "hourglass",
+        surfaces: PALETTE | KEYBOARD | MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("focusMove")), context_menu_exemption: Some("focusMove"), ..SurfacePlan::DEFAULT },
+        cli_name: "action agent-triage-next",
+        main_menu: Some("window"),
+        focuses: true,
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "agent.triage.answer",
+        group: GROUP,
+        title: t("ActionCatalog", "action.agent.triage.answer", "Allow and Go to Next Agent"),
+        keywords: &["agent", "triage", "allow", "approve", "answer", "permission", "plan", "question", "waiting", "next"],
+        default_shortcut: Some(Shortcut { key: "y", modifiers: CTRL | CMD }),
+        category: "notifications",
+        symbol: "checkmark.bubble",
+        surfaces: PALETTE | KEYBOARD | MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("guiOnly"), ..SurfacePlan::DEFAULT },
+        cli_name: "action agent-triage-answer",
+        main_menu: Some("window"),
+        focuses: true,
+        is_person_only: true,
         ..Action::DEFAULT
     },
     Action {
@@ -218,6 +294,17 @@ pub static ACTIONS: &[Action] = &[
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("noObject"), mcp_exemption: Some("systemChange"), ..SurfacePlan::DEFAULT },
         cli_name: "notification toggle-banners",
+        ..Action::DEFAULT
+    },
+    Action {
+        id: "notifications.allowDesktop",
+        group: GROUP,
+        title: t("ActionCatalog", "action.notifications.allowDesktop", "Allow cmux Notifications"),
+        keywords: &["permission", "allow", "enable", "banner", "desktop", "system", "macos", "notifications", "setup"],
+        category: "notifications",
+        symbol: "bell.badge",
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("ownerVerb")), context_menu_exemption: Some("noObject"), ..SurfacePlan::DEFAULT },
+        cli_name: "action notifications-allow-desktop",
         ..Action::DEFAULT
     },
     Action {

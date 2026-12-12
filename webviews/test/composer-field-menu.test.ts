@@ -55,8 +55,12 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
       );
     });
     await page.waitForSelector(".ui-context-menu [role=menuitem]");
+    // A checked row draws its check (MenuCheckGlyph, an SVG with no text): "✓" marks it here.
     return page.$$eval(".ui-context-menu [role=menuitem], .ui-context-menu [role=menuitemcheckbox]", (rows) =>
-      rows.map((row) => `${row.textContent?.trim()}${row.hasAttribute("disabled") ? " (off)" : ""}`),
+      rows.map(
+        (row) =>
+          `${row.querySelector(".ui-menu-check-glyph") ? "✓" : ""}${row.textContent?.trim()}${row.hasAttribute("disabled") ? " (off)" : ""}`,
+      ),
     );
   };
   const pick = async (page: Page, label: string) => {
@@ -109,7 +113,7 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
         "Select All",
         "Attach Files…",
         "Insert Mention",
-        "✓Scroll to bottom when I send",
+        "✓Scroll to Bottom When I Send",
       ],
       selected: "Rename the retry helper",
       undone: true,
@@ -121,14 +125,26 @@ await requireBrowserLane("composer-field-menu.test.ts", async () => {
 
   test("the composer menu toggles send-to-bottom and keeps its checked state", async () => {
     const page = await stage();
-    expect(await openMenu(page)).toContain("✓Scroll to bottom when I send");
-    await pick(page, "Scroll to bottom when I send");
-    expect(await openMenu(page)).toContain("Scroll to bottom when I send");
-    const toggle = page.getByRole("menuitemcheckbox", { name: "Scroll to bottom when I send" });
+    expect(await openMenu(page)).toContain("✓Scroll to Bottom When I Send");
+    await pick(page, "Scroll to Bottom When I Send");
+    expect(await openMenu(page)).toContain("Scroll to Bottom When I Send");
+    const toggle = page.getByRole("menuitemcheckbox", { name: "Scroll to Bottom When I Send" });
     expect(await toggle.getAttribute("aria-checked")).toBe("false");
-    await pick(page, "Scroll to bottom when I send");
-    expect(await openMenu(page)).toContain("✓Scroll to bottom when I send");
+    await pick(page, "Scroll to Bottom When I Send");
+    expect(await openMenu(page)).toContain("✓Scroll to Bottom When I Send");
     expect(await toggle.getAttribute("aria-checked")).toBe("true");
+    await page.close();
+  });
+
+  // Attachment View (`agentPane.attachmentView`) stays in Settings > Chats and is omitted from the composer right-click menu.
+  test("the composer menu omits Attachments Inline and Attachments at Top", async () => {
+    const page = await stage();
+    const rows = await openMenu(page);
+    expect(rows).toContain("✓Scroll to Bottom When I Send");
+    expect(rows).not.toContain("Attachments Inline");
+    expect(rows).not.toContain("✓Attachments Inline");
+    expect(rows).not.toContain("Attachments at Top");
+    expect(rows).not.toContain("✓Attachments at Top");
     await page.close();
   });
 });

@@ -7,12 +7,11 @@ import Testing
 
 /// Closing a pane's last tab (or the pane) and closing a window
 /// (plans/cmux-next/close-animation/DESIGN.md). The pane leaves its window in the key's turn with
-/// the even sizes the close leaves, so its neighbours spring into its space on one spring (the
-/// split's) from the key's frame; the daemon's echoes change nothing on screen; their terminals
-/// resize their PTYs once, at rest. A window fades out as a whole, then closes once. Reduce Motion
-/// closes at once. Frames step at a fixed 120 Hz dt.
+/// the even sizes the close leaves, so its neighbours take its space in one frame, the first after
+/// the key (`PaneLayoutCommitTests`); the daemon's echoes change nothing on screen. A window fades
+/// out as a whole, then closes once. Frames step at a fixed 120 Hz dt.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct PaneCloseMotionTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }
@@ -79,19 +78,8 @@ struct PaneCloseMotionTests {
             return 240
         }
 
-        var widthIntents: [(ColumnID, Double)] {
-            intents.compactMap { intent in
-                guard case let .setColumnWidth(column, _, width, _, .ended) = intent else { return nil }
-                return (column, width)
-            }
-        }
-
-        var ratioIntents: [(SplitID, Double)] {
-            intents.compactMap { intent in
-                guard case let .setSplitRatio(split, ratio, _, .ended) = intent else { return nil }
-                return (split, ratio)
-            }
-        }
+        var widthIntents: [(ColumnID, Double)] { intents.flatMap(\.endedWidthChanges) }
+        var ratioIntents: [(SplitID, Double)] { intents.flatMap(\.endedRatioChanges) }
 
         func tearDown() { window.closeAfterTest() }
     }
@@ -158,14 +146,18 @@ struct PaneCloseMotionTests {
         #expect(screen.intents.isEmpty)
     }
 
-    /// An accepted close yields to the next snapshot (asked after the close committed): a daemon
-    /// that kept the pane shows it again instead of hiding it for good.
+    /// Pre-settlement snapshots keep hiding the closing pane, while the first snapshot after `settlePaneClose` clears
+    /// the hold so a pane kept by the daemon (concurrent tab add, partial double close, or timeout) is never stuck hidden.
     @Test func aSettledCloseYieldsToTheNextSnapshot() throws {
         let screen = Screen(.splits(Self.row))
         defer { screen.tearDown() }
         let close = try #require(screen.close("p2"))
+        screen.show(Self.row)
+        #expect(screen.model.isClosing("p2"))
+        #expect(screen.model.screens.first?.layout.contains("p2") == false)
         screen.model.settlePaneClose(close)
         screen.show(Self.row)
+        #expect(!screen.model.isClosing("p2"))
         #expect(screen.model.screens.first?.layout.contains("p2") == true)
     }
 
@@ -196,7 +188,7 @@ struct PaneCloseMotionTests {
         LayoutColumn(id: "c2", width: 0.5, root: .leaf("p2")),
     ]
 
-    /// Leo 2026-10-25: "we should never block shit on the tab animation". The right column's only
+    /// Leo 2026-10-25: "we should never block stuff on the tab animation". The right column's only
     /// pane stayed, empty, until the daemon's tree without it came back, while its strip played the
     /// tab's close; it leaves with its column in the key's turn now: the focus goes left, the column
     /// left takes its final width in that turn, and it moves from the key's first frame.
@@ -306,33 +298,6 @@ struct PaneCloseMotionTests {
         print("column close: final target at frame \(finalAt), focus at frame \(focusAt), at rest at frame \(rest) (120 Hz, echo at \(echo))")
         #expect(finalAt == 0, "the final layout waited \(finalAt) frames")
         #expect(focusAt == 0, "the focus waited \(focusAt) frames")
-    }
-
-    // MARK: The spring
-
-    /// A close is a split run backwards: the same spring (`split`, 0.11 s, damping 0.95), about four
-    /// fifths of the way at 50 ms, no visible overshoot, exactly at rest within 0.75 s.
-    @Test(arguments: [SplitAxis.horizontal, .vertical])
-    func aCloseRunsOnTheSplitSpringWithoutOvershootAndLandsExactly(axis: SplitAxis) throws {
-        let screen = Screen(.splits(.split("v", axis: axis, ratio: 0.5, a: .leaf("p1"), b: .leaf("p2"))))
-        defer { screen.tearDown() }
-        let extent: (CGRect) -> CGFloat = { axis == .horizontal ? $0.width : $0.height }
-        let start = extent(try #require(screen.rect("p1")))
-        _ = try #require(screen.close("p2"))
-        let target = try #require(screen.target("p1"))
-        var sizes: [CGFloat] = [], rest: Int?
-        for frame in 1...180 {
-            let moving = screen.step()
-            sizes.append(extent(try #require(screen.rect("p1"))))
-            if rest == nil, !moving { rest = frame }
-        }
-        let travel = extent(target) - start
-        let early = (sizes[Int((0.05 * Self.scale / Self.dt).rounded()) - 1] - start) / travel
-        #expect(early > 0.7 && early < 0.9, "at 50 ms the close is at \(early) of its travel")
-        #expect(zip(sizes, sizes.dropFirst()).allSatisfy { $1 >= $0 - 0.1 }, "the growing pane shrank on its way")
-        #expect(sizes.allSatisfy { $0 <= extent(target) + 0.25 }, "the growing pane overshot: \(sizes.max() ?? 0) > \(extent(target))")
-        #expect(screen.rect("p1") == target)
-        #expect((rest ?? .max) <= Int((0.75 * Self.scale / Self.dt).rounded(.up)), "at rest at frame \(rest.map(String.init) ?? "never")")
     }
 
     // MARK: Terminals

@@ -138,10 +138,72 @@ fn workspace_list_documents_the_machine_argument() {
     let tool = v2_tools::find("workspace_list").expect("workspace_list");
     let schema = tool.input_schema();
     assert_eq!(schema["properties"]["machine"]["type"], "string");
+    assert_eq!(schema["properties"]["pinned"]["type"], "boolean");
     assert!(!schema["required"].as_array().unwrap().contains(&json!("machine")));
     let description = tool.descriptor_json()["description"].as_str().unwrap().to_owned();
     assert!(description.contains("machine_id"), "{description}");
     assert!(
         v2_tools::find("workspace_get").unwrap().input_schema()["properties"]["machine"].is_null()
     );
+}
+
+#[test]
+fn workspace_list_filters_pins_before_paging_and_keeps_sidebar_fields() {
+    let mut backend = fake();
+    backend.resource_result =
+        Some(json!({"id": LOCAL, "name": "Home", "index": 0, "pinned": false}));
+    backend.cloud_machines.as_mut().unwrap()["machines"][0]["workspaces"][1] = json!({
+        "id": "bf156a1d", "name": "workspace-2", "resource_id": "ws_9e2a", "pinned": true,
+        "group_id": "grp_work", "group_name": "Work", "sidebar_position": 3
+    });
+    let mut server = Server::new(backend, None);
+    for args in [
+        json!({"pinned": true, "limit": 1}),
+        json!({"machine": "vm-aaa", "pinned": true, "limit": 1}),
+    ] {
+        let page = call(&mut server, "workspace_list", args);
+        assert_eq!(page["structuredContent"]["total"], 1, "{page}");
+        let listed = items(&page);
+        assert_eq!(listed[0]["pinned"], true);
+        assert_eq!(listed[0]["group_id"], "grp_work");
+        assert_eq!(listed[0]["group_name"], "Work");
+        assert_eq!(listed[0]["sidebar_position"], 3);
+    }
+    let listed =
+        items(&call(&mut server, "workspace_list", json!({"machine": "vm-aaa", "pinned": false})));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["pinned"], false);
+    assert_eq!(
+        call(&mut server, "workspace_list", json!({"machine": "vm-aaa", "pinned": "true"}))["isError"],
+        true
+    );
+}
+
+/// "stop having unreliable machines": a machine missing from an unloaded list, a list with the
+/// app's `last_error`, or a failed read is unread (retryable), never `selector.not_found`.
+#[test]
+fn a_machine_missing_from_a_degraded_list_is_unread_not_gone() {
+    for (name, fake) in [
+        (
+            "unloaded",
+            Fake { cloud_machines: Some(json!({"loaded": false, "machines": []})), ..fake() },
+        ),
+        (
+            "last_error",
+            Fake {
+                cloud_machines: Some(
+                    json!({"loaded": true, "last_error": "HTTP 503", "machines": []}),
+                ),
+                ..fake()
+            },
+        ),
+        ("read failed", Fake { fail_apps: true, ..fake() }),
+    ] {
+        let mut server = Server::new(fake, None);
+        let unread = call(&mut server, "workspace_list", json!({"machine": "vm-aaa"}));
+        assert_eq!(unread["isError"], true, "{name}");
+        let error = &unread["structuredContent"]["error"];
+        assert_eq!(error["code"], "cloud.list_unread", "{name}: {error}");
+        assert_eq!(error["retryable"], true, "{name}");
+    }
 }

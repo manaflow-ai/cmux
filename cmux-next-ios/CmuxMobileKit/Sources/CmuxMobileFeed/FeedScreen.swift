@@ -52,6 +52,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 }
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
             .overlay(alignment: .top) { newPill }
+            #if DEBUG
+            .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
+            #endif
             .background(Color.cmuxMobileBackground)
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
@@ -60,13 +63,20 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 ToolbarItem(placement: .topBarTrailing) { FeedFilterMenu(store: store, clearFailure: $clearFailure, markFailure: $markFailure) }
             }
             .agentChatDestinations()
+            // The next step is the alert's own button: Try Again runs the same request (I37).
             .alert("Couldn't clear notifications", isPresented: Binding(get: { clearFailure != nil }, set: { if !$0 { clearFailure = nil } })) {
-                Button("OK", role: .cancel) {}
+                // retry-prompt-ok: clearing the Mac's notifications again is the person's call (it removes what arrived since).
+                Button("Try Again") { FeedNotificationActions.clearAll(failure: $clearFailure) }
+                    .accessibilityIdentifier("feed.clearAllNotifications.tryAgain")
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(clearFailure ?? "")
             }
             .alert("Couldn't mark notifications as read", isPresented: Binding(get: { markFailure != nil }, set: { if !$0 { markFailure = nil } })) {
-                Button("OK", role: .cancel) {}
+                // retry-prompt-ok: marking every Mac's tabs read again is the person's call (it reads what arrived since).
+                Button("Try Again") { FeedNotificationActions.markAllRead(store, failure: $markFailure) }
+                    .accessibilityIdentifier("feed.markAllRead.tryAgain")
+                Button("Cancel", role: .cancel) {}
             } message: {
                 Text(markFailure ?? "")
             }
@@ -80,6 +90,11 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
                     DemoDirector.shared.post(.feedScroll(toEvent: event))
+                    // CMUX_MOBILE_FEED_SHOT_STACK=<event id>: then opens the stack that event leads.
+                    if let stack = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_STACK"], !stack.isEmpty {
+                        try? await Task.sleep(for: .seconds(1))
+                        DemoDirector.shared.post(.feedStack(event: stack, expanded: true))
+                    }
                 }
             }
             #endif
@@ -169,16 +184,18 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                         .padding(.vertical, 6)
                         // Grows with Dynamic Type: at AX sizes the text and badge stay inside the capsule.
                         .frame(minHeight: 36)
-                        .background(store.filter == filter ? Color.cmuxMobileFillSelected : Color.clear, in: .capsule)
+                        .cmuxMobilePressBackground(store.filter == filter ? Color.cmuxMobileFillSelected : Color.clear, in: .capsule)
                         // 44 pt target around the 36 pt capsule.
                         .frame(minHeight: 44)
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFillInLabel)
                     .accessibilityAddTraits(store.filter == filter ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 20)
+            // 16 pt: the first chip's capsule shares a left edge with the rows' avatars
+            // (FeedRowLayout's avatar x) and the navigation bar's leading button.
+            .padding(.horizontal, 16)
         }
         .scrollIndicators(.hidden)
         .trailingOverflowFade(width: 32)
@@ -198,7 +215,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             } label: {
                 Image(systemName: "xmark").font(.footnote.weight(.semibold)).frame(width: 28, height: 28)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, 16)
@@ -210,7 +227,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     private var newPill: some View {
         let count = list.newAbove + store.unseenNewIDs.count
         // The pill stays through its jump: had it gone at the tap, a second tap on the same spot
-        // reached the row moving under it mid-jump. Its count clears (and it goes) near the top.
+        // reached the row moving under it mid-jump. Its count clears (and it goes) once the top holds.
         if count > 0, !list.atTop || list.jumpingToTop {
             Button {
                 list.scrollToTop()
@@ -223,7 +240,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                     // so a tap on the glass around the text fell through to the row under the pill.
                     .contentShape(.capsule)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressGlass)
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier("feed.newPill")
             .padding(.top, 8)
@@ -234,7 +251,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     /// No events known yet and the Mac has not answered: not "Nothing yet".
     private var connectingState: some View {
         VStack(spacing: 10) {
-            CmuxSpinner()
+            CmuxSpinner(role: .connecting)
             Text("Connecting to your Mac…")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -248,6 +265,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             Image(systemName: store.filter == .all ? "bubble.left.and.text.bubble.right" : "line.3.horizontal.decrease")
                 .font(.system(size: 28))
                 .padding(.bottom, 10)
+                .accessibilityHidden(true)
             Text(store.filter == .all ? "No events" : "No matching events").font(.headline)
             Text(store.filter == .all ? "Agent updates, questions and finished tasks show up here." : "Try another filter.")
                 .font(.subheadline)
@@ -277,7 +295,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         case .feedSwipeAction(let id, let action):
             swipe.demoPerform = (id, action)
             swipe.demoSerial += 1
-        case .feedExpand, .feedReply, .answerQuestion:
+        case .feedExpand, .feedReply, .answerQuestion, .feedStack:
             list.demo(command)
         default:
             break
@@ -285,18 +303,21 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     }
     #endif
 }
-/// The Filter menu: its own view, so the Mac's workspace list (which changes
-/// with every tree update while an agent works: titles, status) re-renders
-/// this menu only, never the Feed's list and its layout.
-private struct FeedFilterMenu: View {
+/// The Filter menu. It reads neither the Feed's items nor the workspaces itself: the
+/// sections that do are their own views, built when the menu shows them, so a busy Mac's
+/// tree updates (titles, status, several a second) and new Feed items never rebuild the
+/// navigation bar's menu, or a toggle per workspace, while the Feed scrolls.
+struct FeedFilterMenu: View {
     @Bindable var store: FeedStore
     /// Why Clear All Notifications failed (the screen's alert).
     @Binding var clearFailure: String?
     /// Why Mark All Notifications as Read failed (the screen's alert).
     @Binding var markFailure: String?
-    @Environment(AppStore.self) private var appStore
 
     var body: some View {
+        #if DEBUG
+        let _ = FeedMenuProbe.shared.menuBodies += 1
+        #endif
         Menu {
             Picker("Show", selection: $store.filter) {
                 ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue) }
@@ -305,40 +326,19 @@ private struct FeedFilterMenu: View {
             // The Mac's Mark All Notifications as Read (NotificationActionCatalog): every Feed
             // event here, and every tab each linked Mac shows unread (`ack-tab-notifications`).
             Section {
-                Button("Mark All Notifications as Read", systemImage: "checkmark.circle") {
-                    store.markAllRead()
-                    guard let mark = FeedRouting.shared.markAllNotificationsRead else { return }
-                    Task {
-                        do { _ = try await mark() } catch {
-                            markFailure = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-                        }
-                    }
-                }
-                .disabled(store.items.allSatisfy(\.isRead) && FeedRouting.shared.markAllNotificationsRead == nil)
-                .accessibilityIdentifier("feed.markAllRead")
+                FeedMarkAllReadButton(store: store, markFailure: $markFailure)
             }
-            if let clear = FeedRouting.shared.clearAllNotifications {
+            if FeedRouting.shared.clearAllNotifications != nil {
                 // The Mac's Clear All Notifications: its notification ledger, as its panel's Clear All.
                 Section {
                     Button("Clear All Notifications", systemImage: "clear", role: .destructive) {
-                        Task {
-                            do { try await clear() } catch {
-                                clearFailure = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
-                            }
-                        }
+                        FeedNotificationActions.clearAll(failure: $clearFailure)
                     }
                     .accessibilityIdentifier("feed.clearAllNotifications")
                 }
             }
             Section("Workspaces") {
-                ForEach(appStore.workspaces) { workspace in
-                    Toggle(workspace.title, isOn: Binding(
-                        get: { !store.mutedWorkspaces.contains(workspace.id) },
-                        set: { on in
-                            if on { store.mutedWorkspaces.remove(workspace.id) } else { store.mutedWorkspaces.insert(workspace.id) }
-                        }
-                    ))
-                }
+                FeedWorkspaceToggles(store: store)
             }
         } label: {
             Label("Filter", systemImage: "line.3.horizontal.decrease")
@@ -347,7 +347,79 @@ private struct FeedFilterMenu: View {
     }
 }
 
+/// Clear All Notifications and Mark All Notifications as Read on the Macs: one path for the
+/// Filter menu's rows and their failure alerts' Try Again. A failure sets `failure`, which the
+/// screen shows as an alert with Try Again (I37: a failure says the next step).
+@MainActor
+enum FeedNotificationActions {
+    @discardableResult
+    static func clearAll(failure: Binding<String?>) -> Task<Void, Never>? {
+        guard let clear = FeedRouting.shared.clearAllNotifications else { return nil }
+        return Task {
+            do { try await clear() } catch {
+                failure.wrappedValue = UserFacingError.message(error)
+            }
+        }
+    }
+
+    @discardableResult
+    static func markAllRead(_ store: FeedStore, failure: Binding<String?>) -> Task<Void, Never>? {
+        store.markAllRead()
+        guard let mark = FeedRouting.shared.markAllNotificationsRead else { return nil }
+        return Task {
+            do { _ = try await mark() } catch {
+                failure.wrappedValue = UserFacingError.message(error)
+            }
+        }
+    }
+}
+
+/// Mark All Notifications as Read, disabled with nothing unread: its own view, reading the
+/// store's `hasUnread` flag (kept with the derived lists), never a scan of every event.
+struct FeedMarkAllReadButton: View {
+    let store: FeedStore
+    @Binding var markFailure: String?
+
+    var body: some View {
+        #if DEBUG
+        let _ = FeedMenuProbe.shared.markAllBodies += 1
+        #endif
+        Button("Mark All Notifications as Read", systemImage: "checkmark.circle") {
+            FeedNotificationActions.markAllRead(store, failure: $markFailure)
+        }
+        .disabled(!store.hasUnread && FeedRouting.shared.markAllNotificationsRead == nil)
+        .accessibilityIdentifier("feed.markAllRead")
+    }
+}
+
+/// One toggle per workspace (mute its events): its own view, so only the open menu reads
+/// the workspaces, which change on every Mac tree update.
+private struct FeedWorkspaceToggles: View {
+    let store: FeedStore
+    @Environment(AppStore.self) private var appStore
+
+    var body: some View {
+        ForEach(appStore.workspaces) { workspace in
+            Toggle(workspace.title, isOn: Binding(
+                get: { !store.mutedWorkspaces.contains(workspace.id) },
+                set: { on in
+                    if on { store.mutedWorkspaces.remove(workspace.id) } else { store.mutedWorkspaces.insert(workspace.id) }
+                }
+            ))
+        }
+    }
+}
+
 #if DEBUG
+/// How often the Feed's filter menu and its Mark All Read button built their bodies (tests: a
+/// Feed change that moves neither the filter, the mutes nor the unread flag builds neither).
+@MainActor
+final class FeedMenuProbe {
+    static let shared = FeedMenuProbe()
+    var menuBodies = 0
+    var markAllBodies = 0
+}
+
 @MainActor
 enum FeedScreenRig {
     static let scroller = FeedAutoScroller(config: FeedStressRig.shared.config)

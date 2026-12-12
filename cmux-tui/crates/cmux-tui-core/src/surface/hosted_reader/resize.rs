@@ -2,6 +2,7 @@
 //! the authoritative replay that replaces the mirror's parser.
 
 use super::*;
+use crate::scrolled_back_anchor::{restore_scrolled_back_anchor, scrolled_back_anchor};
 
 impl HostedReader {
     /// Apply one `Resized` transition: commit the host's geometry.
@@ -88,16 +89,36 @@ impl HostedReader {
         let title = crate::terminal_title::read(&replacement);
         let pwd = replacement.pwd();
         let mut scroll_changed = None;
-        // A resize replays the same title: announce it only when it moved.
+        // A resize replays the same title: announce it only when what a tab
+        // shows of it moved.
         let mut title_moved = false;
         let generation = pty.with_terminal_stream_update(|term| {
             let before = terminal_scroll_position(term);
+            // A replay of the same grid holds the same lines (a legacy host
+            // re-sends one for every viewer size without a request id, also
+            // an unchanged one, and after a cell-metric or kitty-limit change).
+            // A fresh parser starts at the live bottom: a reader scrolled
+            // back would be snapped down with no input of theirs. Keep the
+            // rows the reader was on. The host builds the replay at its own
+            // parser, ahead of this mirror by the output still in flight, so
+            // the distance from the end alone lands that many rows lower
+            // (prod Cloud run 46235291578: top 667 -> 727); the rows' text
+            // finds them again, as the app's remote mirror does.
+            let kept = (!before.1 && (geometry.cols, geometry.rows) == (cols, rows))
+                .then(|| scrolled_back_anchor(term))
+                .flatten();
+            // The replay carries no OSC 133 marks: the shell is where it was.
+            replacement.carry_prompt_phase_from(term);
             *term = replacement;
+            if let Some(anchor) = kept {
+                restore_scrolled_back_anchor(term, &anchor);
+            }
             pty.mouse_encoders.lock().unwrap().sync_from_terminal(term);
             *geometry = next_geometry;
             pty.journal_geometry(next_geometry);
             title_moved =
-                std::mem::replace(&mut *pty.title.lock().unwrap(), title.clone()) != title;
+                crate::terminal_title::store(&mut pty.title.lock().unwrap(), title.clone())
+                    .is_some();
             pty.record_directory(pwd);
             *pty.kitty_graphics_limits.lock().unwrap() = kitty_state.limits;
             self.applied_color_overrides = colors;
@@ -111,7 +132,7 @@ impl HostedReader {
             // Both attach notifications are queued only
             // after the authoritative replay and complete
             // color state have replaced the old parser.
-            pty.broadcast_attach_frame(AttachFrame::ResizedWithColors {
+            let frame = AttachFrame::ResizedWithColors {
                 cols,
                 rows,
                 replay: replay.into(),
@@ -121,7 +142,9 @@ impl HostedReader {
                 // Terminal hosts replay only at a
                 // parser boundary.
                 pending_sequence: Arc::from([]),
-            });
+                history_rows_omitted: None,
+            };
+            pty.broadcast_resized_locked(term, frame);
             pty.render_generation.fetch_add(1, Ordering::AcqRel) + 1
         });
         drop(geometry);
@@ -133,8 +156,8 @@ impl HostedReader {
                 mux.emit_terminal_title(surface.id, title.into());
             }
             mux.emit_terminal_resized(surface.id, cols, rows, None);
-            if let Some((offset, at_bottom)) = scroll_changed {
-                pty.frame_requests.publish_scroll_now(&mux, surface.id, offset, at_bottom);
+            if scroll_changed.is_some() {
+                pty.frame_requests.flush_scroll(&mux, surface.id);
             }
         }
         Flow::Continue

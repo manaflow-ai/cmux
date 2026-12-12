@@ -1,5 +1,8 @@
 //! Journal maintenance: hook delivery dispatch, internal diagnostics, reconnect checkpoints, journal checkpoints and segments, the periodic maintenance worker, and their test hooks.
 
+mod diagnostic_sinks;
+pub(super) use diagnostic_sinks::DiagnosticSinks;
+
 use super::*;
 
 const JOURNAL_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
@@ -13,6 +16,38 @@ const OUTPUT_CLEANUP_SEAL_HOLD_RECORDS: u64 = 65_536;
 /// tick stalls the app's requests (a 12-15 s stall on 2026-10-21 left no
 /// trace of its cause).
 const SLOW_MAINTENANCE_TICK: Duration = Duration::from_millis(500);
+/// How long one slice of the index backfill worker spends filling the kept
+/// reducer records (and kind maps) of segments sealed before sealing wrote
+/// them. A segment decodes in tens of milliseconds on that thread, with no
+/// registry lock; only its commit takes the lock.
+const REDUCER_RECORD_BACKFILL_BUDGET: Duration = Duration::from_millis(200);
+/// How long the index backfill worker waits after the owner starts, so it
+/// never competes with the start's restore.
+const INDEX_BACKFILL_START_DELAY: Duration = Duration::from_secs(30);
+/// The worker's rest between slices: a fifth of a core at most. It keeps
+/// its normal priority because a slice takes the registry lock (a commit,
+/// or a legacy kind backfill slice), and a throttled thread holding it
+/// would stall requests. In the 30 s maintenance tick the backfill took one
+/// 200 ms slice per tick, and a 12M-record registry would have needed most
+/// of a day of uptime; at this pace it takes minutes.
+const INDEX_BACKFILL_PAUSE: Duration = Duration::from_millis(800);
+/// After a failed slice the worker waits this long; after
+/// [`INDEX_BACKFILL_ATTEMPTS`] failures in a row it stops until the next
+/// start.
+const INDEX_BACKFILL_RETRY: Duration = Duration::from_secs(30);
+const INDEX_BACKFILL_ATTEMPTS: u32 = 5;
+/// Segments that need no kept records one backfill plan passes over.
+const REDUCER_RECORD_BACKFILL_SKIP: usize = 256;
+/// Free pages the registry keeps for its next rows (64 MiB of 4096-byte
+/// pages); maintenance returns to the file system only what is free over
+/// them, one step a tick. Sealing frees the pages of the rows it archives
+/// and the next rows reuse them, so a registry in use always has some free:
+/// returning every one meant a vacuum commit on every tick for good (on a
+/// 10.8 GB registry, 2 MiB a minute for hours, about as many WAL bytes),
+/// and a worker that never settled. The reserve is a fixed size, not a
+/// share of the file: it is the headroom between two seals, which follows
+/// the write rate, not the registry's age.
+const JOURNAL_VACUUM_KEPT_FREE_PAGES: u64 = 16_384;
 
 /// How long each step of one maintenance tick took.
 #[derive(Default)]
@@ -55,6 +90,21 @@ impl MaintenanceSteps {
 #[cfg(debug_assertions)]
 const JOURNAL_MAINTENANCE_INTERVAL_TEST_ENV: &str = "CMUX_TUI_TEST_JOURNAL_MAINTENANCE_INTERVAL_MS";
 
+/// Debug builds only: overrides [`INDEX_BACKFILL_START_DELAY`].
+#[cfg(debug_assertions)]
+const INDEX_BACKFILL_DELAY_TEST_ENV: &str = "CMUX_TUI_TEST_INDEX_BACKFILL_DELAY_MS";
+
+fn index_backfill_start_delay() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var(INDEX_BACKFILL_DELAY_TEST_ENV)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        return Duration::from_millis(ms);
+    }
+    INDEX_BACKFILL_START_DELAY
+}
+
 fn journal_maintenance_interval() -> Duration {
     #[cfg(debug_assertions)]
     if let Some(ms) = std::env::var(JOURNAL_MAINTENANCE_INTERVAL_TEST_ENV)
@@ -75,6 +125,11 @@ struct ControlState {
     /// The worker sleeps until the journal changes: only then does a commit
     /// notify it, so commits never wake it while it waits out an interval.
     waiting_for_change: bool,
+    /// Why the last tick was deferred, while every tick since has been deferred for that
+    /// reason: it is logged when it changes, not on each tick.
+    deferred: Option<String>,
+    /// Deferrals logged so far (a test reads it).
+    deferrals_logged: u64,
 }
 
 /// The worker's stop signal and its "the registry changed" wake. The mux owns
@@ -104,9 +159,45 @@ impl JournalMaintenanceControl {
         }
     }
 
+    /// Notes that a tick was deferred for `reason`. True when the reason is new: the first
+    /// deferred tick, or another reason than the tick before. A session that stays over a
+    /// limit is deferred on every tick (each 30 s) for the same reason, which then fills the
+    /// log with one line for each tick and says nothing new.
+    fn note_deferred(&self, reason: &str) -> bool {
+        let mut state = self.lock();
+        if state.deferred.as_deref() == Some(reason) {
+            return false;
+        }
+        state.deferred = Some(reason.to_string());
+        state.deferrals_logged = state.deferrals_logged.saturating_add(1);
+        true
+    }
+
+    /// A tick ran to its end: the next deferral is logged, whatever its reason.
+    fn note_not_deferred(&self) {
+        self.lock().deferred = None;
+    }
+
+    #[cfg(test)]
+    pub(super) fn deferrals_logged(&self) -> u64 {
+        self.lock().deferrals_logged
+    }
+
     fn stop(&self) {
         self.lock().stopped = true;
         self.changed.notify_all();
+    }
+
+    /// Waits `timeout` unless stopped first; false once stopped.
+    fn rest(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.lock();
+        while !state.stopped {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else { break };
+            state =
+                self.changed.wait_timeout(state, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        !state.stopped
     }
 
     /// Blocks until the journal changed since the last tick started, or
@@ -153,7 +244,8 @@ enum TickOutcome {
 /// The journal maintenance worker of a persistent session: a tick bounds and
 /// scans the mutation ledgers, migrates a legacy registry to incremental
 /// auto-vacuum, takes a checkpoint after enough new records, seals bounded
-/// segments up to the latest checkpoint, and returns free pages. Ticks are
+/// segments up to the latest checkpoint, and returns the free pages over
+/// [`JOURNAL_VACUUM_KEPT_FREE_PAGES`], one bounded step a tick. Ticks are
 /// at least one interval apart. Once a tick finds nothing left to do, the
 /// worker sleeps until the journal changes, so an idle daemon does not wake
 /// for maintenance (it used to tick every 30 s for good); the ledger scan
@@ -161,6 +253,8 @@ enum TickOutcome {
 pub(super) struct JournalMaintenance {
     control: Arc<JournalMaintenanceControl>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// The index backfill worker ([`run_index_backfill`]).
+    backfill: Option<std::thread::JoinHandle<()>>,
 }
 
 impl JournalMaintenance {
@@ -183,21 +277,75 @@ impl JournalMaintenance {
                         return;
                     }
                     let Some(mux) = weak_mux.upgrade() else { return };
+                    // Not demoted: a tick holds the workspace registry lock (the auto-vacuum migration, a full
+                    // VACUUM) that layout commits take, so a lowered holder would delay the resize reply under
+                    // load. It keeps the thread's own QoS, as before cmux-interactivity.
                     outcome = mux.run_journal_maintenance(&mut ledgers);
+                    // A tick runs 30 s or more after the last request, past
+                    // the quiet trim it armed: arm it again, or the pages the
+                    // checkpoint and sealing freed stay with the process.
+                    cmux_tui_platform::malloc_quiet_trim::note_activity();
                 }
             },
         )?;
-        Ok(Self { control, thread: Some(thread) })
+        let backfill_control = control.clone();
+        let weak_mux = Arc::downgrade(mux);
+        let backfill = std::thread::Builder::new()
+            .name("cmux-journal-index-backfill".into())
+            .spawn(move || run_index_backfill(&weak_mux, &backfill_control))?;
+        Ok(Self { control, thread: Some(thread), backfill: Some(backfill) })
     }
 
     pub(super) fn stop(mut self) {
         self.control.stop();
-        if let Some(thread) = self.thread.take() {
-            // The last `Arc<Mux>` can drop on the worker itself; it must not
+        for thread in [self.thread.take(), self.backfill.take()].into_iter().flatten() {
+            // The last `Arc<Mux>` can drop on a worker itself; it must not
             // join its own thread.
             if thread.thread().id() != std::thread::current().id() {
                 let _ = thread.join();
             }
+        }
+    }
+}
+
+/// The owner's index backfill: the seal-time indexes (kind maps and kept
+/// reducer records) of segments sealed before a build wrote them, filled a
+/// segment at a time while the owner serves, at most a fifth of a core, from
+/// a durable cursor, so a stopped daemon resumes where it was. Without
+/// them every reducer version bump decodes every such segment again
+/// (17.5 s at 3M records; the kind read with them takes 0.4 s). It ends
+/// when nothing is left, and starts again at the next owner start.
+fn run_index_backfill(weak_mux: &Weak<Mux>, control: &JournalMaintenanceControl) {
+    if !control.rest(index_backfill_start_delay()) {
+        return;
+    }
+    let mut failures = 0;
+    loop {
+        let outcome = {
+            let Some(mux) = weak_mux.upgrade() else { return };
+            // Not demoted, like the tick: a slice holds the workspace registry lock layout commits take.
+            if mux.journal_maintenance_paused() { Ok(true) } else { mux.run_index_backfill_slice() }
+        };
+        // Same as a maintenance tick: the slices' freed pages are trimmed
+        // once they stop (slices 800 ms apart keep postponing it).
+        cmux_tui_platform::malloc_quiet_trim::note_activity();
+        let rest = match outcome {
+            Ok(false) => return,
+            Ok(true) => {
+                failures = 0;
+                INDEX_BACKFILL_PAUSE
+            }
+            Err(error) => {
+                failures += 1;
+                eprintln!("cmux-tui: journal index backfill deferred: {error:#}");
+                if failures >= INDEX_BACKFILL_ATTEMPTS {
+                    return;
+                }
+                INDEX_BACKFILL_RETRY
+            }
+        };
+        if !control.rest(rest) {
+            return;
         }
     }
 }
@@ -226,7 +374,7 @@ impl Mux {
         Ok(())
     }
 
-    pub(super) fn stop_journal_maintenance(&self) {
+    pub(crate) fn stop_journal_maintenance(&self) {
         let maintenance =
             self.journal_maintenance.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(maintenance) = maintenance {
@@ -255,12 +403,13 @@ impl Mux {
     pub(super) fn journal_maintenance_paused(&self) -> bool {
         self.shutting_down.load(Ordering::Acquire)
             || self.journal_retention.teardown_active()
-            || self.control_clients.daemon_handoff_in_progress()
+            || self.clients.daemon_handoff_in_progress()
     }
 
     /// One tick; [`TickOutcome::Settled`] only when nothing is left: the
     /// ledgers are within their bounds, no migration, checkpoint or seal is
-    /// due, and no free page waits for the incremental vacuum.
+    /// due, and the free pages over [`JOURNAL_VACUUM_KEPT_FREE_PAGES`] are
+    /// less than one step of the incremental vacuum.
     fn run_journal_maintenance(
         &self,
         ledgers: &mut ledger_maintenance::LedgerMaintenance,
@@ -315,13 +464,14 @@ impl Mux {
             if !pending_seal
                 && head.saturating_sub(checkpoint_source) < JOURNAL_MAINTENANCE_CHECKPOINT_RECORDS
             {
+                let pruned = self.prune_journal_checkpoints(&mut steps);
                 let pages_remain = steps.time("incremental_vacuum", || {
                     self.workspace_registry
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .incremental_journal_vacuum()
+                        .incremental_journal_vacuum(JOURNAL_VACUUM_KEPT_FREE_PAGES)
                 })?;
-                return Ok(if pages_remain {
+                return Ok(if pages_remain || pruned {
                     TickOutcome::WorkRemains
                 } else {
                     TickOutcome::Settled
@@ -334,7 +484,7 @@ impl Mux {
                 let checkpoint_key = format!("auto_checkpoint_{head}");
                 steps
                     .time("checkpoint", || {
-                        self.create_journal_checkpoint("journal-maintenance", &checkpoint_key)
+                        self.create_journal_boundary("journal-maintenance", &checkpoint_key)
                     })?
                     .checkpoint
                     .source_sequence
@@ -367,11 +517,12 @@ impl Mux {
                 }
                 sealed_through = commit.through_sequence;
             }
+            self.prune_journal_checkpoints(&mut steps);
             steps.time("incremental_vacuum", || {
                 self.workspace_registry
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .incremental_journal_vacuum()
+                    .incremental_journal_vacuum(JOURNAL_VACUUM_KEPT_FREE_PAGES)
             })?;
             // A checkpoint or seal changed the journal: the next tick checks
             // again, and settles once there is nothing left.
@@ -382,13 +533,27 @@ impl Mux {
             self.report_internal_diagnostic(report);
         }
         match result {
-            Ok(TickOutcome::Settled) if !ledgers_remain => TickOutcome::Settled,
-            Ok(_) => TickOutcome::WorkRemains,
+            Ok(outcome) => {
+                self.journal_maintenance_control.note_not_deferred();
+                if outcome == TickOutcome::Settled && !ledgers_remain {
+                    TickOutcome::Settled
+                } else {
+                    TickOutcome::WorkRemains
+                }
+            }
             Err(error) => {
-                eprintln!("cmux-tui: journal maintenance deferred: {error:#}");
-                self.report_internal_diagnostic(
-                    "journal maintenance deferred; checkpoint maintenance will retry",
-                );
+                // Said when it starts and when its reason changes, not on each tick: the
+                // tick is tried again each 30 s for as long as its cause stays.
+                let reason = format!("{error:#}");
+                if self.journal_maintenance_control.note_deferred(&reason) {
+                    eprintln!(
+                        "cmux-tui: journal maintenance deferred: {reason} (tried again on \
+                         each tick; not logged again while the reason is the same)"
+                    );
+                    self.report_internal_diagnostic(
+                        "journal maintenance deferred; checkpoint maintenance will retry",
+                    );
+                }
                 TickOutcome::WorkRemains
             }
         }
@@ -396,6 +561,140 @@ impl Mux {
 }
 
 impl Mux {
+    /// One slice of the index backfill ([`run_index_backfill`]): a slice of
+    /// a legacy kind backfill that started and never finished (until it
+    /// does, kind reads trust no map it may have left partial), then one of
+    /// the kept reducer records, which also maps segments sealed before
+    /// kind maps. True while either has work left.
+    pub(super) fn run_index_backfill_slice(&self) -> anyhow::Result<bool> {
+        let legacy = self
+            .workspace_registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .continue_legacy_kind_backfill()?;
+        let records = self.backfill_sealed_reducer_records()?;
+        let packs = self.pack_legacy_reducer_records()?;
+        Ok(legacy || records || packs)
+    }
+
+    /// One bounded slice of the move of an older build's kept reducer
+    /// records into packs (`session_journal::reducer_records`): a segment's
+    /// rows are read on a connection of the move's own, written as one pack,
+    /// and then deleted a few rows at a time, each write one short hold of
+    /// the registry lock. It needs no cursor: the oldest row left says where
+    /// it is. True while rows remain.
+    pub(super) fn pack_legacy_reducer_records(&self) -> anyhow::Result<bool> {
+        use crate::workspace_registry::session_journal::reducer_records::{
+            ReducerRecordPackStep, prepare_reducer_record_pack,
+        };
+        // The cleanup rebuilds every segment under a new id.
+        if self.output_cleanup_pending() {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        let mut reader = None;
+        let mut wrote = false;
+        let remains = loop {
+            if started.elapsed() >= REDUCER_RECORD_BACKFILL_BUDGET {
+                break true;
+            }
+            let step = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .plan_reducer_record_pack()?;
+            match step {
+                ReducerRecordPackStep::Done => break false,
+                ReducerRecordPackStep::Delete { segment_id, first } => {
+                    self.workspace_registry
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .delete_packed_reducer_rows(&segment_id, first)?;
+                }
+                ReducerRecordPackStep::Pack { segment_id, first } => {
+                    if reader.is_none() {
+                        let path = self
+                            .workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .session_journal_database_path()
+                            .context("the reducer record packs need a persistent session")?;
+                        reader = Some(crate::workspace_registry::open_registry_database_read_only(
+                            &path,
+                        )?);
+                    }
+                    let Some(reader) = reader.as_ref() else { continue };
+                    if let Some(prepared) = prepare_reducer_record_pack(reader, segment_id, first)?
+                    {
+                        self.workspace_registry
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .commit_reducer_record_pack(prepared)?;
+                    }
+                }
+            }
+            wrote = true;
+        };
+        if wrote {
+            self.request_registry_flush();
+        }
+        Ok(remains)
+    }
+
+    /// One bounded slice of the backfill of kept reducer records
+    /// (`session_journal::reducer_records`): segments sealed before sealing
+    /// kept them are decoded off the registry lock, a segment at a time,
+    /// for about [`REDUCER_RECORD_BACKFILL_BUDGET`]. The cursor is durable,
+    /// so a stopped daemon resumes where it was. Never at start: until a
+    /// segment is filled, a kind-scoped read decodes it as before. True
+    /// while segments remain. What the slice committed (kept records and
+    /// cursor moves) is flushed: no request answer follows to flush it, and
+    /// an idle daemon would leave the whole backfill in the WAL.
+    pub(super) fn backfill_sealed_reducer_records(&self) -> anyhow::Result<bool> {
+        let remains = self.backfill_sealed_reducer_records_slice();
+        self.request_registry_flush();
+        remains
+    }
+
+    fn backfill_sealed_reducer_records_slice(&self) -> anyhow::Result<bool> {
+        use crate::workspace_registry::session_journal::reducer_records::ReducerRecordBackfillStep;
+        // The cleanup rebuilds every segment under a new id; rows written
+        // now would be dropped with the old ones.
+        if self.output_cleanup_pending() {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        let mut reader = None;
+        while started.elapsed() < REDUCER_RECORD_BACKFILL_BUDGET {
+            let step = self
+                .workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .plan_reducer_record_backfill(REDUCER_RECORD_BACKFILL_SKIP)?;
+            let plan = match step {
+                ReducerRecordBackfillStep::Done => return Ok(false),
+                ReducerRecordBackfillStep::Passed => continue,
+                ReducerRecordBackfillStep::Decode(plan) => plan,
+            };
+            if reader.is_none() {
+                let path = self
+                    .workspace_registry
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .session_journal_database_path()
+                    .context("the reducer record backfill needs a persistent session")?;
+                reader = Some(crate::workspace_registry::SessionJournalReader::open(&path)?);
+            }
+            let Some(reader) = reader.as_ref() else { continue };
+            let prepared = plan.prepare(reader)?;
+            self.workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .commit_reducer_record_backfill(prepared)?;
+        }
+        Ok(true)
+    }
+
     pub(crate) fn journal_hook_states(
         &self,
     ) -> anyhow::Result<Vec<crate::workspace_registry::JournalHookState>> {
@@ -419,11 +718,18 @@ impl Mux {
         origin: &str,
         idempotency_key: &str,
     ) -> anyhow::Result<crate::JournalAppendCommit> {
+        // Before the registry lock, as a hook report takes them
+        // (`agent_hooks_at_rest.rs`).
+        let hooks_changing = self.agent_hooks_at_rest.journal_hooks_changing();
+        // The same for a terminal's live facts (`terminal_live.rs`).
+        let live_fact_hooks_changing = self.terminal_live.journal_hooks_changing();
         let commit = self
             .workspace_registry
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .put_journal_hook(manifest, origin, idempotency_key)?;
+        drop(live_fact_hooks_changing);
+        drop(hooks_changing);
         if !commit.replayed {
             self.publish_journal_event();
         }
@@ -506,30 +812,6 @@ impl Mux {
         Ok(())
     }
 
-    /// Sends a diagnostic to the frontend-owned sink without writing to a
-    /// frontend terminal. The first messages are retained when startup races
-    /// sink installation, so a later startup message cannot replace an
-    /// earlier one (the agent roster restore reports before hook retries).
-    pub(crate) fn report_internal_diagnostic(&self, message: impl Into<String>) {
-        let message = message.into();
-        if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
-            reporter(&message);
-            return;
-        }
-
-        // Mux construction can start hosted-surface readers before the
-        // frontend has a chance to install its reporter. Recheck under the
-        // pending slot lock so a concurrent setter cannot leave this message
-        // stranded between the initial lookup and the store.
-        let mut pending = self.pending_diagnostics.lock().unwrap();
-        if let Some(reporter) = self.diagnostic_reporter.get().cloned() {
-            drop(pending);
-            reporter(&message);
-        } else if pending.len() < MAX_PENDING_DIAGNOSTICS {
-            pending.push(message);
-        }
-    }
-
     /// Logs a skipped terminal-host reconnect checkpoint at most once
     /// until a later reconnect checkpoint succeeds. A checkpoint is a
     /// journal-replay optimization: skipping one only moves the next replay
@@ -549,32 +831,66 @@ impl Mux {
         self.report_internal_diagnostic(message);
     }
 
-    /// Installs the frontend-owned sink for diagnostics emitted by the mux.
-    ///
-    /// A mux has one owner for its lifetime, so accepting the first reporter
-    /// avoids replacing a sink while a reconnect worker is reporting. A
-    /// caller that tries to install a second sink receives `false` and must
-    /// keep the original owner unchanged.
-    pub fn set_diagnostic_reporter(&self, reporter: DiagnosticReporter) -> bool {
-        let pending_reporter = reporter.clone();
-        if self.diagnostic_reporter.set(reporter).is_err() {
-            return false;
-        }
-        let pending = std::mem::take(&mut *self.pending_diagnostics.lock().unwrap());
-        for message in pending {
-            pending_reporter(&message);
-        }
-        true
-    }
-
     pub(crate) fn note_reconnect_checkpoint_captured(&self) {
         self.reconnect_checkpoint_skip_reported.store(false, Ordering::Release);
     }
 
+    /// Deletes a batch of old, sealed checkpoints; true when it deleted any.
+    /// A failure only defers the pruning: an older binary that opened the
+    /// registry may have put back the trigger that refuses every delete.
+    fn prune_journal_checkpoints(&self, steps: &mut MaintenanceSteps) -> bool {
+        let pruned = steps.time("checkpoint_prune", || {
+            self.workspace_registry
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .prune_journal_checkpoints()
+        });
+        match pruned {
+            Ok(deleted) => deleted > 0,
+            Err(error) => {
+                eprintln!("cmux-tui: journal checkpoint pruning deferred: {error:#}");
+                false
+            }
+        }
+    }
+
+    /// A checkpoint that stores the session's state (version 1): what a client asks for with
+    /// `session.journal.checkpoint.create`. It is refused past the terminal limit.
     pub(crate) fn create_journal_checkpoint(
         &self,
         origin: &str,
         idempotency_key: &str,
+    ) -> anyhow::Result<crate::workspace_registry::JournalCheckpointCommit> {
+        self.create_checkpoint_row(
+            origin,
+            idempotency_key,
+            crate::journal_checkpoint::JOURNAL_REDUCER_VERSION,
+            crate::journal_checkpoint::capture,
+        )
+    }
+
+    /// A boundary checkpoint (version 2, `journal_checkpoint/boundary.rs`): the daemon's own,
+    /// for journal maintenance, a terminal host's reconnect and shutdown. It stores no session
+    /// state and has no terminal limit, so its cost does not grow with the session.
+    pub(crate) fn create_journal_boundary(
+        &self,
+        origin: &str,
+        idempotency_key: &str,
+    ) -> anyhow::Result<crate::workspace_registry::JournalCheckpointCommit> {
+        self.create_checkpoint_row(
+            origin,
+            idempotency_key,
+            crate::journal_checkpoint::JOURNAL_BOUNDARY_VERSION,
+            crate::journal_checkpoint::capture_boundary,
+        )
+    }
+
+    fn create_checkpoint_row(
+        &self,
+        origin: &str,
+        idempotency_key: &str,
+        reducer_version: u32,
+        capture: fn(&Mux) -> anyhow::Result<crate::journal_checkpoint::CapturedCheckpoint>,
     ) -> anyhow::Result<crate::workspace_registry::JournalCheckpointCommit> {
         let mut last_error = None;
         for attempt in 0..crate::journal_checkpoint::MAX_CHECKPOINT_CAPTURE_ATTEMPTS {
@@ -586,7 +902,7 @@ impl Mux {
             {
                 return Ok(commit);
             }
-            let captured = match crate::journal_checkpoint::capture(self) {
+            let captured = match capture(self) {
                 Ok(captured) => captured,
                 Err(error)
                     if crate::journal_checkpoint::capture_error_is_retryable(&error)
@@ -605,7 +921,7 @@ impl Mux {
                 .unwrap_or_else(PoisonError::into_inner)
                 .create_journal_checkpoint(
                     captured.source_sequence,
-                    crate::journal_checkpoint::JOURNAL_REDUCER_VERSION,
+                    reducer_version,
                     &captured.state,
                     &captured.blobs,
                     origin,
@@ -644,7 +960,15 @@ impl Mux {
             .unwrap()
             .journal_checkpoint(selector)?
             .with_context(|| format!("journal checkpoint {selector:?} does not exist"))?;
-        let mut reducer = crate::journal_checkpoint::RestoreReducer::new(&checkpoint)?;
+        let mut reducer =
+            if checkpoint.reducer_version == crate::journal_checkpoint::JOURNAL_BOUNDARY_VERSION {
+                // A boundary row stored no state: it is built now, and the records from the row
+                // to it are read for their terminal streams (`journal_checkpoint/boundary.rs`).
+                let built = crate::journal_checkpoint::built_state(self)?;
+                crate::journal_checkpoint::RestoreReducer::from_built_state(&checkpoint, built)?
+            } else {
+                crate::journal_checkpoint::RestoreReducer::new(&checkpoint)?
+            };
 
         let database_path = self
             .workspace_registry
@@ -704,6 +1028,10 @@ impl Mux {
         origin: &str,
         idempotency_key: &str,
     ) -> anyhow::Result<crate::workspace_registry::JournalSegmentSealCommit> {
+        // One sealer at a time: a seal that waits here plans its segment
+        // from the boundary the one before it left. The registry lock is not
+        // held while a segment compresses, so this lock orders the sealers.
+        let _seal = self.journal_seal.lock().unwrap_or_else(PoisonError::into_inner);
         let database_path = self
             .workspace_registry
             .lock()
@@ -741,6 +1069,14 @@ impl Mux {
             }
         }
         anyhow::bail!("journal segment boundary changed repeatedly during sealing")
+    }
+
+    /// One maintenance tick, as the worker runs it; true when it settled
+    /// (the worker would then sleep until the journal changes).
+    #[cfg(test)]
+    pub(crate) fn run_journal_maintenance_tick_for_test(&self) -> bool {
+        let mut ledgers = ledger_maintenance::LedgerMaintenance::default();
+        self.run_journal_maintenance(&mut ledgers) == TickOutcome::Settled
     }
 
     #[cfg(test)]
@@ -799,27 +1135,5 @@ impl Mux {
 }
 
 #[cfg(test)]
-mod maintenance_steps_tests {
-    use super::*;
-
-    #[test]
-    fn a_fast_tick_reports_nothing() {
-        let mut steps = MaintenanceSteps::default();
-        steps.record("ledgers", Duration::from_millis(3));
-        steps.record("incremental_vacuum", Duration::from_millis(40));
-        assert_eq!(steps.slow_report(SLOW_MAINTENANCE_TICK), None);
-    }
-
-    #[test]
-    fn a_slow_tick_names_its_slowest_step() {
-        let mut steps = MaintenanceSteps::default();
-        steps.record("ledgers", Duration::from_millis(5));
-        steps.record("checkpoint", Duration::from_millis(900));
-        steps.record("seal", Duration::from_millis(11_000));
-        steps.record("incremental_vacuum", Duration::from_millis(400));
-        assert_eq!(
-            steps.slow_report(SLOW_MAINTENANCE_TICK).as_deref(),
-            Some("slow journal maintenance: 12305 ms (4 steps; slowest seal 11000 ms)")
-        );
-    }
-}
+#[path = "journal_maintenance_maintenance_steps_tests.rs"]
+mod maintenance_steps_tests;

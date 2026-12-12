@@ -1,22 +1,13 @@
-// The gallery's fixture format: ONE format for both hosts (the web gallery here, the DEBUG native
-// gallery in cmux-next, CmuxNextGallery). A `<name>.gallery.ts(x)` file next to a component or
-// page exports one entry by default: an id, which host draws it, what it covers and its named
-// variants. A variant is plain data of the real structures (an AcpmuxSnapshot, a markdown file, a
-// patch, a Swift model's JSON), never a copy of the component: the host feeds it through the
-// input the app uses (the pane bridge, the cmuxPage bridge, the Swift view's model), so the real
-// code renders it.
+// The gallery's fixture format, shared by the web gallery and the DEBUG native gallery (cmux-next, CmuxNextGallery). A `<name>.gallery.ts(x)` file beside a component or page default-exports one entry: id, host, coverage, named variants. A variant is plain data of the real structures (AcpmuxSnapshot, markdown file, patch, Swift model JSON), never a component copy. The host feeds it through the app's own input (pane bridge, cmuxPage bridge, Swift model).
 //
-// Ids are dotted lower kebab case (`agent-pane.transcript`, `home.list-row`), the same in Swift
-// and TypeScript; variant names are lower kebab case (`pending-single`, `9`). The URL names both.
+// Ids are dotted lower kebab case (`agent-pane.transcript`), same in Swift and TypeScript; variant names are lower kebab case (`pending-single`, `9`). The URL names both.
 //
-// Gallery files import types only (and pure data helpers), so a test can import every one of them
-// without a DOM (test/gallery-coverage.test.ts). A component host loads its component lazily.
+// Gallery files import types and pure data helpers only, so test/gallery-coverage.test.ts imports them without a DOM. Component hosts load lazily.
 import type { ComponentType } from "react";
-import type { DiffCommentRecord } from "../comments/types";
+import type { DiffCommentRecord, DiffReviewTarget } from "../comments/types";
 import type { AcpmuxSnapshot } from "../agent-session/acpmux/model";
 import type { AppDetail, Grants, InstalledApp } from "../pages/apps/types";
 import type { CloudMachine, CloudSnapshot } from "../pages/cloud/ops";
-import type { ProviderRow } from "../pages/coderouter/types";
 import type { ReleaseNotes } from "../pages/changelog/types";
 import type { PickerSession } from "../pages/icon-picker/host";
 import type { EditorFile, ReadOnlyReason } from "../pages/editor/host";
@@ -29,22 +20,34 @@ import { armIds, validateExperiments, type Experiment } from "../experiments/exp
 import { validateTunables, type Tunable } from "../experiments/tunable";
 import { optionAccepts, validateOptions, type GalleryOption } from "./options";
 import type { MockOptions } from "../pages/settings/mockProvider";
+import type { MockEndpoint } from "../pages/settings/mockAgents";
 import type { BranchPickerGroup } from "../diff/generated/protocol";
 import type { SourceOption } from "../toolbar-model";
+import type { CloudEnvironment } from "../pages/cloud/environmentModel";
+import type { CloudEnvironmentsState } from "../pages/settings/ops";
 import type {
   AccountsState,
   AgentsState,
-  CloudEnvironmentsState,
+  ChannelSwitch,
+  ChannelsState,
   DevicesState,
   HarnessesState,
   HostLists,
   IntegrationsState,
+  KeysState,
   SharesState,
   TailnetState,
+  ModelsState,
+  LibraryListing,
+  HubState,
+  DoctorReport,
+  AutocloudState,
+  ConnectionsState,
+  DeveloperTokensState,
 } from "../pages/settings/ops";
+import type { DoctorTreatment } from "../pages/settings/customizeDoctor";
 import type { MockData } from "../pages/passwords/mockProvider";
 
-/** Initial gestures use the real controls, so local forms remain interactive. */
 export type PageFixtureStep = {
   selector: string;
   action: "click" | "input" | "change" | "focus" | "select" | "enter" | "wait";
@@ -53,30 +56,50 @@ export type PageFixtureStep = {
 export type SettingsPageVariant = VariantBase & {
   section: string;
   focus?: string;
-  /** The workspace the page was opened for (Change Background… on a workspace). */
+  /** The workspace the page was opened for (Change Background…). */
   workspace?: string;
   options?: MockOptions;
   host?: Partial<HostLists>;
   accounts?: AccountsState;
-  /** Settings > Accounts > Cloud Environments fixture state. */
-  environments?: CloudEnvironmentsState;
+  /** Settings > Projects & Setup: the account's Cloud environments the platform lists. */
+  environments?: CloudEnvironment[];
+  /** Settings > Cloud > Default Image: the old `cmux.settings.environments.state` the Default Image editor reads. */
+  legacyEnvironments?: CloudEnvironmentsState;
+  /** The first `reads` legacy refreshes find the list unread (`legacyEnvironments` as given); the next serves `then`. */
+  environmentsLate?: { reads: number; then: CloudEnvironmentsState };
   /** Settings > Privacy and Security > Shared Links fixture state; default the mock's shares. */
   sharedLinks?: SharesState;
-  /** Settings > Server > This Mac on Your Tailnet fixture state (null: no tailnet); default signed out. */
+  library?: LibraryListing;
+  /** The CLI refuses every library change with this text (a preview is open). */
+  libraryRefusal?: string;
+  doctor?: DoctorReport;
+  /** Where the doctor's notice draws; default the shipped one (customizeDoctor.ts). */
+  doctorTreatment?: DoctorTreatment;
+  keys?: KeysState;
+  hub?: HubState;
+  tokens?: DeveloperTokensState;
+  autocloud?: AutocloudState;
+  connections?: ConnectionsState;
+  /** Id of the Accounts team marked active (Connections shows its owner menu). */
+  activeTeam?: string;
   tailnet?: TailnetState | null;
-  /** Settings > Agents over the mock's harness list (`manages: false`: an older acpmux). */
+  models?: ModelsState | null;
+  modelsLoading?: boolean;
+  modelAccessChecking?: boolean;
   agents?: Partial<AgentsState>;
-  /** Settings > Agents > Harnesses; default the mock's four. */
+  /** Settings > Agents > Add > Endpoint: the models Fetch Models lists and the hello turn's answer; default three models, passing turn. */
+  endpoint?: Partial<MockEndpoint>;
   harnesses?: HarnessesState;
-  /** Settings > Devices; default the mock's (this Mac, two other devices, two relays). */
   devices?: DevicesState;
-  /** Settings > Agents > Agent integrations; default the mock's four (focus `agents.integrations` opens it). */
+  channels?: ChannelsState | null;
+  channelSwitch?: ChannelSwitch | null;
+  switchRefusal?: string;
+  /** An in-place sign-in's finish never answers, so the card stays on its code. */
+  signInHold?: boolean;
   integrations?: IntegrationsState;
-  /** Public-safe thumbnail data URLs for native-origin backdrop images. */
   backdropImages?: Record<string, string>;
   loading?: boolean;
   steps?: PageFixtureStep[];
-  /** Publish every bundled theme and its colors (the app does); default the mock's six. */
   allThemes?: boolean;
 };
 export type PasswordsPageVariant = VariantBase & {
@@ -89,7 +112,6 @@ export type PasswordsPageVariant = VariantBase & {
   steps?: PageFixtureStep[];
 };
 
-/** Public-safe answers for the agent pane's link/image/browser host calls. */
 export type ChipHostFixture = {
   paths?: Record<string, { place: "root" | "outside" | "denied" | "missing"; folder: boolean }>;
   sites?: Record<string, { icon?: string; title?: string }>;
@@ -97,33 +119,29 @@ export type ChipHostFixture = {
     outsideRoots?: "confirm" | "text" | "open";
     remoteImages?: "click" | "never" | "always";
     clickFreeImageHosts?: string[];
+    clickFreeMediaSources?: string[];
   };
   images?: Record<string, string | null>;
-  /** `media.load` answers: the URL the player plays for each path. */
   media?: Record<string, string>;
+  videos?: Record<string, unknown>;
+  /** Methods the host refuses (`{ok: false}`), as another machine's host may refuse `media.load` and `video.quickLook`. */
+  refused?: string[];
   browsers?: { id: string; name: string; icon?: string }[];
-  /** `project.icon` answers: a project folder's favicon as a data URL (projectIcon.ts). */
   projectIcons?: Record<string, string>;
-  /** `project.icon` answers' `glyph`: a project folder's language or framework (projectIcon.ts). */
   projectGlyphs?: Record<string, string>;
-  /** `pr.inspect` answers, by pull request address: the pull request card's own fixture. */
   pullRequests?: Record<string, PullRequestFixture>;
 };
 
-/** One `pr.inspect` answer: what the host has for a pull request, and how old it is. */
 export type PullRequestFixture = {
   pullRequest: Record<string, unknown> | null;
-  /** Seconds since 1970; left out when the host has never had an answer. */
   fetchedAt?: number;
   reading?: boolean;
 };
 
-/** One step of an experiment's scripted interaction (the compare view replays them in sync). */
 export type ExperimentStep = { name: string; run: Play };
 
-/** Frame timings of one arm, from a matrix run on a Freestyle VM (scripts/gallery-matrix). */
+/** Frame timings of one arm from a matrix run on a Freestyle VM (scripts/gallery-matrix). */
 export type ArmMeasurement = {
-  /** The matrix run's name (its index is at :18796/matrix/<run>/). */
   run: string;
   engine: "chromium" | "webkit";
   /** Frames sampled across the script's steps. */
@@ -134,9 +152,8 @@ export type ArmMeasurement = {
   max: number;
   /** Frames over 16.7 ms. */
   over16: number;
-  /** Main-thread time the arm spent planning its motion, in ms per toggle (largest). */
+  /** Main-thread ms per toggle the arm spent planning motion (largest). */
   planMs?: number;
-  /** Action-to-settled samples across clicks, keys and press-drag pointer steps. */
   settleCount?: number;
   settleP50?: number;
   settleP95?: number;
@@ -146,10 +163,7 @@ export type ArmMeasurement = {
 };
 
 /**
- * An entry's experiment: the arms of `definition` render the same variant side by side in the
- * `compare` view, and `script` drives them all at once. `setup` runs before step 1 with every
- * animation finished at once (the starting state). `measurements` are the numbers a matrix run
- * measured for each arm, shown in the cell captions.
+ * An entry's experiment: `definition`'s arms render the same variant side by side in `compare`; `script` drives them all. `setup` runs before step 1 with animations finished. `measurements` are matrix-run numbers per arm, shown in cell captions.
  */
 export type GalleryExperiment = {
   definition: Experiment;
@@ -160,44 +174,40 @@ export type GalleryExperiment = {
 
 /** Common to every variant. */
 type VariantBase = {
-  /** One line for the stage header: what the variant shows. */
   note?: string;
   /** The stage's height in px; else the entry's. */
   height?: number;
   /**
-   * Steps that drive the mounted page into the variant's state (play.ts): an open menu, a typed
-   * prompt. They run before the stage is ready, in the shell and in the matrix runner alike.
+   * Steps driving the mounted page into the variant's state (play.ts), run before the stage is ready, in the shell and the matrix runner.
    */
   play?: Play;
-  /** Variant-specific play thresholds, merged over the entry defaults. */
   checks?: PlayChecks;
+  /** Title area tone the variant is drawn under, over the env's (env.ts TITLE_AREA_TONES), for variants meaningful under one tone only. */
+  titleAreaTone?: import("./env").TitleAreaToneName;
+  /** Picture the variant is drawn over when the env sets none (env.ts BACKGROUNDS), or one per scheme. The window turns see-through as over a user picture, for variants meaningful only over one; a stage that painted its own gets neither.
+   * `{ dark: "busy", light: "light" }` is the control contrast audit's pairing (test/support/controlContrast.ts): the wallpaper tint is the theme's whatever the picture (ReadabilityOverArtTests), so light text is not held to 4.5:1 over a busy picture. */
+  background?: import("./env").GalleryBackground | Record<"dark" | "light", import("./env").GalleryBackground>;
+  /** A whole look the variant is drawn under (golden/look.ts): its theme file for the env's scheme, and in the agent pane its settings, stylesheet and composer look. */
+  look?: import("./golden/look").GoldenLook;
+  /** Font study pairing (fontStudy/candidates.ts) applied before mount like the `fontStudy` URL key (which wins); the mock app's chrome uses it too. */
+  fontStudy?: string;
 };
 
-/** The whole agent pane (AcpmuxApp) on the pane bridge, as the app hosts it. */
 export type AgentPaneVariant = VariantBase & {
-  /** Fields of the `ready` answer the app sends (newTab, draft, newSession, machineName, ...). */
+  composerLook?: import("../agent-session/acpmux/composerLook").ComposerLook;
   ready?: Record<string, unknown>;
-  /** Fields over the theme the app pushes (`applyTheme`, AgentPaneTheme.swift), such as a Debug
-   *  Settings value it carries (`codexToolRuns`). */
+  /** Fields over the pushed theme (`applyTheme`, AgentPaneTheme.swift), e.g. a Debug Settings value (`codexToolRuns`). */
   theme?: Record<string, unknown>;
   /** The snapshot the bridge delivers after `ready`. */
   snapshot: AcpmuxSnapshot;
-  /** A recorded chat (fixtures/recording.ts): its rows, as the pane's client makes them, replace the
-   *  snapshot's, and the snapshot's harness and family become the recording's. */
+  /** A recorded chat (fixtures/recording.ts): its rows replace the snapshot's, and its harness and family win. */
   recording?: import("./fixtures/recording").Recording;
-  /** With `ready.transport: "mock"`: the harnesses the mock daemon lists (`[]`: none installed). */
   mockHarnesses?: unknown[];
-  /** Mock-daemon health rows by harness id. Absent keeps its signed-in default. */
   mockHarnessHealth?: Record<string, { auth: "signedIn" | "signedOut" | "unknown"; login?: string }>;
-  /** With `ready.transport: "mock"`: how the mock daemon's `session/new` goes: after `delayMs`
-   *  (an agent slow to start), refused with `error` (one that fails to); `startMode` has its
-   *  `_acpmux/start_mode` name the mode the new chat then reports, as acpmux does. */
+  /** With `ready.transport: "mock"`: how the mock `session/new` goes: after `delayMs` (slow start), refused with `error`; `startMode` makes `_acpmux/start_mode` name the mode the new chat reports. */
   mockStart?: { delayMs?: number; error?: string; startMode?: boolean };
-  /** With `ready.transport: "mock"`: the capability ids the mock daemon's `initialize` names. */
   mockCapabilities?: string[];
-  /** With `ready.transport: "mock"`: `session/new` refuses with `trust.pending` until a folder is trusted. */
   mockTrustPending?: boolean;
-  /** Mock-daemon selected-session auth reply. Expiry is session-scoped, never a harness health row. */
   mockSessionAuth?: {
     state: "ready" | "signedOut" | "expired" | "routeAuthNeeded" | "routeUnreachable" | "peerUnreachable" | "unknown";
     source: "peerLink" | "routeProbe" | "turn" | "authCheck" | "none";
@@ -208,58 +218,50 @@ export type AgentPaneVariant = VariantBase & {
     routeId: string | null;
     fromSessionId: string | null;
     login?: { kind: "terminal" | "route"; command?: string; host?: string | null; routeId?: string | null };
+    credential?: "login" | "apiKey" | "cmux";
+    /** The provider id of a refused API key ("opencode-go"). */
+    provider?: string;
   };
-  /** Answers for native page methods (`turn.undo`, ...) by name; any other method answers null.
-   * `{ nativeError: {code, userMessage?} }` answers as the app refusing the call. A function is
-   * called with the call's params for its answer (one too large to write out, made when asked). */
+  /** Answers for native page methods (`turn.undo`, ...) by name; others answer null. `{ nativeError: {code, userMessage?} }` answers as the app refusing. A function gets the call's params, for answers too large to write out. */
   native?: Record<string, unknown>;
-  /** Gallery-only answers for the reply chips and preview card's host calls. */
   chipHost?: ChipHostFixture;
-  /** The snapshot the bridge delivers after the pane makes a host call, by method: what acpmux
-   *  would send next (`chat.cancel`: the turn ends and the next queued prompt starts). */
+  /** Snapshot delivered after a host call, by method: what acpmux would send next (`chat.cancel`: the turn ends, the next queued prompt starts). */
   afterCall?: Record<string, AcpmuxSnapshot>;
-  /** Milliseconds a native method's answer waits, by method: a slow host call the pane shows as
-   *  in progress (New Worktree's "Creating worktree…"). */
+  /** Ms a native method's answer waits, by method: a slow call shown in progress (New Worktree's "Creating worktree…"). */
   nativeDelayMs?: Record<string, number>;
-  /** The in-session status toggle (Debug Settings `agent.sessionStatus`, off by default) on, as the
-   *  app's `sessionStatus` push sends it: the live plan card and the recap card. */
-  sessionStatus?: boolean;
-  /** The chat's `display` push (AgentPaneDisplaySetting.swift, chatDisplay.ts): `agentPane.display.*`
-   *  keys and the app keys the chat follows, such as Minimal Mode (`{ "sidebar.minimal": true }`). */
+  /** The chat's `display` push (AgentPaneDisplaySetting.swift, chatDisplay.ts): `agentPane.display.*` keys and app keys, e.g. `{ "sidebar.minimal": true }`. */
   display?: Record<string, unknown>;
-  /** Claude workflows (on by default; false as the app's `workflowLabs` push would send it turns
-   *  them off): a Claude workflow's transcript card and its Session Info panel. */
+  /** Claude workflows (default on; false as the `workflowLabs` push sends): transcript card and Session Info panel. */
   workflowLabs?: boolean;
-  /** `<html data-*>` attributes the app sets at document start for Debug Settings choices
-   *  (AgentPaneTunables `documentAttributes`), by name without `data-`: `{ "needs-you": "off" }`. */
+  /** `<html data-*>` attributes set at document start for Debug Settings (AgentPaneTunables `documentAttributes`), by name without `data-`: `{ "needs-you": "off" }`. */
   documentAttributes?: Record<string, string>;
-  /** The pane's first chat has Session Info open, as a person who opened it there has it. Session
-   *  Info starts closed in every new pane (sessionInfoState.ts); a stage that draws it set this. */
+  /** Experiment arms pinned by id (experiments/experiment.ts) before the pane's scripts run, so an arm's look survives default changes. */
+  experiments?: Record<string, string>;
+  /** Settings > Advanced > Experiments switches turned on by name, as `applyExperiments` sends them (experiments/switches.ts). */
+  experimentSwitches?: Record<string, boolean>;
+  /** The first chat has Session Info open. It starts closed in every new pane (sessionInfoState.ts); stages drawing it set this. */
   sessionInfoOpen?: boolean;
+  /** Mock app tab strip (mock-app.html): other tabs' titles in order; this chat's tab is named by the snapshot's title. */
+  windowTabs?: string[];
 };
 
-/** The markdown editor page (src/pages/markdown) on an in-page cmuxPage host. */
 export type MarkdownPageVariant = VariantBase & {
   path: string;
   /** Null: the page opens in its empty state (no file). */
   text: string | null;
   readOnly?: boolean;
-  /** Gallery-only GitHub `origin` repository used for bare issue references. */
   githubRepository?: string;
   /** cmux.json's `markdown` section. */
   settings?: Record<string, unknown>;
   /** The user's markdown/theme.css. */
   themeCSS?: string;
-  /** Other files links may name (and the empty state's recents). */
   files?: Record<string, string>;
-  /** Opens find (the `find` page command, Cmd-F) with this query once the document shows. */
   find?: string;
+  disconnected?: boolean;
 };
 
-/** One file of a diff fixture: the text before (absent for a new file) and after (absent when deleted). */
 export type DiffFixtureFile = { path: string; before?: string; after?: string };
 
-/** The diff viewer page (src/pages/diff) on an in-page cmuxPage host serving fixed patches. */
 export type DiffPageVariant = VariantBase & {
   title?: string;
   layout?: "split" | "unified";
@@ -268,83 +270,118 @@ export type DiffPageVariant = VariantBase & {
   files?: DiffFixtureFile[];
   repoRoot?: string;
   baseRef?: string;
-  /** Branch and commit lists served by the in-page diff host. */
   branchGroups?: BranchPickerGroup[];
   sourceOptions?: SourceOption[];
-  /** A machine error while the loaded diff remains visible. */
   fingerprintError?: { code: string; message: string };
-  /** Saved review comments the in-page host lists (`comments.list`). */
+  mode?: "loading" | "error";
+  openError?: { code: string; message: string };
   comments?: DiffCommentRecord[];
-  /** The host sends comments to the diff's chat (Send to agent). */
   commentsSend?: boolean;
+  commentsReview?: DiffReviewTarget;
+  /** Plain English: the sentence the host writes (`cmux.diff.summary`, after `delayMs`) for a hunk whose patch contains each key, or a `summaryCheck` refusal reason. Absent, no summary op. */
+  summaries?: { sentences: Record<string, string>; delayMs?: number } | { refused: string };
+  /** Experiment arms pinned by id (experiments/experiment.ts) before the page's scripts run, so an arm's look survives default changes. */
+  experiments?: Record<string, string>;
 };
 
-/** The App Store page on an in-page cmuxPage host serving its supervisor projection. */
 export type AppsPageVariant = VariantBase & {
   hash?: string;
   mode?: "normal" | "loading" | "error";
   action?: "install";
   error?: { code: string; message: string };
-  /** One transient detail failure after the catalog has loaded, for recovery-state coverage. */
   detailError?: { code: string; message: string };
   data: {
     details: Record<string, AppDetail>;
     installed: Record<string, InstalledApp>;
     grants: Record<string, Grants>;
+    /** Owner offers the Examples shelf (developer mode or a `cmux ext dev` app). */
+    examples?: boolean;
+    /** Package files `cmux.apps.asset.get` serves, by app and path. */
+    assets?: Record<string, Record<string, string>>;
   };
 };
 
-/** The Cloud page on an in-page cmuxPage host serving the Cloud app server's projection. */
+/** Cloud page on a cmuxPage host serving the Cloud app server's projection. */
 export type CloudPageVariant = VariantBase & {
   mode?: "normal" | "loading" | "error";
-  action?: "select-machine" | "create" | "get" | "ports-pending" | "ports-shared";
+  action?:
+    | "select-machine"
+    | "create"
+    | "create-at-cap"
+    | "get"
+    | "ports-pending"
+    | "ports-shared"
+    | "cleanup-team"
+    | "resume";
   error?: { code: string; message: string };
   signedIn?: boolean;
   layout?: "rows" | "cards";
-  /** The page's URL fragment, e.g. `#/get` for the storefront. */
+  /** URL fragment, e.g. `#/get`. */
   hash?: string;
-  /** The plan's active machine limit, when the variant needs another than the sample plan's. */
+  /** Active machine limit when it differs from the sample plan's. */
   maxActive?: number;
-  /** Sample forwards shown by Ports variants (gallery-only). */
+  /** Sample forwards for Ports variants (gallery-only). */
   ports?: import("../pages/cloud/ops").PortForward[];
-  /** Hold one port action after its control is activated to show the busy boundary. */
+  /** Hold one port action after activation to show the busy state. */
   pendingAction?: "forward" | "close" | "browser" | "share" | "revoke";
-  /** The create sheet's snapshot list fails once (its Retry then loads the sample snapshots). */
+  /** Snapshot list fails once; Retry loads the samples. */
   snapshotsFail?: boolean;
+  /** Cleanup as `cloud.plan.get` `retention`; absent: server lacks it. */
+  retention?: import("../pages/cloud/ops").CloudRetention;
+  /** Machines cap (paused count): a create past it is refused with a cap offer. */
+  machinesCap?: number;
+  /** Running machines the platform calls idle; a create at the running limit pauses one. */
+  idle?: string[];
+  /** Machine the cap refusal names to free (`details.free_up`). */
+  freeUp?: { machine: string; name: string | null; reason: string };
+  /** Caller is not a team admin: saving cleanup numbers is refused. */
+  retentionForbidden?: boolean;
+  /** Team spending cap from `cloud.plan.get`; at the cap a start or create is refused. */
+  spendCap?: NonNullable<import("../pages/cloud/ops").CloudPlan["spend_cap"]>;
+  /** Member's monthly budget is spent: a start or create is refused. */
+  memberBudget?: { spent_usd: number; limit_usd: number };
+  /** Plan hours and spend limit (RFD 0081); set, the default-off switch turns on. */
+  pool?: import("../pages/cloud/pool").PoolStanding;
+  /** Turns the default-off spend-limit switch on without a pool (the usage allowance shows under This month). */
+  spendLimitSwitch?: boolean;
+  /** Spend limit setter refused: caller is not a team admin. */
+  spendLimitForbidden?: boolean;
+  /** Latest surge from the list's last page (Machines surge card). */
+  surge?: import("../pages/cloud/ops").CloudSurge;
+  /** Billing read: latest payment failed (true), or the read fails ("fail"). */
+  paymentPastDue?: boolean | "fail";
+  /** Usage (`cloud.usage.current`): "fail" fails the read, "hold" keeps it loading; absent: not served. */
+  usage?: import("../pages/cloud/ops").CloudUsage | "fail" | "hold";
+  /** Plan named by the account panel (`plan_id`) when not the sample's. */
+  planId?: string;
   machines: CloudMachine[];
   snapshots: CloudSnapshot[];
 };
 
-/** The CodeRouter page on an in-page cmuxPage host serving account and provider rows. */
-export type CodeRouterPageVariant = VariantBase & {
-  mode?: "normal" | "loading" | "error";
-  error?: { code: string; message: string };
-  signedIn?: boolean;
-  providers: ProviderRow[];
-};
-
-/** The changelog page on an in-page cmuxPage host serving verified release notes. */
+/** Changelog page on a cmuxPage host serving verified release notes. */
 export type ChangelogPageVariant = VariantBase & {
   mode?: "normal" | "loading" | "error";
   error?: { code: string; message: string };
   current?: string;
   notes: ReleaseNotes[];
-  /** The page route the host opens it on (`#/?from=<v>&to=<v>`, an update's span). */
+  /** Route the host opens (`#/?from=<v>&to=<v>`, an update's span). */
   route?: string;
 };
 
-/** The icon picker page on an in-page cmuxPage host serving a picker session. */
+/** Icon picker page on a cmuxPage host serving a picker session. */
 export type IconPickerPageVariant = VariantBase & {
   session: PickerSession;
-  /** Saved picker prefs (Frequently Used, skin tone, symbol rendering) the host loads. */
+  /** Saved picker prefs (Frequently Used, skin tone, symbol rendering). */
   prefs?: unknown;
   assetState?: "loading" | "error";
+  /** Host refuses the pick (`finish` rejects): picker stays open and says so. */
+  finishState?: "refused";
   query?: string;
   active?: number;
   mode?: "normal" | "empty";
 };
 
-/** The code editor page (src/pages/editor) on a cmuxPage host with a fixture file. */
+/** Code editor page (src/pages/editor) on a cmuxPage host with a fixture file. */
 export type EditorPageVariant = VariantBase & {
   path?: string;
   text?: string;
@@ -356,18 +393,20 @@ export type EditorPageVariant = VariantBase & {
   settings?: unknown;
   files?: Record<string, EditorFile>;
   recents?: Array<{ path: string; name?: string; openedAt: number }>;
-  /** Leave the first host request pending so the page's loading state remains visible. */
+  /** Leave the first host request pending to show the loading state. */
   loading?: boolean;
   error?: "network" | "permission" | "not-found" | "not-file" | "too-large";
   conflict?: { hash: string; text?: string; deleted?: boolean };
 };
 
-/** The history page (src/pages/history) on a cmuxPage host with timeline entries. */
+/** History page (src/pages/history) on a cmuxPage host with timeline entries. */
 export type HistoryPageVariant = VariantBase & {
   entries?: HistoryEntry[];
   /** The app's cookie backups (the Cookie Backups panel). */
   cookieBackups?: CookieBackup[];
   loading?: boolean;
+  /** Owner's list incomplete (`pending_kinds`): page shows its still-loading line. */
+  pending?: boolean;
   error?: "network" | "permission" | "not-found";
   query?: {
     text?: string;
@@ -380,7 +419,7 @@ export type HistoryPageVariant = VariantBase & {
   };
 };
 
-/** The keyboard shortcuts page (src/pages/keybindings) on a cmuxPage host with bindings. */
+/** Keyboard shortcuts page (src/pages/keybindings) on a cmuxPage host with bindings. */
 export type KeybindingsPageVariant = VariantBase & {
   bindings?: Binding[];
   loading?: boolean;
@@ -388,54 +427,52 @@ export type KeybindingsPageVariant = VariantBase & {
   query?: { text?: string; conflictsOnly?: boolean; selectIndex?: number; editIndex?: number; record?: boolean };
 };
 
-/** A React component with props, for components no page host draws on its own. */
+/** React component with props, for components no page host draws. */
 export type ComponentVariant<P> = VariantBase & {
   props: P;
-  /** Gallery-only answers for the component's reply chip/preview host calls. */
+  /** Experiment arms pinned by experiment id (experiments/experiment.ts), set before load, so the variant keeps its arm when the default moves. */
+  experiments?: Record<string, string>;
+  /** Gallery-only answers for the reply chip/preview host calls. */
   chipHost?: ChipHostFixture;
 };
 
 /**
- * A native (Swift) view's variant: the view builder registered under the same id in
- * CmuxNextGallery decodes `fixture`. `fixture` is a repo-relative path of a JSON file of the
- * Swift model (a shared fixture both hosts and the model's tests read), or inline JSON.
+ * Native (Swift) view variant: the builder registered under the same id in CmuxNextGallery
+ * decodes `fixture`, a repo-relative JSON path (shared with the model's tests) or inline JSON.
  */
 export type NativeVariant = VariantBase & { fixture?: string | Record<string, unknown> };
 
 type EntryBase<V> = {
-  /** Unique, dotted lower kebab case (`area.name`); the same id in both hosts. */
+  /** Unique dotted lower kebab case (`area.name`), same id in both hosts. */
   id: string;
   title: string;
   /** Sidebar group. */
   area: string;
-  /** Flagged or unshipped surfaces live in the final Experimental sidebar group. */
+  /** Flagged or unshipped surfaces go in the final Experimental sidebar group. */
   experimental?: boolean;
   /**
-   * What the entry shows, for the coverage test: `<path under webviews/src>#<ExportName>` (or the
-   * path alone for every export of a file) for web components, `page:<PageDescriptor id>` for
-   * pages, `swift:<TypeName>` for native views.
+   * What the entry shows, for the coverage test: `<path under webviews/src>#<ExportName>` (path alone: every export) for web components, `page:<PageDescriptor id>` for pages, `swift:<TypeName>` for native views. A cover may also name another existing file under webviews/src (`path#name`) that the entry exercises; it counts toward no component's coverage.
    */
   covers: string[];
   /** Default stage height in px (else 520). */
   height?: number;
-  /** The width presets in px, when the entry's own differ from the host's. */
+  /** Width presets in px when they differ from the host's. */
   widths?: Partial<Record<WidthName, number>>;
-  /** Elements that must not move while a play step acts on something else (play.ts). */
+  /** Elements that must not move while a play step acts elsewhere (play.ts). */
   anchors?: PlayTarget[];
-  /** Looser play checks than the strict defaults, each with its written reason. */
+  /** Opt into viewer choices tied to a tracker item. */
   checks?: PlayChecks;
   /** Opt into viewer choices tied to a tracker item. */
   pick?: { beadId: string; recommendedId: string };
-  /** Arms of an experiment to compare side by side (view `compare`). */
+  /** Experiment arms compared side by side (view `compare`). */
   experiment?: GalleryExperiment;
   /** Values the stage edits live (a curve editor each; experiments/tunable.ts). */
   tunables?: readonly Tunable[];
   /**
-   * Switches the header shows (options.ts): each sets one prop of a component entry's variant
-   * (a layout, a platform frame, a count). The URL keeps only the values the viewer changed.
+   * Header switches (options.ts), each setting one prop of a component entry's variant. The URL keeps only values the viewer changed.
    */
   options?: readonly GalleryOption[];
-  /** Extra words the gallery's filter matches (synonyms a person may type). */
+  /** Extra filter words (synonyms). */
   keywords?: readonly string[];
   variants: Record<string, V>;
 };
@@ -445,7 +482,6 @@ export type MarkdownPageEntry = EntryBase<MarkdownPageVariant> & { host: "markdo
 export type DiffPageEntry = EntryBase<DiffPageVariant> & { host: "diff-page" };
 export type AppsPageEntry = EntryBase<AppsPageVariant> & { host: "apps-page" };
 export type CloudPageEntry = EntryBase<CloudPageVariant> & { host: "cloud-page" };
-export type CodeRouterPageEntry = EntryBase<CodeRouterPageVariant> & { host: "coderouter-page" };
 export type ChangelogPageEntry = EntryBase<ChangelogPageVariant> & { host: "changelog-page" };
 export type IconPickerPageEntry = EntryBase<IconPickerPageVariant> & { host: "icon-picker-page" };
 export type EditorPageEntry = EntryBase<EditorPageVariant> & { host: "editor-page" };
@@ -458,12 +494,11 @@ export type ComponentEntry<P = Record<string, unknown>> = EntryBase<ComponentVar
   /** Stylesheets the component needs, loaded before it. */
   styles?: () => Promise<unknown>;
   /**
-   * An agent pane component: the host loads the pane's strings and stylesheet and applies its
-   * theme (AgentPaneTheme through applyAgentTheme), as the pane has them around it.
+   * Agent pane component: the host loads the pane's strings and stylesheet and applies its theme (AgentPaneTheme via applyAgentTheme).
    */
   pane?: boolean;
 };
-/** Drawn only by the native gallery; the web gallery lists it and shows its native snapshots. */
+/** Drawn only by the native gallery; the web gallery lists it with its native snapshots. */
 export type NativeEntry = EntryBase<NativeVariant> & { host: "native" };
 
 export type SettingsPageEntry = EntryBase<SettingsPageVariant> & { host: "settings-page" };
@@ -474,7 +509,6 @@ export type GalleryEntry =
   | DiffPageEntry
   | AppsPageEntry
   | CloudPageEntry
-  | CodeRouterPageEntry
   | ChangelogPageEntry
   | IconPickerPageEntry
   | EditorPageEntry
@@ -494,7 +528,6 @@ export {
   diffPageEntry,
   appsPageEntry,
   cloudPageEntry,
-  codeRouterPageEntry,
   changelogPageEntry,
   iconPickerPageEntry,
   editorPageEntry,
@@ -513,7 +546,7 @@ export function stageHeight(entry: GalleryEntry, variant: string): number {
 export const ENTRY_ID = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 export const VARIANT_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
-/** Checks a set of entries: unique ids, at least one variant each, names the URL can carry. */
+/** Checks entries: unique ids, at least one variant each, URL-safe names. */
 export function validateEntries(entries: readonly GalleryEntry[]): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();

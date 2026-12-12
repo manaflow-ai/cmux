@@ -7,11 +7,14 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "62625fc976e69a44b62563b404477f91207f431e3b472e3b79007ead92baffb6";
+pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
+    echo_at_ms: wire.Field(u64) = .absent,
+    echo_input_at_ms: wire.Field(u64) = .absent,
     last_agent_action_at_ms: wire.Nullable(u64),
+    last_person_attach_at_ms: wire.Field(u64) = .absent,
     last_user_input_at_ms: wire.Nullable(u64),
     live_agents: u32,
 };
@@ -68,10 +71,13 @@ pub const AgentRecord = struct {
     /// What the person sees: `working`, `blocked`, `done` (the agent finished a turn and no client has shown its tab since; `state` is `idle` then), `idle` or `unknown`; null for an ended session (`state` `done`). Reading never clears `done`; a frontend's tab acknowledgement does. Absent from older daemons: use `state`.
     status: wire.Field(AgentState) = .absent,
     surface: Id,
+    /// The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab.
+    terminal_id: ?[]const u8 = null,
     updated_at_ms: u64,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "since_ms",
+        "terminal_id",
     };
 };
 
@@ -405,6 +411,8 @@ pub const ChiefWorkTask = struct {
 
 pub const ClientInfo = struct {
     attached: []const Id,
+    /// The capabilities this connection declared in set-client-info that the daemon recognized, sorted (for example agent-cli-hybrid-v1). Absent from daemons older than this field.
+    capabilities: ?[]const []const u8 = null,
     client: u64,
     connected_seconds: u64,
     kind: wire.Nullable([]const u8),
@@ -412,6 +420,10 @@ pub const ClientInfo = struct {
     self: bool,
     sizes: []const ClientSize,
     transport: ClientTransport,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "capabilities",
+    };
 };
 
 pub const ClientSize = struct {
@@ -457,6 +469,18 @@ pub const CloseReason = enum {
     }
 };
 
+pub const CloseSizingPolicy = struct {
+    /// Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.
+    even: ?bool = null,
+    /// Rescale surviving scrolling columns equally across the viewport when they fit before the close.
+    fit_columns: ?bool = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "even",
+        "fit_columns",
+    };
+};
+
 pub const CloseTerminalResult = struct {
     already_closed: bool,
     closed: bool,
@@ -474,6 +498,85 @@ pub const CloudConversationPresenceParticipant = struct {
 };
 
 pub const ColorHex = []const u8;
+
+pub const ColumnDock = struct {
+    /// `pinned-dock-v1`: a pinned column takes more tabs; omitted when false.
+    allow_tabs: ?bool = null,
+    /// left or right (`dock-columns-v1`), top or bottom (also `edge-docks-v1`).
+    edge: ColumnDockEdge,
+    /// `docked` takes its width out of the scrolling area; `overlay` floats above the scrolling columns.
+    mode: ColumnDockMode,
+    /// `permanent-dock-v1`: the column stays docked on `edge` for every client; omitted when false.
+    permanent: ?bool = null,
+    /// `pinned-dock-v1`: a pinned column (the Home dock); omitted when false.
+    pinned: ?bool = null,
+    /// `dock-column-role-v1`: what the column is for; omitted when unset.
+    role: ?ColumnDockRole = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "allow_tabs",
+        "permanent",
+        "pinned",
+        "role",
+    };
+};
+
+pub const ColumnDockEdge = enum {
+    left,
+    right,
+    top,
+    bottom,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "left")) return .left;
+        if (std.mem.eql(u8, value, "right")) return .right;
+        if (std.mem.eql(u8, value, "top")) return .top;
+        if (std.mem.eql(u8, value, "bottom")) return .bottom;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .left => "left",
+            .right => "right",
+            .top => "top",
+            .bottom => "bottom",
+        };
+    }
+};
+
+pub const ColumnDockMode = enum {
+    docked,
+    overlay,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "docked")) return .docked;
+        if (std.mem.eql(u8, value, "overlay")) return .overlay;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .docked => "docked",
+            .overlay => "overlay",
+        };
+    }
+};
+
+pub const ColumnDockRole = enum {
+    agent_chat,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "agent_chat")) return .agent_chat;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .agent_chat => "agent_chat",
+        };
+    }
+};
 
 pub const ColumnMoveDirection = enum {
     left,
@@ -692,10 +795,14 @@ pub const ConversationTabRecord = struct {
 };
 
 pub const ConversationTabSplit = struct {
+    /// The split the new split wraps whole, as split-around-v1 on split: pane must be that split's last pane and direction right or down.
+    around: wire.Field(Id) = .absent,
     /// The side of pane the new pane takes: right, down, left or up.
     direction: []const u8,
     /// Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed.
     pane_id: wire.Field([]const u8) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     /// Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed.
     split_id: wire.Field([]const u8) = .absent,
 };
@@ -907,6 +1014,19 @@ pub const ExportedPane = struct {
     surfaces: []const Id,
 };
 
+pub const FloatingPane = struct {
+    /// The height, 0 to 1.
+    h: f64,
+    /// floating-panes-v1: the pane, still a leaf of the screen's layout; x, y, w and h are its frame as fractions of the screen's pane area.
+    pane: Id,
+    /// The width, 0 to 1.
+    w: f64,
+    /// The left edge, 0 to 1.
+    x: f64,
+    /// The top edge, 0 to 1.
+    y: f64,
+};
+
 pub const FocusDirectionResult = struct {
     pane: Id,
 };
@@ -1112,6 +1232,7 @@ pub const HomeInboxRow = struct {
     chief: ?[]const u8 = null,
     chief_state: ?HomeChiefState = null,
     id: []const u8,
+    index: ?u64 = null,
     kind: HomeInboxKind,
     last_author: ?[]const u8 = null,
     marked_unread: bool,
@@ -1126,6 +1247,7 @@ pub const HomeInboxRow = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "chief",
         "chief_state",
+        "index",
         "last_author",
         "pin_position",
         "preview",
@@ -1198,8 +1320,17 @@ pub const IdMapping = struct {
     short_id: []const u8,
 };
 
+pub const IdentifyRestore = struct {
+    done: wire.Nullable(u64),
+    elapsed_ms: u64,
+    last_advance_ms: u64,
+    phase: []const u8,
+    total: wire.Nullable(u64),
+};
+
 pub const IdentifyResult = struct {
     api_revision: wire.Field(u32) = .absent,
+    api_version: wire.Field([]const u8) = .absent,
     app: []const u8,
     build_commit: wire.Field([]const u8) = .absent,
     build_id: wire.Field([]const u8) = .absent,
@@ -1214,13 +1345,18 @@ pub const IdentifyResult = struct {
     launch_snapshot_path: wire.Field([]const u8) = .absent,
     lifecycle_ready: ?bool = null,
     machine_capabilities: ?[]const []const u8 = null,
+    machine_device: ?[]const u8 = null,
     machine_id: ?[]const u8 = null,
     machine_name: ?[]const u8 = null,
     machine_platform: ?MachinePlatform = null,
+    machine_symbol: ?[]const u8 = null,
     min_api_revision: wire.Field(u32) = .absent,
+    min_api_version: wire.Field([]const u8) = .absent,
     pid: u32,
     protocol: u32,
     registry_id: []const u8,
+    restore: ?IdentifyRestore = null,
+    screen_device_id: wire.Field([]const u8) = .absent,
     session: []const u8,
     session_id: ?[]const u8 = null,
     terminal_revision: u64,
@@ -1232,9 +1368,12 @@ pub const IdentifyResult = struct {
         "capabilities",
         "lifecycle_ready",
         "machine_capabilities",
+        "machine_device",
         "machine_id",
         "machine_name",
         "machine_platform",
+        "machine_symbol",
+        "restore",
         "session_id",
     };
 };
@@ -1318,6 +1457,27 @@ pub const Layout = union(enum) {
     }
 };
 
+pub const LayoutColumnNode = struct {
+    /// dock-columns-v1: the viewport edge the column is pinned to.
+    dock: ?ColumnDock = null,
+    id: Id,
+    layout: Layout,
+    /// rows-v1: only for a column with two or more rows.
+    rows: ?[]const LayoutRowNode = null,
+    width: f64,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "dock",
+        "rows",
+    };
+};
+
+pub const LayoutRowNode = struct {
+    height: u64,
+    id: Id,
+    layout: Layout,
+};
+
 pub const LayoutSizePaneWidth = struct {
     pane: Id,
     width: f32,
@@ -1398,17 +1558,39 @@ pub const ListTerminalsResult = struct {
     terminals: []const TerminalRecord,
 };
 
+pub const ListWorkspacesKnown = struct {
+    generation: wire.Field([]const u8) = .absent,
+    pane_revision: wire.Field(u64) = .absent,
+    registry_id: wire.Field([]const u8) = .absent,
+    terminal_revision: wire.Field(u64) = .absent,
+    tree_revision: wire.Field([]const u8) = .absent,
+    workspace_revision: wire.Field(u64) = .absent,
+};
+
+pub const ListWorkspacesSince = struct {
+    epoch: []const u8,
+    seq: u64,
+};
+
+/// true to take a snapshot on the first page, false for none, or the snapshot id string the first page named.
+pub const ListWorkspacesSnapshot = wire.Value;
+
 pub const LivePane = struct {
     active_tab: u64,
     focused_at: ?u64 = null,
     id: Id,
     name: wire.Nullable([]const u8),
+    /// The pane's public id.
+    resource_id: wire.Field([]const u8) = .absent,
     short_id: ?[]const u8 = null,
+    /// The pane's tab group runs.
+    tab_groups: ?[]const TabGroupRun = null,
     tabs: []const Tab,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "focused_at",
         "short_id",
+        "tab_groups",
     };
 };
 
@@ -1453,15 +1635,28 @@ pub const MoveTerminalResult = struct {
     generation: []const u8,
     lifecycle: TerminalLifecycle,
     pane: wire.Nullable(Id),
+    pane_id: ?[]const u8 = null,
     registry_id: []const u8,
     replayed: bool,
     screen: wire.Nullable(Id),
+    screen_id: ?[]const u8 = null,
     surface: wire.Nullable(Id),
+    tab_id: ?[]const u8 = null,
     terminal_id: []const u8,
     terminal_incarnation: wire.Nullable([]const u8),
+    terminal_resource_id: ?[]const u8 = null,
     terminal_revision: u64,
     workspace: wire.Nullable(Id),
+    workspace_id: ?[]const u8 = null,
     workspace_key: []const u8,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "pane_id",
+        "screen_id",
+        "tab_id",
+        "terminal_resource_id",
+        "workspace_id",
+    };
 };
 
 pub const NameSource = enum {
@@ -1485,16 +1680,22 @@ pub const NameSource = enum {
 pub const NewRowResult = struct {
     pane: Id,
     pane_id: ?[]const u8 = null,
+    screen_id: ?[]const u8 = null,
     surface: Id,
     tab_id: ?[]const u8 = null,
     terminal_id: wire.Field([]const u8) = .absent,
     terminal_incarnation: wire.Field([]const u8) = .absent,
+    terminal_resource_id: ?[]const u8 = null,
     transaction: ?[]const u8 = null,
+    workspace_id: ?[]const u8 = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "pane_id",
+        "screen_id",
         "tab_id",
+        "terminal_resource_id",
         "transaction",
+        "workspace_id",
     };
 };
 
@@ -1636,10 +1837,23 @@ pub const PaneRef = wire.Value;
 pub const PaneSurfaceResult = struct {
     pane_id: wire.Field([]const u8) = .absent,
     replayed: wire.Field(bool) = .absent,
+    screen_id: ?[]const u8 = null,
     surface: Id,
     tab_id: wire.Field([]const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
     terminal_incarnation: wire.Field([]const u8) = .absent,
+    terminal_resource_id: ?[]const u8 = null,
+    workspace_id: ?[]const u8 = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "screen_id",
+        "terminal_resource_id",
+        "workspace_id",
+    };
+};
+
+pub const PhoneLinkOfferResult = struct {
+    offered: bool,
 };
 
 pub const PingResult = struct {
@@ -1658,6 +1872,21 @@ pub const ProcessInfoResult = struct {
     /// Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
     foreground_executable: wire.Field([]const u8) = .absent,
     pid: wire.Nullable(u32),
+};
+
+pub const ProgramResumeRecord = struct {
+    accepted_at_ms: u64,
+    argv: []const []const u8,
+    cwd: wire.Nullable([]const u8),
+    cwd_from_key: bool,
+    exited_at_ms: wire.Nullable(u64),
+    owner_pid: u32,
+    state: []const u8,
+    terminal_id: []const u8,
+};
+
+pub const ProgramResumeRecordsResult = struct {
+    records: []const ProgramResumeRecord,
 };
 
 pub const ProgramStatusState = enum {
@@ -1704,6 +1933,18 @@ pub const ReadScrollbackResult = struct {
 pub const ReattachViewResult = struct {
     participant: []const u8,
     state: SizeState,
+};
+
+pub const ReleaseWorkspaceNamesResult = struct {
+    /// Workspace names this call handed back to the automatic namer.
+    released: u64,
+    /// User-owned names left pinned: a row renamed between the read and its release.
+    still_pinned: u64,
+};
+
+pub const RemoteHostAppPermissions = struct {
+    accessibility: wire.Field(bool) = .absent,
+    screen_recording: wire.Field(bool) = .absent,
 };
 
 pub const RemoteHostAppResult = struct {
@@ -1865,12 +2106,25 @@ pub const ResolveTerminalResult = struct {
     generation: []const u8,
     launch_spec: JsonValue,
     lifecycle: TerminalLifecycle,
+    pane_id: ?[]const u8 = null,
     registry_id: []const u8,
+    screen_id: ?[]const u8 = null,
     surface: wire.Nullable(Id),
+    tab_id: ?[]const u8 = null,
     terminal_id: []const u8,
     terminal_incarnation: wire.Nullable([]const u8),
+    terminal_resource_id: ?[]const u8 = null,
     terminal_revision: u64,
+    workspace_id: ?[]const u8 = null,
     workspace_key: []const u8,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "pane_id",
+        "screen_id",
+        "tab_id",
+        "terminal_resource_id",
+        "workspace_id",
+    };
 };
 
 pub const ResourceSelectors = struct {
@@ -1907,12 +2161,25 @@ pub const RunResult = struct {
     exit: wire.Nullable(TerminalExit),
     lifecycle: TerminalLifecycle,
     pane: wire.Nullable(Id),
+    pane_id: ?[]const u8 = null,
     screen: wire.Nullable(Id),
+    screen_id: ?[]const u8 = null,
     surface: wire.Nullable(Id),
+    tab_id: ?[]const u8 = null,
     terminal_id: []const u8,
     terminal_incarnation: wire.Nullable([]const u8),
+    terminal_resource_id: ?[]const u8 = null,
     terminal_revision: u64,
     workspace: wire.Nullable(Id),
+    workspace_id: ?[]const u8 = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "pane_id",
+        "screen_id",
+        "tab_id",
+        "terminal_resource_id",
+        "workspace_id",
+    };
 };
 
 pub const SavedTabGroupMember = struct {
@@ -1949,16 +2216,61 @@ pub const SavedTabGroupRecord = struct {
 pub const Screen = struct {
     active: bool,
     active_pane: Id,
+    /// The screen color.
+    color: wire.Field([]const u8) = .absent,
+    /// The screen's layout columns.
+    columns: ?[]const LayoutColumnNode = null,
+    /// floating-panes-v1: panes above the tiled layout, back to front.
+    floating: ?[]const FloatingPane = null,
+    /// The screen group the screen is in.
+    group: wire.Field([]const u8) = .absent,
+    /// split-divider-visibility-v1: splits whose divider is hidden.
+    hidden_dividers: ?[]const Id = null,
+    /// The screen icon.
+    icon: wire.Field([]const u8) = .absent,
     id: Id,
     layout: Layout,
+    /// Monotonic layout revision incremented on structural or ratio changes to this screen.
+    layout_revision: ?u64 = null,
     name: wire.Nullable([]const u8),
     panes: []const Pane,
+    /// The screen is pinned.
+    pinned: ?bool = null,
+    /// quick-terminal-v1: the screen's quick terminal.
+    quick_terminal: ?JsonValue = null,
+    /// The screen's public id.
+    resource_id: wire.Field([]const u8) = .absent,
     short_id: ?[]const u8 = null,
+    /// The viewport width the split widths are relative to.
+    viewport_base_width: ?f64 = null,
+    /// Viewport widths of splits.
+    viewport_splits: ?[]const ViewportSplitWidth = null,
     zoomed_pane: wire.Nullable(Id),
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "columns",
+        "floating",
+        "hidden_dividers",
+        "layout_revision",
+        "pinned",
+        "quick_terminal",
         "short_id",
+        "viewport_base_width",
+        "viewport_splits",
     };
+};
+
+pub const ScreenGroupRun = struct {
+    collapsed: bool,
+    color: []const u8,
+    count: u64,
+    icon: wire.Field([]const u8) = .absent,
+    id: []const u8,
+    name: []const u8,
+    saved_id: wire.Nullable([]const u8),
+    screens: []const Id,
+    /// The index of the run's first screen.
+    start: u64,
 };
 
 pub const SelectionPane = struct {
@@ -1978,12 +2290,107 @@ pub const SendExpectAgent = struct {
     session: wire.Field([]const u8) = .absent,
 };
 
+pub const ServerStatsCommandConnections = struct {
+    accepted: u64,
+    kind: []const u8,
+    refused: u64,
+};
+
+pub const ServerStatsCommandRow = struct {
+    count: u64,
+    hist: []const u64,
+    kind: []const u8,
+    max_ns: u64,
+    name: []const u8,
+    total_ns: u64,
+};
+
+pub const ServerStatsCommands = struct {
+    connections: []const ServerStatsCommandConnections,
+    hist_bounds_ns: []const u64,
+    name_limit: u64,
+    names: u64,
+    rows: []const ServerStatsCommandRow,
+};
+
 pub const ServerStatsConnections = struct {
     accepted: u64,
     active: u64,
     limit: u64,
     peak: u64,
     refused: u64,
+};
+
+pub const ServerStatsDisk = struct {
+    checkpoints: wire.Field(ServerStatsDiskCheckpoints) = .absent,
+    @"error": wire.Nullable([]const u8),
+    files: []const ServerStatsDiskFile,
+    files_truncated: bool,
+    files_unlisted: u64,
+    freelist_pages: u64,
+    journal: wire.Nullable(ServerStatsDiskJournal),
+    page_count: u64,
+    page_size: u64,
+    registry_bytes: u64,
+    segments: wire.Nullable(ServerStatsDiskSegments),
+    shm_bytes: u64,
+    wal_bytes: u64,
+};
+
+pub const ServerStatsDiskCheckpoints = struct {
+    budget_bytes: u64,
+    bytes: u64,
+    checkpoints: u64,
+    largest_bytes: u64,
+    over_budget: bool,
+};
+
+pub const ServerStatsDiskFile = struct {
+    bytes: u64,
+    files: u64,
+    name: []const u8,
+};
+
+pub const ServerStatsDiskJournal = struct {
+    estimated_live_bytes: u64,
+    first_sequence: u64,
+    head_sequence: u64,
+    kinds: []const ServerStatsDiskJournalKind,
+    live_rows: u64,
+    sample_bytes: u64,
+    sample_rows: u64,
+    sample_span_ms: u64,
+};
+
+pub const ServerStatsDiskJournalKind = struct {
+    budget_bytes_per_day: u64,
+    bytes_per_day: wire.Nullable(u64),
+    kind: []const u8,
+    over_budget: bool,
+    sample_bytes: u64,
+    sample_rows: u64,
+};
+
+pub const ServerStatsDiskSegmentCodec = struct {
+    codec: []const u8,
+    compressed_bytes: u64,
+    records: u64,
+    segments: u64,
+    uncompressed_bytes: u64,
+};
+
+pub const ServerStatsDiskSegmentKind = struct {
+    kind: []const u8,
+    segments: u64,
+};
+
+pub const ServerStatsDiskSegments = struct {
+    by_codec: []const ServerStatsDiskSegmentCodec,
+    compressed_bytes: u64,
+    kinds: []const ServerStatsDiskSegmentKind,
+    records: u64,
+    segments: u64,
+    uncompressed_bytes: u64,
 };
 
 pub const ServerStatsHistogram = struct {
@@ -1999,6 +2406,27 @@ pub const ServerStatsHookQueue = struct {
     queued_events: u64,
     reset_dropped_events: u64,
     undeliverable_events: u64,
+};
+
+pub const ServerStatsJournalFollower = struct {
+    client: u64,
+    connected_ms: u64,
+    keeps_hook_rows: bool,
+    keeps_report_rows: bool,
+    kinds: []const []const u8,
+    left_ms: wire.Nullable(u64),
+    max_sensitivity: wire.Nullable([]const u8),
+    remote: bool,
+    stream_id: []const u8,
+};
+
+pub const ServerStatsJournalFollowers = struct {
+    followers: []const ServerStatsJournalFollower,
+    grace_ms: u64,
+    hook_rows_kept: bool,
+    journal_hook_keeps_rows: wire.Nullable(bool),
+    keep_all_ms: u64,
+    report_rows_kept: bool,
 };
 
 pub const ServerStatsJournalWriter = struct {
@@ -2094,8 +2522,11 @@ pub const ServerStatsResourceProjection = struct {
 };
 
 pub const ServerStatsResult = struct {
+    commands: ?ServerStatsCommands = null,
     connections: ServerStatsConnections,
+    disk: ?ServerStatsDisk = null,
     hook_queue: ?ServerStatsHookQueue = null,
+    journal_followers: ?ServerStatsJournalFollowers = null,
     journal_writer: wire.Nullable(ServerStatsJournalWriter),
     locks: ?ServerStatsLocks = null,
     registry_lock: ServerStatsRegistryLock,
@@ -2105,7 +2536,10 @@ pub const ServerStatsResult = struct {
     write_path: ?ServerStatsWritePath = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "commands",
+        "disk",
         "hook_queue",
+        "journal_followers",
         "locks",
         "resource_projection",
         "write_path",
@@ -2159,6 +2593,16 @@ pub const SetCellPixelsResult = struct {
     resizes: []const CellPixelResize,
 };
 
+pub const SetClientInfoResult = struct {
+    api_revision: ?u32 = null,
+    api_version: ?[]const u8 = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "api_revision",
+        "api_version",
+    };
+};
+
 pub const SetHostSizePolicyResult = struct {
     policy: HostSizePolicy,
 };
@@ -2191,6 +2635,11 @@ pub const SetTerminalKeepResult = struct {
     keep: bool,
     terminal_id: []const u8,
     terminal_resource_id: wire.Field([]const u8) = .absent,
+};
+
+pub const SetTerminalTailPinResult = struct {
+    pinned: bool,
+    terminal: []const u8,
 };
 
 pub const ShownProgramStatus = struct {
@@ -2425,10 +2874,60 @@ pub const SplitRespawn = struct {
     url: wire.Field([]const u8) = .absent,
 };
 
+pub const SplitSizingPolicy = enum {
+    even,
+    halve,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "even")) return .even;
+        if (std.mem.eql(u8, value, "halve")) return .halve;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .even => "even",
+            .halve => "halve",
+        };
+    }
+};
+
 pub const SurfaceResult = struct {
+    pane_id: wire.Field([]const u8) = .absent,
+    screen_id: ?[]const u8 = null,
     surface: Id,
+    tab_id: wire.Field([]const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
     terminal_incarnation: wire.Field([]const u8) = .absent,
+    terminal_resource_id: ?[]const u8 = null,
+    /// The transaction of a new-tab request, when it sent one.
+    transaction: ?[]const u8 = null,
+    workspace_id: ?[]const u8 = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "screen_id",
+        "terminal_resource_id",
+        "transaction",
+        "workspace_id",
+    };
+};
+
+pub const TabBrowserRenderer = enum {
+    daemon,
+    frontend,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "daemon")) return .daemon;
+        if (std.mem.eql(u8, value, "frontend")) return .frontend;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .daemon => "daemon",
+            .frontend => "frontend",
+        };
+    }
 };
 
 pub const TabBrowserSource = enum {
@@ -2474,11 +2973,13 @@ pub const TabKind = enum {
     pty,
     browser,
     conversation,
+    remote_terminal,
 
     pub fn fromWire(value: []const u8) !@This() {
         if (std.mem.eql(u8, value, "pty")) return .pty;
         if (std.mem.eql(u8, value, "browser")) return .browser;
         if (std.mem.eql(u8, value, "conversation")) return .conversation;
+        if (std.mem.eql(u8, value, "remote-terminal")) return .remote_terminal;
         return error.UnknownEnumValue;
     }
 
@@ -2487,35 +2988,94 @@ pub const TabKind = enum {
             .pty => "pty",
             .browser => "browser",
             .conversation => "conversation",
+            .remote_terminal => "remote-terminal",
         };
     }
 };
 
 pub const Tab = struct {
+    /// app-screens-v1: the app (and route) an app tab shows.
+    app: ?JsonValue = null,
+    /// tab-attention-v1: an agent needs the person in this tab.
+    attention: wire.Field(TabAttention) = .absent,
+    /// A frontend browser's engine.
+    browser_engine: wire.Field([]const u8) = .absent,
     browser_error: wire.Field([]const u8) = .absent,
     browser_frames_stalled: wire.Field(bool) = .absent,
+    /// The frontend that owns the browser.
+    browser_owner: wire.Field([]const u8) = .absent,
+    /// A frontend browser's profile.
+    browser_profile_id: wire.Field([]const u8) = .absent,
+    /// Who renders a browser tab.
+    browser_renderer: wire.Field(TabBrowserRenderer) = .absent,
     browser_source: wire.Nullable(TabBrowserSource),
     browser_status: wire.Field(TabBrowserStatus) = .absent,
+    /// The public id of what the tab shows.
+    content_resource_id: wire.Field([]const u8) = .absent,
+    /// What a conversation tab shows.
+    conversation: wire.Field(ConversationTabRecord) = .absent,
+    /// The terminal's working directory.
+    cwd: wire.Field([]const u8) = .absent,
     dead: bool,
+    /// terminal-state-v1: why a dead terminal ended.
+    end: wire.Field(JsonValue) = .absent,
+    /// A frontend browser's favicon.
+    favicon_url: wire.Field([]const u8) = .absent,
+    /// The git branch of cwd.
+    git_branch: wire.Field([]const u8) = .absent,
+    /// cwd's checkout has a detached HEAD.
+    git_detached: ?bool = null,
+    /// The tab group the tab is in.
+    group: wire.Field([]const u8) = .absent,
+    /// The record version of a terminal its host has but cannot adopt.
+    host_record_version: wire.Field(u64) = .absent,
     kind: TabKind,
     name: wire.Nullable([]const u8),
     notification: wire.Field(NotificationMarker) = .absent,
+    /// The tab is pinned.
+    pinned: ?bool = null,
+    /// A pinned browser tab's home URL.
+    pinned_url: wire.Field([]const u8) = .absent,
     program_status: wire.Field(ShownProgramStatus) = .absent,
+    /// How the tab relaunches after a restart.
+    relaunch: wire.Field(JsonValue) = .absent,
+    /// A remote terminal tab's record.
+    remote: ?JsonValue = null,
     short_id: ?[]const u8 = null,
     size: wire.Nullable(Size),
     supports_clear_history_key_fallback: ?bool = null,
     surface: Id,
+    /// The tab's public id.
+    tab_resource_id: wire.Field([]const u8) = .absent,
     /// Why a terminal will end with something other than its shell although terminal hosts are on: `breakaway_denied` (Windows: the host runs inside the daemon's kill-on-close Job Object and ends when that job closes) or `host_start_failed` (no host; the daemon runs the terminal and it ends with the daemon). Null otherwise and for browser tabs. A string, not an enum: clients read an unknown value as a notice for another reason.
     terminal_host_fallback: wire.Field([]const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
     terminal_incarnation: wire.Field([]const u8) = .absent,
     terminal_resource_id: wire.Field([]const u8) = .absent,
+    /// running, reconnecting, failed or exited, for a terminal tab.
+    terminal_state: wire.Field([]const u8) = .absent,
     title: []const u8,
+    title_activity: wire.Field([]const u8) = .absent,
+    title_text: ?[]const u8 = null,
+    /// A browser tab's URL.
+    url: wire.Field([]const u8) = .absent,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "app",
+        "git_detached",
+        "pinned",
+        "remote",
         "short_id",
         "supports_clear_history_key_fallback",
+        "title_text",
     };
+};
+
+pub const TabAttention = struct {
+    /// When it was marked, in Unix milliseconds.
+    at_ms: u64,
+    /// Why the tab needs the person.
+    reason: []const u8,
 };
 
 pub const TabGroupEndedTerminal = struct {
@@ -2549,6 +3109,8 @@ pub const TabGroupRun = struct {
     /// Known values: grey, blue, red, yellow, green, pink, purple, cyan, orange, or a custom #RRGGBB. Other values are future colors.
     color: []const u8,
     count: u64,
+    /// tab-group-icon-v1: the group's icon string.
+    icon: wire.Field([]const u8) = .absent,
     id: []const u8,
     name: []const u8,
     pane: ?Id = null,
@@ -2560,6 +3122,19 @@ pub const TabGroupRun = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "pane",
     };
+};
+
+pub const TabPlace = struct {
+    /// Right after this tab of pane.
+    after: wire.Field(Id) = .absent,
+    /// Right after the tab of an earlier create request of this connection for pane: the transaction of that request (1 to 128 printable ASCII). That tab does not have to be there yet.
+    after_creation: wire.Field([]const u8) = .absent,
+    /// Right before this tab of pane.
+    before: wire.Field(Id) = .absent,
+    /// true: the tab joins the tab group of the tab that after, after_creation or before names. Refused with start.
+    joins: wire.Field(bool) = .absent,
+    /// true: the first tab after the pinned tabs.
+    start: wire.Field(bool) = .absent,
 };
 
 /// A tab named by its numeric surface id or its public tab_ id.
@@ -2646,6 +3221,37 @@ pub const TerminalColors = struct {
         "overrides",
         "palette",
     };
+};
+
+pub const TerminalCommandContext = struct {
+    command: wire.Nullable([]const u8),
+    cwd: wire.Nullable([]const u8),
+    exit_code: wire.Nullable(i32),
+    output: []const u8,
+    text: []const u8,
+    truncated: bool,
+};
+
+pub const TerminalCommandContextIntent = enum {
+    context,
+    fix,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "context")) return .context;
+        if (std.mem.eql(u8, value, "fix")) return .fix;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .context => "context",
+            .fix => "fix",
+        };
+    }
+};
+
+pub const TerminalCommandContextResult = struct {
+    context: wire.Nullable(TerminalCommandContext),
 };
 
 pub const TerminalCommandDeleteResult = struct {
@@ -3189,18 +3795,26 @@ pub const TerminalPlacement = struct {
     key: []const u8,
     lifecycle: TerminalLifecycle,
     pane: wire.Nullable(Id),
+    pane_id: ?[]const u8 = null,
     registry_id: []const u8,
     replayed: bool,
     screen: wire.Nullable(Id),
+    screen_id: ?[]const u8 = null,
     surface: wire.Nullable(Id),
+    tab_id: ?[]const u8 = null,
     terminal_id: []const u8,
     terminal_incarnation: wire.Nullable([]const u8),
     terminal_resource_id: ?[]const u8 = null,
     terminal_revision: u64,
     workspace: wire.Nullable(Id),
+    workspace_id: ?[]const u8 = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "pane_id",
+        "screen_id",
+        "tab_id",
         "terminal_resource_id",
+        "workspace_id",
     };
 };
 
@@ -3281,18 +3895,54 @@ pub const TerminalResumeCommandResult = struct {
 };
 
 pub const Tree = struct {
+    changed: ?[]const Workspace = null,
+    delta: ?bool = null,
+    epoch: ?[]const u8 = null,
     generation: ?[]const u8 = null,
+    /// The sidebar workspace groups.
+    groups: ?[]const WorkspaceGroup = null,
+    /// How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks.
+    lines_written_before_read: ?u64 = null,
+    next: ?u64 = null,
+    order: ?[]const Id = null,
+    page_tree_revision: ?[]const u8 = null,
     pane_revision: ?u64 = null,
     registry_id: ?[]const u8 = null,
+    removed: ?[]const Id = null,
+    seq: ?u64 = null,
+    since_stale: ?bool = null,
+    snapshot: ?[]const u8 = null,
+    snapshot_expired: ?bool = null,
     terminal_revision: ?u64 = null,
+    too_large: ?bool = null,
+    total: ?u64 = null,
+    tree_revision: ?[]const u8 = null,
+    unchanged: ?bool = null,
     workspace_revision: ?u64 = null,
     workspaces: []const Workspace,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "changed",
+        "delta",
+        "epoch",
         "generation",
+        "groups",
+        "lines_written_before_read",
+        "next",
+        "order",
+        "page_tree_revision",
         "pane_revision",
         "registry_id",
+        "removed",
+        "seq",
+        "since_stale",
+        "snapshot",
+        "snapshot_expired",
         "terminal_revision",
+        "too_large",
+        "total",
+        "tree_revision",
+        "unchanged",
         "workspace_revision",
     };
 };
@@ -3322,6 +3972,11 @@ pub const ViewportPaneWidthResult = struct {
     width: f32,
 };
 
+pub const ViewportSplitWidth = struct {
+    split: Id,
+    width: f64,
+};
+
 pub const VtStateResult = struct {
     cols: u16,
     data: Base64,
@@ -3341,28 +3996,129 @@ pub const WaitForResult = struct {
     text: []const u8,
 };
 
+pub const WorkspaceKind = enum {
+    normal,
+    home,
+    app,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "normal")) return .normal;
+        if (std.mem.eql(u8, value, "home")) return .home;
+        if (std.mem.eql(u8, value, "app")) return .app;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .normal => "normal",
+            .home => "home",
+            .app => "app",
+        };
+    }
+};
+
 pub const Workspace = struct {
     active: bool,
+    /// The app an app workspace shows.
+    app: wire.Field([]const u8) = .absent,
+    /// The workspace color.
+    color: wire.Field([]const u8) = .absent,
+    /// The sidebar group the workspace is in.
+    group: wire.Field([]const u8) = .absent,
+    /// The workspace icon.
+    icon: wire.Field([]const u8) = .absent,
     id: Id,
+    /// workspace-keep-awake-v1: the freeing timer never ends this workspace's shells.
+    keep_awake: ?bool = null,
     key: ?[]const u8 = null,
+    /// What the workspace is.
+    kind: ?WorkspaceKind = null,
+    /// The person marked the workspace unread.
+    marked_unread: ?bool = null,
     name: []const u8,
     name_revision: ?[]const u8 = null,
     name_source: ?NameSource = null,
+    /// The workspace is pinned.
+    pinned: ?bool = null,
+    /// workspace-recovered-v1: every tab is a recovered terminal.
+    recovered: ?bool = null,
+    /// The workspace's public id.
+    resource_id: wire.Field([]const u8) = .absent,
+    /// The workspace's screen group runs.
+    screen_groups: ?[]const ScreenGroupRun = null,
     screens: []const Screen,
     short_id: ?[]const u8 = null,
+    /// The workspace title.
+    title: wire.Field([]const u8) = .absent,
+    /// Tabs with an unread notification.
+    unread_count: ?u64 = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "keep_awake",
         "key",
+        "kind",
+        "marked_unread",
         "name_revision",
         "name_source",
+        "pinned",
+        "recovered",
+        "screen_groups",
         "short_id",
+        "unread_count",
     };
+};
+
+pub const WorkspaceFirstTabBrowser = struct {
+    activate: ?bool = null,
+    cols: wire.Field(u16) = .absent,
+    engine: []const u8,
+    favicon_url: wire.Field([]const u8) = .absent,
+    idempotency_key: wire.Field([]const u8) = .absent,
+    owner: wire.Field([]const u8) = .absent,
+    profile_id: wire.Field([]const u8) = .absent,
+    rows: wire.Field(u16) = .absent,
+    title: wire.Field([]const u8) = .absent,
+    url: []const u8,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "activate",
+    };
+};
+
+pub const WorkspaceFirstTab = union(enum) {
+    browser: WorkspaceFirstTabBrowser,
+
+    pub const cmux_wire_custom_union = true;
+
+    pub fn cmuxEncode(self: @This(), allocator: std.mem.Allocator) !wire.Value {
+        return switch (self) {
+            .browser => |payload| try wire.encodeTagged(allocator, "kind", "browser", payload),
+        };
+    }
+
+    pub fn cmuxDecode(allocator: std.mem.Allocator, value: wire.Value) !@This() {
+        const tag_value = try wire.objectString(value, "kind");
+        if (std.mem.eql(u8, tag_value, "browser")) {
+            return .{ .browser = try wire.decodeLeaky(WorkspaceFirstTabBrowser, allocator, value) };
+        }
+        return error.UnknownUnionVariant;
+    }
+};
+
+pub const WorkspaceGroup = struct {
+    collapsed: bool,
+    color: wire.Nullable([]const u8),
+    id: []const u8,
+    index: u64,
+    name: []const u8,
 };
 
 pub const WorkspaceMutationResult = struct {
     changed: ?bool = null,
     /// close-workspace with end_terminals and report_closed_ids: the closed.list groups the close stored, oldest first; closed.reopen of each restores exactly what it closed.
     closed_ids: ?[]const []const u8 = null,
+    /// create-workspace with first_tab (workspace-first-tab-v1): the new-frontend-browser-tab reply for the workspace's first tab.
+    first_tab: ?JsonValue = null,
     generation: []const u8,
     index: u64,
     key: []const u8,
@@ -3374,6 +4130,7 @@ pub const WorkspaceMutationResult = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "changed",
         "closed_ids",
+        "first_tab",
     };
 };
 
@@ -3487,8 +4244,15 @@ pub const AttachSurfaceRequest = struct {
     cols: wire.Field(u16) = .absent,
     expected_generation: wire.Field([]const u8) = .absent,
     expected_terminal_id: wire.Field([]const u8) = .absent,
+    hybrid_frame: wire.Field(u64) = .absent,
+    hybrid_stream: wire.Field([]const u8) = .absent,
     mode: wire.Field(AttachSurfaceRequestMode) = .absent,
+    output_coalesce_ms: wire.Field(u32) = .absent,
     replay_history_rows: wire.Field(u32) = .absent,
+    replay_history_start: wire.Field(u64) = .absent,
+    resume_generation: wire.Field([]const u8) = .absent,
+    resume_max_bytes: wire.Field(u64) = .absent,
+    resume_offset: wire.Field(u64) = .absent,
     rows: wire.Field(u16) = .absent,
     snapshot: wire.Field([]const u8) = .absent,
     snapshot_images: ?bool = null,
@@ -3516,8 +4280,15 @@ pub fn attachSurface(client: anytype, request: AttachSurfaceRequest) !client_run
                 .{ .name = "cols", .since = null, .capability = "attach-initial-size" },
                 .{ .name = "expected_generation", .since = null, .capability = "attach-identity-v1" },
                 .{ .name = "expected_terminal_id", .since = null, .capability = "attach-identity-v1" },
+                .{ .name = "hybrid_frame", .since = null, .capability = "agent-cli-hybrid-v1" },
+                .{ .name = "hybrid_stream", .since = null, .capability = "agent-cli-hybrid-v1" },
                 .{ .name = "mode", .since = 7, .capability = null },
+                .{ .name = "output_coalesce_ms", .since = null, .capability = "attach-output-coalesce-v1" },
                 .{ .name = "replay_history_rows", .since = null, .capability = "attach-replay-history-rows-v1" },
+                .{ .name = "replay_history_start", .since = null, .capability = "attach-replay-history-window-v1" },
+                .{ .name = "resume_generation", .since = null, .capability = "terminal-resume-v1" },
+                .{ .name = "resume_max_bytes", .since = null, .capability = "terminal-resume-bounded-v1" },
+                .{ .name = "resume_offset", .since = null, .capability = "terminal-resume-v1" },
                 .{ .name = "rows", .since = null, .capability = "attach-initial-size" },
                 .{ .name = "snapshot", .since = null, .capability = "terminal-snapshot-v1" },
                 .{ .name = "snapshot_images", .since = null, .capability = "terminal-snapshot-images-v1" },
@@ -3915,6 +4686,27 @@ pub fn browserWheelGuarded(client: anytype, request: BrowserWheelGuardedRequest)
     );
 }
 
+pub const CancelCreatingInputRequest = struct {
+    terminal_id: []const u8,
+};
+
+pub const CancelCreatingInputResult = struct {
+    cancelled: bool,
+};
+
+pub fn cancelCreatingInput(client: anytype, request: CancelCreatingInputRequest) !wire.Decoded(CancelCreatingInputResult) {
+    return client.callTyped(
+        CancelCreatingInputResult,
+        .{
+            .name = "cancel-creating-input",
+            .authority = "control",
+            .since = 12,
+            .capability = "creating-input-cancel-v1",
+        },
+        request,
+    );
+}
+
 pub const ChiefInspectRequest = struct {
     path: []const u8,
     query: ?wire.Map([]const u8) = null,
@@ -4030,6 +4822,8 @@ pub fn clientFocus(client: anytype, request: ClientFocusRequest) !wire.Decoded(C
 }
 
 pub const ClosePaneRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     end_terminals: ?bool = null,
     pane: Id,
 
@@ -4049,6 +4843,7 @@ pub fn closePane(client: anytype, request: ClosePaneRequest) !wire.Decoded(Close
             .since = 5,
             .capability = null,
             .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
                 .{ .name = "end_terminals", .since = 12, .capability = "batch-close-v1" },
             },
         },
@@ -4129,6 +4924,8 @@ pub fn closeScreenGroup(client: anytype, request: CloseScreenGroupRequest) !wire
 }
 
 pub const CloseSurfaceRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     surface: Id,
 };
 
@@ -4142,12 +4939,17 @@ pub fn closeSurface(client: anytype, request: CloseSurfaceRequest) !wire.Decoded
             .authority = "control",
             .since = 5,
             .capability = null,
+            .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
+            },
         },
         request,
     );
 }
 
 pub const CloseTabGroupRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     end_terminals: ?bool = null,
     group: []const u8,
 
@@ -4176,6 +4978,7 @@ pub fn closeTabGroup(client: anytype, request: CloseTabGroupRequest) !wire.Decod
             .since = 12,
             .capability = "tab-groups-v1",
             .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
                 .{ .name = "end_terminals", .since = 12, .capability = "batch-close-v1" },
             },
         },
@@ -4184,6 +4987,8 @@ pub fn closeTabGroup(client: anytype, request: CloseTabGroupRequest) !wire.Decod
 }
 
 pub const CloseTabsRequest = struct {
+    /// Atomic post-close equalization policy applied in the same layout commit after capturing reopen history.
+    close_sizing: wire.Field(CloseSizingPolicy) = .absent,
     end_terminals: ?bool = null,
     expected_generation: wire.Field([]const u8) = .absent,
     expected_revision: wire.Field(u64) = .absent,
@@ -4210,6 +5015,7 @@ pub fn closeTabs(client: anytype, request: CloseTabsRequest) !wire.Decoded(Close
             .since = 12,
             .capability = "batch-close-v1",
             .fields = &.{
+                .{ .name = "close_sizing", .since = null, .capability = "close-sizing-policy-v1" },
                 .{ .name = "reason", .since = null, .capability = "close-reason-v1" },
             },
         },
@@ -4940,6 +5746,64 @@ pub fn cloudSessionStatus(client: anytype, request: CloudSessionStatusRequest) !
     );
 }
 
+pub const ComputerUseApprovalsRequest = struct {
+    action: []const u8,
+    answer: wire.Field([]const u8) = .absent,
+    app_id: wire.Field([]const u8) = .absent,
+    id: wire.Field(u64) = .absent,
+};
+
+pub const ComputerUseApprovalsResult = JsonValue;
+
+pub fn computerUseApprovals(client: anytype, request: ComputerUseApprovalsRequest) !wire.Decoded(ComputerUseApprovalsResult) {
+    return client.callTyped(
+        ComputerUseApprovalsResult,
+        .{
+            .name = "computer-use-approvals",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "computer-use-v1",
+        },
+        request,
+    );
+}
+
+pub const ComputerUseConfigRequest = struct {
+    config: wire.Nullable(JsonValue),
+};
+
+pub const ComputerUseConfigResult = JsonValue;
+
+pub fn computerUseConfig(client: anytype, request: ComputerUseConfigRequest) !wire.Decoded(ComputerUseConfigResult) {
+    return client.callTyped(
+        ComputerUseConfigResult,
+        .{
+            .name = "computer-use-config",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "computer-use-v1",
+        },
+        request,
+    );
+}
+
+pub const ComputerUseEndpointRequest = struct {};
+
+pub const ComputerUseEndpointResult = JsonValue;
+
+pub fn computerUseEndpoint(client: anytype, request: ComputerUseEndpointRequest) !wire.Decoded(ComputerUseEndpointResult) {
+    return client.callTyped(
+        ComputerUseEndpointResult,
+        .{
+            .name = "computer-use-endpoint",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "computer-use-v1",
+        },
+        request,
+    );
+}
+
 pub const ConversationAgentTokenRequest = struct {
     participant: []const u8,
 };
@@ -5187,6 +6051,7 @@ pub fn conversationImport(client: anytype, request: ConversationImportRequest) !
 pub const ConversationInboxOpRequest = struct {
     conversation: []const u8,
     op: wire.Nullable(JsonValue),
+    op_id: wire.Field([]const u8) = .absent,
 };
 
 pub const ConversationInboxOpResult = struct {
@@ -5424,6 +6289,59 @@ pub fn conversationRuns(client: anytype, request: ConversationRunsRequest) !wire
             .fields = &.{
                 .{ .name = "answers", .since = null, .capability = "conversation-run-answers-v1" },
             },
+        },
+        request,
+    );
+}
+
+pub const ConversationScheduledListRequest = struct {
+    conversation: wire.Field([]const u8) = .absent,
+};
+
+pub const ConversationScheduledListResult = struct {
+    scheduled: []const JsonValue,
+};
+
+pub fn conversationScheduledList(client: anytype, request: ConversationScheduledListRequest) !wire.Decoded(ConversationScheduledListResult) {
+    return client.callTyped(
+        ConversationScheduledListResult,
+        .{
+            .name = "conversation-scheduled-list",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "conversation-scheduled-v1",
+        },
+        request,
+    );
+}
+
+pub const ConversationScheduledOpRequest = struct {
+    op: wire.Nullable(JsonValue),
+};
+
+pub const ConversationScheduledOpResult = struct {
+    change: ?JsonValue = null,
+    removed: ?JsonValue = null,
+    replayed: ?bool = null,
+    rev: ?u64 = null,
+    scheduled: wire.Field(JsonValue) = .absent,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "change",
+        "removed",
+        "replayed",
+        "rev",
+    };
+};
+
+pub fn conversationScheduledOp(client: anytype, request: ConversationScheduledOpRequest) !wire.Decoded(ConversationScheduledOpResult) {
+    return client.callTyped(
+        ConversationScheduledOpResult,
+        .{
+            .name = "conversation-scheduled-op",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "conversation-scheduled-v1",
         },
         request,
     );
@@ -5767,6 +6685,8 @@ pub const CreateTerminalRequest = struct {
     argv: wire.Field([]const []const u8) = .absent,
     cols: wire.Field(u16) = .absent,
     command: wire.Field([]const u8) = .absent,
+    /// Make the workspace first when no workspace has key: a workspace and its first terminal in one request. Needs key and mutation_id, and takes no workspace.
+    create_workspace: ?bool = null,
     cwd: wire.Field([]const u8) = .absent,
     detached: ?bool = null,
     env: wire.Field(wire.Map([]const u8)) = .absent,
@@ -5781,8 +6701,11 @@ pub const CreateTerminalRequest = struct {
     shell_args: wire.Field([]const []const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
     workspace: wire.Field(Id) = .absent,
+    /// The name of the workspace create_workspace makes.
+    workspace_name: wire.Field([]const u8) = .absent,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "create_workspace",
         "detached",
         "keep",
     };
@@ -5799,11 +6722,13 @@ pub fn createTerminal(client: anytype, request: CreateTerminalRequest) !wire.Dec
             .since = 7,
             .capability = "workspace-registry-v1",
             .fields = &.{
+                .{ .name = "create_workspace", .since = 12, .capability = "create-terminal-workspace-v1" },
                 .{ .name = "detached", .since = 12, .capability = "detached-terminals-v1" },
                 .{ .name = "env", .since = 12, .capability = "terminal-env-v1" },
                 .{ .name = "keep", .since = 12, .capability = "terminal-reap-v1" },
                 .{ .name = "shell_args", .since = 12, .capability = "terminal-shell-args-v1" },
                 .{ .name = "terminal_id", .since = 9, .capability = null },
+                .{ .name = "workspace_name", .since = 12, .capability = "create-terminal-workspace-v1" },
             },
         },
         request,
@@ -5813,9 +6738,13 @@ pub fn createTerminal(client: anytype, request: CreateTerminalRequest) !wire.Dec
 pub const CreateWorkspaceRequest = struct {
     expected_generation: wire.Field([]const u8) = .absent,
     expected_revision: wire.Field(u64) = .absent,
+    /// The workspace's first tab, made in the same request: {kind: "browser"} with the fields of new-frontend-browser-tab except pane, workspace, split and after. A first tab that cannot be made takes the workspace back; a replayed create replays a keyed tab and makes no second unkeyed one. The reply's first_tab is new-frontend-browser-tab's reply.
+    first_tab: wire.Field(WorkspaceFirstTab) = .absent,
     key: wire.Field([]const u8) = .absent,
     mutation_id: wire.Field([]const u8) = .absent,
     name: wire.Field([]const u8) = .absent,
+    /// user: name is exactly what the caller asked for (agents chat new --name), pinned like a rename at name_revision 1 so no automatic name or chat title replaces it. Absent or auto: a starting name the automatic namer may replace.
+    name_source: wire.Field(NameSource) = .absent,
     origin: wire.Field([]const u8) = .absent,
 };
 
@@ -5829,6 +6758,9 @@ pub fn createWorkspace(client: anytype, request: CreateWorkspaceRequest) !wire.D
             .authority = "control",
             .since = 7,
             .capability = "workspace-registry-v1",
+            .fields = &.{
+                .{ .name = "first_tab", .since = null, .capability = "workspace-first-tab-v1" },
+            },
         },
         request,
     );
@@ -6078,6 +7010,36 @@ pub fn detachClient(client: anytype, request: DetachClientRequest) !wire.Decoded
     );
 }
 
+pub const DeviceSetupRequest = struct {
+    /// Turn on the agents permission (the person's click in the app).
+    allow_agents: ?bool = null,
+    /// A device id, name or address, as `cmux device list` shows it.
+    device: []const u8,
+    dry_run: ?bool = null,
+    /// setup (every step) or start (reach, login item and start).
+    verb: []const u8,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "allow_agents",
+        "dry_run",
+    };
+};
+
+pub const DeviceSetupResult = JsonValue;
+
+pub fn deviceSetup(client: anytype, request: DeviceSetupRequest) !wire.Decoded(DeviceSetupResult) {
+    return client.callTyped(
+        DeviceSetupResult,
+        .{
+            .name = "device-setup",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "device-setup-v1",
+        },
+        request,
+    );
+}
+
 pub const ExportLayoutRequest = struct {
     screen: wire.Field(Id) = .absent,
 };
@@ -6192,6 +7154,50 @@ pub fn feedLocalRead(client: anytype, request: FeedLocalReadRequest) !wire.Decod
             .authority = "control",
             .since = 12,
             .capability = "feed-local-owner-v1",
+        },
+        request,
+    );
+}
+
+pub const FloatPaneRequest = struct {
+    h: wire.Field(f64) = .absent,
+    mode: wire.Field([]const u8) = .absent,
+    pane: Id,
+    transaction: wire.Field(u64) = .absent,
+    w: wire.Field(f64) = .absent,
+    x: wire.Field(f64) = .absent,
+    y: wire.Field(f64) = .absent,
+};
+
+pub const FloatPaneResult = JsonValue;
+
+pub fn floatPane(client: anytype, request: FloatPaneRequest) !wire.Decoded(FloatPaneResult) {
+    return client.callTyped(
+        FloatPaneResult,
+        .{
+            .name = "float-pane",
+            .authority = "control",
+            .since = 12,
+            .capability = "floating-panes-v1",
+        },
+        request,
+    );
+}
+
+pub const FlushLaunchSnapshotRequest = struct {};
+
+pub const FlushLaunchSnapshotResult = struct {
+    flushed: bool,
+};
+
+pub fn flushLaunchSnapshot(client: anytype, request: FlushLaunchSnapshotRequest) !wire.Decoded(FlushLaunchSnapshotResult) {
+    return client.callTyped(
+        FlushLaunchSnapshotResult,
+        .{
+            .name = "flush-launch-snapshot",
+            .authority = "control",
+            .since = 12,
+            .capability = "launch-snapshot-flush-v1",
         },
         request,
     );
@@ -6412,13 +7418,35 @@ pub fn historySearch(client: anytype, request: HistorySearchRequest) !wire.Decod
 }
 
 pub const HomeInboxRequest = struct {
+    ids: wire.Field([]const []const u8) = .absent,
+    limit: wire.Field(u64) = .absent,
+    offset: wire.Field(u64) = .absent,
     owners: wire.Field([]const []const u8) = .absent,
+    scope: wire.Field([]const u8) = .absent,
+    since: wire.Field(u64) = .absent,
 };
 
 pub const HomeInboxResult = struct {
     cloud: []const u8,
+    full: ?bool = null,
     me: []const u8,
+    offset: ?u64 = null,
+    order: ?[]const u8 = null,
+    removed: ?[]const []const u8 = null,
+    revision: ?u64 = null,
     rows: []const HomeInboxRow,
+    total: ?u64 = null,
+    window: ?bool = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "full",
+        "offset",
+        "order",
+        "removed",
+        "revision",
+        "total",
+        "window",
+    };
 };
 
 pub fn homeInbox(client: anytype, request: HomeInboxRequest) !wire.Decoded(HomeInboxResult) {
@@ -6436,10 +7464,12 @@ pub fn homeInbox(client: anytype, request: HomeInboxRequest) !wire.Decoded(HomeI
 
 pub const IdentifyRequest = struct {
     machine_metadata: ?bool = null,
+    restore_progress: ?bool = null,
     revisions: ?bool = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "machine_metadata",
+        "restore_progress",
         "revisions",
     };
 };
@@ -6454,6 +7484,7 @@ pub fn identify(client: anytype, request: IdentifyRequest) !wire.Decoded(Identif
             .capability = null,
             .fields = &.{
                 .{ .name = "machine_metadata", .since = 12, .capability = "machine-identity-v1" },
+                .{ .name = "restore_progress", .since = 12, .capability = null },
                 .{ .name = "revisions", .since = 12, .capability = null },
             },
         },
@@ -6645,6 +7676,12 @@ pub fn listClients(client: anytype, request: ListClientsRequest) !wire.Decoded(L
 
 pub const ListNotificationsRequest = struct {
     limit: wire.Field(u64) = .absent,
+    /// true: the reply also carries agent_notice_stats.
+    stats: ?bool = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "stats",
+    };
 };
 
 pub const ListNotificationsResult = JsonValue;
@@ -6786,7 +7823,13 @@ pub fn listWorkspaceGroups(client: anytype, request: ListWorkspaceGroupsRequest)
     );
 }
 
-pub const ListWorkspacesRequest = struct {};
+pub const ListWorkspacesRequest = struct {
+    after: wire.Field(u64) = .absent,
+    known: wire.Field(ListWorkspacesKnown) = .absent,
+    limit: wire.Field(u64) = .absent,
+    since: wire.Field(ListWorkspacesSince) = .absent,
+    snapshot: wire.Field(ListWorkspacesSnapshot) = .absent,
+};
 
 pub const ListWorkspacesResult = Tree;
 
@@ -6798,6 +7841,33 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
             .authority = "control",
             .since = 5,
             .capability = null,
+            .fields = &.{
+                .{ .name = "after", .since = 12, .capability = "list-workspaces-page-v1" },
+                .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
+                .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
+                .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
+                .{ .name = "snapshot", .since = null, .capability = "list-workspaces-snapshot-v1" },
+            },
+        },
+        request,
+    );
+}
+
+pub const LiveAutoRequest = struct {
+    op: []const u8,
+    worktree: wire.Field([]const u8) = .absent,
+};
+
+pub const LiveAutoResult = JsonValue;
+
+pub fn liveAuto(client: anytype, request: LiveAutoRequest) !wire.Decoded(LiveAutoResult) {
+    return client.callTyped(
+        LiveAutoResult,
+        .{
+            .name = "live-auto",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "live-auto-v1",
         },
         request,
     );
@@ -7151,6 +8221,8 @@ pub const MoveTabGroupToSplitRequest = struct {
     group: []const u8,
     pane: PaneRef,
     ratio: wire.Field(f32) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     transaction: wire.Field([]const u8) = .absent,
 };
 
@@ -7164,6 +8236,9 @@ pub fn moveTabGroupToSplit(client: anytype, request: MoveTabGroupToSplitRequest)
             .authority = "control",
             .since = 12,
             .capability = "tab-groups-v1",
+            .fields = &.{
+                .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
+            },
         },
         request,
     );
@@ -7237,8 +8312,11 @@ pub const MoveTabToSplitRequest = struct {
     edge: []const u8,
     keep_focus: ?bool = null,
     pane: Id,
+    pane_id: wire.Field([]const u8) = .absent,
     ratio: wire.Field(f32) = .absent,
     respawn: wire.Field(SplitRespawn) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     surface: Id,
     transaction: wire.Field([]const u8) = .absent,
 
@@ -7259,7 +8337,9 @@ pub fn moveTabToSplit(client: anytype, request: MoveTabToSplitRequest) !wire.Dec
             .capability = "tab-drag-v1",
             .fields = &.{
                 .{ .name = "keep_focus", .since = 12, .capability = "tab-split-keep-focus-v1" },
+                .{ .name = "pane_id", .since = 12, .capability = "tab-split-client-pane-v1" },
                 .{ .name = "respawn", .since = 12, .capability = "tab-split-respawn-v1" },
+                .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
             },
         },
         request,
@@ -7422,6 +8502,8 @@ pub const NewConversationTabRequest = struct {
     owner: wire.Field([]const u8) = .absent,
     page: wire.Field([]const u8) = .absent,
     pane: wire.Field(Id) = .absent,
+    /// Where the tab goes in the strip of pane. transaction then also names this creation for place.after_creation of a later create request of this connection. Needs pane; refused with workspace or split.
+    place: wire.Field(TabPlace) = .absent,
     route: wire.Field([]const u8) = .absent,
     rows: wire.Field(u16) = .absent,
     /// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab and carries transaction.
@@ -7456,6 +8538,7 @@ pub fn newConversationTab(client: anytype, request: NewConversationTabRequest) !
             .fields = &.{
                 .{ .name = "agent_session", .since = null, .capability = "agent-session-tabs-v1" },
                 .{ .name = "page", .since = null, .capability = "page-tabs-v1" },
+                .{ .name = "place", .since = null, .capability = "tab-create-place-v1" },
                 .{ .name = "route", .since = null, .capability = "page-tab-route-v1" },
                 .{ .name = "split", .since = null, .capability = "conversation-tab-split-v1" },
                 .{ .name = "transaction", .since = null, .capability = "conversation-tab-transaction-v1" },
@@ -7474,12 +8557,18 @@ pub const NewFrontendBrowserTabRequest = struct {
     idempotency_key: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     pane: wire.Field(Id) = .absent,
+    /// Where the tab goes in the strip of pane; it wins over after. Needs pane; refused with workspace or split.
+    place: wire.Field(TabPlace) = .absent,
     profile_id: wire.Field([]const u8) = .absent,
     rows: wire.Field(u16) = .absent,
     /// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it. Refused with after.
     split: wire.Field(ConversationTabSplit) = .absent,
     title: wire.Field([]const u8) = .absent,
+    /// Name of this creation (1 to 128 printable ASCII): the tab-added delta of the tab and the result carry it, and a later create request of this connection names the creation by it in place.after_creation. Refused with workspace or split.
+    transaction: wire.Field([]const u8) = .absent,
     url: []const u8,
+    /// Instead of pane: the tab goes in this workspace's active pane, or is the first tab of an empty workspace (no terminal is made for it to replace). Refused with split.
+    workspace: wire.Field(Id) = .absent,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "activate",
@@ -7497,7 +8586,10 @@ pub fn newFrontendBrowserTab(client: anytype, request: NewFrontendBrowserTabRequ
             .since = 12,
             .capability = "frontend-browser-tabs-v1",
             .fields = &.{
+                .{ .name = "place", .since = null, .capability = "tab-create-place-v1" },
                 .{ .name = "split", .since = null, .capability = "frontend-browser-tab-split-v1" },
+                .{ .name = "transaction", .since = null, .capability = "tab-create-place-v1" },
+                .{ .name = "workspace", .since = null, .capability = "frontend-browser-tab-workspace-v1" },
             },
         },
         request,
@@ -7696,9 +8788,13 @@ pub const NewTabRequest = struct {
     env: wire.Field(wire.Map([]const u8)) = .absent,
     keep: ?bool = null,
     pane: wire.Field(Id) = .absent,
+    /// Where the tab goes in the strip of pane. Needs pane.
+    place: wire.Field(TabPlace) = .absent,
     rows: wire.Field(u16) = .absent,
     shell_args: wire.Field([]const []const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
+    /// Name of this creation (1 to 128 printable ASCII): the tab-added delta of the tab and the result carry it, and a later create request of this connection names the creation by it in place.after_creation.
+    transaction: wire.Field([]const u8) = .absent,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "keep",
@@ -7718,8 +8814,10 @@ pub fn newTab(client: anytype, request: NewTabRequest) !wire.Decoded(NewTabResul
             .fields = &.{
                 .{ .name = "env", .since = 12, .capability = "terminal-env-v1" },
                 .{ .name = "keep", .since = 12, .capability = "terminal-reap-v1" },
+                .{ .name = "place", .since = 12, .capability = "tab-create-place-v1" },
                 .{ .name = "shell_args", .since = 12, .capability = "terminal-shell-args-v1" },
                 .{ .name = "terminal_id", .since = 12, .capability = "terminal-placement-env-v1" },
+                .{ .name = "transaction", .since = 12, .capability = "tab-create-place-v1" },
             },
         },
         request,
@@ -7784,6 +8882,26 @@ pub fn notify(client: anytype, request: NotifyRequest) !wire.Decoded(NotifyResul
             .fields = &.{
                 .{ .name = "source", .since = 12, .capability = "notification-source-v1" },
             },
+        },
+        request,
+    );
+}
+
+pub const OfferLinkToPhoneRequest = struct {
+    terminal_id: []const u8,
+    url: []const u8,
+};
+
+pub const OfferLinkToPhoneResult = PhoneLinkOfferResult;
+
+pub fn offerLinkToPhone(client: anytype, request: OfferLinkToPhoneRequest) !wire.Decoded(OfferLinkToPhoneResult) {
+    return client.callTyped(
+        OfferLinkToPhoneResult,
+        .{
+            .name = "offer-link-to-phone",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = null,
         },
         request,
     );
@@ -7934,6 +9052,23 @@ pub fn ping(client: anytype, request: PingRequest) !wire.Decoded(PingResult) {
     );
 }
 
+pub const ProcessCensusRequest = struct {};
+
+pub const ProcessCensusResult = JsonValue;
+
+pub fn processCensus(client: anytype, request: ProcessCensusRequest) !wire.Decoded(ProcessCensusResult) {
+    return client.callTyped(
+        ProcessCensusResult,
+        .{
+            .name = "process-census",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "process-census-v1",
+        },
+        request,
+    );
+}
+
 pub const ProcessInfoRequest = struct {
     surface: Id,
 };
@@ -7945,6 +9080,23 @@ pub fn processInfo(client: anytype, request: ProcessInfoRequest) !wire.Decoded(P
             .name = "process-info",
             .authority = "control",
             .since = 6,
+            .capability = null,
+        },
+        request,
+    );
+}
+
+pub const ProgramResumeRecordsRequest = struct {
+    terminal_id: wire.Field([]const u8) = .absent,
+};
+
+pub fn programResumeRecords(client: anytype, request: ProgramResumeRecordsRequest) !wire.Decoded(ProgramResumeRecordsResult) {
+    return client.callTyped(
+        ProgramResumeRecordsResult,
+        .{
+            .name = "program-resume-records",
+            .authority = "control",
+            .since = 12,
             .capability = null,
         },
         request,
@@ -8025,6 +9177,30 @@ pub fn putSession(client: anytype, request: PutSessionRequest) !wire.Decoded(Put
     );
 }
 
+pub const QuickTerminalRequest = struct {
+    h: wire.Field(f64) = .absent,
+    mode: wire.Field([]const u8) = .absent,
+    screen: Id,
+    w: wire.Field(f64) = .absent,
+    x: wire.Field(f64) = .absent,
+    y: wire.Field(f64) = .absent,
+};
+
+pub const QuickTerminalResult = JsonValue;
+
+pub fn quickTerminal(client: anytype, request: QuickTerminalRequest) !wire.Decoded(QuickTerminalResult) {
+    return client.callTyped(
+        QuickTerminalResult,
+        .{
+            .name = "quick-terminal",
+            .authority = "control",
+            .since = 12,
+            .capability = "quick-terminal-v1",
+        },
+        request,
+    );
+}
+
 pub const ReadScreenRequest = struct {
     surface: Id,
 };
@@ -8074,6 +9250,29 @@ pub fn reattachView(client: anytype, request: ReattachViewRequest) !wire.Decoded
             .authority = "control",
             .since = 12,
             .capability = "sizing-view-detach-v1",
+        },
+        request,
+    );
+}
+
+pub const RecordNotificationDeliveryRequest = struct {
+    /// shown or suppressed.
+    desktop: []const u8,
+    notification: u64,
+    /// Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest.
+    reason: wire.Field([]const u8) = .absent,
+};
+
+pub const RecordNotificationDeliveryResult = JsonValue;
+
+pub fn recordNotificationDelivery(client: anytype, request: RecordNotificationDeliveryRequest) !wire.Decoded(RecordNotificationDeliveryResult) {
+    return client.callTyped(
+        RecordNotificationDeliveryResult,
+        .{
+            .name = "record-notification-delivery",
+            .authority = "control",
+            .since = 12,
+            .capability = "notification-ack-v1",
         },
         request,
     );
@@ -8149,6 +9348,21 @@ pub fn releaseSurfaceSize(client: anytype, request: ReleaseSurfaceSizeRequest) !
     );
 }
 
+pub const ReleaseWorkspaceNamesRequest = struct {};
+
+pub fn releaseWorkspaceNames(client: anytype, request: ReleaseWorkspaceNamesRequest) !wire.Decoded(ReleaseWorkspaceNamesResult) {
+    return client.callTyped(
+        ReleaseWorkspaceNamesResult,
+        .{
+            .name = "release-workspace-names",
+            .authority = "control",
+            .since = 12,
+            .capability = null,
+        },
+        request,
+    );
+}
+
 pub const ReloadConfigRequest = struct {};
 
 pub const ReloadConfigResult = struct {
@@ -8205,6 +9419,7 @@ pub fn remoteHostCall(client: anytype, request: RemoteHostCallRequest) !wire.Dec
 }
 
 pub const RemoteHostConfigRequest = struct {
+    app_permissions: wire.Field(RemoteHostAppPermissions) = .absent,
     computer_use: wire.Field(bool) = .absent,
     headless: wire.Field(bool) = .absent,
     screen_sharing: wire.Field(bool) = .absent,
@@ -8755,6 +9970,7 @@ pub const SendRequest = struct {
     expect_agent: wire.Field(SendExpectAgent) = .absent,
     expect_foreground: wire.Field([]const u8) = .absent,
     flow: wire.Field(u64) = .absent,
+    key: wire.Field([]const u8) = .absent,
     paste: ?bool = null,
     submit: ?bool = null,
     surface: wire.Field(Id) = .absent,
@@ -8786,6 +10002,7 @@ pub fn send(client: anytype, request: SendRequest) !wire.Decoded(SendResult) {
             .fields = &.{
                 .{ .name = "expect_agent", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "expect_foreground", .since = null, .capability = "send-expect-foreground-v1" },
+                .{ .name = "key", .since = null, .capability = "send-key-v1" },
                 .{ .name = "paste", .since = 7, .capability = null },
                 .{ .name = "submit", .since = null, .capability = "send-expect-agent-v1" },
                 .{ .name = "terminal_id", .since = null, .capability = "terminal-input-while-creating-v1" },
@@ -8817,6 +10034,11 @@ pub fn sendKey(client: anytype, request: SendKeyRequest) !wire.Decoded(SendKeyRe
 
 pub const ServerStatsRequest = struct {
     include: wire.Field([]const []const u8) = .absent,
+    restore_progress: ?bool = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "restore_progress",
+    };
 };
 
 pub fn serverStats(client: anytype, request: ServerStatsRequest) !wire.Decoded(ServerStatsResult) {
@@ -8827,6 +10049,9 @@ pub fn serverStats(client: anytype, request: ServerStatsRequest) !wire.Decoded(S
             .authority = "local-admin",
             .since = 12,
             .capability = "server-stats-v1",
+            .fields = &.{
+                .{ .name = "restore_progress", .since = 12, .capability = null },
+            },
         },
         request,
     );
@@ -8874,6 +10099,7 @@ pub fn setCellPixels(client: anytype, request: SetCellPixelsRequest) !wire.Decod
 
 pub const SetClientInfoRequest = struct {
     api_revision: wire.Field(u32) = .absent,
+    api_version: wire.Field([]const u8) = .absent,
     capabilities: wire.Field([]const []const u8) = .absent,
     device_id: wire.Field([]const u8) = .absent,
     device_kind: wire.Field([]const u8) = .absent,
@@ -8887,8 +10113,6 @@ pub const SetClientInfoRequest = struct {
     version: wire.Field([]const u8) = .absent,
 };
 
-pub const SetClientInfoResult = EmptyResult;
-
 pub fn setClientInfo(client: anytype, request: SetClientInfoRequest) !wire.Decoded(SetClientInfoResult) {
     return client.callTyped(
         SetClientInfoResult,
@@ -8899,6 +10123,7 @@ pub fn setClientInfo(client: anytype, request: SetClientInfoRequest) !wire.Decod
             .capability = null,
             .fields = &.{
                 .{ .name = "api_revision", .since = 12, .capability = null },
+                .{ .name = "api_version", .since = 12, .capability = null },
                 .{ .name = "device_id", .since = 12, .capability = "shared-sizing-v1" },
                 .{ .name = "device_kind", .since = 12, .capability = "shared-sizing-v1" },
                 .{ .name = "device_name", .since = 12, .capability = "shared-sizing-v1" },
@@ -9009,6 +10234,27 @@ pub fn setDefaultColors(client: anytype, request: SetDefaultColorsRequest) !wire
     );
 }
 
+pub const SetDividerVisibleRequest = struct {
+    split: Id,
+    transaction: wire.Field(u64) = .absent,
+    visible: bool,
+};
+
+pub const SetDividerVisibleResult = EmptyResult;
+
+pub fn setDividerVisible(client: anytype, request: SetDividerVisibleRequest) !wire.Decoded(SetDividerVisibleResult) {
+    return client.callTyped(
+        SetDividerVisibleResult,
+        .{
+            .name = "set-divider-visible",
+            .authority = "control",
+            .since = 12,
+            .capability = "split-divider-visibility-v1",
+        },
+        request,
+    );
+}
+
 pub const SetFrontendBrowserHistoryRequest = struct {
     history: wire.Nullable(JsonValue),
     surface: Id,
@@ -9047,6 +10293,8 @@ pub fn setHostSizePolicy(client: anytype, request: SetHostSizePolicyRequest) !wi
 }
 
 pub const SetLayoutSizesRequest = struct {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     transaction: u64,
     values: []const LayoutSizeValue,
 };
@@ -9061,6 +10309,9 @@ pub fn setLayoutSizes(client: anytype, request: SetLayoutSizesRequest) !wire.Dec
             .authority = "control",
             .since = 12,
             .capability = "layout-sizes-batch-v1",
+            .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
+            },
         },
         request,
     );
@@ -9158,6 +10409,8 @@ pub fn setRatio(client: anytype, request: SetRatioRequest) !wire.Decoded(SetRati
 
 pub const SetRowHeightsRequest = struct {
     column: Id,
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     fit: ?bool = null,
     heights: []const RowHeight,
     transaction: wire.Field(u64) = .absent,
@@ -9177,6 +10430,9 @@ pub fn setRowHeights(client: anytype, request: SetRowHeightsRequest) !wire.Decod
             .authority = "control",
             .since = 12,
             .capability = "rows-v1",
+            .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
+            },
         },
         request,
     );
@@ -9286,6 +10542,8 @@ pub fn setSizePolicy(client: anytype, request: SetSizePolicyRequest) !wire.Decod
 }
 
 pub const SetSplitRatioRequest = struct {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     ratio: f32,
     split: Id,
     transaction: wire.Field(u64) = .absent,
@@ -9302,6 +10560,7 @@ pub fn setSplitRatio(client: anytype, request: SetSplitRatioRequest) !wire.Decod
             .since = 8,
             .capability = null,
             .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
                 .{ .name = "transaction", .since = 9, .capability = "layout-undo-v1" },
             },
         },
@@ -9387,7 +10646,28 @@ pub fn setTerminalKeep(client: anytype, request: SetTerminalKeepRequest) !wire.D
     );
 }
 
+pub const SetTerminalTailPinRequest = struct {
+    pinned: bool,
+    surface: wire.Field(Id) = .absent,
+    terminal: wire.Field([]const u8) = .absent,
+};
+
+pub fn setTerminalTailPin(client: anytype, request: SetTerminalTailPinRequest) !wire.Decoded(SetTerminalTailPinResult) {
+    return client.callTyped(
+        SetTerminalTailPinResult,
+        .{
+            .name = "set-terminal-tail-pin",
+            .authority = "control",
+            .since = 12,
+            .capability = "terminal-tail-pin-v1",
+        },
+        request,
+    );
+}
+
 pub const SetViewportPaneWidthRequest = struct {
+    /// Optimistic concurrency fence: rejects the write with stale-layout-revision if the screen's layout_revision has advanced.
+    expected_layout_revision: wire.Field(u64) = .absent,
     pane: Id,
     transaction: wire.Field(u64) = .absent,
     width: f32,
@@ -9404,6 +10684,7 @@ pub fn setViewportPaneWidth(client: anytype, request: SetViewportPaneWidthReques
             .since = 9,
             .capability = "viewport-column-resize-v1",
             .fields = &.{
+                .{ .name = "expected_layout_revision", .since = null, .capability = "layout-revision-fence-v1" },
                 .{ .name = "transaction", .since = 9, .capability = "layout-undo-v1" },
             },
         },
@@ -9435,6 +10716,7 @@ pub const SetWorkspaceMetadataRequest = struct {
     expected_generation: wire.Field([]const u8) = .absent,
     expected_revision: wire.Field(u64) = .absent,
     icon: wire.Field([]const u8) = .absent,
+    keep_awake: wire.Field(bool) = .absent,
     key: wire.Field([]const u8) = .absent,
     marked_unread: wire.Field(bool) = .absent,
     mutation_id: wire.Field([]const u8) = .absent,
@@ -9455,9 +10737,76 @@ pub fn setWorkspaceMetadata(client: anytype, request: SetWorkspaceMetadataReques
             .since = 12,
             .capability = "workspace-metadata-v1",
             .fields = &.{
+                .{ .name = "keep_awake", .since = 12, .capability = "workspace-keep-awake-v1" },
                 .{ .name = "marked_unread", .since = 12, .capability = "notification-mark-unread-v1" },
                 .{ .name = "pinned", .since = 12, .capability = "workspace-pin-v1" },
             },
+        },
+        request,
+    );
+}
+
+pub const ShellReadRequest = struct {
+    after: ?u64 = null,
+    run: []const u8,
+    wait_ms: wire.Field(u64) = .absent,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "after",
+    };
+};
+
+pub const ShellReadResult = JsonValue;
+
+pub fn shellRead(client: anytype, request: ShellReadRequest) !wire.Decoded(ShellReadResult) {
+    return client.callTyped(
+        ShellReadResult,
+        .{
+            .name = "shell-read",
+            .authority = "control",
+            .since = 12,
+            .capability = "shell-runs-v1",
+        },
+        request,
+    );
+}
+
+pub const ShellRunRequest = struct {
+    command: []const u8,
+    cwd: wire.Field([]const u8) = .absent,
+    run: wire.Field([]const u8) = .absent,
+    scope: wire.Field([]const u8) = .absent,
+};
+
+pub const ShellRunResult = JsonValue;
+
+pub fn shellRun(client: anytype, request: ShellRunRequest) !wire.Decoded(ShellRunResult) {
+    return client.callTyped(
+        ShellRunResult,
+        .{
+            .name = "shell-run",
+            .authority = "control",
+            .since = 12,
+            .capability = "shell-runs-v1",
+        },
+        request,
+    );
+}
+
+pub const ShellStopRequest = struct {
+    run: []const u8,
+};
+
+pub const ShellStopResult = JsonValue;
+
+pub fn shellStop(client: anytype, request: ShellStopRequest) !wire.Decoded(ShellStopResult) {
+    return client.callTyped(
+        ShellStopResult,
+        .{
+            .name = "shell-stop",
+            .authority = "control",
+            .since = 12,
+            .capability = "shell-runs-v1",
         },
         request,
     );
@@ -9467,6 +10816,8 @@ pub const ShutdownDaemonRequest = struct {
     end_terminals: ?bool = null,
     force: ?bool = null,
     generation: []const u8,
+    hand_listener_to: wire.Field([]const u8) = .absent,
+    if_idle: ?bool = null,
     keep_layout: ?bool = null,
     pid: u32,
     restart: wire.Field(bool) = .absent,
@@ -9474,6 +10825,7 @@ pub const ShutdownDaemonRequest = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "end_terminals",
         "force",
+        "if_idle",
         "keep_layout",
     };
 };
@@ -9489,6 +10841,8 @@ pub fn shutdownDaemon(client: anytype, request: ShutdownDaemonRequest) !wire.Dec
             .fields = &.{
                 .{ .name = "end_terminals", .since = 12, .capability = "terminal-reap-v1" },
                 .{ .name = "force", .since = 10, .capability = "daemon-handoff-force-v1" },
+                .{ .name = "hand_listener_to", .since = 12, .capability = "daemon-takeover-v1" },
+                .{ .name = "if_idle", .since = 12, .capability = "daemon-stop-if-idle-v1" },
                 .{ .name = "keep_layout", .since = 12, .capability = "end-terminals-keep-layout-v1" },
                 .{ .name = "restart", .since = 12, .capability = null },
             },
@@ -9541,6 +10895,8 @@ pub fn snapshotRequest(client: anytype, request: SnapshotRequestRequest) !wire.D
 }
 
 pub const SplitRequest = struct {
+    /// The split the new split wraps whole (the new pane after it, as wide or tall as the whole subtree): inserting a pane at a divider. pane must be that split's last pane and dir right or down.
+    around: wire.Field(Id) = .absent,
     before: ?bool = null,
     cols: wire.Field(u16) = .absent,
     cwd: wire.Field([]const u8) = .absent,
@@ -9552,6 +10908,8 @@ pub const SplitRequest = struct {
     pane_id: wire.Field([]const u8) = .absent,
     rows: wire.Field(u16) = .absent,
     shell_args: wire.Field([]const []const u8) = .absent,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    sizing: wire.Field(SplitSizingPolicy) = .absent,
     split_id: wire.Field([]const u8) = .absent,
     tab_id: wire.Field([]const u8) = .absent,
     terminal_id: wire.Field([]const u8) = .absent,
@@ -9574,6 +10932,7 @@ pub fn split(client: anytype, request: SplitRequest) !wire.Decoded(SplitResult) 
             .since = 5,
             .capability = null,
             .fields = &.{
+                .{ .name = "around", .since = 12, .capability = "split-around-v1" },
                 .{ .name = "before", .since = 12, .capability = "split-before-v1" },
                 .{ .name = "cwd", .since = 12, .capability = "terminal-env-v1" },
                 .{ .name = "env", .since = 12, .capability = "terminal-env-v1" },
@@ -9581,6 +10940,7 @@ pub fn split(client: anytype, request: SplitRequest) !wire.Decoded(SplitResult) 
                 .{ .name = "kind", .since = 12, .capability = "pane-browser-kind-v1" },
                 .{ .name = "pane_id", .since = 12, .capability = "split-client-keys-v1" },
                 .{ .name = "shell_args", .since = 12, .capability = "terminal-shell-args-v1" },
+                .{ .name = "sizing", .since = null, .capability = "split-sizing-policy-v1" },
                 .{ .name = "split_id", .since = 12, .capability = "split-client-split-id-v1" },
                 .{ .name = "tab_id", .since = 12, .capability = "split-client-keys-v1" },
                 .{ .name = "terminal_id", .since = 12, .capability = "terminal-placement-env-v1" },
@@ -9706,6 +11066,28 @@ pub fn terminalClipboardSubscribe(client: anytype, request: TerminalClipboardSub
     );
 }
 
+pub const TerminalCommandContextRequest = struct {
+    intent: ?TerminalCommandContextIntent = null,
+    surface: Id,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "intent",
+    };
+};
+
+pub fn terminalCommandContext(client: anytype, request: TerminalCommandContextRequest) !wire.Decoded(TerminalCommandContextResult) {
+    return client.callTyped(
+        TerminalCommandContextResult,
+        .{
+            .name = "terminal-command-context",
+            .authority = "control",
+            .since = 12,
+            .capability = "terminal-command-context-v1",
+        },
+        request,
+    );
+}
+
 pub const TerminalEventsRequest = struct {
     after_revision: ?u64 = null,
 
@@ -9721,6 +11103,43 @@ pub fn terminalEvents(client: anytype, request: TerminalEventsRequest) !wire.Dec
             .name = "terminal-events",
             .authority = "control",
             .since = 9,
+            .capability = null,
+        },
+        request,
+    );
+}
+
+pub const TerminalFindRequest = struct {
+    /// Marker the page ends above (exclusive): the previous page's next_before.
+    before: wire.Field(u64) = .absent,
+    case_sensitive: ?bool = null,
+    /// The previous page's epoch; a different one restarts at the bottom.
+    epoch: wire.Field(u64) = .absent,
+    max_matches: wire.Field(u64) = .absent,
+    page_rows: wire.Field(u64) = .absent,
+    /// Empty matches nothing.
+    query: []const u8,
+    /// query is a Rust regex pattern, not a literal.
+    regex: ?bool = null,
+    surface: Id,
+    whole_word: ?bool = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "case_sensitive",
+        "regex",
+        "whole_word",
+    };
+};
+
+pub const TerminalFindResult = JsonValue;
+
+pub fn terminalFind(client: anytype, request: TerminalFindRequest) !wire.Decoded(TerminalFindResult) {
+    return client.callTyped(
+        TerminalFindResult,
+        .{
+            .name = "terminal-find",
+            .authority = "control",
+            .since = 7,
             .capability = null,
         },
         request,
@@ -10040,6 +11459,8 @@ pub fn updateBrowserProfile(client: anytype, request: UpdateBrowserProfileReques
 }
 
 pub const UpdateFrontendBrowserTabRequest = struct {
+    /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+    engine: wire.Field([]const u8) = .absent,
     favicon_url: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     /// Move the frontend browser tab to this browser profile; null clears its profile.
@@ -10287,6 +11708,28 @@ pub fn urlOpenSubscribe(client: anytype, request: UrlOpenSubscribeRequest) !clie
     );
 }
 
+pub const VaultEnvRequest = struct {
+    access_token: []const u8,
+    action: []const u8,
+    params: wire.Nullable(JsonValue),
+    platform_origin: []const u8,
+};
+
+pub const VaultEnvResult = JsonValue;
+
+pub fn vaultEnv(client: anytype, request: VaultEnvRequest) !wire.Decoded(VaultEnvResult) {
+    return client.callTyped(
+        VaultEnvResult,
+        .{
+            .name = "vault-env",
+            .authority = "local-admin",
+            .since = 12,
+            .capability = "vault-env-v1",
+        },
+        request,
+    );
+}
+
 pub const VtStateRequest = struct {
     surface: Id,
 };
@@ -10402,11 +11845,34 @@ pub const AgentChangedEvent = struct {
     source: AgentSource,
     state: AgentState,
     surface: Id,
+    /// The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab.
+    terminal_id: ?[]const u8 = null,
     updated_at_ms: u64,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "since_ms",
+        "terminal_id",
     };
+};
+
+pub const AgentCliFrameEvent = struct {
+    base: wire.Nullable(u64),
+    cols: u16,
+    cursor_visible: bool,
+    cursor_x: u16,
+    cursor_y: u16,
+    data: Base64,
+    event: []const u8,
+    frame: u64,
+    rows: u16,
+    stream: []const u8,
+    surface: Id,
+};
+
+pub const AgentCliLeanEvent = struct {
+    event: []const u8,
+    f: Base64,
+    surface: Id,
 };
 
 pub const AgentInventoryChangedEvent = struct {
@@ -10440,6 +11906,43 @@ pub const AgentPresenceChangedEvent = struct {
     tool: wire.Nullable([]const u8),
     /// When the hook observed the event; null on clear.
     updated_at_ms: wire.Nullable(u64),
+};
+
+pub const AgentSessionShareChangedEvent = struct {
+    event: []const u8,
+    session: []const u8,
+};
+
+pub const AppsCloudMachineEventKind = enum {
+    record,
+    live,
+    lost,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "record")) return .record;
+        if (std.mem.eql(u8, value, "live")) return .live;
+        if (std.mem.eql(u8, value, "lost")) return .lost;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .record => "record",
+            .live => "live",
+            .lost => "lost",
+        };
+    }
+};
+
+pub const AppsCloudMachineEvent = struct {
+    event: []const u8,
+    kind: AppsCloudMachineEventKind,
+    machine: []const u8,
+    record: ?JsonValue = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "record",
+    };
 };
 
 pub const BellEvent = struct {
@@ -10551,6 +12054,15 @@ pub const ClientChangedEvent = struct {
 pub const ClientDetachedEvent = struct {
     client: u64,
     event: []const u8,
+};
+
+pub const ClientDisconnectedByEvent = struct {
+    by: ?SizeDetachActor = null,
+    event: []const u8,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "by",
+    };
 };
 
 pub const ClientListInvalidatedEvent = struct {
@@ -10765,6 +12277,19 @@ pub const ConversationRunChangedEvent = struct {
     steps: []const JsonValue,
 };
 
+pub const ConversationScheduledChangedEvent = struct {
+    conversation: []const u8,
+    event: []const u8,
+    participant: []const u8,
+    removed: ?JsonValue = null,
+    scheduled: ?JsonValue = null,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "removed",
+        "scheduled",
+    };
+};
+
 pub const ConversationTypingEvent = struct {
     conversation: []const u8,
     event: []const u8,
@@ -10797,8 +12322,28 @@ pub const DetachedEvent = struct {
     };
 };
 
+pub const DeviceSetupStepEvent = struct {
+    detail: []const u8,
+    device: []const u8,
+    event: []const u8,
+    fix: []const u8,
+    state: []const u8,
+    step: []const u8,
+};
+
 pub const EmptyEvent = struct {
     event: []const u8,
+};
+
+pub const FeedReportsChangedEvent = struct {
+    event: []const u8,
+    revision: u64,
+};
+
+pub const FeedViewChangedEvent = struct {
+    changed: []const []const u8,
+    event: []const u8,
+    revision: u64,
 };
 
 pub const FrameEvent = struct {
@@ -10912,6 +12457,8 @@ pub const LayoutChangedEvent = struct {
     active_pane: ?Id = null,
     event: []const u8,
     layout: ?Layout = null,
+    /// Monotonic layout revision of the screen after this layout change.
+    layout_revision: ?u64 = null,
     screen: Id,
     transaction: ?[]const u8 = null,
     workspace: ?Id = null,
@@ -10920,6 +12467,7 @@ pub const LayoutChangedEvent = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "active_pane",
         "layout",
+        "layout_revision",
         "transaction",
         "workspace",
     };
@@ -11013,6 +12561,12 @@ pub const PersonalChangedEvent = struct {
     personal_revision: u64,
 };
 
+pub const PhoneOpenLinkEvent = struct {
+    event: []const u8,
+    terminal_id: []const u8,
+    url: []const u8,
+};
+
 pub const ProgramStatusChangedEvent = struct {
     event: []const u8,
     program_status: wire.Nullable(ShownProgramStatus),
@@ -11065,6 +12619,7 @@ pub const ResizedEvent = struct {
     /// Protocol 6 compatibility field.
     data: ?Base64 = null,
     event: []const u8,
+    history_rows_omitted: ?u64 = null,
     kitty_graphics_state: ?KittyGraphicsState = null,
     kitty_image_aliases: ?[]const KittyImageAlias = null,
     replay: ?Base64 = null,
@@ -11074,6 +12629,7 @@ pub const ResizedEvent = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "colors",
         "data",
+        "history_rows_omitted",
         "kitty_graphics_state",
         "kitty_image_aliases",
         "replay",
@@ -11093,6 +12649,8 @@ pub const ScreenChangedEvent = struct {
     event: []const u8,
     index: wire.Field(u64) = .absent,
     screen: Id,
+    /// The numeric transaction of the request that changed the screen (set-column-dock, set-row-heights, float-pane), as a decimal string, when it sent one.
+    transaction: wire.Field([]const u8) = .absent,
     workspace: Id,
 };
 
@@ -11102,6 +12660,12 @@ pub const ScreenClosedEvent = struct {
     index: u64,
     screen: Id,
     workspace: Id,
+};
+
+pub const ScreenDeviceChangedEvent = struct {
+    event: []const u8,
+    /// The authenticated worker screen UUID, or null when the worker is unavailable.
+    screen_device_id: wire.Nullable([]const u8),
 };
 
 pub const ScreenRenamedEvent = struct {
@@ -11222,6 +12786,8 @@ pub const TabAddedEvent = struct {
     pane: Id,
     screen: Id,
     surface: Id,
+    /// The transaction of the create request that made the tab, when it sent one (conversation-tab-transaction-v1, tab-create-place-v1).
+    transaction: wire.Field([]const u8) = .absent,
     workspace: Id,
 };
 
@@ -11291,11 +12857,14 @@ pub const TerminalRegistryChangedEvent = struct {
 };
 
 pub const TitleChangedEvent = struct {
+    activity: wire.Field([]const u8) = .absent,
     event: []const u8,
     surface: Id,
+    text: ?[]const u8 = null,
     title: ?[]const u8 = null,
 
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "text",
         "title",
     };
 };
@@ -11317,6 +12886,7 @@ pub const VtStateEvent = struct {
     data: Base64,
     event: []const u8,
     history_rows_omitted: ?u64 = null,
+    history_rows_skipped: ?u64 = null,
     kitty_graphics_state: ?KittyGraphicsState = null,
     kitty_image_aliases: ?[]const KittyImageAlias = null,
     rows: u16,
@@ -11325,6 +12895,7 @@ pub const VtStateEvent = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "colors",
         "history_rows_omitted",
+        "history_rows_skipped",
         "kitty_graphics_state",
         "kitty_image_aliases",
     };
@@ -11433,9 +13004,13 @@ pub const UnknownEvent = struct {
 pub const Event = union(enum) {
     activity_changed: ActivityChangedEvent,
     agent_changed: AgentChangedEvent,
+    agent_cli_frame: AgentCliFrameEvent,
+    agent_cli_lean: AgentCliLeanEvent,
     agent_inventory_changed: AgentInventoryChangedEvent,
     agent_inventory_watch_ended: AgentInventoryWatchEndedEvent,
     agent_presence_changed: AgentPresenceChangedEvent,
+    agent_session_share_changed: AgentSessionShareChangedEvent,
+    apps_cloud_machine: AppsCloudMachineEvent,
     bell: BellEvent,
     bookmarks_changed: BookmarksChangedEvent,
     browser_state: BrowserStateEvent,
@@ -11443,6 +13018,7 @@ pub const Event = union(enum) {
     client_attached: ClientAttachedEvent,
     client_changed: ClientChangedEvent,
     client_detached: ClientDetachedEvent,
+    client_disconnected_by: ClientDisconnectedByEvent,
     client_list_invalidated: ClientListInvalidatedEvent,
     cloud_conversation_changed: CloudConversationChangedEvent,
     cloud_conversation_live: CloudConversationLiveEvent,
@@ -11464,10 +13040,14 @@ pub const Event = union(enum) {
     conversation_inbox_changed: ConversationInboxChangedEvent,
     conversation_live: ConversationLiveEvent,
     conversation_run_changed: ConversationRunChangedEvent,
+    conversation_scheduled_changed: ConversationScheduledChangedEvent,
     conversation_typing: ConversationTypingEvent,
     daemon_shutdown: DaemonShutdownEvent,
     detached: DetachedEvent,
+    device_setup_step: DeviceSetupStepEvent,
     empty: EmptyEvent,
+    feed_reports_changed: FeedReportsChangedEvent,
+    feed_view_changed: FeedViewChangedEvent,
     frame: FrameEvent,
     frontend_projection_changed: FrontendProjectionChangedEvent,
     graphics_status: GraphicsStatusEvent,
@@ -11484,6 +13064,7 @@ pub const Event = union(enum) {
     pane_closed: PaneClosedEvent,
     participant_avatar_changed: ParticipantAvatarChangedEvent,
     personal_changed: PersonalChangedEvent,
+    phone_open_link: PhoneOpenLinkEvent,
     program_status_changed: ProgramStatusChangedEvent,
     render_delta: RenderDeltaEvent,
     render_state: RenderStateEvent,
@@ -11491,6 +13072,7 @@ pub const Event = union(enum) {
     screen_added: ScreenAddedEvent,
     screen_changed: ScreenChangedEvent,
     screen_closed: ScreenClosedEvent,
+    screen_device_changed: ScreenDeviceChangedEvent,
     screen_renamed: ScreenRenamedEvent,
     scroll_changed: ScrollChangedEvent,
     selection_changed: SelectionChangedEvent,
@@ -11529,9 +13111,13 @@ pub fn eventWireName(event: Event) []const u8 {
     return switch (event) {
         .activity_changed => "activity-changed",
         .agent_changed => "agent-changed",
+        .agent_cli_frame => "agent-cli-frame",
+        .agent_cli_lean => "agent-cli-lean",
         .agent_inventory_changed => "agent-inventory-changed",
         .agent_inventory_watch_ended => "agent-inventory-watch-ended",
         .agent_presence_changed => "agent-presence-changed",
+        .agent_session_share_changed => "agent-session-share-changed",
+        .apps_cloud_machine => "apps-cloud-machine",
         .bell => "bell",
         .bookmarks_changed => "bookmarks-changed",
         .browser_state => "browser-state",
@@ -11539,6 +13125,7 @@ pub fn eventWireName(event: Event) []const u8 {
         .client_attached => "client-attached",
         .client_changed => "client-changed",
         .client_detached => "client-detached",
+        .client_disconnected_by => "client-disconnected-by",
         .client_list_invalidated => "client-list-invalidated",
         .cloud_conversation_changed => "cloud-conversation-changed",
         .cloud_conversation_live => "cloud-conversation-live",
@@ -11560,10 +13147,14 @@ pub fn eventWireName(event: Event) []const u8 {
         .conversation_inbox_changed => "conversation-inbox-changed",
         .conversation_live => "conversation-live",
         .conversation_run_changed => "conversation-run-changed",
+        .conversation_scheduled_changed => "conversation-scheduled-changed",
         .conversation_typing => "conversation-typing",
         .daemon_shutdown => "daemon-shutdown",
         .detached => "detached",
+        .device_setup_step => "device-setup-step",
         .empty => "empty",
+        .feed_reports_changed => "feed-reports-changed",
+        .feed_view_changed => "feed-view-changed",
         .frame => "frame",
         .frontend_projection_changed => "frontend-projection-changed",
         .graphics_status => "graphics-status",
@@ -11580,6 +13171,7 @@ pub fn eventWireName(event: Event) []const u8 {
         .pane_closed => "pane-closed",
         .participant_avatar_changed => "participant-avatar-changed",
         .personal_changed => "personal-changed",
+        .phone_open_link => "phone-open-link",
         .program_status_changed => "program-status-changed",
         .render_delta => "render-delta",
         .render_state => "render-state",
@@ -11587,6 +13179,7 @@ pub fn eventWireName(event: Event) []const u8 {
         .screen_added => "screen-added",
         .screen_changed => "screen-changed",
         .screen_closed => "screen-closed",
+        .screen_device_changed => "screen-device-changed",
         .screen_renamed => "screen-renamed",
         .scroll_changed => "scroll-changed",
         .selection_changed => "selection-changed",
@@ -11644,6 +13237,14 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
         const decoded = try wire.decodeLeaky(AgentChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .agent_changed = decoded } };
     }
+    if (std.mem.eql(u8, name, "agent-cli-frame")) {
+        const decoded = try wire.decodeLeaky(AgentCliFrameEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .agent_cli_frame = decoded } };
+    }
+    if (std.mem.eql(u8, name, "agent-cli-lean")) {
+        const decoded = try wire.decodeLeaky(AgentCliLeanEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .agent_cli_lean = decoded } };
+    }
     if (std.mem.eql(u8, name, "agent-inventory-changed")) {
         const decoded = try wire.decodeLeaky(AgentInventoryChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .agent_inventory_changed = decoded } };
@@ -11655,6 +13256,14 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
     if (std.mem.eql(u8, name, "agent-presence-changed")) {
         const decoded = try wire.decodeLeaky(AgentPresenceChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .agent_presence_changed = decoded } };
+    }
+    if (std.mem.eql(u8, name, "agent-session-share-changed")) {
+        const decoded = try wire.decodeLeaky(AgentSessionShareChangedEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .agent_session_share_changed = decoded } };
+    }
+    if (std.mem.eql(u8, name, "apps-cloud-machine")) {
+        const decoded = try wire.decodeLeaky(AppsCloudMachineEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .apps_cloud_machine = decoded } };
     }
     if (std.mem.eql(u8, name, "bell")) {
         const decoded = try wire.decodeLeaky(BellEvent, arena.allocator(), value);
@@ -11683,6 +13292,10 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
     if (std.mem.eql(u8, name, "client-detached")) {
         const decoded = try wire.decodeLeaky(ClientDetachedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .client_detached = decoded } };
+    }
+    if (std.mem.eql(u8, name, "client-disconnected-by")) {
+        const decoded = try wire.decodeLeaky(ClientDisconnectedByEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .client_disconnected_by = decoded } };
     }
     if (std.mem.eql(u8, name, "client-list-invalidated")) {
         const decoded = try wire.decodeLeaky(ClientListInvalidatedEvent, arena.allocator(), value);
@@ -11768,6 +13381,10 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
         const decoded = try wire.decodeLeaky(ConversationRunChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .conversation_run_changed = decoded } };
     }
+    if (std.mem.eql(u8, name, "conversation-scheduled-changed")) {
+        const decoded = try wire.decodeLeaky(ConversationScheduledChangedEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .conversation_scheduled_changed = decoded } };
+    }
     if (std.mem.eql(u8, name, "conversation-typing")) {
         const decoded = try wire.decodeLeaky(ConversationTypingEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .conversation_typing = decoded } };
@@ -11780,9 +13397,21 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
         const decoded = try wire.decodeLeaky(DetachedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .detached = decoded } };
     }
+    if (std.mem.eql(u8, name, "device-setup-step")) {
+        const decoded = try wire.decodeLeaky(DeviceSetupStepEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .device_setup_step = decoded } };
+    }
     if (std.mem.eql(u8, name, "empty")) {
         const decoded = try wire.decodeLeaky(EmptyEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .empty = decoded } };
+    }
+    if (std.mem.eql(u8, name, "feed-reports-changed")) {
+        const decoded = try wire.decodeLeaky(FeedReportsChangedEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .feed_reports_changed = decoded } };
+    }
+    if (std.mem.eql(u8, name, "feed-view-changed")) {
+        const decoded = try wire.decodeLeaky(FeedViewChangedEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .feed_view_changed = decoded } };
     }
     if (std.mem.eql(u8, name, "frame")) {
         const decoded = try wire.decodeLeaky(FrameEvent, arena.allocator(), value);
@@ -11848,6 +13477,10 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
         const decoded = try wire.decodeLeaky(PersonalChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .personal_changed = decoded } };
     }
+    if (std.mem.eql(u8, name, "phone-open-link")) {
+        const decoded = try wire.decodeLeaky(PhoneOpenLinkEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .phone_open_link = decoded } };
+    }
     if (std.mem.eql(u8, name, "program-status-changed")) {
         const decoded = try wire.decodeLeaky(ProgramStatusChangedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .program_status_changed = decoded } };
@@ -11875,6 +13508,10 @@ pub fn decodeEvent(allocator: std.mem.Allocator, value: wire.Value) !DecodedEven
     if (std.mem.eql(u8, name, "screen-closed")) {
         const decoded = try wire.decodeLeaky(ScreenClosedEvent, arena.allocator(), value);
         return .{ .arena = arena, .value = .{ .screen_closed = decoded } };
+    }
+    if (std.mem.eql(u8, name, "screen-device-changed")) {
+        const decoded = try wire.decodeLeaky(ScreenDeviceChangedEvent, arena.allocator(), value);
+        return .{ .arena = arena, .value = .{ .screen_device_changed = decoded } };
     }
     if (std.mem.eql(u8, name, "screen-renamed")) {
         const decoded = try wire.decodeLeaky(ScreenRenamedEvent, arena.allocator(), value);
@@ -12025,7 +13662,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 295;
+pub const command_count: usize = 319;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -12047,6 +13684,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "browser-reload", .authority = "frontend", .since = 6, .capability = null, .stream = null },
     .{ .name = "browser-wheel", .authority = "frontend", .since = 6, .capability = null, .stream = null },
     .{ .name = "browser-wheel-guarded", .authority = "frontend", .since = 10, .capability = "browser-pointer-frame-guard-v1", .stream = null },
+    .{ .name = "cancel-creating-input", .authority = "control", .since = 12, .capability = "creating-input-cancel-v1", .stream = null },
     .{ .name = "chief-inspect", .authority = "local-admin", .since = 12, .capability = "chief-inspect-v1", .stream = null },
     .{ .name = "chief-work", .authority = "frontend", .since = 12, .capability = "chief-work-v1", .stream = null },
     .{ .name = "clear-history", .authority = "control", .since = 9, .capability = "clear-history-v1", .stream = null },
@@ -12092,6 +13730,9 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "cloud-session-clear", .authority = "local-admin", .since = 12, .capability = "cloud-conversations-v1", .stream = null },
     .{ .name = "cloud-session-set", .authority = "local-admin", .since = 12, .capability = "cloud-conversations-v1", .stream = null },
     .{ .name = "cloud-session-status", .authority = "local-admin", .since = 12, .capability = "cloud-conversations-v1", .stream = null },
+    .{ .name = "computer-use-approvals", .authority = "local-admin", .since = 12, .capability = "computer-use-v1", .stream = null },
+    .{ .name = "computer-use-config", .authority = "local-admin", .since = 12, .capability = "computer-use-v1", .stream = null },
+    .{ .name = "computer-use-endpoint", .authority = "local-admin", .since = 12, .capability = "computer-use-v1", .stream = null },
     .{ .name = "conversation-agent-token", .authority = "local-admin", .since = 12, .capability = "local-conversations-v1", .stream = null },
     .{ .name = "conversation-attachment-link", .authority = "local-admin", .since = 12, .capability = "ws-attachments-v1", .stream = null },
     .{ .name = "conversation-attachment-read", .authority = "local-admin", .since = 12, .capability = "local-attachments-v1", .stream = null },
@@ -12110,6 +13751,8 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "conversation-run", .authority = "local-admin", .since = 12, .capability = "conversation-runs-v1", .stream = null },
     .{ .name = "conversation-run-append", .authority = "local-admin", .since = 12, .capability = "conversation-runs-v1", .stream = null },
     .{ .name = "conversation-runs", .authority = "local-admin", .since = 12, .capability = "conversation-runs-v1", .stream = null },
+    .{ .name = "conversation-scheduled-list", .authority = "local-admin", .since = 12, .capability = "conversation-scheduled-v1", .stream = null },
+    .{ .name = "conversation-scheduled-op", .authority = "local-admin", .since = 12, .capability = "conversation-scheduled-v1", .stream = null },
     .{ .name = "conversation-search", .authority = "local-admin", .since = 12, .capability = "conversation-search-v1", .stream = null },
     .{ .name = "conversation-snapshot", .authority = "local-admin", .since = 12, .capability = "local-conversations-v1", .stream = null },
     .{ .name = "conversation-thread", .authority = "local-admin", .since = 12, .capability = "conversation-thread-v1", .stream = null },
@@ -12135,12 +13778,15 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "delete-workspace-group", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
     .{ .name = "detach-attached-view", .authority = "frontend", .since = 10, .capability = "view-attachment-detach-v1", .stream = null },
     .{ .name = "detach-client", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "device-setup", .authority = "local-admin", .since = 12, .capability = "device-setup-v1", .stream = null },
     .{ .name = "export-layout", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "feed-local-handoff-abort", .authority = "local-admin", .since = 12, .capability = "feed-local-owner-v1", .stream = null },
     .{ .name = "feed-local-handoff-begin", .authority = "local-admin", .since = 12, .capability = "feed-local-owner-v1", .stream = null },
     .{ .name = "feed-local-handoff-done", .authority = "local-admin", .since = 12, .capability = "feed-local-owner-v1", .stream = null },
     .{ .name = "feed-local-list", .authority = "control", .since = 12, .capability = "feed-local-owner-v1", .stream = null },
     .{ .name = "feed-local-read", .authority = "control", .since = 12, .capability = "feed-local-owner-v1", .stream = null },
+    .{ .name = "float-pane", .authority = "control", .since = 12, .capability = "floating-panes-v1", .stream = null },
+    .{ .name = "flush-launch-snapshot", .authority = "control", .since = 12, .capability = "launch-snapshot-flush-v1", .stream = null },
     .{ .name = "focus-direction", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "focus-pane", .authority = "control", .since = 5, .capability = null, .stream = null },
     .{ .name = "forget-session", .authority = "control", .since = 12, .capability = "profiles-v1", .stream = null },
@@ -12170,6 +13816,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "list-terminals", .authority = "control", .since = 9, .capability = null, .stream = null },
     .{ .name = "list-workspace-groups", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
     .{ .name = "list-workspaces", .authority = "control", .since = 5, .capability = null, .stream = null },
+    .{ .name = "live-auto", .authority = "local-admin", .since = 12, .capability = "live-auto-v1", .stream = null },
     .{ .name = "machine-listening-tcp", .authority = "control", .since = 12, .capability = "machine-listening-tcp-v1", .stream = null },
     .{ .name = "machine-usage", .authority = "control", .since = 12, .capability = "machine-usage-v1", .stream = null },
     .{ .name = "mark-workspaces-provider-managed", .authority = "provider-authority", .since = 9, .capability = "provider-managed-workspace-authority-v2", .stream = null },
@@ -12207,6 +13854,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "new-workspace", .authority = "control", .since = 5, .capability = null, .stream = null },
     .{ .name = "note-size-activity", .authority = "control", .since = 12, .capability = "shared-sizing-v1", .stream = null },
     .{ .name = "notify", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "offer-link-to-phone", .authority = "local-admin", .since = 12, .capability = null, .stream = null },
     .{ .name = "page-credential", .authority = "local-admin", .since = 12, .capability = "page-credential-v1", .stream = null },
     .{ .name = "pairing-response", .authority = "local-admin", .since = 7, .capability = null, .stream = null },
     .{ .name = "pane-neighbor", .authority = "control", .since = 6, .capability = null, .stream = null },
@@ -12214,16 +13862,21 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "paste-image", .authority = "control", .since = 12, .capability = "terminal-image-paste-v1", .stream = null },
     .{ .name = "pin-workspace", .authority = "control", .since = 12, .capability = "profiles-v1", .stream = null },
     .{ .name = "ping", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "process-census", .authority = "local-admin", .since = 12, .capability = "process-census-v1", .stream = null },
     .{ .name = "process-info", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "program-resume-records", .authority = "control", .since = 12, .capability = null, .stream = null },
     .{ .name = "put-blob", .authority = "control", .since = 12, .capability = "icon-assets-v1", .stream = null },
     .{ .name = "put-frontend-projection", .authority = "control", .since = 7, .capability = null, .stream = null },
     .{ .name = "put-session", .authority = "control", .since = 12, .capability = "profiles-v1", .stream = null },
+    .{ .name = "quick-terminal", .authority = "control", .since = 12, .capability = "quick-terminal-v1", .stream = null },
     .{ .name = "read-screen", .authority = "control", .since = 5, .capability = null, .stream = null },
     .{ .name = "read-scrollback", .authority = "control", .since = 7, .capability = null, .stream = null },
     .{ .name = "reattach-view", .authority = "control", .since = 12, .capability = "sizing-view-detach-v1", .stream = null },
+    .{ .name = "record-notification-delivery", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "register-browser-provider", .authority = "local-admin", .since = 10, .capability = "browser-provider-v1", .stream = null },
     .{ .name = "release-attached-view-size", .authority = "frontend", .since = 10, .capability = "view-attachment-lease-v1", .stream = null },
     .{ .name = "release-surface-size", .authority = "control", .since = 7, .capability = null, .stream = null },
+    .{ .name = "release-workspace-names", .authority = "control", .since = 12, .capability = null, .stream = null },
     .{ .name = "reload-config", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "remote-host-app", .authority = "local-admin", .since = 12, .capability = "remote-host-v1", .stream = null },
     .{ .name = "remote-host-call", .authority = "local-admin", .since = 12, .capability = "remote-host-v1", .stream = null },
@@ -12261,6 +13914,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "set-client-sizing", .authority = "control", .since = 10, .capability = null, .stream = null },
     .{ .name = "set-column-dock", .authority = "control", .since = 12, .capability = "dock-columns-v1", .stream = null },
     .{ .name = "set-default-colors", .authority = "control", .since = 5, .capability = null, .stream = null },
+    .{ .name = "set-divider-visible", .authority = "control", .since = 12, .capability = "split-divider-visibility-v1", .stream = null },
     .{ .name = "set-frontend-browser-history", .authority = "control", .since = 12, .capability = "frontend-browser-history-v1", .stream = null },
     .{ .name = "set-host-size-policy", .authority = "control", .since = 12, .capability = "host-size-policy-v1", .stream = null },
     .{ .name = "set-layout-sizes", .authority = "control", .since = 12, .capability = "layout-sizes-batch-v1", .stream = null },
@@ -12279,9 +13933,13 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "set-terminal-command-history", .authority = "local-admin", .since = 12, .capability = "terminal-command-history-v1", .stream = null },
     .{ .name = "set-terminal-idle-policy", .authority = "control", .since = 12, .capability = "terminal-idle-close-v1", .stream = null },
     .{ .name = "set-terminal-keep", .authority = "control", .since = 12, .capability = "terminal-reap-v1", .stream = null },
+    .{ .name = "set-terminal-tail-pin", .authority = "control", .since = 12, .capability = "terminal-tail-pin-v1", .stream = null },
     .{ .name = "set-viewport-pane-width", .authority = "control", .since = 9, .capability = "viewport-column-resize-v1", .stream = null },
     .{ .name = "set-window-title", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "set-workspace-metadata", .authority = "control", .since = 12, .capability = "workspace-metadata-v1", .stream = null },
+    .{ .name = "shell-read", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
+    .{ .name = "shell-run", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
+    .{ .name = "shell-stop", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
     .{ .name = "shutdown-daemon", .authority = "local-admin", .since = 9, .capability = null, .stream = null },
     .{ .name = "sidebar-plugin", .authority = "frontend", .since = 6, .capability = null, .stream = null },
     .{ .name = "snapshot-request", .authority = "frontend", .since = 12, .capability = "terminal-snapshot-v1", .stream = null },
@@ -12291,7 +13949,9 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "swap-pane", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "terminal-clipboard-reply", .authority = "frontend", .since = 12, .capability = "terminal-clipboard-read-v1", .stream = null },
     .{ .name = "terminal-clipboard-subscribe", .authority = "frontend", .since = 12, .capability = "terminal-clipboard-read-v1", .stream = "subscribe" },
+    .{ .name = "terminal-command-context", .authority = "control", .since = 12, .capability = "terminal-command-context-v1", .stream = null },
     .{ .name = "terminal-events", .authority = "control", .since = 9, .capability = null, .stream = null },
+    .{ .name = "terminal-find", .authority = "control", .since = 7, .capability = null, .stream = null },
     .{ .name = "terminal-history", .authority = "control", .since = 12, .capability = "terminal-snapshot-v1", .stream = null },
     .{ .name = "terminal-last-command", .authority = "control", .since = 12, .capability = "terminal-last-command-v1", .stream = null },
     .{ .name = "terminal-ports", .authority = "control", .since = 12, .capability = "terminal-ports-v1", .stream = null },
@@ -12318,6 +13978,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "url-open-claim", .authority = "frontend", .since = 12, .capability = null, .stream = null },
     .{ .name = "url-open-result", .authority = "frontend", .since = 12, .capability = null, .stream = null },
     .{ .name = "url-open-subscribe", .authority = "frontend", .since = 12, .capability = null, .stream = "subscribe" },
+    .{ .name = "vault-env", .authority = "local-admin", .since = 12, .capability = "vault-env-v1", .stream = null },
     .{ .name = "vt-state", .authority = "control", .since = 5, .capability = null, .stream = null },
     .{ .name = "wait-for", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "ws-listen", .authority = "local-admin", .since = 12, .capability = "ws-listen-v1", .stream = null },
@@ -12333,21 +13994,21 @@ pub const EventDescriptor = struct {
 
 const event_streams_0 = [_][]const u8{"control"};
 const event_streams_1 = [_][]const u8{"subscribe"};
-const event_streams_2 = [_][]const u8{"control"};
-const event_streams_3 = [_][]const u8{"control"};
-const event_streams_4 = [_][]const u8{"subscribe"};
-const event_streams_5 = [_][]const u8{"subscribe"};
+const event_streams_2 = [_][]const u8{"attach-byte"};
+const event_streams_3 = [_][]const u8{"attach-byte"};
+const event_streams_4 = [_][]const u8{"control"};
+const event_streams_5 = [_][]const u8{"control"};
 const event_streams_6 = [_][]const u8{"subscribe"};
-const event_streams_7 = [_][]const u8{"attach-browser"};
-const event_streams_8 = [_][]const u8{"subscribe"};
+const event_streams_7 = [_][]const u8{"subscribe"};
+const event_streams_8 = [_][]const u8{"control"};
 const event_streams_9 = [_][]const u8{"subscribe"};
 const event_streams_10 = [_][]const u8{"subscribe"};
-const event_streams_11 = [_][]const u8{"subscribe"};
+const event_streams_11 = [_][]const u8{"attach-browser"};
 const event_streams_12 = [_][]const u8{"subscribe"};
 const event_streams_13 = [_][]const u8{"subscribe"};
 const event_streams_14 = [_][]const u8{"subscribe"};
 const event_streams_15 = [_][]const u8{"subscribe"};
-const event_streams_16 = [_][]const u8{"subscribe"};
+const event_streams_16 = [_][]const u8{"control"};
 const event_streams_17 = [_][]const u8{"subscribe"};
 const event_streams_18 = [_][]const u8{"subscribe"};
 const event_streams_19 = [_][]const u8{"subscribe"};
@@ -12357,163 +14018,185 @@ const event_streams_22 = [_][]const u8{"subscribe"};
 const event_streams_23 = [_][]const u8{"subscribe"};
 const event_streams_24 = [_][]const u8{"subscribe"};
 const event_streams_25 = [_][]const u8{"subscribe"};
-const event_streams_26 = [_][]const u8{"attach-byte"};
+const event_streams_26 = [_][]const u8{"subscribe"};
 const event_streams_27 = [_][]const u8{"subscribe"};
 const event_streams_28 = [_][]const u8{"subscribe"};
 const event_streams_29 = [_][]const u8{"subscribe"};
 const event_streams_30 = [_][]const u8{"subscribe"};
-const event_streams_31 = [_][]const u8{"subscribe"};
+const event_streams_31 = [_][]const u8{"attach-byte"};
 const event_streams_32 = [_][]const u8{"subscribe"};
 const event_streams_33 = [_][]const u8{"subscribe"};
-const event_streams_34 = [_][]const u8{"control"};
-const event_streams_35 = [_][]const u8{ "attach-byte", "attach-render", "attach-browser" };
+const event_streams_34 = [_][]const u8{"subscribe"};
+const event_streams_35 = [_][]const u8{"subscribe"};
 const event_streams_36 = [_][]const u8{"subscribe"};
-const event_streams_37 = [_][]const u8{"attach-browser"};
+const event_streams_37 = [_][]const u8{"subscribe"};
 const event_streams_38 = [_][]const u8{"subscribe"};
 const event_streams_39 = [_][]const u8{"subscribe"};
-const event_streams_40 = [_][]const u8{"subscribe"};
-const event_streams_41 = [_][]const u8{"subscribe"};
-const event_streams_42 = [_][]const u8{"subscribe"};
+const event_streams_40 = [_][]const u8{"control"};
+const event_streams_41 = [_][]const u8{ "attach-byte", "attach-render", "attach-browser" };
+const event_streams_42 = [_][]const u8{"control"};
 const event_streams_43 = [_][]const u8{"subscribe"};
-const event_streams_44 = [_][]const u8{ "subscribe", "attach-byte", "attach-browser" };
-const event_streams_45 = [_][]const u8{"attach-byte"};
-const event_streams_46 = [_][]const u8{ "subscribe", "attach-byte", "attach-render", "attach-browser" };
+const event_streams_44 = [_][]const u8{"subscribe"};
+const event_streams_45 = [_][]const u8{"subscribe"};
+const event_streams_46 = [_][]const u8{"attach-browser"};
 const event_streams_47 = [_][]const u8{"subscribe"};
 const event_streams_48 = [_][]const u8{"subscribe"};
-const event_streams_49 = [_][]const u8{"subscribe-deltas"};
-const event_streams_50 = [_][]const u8{"subscribe-deltas"};
+const event_streams_49 = [_][]const u8{"subscribe"};
+const event_streams_50 = [_][]const u8{"subscribe"};
 const event_streams_51 = [_][]const u8{"subscribe"};
 const event_streams_52 = [_][]const u8{"subscribe"};
-const event_streams_53 = [_][]const u8{"subscribe"};
-const event_streams_54 = [_][]const u8{"attach-render"};
-const event_streams_55 = [_][]const u8{"attach-render"};
-const event_streams_56 = [_][]const u8{"attach-byte"};
-const event_streams_57 = [_][]const u8{"subscribe-deltas"};
+const event_streams_53 = [_][]const u8{ "subscribe", "attach-byte", "attach-browser" };
+const event_streams_54 = [_][]const u8{"attach-byte"};
+const event_streams_55 = [_][]const u8{ "subscribe", "attach-byte", "attach-render", "attach-browser" };
+const event_streams_56 = [_][]const u8{"subscribe"};
+const event_streams_57 = [_][]const u8{"subscribe"};
 const event_streams_58 = [_][]const u8{"subscribe-deltas"};
 const event_streams_59 = [_][]const u8{"subscribe-deltas"};
-const event_streams_60 = [_][]const u8{"subscribe-deltas"};
-const event_streams_61 = [_][]const u8{ "subscribe", "attach-byte", "attach-render", "attach-browser" };
-const event_streams_62 = [_][]const u8{"subscribe-deltas"};
+const event_streams_60 = [_][]const u8{"subscribe"};
+const event_streams_61 = [_][]const u8{"subscribe"};
+const event_streams_62 = [_][]const u8{"control"};
 const event_streams_63 = [_][]const u8{"subscribe"};
-const event_streams_64 = [_][]const u8{ "subscribe", "attach-byte", "attach-render" };
-const event_streams_65 = [_][]const u8{"subscribe"};
-const event_streams_66 = [_][]const u8{"subscribe"};
-const event_streams_67 = [_][]const u8{"subscribe"};
-const event_streams_68 = [_][]const u8{"subscribe"};
-const event_streams_69 = [_][]const u8{"subscribe"};
+const event_streams_64 = [_][]const u8{"attach-render"};
+const event_streams_65 = [_][]const u8{"attach-render"};
+const event_streams_66 = [_][]const u8{"attach-byte"};
+const event_streams_67 = [_][]const u8{"subscribe-deltas"};
+const event_streams_68 = [_][]const u8{"subscribe-deltas"};
+const event_streams_69 = [_][]const u8{"subscribe-deltas"};
 const event_streams_70 = [_][]const u8{"subscribe"};
 const event_streams_71 = [_][]const u8{"subscribe-deltas"};
-const event_streams_72 = [_][]const u8{"subscribe-deltas"};
+const event_streams_72 = [_][]const u8{ "subscribe", "attach-byte", "attach-render", "attach-browser" };
 const event_streams_73 = [_][]const u8{"subscribe-deltas"};
-const event_streams_74 = [_][]const u8{"subscribe-deltas"};
-const event_streams_75 = [_][]const u8{"control"};
-const event_streams_76 = [_][]const u8{"control"};
-const event_streams_77 = [_][]const u8{"control"};
+const event_streams_74 = [_][]const u8{"subscribe"};
+const event_streams_75 = [_][]const u8{ "subscribe", "attach-byte", "attach-render" };
+const event_streams_76 = [_][]const u8{"subscribe"};
+const event_streams_77 = [_][]const u8{"subscribe"};
 const event_streams_78 = [_][]const u8{"subscribe"};
 const event_streams_79 = [_][]const u8{"subscribe"};
 const event_streams_80 = [_][]const u8{"subscribe"};
 const event_streams_81 = [_][]const u8{"subscribe"};
-const event_streams_82 = [_][]const u8{"control"};
-const event_streams_83 = [_][]const u8{"attach-byte"};
-const event_streams_84 = [_][]const u8{"subscribe"};
+const event_streams_82 = [_][]const u8{"subscribe-deltas"};
+const event_streams_83 = [_][]const u8{"subscribe-deltas"};
+const event_streams_84 = [_][]const u8{"subscribe-deltas"};
 const event_streams_85 = [_][]const u8{"subscribe-deltas"};
-const event_streams_86 = [_][]const u8{"subscribe-deltas"};
-const event_streams_87 = [_][]const u8{"subscribe-deltas"};
-const event_streams_88 = [_][]const u8{"subscribe-deltas"};
-const event_streams_89 = [_][]const u8{"subscribe-deltas"};
-const event_streams_90 = [_][]const u8{"subscribe-deltas"};
+const event_streams_86 = [_][]const u8{"control"};
+const event_streams_87 = [_][]const u8{"control"};
+const event_streams_88 = [_][]const u8{"control"};
+const event_streams_89 = [_][]const u8{"subscribe"};
+const event_streams_90 = [_][]const u8{"subscribe"};
+const event_streams_91 = [_][]const u8{"subscribe"};
+const event_streams_92 = [_][]const u8{"subscribe"};
+const event_streams_93 = [_][]const u8{"control"};
+const event_streams_94 = [_][]const u8{"attach-byte"};
+const event_streams_95 = [_][]const u8{"subscribe"};
+const event_streams_96 = [_][]const u8{"subscribe-deltas"};
+const event_streams_97 = [_][]const u8{"subscribe-deltas"};
+const event_streams_98 = [_][]const u8{"subscribe-deltas"};
+const event_streams_99 = [_][]const u8{"subscribe-deltas"};
+const event_streams_100 = [_][]const u8{"subscribe-deltas"};
+const event_streams_101 = [_][]const u8{"subscribe-deltas"};
 
-pub const event_count: usize = 91;
+pub const event_count: usize = 102;
 pub const events = [_]EventDescriptor{
     .{ .name = "activity-changed", .since = 12, .capability = "vm-activity-v1", .streams = &event_streams_0 },
     .{ .name = "agent-changed", .since = 11, .capability = null, .streams = &event_streams_1 },
-    .{ .name = "agent-inventory-changed", .since = 12, .capability = "agent-inventory-watch-v1", .streams = &event_streams_2 },
-    .{ .name = "agent-inventory-watch-ended", .since = 12, .capability = "agent-inventory-watch-v1", .streams = &event_streams_3 },
-    .{ .name = "agent-presence-changed", .since = 12, .capability = "agent-presence-v1", .streams = &event_streams_4 },
-    .{ .name = "bell", .since = 5, .capability = null, .streams = &event_streams_5 },
-    .{ .name = "bookmarks-changed", .since = 12, .capability = "bookmarks-v1", .streams = &event_streams_6 },
-    .{ .name = "browser-state", .since = 6, .capability = null, .streams = &event_streams_7 },
-    .{ .name = "chief-changed", .since = 12, .capability = "chief-events-v1", .streams = &event_streams_8 },
-    .{ .name = "client-attached", .since = 6, .capability = null, .streams = &event_streams_9 },
-    .{ .name = "client-changed", .since = 6, .capability = null, .streams = &event_streams_10 },
-    .{ .name = "client-detached", .since = 6, .capability = null, .streams = &event_streams_11 },
-    .{ .name = "client-list-invalidated", .since = 9, .capability = null, .streams = &event_streams_12 },
-    .{ .name = "cloud-conversation-changed", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_13 },
-    .{ .name = "cloud-conversation-live", .since = 12, .capability = "cloud-chief-live-v1", .streams = &event_streams_14 },
-    .{ .name = "cloud-conversation-presence", .since = 12, .capability = "cloud-conversation-presence-v1", .streams = &event_streams_15 },
-    .{ .name = "cloud-conversation-resynced", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_16 },
-    .{ .name = "cloud-conversation-run-changed", .since = 12, .capability = "cloud-conversation-runs-v1", .streams = &event_streams_17 },
-    .{ .name = "cloud-conversation-typing", .since = 12, .capability = "cloud-conversation-typing-v1", .streams = &event_streams_18 },
-    .{ .name = "cloud-host-replica-needed", .since = 12, .capability = "cloud-host-replica-v1", .streams = &event_streams_19 },
-    .{ .name = "cloud-inbox-changed", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_20 },
-    .{ .name = "cloud-inbox-reset", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_21 },
-    .{ .name = "cloud-mux-resynced", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_22 },
-    .{ .name = "cloud-mux-wake", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_23 },
-    .{ .name = "cloud-session-needed", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_24 },
-    .{ .name = "cloud-subscription-state", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_25 },
-    .{ .name = "colors-changed", .since = 6, .capability = null, .streams = &event_streams_26 },
-    .{ .name = "config-reload-requested", .since = 6, .capability = null, .streams = &event_streams_27 },
-    .{ .name = "conversation-changed", .since = 12, .capability = "local-conversations-v1", .streams = &event_streams_28 },
-    .{ .name = "conversation-draft", .since = 12, .capability = "conversation-draft-events-v1", .streams = &event_streams_29 },
-    .{ .name = "conversation-inbox-changed", .since = 12, .capability = "conversation-inbox-state-v1", .streams = &event_streams_30 },
-    .{ .name = "conversation-live", .since = 12, .capability = "chief-live-v1", .streams = &event_streams_31 },
-    .{ .name = "conversation-run-changed", .since = 12, .capability = "conversation-runs-v1", .streams = &event_streams_32 },
-    .{ .name = "conversation-typing", .since = 12, .capability = "local-conversations-v1", .streams = &event_streams_33 },
-    .{ .name = "daemon-shutdown", .since = 12, .capability = null, .streams = &event_streams_34 },
-    .{ .name = "detached", .since = 5, .capability = null, .streams = &event_streams_35 },
-    .{ .name = "empty", .since = 5, .capability = null, .streams = &event_streams_36 },
-    .{ .name = "frame", .since = 6, .capability = null, .streams = &event_streams_37 },
-    .{ .name = "frontend-projection-changed", .since = 7, .capability = null, .streams = &event_streams_38 },
-    .{ .name = "graphics-status", .since = 10, .capability = null, .streams = &event_streams_39 },
-    .{ .name = "history-changed", .since = 12, .capability = "history-v1", .streams = &event_streams_40 },
-    .{ .name = "keybindings-changed", .since = 12, .capability = "keybindings-v1", .streams = &event_streams_41 },
-    .{ .name = "layout-changed", .since = 6, .capability = null, .streams = &event_streams_42 },
-    .{ .name = "machine-usage-changed", .since = 12, .capability = "machine-usage-v1", .streams = &event_streams_43 },
-    .{ .name = "notification", .since = 6, .capability = null, .streams = &event_streams_44 },
-    .{ .name = "output", .since = 5, .capability = null, .streams = &event_streams_45 },
-    .{ .name = "overflow", .since = 7, .capability = null, .streams = &event_streams_46 },
-    .{ .name = "pairing-requested", .since = 7, .capability = null, .streams = &event_streams_47 },
-    .{ .name = "pairing-resolved", .since = 7, .capability = null, .streams = &event_streams_48 },
-    .{ .name = "pane-added", .since = 7, .capability = null, .streams = &event_streams_49 },
-    .{ .name = "pane-closed", .since = 7, .capability = null, .streams = &event_streams_50 },
-    .{ .name = "participant-avatar-changed", .since = 12, .capability = "participant-avatars-v1", .streams = &event_streams_51 },
-    .{ .name = "personal-changed", .since = 12, .capability = "profiles-v1", .streams = &event_streams_52 },
-    .{ .name = "program-status-changed", .since = 12, .capability = null, .streams = &event_streams_53 },
-    .{ .name = "render-delta", .since = 7, .capability = null, .streams = &event_streams_54 },
-    .{ .name = "render-state", .since = 7, .capability = null, .streams = &event_streams_55 },
-    .{ .name = "resized", .since = 6, .capability = null, .streams = &event_streams_56 },
-    .{ .name = "screen-added", .since = 7, .capability = null, .streams = &event_streams_57 },
-    .{ .name = "screen-changed", .since = 12, .capability = "screen-metadata-v1", .streams = &event_streams_58 },
-    .{ .name = "screen-closed", .since = 7, .capability = null, .streams = &event_streams_59 },
-    .{ .name = "screen-renamed", .since = 7, .capability = null, .streams = &event_streams_60 },
-    .{ .name = "scroll-changed", .since = 6, .capability = null, .streams = &event_streams_61 },
-    .{ .name = "selection-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_62 },
-    .{ .name = "settings-changed", .since = 12, .capability = "settings-v1", .streams = &event_streams_63 },
-    .{ .name = "size-state", .since = 12, .capability = "shared-sizing-v1", .streams = &event_streams_64 },
-    .{ .name = "stash-changed", .since = 12, .capability = "stash-v1", .streams = &event_streams_65 },
-    .{ .name = "status", .since = 5, .capability = null, .streams = &event_streams_66 },
-    .{ .name = "surface-exited", .since = 5, .capability = null, .streams = &event_streams_67 },
-    .{ .name = "surface-output", .since = 5, .capability = null, .streams = &event_streams_68 },
-    .{ .name = "surface-resize-failed", .since = 7, .capability = null, .streams = &event_streams_69 },
-    .{ .name = "surface-resized", .since = 5, .capability = null, .streams = &event_streams_70 },
-    .{ .name = "tab-added", .since = 7, .capability = null, .streams = &event_streams_71 },
-    .{ .name = "tab-changed", .since = 12, .capability = "tab-metadata-v1", .streams = &event_streams_72 },
-    .{ .name = "tab-closed", .since = 7, .capability = null, .streams = &event_streams_73 },
-    .{ .name = "tab-renamed", .since = 7, .capability = null, .streams = &event_streams_74 },
-    .{ .name = "terminal-clipboard-read", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_75 },
-    .{ .name = "terminal-clipboard-read-cancelled", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_76 },
-    .{ .name = "terminal-input-unclaimed", .since = 12, .capability = "terminal-input-while-creating-v1", .streams = &event_streams_77 },
-    .{ .name = "terminal-reaped", .since = 12, .capability = "terminal-reap-v1", .streams = &event_streams_78 },
-    .{ .name = "terminal-registry-changed", .since = 9, .capability = null, .streams = &event_streams_79 },
-    .{ .name = "title-changed", .since = 5, .capability = null, .streams = &event_streams_80 },
-    .{ .name = "tree-changed", .since = 5, .capability = null, .streams = &event_streams_81 },
-    .{ .name = "url-open", .since = 12, .capability = null, .streams = &event_streams_82 },
-    .{ .name = "vt-state", .since = 5, .capability = null, .streams = &event_streams_83 },
-    .{ .name = "window-title-requested", .since = 6, .capability = null, .streams = &event_streams_84 },
-    .{ .name = "workspace-added", .since = 7, .capability = null, .streams = &event_streams_85 },
-    .{ .name = "workspace-changed", .since = 12, .capability = "workspace-metadata-v1", .streams = &event_streams_86 },
-    .{ .name = "workspace-closed", .since = 7, .capability = null, .streams = &event_streams_87 },
-    .{ .name = "workspace-moved", .since = 7, .capability = null, .streams = &event_streams_88 },
-    .{ .name = "workspace-presentation-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_89 },
-    .{ .name = "workspace-renamed", .since = 7, .capability = null, .streams = &event_streams_90 },
+    .{ .name = "agent-cli-frame", .since = 12, .capability = "agent-cli-hybrid-v1", .streams = &event_streams_2 },
+    .{ .name = "agent-cli-lean", .since = 12, .capability = "agent-cli-hybrid-v2", .streams = &event_streams_3 },
+    .{ .name = "agent-inventory-changed", .since = 12, .capability = "agent-inventory-watch-v1", .streams = &event_streams_4 },
+    .{ .name = "agent-inventory-watch-ended", .since = 12, .capability = "agent-inventory-watch-v1", .streams = &event_streams_5 },
+    .{ .name = "agent-presence-changed", .since = 12, .capability = "agent-presence-v1", .streams = &event_streams_6 },
+    .{ .name = "agent-session-share-changed", .since = 12, .capability = "agent-session-share-events-v1", .streams = &event_streams_7 },
+    .{ .name = "apps-cloud-machine", .since = 12, .capability = "apps-v1", .streams = &event_streams_8 },
+    .{ .name = "bell", .since = 5, .capability = null, .streams = &event_streams_9 },
+    .{ .name = "bookmarks-changed", .since = 12, .capability = "bookmarks-v1", .streams = &event_streams_10 },
+    .{ .name = "browser-state", .since = 6, .capability = null, .streams = &event_streams_11 },
+    .{ .name = "chief-changed", .since = 12, .capability = "chief-events-v1", .streams = &event_streams_12 },
+    .{ .name = "client-attached", .since = 6, .capability = null, .streams = &event_streams_13 },
+    .{ .name = "client-changed", .since = 6, .capability = null, .streams = &event_streams_14 },
+    .{ .name = "client-detached", .since = 6, .capability = null, .streams = &event_streams_15 },
+    .{ .name = "client-disconnected-by", .since = 12, .capability = null, .streams = &event_streams_16 },
+    .{ .name = "client-list-invalidated", .since = 9, .capability = null, .streams = &event_streams_17 },
+    .{ .name = "cloud-conversation-changed", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_18 },
+    .{ .name = "cloud-conversation-live", .since = 12, .capability = "cloud-chief-live-v1", .streams = &event_streams_19 },
+    .{ .name = "cloud-conversation-presence", .since = 12, .capability = "cloud-conversation-presence-v1", .streams = &event_streams_20 },
+    .{ .name = "cloud-conversation-resynced", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_21 },
+    .{ .name = "cloud-conversation-run-changed", .since = 12, .capability = "cloud-conversation-runs-v1", .streams = &event_streams_22 },
+    .{ .name = "cloud-conversation-typing", .since = 12, .capability = "cloud-conversation-typing-v1", .streams = &event_streams_23 },
+    .{ .name = "cloud-host-replica-needed", .since = 12, .capability = "cloud-host-replica-v1", .streams = &event_streams_24 },
+    .{ .name = "cloud-inbox-changed", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_25 },
+    .{ .name = "cloud-inbox-reset", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_26 },
+    .{ .name = "cloud-mux-resynced", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_27 },
+    .{ .name = "cloud-mux-wake", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_28 },
+    .{ .name = "cloud-session-needed", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_29 },
+    .{ .name = "cloud-subscription-state", .since = 12, .capability = "cloud-conversations-v1", .streams = &event_streams_30 },
+    .{ .name = "colors-changed", .since = 6, .capability = null, .streams = &event_streams_31 },
+    .{ .name = "config-reload-requested", .since = 6, .capability = null, .streams = &event_streams_32 },
+    .{ .name = "conversation-changed", .since = 12, .capability = "local-conversations-v1", .streams = &event_streams_33 },
+    .{ .name = "conversation-draft", .since = 12, .capability = "conversation-draft-events-v1", .streams = &event_streams_34 },
+    .{ .name = "conversation-inbox-changed", .since = 12, .capability = "conversation-inbox-state-v1", .streams = &event_streams_35 },
+    .{ .name = "conversation-live", .since = 12, .capability = "chief-live-v1", .streams = &event_streams_36 },
+    .{ .name = "conversation-run-changed", .since = 12, .capability = "conversation-runs-v1", .streams = &event_streams_37 },
+    .{ .name = "conversation-scheduled-changed", .since = 12, .capability = "conversation-scheduled-v1", .streams = &event_streams_38 },
+    .{ .name = "conversation-typing", .since = 12, .capability = "local-conversations-v1", .streams = &event_streams_39 },
+    .{ .name = "daemon-shutdown", .since = 12, .capability = null, .streams = &event_streams_40 },
+    .{ .name = "detached", .since = 5, .capability = null, .streams = &event_streams_41 },
+    .{ .name = "device-setup-step", .since = 12, .capability = null, .streams = &event_streams_42 },
+    .{ .name = "empty", .since = 5, .capability = null, .streams = &event_streams_43 },
+    .{ .name = "feed-reports-changed", .since = 12, .capability = "feed-client-v1", .streams = &event_streams_44 },
+    .{ .name = "feed-view-changed", .since = 12, .capability = "feed-client-v1", .streams = &event_streams_45 },
+    .{ .name = "frame", .since = 6, .capability = null, .streams = &event_streams_46 },
+    .{ .name = "frontend-projection-changed", .since = 7, .capability = null, .streams = &event_streams_47 },
+    .{ .name = "graphics-status", .since = 10, .capability = null, .streams = &event_streams_48 },
+    .{ .name = "history-changed", .since = 12, .capability = "history-v1", .streams = &event_streams_49 },
+    .{ .name = "keybindings-changed", .since = 12, .capability = "keybindings-v1", .streams = &event_streams_50 },
+    .{ .name = "layout-changed", .since = 6, .capability = null, .streams = &event_streams_51 },
+    .{ .name = "machine-usage-changed", .since = 12, .capability = "machine-usage-v1", .streams = &event_streams_52 },
+    .{ .name = "notification", .since = 6, .capability = null, .streams = &event_streams_53 },
+    .{ .name = "output", .since = 5, .capability = null, .streams = &event_streams_54 },
+    .{ .name = "overflow", .since = 7, .capability = null, .streams = &event_streams_55 },
+    .{ .name = "pairing-requested", .since = 7, .capability = null, .streams = &event_streams_56 },
+    .{ .name = "pairing-resolved", .since = 7, .capability = null, .streams = &event_streams_57 },
+    .{ .name = "pane-added", .since = 7, .capability = null, .streams = &event_streams_58 },
+    .{ .name = "pane-closed", .since = 7, .capability = null, .streams = &event_streams_59 },
+    .{ .name = "participant-avatar-changed", .since = 12, .capability = "participant-avatars-v1", .streams = &event_streams_60 },
+    .{ .name = "personal-changed", .since = 12, .capability = "profiles-v1", .streams = &event_streams_61 },
+    .{ .name = "phone-open-link", .since = 12, .capability = null, .streams = &event_streams_62 },
+    .{ .name = "program-status-changed", .since = 12, .capability = null, .streams = &event_streams_63 },
+    .{ .name = "render-delta", .since = 7, .capability = null, .streams = &event_streams_64 },
+    .{ .name = "render-state", .since = 7, .capability = null, .streams = &event_streams_65 },
+    .{ .name = "resized", .since = 6, .capability = null, .streams = &event_streams_66 },
+    .{ .name = "screen-added", .since = 7, .capability = null, .streams = &event_streams_67 },
+    .{ .name = "screen-changed", .since = 12, .capability = "screen-metadata-v1", .streams = &event_streams_68 },
+    .{ .name = "screen-closed", .since = 7, .capability = null, .streams = &event_streams_69 },
+    .{ .name = "screen-device-changed", .since = 12, .capability = "screen-device-identity-v1", .streams = &event_streams_70 },
+    .{ .name = "screen-renamed", .since = 7, .capability = null, .streams = &event_streams_71 },
+    .{ .name = "scroll-changed", .since = 6, .capability = null, .streams = &event_streams_72 },
+    .{ .name = "selection-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_73 },
+    .{ .name = "settings-changed", .since = 12, .capability = "settings-v1", .streams = &event_streams_74 },
+    .{ .name = "size-state", .since = 12, .capability = "shared-sizing-v1", .streams = &event_streams_75 },
+    .{ .name = "stash-changed", .since = 12, .capability = "stash-v1", .streams = &event_streams_76 },
+    .{ .name = "status", .since = 5, .capability = null, .streams = &event_streams_77 },
+    .{ .name = "surface-exited", .since = 5, .capability = null, .streams = &event_streams_78 },
+    .{ .name = "surface-output", .since = 5, .capability = null, .streams = &event_streams_79 },
+    .{ .name = "surface-resize-failed", .since = 7, .capability = null, .streams = &event_streams_80 },
+    .{ .name = "surface-resized", .since = 5, .capability = null, .streams = &event_streams_81 },
+    .{ .name = "tab-added", .since = 7, .capability = null, .streams = &event_streams_82 },
+    .{ .name = "tab-changed", .since = 12, .capability = "tab-metadata-v1", .streams = &event_streams_83 },
+    .{ .name = "tab-closed", .since = 7, .capability = null, .streams = &event_streams_84 },
+    .{ .name = "tab-renamed", .since = 7, .capability = null, .streams = &event_streams_85 },
+    .{ .name = "terminal-clipboard-read", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_86 },
+    .{ .name = "terminal-clipboard-read-cancelled", .since = 12, .capability = "terminal-clipboard-read-v1", .streams = &event_streams_87 },
+    .{ .name = "terminal-input-unclaimed", .since = 12, .capability = "terminal-input-while-creating-v1", .streams = &event_streams_88 },
+    .{ .name = "terminal-reaped", .since = 12, .capability = "terminal-reap-v1", .streams = &event_streams_89 },
+    .{ .name = "terminal-registry-changed", .since = 9, .capability = null, .streams = &event_streams_90 },
+    .{ .name = "title-changed", .since = 5, .capability = null, .streams = &event_streams_91 },
+    .{ .name = "tree-changed", .since = 5, .capability = null, .streams = &event_streams_92 },
+    .{ .name = "url-open", .since = 12, .capability = null, .streams = &event_streams_93 },
+    .{ .name = "vt-state", .since = 5, .capability = null, .streams = &event_streams_94 },
+    .{ .name = "window-title-requested", .since = 6, .capability = null, .streams = &event_streams_95 },
+    .{ .name = "workspace-added", .since = 7, .capability = null, .streams = &event_streams_96 },
+    .{ .name = "workspace-changed", .since = 12, .capability = "workspace-metadata-v1", .streams = &event_streams_97 },
+    .{ .name = "workspace-closed", .since = 7, .capability = null, .streams = &event_streams_98 },
+    .{ .name = "workspace-moved", .since = 7, .capability = null, .streams = &event_streams_99 },
+    .{ .name = "workspace-presentation-changed", .since = 12, .capability = "tree-selection-deltas-v1", .streams = &event_streams_100 },
+    .{ .name = "workspace-renamed", .since = 7, .capability = null, .streams = &event_streams_101 },
 };

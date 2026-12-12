@@ -40,9 +40,16 @@ import Testing
         #expect(!kept.startsOnShow(home: home), "\(cwd)")
     }
 
-    @Test func aParkedTabStillWaitsAndATabWithNoFolderRestartsOnConnect() throws {
-        #expect(try relaunch(#"{"cwd": "/tmp/work", "on_show": true}"#).startsOnShow(home: home))
+    @Test func aParkedTabIsIncludedInBackgroundRelaunch() throws {
+        let parked = try relaunch(#"{"cwd": "/tmp/work", "on_show": true}"#)
+        #expect(parked.startsOnShow(home: home), "the legacy marker remains observable")
+        #expect(parked.startsInBackground(home: home))
+        #expect(!parked.waitsForWorkspaceShow(home: home))
+        // A protected parked tab still waits to avoid a launch-time TCC prompt.
+        let protectedParked = try relaunch(#"{"cwd": "/Users/someone/Downloads/x", "on_show": true}"#)
+        #expect(!protectedParked.startsInBackground(home: home))
+        #expect(protectedParked.waitsForWorkspaceShow(home: home))
         // No recorded folder: the shell starts in the home folder, which a shell does not list.
-        #expect(try !relaunch(#"{"cwd": null}"#).startsOnShow(home: home))
+        #expect(try relaunch(#"{"cwd": null}"#).startsInBackground(home: home))
     }
 }

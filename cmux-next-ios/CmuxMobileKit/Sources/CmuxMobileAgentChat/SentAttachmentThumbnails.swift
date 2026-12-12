@@ -5,8 +5,8 @@ import UIKit
 
 /// Sent images' thumbnails, decoded off the main thread once per image and size and kept for
 /// every view that draws them. The live transcript decodes in its rows' `.task` and reads the
-/// result here; a tab card's picture is drawn by a synchronous `ImageRenderer`, which never runs a
-/// `.task`, so its key waits for `ready(_:)` and the drawn bubble reads the decoded image here.
+/// result here; a tab card's picture is drawn synchronously (`TabsKitStill`), before any `.task` it
+/// starts could finish, so its key waits for `ready(_:)` and the drawn bubble reads the decoded image here.
 ///
 /// The decoded pixels kept are bounded by bytes (least recently used first out, cost = pixel
 /// bytes): a 4:3 image at
@@ -147,13 +147,14 @@ final class SentAttachmentThumbnails {
         order.removeAll { images[$0] == nil }
     }
 
-    /// The sent images of `turns` that have their bytes, at the size their bubbles draw them.
+    /// The sent pictures of `turns` (images, and videos' posters) that have their bytes, at the
+    /// size their bubbles draw them (`SentAttachments`).
     private func wanted(_ turns: [AgentTurn]) -> [(key: String, data: Data, side: CGFloat)] {
         var out: [(String, Data, CGFloat)] = []
         for turn in turns {
-            let images = turn.attachments.filter { $0.kind == .image }
+            let images = turn.attachments.filter(SentAttachments.isVisual)
             let side = Self.side(Self.size(images: images.count))
-            for attachment in images.prefix(3) {
+            for attachment in images.prefix(3).compactMap(\.picture) {
                 guard let data = attachment.data else { continue }
                 out.append((Self.key(attachment, data: data, side: side), data, side))
             }
@@ -204,7 +205,7 @@ final class SentAttachmentThumbnails {
         return resident
     }
 
-    /// Runs `draw` (a synchronous `ImageRenderer` pass) with `hold`'s thumbnails readable by the
+    /// Runs `draw` (a synchronous still, `TabsKitStill`) with `hold`'s thumbnails readable by the
     /// bubbles it draws, whether or not the cache still keeps them.
     func drawing<T>(_ hold: SentAttachmentHold, _ draw: () -> T) -> T {
         let previous = lent

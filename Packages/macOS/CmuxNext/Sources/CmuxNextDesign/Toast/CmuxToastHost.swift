@@ -18,7 +18,7 @@ public nonisolated struct CmuxToastShown: Equatable, Sendable {
     }
 }
 
-/// Draws a window's toasts (the app's web toast stack, `CmuxToastWebHost`; a recording host in tests).
+/// Draws a window's toasts (the app's native toast views, ``CmuxToastOverlayHost``; a recording host in tests).
 ///
 /// The center owns which toasts show, their order, timers and state; the host only draws them, at the
 /// bottom center of the window, newest at the bottom, and reports the person's clicks and pointer back
@@ -30,6 +30,16 @@ public protocol CmuxToastHosting: AnyObject {
     /// (a show, an end, Details on or off, the undo key moving); the host moves its drawing from what
     /// it shows to this, with no jump.
     func show(_ toasts: [CmuxToastShown], in window: NSWindow, center: CmuxToastCenter)
+
+    /// Computes again whether the pointer is on each of `window`'s toasts, from where it is now, and reports a
+    /// change (``CmuxToastCenter/pointer(onToast:_:)``): a held toast's time ended, and its last report may be
+    /// stale (``CmuxToastCenter/setHovered(_:_:)``).
+    func refreshPointer(in window: NSWindow)
+}
+
+extension CmuxToastHosting {
+    /// A host that reports no pointer has nothing to compute again.
+    public func refreshPointer(in window: NSWindow) {}
 }
 
 /// Draws nothing: the center's host until the app injects its own (tests, a headless run).

@@ -295,6 +295,18 @@ fn attach_leased_phone(
     rows: u16,
     request_id: u64,
 ) -> (Box<dyn transport::Stream>, BufReader<Box<dyn transport::Stream>>) {
+    attach_phone_leased_as(path, surface, cols, rows, request_id, &["size-lease-v1"])
+}
+
+/// A phone view with the lease `capabilities` it lists.
+fn attach_phone_leased_as(
+    path: &Path,
+    surface: u64,
+    cols: u16,
+    rows: u16,
+    request_id: u64,
+    capabilities: &[&str],
+) -> (Box<dyn transport::Stream>, BufReader<Box<dyn transport::Stream>>) {
     let stream = transport::connect(path).unwrap();
     stream.set_read_timeout(Some(test_timeout(Duration::from_secs(10)))).unwrap();
     let mut writer = stream.try_clone_box().unwrap();
@@ -304,7 +316,7 @@ fn attach_leased_phone(
         &mut reader,
         serde_json::json!({
             "id": request_id + 1000, "cmd": "set-client-info", "name": "phone",
-            "kind": "ios", "device_kind": "iphone", "capabilities": ["size-lease-v1"],
+            "kind": "ios", "device_kind": "iphone", "capabilities": capabilities,
         }),
     );
     stream_request(
@@ -323,8 +335,15 @@ fn lease_harness(name: &str, lease_ms: &str) -> (RecoveryHarness, u64) {
 }
 
 fn lease_harness_with_hold(name: &str, lease_ms: &str, hold_ms: &str) -> (RecoveryHarness, u64) {
+    lease_harness_env(name, Some(lease_ms), hold_ms)
+}
+
+/// `lease_ms`: the test override of both leases; `None` keeps the real ones.
+fn lease_harness_env(name: &str, lease_ms: Option<&str>, hold_ms: &str) -> (RecoveryHarness, u64) {
     let mut harness = RecoveryHarness::start_unstarted(name);
-    harness.extra_env.push(("CMUX_TUI_TEST_SIZE_LEASE_MS".into(), lease_ms.into()));
+    if let Some(lease_ms) = lease_ms {
+        harness.extra_env.push(("CMUX_TUI_TEST_SIZE_LEASE_MS".into(), lease_ms.into()));
+    }
     // The grid hold is long, so a test that passes is not the hold ending.
     harness.extra_env.push(("CMUX_TUI_TEST_DEPARTED_GRID_HOLD_MS".into(), hold_ms.into()));
     harness.restart();
@@ -349,6 +368,10 @@ fn the_daemon_advertises_the_size_lease() {
     assert!(
         capabilities.iter().any(|capability| capability == "size-lease-v1"),
         "identify lists no size-lease-v1: {identify}"
+    );
+    assert!(
+        capabilities.iter().any(|capability| capability == "size-lease-v2"),
+        "identify lists no size-lease-v2: {identify}"
     );
     close_terminal_surface(&harness.socket, surface, 50);
     wait_for_no_host_records(&harness.host_root());
@@ -386,6 +409,48 @@ fn a_phone_size_claim_ends_when_its_lease_is_not_refreshed() {
 
     close_terminal_surface(&harness.socket, surface, 50);
     wait_for_no_host_records(&harness.host_root());
+}
+
+/// `size-lease-v2` is the short lease, at its real length (no test override):
+/// a phone that lists it (alone, or with `size-lease-v1`) and stops
+/// refreshing gives the Mac its grid back about 8 s after its last report,
+/// not 45 s.
+#[test]
+fn a_size_lease_v2_claim_ends_after_the_short_lease() {
+    for (name, capabilities) in [
+        ("size-lease-v2-alone", &["size-lease-v2"][..]),
+        ("size-lease-v2-preferred", &["size-lease-v1", "size-lease-v2"][..]),
+    ] {
+        let (harness, surface) = lease_harness_env(name, None, "60000");
+        let (_mac_writer, _mac_reader, _) = attach_sized(&harness.socket, surface, 120, 39, 2);
+        let (_phone_writer, _phone_reader) =
+            attach_phone_leased_as(&harness.socket, surface, 53, 42, 3, capabilities);
+        wait_for_vt_size(&harness.socket, surface, 53, 39);
+        let claimed = Instant::now();
+
+        // Polled here, not with `wait_for_vt_size` (its 10 s limit is too
+        // close to the 8 s lease on a loaded host).
+        let deadline = claimed + Duration::from_secs(30);
+        loop {
+            let state = request(
+                &harness.socket,
+                serde_json::json!({"cmd": "vt-state", "surface": surface}),
+            );
+            if state["cols"].as_u64() == Some(120) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{name}: the v2 claim did not end in 30 s");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let ended = claimed.elapsed();
+        assert!(
+            ended >= Duration::from_secs(6) && ended <= Duration::from_secs(20),
+            "{name}: the v2 claim ended {ended:?} after it was made (want about 8 s)"
+        );
+
+        close_terminal_surface(&harness.socket, surface, 50);
+        wait_for_no_host_records(&harness.host_root());
+    }
 }
 
 /// A phone that refreshes its size inside the lease keeps it, and a refresh
@@ -708,4 +773,142 @@ fn a_phone_that_shows_a_larger_grid_does_not_cap_it() {
 
     close_terminal_surface(&harness.socket, surface, 50);
     wait_for_no_host_records(&harness.host_root());
+}
+
+/// How a phone leaves a terminal it claimed (I17, Aziz 2026-12-03: "The Mac
+/// still shows the phone size despite me exiting the workspace on phone a
+/// long while ago"). Each is a way the iPhone app or its link ends a claim.
+#[derive(Clone, Copy, Debug)]
+enum PhoneLeaves {
+    /// Back out of the workspace, another tab or workspace, the app going to
+    /// the background or the phone locking: the app releases its size.
+    Releases,
+    /// The tab closed on the phone (its host cooled or dropped): a release,
+    /// then its channel closes.
+    ReleasesAndCloses,
+    /// Suspended before the release left, the network gone, or the phone
+    /// moved to another Mac: the channel stays open on this Mac and nothing
+    /// refreshes the claim.
+    GoesSilent,
+    /// The app killed or crashed, hostd's channel dropped: the channel ends
+    /// without a release.
+    Drops,
+    /// The link reconnects: a new channel claims, the old one goes silent;
+    /// then the phone leaves the terminal on the new channel.
+    Reconnects,
+    /// A phone page that keeps refreshing its claim after its person left
+    /// (the bug's shape): the person's key in the Mac's view takes the grid.
+    KeepsRefreshingUntilTheMacTypes,
+}
+
+/// Every way a phone leaves gives the Mac its grid back within the size lease
+/// (1.5 s here; the grid hold is 60 s, so the hold never ends it by itself).
+#[test]
+fn every_way_a_phone_leaves_gives_the_mac_its_grid_back_within_the_lease() {
+    use PhoneLeaves::*;
+    type Phone = (Box<dyn transport::Stream>, BufReader<Box<dyn transport::Stream>>);
+    let capabilities = &["size-lease-v2", "host-grid-view-v1"][..];
+    for leaves in [
+        Releases,
+        ReleasesAndCloses,
+        GoesSilent,
+        Drops,
+        Reconnects,
+        KeepsRefreshingUntilTheMacTypes,
+    ] {
+        let name = format!("size-yield-{leaves:?}").to_lowercase();
+        let (harness, surface) = lease_harness(&name, "1500");
+        let (mut mac_writer, mut mac_reader, _) =
+            attach_sized(&harness.socket, surface, 120, 39, 2);
+        let mut phone: Option<Phone> =
+            Some(attach_phone_leased_as(&harness.socket, surface, 53, 42, 3, capabilities));
+        wait_for_vt_size(&harness.socket, surface, 53, 39);
+        let left = Instant::now();
+        let mut again: Option<Phone> = None;
+        let release = |phone: &mut Phone, id: u64| {
+            let answer = stream_request(
+                &mut phone.0,
+                &mut phone.1,
+                serde_json::json!({"id": id, "cmd": "release-surface-size", "surface": surface}),
+            );
+            assert_eq!(answer["outcome"], "applied", "{leaves:?}: release-surface-size: {answer}");
+        };
+        match leaves {
+            Releases => release(phone.as_mut().unwrap(), 40),
+            ReleasesAndCloses => {
+                release(phone.as_mut().unwrap(), 40);
+                phone = None;
+            }
+            GoesSilent => {}
+            Drops => phone = None,
+            Reconnects => {
+                let mut next =
+                    attach_phone_leased_as(&harness.socket, surface, 53, 42, 70, capabilities);
+                wait_for_vt_size(&harness.socket, surface, 53, 39);
+                release(&mut next, 71);
+                again = Some(next);
+            }
+            KeepsRefreshingUntilTheMacTypes => {
+                // Refreshes every 300 ms until told to stop.
+                let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let flag = stop.clone();
+                let (mut writer, mut reader) = phone.take().unwrap();
+                let thread = std::thread::spawn(move || {
+                    let mut id = 100;
+                    while !flag.load(std::sync::atomic::Ordering::Relaxed) {
+                        id += 1;
+                        stream_request(
+                            &mut writer,
+                            &mut reader,
+                            serde_json::json!({"id": id, "cmd": "resize-surface", "surface": surface, "cols": 53, "rows": 42}),
+                        );
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                    (writer, reader)
+                });
+                // The phone keeps its claim past its lease while it refreshes ...
+                assert_grid_stays(
+                    &harness.socket,
+                    surface,
+                    (53, 39),
+                    Duration::from_millis(2500),
+                    "a refreshing phone lost its claim",
+                );
+                // ... until the person types in the Mac's view.
+                let typed = Instant::now();
+                stream_request(
+                    &mut mac_writer,
+                    &mut mac_reader,
+                    serde_json::json!({"id": 80, "cmd": "send", "surface": surface, "text": "x"}),
+                );
+                wait_for_vt_size(&harness.socket, surface, 120, 39);
+                assert!(
+                    typed.elapsed() < Duration::from_millis(1000),
+                    "the Mac's key took {:?} to take the grid back",
+                    typed.elapsed()
+                );
+                // Its same-size refreshes do not take it again.
+                assert_grid_stays(
+                    &harness.socket,
+                    surface,
+                    (120, 39),
+                    Duration::from_millis(2500),
+                    "a same-size refresh took the grid back from the Mac",
+                );
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                phone = Some(thread.join().unwrap());
+            }
+        }
+        wait_for_vt_size(&harness.socket, surface, 120, 39);
+        let waited = left.elapsed();
+        assert!(
+            waited < Duration::from_secs(8),
+            "{leaves:?}: the Mac's grid came back {waited:?} after the phone left"
+        );
+        eprintln!("size-yield {leaves:?}: the Mac's grid back {waited:?} after the phone left");
+        drop(again);
+        drop(phone);
+        close_terminal_surface(&harness.socket, surface, 50);
+        wait_for_no_host_records(&harness.host_root());
+    }
 }

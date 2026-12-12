@@ -1,3 +1,13 @@
 # preview:build output; Tailwind scans webviews/ and would pick up its classes.
 dist/
+# dom-teardown-settles.test.ts writes its fixture files here while it runs.
+test/.dom-teardown-*/
 latency-results.json
+
+# githubRefsStore.ts's wasm, built from cmux-tui crate cmux-github-refs (scripts/gen-github-refs-wasm.mjs)
+/src/githubRefs.wasm.ts
+
+# bun run gen:component-manifest (scripts/gen-component-manifest.ts); never committed
+/src/ui/components.generated.json
+/src/ui/llms.txt
+/src/ui/docs/

@@ -21,6 +21,34 @@ for arg in "$@"; do
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+
+lay_ci_overlay() (
+  # Fleet steps start from the app source alone. Use the same public tooling branch as the nightly jobs.
+  local mirror tree sha source
+  mirror=$(mktemp -d "${TMPDIR:-/tmp}/l10-ci.XXXXXXXX") || exit 1
+  trap 'rm -rf -- "$mirror"' EXIT
+  git init -q --bare "$mirror" || exit 1
+  GIT_TERMINAL_PROMPT=0 bash scripts/ci/timeout.sh --kill-after=5 60 \
+    git --git-dir="$mirror" -c http.extraheader= -c http.https://github.com/.extraheader= \
+    -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 fetch --quiet --no-tags --depth=1 --no-recurse-submodules \
+    https://github.com/manaflow-ai/cmux.git refs/heads/ci-infra/stable || exit 1
+  tree=$(git --git-dir="$mirror" rev-parse FETCH_HEAD) || exit 1
+  sha=$(git --git-dir="$mirror" show "$tree:.cmux-infra-sha") || exit 1
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+  git --git-dir="$mirror" cat-file -e "$tree:scripts/ci/projection_check.py" || exit 1
+  source=$(git rev-parse HEAD) || exit 1
+  git --git-dir="$mirror" archive "$tree" scripts/ci | tar -x -C "$PWD" || exit 1
+  printf 'L10 source=%s ci_overlay=%s ci_infra=%s\n' "$source" "$tree" "$sha"
+)
+
+# Only the fleet step has a disposable checkout. A local run uses the caller's working files.
+if [[ -n "${CMUX_CI_STEP_KEY:-}" ]]; then
+  lay_ci_overlay | tee "$out/overlay.txt" || {
+    echo 'L10 could not load the projection probe from ci-infra/stable' >&2
+    exit 3
+  }
+fi
+
 echo "L10 host chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) session $(launchctl managername)"
 if [[ "$app" == build ]]; then
   # This commit as a tagged DEV app built in the step (as scripts/measure/chat-open.sh does), for a commit no
@@ -57,7 +85,7 @@ if [[ "$app" == build ]]; then
 elif [[ -n "$app" ]]; then
   # A built app (a fleet DEV build's cmux.app.zip), for a commit no NIGHTLY carries yet.
   echo "L10 app $app"
-  curl -fsSL --proto '=https' --retry 3 -A cmux-projection/1 -o "$out/app.zip" "$app" || { echo "L10 download failed"; exit 3; }
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-projection/1 -o "$out/app.zip" "$app" || { echo "L10 download failed"; exit 3; }
   ditto -x -k "$out/app.zip" "$out/app" && rm -f "$out/app.zip"
   bundle="$(find "$out/app" -maxdepth 2 -name '*.app' -type d | head -1)"
   [[ -n "$bundle" ]] || { echo "L10 no app in the zip"; exit 3; }
@@ -70,13 +98,13 @@ if [[ -n "$app" ]]; then
 fi
 if [[ "$dmg" == nightly ]]; then
   feed="https://files-next.cmux.com/nightly-next/appcast-arm64.xml"  # the one feed since #36287
-  curl -fsSL --proto '=https' --retry 3 -A cmux-projection/1 -H "Cache-Control: no-cache" -o "$out/feed.xml" "$feed" || { echo "L10 feed download failed"; exit 3; }
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-projection/1 -H "Cache-Control: no-cache" -o "$out/feed.xml" "$feed" || { echo "L10 feed download failed"; exit 3; }
   picked="$(python3 scripts/ci/nightly_next_launch_smoke.py pick --feed "$out/feed.xml")" || { echo "L10 no nightly build on the feed"; exit 3; }
   echo "$picked" | sed 's/^/L10 pick /'
-  dmg="$(sed -n 's/^url=//p' <<<"$picked")"
+  dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
 fi
 echo "L10 dmg $dmg"
-curl -fsSL --proto '=https' --retry 3 -A cmux-projection/1 -o "$out/in.dmg" "$dmg" || { echo "L10 download failed"; exit 3; }
+curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-projection/1 -o "$out/in.dmg" "$dmg" || { echo "L10 download failed"; exit 3; }
 python3 scripts/ci/projection_check.py --dmg "$out/in.dmg" --out "$out/run" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$out/run.log"
 rc=${PIPESTATUS[0]}
 rm -f "$out/in.dmg"

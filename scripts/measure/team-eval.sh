@@ -7,7 +7,7 @@
 #     [--arg=budget=25] \
 #     [--arg=minutes=60] [--arg=claude=2.1.300] \
 #     --artifact .build/team-eval/out.tgz --timeout 7200
-# base_url= is a Claude route that signs requests itself (the team subrouter);
+# base_url= is a Claude route that signs requests itself (the team account gateway);
 # Claude Code gets only that base URL and a placeholder key, so no credential
 # reaches the worker. The Chief, its desk and its subagents all run
 # claude-opus-5-5 at medium effort, the one setting the Chief is used with
@@ -151,7 +151,7 @@ curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "TEAM-EVAL t
 depth=()
 [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
 for sha in "$base" "$reference"; do
-  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q ${depth[@]+"${depth[@]}"} origin "$sha" 2>/dev/null || git fetch -q ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
+  git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} origin "$sha" 2>/dev/null || git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} https://github.com/manaflow-ai/cmux.git "$sha"
 done
 
 export CI=1
@@ -230,7 +230,7 @@ if [[ -d "$repo/webviews" ]]; then
       (cd "$repo/webviews" && { "$BUN" x playwright install webkit && "$repo/scripts/ci/ensure-system-chrome.sh" --optional; } > "$work/out/playwright-install.log" 2>&1) || true
     fi
     hidden_rc=0
-    IFS=, read -ra files <<< "$hidden"
+    IFS=, read -ra files < <(printf '%s\n' "$hidden")
     names=()
     for f in "${files[@]}"; do
       name="${f%.test.ts}.hidden.test.ts"
@@ -238,7 +238,7 @@ if [[ -d "$repo/webviews" ]]; then
       names+=("${name#webviews/}")
     done
     if [[ "$hidden_rc" == 0 ]]; then
-      (cd "$repo/webviews" && "${lane[@]}" "$BUN" test "${names[@]}" > "$work/out/hidden-tests.log" 2>&1) || hidden_rc=$?
+      (cd "$repo/webviews" && "${lane[@]}" "$BUN" test ${names[@]+"${names[@]}"} > "$work/out/hidden-tests.log" 2>&1) || hidden_rc=$?
     fi
   fi
   checks="$(python3 -I - "$check_rc" "$hidden_rc" "$work/out/hidden-tests.log" "${browser_lane:-none}" <<'PY'

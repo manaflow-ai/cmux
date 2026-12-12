@@ -7,7 +7,7 @@
 // (frame/main.ts and its hosts read it: env.ts's controls, the scripts and slots of
 // frame/scripts.ts, the experiment arm); an `app` axis is read by the window around the panes.
 // Adding an axis the stage already reads is one row here.
-import { BACKGROUNDS, DENSITIES, LOCALES, SCALES } from "../env";
+import { BACKGROUNDS, DENSITIES, LOCALES, SCALES, TITLE_AREA_TONES } from "../env";
 import { PANE_LAYOUTS, WINDOW_PRESETS } from "../window";
 import { SCRIPTS, SLOTS } from "../frame/scripts";
 
@@ -112,6 +112,13 @@ export const AXES: readonly Axis[] = [
     note: "A picture behind the window's glass.",
   },
   {
+    key: "titleAreaTone",
+    to: "frame",
+    values: TITLE_AREA_TONES,
+    default: "one-color",
+    note: "`appearance.titleAreaTone`: the chrome in the content's colour, or a subtle shade apart.",
+  },
+  {
     key: "locale",
     to: "frame",
     values: LOCALES,
@@ -180,13 +187,4 @@ export function paneFrameQuery(
   out.set("window", options.window);
   if (params.get("layout")) out.set("layout", params.get("layout")!);
   return out.toString();
-}
-
-/** The axes as a Markdown table (ENTRIES.md and the judge's docs are written from it). */
-export function axesTable(): string {
-  const rows = AXES.map(
-    (axis) =>
-      `| \`${axis.key}\` | ${axis.to} | ${axis.values ? axis.values.map((value) => `\`${value}\``).join(", ") : "text"} | ${axis.default ? `\`${axis.default}\`` : ""} | ${axis.note} |`,
-  );
-  return ["| Key | Applies to | Values | Default | What it sets |", "|---|---|---|---|---|", ...rows].join("\n");
 }

@@ -6,18 +6,22 @@
    (`--cmux-*`, WebTheme.swift), else a dark page. */
 
 :root {
-  color-scheme: dark;
-  color: var(--agent-text, #ececec);
+  color-scheme: light dark;
+  color: var(--agent-text, light-dark(#1c1c1e, #ececec));
   background: transparent;
   overflow: hidden;
   --agent-page-bg: transparent;
-  --agent-surface: color-mix(in srgb, var(--cmux-elevated-background, #1e1e1e) 34%, transparent);
-  --agent-surface-elevated: color-mix(in srgb, var(--cmux-elevated-background, #1e1e1e) 48%, transparent);
-  --agent-input-bg: color-mix(in srgb, var(--cmux-app-window, #080808) 36%, transparent);
+  /* The content surface levels (desktop.css --ds-surface-*, design/chat-surfaces.md) are this ink over clear. */
+  --ds-surface-ink: var(--agent-text);
+  --agent-surface: color-mix(in srgb, var(--cmux-elevated-background, light-dark(#f2f2f4, #1e1e1e)) 34%, transparent);
+  --agent-surface-elevated: color-mix(in srgb, var(--cmux-elevated-background, light-dark(#f2f2f4, #1e1e1e)) 48%, transparent);
+  --agent-input-bg: color-mix(in srgb, var(--cmux-app-window, light-dark(#ffffff, #080808)) 36%, transparent);
   --agent-border: color-mix(in srgb, var(--agent-text) 12%, transparent);
   --agent-border-strong: color-mix(in srgb, var(--agent-text) 22%, transparent);
-  --agent-text: var(--cmux-text, #ececec);
-  --agent-muted: color-mix(in srgb, var(--agent-text) 58%, transparent);
+  --agent-text: var(--cmux-text, light-dark(#1c1c1e, #ececec));
+  /* The theme's secondary ink (WebTheme, 4.5:1 on every fill), about the old 58% step where the theme
+     has room; the fixed 58% wash fell under 4.5:1 on low-contrast themes and over pictures. */
+  --agent-muted: var(--cmux-text-secondary, color-mix(in srgb, var(--agent-text) 58%, transparent));
   --agent-soft: color-mix(in srgb, var(--agent-text) 78%, transparent);
   --agent-accent: var(--agent-text);
   /* Links are blue in every theme (Leo 2026-10-19: "links are blue, period", as Claude desktop
@@ -26,7 +30,7 @@
   --agent-link-base: light-dark(#0b63d6, #5aa2ff); /* theme-fixed: links are blue in every theme (Leo 2026-10-19, #22345) */
   --agent-link: color-mix(in oklab, var(--agent-link-base) 80%, var(--agent-ansi-12, var(--agent-link-base)));
   --agent-accent-soft: color-mix(in srgb, var(--agent-text) 20%, transparent);
-  --agent-danger: var(--cmux-app-danger, #ff8d7e);
+  --agent-danger: var(--cmux-app-danger, light-dark(#c62828, #ff8d7e));
   /* Status and diff text uses the terminal palette. AgentPaneTheme lifts every ANSI slot to
      4.5:1 over the elevated glass surface; bright slots keep yellow and red readable on light
      themes. The light-dark fallbacks cover first paint and pages without a palette. */
@@ -47,6 +51,14 @@
   /* Compatibility aliases for older ACPMUX sheets; the host's motion tokens remain authoritative. */
   --acpmux-motion-hover: var(--agent-motion-hover, var(--cmux-motion-quick, 80ms));
   --acpmux-motion-ease: var(--agent-ease-out, var(--cmux-ease-out, ease-out));
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 * {
@@ -111,12 +123,11 @@ textarea {
       .nt-player-play,
       .acpmux-task-action[data-primary],
       .acpmux-git-primary,
-      .acpmux-ask-action.is-primary,
       .acpmux-harness-action.is-primary,
       .acpmux-replay-continue,
       .acpmux-pr-merge-confirm,
       .acpmux-permission-feedback-send,
-      .acpmux-permission-surface .acpmux-permission-buttons button:not(.acpmux-permission-deny)
+      .ui-btn[data-variant="solid"]
     ) {
     --acpmux-focus-pill: color-mix(in srgb, var(--acpmux-base, Canvas) 12%, transparent);
   }

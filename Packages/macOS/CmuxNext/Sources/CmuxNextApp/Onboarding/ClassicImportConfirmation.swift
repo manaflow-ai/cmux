@@ -1,14 +1,16 @@
 import AppKit
+import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextImportCards
 import CmuxNextOnboarding
 
-/// The preview and mandatory answer before a classic snapshot is restored.
+/// The preview and mandatory answer before a classic snapshot is restored (``ClassicImportPreview/dialogSpec()``).
 @MainActor
 struct ClassicImportConfirmation {
-    static let importButton = "import"
-    static let identifier = "cmux.dialog.classicImport"
+    static let importButton = ClassicImportPreview.importButton
+    static let identifier = ClassicImportPreview.dialogIdentifier
 
-    let plan: ClassicImportPlan
+    let preview: ClassicImportPreview
     let services: AppServices
 
     func ask() async -> ClassicImportAnswer {
@@ -20,15 +22,5 @@ struct ClassicImportConfirmation {
         return answer.isDismissal ? .unanswered : .declined
     }
 
-    func spec() -> CmuxDialogSpec {
-        return CmuxDialogSpec(
-            title: ClassicImportStrings.previewTitle,
-            lines: ClassicImportStrings.previewLines(plan),
-            buttons: [
-                .cancel(ConfirmationStrings.cancel),
-                CmuxDialogButton(id: Self.importButton, title: ClassicImportStrings.previewButton, role: .default),
-            ],
-            identifier: Self.identifier
-        )
-    }
+    func spec() -> CmuxDialogSpec { preview.dialogSpec() }
 }

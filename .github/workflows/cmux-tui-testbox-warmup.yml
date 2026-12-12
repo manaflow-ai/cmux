@@ -26,12 +26,21 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # libghostty-vt always builds from the ghostty-next gitlink: an empty
   # value overrides any runner-level CMUX_GHOSTTY_SRC (build.rs treats it
   # as unset).
   CMUX_GHOSTTY_SRC: ""
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-testbox-warmup
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   cmux-tui-rust:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -39,7 +48,7 @@ jobs:
     # A Blacksmith Testbox exists only in the manaflow-ai organization. Skip
     # elsewhere rather than queue forever for a runner a fork cannot have.
     if: github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       # The environments API shows (2026-10-06): one custom deployment
       # protection rule, the cmux-ci-testbox-approver App; no required
@@ -57,6 +66,7 @@ jobs:
     # minutes, so this is only a hard ceiling for one continuously active
     # session (observed sessions run 10-60 minutes).
     timeout-minutes: 240
+    needs: ci-infra-overlay
     steps:
       # Every check here is main-controlled. `blacksmith testbox warmup`
       # resolves both this file and the hydrated source from the same --ref, so
@@ -114,7 +124,7 @@ jobs:
           printf 'hydrating main at %s\n' "$DISPATCH_SHA"
 
       - name: Checkout hydration commit
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Full history, but blobless: the full clone of this repository is
           # ~2.8 GB and took 70-180 s; commits and trees alone are ~135 MB.
@@ -155,6 +165,12 @@ jobs:
           printf 'source_sha=%s\nsource_tree_sha=%s\nghostty_next_gitlink_sha=%s\n' \
             "$actual_sha" "$source_tree_sha" "$ghostty_next_gitlink_sha"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # cmux-tui builds libghostty-vt from the ghostty-next gitlink only; the
       # classic ghostty submodule is not an input of the Testbox build.
       - name: Initialize ghostty-next source submodule
@@ -192,11 +208,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          # gcc-mingw-w64-x86-64 links the Windows GNU check that every
-          # cmux-tui-core or cmux-tui landing runs on the box:
-          # cargo check --target x86_64-pc-windows-gnu -p cmux-tui-core -p cmux-tui
-          sudo apt-get install -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64: already installed"
+          else
+            sudo apt-get update
+            # gcc-mingw-w64-x86-64 links the Windows GNU check that every
+            # cmux-tui-core or cmux-tui landing runs on the box:
+            # cargo check --target x86_64-pc-windows-gnu -p cmux-tui-core -p cmux-tui
+            sudo apt-get install -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+          fi
 
       # No Zig or Cargo download cache: the hq Blacksmith pilot (2026-10-12)
       # measured no gain. A cold target built in 102.8 s with the Zig cache
@@ -204,15 +225,37 @@ jobs:
       # CARGO_HOME takes 2.2 s.
       - name: Install repository-pinned Zig
         shell: bash
-        run: ./scripts/install-zig-ci.sh
-
-      - name: Fetch Ghostty Zig dependencies without compiling
-        working-directory: ghostty-next
-        shell: bash
         run: |
           set -euo pipefail
-          # `--fetch` hydrates the package cache and exits before a build.
-          "$CMUX_ZIG" build --fetch
+          source scripts/ghostty-zig-version.sh
+          want="$(GHOSTTY_ZIG_SOURCE=ghostty-next ghostty_minimum_zig_version "$PWD")"
+          install_root="/opt/zig-$want"
+          have="$("$install_root/zig" version 2>/dev/null)" || have=""
+          if [ "$have" != "$want" ]; then
+            GHOSTTY_ZIG_SOURCE=ghostty-next \
+              ZIG_REQUIRED="$want" \
+              ZIG_FORCE_LOCAL_INSTALL=1 \
+              ZIG_INSTALL_ROOT="$install_root" \
+              ./scripts/install-zig-ci.sh
+          fi
+          zig_path="$(find "$install_root" -mindepth 2 -maxdepth 2 -type f -name zig -perm -111 -print -quit)"
+          test -n "$zig_path"
+          test "$("$zig_path" version)" = "$want"
+          zig_lib_dir="$(dirname "$zig_path")/lib"
+          cat > "$install_root/zig" <<EOF
+          #!/usr/bin/env bash
+          export ZIG_LIB_DIR=$(printf '%q' "$zig_lib_dir")
+          exec $(printf '%q' "$zig_path") "\$@"
+          EOF
+          chmod 0755 "$install_root/zig"
+          test "$("$install_root/zig" version)" = "$want"
+          echo "CMUX_ZIG=$install_root/zig" >> "$GITHUB_ENV"
+
+      - name: Fetch Ghostty Zig dependencies without compiling
+        shell: bash
+        # From our mirror, with bounded retries; `--fetch=all` hydrates the
+        # package cache and exits before a build.
+        run: ZIG="$CMUX_ZIG" bash scripts/cmux-next/zig-fetch-all.sh ghostty-next
 
       - name: Set up repository-pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -303,7 +346,7 @@ jobs:
           SOURCE_SHA: ${{ github.sha }}
           SOURCE_REF: ${{ github.ref }}
           TESTBOX_ID: ${{ inputs.testbox_id }}
-          RUNNER_LABEL: ${{ fromJSON(vars.RUNNER_POOLS).linux_32 }}
+          RUNNER_LABEL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -314,7 +357,7 @@ jobs:
           ghostty_next_head_sha="$(git -C ghostty-next rev-parse HEAD)"
           [[ "$SOURCE_SHA" == "$(git rev-parse HEAD)" ]] || exit 1
           [[ "$ghostty_next_gitlink_sha" == "$ghostty_next_head_sha" ]] || exit 1
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || exit 1
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
           pushd cmux-tui >/dev/null
           cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/cmux-tui-cargo-metadata.json"
@@ -394,9 +437,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || {
+          # The laid ci-stable scripts/ci (RFD 0284) is not hydration's doing (tests/test_ci_overlay_not_committed.py).
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || {
             echo "::error::source became dirty during hydration" >&2
-            git status --short >&2
+            git status --short -- . ':(exclude)scripts/ci' >&2
             exit 1
           }
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || {
@@ -412,7 +456,7 @@ jobs:
           name: cmux-tui-testbox-setup-${{ github.run_id }}
           path: testbox-benchmark/setup-identity.json
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7  # retention-class: publish
 
       # Missing `/tmp/.testbox` means begin-testbox could not register the VM.
       # No auth token or API URL exists, so neither this workflow nor the pinned

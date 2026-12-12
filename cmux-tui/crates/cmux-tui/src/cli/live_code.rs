@@ -164,15 +164,12 @@ pub(super) fn status(folder: &Path) -> Option<Value> {
 }
 
 fn process_runs(pid: i64) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // Signal 0 checks the process exists; EPERM means it does, as another user's.
-    // SAFETY: kill with signal 0 sends nothing; it only checks the pid.
-    let sent = unsafe { libc::kill(pid, 0) == 0 };
-    sent || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    // EPERM: it runs, as another user's.
+    cmux_process::pid::alive(pid)
 }
 
 /// The executable a process runs, where the platform says.
-fn process_executable(pid: i64) -> Option<PathBuf> {
+pub(super) fn process_executable(pid: i64) -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
         std::fs::read_link(format!("/proc/{pid}/exe")).ok()

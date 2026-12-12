@@ -23,7 +23,9 @@ Environment:
 USAGE
 }
 
-build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${CMUX_FLEET_BUILD_TAG:-}${NX_JOB_ID:-}" ]]; }
+# A machine that carries the no-local-builds marker (an interactive Mac) takes no fleet-tag build: only CI there.
+no_local_builds() { [[ -e "${CMUX_NO_LOCAL_BUILDS_FILE:-$HOME/.config/cmux/no-local-builds}" ]]; }
+build_allowed() { [[ -n "${CI:-}${GITHUB_ACTIONS:-}${NX_JOB_ID:-}" ]] || { [[ -n "${CMUX_FLEET_BUILD_TAG:-}" ]] && ! no_local_builds; }; }
 cached_only=0
 print_path=0
 output=""
@@ -46,11 +48,23 @@ rust_root="$repo_root/cmux-next-ios/rust"
 # cmux-mobile-host links the remote-desktop crates through cmux-mobile-link;
 # include those path trees or an rd-only edit could reuse stale host bytes.
 # cmux-wg's smoltcp is the vendored copy ([patch.crates-io]), so its tree is one too.
+# hostd's `folders` service embeds acpmux's protected-folder list (include_str!).
 inputs=(cmux-next-ios/rust cmux-tui/crates/cmux-wg cmux-tui/crates/cmux-transport
   cmux-tui/crates/cmux-rd-proto cmux-tui/crates/cmux-rd-core
   cmux-tui/crates/cmux-rd-engine cmux-tui/crates/cmux-rd-ffi cmux-tui/Cargo.toml
-  cmux-tui/vendor/smoltcp)
-key_material=""
+  cmux-tui/vendor/smoltcp cmux-tui/crates/acpmux/data/protected-folders.json)
+# The app's copy is built for size like cmux-tui's: fat LTO, one codegen unit. Only this
+# build gets it: the workspace profile stays as it is for the iPhone's xcframework. The
+# profile is part of the key, so a host cached before the change is not reused.
+# panic=abort drops the landing pads and unwind cleanup code (CMUX-570, cut 3 of
+# cmuxterm-hq docs/perf/bundle-size.md). Nothing in the host, cmux-mobile-link or the
+# rd crates it links catches a panic (no catch_unwind, JoinError::is_panic or panic
+# hook), so a panic in any task now ends the process instead of one task. The app's
+# MobileHostSupervisor restarts it after a backoff and the phone redials (LinkMachine,
+# about 1.6 s), the same path as a host kill. The iPhone's xcframework (rd-ffi's
+# catch_unwind FFI guards) keeps unwinding: it is built by its own scripts.
+size_profile=(CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_PANIC=abort)
+key_material="${size_profile[*]}"$'\n'
 for input in "${inputs[@]}"; do
   key_material+="$(git -C "$repo_root" rev-parse "HEAD:$input" 2>/dev/null || echo "missing:$input")"$'\n'
 done
@@ -117,7 +131,7 @@ mkdir -p "$build_root" "$cache_dir"
 slices=()
 for target in "${rust_targets[@]}"; do
   echo "==> building cmux-mobile-host ($source_key, $target)"
-  (cd "$rust_root" && CARGO_TARGET_DIR="$build_root" cargo build --locked --release --package cmux-mobile-host --bin cmux-mobile-host --target "$target")
+  (cd "$rust_root" && env "${size_profile[@]}" CARGO_TARGET_DIR="$build_root" cargo build --locked --release --package cmux-mobile-host --bin cmux-mobile-host --target "$target")
   slice="$build_root/$target/release/cmux-mobile-host"
   [[ -x "$slice" ]] || { echo "error: cargo did not produce $slice" >&2; exit 1; }
   slices+=("$slice")

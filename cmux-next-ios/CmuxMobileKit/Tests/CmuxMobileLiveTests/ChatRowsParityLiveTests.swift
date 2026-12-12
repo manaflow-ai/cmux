@@ -13,7 +13,7 @@ import Testing
     @Test func turnResultNamesItsSeq() throws {
         let result = try json(#"{"seq":41,"dir":"mux","kind":"turn_result","msg":{"status":"completed","turnId":"t7"}}"#)
         let events = records.map(result)
-        guard case .turnResult("t7", .completed, nil, _)? = events.first else { Issue.record("no result"); return }
+        guard case .turnResult("t7", .completed, nil, _, _)? = events.first else { Issue.record("no result"); return }
         #expect(events.last == .turnSeq(turnId: "t7", seq: 41))
     }
 
@@ -41,6 +41,41 @@ import Testing
         #expect(records.map(notice) == [])
     }
 
+    /// Aziz, 2026-12-05: three "[notice from acpmux · WARN] Background…" chips with a clock and an
+    /// X sat over the composer, as if he had queued them. A background command's end that acpmux
+    /// sends the chat (`bg-done-<task>`, hub/bg_notify.rs) waits behind the running turn; the Mac
+    /// draws nothing for it until its turn takes it (direct.ts `bgDoneNotice`), and nor does the
+    /// phone. A prompt of the person's still queues.
+    @Test @MainActor func aBackgroundCommandsEndIsNoQueuedPrompt() throws {
+        let end = try json(#"""
+        {"seq":8,"dir":"mux","kind":"queued","msg":{"promptId":"bg-done-bg-0123abcd","text":"[notice from acpmux \u00b7 WARN] Background command finished: make test (exit 2)\nFAIL","position":0,"_meta":{"provenance":{"kind":"notice","bgTaskId":"bg-0123abcd","notice":{"sender":"acpmux","severity":"warn","title":"Background command finished: make test (exit 2)"}}}}}
+        """#)
+        #expect(records.map(end) == [])
+        // Without its provenance (a relay that dropped it) it is still the background end.
+        let bare = try json(#"{"seq":9,"dir":"mux","kind":"queued","msg":{"promptId":"bg-done-bg-9","text":"[notice from acpmux] Background command finished: x (exit 0)","position":1}}"#)
+        #expect(records.map(bare) == [])
+        let mine = try json(#"{"seq":10,"dir":"mux","kind":"queued","msg":{"promptId":"p-2","text":"then open a PR","position":0}}"#)
+        #expect(records.map(mine) == [.queued(text: "then open a PR", promptId: "p-2", position: 0)])
+    }
+
+    /// Aziz, 2026-12-06: once a background command's end runs as the agent's turn, the Mac draws
+    /// one line, "Background task failed: make test · Exit 2" (direct.ts `bgDoneStarted`); the
+    /// phone drew acpmux's notice as an incoming card. Its prompt is the end, never a card.
+    @Test func aBackgroundCommandsEndThatRunsIsItsLineNotACard() throws {
+        let ran = try json(#"""
+        {"seq":12,"dir":"mux","kind":"user_message","msg":{"turnId":"t9","promptId":"bg-done-bg-0123abcd","text":"[notice from acpmux · WARN] Background command finished: make test (exit 2)\nTask bg-0123abcd: make test\nFAIL","_meta":{"provenance":{"kind":"notice","bgTaskId":"bg-0123abcd","bgTaskDescription":"make test","notice":{"sender":"acpmux","severity":"warn","title":"Background command finished: make test (exit 2)","outcome":"failed"}}}}}
+        """#)
+        let events = records.map(ran)
+        #expect(events.contains(.backgroundEnd(turnId: "t9", end: AgentBackgroundEnd(task: "make test", failed: true, exit: 2))))
+        #expect(!events.contains { if case .promptFrom = $0 { true } else { false } }, "no card from acpmux")
+        #expect(events.contains { if case .userMessage(_, "bg-done-bg-0123abcd", "t9", _, _) = $0 { true } else { false } })
+        // Another notice from acpmux still draws as its card.
+        let other = try json(#"""
+        {"seq":13,"dir":"mux","kind":"user_message","msg":{"turnId":"t10","promptId":"n-1","text":"[notice from acpmux] Lane merged","_meta":{"provenance":{"kind":"notice","notice":{"sender":"acpmux","severity":"info","title":"Lane merged"}}}}}
+        """#)
+        #expect(records.map(other).contains { if case .promptFrom = $0 { true } else { false } })
+    }
+
     @Test func userMessageLeavesOutTheVideoFrames() throws {
         let user = try json(#"""
         {"seq":4,"dir":"mux","kind":"user_message","msg":{"turnId":"t","promptId":"p","text":"what happens here?\nFrames from the video clip.mov (0:08, 640×360), in order, at: 0:01.0.\nclip.mov frame at 0:01.0","images":[{"id":"img1","name":"clip.mov frame at 0:01.0"},{"id":"img2","name":"photo.png"}]}}
@@ -48,6 +83,38 @@ import Testing
         guard case .userMessage(let text, _, _, let attachments, _)? = records.map(user).first else { Issue.record("no user message"); return }
         #expect(text == "what happens here?")
         #expect(attachments.map(\.recordedImageID) == ["img2"])
+    }
+
+    /// Leo, 2026-11-04: "i can neither preview a vid in place nor have it pop up anymore :(" and
+    /// 2026-10-25: "also why dont we have previews of videos we should". A video a prompt sent (this
+    /// phone's after a reload, or the Mac's) comes back from its record: its frames note gives its
+    /// name, length and size, its link its path on the Mac, and its first frame its poster.
+    @Test func userMessageRebuildsItsSentVideo() throws {
+        let user = try json(#"""
+        {"seq":4,"dir":"mux","kind":"user_message","msg":{"turnId":"t","promptId":"p","text":"what happens here?\nFrames from the video clip.mov (0:08, 640×360), in order, at: 0:01.0, 0:05.0.\nclip.mov frame at 0:01.0\nclip.mov frame at 0:05.0","images":[{"id":"img1","name":"clip.mov frame at 0:01.0"},{"id":"img3","name":"clip.mov frame at 0:05.0"},{"id":"img2","name":"photo.png"}],"inlineParts":[{"kind":"text","text":"what happens here?"},{"kind":"file","name":"clip.mov","uri":"file:///Users/me/Movies/my%20clip/clip.mov","mimeType":"video/quicktime"},{"kind":"text","text":"Frames from the video clip.mov (0:08, 640×360), in order, at: 0:01.0, 0:05.0."},{"kind":"text","text":"clip.mov frame at 0:01.0"},{"kind":"image","id":"img1","name":"clip.mov frame at 0:01.0","mimeType":"image/jpeg"},{"kind":"text","text":"clip.mov frame at 0:05.0"},{"kind":"image","id":"img3","name":"clip.mov frame at 0:05.0","mimeType":"image/jpeg"},{"kind":"image","id":"img2","name":"photo.png","mimeType":"image/png"}]}}
+        """#)
+        guard case .userMessage(let text, _, _, let attachments, _)? = records.map(user).first else { Issue.record("no user message"); return }
+        #expect(text == "what happens here?")
+        #expect(attachments.map(\.name) == ["photo.png", "clip.mov"])
+        let video = try #require(attachments.last)
+        #expect(video.kind == .file)
+        #expect(video.video?.durationMs == 8_000)
+        #expect(video.video?.width == 640 && video.video?.height == 360)
+        // Its path on the Mac (the preview reads it over `file-preview`) and its first frame as its poster.
+        #expect(video.macPath == "/Users/me/Movies/my clip/clip.mov")
+        #expect(video.posterID == "img1")
+        #expect(video.picture?.recordedImageID == "img1")
+    }
+
+    /// A video linked with no frames note (its frames were never read) stays a chip that opens it.
+    @Test func userMessageKeepsAVideoLinkWithoutFrames() throws {
+        let user = try json(#"""
+        {"seq":4,"dir":"mux","kind":"user_message","msg":{"turnId":"t","promptId":"p","text":"look","inlineParts":[{"kind":"text","text":"look"},{"kind":"file","name":"clip.mp4","uri":"file:///w/clip.mp4"},{"kind":"file","name":"notes.txt","uri":"file:///w/notes.txt"}]}}
+        """#)
+        guard case .userMessage(_, _, _, let attachments, _)? = records.map(user).first else { Issue.record("no user message"); return }
+        #expect(attachments.map(\.name) == ["clip.mp4"])
+        #expect(attachments.first?.video == nil)
+        #expect(attachments.first?.macPath == "/w/clip.mp4")
     }
 
     @Test @MainActor func videoGoesAsItsLinkThenItsFrames() {

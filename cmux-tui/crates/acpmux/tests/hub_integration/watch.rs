@@ -40,7 +40,11 @@ async fn watch_setup() -> (Arc<Hub>, TestClient, std::path::PathBuf) {
     let store = acpmux::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
     let hub = Hub::new(cfg, store);
     std::fs::create_dir_all(root.join("project")).unwrap();
-    hub.set_harness_homes(HarnessHomes { claude: root.join("claude"), codex: root.join("codex") });
+    hub.set_harness_homes(HarnessHomes {
+        claude: root.join("claude"),
+        codex: root.join("codex"),
+        antigravity: root.join("antigravity"),
+    });
     let c = connect(&hub).await;
     (hub, c, root)
 }
@@ -255,6 +259,135 @@ async fn taking_over_a_watched_chat_lets_it_run_the_conversation() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A connection that presented a paired phone's own credential, as the Mac's mobile host serves
+/// it, with its Full-access setting `full` (on is a phone's default).
+pub(super) fn phone(hub: &Arc<Hub>, name: &str, full: bool) -> TestClient {
+    let (device, token) = hub.pairing.issue_phone(name).unwrap();
+    hub.pairing.set_full_access(&device.id, full).unwrap();
+    let proof = hub.pairing.device_for(&token).expect("a live credential");
+    let (in_tx, in_rx) = mpsc::channel(64);
+    let (out_tx, out_rx) = mpsc::channel(4096);
+    tokio::spawn(acpmux::server::serve_connection_device(hub.clone(), in_rx, out_tx, proof));
+    TestClient { tx: in_tx, rx: out_rx, next: 0 }
+}
+
+/// T45 (Aziz, 2026-12-06: "remove every single thing that blocks the phone from doing something
+/// on the mac"): the owner's phone with Full access takes over a watched chat and runs it, as the
+/// app does. A phone whose Full access is off is still refused.
+#[tokio::test]
+async fn the_owners_phone_takes_over_a_watched_chat_and_runs_it() {
+    let (hub, mut c, root) = watch_setup().await;
+    let id = uuid::Uuid::now_v7().to_string();
+    let rollout =
+        root.join(format!("codex/sessions/2026/10/18/rollout-2026-10-18T09-00-00-{id}.jsonl"));
+    std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    append(
+        &rollout,
+        &[
+            json!({"type": "session_meta", "payload": {"id": id, "cwd": root.join("project")}}),
+            codex_event("user_message", "earlier"),
+        ],
+    );
+    backdate(&rollout);
+    let s = c.request(method::SESSION_NEW, watch("fakecodex", &id)).await.unwrap();
+    let sid = s["sessionId"].as_str().unwrap().to_owned();
+    until_prompts(&hub, &sid, 1).await;
+    let mut held = phone(&hub, "phone-off", false);
+    let e = held.request("_acpmux/watch_take_over", json!({"sessionId": sid})).await.unwrap_err();
+    assert!(e.contains("taken over only on this machine"), "{e}");
+    let mut owner = phone(&hub, "phone-iphone", true);
+    let taken = owner.request("_acpmux/watch_take_over", json!({"sessionId": sid})).await.unwrap();
+    assert!(taken["watching"].is_null(), "{taken}");
+    let r = owner.request(method::SESSION_PROMPT, prompt(&sid, "carry on", None)).await.unwrap();
+    assert_eq!(r["stopReason"], "end_turn", "{r}");
+    assert_eq!(prompts(&hub, &sid), ["earlier", "carry on"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// T45: the owner's phone with Full access hands a chat this Mac runs to its terminal (Switch to
+/// Terminal), as the app does. A phone whose Full access is off is still refused.
+#[tokio::test]
+async fn the_owners_phone_hands_a_chat_to_its_terminal() {
+    let (hub, sid, file, gate, turn, _, root) = chat_mid_turn().await;
+    std::fs::write(&gate, "go").unwrap();
+    turn.await.unwrap().unwrap();
+    let mut held = phone(&hub, "phone-off", false);
+    let e = held.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap_err();
+    assert!(e.contains("handed to a terminal only on this machine"), "{e}");
+    let mut owner = phone(&hub, "phone-iphone", true);
+    let released =
+        owner.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap();
+    assert_eq!(released["session"]["watching"], "claude", "{released}");
+    let k = kinds(&hub, &sid);
+    assert!(k.iter().any(|k| k == "stopped") && !k.iter().any(|k| k == "exited"), "{k:?}");
+    let _ = (std::fs::remove_file(&gate), file);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// One tab: Switch to Chat on the terminal a chat's own hand-off opened ends that terminal's
+/// agent also for a chat that could follow it (Codex, Claude Code), so the chat is the only
+/// process on the conversation, then the chat runs it. The app names the process
+/// (`endsTerminal`), and only the family's own program is ever ended: any other process is
+/// refused and left running, and the chat keeps watching.
+#[tokio::test]
+async fn a_chat_that_follows_its_terminal_ends_the_agent_the_app_names_and_takes_over() {
+    let (hub, mut c, root) = watch_setup().await;
+    let id = uuid::Uuid::now_v7().to_string();
+    let rollout =
+        root.join(format!("codex/sessions/2026/10/18/rollout-2026-10-18T09-00-00-{id}.jsonl"));
+    std::fs::create_dir_all(rollout.parent().unwrap()).unwrap();
+    append(
+        &rollout,
+        &[
+            json!({"type": "session_meta", "payload": {"id": id, "cwd": root.join("project")}}),
+            codex_event("user_message", "earlier"),
+        ],
+    );
+    backdate(&rollout);
+    let s = c.request(method::SESSION_NEW, watch("fakecodex", &id)).await.unwrap();
+    let sid = s["sessionId"].as_str().unwrap().to_owned();
+    until_prompts(&hub, &sid, 1).await;
+    // A process the test names as the terminal's program: a script of that name that waits on a
+    // pipe nobody writes, with no child process (`/bin/sh <dir>/<name>`).
+    let terminal = |name: &str| {
+        let dir = root.join("terminal-bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join(name);
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nmkfifo \"$0.wait\" 2>/dev/null\nread _ < \"$0.wait\"\n",
+        )
+        .unwrap();
+        std::process::Command::new("/bin/sh").arg(&script).spawn().unwrap()
+    };
+    let ends = |child: &std::process::Child| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+        json!({"pid": child.id(), "seenMs": u64::try_from(now.as_millis()).unwrap()})
+    };
+    let mut other = terminal("vim");
+    let refused = c
+        .request("_acpmux/watch_take_over", json!({"sessionId": sid, "endsTerminal": ends(&other)}))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("does not run this codex conversation"), "{refused}");
+    assert!(other.try_wait().unwrap().is_none(), "a process that is not the agent was ended");
+    assert!(hub.resolve(&sid).unwrap().meta().watching.is_some());
+    other.kill().unwrap();
+    let _ = other.wait();
+
+    let mut codex = terminal("codex");
+    let taken = c
+        .request("_acpmux/watch_take_over", json!({"sessionId": sid, "endsTerminal": ends(&codex)}))
+        .await
+        .unwrap();
+    assert!(taken["watching"].is_null(), "{taken}");
+    assert!(codex.try_wait().unwrap().is_some(), "the terminal's agent still runs");
+    let r = c.request(method::SESSION_PROMPT, prompt(&sid, "carry on", None)).await.unwrap();
+    assert_eq!(r["stopReason"], "end_turn", "{r}");
+    assert_eq!(prompts(&hub, &sid), ["earlier", "carry on"]);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Nothing starts the agent on a watched conversation before Take Over: not the pane's warm-up
 /// (`_acpmux/warm`), and not a mode or model change from the composer's pickers.
 #[tokio::test]
@@ -364,3 +497,202 @@ async fn viewing_a_chat_never_blocks_starting_a_new_one() {
     assert_eq!(summary["watching"], "claude", "the viewed chat goes on viewing: {summary}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A FIFO for the fake agent's `gate:` turn.
+fn gate_fifo() -> std::path::PathBuf {
+    let path = std::env::temp_dir().join(format!("acpmux-release-{}", uuid::Uuid::now_v7()));
+    assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+    path
+}
+
+/// A Claude Code chat acpmux runs, mid-turn on a `gate:` FIFO, with its transcript in the
+/// test's Claude store as Claude Code keeps it: (hub, chat, its transcript, the gate, the
+/// prompt's pending answer, the gate prompt's text).
+async fn chat_mid_turn() -> (
+    Arc<Hub>,
+    String,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    tokio::task::JoinHandle<Result<Value, String>>,
+    String,
+    std::path::PathBuf,
+) {
+    let (hub, mut c, root) = watch_setup().await;
+    let project = root.join("project");
+    let s = c
+        .request(
+            method::SESSION_NEW,
+            json!({"cwd": project, "mcpServers": [], "_meta": {"acpmux": {"harness": "fakeclaude"}}}),
+        )
+        .await
+        .unwrap();
+    let sid = s["sessionId"].as_str().unwrap().to_owned();
+    let gate = gate_fifo();
+    let text = format!("gate: {}", gate.display());
+    let mut runner = connect(&hub).await;
+    let p = prompt(&sid, &text, None);
+    let turn = tokio::spawn(async move { runner.request(method::SESSION_PROMPT, p).await });
+    // The turn runs: its first piece is shown.
+    for _ in 0..200 {
+        if answers(&hub, &sid).iter().any(|a| a == "before-gate") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(answers(&hub, &sid), ["before-gate"]);
+    let asid = hub.session_summary(&hub.resolve(&sid).unwrap())["agentSessionId"]
+        .as_str()
+        .expect("the chat has its conversation id")
+        .to_owned();
+    // What Claude Code wrote of this conversation so far: already shown in the chat.
+    let file = root.join(format!("claude/projects/-tmp-release/{asid}.jsonl"));
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    append(&file, &[claude_user(&project, &asid, &text)]);
+    (hub, sid, file, gate, turn, text, root)
+}
+
+fn claude_user(project: &std::path::Path, id: &str, text: &str) -> Value {
+    json!({"type": "user", "cwd": project, "sessionId": id, "timestamp": "2026-11-14T09:00:00.000Z", "message": {"role": "user", "content": text}})
+}
+
+fn claude_answer(project: &std::path::Path, id: &str, text: &str) -> Value {
+    json!({"type": "assistant", "cwd": project, "sessionId": id, "timestamp": "2026-11-14T09:00:01.000Z", "message": {"role": "assistant", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}})
+}
+
+/// Toggle Terminal and Chat mid-turn (Leo, 2026-11-12: two live views of one session, instant
+/// both ways, mid-turn): the release waits for the turn instead of cutting it, a prompt sent
+/// meanwhile is refused (never lost), and then the same chat watches the transcript the
+/// terminal appends to. Every message shows exactly once, in order, in the one chat.
+#[tokio::test]
+async fn a_chat_released_mid_turn_finishes_its_turn_then_follows_the_terminal() {
+    let (hub, sid, file, gate, turn, text, root) = chat_mid_turn().await;
+    let project = root.join("project");
+    let asid = file.file_stem().unwrap().to_string_lossy().into_owned();
+    let mut terminal = connect(&hub).await;
+    let r = json!({"sessionId": sid});
+    let release =
+        tokio::spawn(async move { terminal.request("_acpmux/release_to_watch", r).await });
+    // The turn is not cut: the release waits for it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!release.is_finished(), "the release must wait for the running turn");
+    assert!(hub.session_summary(&hub.resolve(&sid).unwrap())["watching"].is_null());
+    // A prompt sent from the chat meanwhile is refused, not queued and lost.
+    let mut chat = connect(&hub).await;
+    let refused = chat.request(method::SESSION_PROMPT, prompt(&sid, "meanwhile", None)).await;
+    assert!(refused.as_ref().is_err_and(|e| e.contains("watch.releasing")), "{refused:?}");
+    // A second terminal does not take it twice.
+    let twice = chat.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await;
+    assert!(twice.as_ref().is_err_and(|e| e.contains("watch.release_pending")), "{twice:?}");
+    // The turn ends on its own, whole.
+    std::fs::write(&gate, "go").unwrap();
+    let answered = turn.await.unwrap().unwrap();
+    assert_eq!(answered["stopReason"], "end_turn", "{answered}");
+    // Claude Code writes the turn's answer as it ends; the release reads past it.
+    append(&file, &[claude_answer(&project, &asid, "before-gate after-gate")]);
+    let released = tokio::time::timeout(Duration::from_secs(10), release)
+        .await
+        .expect("the release answers once the turn ended")
+        .unwrap()
+        .unwrap();
+    assert_eq!(released["session"]["watching"], "claude", "{released}");
+    assert_eq!(released["resume"]["argv"], json!(["claude", "--resume", asid]), "{released}");
+    assert_eq!(released["resume"]["cwd"], json!(project), "{released}");
+    // Claude Code's own start hook names its session: the resume reports nothing itself.
+    assert!(released["resume"].get("report").is_none(), "{released}");
+    let k = kinds(&hub, &sid);
+    assert!(!k.iter().any(|k| k == "turn_cancelled"), "the turn was not cut: {k:?}");
+    // The terminal runs it now: what it appends shows in the same chat.
+    append(
+        &file,
+        &[
+            claude_user(&project, &asid, "from the terminal"),
+            claude_answer(&project, &asid, "terminal answer"),
+        ],
+    );
+    let shown = until_prompts(&hub, &sid, 2).await;
+    for _ in 0..200 {
+        if answers(&hub, &sid).len() >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(shown, [text.as_str(), "from the terminal"]);
+    assert_eq!(answers(&hub, &sid), ["before-gate", "after-gate", "terminal answer"]);
+    // Nothing more comes later (no second read of the transcript).
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(prompts(&hub, &sid), [text.as_str(), "from the terminal"]);
+    assert_eq!(answers(&hub, &sid).len(), 3);
+    // The chat is a watch now: it takes no prompt; the terminal does.
+    let watched = chat.request(method::SESSION_PROMPT, prompt(&sid, "late", None)).await;
+    assert!(watched.as_ref().is_err_and(|e| e.contains("watch.read_only")), "{watched:?}");
+    let _ = std::fs::remove_file(&gate);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// How long a mid-turn hand-off takes from the turn's end to the chat watching, over 20 runs.
+#[tokio::test]
+async fn a_release_lands_right_after_the_turn_ends() {
+    let mut took = Vec::new();
+    for _ in 0..20 {
+        let (hub, sid, file, gate, turn, _, root) = chat_mid_turn().await;
+        let mut terminal = connect(&hub).await;
+        let r = json!({"sessionId": sid});
+        let release =
+            tokio::spawn(async move { terminal.request("_acpmux/release_to_watch", r).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let ended = std::time::Instant::now();
+        std::fs::write(&gate, "go").unwrap();
+        let released = release.await.unwrap().unwrap();
+        took.push(ended.elapsed());
+        turn.await.unwrap().unwrap();
+        assert_eq!(released["session"]["watching"], "claude");
+        let _ = (std::fs::remove_file(&gate), file);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    took.sort();
+    let (p50, p95) = (took[took.len() / 2], took[took.len() * 95 / 100]);
+    eprintln!(
+        "release_to_watch: turn end -> watching p50 {p50:?} p95 {p95:?} over {} runs",
+        took.len()
+    );
+    assert!(p95 < Duration::from_secs(2), "p95 {p95:?}");
+}
+
+/// An idle chat is handed off at once; a chat whose conversation is in no store yet is refused.
+#[tokio::test]
+async fn an_idle_chat_is_released_at_once() {
+    let (hub, sid, file, gate, turn, _, root) = chat_mid_turn().await;
+    std::fs::write(&gate, "go").unwrap();
+    turn.await.unwrap().unwrap();
+    let mut c = connect(&hub).await;
+    let mut took = Vec::new();
+    let asked = std::time::Instant::now();
+    let released = c.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap();
+    took.push(asked.elapsed());
+    assert_eq!(released["session"]["watching"], "claude", "{released}");
+    // The hand-off stopped the chat's agent on purpose: its exit never reads as a crash.
+    let k = kinds(&hub, &sid);
+    assert!(k.iter().any(|k| k == "stopped") && !k.iter().any(|k| k == "exited"), "{k:?}");
+    // Again: already watching, nothing holds it, so the same answer.
+    let again = c.request("_acpmux/release_to_watch", json!({"sessionId": sid})).await.unwrap();
+    assert_eq!(again["resume"], released["resume"]);
+    eprintln!("release_to_watch: idle chat -> watching {:?}", took[0]);
+    let s = c
+        .request(
+            method::SESSION_NEW,
+            json!({"cwd": root.join("project"), "mcpServers": [], "_meta": {"acpmux": {"harness": "fakecodex"}}}),
+        )
+        .await
+        .unwrap();
+    let other = s["sessionId"].as_str().unwrap().to_owned();
+    let refused = c.request("_acpmux/release_to_watch", json!({"sessionId": other})).await;
+    assert!(refused.is_err(), "{refused:?}");
+    let _ = (std::fs::remove_file(&gate), file);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[path = "watch_follow.rs"]
+mod follow;
+
+#[path = "watch_terminal.rs"]
+mod terminal;

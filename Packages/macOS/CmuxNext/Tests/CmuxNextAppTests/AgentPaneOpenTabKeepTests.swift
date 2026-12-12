@@ -37,4 +37,30 @@ struct AgentPaneOpenTabKeepTests {
         _ = await Self.ask(model, ["kind": "browser", "text": "example.com"])
         #expect(opened.map(\.inPlace) == [true, true, false])
     }
+
+    /// Option-Return on the New Tab page sends `beside` for a browser open (a new tab where links go); a plain
+    /// Return sends none, so the address navigates the page's tab (Lawrence 2026-11-11). A terminal never takes it.
+    @Test func besideReachesTheHostOnlyForABrowserTheTabAsksFor() async {
+        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
+        var opened: [AgentPaneOpenTab] = []
+        model.onOpenTab = { opened.append($0) }
+        _ = await Self.ask(model, ["kind": "browser", "text": "example.com"])
+        _ = await Self.ask(model, ["kind": "browser", "text": "example.com", "beside": true])
+        _ = await Self.ask(model, ["kind": "browser", "text": "tides", "search": true, "beside": true])
+        _ = await Self.ask(model, ["kind": "terminal", "text": "", "run": false, "beside": true])
+        #expect(opened.map(\.beside) == [false, true, true, false])
+        #expect(opened.map(\.navigatesInPlace) == [true, false, false, false])
+    }
+
+    /// A pick on a New Tab page beside a lone chat docks the chat, so the pick's pane is the column on the chat's right.
+    /// A navigation docks nothing (Lucas 2026-12-05: "it opens as a split to my 1st tab"): the address loads in the
+    /// page's tab. Option-Return asked for a new tab, so it keeps the rule of a pick, as a terminal does.
+    @Test func aNavigationDocksNoLoneChat() {
+        #expect(!AgentPaneOpenTab(kind: .browser, text: "example.com", picked: true).docksLoneChat)
+        #expect(!AgentPaneOpenTab(kind: .browser, text: "tides", search: true, picked: true).docksLoneChat)
+        #expect(AgentPaneOpenTab(kind: .browser, text: "example.com", picked: true, beside: true).docksLoneChat)
+        #expect(AgentPaneOpenTab(kind: .terminal, text: "ls").docksLoneChat)
+        #expect(!AgentPaneOpenTab(kind: .terminal, text: "", run: false, inPlace: true).docksLoneChat, "a create button")
+        #expect(!AgentPaneOpenTab(kind: .terminal, text: "claude login", keep: true).docksLoneChat, "a setup action")
+    }
 }

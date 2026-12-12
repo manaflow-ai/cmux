@@ -1,15 +1,28 @@
+import {
+  isAccountLimit as isUpstreamAccountLimit,
+  isCapacity as isUpstreamCapacity,
+} from "../../../../web/services/upstreamError";
 import { agentKey } from "../shared/agentKey";
-import type { Translate } from "./i18n";
+import { currentLanguage, type Translate } from "./i18n";
+import { resetTime } from "./usageLimits";
 
-/// Why a turn failed, as the user can act on it (ROUTES R0, cx-w10a). Errors from harnesses are user-facing
-/// text, but a 401 from a proxy, a bad API key, a rate limit that mentions authentication and the CLI's own
-/// expired login are different problems with different ways out; only `subscription-login` asks to sign in.
+/// Why a turn failed, as the user can act on it (ROUTES R0, cx-w10a). A proxy 401, a bad API key, an auth-mentioning rate limit and the CLI's expired login need different fixes; only `subscription-login` asks to sign in.
 export type FailureKind =
   | "trust-pending"
   | "trust-untrusted"
   | "no-team-account"
   | "needs-credits"
+  | "team-cap"
+  | "needs-mac"
+  | "login-ended"
+  | "no-credit"
+  | "model-not-found"
+  | "no-supergrok-access"
+  | "cloud-auth-expired"
+  | "usage-limit"
+  | "account-disabled"
   | "rate-limited"
+  | "gateway-stalled"
   | "unreachable"
   | "invalid-key"
   | "subscription-login"
@@ -23,87 +36,126 @@ export type FailureKind =
   | "spawn-failed"
   | "other";
 
-/// Who served the turn, for the copy: the harness profile's display name and id (`claude`, `claude-sr`, ...).
+/// Who served the turn: the harness profile's display name and id (`claude`, `claude-sr`, ...).
 export type FailureRoute = {
   name?: string;
   harness?: string;
   hostKind?: "local" | "cloud";
   host?: string;
-  /// A Cloud team machine whose start passed no personal Claude login (the host's handshake
-  /// `cloudTeamMachine`: CloudHarnessLoginDecision skipped it as `guest-not-owner`, guest `team`).
+  /// A Cloud team machine started with no personal Claude login (handshake `cloudTeamMachine`: CloudHarnessLoginDecision skipped it as `guest-not-owner`, guest `team`).
   teamMachine?: boolean;
+  /// The chat agent's `AWS_PROFILE`, when the host knows it; an expired SSO sign-in names it in `aws sso login --profile`.
+  awsProfile?: string;
+  /// A Cloud chat whose machine's acpmux lacks in-card sign-in (older, no `agent-login-v1`): Sign in again runs the agent's login in a terminal there (`terminalSignIn` in cloudAgentLogin.ts), and the sentence says why.
+  terminalSignIn?: boolean;
 };
 
-/// CodeRouter's refusal on a team Cloud machine whose team has no account for the agent: a 403
-/// `no_account_configured` (web/services/coderouter/noAccountMessage.ts). Codex shows only the body's
-/// `error.message`, so its fixed opening is the signal; the second form is the server's text before
-/// it said so. A team machine refuses own sign-ins, so neither waiting nor signing in helps: the
-/// way out is an account added for the team, with the `cr add <agent>` the refusal names.
+/// CodeRouter's 403 `no_account_configured` on a team Cloud machine with no account for the agent (web/services/coderouter/noAccountMessage.ts). Codex shows only `error.message`, so its fixed opening is the signal; the second form is the server's older text. Waiting or signing in cannot help: a team account must be added with the `cr add <agent>` the refusal names.
 const NO_TEAM_ACCOUNT = /needs a team account on this machine|account is shared with this Cloud machine's team/i;
 const ADD_COMMAND = /\bcr add (?:codex|claude|opencode)\b/;
-/// The cmux model router refused the call for want of credits or a plan (backend inference/route.ts:
-/// 402 `inference.plan_required` or `credits.insufficient`). Its Messages endpoint passes on only the
-/// message text, so the router's own two sentences (backend inference/route.ts) or its codes are the
-/// signal; any other text that merely mentions cmux credits is not.
+/// The cmux model router refused for want of credits or a plan (backend inference/route.ts: 402 `inference.plan_required` or `credits.insufficient`). The Messages endpoint passes only message text, so the router's two sentences or its codes are the signal; other mentions of cmux credits are not.
 const NEEDS_CREDITS =
   /AI models need cmux credits, your own API key, or a paid plan|Not enough cmux credits for this call|\binference\.plan_required\b|\bcredits\.insufficient\b/i;
+/// The router refused because the team hit its billing-period spending cap (backend inference/route.ts: 402 `team.cap_reached`, typed `insufficient_quota`; cmux#39915). Waiting or own credit cannot help: an admin raises the cap, or the person uses a model on their own account. Goes before every quota and credit rule.
+/// A Cloud chat on the owner's Mac-only credential, on a machine that resumed without it: acpmux refuses the start with these words (`hub/credentials.rs` `NEEDS_MAC_TEXT`, errorKind `credentials.needs_mac`) instead of the harness's "Not logged in".
+const NEEDS_MAC = /needs the Mac to sign in: open cmux/i;
+const TEAM_CAP = /\bteam\.cap_reached\b|team reached its (?:spending|monthly usage) cap/i;
+/// acpmux runs in a macOS login that ended (a log out or a WindowServer crash): its agents cannot read
+/// the keychain or the user's preferences, so Claude says "Not logged in" and Codex "Failed to
+/// synchronize managed preferences". acpmux types a failed turn `daemon.login_session_ended`; an unstarted
+/// turn and a cold start carry no code, only these words, so keep them in step with the daemon's
+/// message (`recovery.rs`). A sign-in, a Retry or another model fails the same way: only a new acpmux helps.
+const LOGIN_ENDED = /runs in a macOS login that ended/i;
+/// The chat's own API-key account has no credit: Anthropic's "credit balance is too low", OpenAI's `insufficient_quota` and `billing_hard_limit_reached`, a gateway's "insufficient credits". Waiting does not help, and OpenAI sends a 429, so this goes before the rate check (saysRateLimited).
+const NO_CREDIT =
+  /credit balance (?:is )?too low|billing[ _-]hard[ _-]limit|exceeded your current quota|\binsufficient credits?\b|insufficient balance|no resource package|\b1113\b|payment required/i;
+/// An agent that does not offer the model it was asked for: Antigravity's `agy acp` answers
+/// `session/set_model` with "Unknown model ID: gemini-4-neon" when its sign-in lacks the model, and
+/// acpmux fails the chat's start with it (cmux#68789). Its card read "Antigravity couldn't start."
+const UNKNOWN_MODEL = /\bunknown model(?: id)?\b|\bunrecognized[_ ]model\b/i;
+const MODEL_ACCESS =
+  /(?:no|does not have|do not have) access to (?:the )?model|model.*does not exist or you do not have access/i;
+/// `insufficient_quota` alone is weaker: the router types its own rate limits with it (429 `free.rate`, "wait a moment", backend inference/free.ts; a team's `inference.daily_limit`). It counts only with no router code or rate words beside it.
+const INSUFFICIENT_QUOTA = /insufficient[ _-]quota/i;
+const ROUTER_LIMIT = /too many requests|rate.?limit|wait a moment/i;
+/// The router's own refusal codes (backend inference/): `free.*`, `inference.*`, `budget.*`, `usage.*` (e.g. `free.rate`, `inference.daily_limit`, `budget.exhausted`, `usage.included_reached`). Never `no-credit`, whatever status or type comes with them. Matched by form so new codes need no edit (failureCopy.test.ts reads them from the backend), and only as a whole dotted token, never part of a hostname (`inference.baseten.co`).
+const ROUTER_CODE = /(?<![\w./:-])(?:free|inference|budget|usage)\.[a-z_]+(?![\w./-])/i;
+/// Bedrock or Vertex provider credentials expired or refused: AWS `ExpiredToken`, `ExpiredTokenException`, `UnrecognizedClientException`, "security token included in the request is expired", "Could not load credentials", an expired SSO session; Google's "Reauthentication is needed", "Could not load the default credentials", or `invalid_grant`/`invalid_rapt` naming application default credentials or Vertex. The way out is the provider's login, not the agent's.
+const AWS_AUTH_EXPIRED =
+  /\bExpiredToken(?:Exception)?\b|\bUnrecognizedClientException\b|security token included in the request is (?:expired|invalid)|could not load credentials|\bSSO session\b.{0,60}\bexpired\b|token has expired and refresh failed/i;
+/// `aws sso login` fixes only SSO; static keys fail with the same exceptions.
+const AWS_SSO = /\bSSO\b|token has expired and refresh failed/i;
+/// The profile an error names (`--profile work`, `profile: work`, `profile "work"`), not words after "this profile". The whole value is taken and validated as one: `"work/admin"` is no name, not `work`. An invalid name never reaches a command.
+const AWS_PROFILE_NAMED = /(?:--profile\s+|\bprofile\s*[:=]\s*["']?|\bprofile\s+["'])([^\s"'`,;()]+)/i;
+const AWS_PROFILE_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
+const ADC_AUTH_EXPIRED = /reauthentication is needed|could not load the default credentials/i;
+/// A bare `invalid_grant` is the agent's own OAuth refresh (SUBSCRIPTION), Gemini's via google-auth-library too; application default credentials or Vertex must be named.
+const ADC_REFRESH = /\binvalid_(?:grant|rapt)\b/i;
+const ADC_WORDS = /application[ _-]default|aiplatform\.googleapis|\bvertex\b|CLAUDE_CODE_USE_VERTEX|gcloud auth/i;
 /// The conversation outgrew the model's context window: Claude's "Prompt is too long", OpenAI's
 /// `context_length_exceeded` and "maximum context length", Codex's "exceeds the context window".
 /// Sending the same prompt into the same history fails the same way, so its way out is Compact
 /// (Leo's sustained chats hit it by definition). Not "too many tokens", which is a per-minute limit.
 const CONTEXT_FULL =
   /prompt is too long|input is too long|context[ _-]?length[ _-]?exceeded|maximum context length|exceeds? (?:the )?(?:model's )?(?:maximum )?context(?: window| length| limit)?|context (?:window|limit) (?:is )?(?:full|exceeded)/i;
-const RATE =
-  /\b(?:429|529)\b|rate.?limit|too many requests|overloaded|at capacity|no non-exhausted|usage limit|quota|\b503\b|service unavailable/i;
+/// Capacity (503, 529, overloaded, "no non-exhausted", "at its call limit") and rate limits (429, too many requests) use the shared vocabulary (web/services/upstreamError.ts, port of the cmux-upstream-error crate), so the card reads strings like acpmux, OptChat and CodeRouter. RATE_WORDS is this card's wider net.
+const RATE_WORDS = /rate.?limit|usage limit|quota|service unavailable/i;
+function saysRateLimited(message: string): boolean {
+  return isUpstreamCapacity(message) || isUpstreamAccountLimit(message) || RATE_WORDS.test(message);
+}
+
+/// The sr2 gateway hit its own first-byte deadline before calling the model (subrouter `first_byte_deadline.go`: "subrouter gateway had no response within 1m0s (before the upstream call); retry"). It is a 503 `overloaded_error`, so the card wrongly said "rate limited or out of capacity" while the gateway was stuck (cmux#57823: failover moves queued behind one lock). The wait time is the capture.
+const GATEWAY_STALLED = /gateway had no response within (\d[\dhms.]*)\s*\(before the upstream call\)/i;
 const UNREACHABLE =
-  /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out/i;
-/// The connection-drop words acpmux retries by itself (`hub/turn_errors.rs` `says_connection_dropped`)
-/// that UNREACHABLE lacks. Codex's commonest network failure is "stream disconnected before completion:
-/// error sending request for url (…)" (cmuxterm-hq#4879, finding 10). Like acpmux (`is_transport_error`),
-/// they count only when no sign-in or key is named beside them. Not "broken pipe": an agent that quit.
+  /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|issue|is unreachable)|\bunreachable\b|timed out/i;
+/// Connection-drop words acpmux retries itself (`hub/turn_errors.rs` `says_connection_dropped`) that UNREACHABLE lacks; Codex's commonest is "stream disconnected before completion: error sending request for url" (cmuxterm-hq#4879, finding 10). As in acpmux (`is_transport_error`), they count only with no sign-in or key named. Not "broken pipe": an agent that quit.
 const DROPPED =
   /stream disconnected|error sending request|connection (?:aborted|lost)|upstream connect error|premature close|other side closed|gateway timeout/i;
+/// A key the provider no longer accepts, expired included (OpenCode Go: "This API key has expired … Signing in again will not renew this key", `api_key_expired`): a new key fixes it, a sign-in does not.
 const INVALID_KEY =
-  /invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|api key (?:is )?(?:missing|not set|not found|invalid)|no api key|(?:ANTHROPIC|OPENAI)_API_KEY/i;
+  /invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|api key (?:is )?(?:missing|not set|not found|invalid)|no api key|(?:ANTHROPIC|OPENAI)_API_KEY|api[ _-]?key (?:has |is )?(?:expired|revoked)|expired api[ _-]?key|api_key_expired/i;
 const SUBSCRIPTION =
-  /not logged in|login required|please (?:run )?\/login|(?:claude|codex) (?:auth )?login|oauth token (?:has )?expired|session (?:has )?expired|refresh token|invalid_grant|sign(?:ed)? ?in again/i;
+  /not logged in|login required|please (?:run )?\/login|(?:claude|codex) (?:auth )?login|oauth token (?:has )?expired|session (?:has )?expired|refresh token|invalid_grant|invalid_rapt|sign(?:ed)? ?in again/i;
 const AUTH = /\b40[13]\b|unauthori[sz]ed|forbidden|authenticat|\boauth\b/i;
+/// The agent's own OAuth refresh was refused (`invalid_grant`, `invalid_rapt`): its own sign-in fixes it, whatever host the message names.
+const OAUTH_REFRESH = /\binvalid_(?:grant|rapt)\b/i;
 const MISSING_CREDENTIAL =
   /(?:provider )?credentials? (?:is |are )?(?:missing|not configured|not set)|no provider credentials?/i;
+/// A Cloud agent with no credential at all, not a refused one (cmux#57418): Claude Code's "Not logged in · Please run /login", acpmux's "has no model route" / "is not signed in here". The card says missing, not "rejected"; the kind is unchanged.
+const NO_CREDENTIAL = /not logged in|has no model route|not signed in here/i;
+/// acpmux's words for a Cloud chat whose Mac sign-in was lost on acpmux restart (`claude_auth::lost_credential_text`, cmux#57418): the real cause, not "missing".
+const LOST_CREDENTIAL = /lost the \S+ sign-in your Mac sent/i;
 const EXPIRED_CREDENTIAL =
   /(?:credential|token|session).{0,24}(?:expired|revoked)|(?:expired|revoked).{0,24}(?:credential|token|session)/i;
-/// The Cloud machine's provider answered that the stored Claude login is no longer accepted.
-/// This exact family is the only auth failure eligible for silent cached-login recovery.
-const CLOUD_REJECTED_CREDENTIAL = /provider rejected Claude Code[’']s credentials on this Cloud machine/i;
-/// A full disk, here or on the chat's machine: before every other kind, since what it broke (a
-/// write, a socket, the agent) reads as that kind too.
+/// A full disk, here or on the chat's machine. Goes before every other kind, since what it broke (write, socket, agent) reads as that kind too.
 const DISK_FULL = /ENOSPC|no space left on device|disk (?:is )?full|out of disk space|disk quota exceeded|EDQUOT/i;
-/// A chat on another machine that its tailnet no longer reaches: the tailnet named, and a sign that
-/// it did not connect. A tailnet host that answered (a 401, a 529) is that answer, not Tailscale,
-/// even when its body says "logged out" (`ANSWERED`).
+/// A chat on another machine its tailnet no longer reaches: names the tailnet and a sign it did not connect. A tailnet host that answered (401, 529) is that answer, not Tailscale, even if the body says "logged out" (`ANSWERED`).
 const TAILSCALE = /tailscale|tailnet|\.ts\.net\b/i;
-/// URLs and tailnet host names, with their paths and ports: their words are not a host's answer. They
-/// end at a quote, bracket or comma, so a serialized error's next field (`"status":401`) stays.
+/// URLs and tailnet host names with paths and ports; their words are not a host's answer. They end at a quote, bracket or comma, so a serialized next field (`"status":401`) stays.
 const ADDRESSES = /https?:\/\/[^\s"'<>()[\]{},]+|[^\s"'<>()[\]{},:/]+\.ts\.net[^\s"'<>()[\]{},]*/gi;
-/// An HTTP refusal: a status or its reason phrase. Not "oauth" or "authentication", which name what
-/// was being attempted ("OAuth token refresh failed: … i/o timeout") rather than a reply.
+/// An HTTP refusal: a status or reason phrase. Not "oauth" or "authentication", which name the attempt ("OAuth token refresh failed: … i/o timeout"), not a reply.
 const ANSWERED = /\b40[13]\b|unauthori[sz]ed|forbidden/i;
-/// The connection itself failed, so no host answered whatever the rest of the message says.
+/// The connection itself failed, so no host answered, whatever else the message says.
 const DIAL_FAILED = /dial tcp|i\/o timeout|no route to host|connection refused|ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT/i;
 const TAILNET_DOWN = /not connected|logged out|needs login|is (?:down|stopped|offline)|no route/i;
 /// The agent's process ended mid-turn (acpmux's "agent process closed", a signal, a broken pipe).
 const AGENT_EXITED =
   /agent process (?:closed|exited|died|ended)|(?:agent|process) exited (?:unexpectedly|with)|exited with (?:code|status|signal)|terminated by signal|\bSIG(?:KILL|TERM|SEGV|ABRT|BUS)\b|broken pipe|\bEPIPE\b/i;
-/// The agent never started (its command missing, a spawn refused). The same words can be a tool's
-/// in the agent's stderr ("pnpm: command not found"), so they count only when nothing says the
-/// agent ran and quit; acpmux's typed `spawn.failed` names a start that failed either way.
+/// The agent never started (command missing, spawn refused). A tool's stderr can say the same ("pnpm: command not found"), so it counts only when nothing says the agent ran and quit; acpmux's typed `spawn.failed` names a failed start either way.
 const SPAWN_FAILED =
   /failed to (?:spawn|start|launch)|could not (?:spawn|start|launch)|\bspawn\b.*\bENOENT\b|command not found/i;
-/// acpmux's typed reasons (`errorCode`), by the words in them: the kind its text would give, when
-/// the text says less.
+/// acpmux's typed `errorCode` reasons, mapped by their words to the kind the text would give, when the text says less.
 const TYPED: readonly [RegExp, FailureKind][] = [
-  // The cmux model router's own codes, when they reach the turn typed.
+  // First and exact, so no looser entry below takes it.
+  [/^daemon\.login_session_ended$/, "login-ended"],
+  [/^model_not_found$/, "model-not-found"],
+  [/^subscription\.no_supergrok_access$/, "no-supergrok-access"],
+  // acpmux's account kinds (recovery.rs `usage.limit`, `account.disabled`; cmux#55066).
+  [/^usage\.limit$/i, "usage-limit"],
+  [/^account\.disabled$/i, "account-disabled"],
+  // The router's own codes, when they reach the turn typed.
   [/inference\.plan_required|credits\.insufficient/i, "needs-credits"],
+  [/insufficient[_.-]?quota|billing|credit/i, "no-credit"],
   [/context|too[_.-]?long/i, "context-full"],
   [/disk|no[_.-]?space|enospc/i, "disk-full"],
   [/tailscale|tailnet/i, "tailscale"],
@@ -112,31 +164,97 @@ const TYPED: readonly [RegExp, FailureKind][] = [
   [/exit|closed|crash|died/i, "agent-exited"],
   [/rate|quota|capacity/i, "rate-limited"],
 ];
-/// Codex refused its own settings for the turn: its app-server loads the thread's config again before
-/// every model request (workspace routing on a ChatGPT login) and, when that load fails, says only
-/// "failed to load workspace requirements: <reason>" and stops after its retries. The reason is a bare
-/// io error kind ("invalid input parameter": a `[permissions]` profile with no `default_permissions`,
-/// which cmux-codex-acp sent for every thread until it set one) or "invalid configuration at PATH:LINE:COL".
-/// Another model or a sign-in does not help; the file does.
+/// Codex refused its own settings: its app-server reloads the thread config before every model request and, on failure, says only "failed to load workspace requirements: <reason>", stopping after retries. The reason is a bare io error kind ("invalid input parameter": a `[permissions]` profile with no `default_permissions`, which cmux-codex-acp sent for every thread until it set one) or "invalid configuration at PATH:LINE:COL". Another model or a sign-in does not help; the file does.
 const CODEX_CONFIG = /failed to (?:re)?load workspace requirements/i;
-/// The path may hold spaces; it ends at the first `:LINE:COLUMN` that ends a word.
+/// The path may hold spaces; it ends at the first `:LINE:COLUMN` ending a word.
 const CODEX_CONFIG_AT = /invalid configuration at (.+?):\d+:\d+(?!\S)/i;
+/// The agent's account used up a usage limit that resets later (cmux#55066): Claude Code's "You've hit your weekly limit · resets Nov 27, 7am (UTC)" and "Claude AI usage limit reached|1764000000", Codex's "You've hit your usage limit. … try again at 6:43 PM." Retrying fails until the reset; another agent or account works now. acpmux types these `usage.limit` (usage_limit.rs); this reads older machines' untyped text. Never the router's own codes.
+const USAGE_LIMIT =
+  /hit your (?:(?:[\w-]+ ){0,2}(?:usage|weekly|session|daily|monthly|5-hour|five-hour|opus|sonnet|fable) )?limit\b|(?:usage|weekly|session) limit reached|reached your (?:weekly|session|usage) limit|out of extra usage/i;
+/// The provider turned the account off: "This organization has been disabled.", suspended or banned. Waiting does not help; another agent or account does.
+const ACCOUNT_DISABLED = /\b(?:organization|account) (?:has been|is|was) (?:disabled|suspended|banned|deactivated)\b/i;
+/// A used-up limit's reset in words: after "resets" (Claude Code) or "try again at/in" (Codex), to the sentence end, without an unopened bracket.
+const RESET_WORDS = /\b(?:resets|reset at|try again (?:at|in|after))\s+([^\n|"`]+)/i;
+
+/// The reset `message` states in words ("Nov 27, 7am (UTC)", "6:43 PM", "in 3h"), or undefined.
+export function limitResetWords(message: string | undefined): string | undefined {
+  const found = message ? RESET_WORDS.exec(message)?.[1] : undefined;
+  if (!found) return undefined;
+  let depth = 0;
+  let end = found.length;
+  for (let i = 0; i < found.length; i++) {
+    const c = found[i];
+    if (c === "(") depth++;
+    else if (c === ")") {
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+      depth--;
+    } else if (c === "." && depth === 0 && found[i + 1] === " ") {
+      end = i;
+      break;
+    }
+  }
+  const words = found
+    .slice(0, end)
+    .trim()
+    .replace(/[.,;]+$/, "")
+    .trim();
+  return words && words.length <= 80 ? words : undefined;
+}
+
+/// When a used-up limit resets, if stated as a time: Claude Code's "Claude AI usage limit reached|1764000000" (epoch seconds) or a JSON `resets_at` / `resetsAt` (ISO or epoch seconds). A wait like "in 3h" gives no time to show.
+const RESET_EPOCH = /limit reached\|(\d{10})\b/i;
+const RESET_FIELD = /"resets?_?[aA]t"\s*:\s*(?:"([^"]+)"|(\d{10}))/;
+
+/// The reset time (epoch seconds) a rate-limited `message` names, or undefined.
+export function limitResetsAt(message: string | undefined): number | undefined {
+  if (!message) return undefined;
+  const epoch = RESET_EPOCH.exec(message)?.[1];
+  const field = RESET_FIELD.exec(message);
+  const seconds = epoch
+    ? Number(epoch)
+    : field?.[2]
+      ? Number(field[2])
+      : field?.[1]
+        ? Date.parse(field[1]) / 1000
+        : Number.NaN;
+  return Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : undefined;
+}
+
 const URL_HOST = /https?:\/\/([^\s/'")\]]+)/i;
 const STATUS = /\b([45]\d\d)\b/;
 /// Harness profiles that reach their provider through a proxy acpmux knows by name.
 const PROXY_PROFILES: Record<string, string> = { "claude-sr": "subrouter", "claude-cr": "CodeRouter" };
 const PROVIDER_HOSTS = /(?:^|\.)(?:anthropic\.com|openai\.com|chatgpt\.com|claude\.ai)(?::\d+)?$/i;
 
-/// True for any failure the old copy treated as "sign-in expired" (kept for callers that only need the flag).
+/// True for any failure the old copy called "sign-in expired" (for callers needing only the flag).
 export function isAuthenticationFailure(message: string | undefined): boolean {
   const kind = failureKind(message);
   return kind === "subscription-login" || kind === "auth";
 }
 
-/// A Claude sign-in failure on a team Cloud machine (`route.teamMachine`): cmux passes no personal
-/// login to a machine teammates share, so neither the person's own sign-in nor a login transfer gets
-/// it signed in (the transfer refuses: "Personal credentials can only be transferred to a Cloud
-/// machine you own"). Its card says so and offers Switch model and Use an API key instead.
+export function cloudClaudeTokenRejected(message?: string, route?: FailureRoute, code?: string): boolean {
+  if (
+    route?.hostKind !== "cloud" ||
+    route.teamMachine ||
+    agentKey(route.harness?.split("/").pop() ?? "") !== "claude"
+  ) {
+    return false;
+  }
+  if (code === "claude_cloud_token_rejected") return true;
+  const detail = message ?? "";
+  // Older Cloud daemons keep the provider's OAuth rejection in their explanation.
+  return (
+    !UNREACHABLE.test(detail) &&
+    !saysRateLimited(detail) &&
+    /\bsetup[- ]token\b/i.test(detail) &&
+    /\boauth token (?:has been |has |is )?(?:expired|revoked|invalid)\b/i.test(detail)
+  );
+}
+
+/// A Claude sign-in failure on a team Cloud machine (`route.teamMachine`): cmux passes no personal login to a shared machine, and a login transfer refuses ("Personal credentials can only be transferred to a Cloud machine you own"). The card says so and offers Switch model and Use an API key.
 export function isTeamMachineSignIn(kind: FailureKind, route?: FailureRoute): boolean {
   return (
     route?.hostKind === "cloud" &&
@@ -146,38 +264,55 @@ export function isTeamMachineSignIn(kind: FailureKind, route?: FailureRoute): bo
   );
 }
 
-export function isCloudRejectedCredential(message: string | undefined, route?: FailureRoute): boolean {
-  return route?.hostKind === "cloud" && CLOUD_REJECTED_CREDENTIAL.test(message ?? "");
-}
-
-/// The proxy or endpoint a failure names: a host in the message that is not the provider's, else the
-/// profile's known proxy. Undefined for a direct route.
+/// The proxy or endpoint a failure names: a non-provider host in the message, else the profile's known proxy. Undefined for a direct route.
 export function failureVia(message: string | undefined, route?: FailureRoute): string | undefined {
   const host = message ? URL_HOST.exec(message)?.[1] : undefined;
   if (host && !PROVIDER_HOSTS.test(host)) return host;
   return route?.harness ? PROXY_PROFILES[route.harness] : undefined;
 }
 
-/// `code`: acpmux's typed reason for the failure (the turn's `errorCode`), when it gives one.
+/// `code`: acpmux's typed reason (the turn's `errorCode`), when given.
 export function failureKind(message: string | undefined, route?: FailureRoute, code?: string): FailureKind {
+  if (TEAM_CAP.test(message ?? "") || TEAM_CAP.test(code ?? "")) return "team-cap";
+  // Before every sign-in kind: no sign-in helps; the owner's Mac sends it.
+  if (NEEDS_MAC.test(message ?? "")) return "needs-mac";
+  // Before every sign-in kind: the agent's own words under it say "Not logged in".
+  if (LOGIN_ENDED.test(message ?? "")) return "login-ended";
+  if (cloudClaudeTokenRejected(message, route, code)) return "auth";
   const typed = code ? TYPED.find(([words]) => words.test(code))?.[1] : undefined;
+  // The router types its own limits `insufficient_quota` too: its code in the text makes it a limit.
+  if (typed === "no-credit" && message && ROUTER_CODE.test(message)) return "rate-limited";
   if (typed) return typed;
   if (!message) return "other";
   if (/\btrust\.pending\b/i.test(message)) return "trust-pending";
   if (/\btrust\.untrusted\b/i.test(message)) return "trust-untrusted";
-  // Before capacity and sign-in: neither waiting, another model nor a sign-in fixes it.
+  // Before capacity and sign-in: waiting, another model or a sign-in fixes nothing.
   if (NO_TEAM_ACCOUNT.test(message) && ADD_COMMAND.test(message)) return "no-team-account";
   // Before capacity and keys: the router's words name an API key and its 402 reads as quota.
   if (NEEDS_CREDITS.test(message)) return "needs-credits";
   if (DISK_FULL.test(message)) return "disk-full";
   // Before capacity: a refused request's body can name the quota it was measured against.
   if (CONTEXT_FULL.test(message)) return "context-full";
-  // Capacity and network first: their messages often mention authentication or keys in passing.
-  if (RATE.test(message)) return "rate-limited";
+  // Before capacity: OpenAI's out-of-credit answer is a 429 naming a quota.
+  if (
+    !ROUTER_CODE.test(message) &&
+    (NO_CREDIT.test(message) || (INSUFFICIENT_QUOTA.test(message) && !ROUTER_LIMIT.test(message)))
+  )
+    return "no-credit";
+  // Before capacity: an account out of usage until a reset, or turned off, is no momentary limit.
+  if (!ROUTER_CODE.test(message) && ACCOUNT_DISABLED.test(message)) return "account-disabled";
+  if (!ROUTER_CODE.test(message) && USAGE_LIMIT.test(message)) return "usage-limit";
+  if (cloudSignIn(message)) return "cloud-auth-expired";
+  // Before capacity: the gateway's own deadline is a 503 `overloaded_error`, not a model refusal.
+  if (GATEWAY_STALLED.test(message)) return "gateway-stalled";
+  // Capacity and network first: their messages often mention auth or keys in passing.
+  if (/model[_ ]not[_ ]found/i.test(message) || MODEL_ACCESS.test(message) || UNKNOWN_MODEL.test(message))
+    return "model-not-found";
+  if (saysRateLimited(message)) return "rate-limited";
   // Connection words count only outside addresses: a URL's path or query (`…/oauth/token`,
-  // `?error=ETIMEDOUT`) names what was asked, not what happened.
+  // `?error=ETIMEDOUT`) names what was asked.
   const words = message.replace(ADDRESSES, " ");
-  // An HTTP refusal came from a host that answered: the tailnet reached it. A failed dial outranks it.
+  // An HTTP refusal means a host answered, so the tailnet reached it; a failed dial outranks it.
   const dialFailed = DIAL_FAILED.test(words);
   const answered = !dialFailed && ANSWERED.test(words);
   if (TAILSCALE.test(message) && !answered && (dialFailed || UNREACHABLE.test(words) || TAILNET_DOWN.test(words)))
@@ -185,37 +320,46 @@ export function failureKind(message: string | undefined, route?: FailureRoute, c
   if (UNREACHABLE.test(words)) return "unreachable";
   const signIn = [INVALID_KEY, SUBSCRIPTION, AUTH, MISSING_CREDENTIAL, EXPIRED_CREDENTIAL].some((re) => re.test(words));
   if (DROPPED.test(words) && !signIn) return "unreachable";
-  // After the network: a cloud config bundle that timed out is a connection, not the file.
+  // After the network: a timed-out cloud config bundle is a connection, not the file.
   if (CODEX_CONFIG.test(message) && !signIn) return "codex-config";
   const via = failureVia(message, route);
   // A signed-out Claude CLI says "Invalid API key · Please run /login": its way out is the login.
   if (INVALID_KEY.test(message) && !(SUBSCRIPTION.test(message) && !via)) return "invalid-key";
   if (MISSING_CREDENTIAL.test(message)) return "auth";
+  // Before a proxy: a refresh naming its token endpoint is still the agent's own login.
+  if (OAUTH_REFRESH.test(message)) return "subscription-login";
   if (AUTH.test(message) && via) return "proxy-auth";
   if (SUBSCRIPTION.test(message)) return "subscription-login";
   if (EXPIRED_CREDENTIAL.test(message)) return "auth";
   if (AUTH.test(message)) return "auth";
-  // Last: the cause an agent's stderr names (above) says more than that it quit, and that it quit
-  // says more than a start failure's words, which may be a tool's.
+  // Last: a cause named in an agent's stderr beats "it quit", which beats a start failure's words (maybe a tool's).
   if (AGENT_EXITED.test(message)) return "agent-exited";
   if (SPAWN_FAILED.test(message)) return "spawn-failed";
   return "other";
 }
 
-/// The way out a failure's card offers first: send the prompt again, move to another model (with
-/// Retry after it), compact a chat that outgrew its context window, or sign the agent in again
-/// (each with Retry after it, for once that is done). Signing in is the footer's (TurnRows.tsx); a trust answer is its card's.
-/// Whether a failed turn offers cmux's own route, CodeRouter, beside Switch model (Lawrence
-/// 2026-10-23: "good opportunity for upsell here"): a key, sign-in or capacity failure that another
-/// route fixes. Never on a chat CodeRouter already serves (sending it there again does nothing), and
-/// never on a team machine's missing account, which CodeRouter itself refused.
-/// Never on a Cloud machine's chat either: it is signed in from the Mac (Set up credentials), and runs
-/// no CodeRouter (Leo, 2026-10-31: "STOP USING CODEROUTER").
-export function offersOwnRoute(kind: FailureKind, route?: FailureRoute): boolean {
-  if (route?.harness === "claude-cr" || route?.hostKind === "cloud") return false;
-  return kind === "invalid-key" || kind === "subscription-login" || kind === "auth" || kind === "rate-limited";
+/// The expired cloud credentials `message` names, with the refresh command when it says which; undefined if none.
+function cloudSignIn(message: string, route?: FailureRoute): { command?: string; sso?: boolean } | undefined {
+  if (ADC_AUTH_EXPIRED.test(message) || (ADC_REFRESH.test(message) && ADC_WORDS.test(message)))
+    // l10n-allow: a shell command, never translated.
+    return { command: "gcloud auth application-default login" };
+  if (!AWS_AUTH_EXPIRED.test(message)) return undefined;
+  if (!AWS_SSO.test(message)) return {};
+  // A bare `aws sso login` refreshes the default profile, maybe not the agent's.
+  const profile = route?.awsProfile ?? AWS_PROFILE_NAMED.exec(message)?.[1];
+  if (!profile || !AWS_PROFILE_NAME.test(profile)) return { sso: true };
+  // l10n-allow: a shell command, never translated.
+  return { command: `aws sso login --profile ${profile}` };
 }
 
+/// Whether the failure is the agent's account itself (out of usage until a reset, or off): its card
+/// offers another agent and Sign in with another account (cmux#55066).
+export function isAccountLimit(kind: FailureKind): boolean {
+  return kind === "usage-limit" || kind === "account-disabled";
+}
+
+/// The way out a failure's card offers first: retry, switch model (then Retry), compact an overgrown
+/// context, or sign in again (then Retry). Signing in is the footer's (TurnRows.tsx); a trust answer is its card's.
 export function failureRecovery(kind: FailureKind): "retry" | "switch-model" | "compact" | "sign-in" | undefined {
   switch (kind) {
     case "context-full":
@@ -225,22 +369,34 @@ export function failureRecovery(kind: FailureKind): "retry" | "switch-model" | "
       return "sign-in";
     // Capacity passes: Continue (or Retry) leads, Switch model beside it (Lawrence 2026-10-29: "should
     // have a try again/continue type button here").
+    // Retry fails the same way until the account has credit: another model's route is the way on.
     case "invalid-key":
     case "proxy-auth":
+    case "no-credit":
+    case "model-not-found":
+    case "no-supergrok-access":
+    // Out of usage or turned off fails the same on Retry: another agent or account goes on (cmux#55066).
+    case "usage-limit":
+    case "account-disabled":
+    // At the team's cap every cmux-routed call is refused until an admin raises it: use a model on the person's own account.
+    case "team-cap":
       return "switch-model";
     case "trust-pending":
     case "trust-untrusted":
     case "no-team-account":
+    // Every agent on this acpmux fails the same way until cmux reopens: no button helps.
+    case "login-ended":
       return undefined;
     default:
       return "retry";
   }
 }
 
-/// The footer's sentence for a failed turn: the cause in plain words with the route and status when known.
-/// The agent's raw message stays available as the detail, never as the sentence ("we need to have
-/// prettier errors", Leo 2026-10-22): an unknown failure still reads human.
+/// The footer's sentence for a failed turn: the cause in plain words, with route and status when known.
+/// The raw message stays as detail, never the sentence ("we need to have
+/// prettier errors", Leo 2026-10-22).
 export function failureCopy(t: Translate, message: string | undefined, route?: FailureRoute, code?: string): string {
+  if (cloudClaudeTokenRejected(message, route, code)) return t("turn.failure.claudeCloudSetup");
   const kind = failureKind(message, route, code);
   if (!message && kind === "other") return t("turn.failed");
   const harness = route?.name || route?.harness || t("turn.failure.theAgent");
@@ -248,9 +404,15 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
   const status = message ? STATUS.exec(message)?.[1] : undefined;
   if (isTeamMachineSignIn(kind, route)) return t("turn.failure.cloudTeamMachineNoLogin", { harness });
   if (route?.hostKind === "cloud" && (kind === "auth" || kind === "subscription-login")) {
-    if (MISSING_CREDENTIAL.test(message ?? "")) return t("turn.failure.cloudAuthMissing", { harness });
-    if (EXPIRED_CREDENTIAL.test(message ?? "")) return t("turn.failure.cloudAuthExpired", { harness });
-    return t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
+    const cause = LOST_CREDENTIAL.test(message ?? "")
+      ? t("turn.failure.cloudAuthLost", { harness })
+      : [MISSING_CREDENTIAL, NO_CREDENTIAL].some((re) => re.test(message ?? ""))
+        ? t("turn.failure.cloudAuthMissing", { harness })
+        : EXPIRED_CREDENTIAL.test(message ?? "")
+          ? t("turn.failure.cloudAuthExpired", { harness })
+          : t("turn.failure.cloudAuthRejected", { harness, status: status ? ` (HTTP ${status})` : "" });
+    // An older machine signs in via Sign in again's terminal there, not the card: say so.
+    return route.terminalSignIn ? `${cause} ${t("turn.failure.cloudSignInInTerminal", { harness })}` : cause;
   }
   switch (kind) {
     case "trust-pending":
@@ -261,8 +423,44 @@ export function failureCopy(t: Translate, message: string | undefined, route?: F
       return t("turn.failure.noTeamAccount", { harness, command: (message && ADD_COMMAND.exec(message)?.[0]) ?? "" });
     case "needs-credits":
       return t("turn.failure.needsCredits", { harness });
-    case "rate-limited":
-      return t("turn.failure.rateLimited", { harness });
+    case "team-cap":
+      return t("turn.failure.teamCap", { harness });
+    case "needs-mac":
+      return t("turn.failure.needsMac", { harness });
+    case "login-ended":
+      return t("turn.failure.loginEnded", { harness });
+    case "no-credit":
+      return t("turn.failure.noCredit", { harness });
+    case "model-not-found":
+      return MODEL_ACCESS.test(message ?? "") ? t("turn.failure.modelAccess") : t("turn.failure.modelNotFound");
+    case "no-supergrok-access":
+      return t("turn.failure.noSuperGrokAccess");
+    case "cloud-auth-expired": {
+      const found = message ? cloudSignIn(message, route) : undefined;
+      if (found?.command) return t("turn.failure.cloudSignInExpired", { harness, command: found.command });
+      return found?.sso
+        ? t("turn.failure.cloudSsoExpired", { harness })
+        : t("turn.failure.cloudCredentialsExpired", { harness });
+    }
+    case "usage-limit": {
+      // The reset as a time when given, else in the refusal's own words ("Nov 27, 7am (UTC)").
+      const resets = limitResetsAt(message);
+      const time = resets !== undefined ? resetTime(resets, currentLanguage()) : limitResetWords(message);
+      return time ? t("turn.failure.usageLimitUntil", { harness, time }) : t("turn.failure.usageLimit", { harness });
+    }
+    case "account-disabled":
+      return t("turn.failure.accountDisabled", { harness });
+    case "rate-limited": {
+      // A used-up limit naming its reset says when, not "in a moment" (it can be days).
+      const resets = limitResetsAt(message);
+      return resets === undefined
+        ? t("turn.failure.rateLimited", { harness })
+        : t("turn.failure.usageLimitResets", { harness, time: resetTime(resets, currentLanguage()) });
+    }
+    case "gateway-stalled": {
+      const time = message ? GATEWAY_STALLED.exec(message)?.[1] : undefined;
+      return t("turn.failure.gatewayStalled", { harness, time: time ?? "60s" });
+    }
     case "unreachable":
       return via ? t("turn.failure.unreachableVia", { harness, via }) : t("turn.failure.unreachable", { harness });
     case "invalid-key":

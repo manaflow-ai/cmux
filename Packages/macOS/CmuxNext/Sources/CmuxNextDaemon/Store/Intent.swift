@@ -24,6 +24,8 @@ public enum Intent: Sendable, Hashable {
     case setScreenIcon(screen: ScreenID, icon: String?)
     /// `set-screen-pinned`.
     case setScreenPinned(screen: ScreenID, pinned: Bool)
+    /// `set-divider-visible`: whether split `split`'s divider on `screen` draws its line (Hide / Show Divider).
+    case setDividerVisible(screen: ScreenID, split: SplitID, visible: Bool)
     /// `rename-workspace`.
     case renameWorkspace(key: WorkspaceKey, name: String)
     /// `workspace.update` / `set-workspace-metadata` with `color` (a palette name); nil clears it.
@@ -75,11 +77,24 @@ public enum Intent: Sendable, Hashable {
     /// shows in the input's turn until the daemon's layout places the pane with that id or the
     /// move is refused (``ProvisionalDock``).
     case dockTab(surface: SurfaceID, pane: PaneID, provisional: ProvisionalPane, dock: DockSnapshot, standIn: TabSnapshot?)
+    /// `move-tab-to-split {pane_id}` (`tab-split-client-pane-v1`, Move Tab to New Split): tab `surface` of `pane`, which
+    /// keeps another tab, moves into a new pane split off `target` in `direction` (before it when `provisional` is
+    /// placed before) under `provisional`'s client-minted pane id. It shows in the input's turn until the daemon's
+    /// layout places the pane with that id or the move is refused: then the stand-in pane goes and the tab is back in
+    /// `pane` at its index (``ProvisionalTabSplit``).
+    case splitTab(surface: SurfaceID, pane: PaneID, target: PaneID, direction: SplitDirection, provisional: ProvisionalPane)
     /// `close-pane` of a pane still opening (a dock's stand-in pane; ``DaemonStore/intendStandInPaneClose(_:)``): the
     /// pane leaves the visible records in the input's turn, and so does the daemon's pane that takes it over (the same
     /// public `paneID`, or the pane of Cmd-N's workspace `workspace` that holds its first tab), until the daemon's
     /// records drop it or the close fails. Leo 2026-11-03: "i should be able to just close immedeiately".
     case closeStandInPane(pane: PaneID, paneID: String?, workspace: WorkspaceKey?)
+    /// `zoom-pane` with mode `on` or `off`: `pane`'s screen shows `pane` alone (`zoomed`), or its whole layout again.
+    /// It names the state, not a toggle, so the daemon's `layout-changed` for the same zoom changes nothing more.
+    case zoomPane(pane: PaneID, zoomed: Bool)
+    /// `swap-pane` with `target`: two panes of one screen change places. It names the result, not the exchange: in the
+    /// screen's pane order `leading` comes before `trailing` (``DaemonStore/swapIntent(of:with:)``), so the daemon's
+    /// `layout-changed` for the same swap changes nothing more.
+    case swapPanes(leading: PaneID, trailing: PaneID)
 
     /// The stand-in tab a creation shows under a provisional id until the daemon's tab takes its place: a new tab, a new
     /// workspace's first tab, a conversation split's tab, a dock's fresh tab. A terminal split's tab is not one: it shows
@@ -94,10 +109,10 @@ public enum Intent: Sendable, Hashable {
         }
     }
 
-    /// The provisional pane a split or a dock shows until the daemon's pane with its public id.
+    /// The provisional pane a split, a dock or a tab's split shows until the daemon's pane with its public id.
     var provisionalPane: ProvisionalPane? {
         switch self {
-        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _): provisional
+        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _), .splitTab(_, _, _, _, let provisional): provisional
         default: nil
         }
     }

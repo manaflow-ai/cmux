@@ -8,8 +8,10 @@ mod completed_selection;
 mod copy_mode;
 mod deferred_input;
 mod docked_workspaces;
+mod frame_work;
 mod graphics_pointer;
 mod host_input;
+mod idle_wait;
 mod machine_sidebar;
 mod menus_browser;
 mod mux_recovery;
@@ -24,7 +26,9 @@ mod session_notices;
 mod shortcuts_menus;
 mod sidebar_agent_status;
 mod surface_attach;
+mod synchronized_output_draw;
 mod tab_close_selection;
+mod tab_titles;
 mod viewport_history;
 
 use super::{
@@ -588,6 +592,7 @@ fn test_app_with_events(session: Session) -> (App, Receiver<AppEvent>) {
         machine_deleted_rail_index: None,
         machine_provider_reconnect_attempts: 0,
         machine_provider_reconnect_retry_at: None,
+        machine_recovery: None,
         daemon_reconnect: Default::default(),
         pending_machine_replacement: None,
         machine_update_pump: None,
@@ -605,6 +610,7 @@ fn test_app_with_events(session: Session) -> (App, Receiver<AppEvent>) {
         tree: TreeView::default(),
         tab_locations: HashMap::new(),
         render_states: HashMap::<u64, RenderState>::new(),
+        synchronized_output: Default::default(),
         chrome_row_scratch: crate::ui::ReusableRowBuffer::default(),
         sidebar_kind_scratch: Vec::new(),
         rendered_terminal_sizes: HashMap::new(),
@@ -665,6 +671,7 @@ fn test_app_with_events(session: Session) -> (App, Receiver<AppEvent>) {
         tabs_footer_scroll: 0,
         projection_rails: HashMap::new(),
         projection_order_cache: AgentOrderCache::default(),
+        sidebar_frame_cache: Default::default(),
         sidebar_status: crate::sidebar_status::SidebarStatus::default(),
         agent_section_scroll: 0,
         done_tab_ack_sent: None,

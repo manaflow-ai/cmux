@@ -23,6 +23,7 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
     var sideChat: Bool
     /// A prompt that was not sent: its row, for Retry.
     var retryRowId: String?
+    var sendPromptAgain: AgentPanePromptAgainMenu?
     /// The message's web links and images, for Open Link.
     var links: [URL]
     /// The pointer is on an image the page opens on click.
@@ -32,9 +33,12 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
     var hasImage: Bool
     /// The code block, command, path or link under the pointer (webviews conversation/menuParts.ts).
     var part: AgentPaneMenuPart?
+    /// A sent prompt with attachments: where `agentPane.attachmentView` draws them now (`inline` or
+    /// `strip`), for the Attachments Inline / Attachments at Top pair; nil on anything else.
+    var attachmentView: String?
 
     init(text: String, rowId: String? = nil, sessionId: String? = nil, markdown: String? = nil, replyTime: String? = nil, forkSeq: Int? = nil, sideChat: Bool = false, retryRowId: String? = nil,
-         links: [URL] = [], opensImage: Bool = false, hasImage: Bool? = nil, part: AgentPaneMenuPart? = nil) {
+         links: [URL] = [], opensImage: Bool = false, hasImage: Bool? = nil, part: AgentPaneMenuPart? = nil, sendPromptAgain: AgentPanePromptAgainMenu? = nil) {
         self.rowId = rowId
         self.sessionId = sessionId
         self.text = text
@@ -43,6 +47,7 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
         self.forkSeq = forkSeq
         self.sideChat = sideChat
         self.retryRowId = retryRowId
+        self.sendPromptAgain = sendPromptAgain
         self.links = links
         self.opensImage = opensImage
         self.hasImage = hasImage ?? opensImage
@@ -62,7 +67,10 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
         opensImage = (object["openImage"] as? NSNumber)?.boolValue ?? false
         hasImage = opensImage || ((object["image"] as? NSNumber)?.boolValue ?? false)
         part = AgentPaneMenuPart(report: object["part"])
-        guard !text.isEmpty || hasImage || part != nil else { return nil }
+        attachmentView = (object["attachmentView"] as? String).flatMap { $0 == "inline" || $0 == "strip" ? $0 : nil }
+        let resend = AgentPanePromptAgainMenu(report: object["sendPromptAgain"])
+        sendPromptAgain = resend?.sessionId == sessionId ? resend : nil
+        guard !text.isEmpty || hasImage || part != nil || sendPromptAgain != nil else { return nil }
         self.text = text
         markdown = (object["markdown"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         replyTime = (object["replyTime"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -87,9 +95,9 @@ struct AgentPaneMessageTarget: Equatable, Sendable {
 /// Retry/Edit and Resend, the rail-owned Pin as chapter seam, Fork from Here and Open Link; the
 /// chat's menu (Change Background, zoom...) on empty space; and on selected text the combined
 /// Copy, Quote in Reply, Attach selection as context, Search the Web and Ask About This rows.
-/// While developer tools for cmux pages are on (`developerTools.appPages`), Inspect Element opens
-/// the page's Web Inspector or Chromium DevTools; the Labs UI pointer picker is its own row,
-/// Inspect UI Element.
+/// One inspect row: Point at Element… starts the UI pointer picker, and while developer tools for
+/// cmux pages are on (`developerTools.appPages`) holding Option turns it into Inspect Element, the
+/// page's Web Inspector or Chromium DevTools. With only one of the two on, that one shows alone.
 @MainActor
 enum AgentPaneContextMenu {
     /// WebKit's edit items the pane keeps, in WebKit's order.
@@ -127,7 +135,7 @@ enum AgentPaneContextMenu {
         var page: (String, [String: String]) -> Void = { _, _ in }
         /// The web view WebKit's Paste item runs `paste:` on (``AgentPaneDroppedPaths``); nil keeps WebKit's own action.
         var pasteTarget: AnyObject?
-        /// The Labs pointer inspector, offered for every app-owned webview element (Inspect UI Element).
+        /// The UI pointer picker, offered for every app-owned webview element (Point at Element…).
         var inspectElement: (() -> Void)? = nil
         /// Inspect Element: the page's developer tools (``CmuxNextPages/PageDeveloperTools``). Nil
         /// keeps WebKit's own Inspect Element item, when WebKit offers one.
@@ -231,9 +239,10 @@ enum AgentPaneContextMenu {
             paste.target = target
             paste.action = #selector(NSText.paste(_:))
         }
-        // Developer tools (Inspect Element) and the Labs UI pointer picker (Inspect UI Element) are
-        // two rows: the picker once took the developer tools' title and removed their row, so with
-        // the picker on no menu opened them (Lawrence, 2026-11-07).
+        // "Why is there an Inspect Element AND a Inspect UI [Element]?" (Leo, 2026-11-09): the menu
+        // shows one inspect row. The UI pointer picker (Point at Element…) is the visible row, and
+        // developer tools (Inspect Element, Lawrence, 2026-11-07) are its Option alternate, so they
+        // stay one key away. Either shows alone while the other is off.
         let webKitInspect = devTools && actions.inspectWithDevTools == nil ? menu.items.first { $0.identifier?.rawValue == inspectItem } : nil
         let devToolsRow = devTools ? actions.inspectWithDevTools.map { handler in
             let item = AgentPaneMenuAction.item(PageDeveloperTools.title, symbol: "cursorarrow.rays", handler: handler)
@@ -242,9 +251,9 @@ enum AgentPaneContextMenu {
         } : nil
         let inspect = devToolsRow ?? webKitInspect
         let inspectElement = actions.inspectElement.map {
-            AgentPaneMenuAction.item(AgentPaneMenuStrings.inspectUIElement, symbol: "scope", handler: $0)
+            AgentPaneMenuAction.item(AgentPaneMenuStrings.pointAtElement, symbol: "scope", handler: $0)
         }
-        let inspectors = [inspect, inspectElement].compactMap { $0 }
+        let inspectors = inspectRows(picker: inspectElement, devTools: inspect)
         let lookUp = menu.items.first { $0.identifier?.rawValue == lookUpItem }
         let copyImage = menu.items.first { $0.identifier?.rawValue == copyImageItem }
         for item in edits + [webKitInspect, lookUp, copyImage].compactMap({ $0 }) where item.image == nil {
@@ -252,13 +261,17 @@ enum AgentPaneContextMenu {
         }
         menu.removeAllItems()
         var image: [NSMenuItem] = []
+        if target?.hasImage == true {
+            // The page sends the image to the host, which acts on a named copy (AgentPaneImageCopies+Menu):
+            // Copy Image puts the file and its bytes on the pasteboard, on Chromium and WebKit alike. It
+            // is the image's first row, before Open Image, as on a composer attachment (Leo, 2026-11-27:
+            // "i need to be able to copy images that i pasted").
+            image.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.copyImage, symbol: "doc.on.doc") { actions.page("chat.menu.copyImage", [:]) })
+        }
         if target?.opensImage == true {
             image.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.openImage, symbol: "photo.on.rectangle") { actions.page("chat.menu.openImage", [:]) })
         }
         if target?.hasImage == true {
-            // The page sends the image to the host, which acts on a named copy (AgentPaneImageCopies+Menu):
-            // Copy Image puts the file and its bytes on the pasteboard, on Chromium and WebKit alike.
-            image.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.copyImage, symbol: "doc.on.doc") { actions.page("chat.menu.copyImage", [:]) })
             image.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.saveImageAs, symbol: "square.and.arrow.down") { actions.page("chat.menu.saveImage", [:]) })
             image.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.quickLook, symbol: "eye") { actions.page("chat.menu.quickLookImage", [:]) })
             image.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.showInFinder, symbol: "macwindow") { actions.page("chat.menu.revealImage", [:]) })
@@ -314,6 +327,7 @@ enum AgentPaneContextMenu {
                 message.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.quoteInReply, symbol: "text.quote") { actions.quoteReply(quoted) })
             }
             if let row = target.retryRowId {
+                // retry-prompt-ok: re-sends a model turn (a paid request)
                 message.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.retry, symbol: "arrow.clockwise") { actions.retry(row) })
             }
             if target.isPrompt {
@@ -326,7 +340,7 @@ enum AgentPaneContextMenu {
                 })
             }
             if let seq = target.forkSeq {
-                message.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.forkFromHere, symbol: "arrow.triangle.branch") { actions.fork(seq) })
+                message.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.forkFromHere, symbol: "arrow.branch") { actions.fork(seq) })
                 // The chat menu's New side chat, through this turn (the page's `chat.side`).
                 if target.sideChat {
                     message.append(AgentPaneMenuAction.item(AgentPaneMenuStrings.openInSideChat, symbol: "sidebar.right") {
@@ -334,20 +348,16 @@ enum AgentPaneContextMenu {
                     })
                 }
             }
-            if let seq = target.forkSeq {
-                message.append(AgentForkMenu.item { destination in
-                    actions.page("chat.fork", ["throughSeq": String(seq), "placement": destination.rawValue])
-                })
-            }
             // On a link, the part's Open Link stands for the message's.
             links = target.part?.link == nil ? linkItems(target.links, open: actions.open) : []
+        }
+        if selection == nil, let resend = target?.sendPromptAgain {
+            message += resend.items(page: actions.page)
         }
         // A reply's menu opens on its non-interactive date and time header (not a selection's).
         let header: [NSMenuItem]
         if target?.markdown != nil, let time = target?.replyTime {
-            let item = NSMenuItem(title: time, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            header = [item]
+            header = [AgentPaneMenuTimeHeader.item(time)]
         } else {
             header = []
         }
@@ -365,11 +375,29 @@ enum AgentPaneContextMenu {
             return
         }
         // Empty space (no message, no image, nothing to edit) gets the chat's own menu, its sections kept.
-        let chat = target == nil && edits.isEmpty && image.isEmpty ? chatMenu.filter { $0.menu == nil } : []
+        // When `inspectors` already provides Point at Element… (and its Option-alternate Inspect Element),
+        // drop any duplicate Point at Element… from `chatMenu` and trim dangling separators.
+        let rawChat = target == nil && edits.isEmpty && image.isEmpty ? chatMenu.filter { $0.menu == nil } : []
+        var chat = inspectors.isEmpty ? rawChat : rawChat.filter {
+            $0.identifier?.rawValue != "cmux.action.agentPane.togglePointerInspector" && $0.title != AgentPaneMenuStrings.pointAtElement
+        }
+        while chat.last?.isSeparatorItem == true { chat.removeLast() }
+        while chat.first?.isSeparatorItem == true { chat.removeFirst() }
         add([header, image, opens, row, part, copies, message, links, chat, inspectors], to: menu)
     }
 
     /// Adds the non-empty groups, split by separators.
+    /// The inspect group: the picker row, then developer tools as its Option alternate (one visible
+    /// row); either alone while the other is off.
+    static func inspectRows(picker: NSMenuItem?, devTools: NSMenuItem?) -> [NSMenuItem] {
+        guard let picker, let devTools else { return [picker, devTools].compactMap { $0 } }
+        picker.keyEquivalentModifierMask = []
+        devTools.keyEquivalent = picker.keyEquivalent
+        devTools.keyEquivalentModifierMask = .option
+        devTools.isAlternate = true
+        return [picker, devTools]
+    }
+
     private static func add(_ groups: [[NSMenuItem]], to menu: NSMenu) {
         for group in groups where !group.isEmpty {
             if menu.numberOfItems > 0 { menu.addItem(.separator()) }
@@ -408,45 +436,53 @@ enum AgentPaneContextMenu {
 
 /// The context menu's item titles.
 enum AgentPaneMenuStrings {
-    /// The Labs UI pointer picker's row (Inspect Element is the developer tools').
-    static var inspectUIElement: String {
-        String(localized: "agentPane.menu.inspectUIElement", defaultValue: "Inspect UI Element", bundle: .module)
+    /// The UI pointer picker's row; holding Option shows developer tools' Inspect Element instead.
+    static var pointAtElement: String {
+        String(localized: "agentPane.menu.pointAtElement", defaultValue: "Point at Element…", bundle: .localizedModule)
+    }
+
+    static var attachmentsInline: String {
+        String(localized: "agentPane.menu.attachmentsInline", defaultValue: "Attachments Inline", bundle: .localizedModule)
+    }
+
+    static var attachmentsAtTop: String {
+        String(localized: "agentPane.menu.attachmentsAtTop", defaultValue: "Attachments at Top", bundle: .localizedModule)
     }
 
     static var openImage: String {
-        String(localized: "agentPane.menu.openImage", defaultValue: "Open Image", bundle: .module)
+        String(localized: "agentPane.menu.openImage", defaultValue: "Open Image", bundle: .localizedModule)
     }
 
     static var copyFile: String {
-        String(localized: "agentPane.menu.copyFile", defaultValue: "Copy", bundle: .module)
+        String(localized: "agentPane.menu.copyFile", defaultValue: "Copy", bundle: .localizedModule)
     }
 
     static var saveAs: String {
-        String(localized: "agentPane.menu.saveAs", defaultValue: "Save As…", bundle: .module)
+        String(localized: "agentPane.menu.saveAs", defaultValue: "Save As…", bundle: .localizedModule)
     }
 
     static var copyImage: String {
-        String(localized: "agentPane.menu.copyImage", defaultValue: "Copy Image", bundle: .module)
+        String(localized: "agentPane.menu.copyImage", defaultValue: "Copy Image", bundle: .localizedModule)
     }
 
     static var saveImageAs: String {
-        String(localized: "agentPane.menu.saveImageAs", defaultValue: "Save Image As…", bundle: .module)
+        String(localized: "agentPane.menu.saveImageAs", defaultValue: "Save Image As…", bundle: .localizedModule)
     }
 
     static var quickLook: String {
-        String(localized: "agentPane.menu.quickLook", defaultValue: "Quick Look", bundle: .module)
+        String(localized: "agentPane.menu.quickLook", defaultValue: "Quick Look", bundle: .localizedModule)
     }
 
     static var showInFinder: String {
-        String(localized: "agentPane.menu.showInFinder", defaultValue: "Show in Finder", bundle: .module)
+        String(localized: "agentPane.menu.showInFinder", defaultValue: "Show in Finder", bundle: .localizedModule)
     }
 
     static var copyMessage: String {
-        String(localized: "agentPane.menu.copyMessage", defaultValue: "Copy message", bundle: .module)
+        String(localized: "agentPane.menu.copyMessage", defaultValue: "Copy Message", bundle: .localizedModule)
     }
 
     static var copyMessageAsMarkdown: String {
-        String(localized: "agentPane.menu.copyMessageAsMarkdown", defaultValue: "Copy message as Markdown", bundle: .module)
+        String(localized: "agentPane.menu.copyMessageAsMarkdown", defaultValue: "Copy Message as Markdown", bundle: .localizedModule)
     }
 
     /// Compatibility for callers that still refer to the old plain-text key.
@@ -455,83 +491,84 @@ enum AgentPaneMenuStrings {
     }
 
     static var retry: String {
-        String(localized: "agentPane.menu.retry", defaultValue: "Retry", bundle: .module)
+        // retry-prompt-ok: re-sends a model turn (a paid request)
+        String(localized: "agentPane.menu.retry", defaultValue: "Retry", bundle: .localizedModule)
     }
 
     static var editAndResend: String {
-        String(localized: "agentPane.menu.editAndResend", defaultValue: "Edit and Resend", bundle: .module)
+        String(localized: "agentPane.menu.editAndResend", defaultValue: "Edit and Resend", bundle: .localizedModule)
     }
 
     static var openLink: String {
-        String(localized: "agentPane.menu.openLink", defaultValue: "Open Link", bundle: .module)
+        String(localized: "agentPane.menu.openLink", defaultValue: "Open Link", bundle: .localizedModule)
     }
 
     static var copyLink: String {
-        String(localized: "agentPane.menu.copyLink", defaultValue: "Copy Link", bundle: .module)
+        String(localized: "agentPane.menu.copyLink", defaultValue: "Copy Link", bundle: .localizedModule)
     }
 
     static var copyCode: String {
-        String(localized: "agentPane.menu.copyCode", defaultValue: "Copy Code", bundle: .module)
+        String(localized: "agentPane.menu.copyCode", defaultValue: "Copy Code", bundle: .localizedModule)
     }
 
     static var copyCommand: String {
-        String(localized: "agentPane.menu.copyCommand", defaultValue: "Copy Command", bundle: .module)
+        String(localized: "agentPane.menu.copyCommand", defaultValue: "Copy Command", bundle: .localizedModule)
     }
 
     static var copyOutput: String {
-        String(localized: "agentPane.menu.copyOutput", defaultValue: "Copy Output", bundle: .module)
+        String(localized: "agentPane.menu.copyOutput", defaultValue: "Copy Output", bundle: .localizedModule)
     }
 
     static var open: String {
-        String(localized: "agentPane.menu.open", defaultValue: "Open", bundle: .module)
+        String(localized: "agentPane.menu.open", defaultValue: "Open", bundle: .localizedModule)
     }
 
     static var copyPath: String {
-        String(localized: "agentPane.menu.copyPath", defaultValue: "Copy Path", bundle: .module)
+        String(localized: "agentPane.menu.copyPath", defaultValue: "Copy Path", bundle: .localizedModule)
     }
 
     static var openLinks: String {
-        String(localized: "agentPane.menu.openLinks", defaultValue: "Open Links", bundle: .module)
+        String(localized: "agentPane.menu.openLinks", defaultValue: "Open Links", bundle: .localizedModule)
     }
 
     static var quoteInReply: String {
-        String(localized: "agentPane.menu.quoteInReply", defaultValue: "Quote in Reply", bundle: .module)
+        String(localized: "agentPane.menu.quoteInReply", defaultValue: "Quote in Reply", bundle: .localizedModule)
     }
 
     static var attachSelectionAsContext: String {
-        String(localized: "agentPane.menu.attachSelectionAsContext", defaultValue: "Attach selection as context", bundle: .module)
+        String(localized: "agentPane.menu.attachSelectionAsContext", defaultValue: "Attach Selection as Context", bundle: .localizedModule)
     }
 
     static var askAboutThis: String {
-        String(localized: "agentPane.menu.askAboutThis", defaultValue: "Ask About This", bundle: .module)
+        String(localized: "agentPane.menu.askAboutThis", defaultValue: "Ask About This", bundle: .localizedModule)
     }
 
     /// What Ask About This writes under the quote, for the person to send or change.
     static var askAboutThisPrompt: String {
-        String(localized: "agentPane.menu.askAboutThis.prompt", defaultValue: "Explain this.", bundle: .module)
+        String(localized: "agentPane.menu.askAboutThis.prompt", defaultValue: "Explain this.", bundle: .localizedModule)
     }
 
     static var searchTheWeb: String {
-        String(localized: "agentPane.menu.searchTheWeb", defaultValue: "Search the Web", bundle: .module)
+        String(localized: "agentPane.menu.searchTheWeb", defaultValue: "Search the Web", bundle: .localizedModule)
     }
 
     static var pinAsChapter: String {
-        String(localized: "agentPane.menu.pinAsChapter", defaultValue: "Pin as chapter", bundle: .module)
+        String(localized: "agentPane.menu.pinAsChapter", defaultValue: "Pin as Chapter", bundle: .localizedModule)
     }
 
     static var forkFromHere: String {
-        String(localized: "agentPane.menu.forkFromHere", defaultValue: "Fork from Here", bundle: .module)
+        String(localized: "agentPane.menu.forkFromHere", defaultValue: "Fork from Here", bundle: .localizedModule)
     }
 
     static var openInSideChat: String {
-        String(localized: "agentPane.menu.openInSideChat", defaultValue: "Open in Side Chat", bundle: .module)
+        String(localized: "agentPane.menu.openInSideChat", defaultValue: "Open in Side Chat", bundle: .localizedModule)
     }
 
     static var openOnRight: String {
-        String(localized: "agentPane.menu.openOnRight", defaultValue: "Open on Right", bundle: .module)
+        String(localized: "agentPane.menu.openOnRight", defaultValue: "Open on Right", bundle: .localizedModule)
     }
 
     static var goToChat: String {
-        String(localized: "agentPane.menu.goToChat", defaultValue: "Go to Chat", bundle: .module)
+        String(localized: "agentPane.menu.goToChat", defaultValue: "Go to Chat", bundle: .localizedModule)
     }
 }

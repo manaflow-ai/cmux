@@ -35,18 +35,18 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
     let bin = "daemon_env::bin()";
     let allowed = [
         // Compares the daemon's own directory; starts nothing.
-        ("chief_builtin_presets.rs", "std::fs::canonicalize(daemon_env::bin())"),
+        ("stand_in_tests/chief_builtin_presets.rs", "std::fs::canonicalize(daemon_env::bin())"),
         // The agent host launcher: its stand-in child gets the hermetic
         // `SpawnSpec.env` (the host process itself only runs that child).
         ("agent_host.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // The same launcher for a pinned harness; its stand-in child gets the hermetic
         // `SpawnSpec.env` too.
-        ("cwd_pin.rs", "HostLauncher { exe: daemon_env::bin().into()"),
+        ("stand_in_tests/cwd_pin.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // The same launcher for the CPU-class check; its stand-in child gets the hermetic
         // `SpawnSpec.env` too.
         ("cpu_class.rs", "HostLauncher { exe: daemon_env::bin().into()"),
         // Every start goes through `acpmux(exe, home)`, which calls `apply`.
-        ("windows_daemon.rs", "daemon_env::bin().to_path_buf()"),
+        ("deny_tests/windows_daemon.rs", "daemon_env::bin().to_path_buf()"),
         // A disposable-account run swaps in a relocated build; the next line calls `apply`.
         ("person_allow.rs", "Command::new(machine_consent_home::binary(daemon_env::bin()))"),
         // The same swap; `cli` clears the environment and sets `daemon_env::vars`.
@@ -56,21 +56,31 @@ fn only_the_hermetic_helper_starts_the_acpmux_binary() {
         ("linux_sandbox_keeper.rs", "Command::new(daemon_env::bin())"),
         ("linux_sandbox_init.rs", "Command::new(daemon_env::bin())"),
         ("remote_sandbox_linux.rs", "PathBuf::from(daemon_env::bin())"),
-        // The background-task runner the in-process hub starts; it inherits this process's
-        // hermetic environment.
-        ("hub_integration/bg_tasks.rs", "crate::daemon_env::bin().into()"),
-        // The same runner for a subagent's MCP bg_start; `lane_reports.rs` sets `HERMETIC`.
-        ("lane_reports/subagent_mcp.rs", "hub.set_bg_runner(daemon_env::bin().into()"),
         // The binary `Daemon::start` runs after `apply`, and the copy of it a test replaces.
         ("durable_agents.rs", "let exe = daemon_env::bin().to_path_buf();"),
         ("durable_agents/bg_replaced_binary.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
+        ("durable_agents/streaming_restart_gap.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
+        // The copy a restart's check runs at the installed path; it starts with `command_at`,
+        // which calls `apply`.
+        ("daemon_handoff.rs", "std::fs::copy(daemon_env::bin(), &copy)"),
+        // The god-chat bench's default binary; the next line starts it with `command_at`,
+        // which calls `apply`.
+        ("god_daemon.rs", ".unwrap_or_else(|| daemon_env::bin().to_path_buf());"),
         // Linked into a fake app bundle; that copy starts only after `apply`.
-        ("app_orphan_exit.rs", "let source = daemon_env::bin();"),
+        ("deny_tests/app_orphan_exit.rs", "let source = daemon_env::bin();"),
         // Reads the binary's bytes; starts nothing.
-        ("binary_build_stamp.rs", "std::fs::read(daemon_env::bin())"),
+        ("deny_tests/binary_build_stamp.rs", "std::fs::read(daemon_env::bin())"),
         // Machine A's send relay scripts: the hermetic daemon A (started by `cli`, which calls
         // `apply`) runs them, so the acpmux they start inherits its environment.
-        ("cross_host_send_cli.rs", "let exe = daemon_env::sh_quote(daemon_env::bin().display());"),
+        (
+            "stand_in_tests/cross_host_send_cli.rs",
+            "let exe = daemon_env::sh_quote(daemon_env::bin().display());",
+        ),
+        // The session tail's default binary, or a base build for a before/after; it starts
+        // only through `command_at` (`Fixture::command`), which calls `apply`.
+        ("session_tail_orphan.rs", "let tail_bin = daemon_env::bin();"),
+        // Compares an agent's ACPMUX_BIN with the binary; starts nothing.
+        ("stand_in_tests/caller_declared_cli.rs", "canonical(daemon_env::bin())"),
     ];
     let mut files = Vec::new();
     rust_files(&tests, &mut files);
@@ -115,12 +125,24 @@ fn every_test_binary_runs_in_the_hermetic_environment() {
     for entry in std::fs::read_dir(&tests).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if !name.ends_with(".rs") || name == "hermetic_daemon_guard.rs" {
+        if name == "hermetic_daemon_guard.rs" {
+            continue;
+        }
+        // A group binary (`tests/GROUP/main.rs`) holds many files' tests under one policy.
+        let (path, name, helper) = if path.join("main.rs").is_file() {
+            (
+                path.join("main.rs"),
+                format!("{name}/main.rs"),
+                "#[path = \"../support/daemon_env.rs\"]",
+            )
+        } else {
+            (path, name, "#[path = \"support/daemon_env.rs\"]")
+        };
+        if !name.ends_with(".rs") {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap();
-        let included = text.contains("#[path = \"support/daemon_env.rs\"]")
-            && text.contains("mod daemon_env;");
+        let included = text.contains(helper) && text.contains("mod daemon_env;");
         if !included || !text.contains("const HERMETIC: daemon_env::Process") {
             missing.push(format!("tests/{name}"));
         }

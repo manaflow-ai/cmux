@@ -36,10 +36,16 @@ public final class MobileKeyboardFrameTracker {
     /// The latest will-change: its end frame, when it came and how long
     /// UIKit animates it.
     private var latestWill: (frame: CGRect, time: CFTimeInterval, duration: TimeInterval, curve: Int)?
-    /// The animation of the transition the latest will-change cut short,
-    /// when it carries none of its own; see ``interruptedAnimation``.
+    /// The animation to ride when the latest will-change cut a running
+    /// transition short and UIKit posted it outside any animation: the
+    /// will's own duration and curve, or the cut transition's when it
+    /// carries none (`nil` otherwise).
     public private(set) var interruptedAnimation: (duration: TimeInterval, curve: UIView.AnimationCurve)?
     private let now: () -> CFTimeInterval
+    /// Whether anything in the app can own a software keyboard now: a first
+    /// responder that takes text (``MobileKeyboardOwner``), read by
+    /// ``dropKeyboardWithoutOwner()``. Tests set their own.
+    public var keyboardOwnerPresent: @MainActor () -> Bool = { MobileKeyboardOwner.isPresent }
 
     /// Which keyboard notification a subscriber hears.
     public enum Change: Sendable {
@@ -82,6 +88,40 @@ public final class MobileKeyboardFrameTracker {
         }
     }
 
+    /// Forgets a recorded keyboard nothing in the app can own: this app's
+    /// keyboard is on record as shown, yet no first responder takes text.
+    /// Such a record is a hide UIKit never posted (the keyboard went while
+    /// the app was in the background: Leo, 2026-11-17, "the freaking built in
+    /// keyboard accounting is there when I'm loading back in even when
+    /// there's no keyboard!"). A host calls it when the app comes back to
+    /// the foreground and when its view is back in a window, the moments a
+    /// hide can have gone unposted. The keyboard is recorded hidden, where a
+    /// shown one ends, and every subscriber hears it as a will-change, so a
+    /// dock riding it goes back to rest. Returns whether it forgot one.
+    @discardableResult
+    public func dropKeyboardWithoutOwner() -> Bool {
+        guard isShown, let shown = lastEndFrame, !keyboardOwnerPresent() else { return false }
+        let hidden = CGRect(x: shown.minX, y: shownBottom ?? shown.maxY, width: shown.width, height: shown.height)
+        latestWill = nil
+        interruptedAnimation = nil
+        record(change: .willChangeFrame, endFrame: hidden, duration: 0, curve: UIView.AnimationCurve.easeInOut.rawValue)
+        // A dropped record is not a transition the next did-change interrupts.
+        latestWill = nil
+        dropSubscribers.removeAll { $0.owner() == nil }
+        for subscriber in dropSubscribers { subscriber.handler() }
+        return true
+    }
+
+    private var dropSubscribers: [(owner: () -> AnyObject?, handler: @MainActor () -> Void)] = []
+
+    /// Calls `handler` after ``dropKeyboardWithoutOwner()`` forgot a keyboard
+    /// (no will-hide or did-hide notification comes for it), for as long as
+    /// `owner` lives: a host that tracks the keyboard from UIKit's
+    /// show and hide notifications settles as after a hide.
+    public func subscribeToDrops(_ owner: AnyObject, handler: @escaping @MainActor () -> Void) {
+        dropSubscribers.append((owner: { [weak owner] in owner }, handler: handler))
+    }
+
     /// Calls `handler` with the end frame of every keyboard notification after
     /// this tracker has recorded it, inside UIKit's posting (and so the
     /// keyboard's animation: `UIView.inheritedAnimationDuration` is live),
@@ -119,13 +159,21 @@ public final class MobileKeyboardFrameTracker {
         if let endFrame {
             if change == .willChangeFrame {
                 let time = now()
-                // A will that cuts a running transition short with no
-                // animation of its own (a show reversed 0.05 s in: dur 0)
-                // takes the cut transition's, so a dock riding it carries on
-                // from where it is.
-                if duration <= 0, let cut = latestWill, time < cut.time + cut.duration, !Self.same(cut.frame, endFrame) {
+                // A will that cuts a running transition short, posted outside
+                // any animation, gives a dock riding it nothing to inherit. A
+                // layout pass then moved the composer's model to the new end
+                // in one frame while the cut transition's additive animation
+                // still ran, so the composer was drawn that animation's
+                // remaining offset past the new end (a show reversed into a
+                // hide: below the screen) and eased back. It rides the
+                // will's own animation (iOS 27.2: dur 0.383 with nothing to
+                // inherit), else the cut transition's (iOS 26.5: dur 0).
+                let unanimated = UIView.inheritedAnimationDuration <= 0
+                if unanimated, let cut = latestWill, time < cut.time + cut.duration, !Self.same(cut.frame, endFrame) {
                     // UIKit's keyboard curve (7) is private; the dock passes its raw value through.
-                    interruptedAnimation = (cut.duration, UIView.AnimationCurve(rawValue: cut.curve) ?? .easeInOut)
+                    interruptedAnimation = duration > 0
+                        ? (duration, UIView.AnimationCurve(rawValue: curve) ?? .easeInOut)
+                        : (cut.duration, UIView.AnimationCurve(rawValue: cut.curve) ?? .easeInOut)
                 } else {
                     interruptedAnimation = nil
                 }

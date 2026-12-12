@@ -1,4 +1,4 @@
-// Leo, 2026-10-26: "why the FUCK SHOULD THERE BE A FUCKING SIZE CAP ANYWAYS ... I ALREADY SAID WE NEED
+// Leo, 2026-10-26: "why should there be a size cap anyways ... I already said we need
 // ARBITARRILY LARGE FILES OF ANY TYPE" (standing order: attachments take arbitrarily large files of
 // any type, with no cap). The Channels composer stopped taking files at 10 (`MAX_ATTACHMENTS`), and the
 // daemon client refused a send naming more than 10. The owner's real bound is 16 parts per message
@@ -10,6 +10,7 @@ import { afterAll, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
   url: "http://localhost/",
@@ -53,7 +54,8 @@ Object.assign(scope, {
   cancelAnimationFrame: (id: number) => clearTimeout(id),
   IS_REACT_ACT_ENVIRONMENT: true,
 });
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   for (const [key, value] of saved) {
     if (value === undefined) delete scope[key];
     else scope[key] = value;

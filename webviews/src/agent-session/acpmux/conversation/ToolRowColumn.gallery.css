@@ -10,12 +10,21 @@
 .tool-row-column-gallery[data-mode="light"] {
   --cv-page: #f4f5f7;
   --cv-text: #22252b;
+  /* The tool rows mix their ink from --cv-fg: without it the scheme's own (#aaaaaa in dark) drew on this page. */
+  --cv-fg: #22252b;
+  /* --cv-activity-text resolves on :root against the scheme's --cv-fg, so a page that pins its own ink re-derives it,
+     with the floor this page needs: 64% of #22252b is the least share that reads 4.5:1 on #f4f5f7. */
+  --agent-tool-row-floor: 64%;
+  --cv-activity-text: color-mix(in srgb, var(--cv-fg) max(var(--instrument-ink-tool-row, 58%), var(--agent-tool-row-floor, 0%)), transparent);
   --cv-text-muted: #626a76;
   --cv-tool-strong: #30343b;
 }
 .tool-row-column-gallery[data-mode="dark"] {
   --cv-page: #17181d;
   --cv-text: #f4f5f7;
+  --cv-fg: #f4f5f7;
+  --agent-tool-row-floor: 0%;
+  --cv-activity-text: color-mix(in srgb, var(--cv-fg) max(var(--instrument-ink-tool-row, 58%), var(--agent-tool-row-floor, 0%)), transparent);
 }
 .tool-row-column-gallery .cv-tools {
   margin: 0;

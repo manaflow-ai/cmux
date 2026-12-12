@@ -3,7 +3,7 @@
 //! Leo (2026-11-05): "you should be able to just change your app without going through all this
 //! hoopla", and on how people find it: "it should just be blasted, like, hey, you can edit your
 //! thing and just do this". `start` runs a checkout's webviews dev server and points the running
-//! app at it (`~/.config/cmux/web-dev.json`), so a saved edit to cmux's web UI shows in every
+//! app at it (`~/.config/cmux-next/web-dev.json`), so a saved edit to cmux's web UI shows in every
 //! open page and chat, in WebKit and Chromium, with no build and no relaunch
 //! (docs/cmux-next/hot-reload.md). The work is `scripts/cmux-next/web-overlay.sh` in that
 //! checkout: the dev server comes from its tree, so the script that starts it is the tree's own.
@@ -25,13 +25,21 @@
 //! tree, swaps the new framework into the running app and restarts only its renderer processes,
 //! so open Chromium pages reload on the build while the app and every session stay up
 //! (`scripts/cmux-next/chromium-live.py`, [`chromium`]).
+//!
+//! `auto` is the router over all of them: `auto start` has the session daemon watch the checkout and
+//! send each save to the layer that swaps it (cmux-tui-core live_auto.rs), reporting each as a
+//! `swap.done` event on `subscribe`; no prompt, no toast, no focus change.
 
 use cmux_process::Command as Process;
 use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
+
+use super::super::GlobalArgs;
 use super::UsageError;
 
 mod chromium;
+mod web_abi;
 
 /// The script in a cmux checkout that runs the dev server and writes `web-dev.json`.
 const SCRIPT: &str = "scripts/cmux-next/web-overlay.sh";
@@ -49,7 +57,7 @@ pub(crate) enum Command {
     Start { worktree: Option<PathBuf>, port: Option<u16> },
     /// Stop the dev server `start` ran; the app goes back to its shipped web UI.
     Stop { worktree: Option<PathBuf> },
-    /// What the app loads from, and the Live Web Reload setting; and the Swift live mode line.
+    /// What the app loads its web UI from and why (the cmux Live setting, web-dev.json, the server); and the Swift live mode line.
     Status { worktree: Option<PathBuf> },
     /// `start|stop|status --rust`: the Rust daemon loop of `worktree`'s [`RUST_SCRIPT`].
     Rust {
@@ -57,12 +65,17 @@ pub(crate) enum Command {
         worktree: Option<PathBuf>,
         build_host: Option<String>,
         session: Option<String>,
+        /// `start --socket S`: the daemon socket of the app to swap (what `cmux --socket S` reaches),
+        /// as `cmux app try` and the app's other commands take it.
+        socket: Option<PathBuf>,
     },
     /// `start|stop --swift`: restart the tagged build into its live code build, or back.
     Swift(Swift),
     /// `start|stop|status --chromium`: the engine loop of `worktree`'s `chromium-live.py`;
     /// `args` are its own `start` flags (`--build-host`, `--src`, `--out`, ...), passed through.
     Chromium { verb: RustVerb, worktree: Option<PathBuf>, args: Vec<String> },
+    /// `auto [start|stop|status]`: the daemon's save router (`live-auto`), for `worktree`.
+    Auto { verb: RustVerb, worktree: Option<PathBuf> },
 }
 
 /// What `--rust` (or `--chromium`) does.
@@ -89,6 +102,8 @@ pub(crate) struct Swift {
     pub setting_done: bool,
     /// `stop` only: restart into the build from before live mode, not the optimized build of the edits.
     pub discard: bool,
+    /// `start` only: build the live code build of HEAD, not reuse the last one with the difference patched in.
+    pub fresh: bool,
 }
 
 /// Parses the words after `live`.
@@ -100,6 +115,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
     {
         return Ok(Command::Help);
     }
+    if verb == Some("auto") {
+        return parse_auto(rest.get(1..).unwrap_or_default());
+    }
     let mut worktree = None;
     let mut port = None;
     let mut rust = false;
@@ -107,8 +125,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
     let mut passthrough: Vec<String> = Vec::new();
     let mut build_host = None;
     let mut session = None;
-    let (mut swift, mut tag, mut detach, mut setting_done, mut discard) =
-        (false, None, false, false, false);
+    let mut socket = None;
+    let (mut swift, mut tag, mut detach, mut setting_done, mut discard, mut fresh) =
+        (false, None, false, false, false, false);
     let switches = matches!(verb, Some("start" | "stop"));
     let mut words = rest.iter().skip(1);
     while let Some(word) = words.next() {
@@ -136,11 +155,13 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
             }
             "--build-host" if verb == Some("start") => build_host = Some(value()?),
             "--session" if verb == Some("start") => session = Some(value()?),
+            "--socket" if verb == Some("start") => socket = Some(PathBuf::from(value()?)),
             "--swift" if switches => swift = true,
             "--tag" if switches => tag = Some(value()?),
             "--detach" if switches => detach = true,
             "--setting-done" if switches => setting_done = true,
             "--discard" if verb == Some("stop") => discard = true,
+            "--fresh" if verb == Some("start") => fresh = true,
             "--port" if verb == Some("start") => {
                 port = Some(value()?.parse::<u16>().ok().filter(|port| *port > 0).ok_or_else(
                     || UsageError::new(messages.missing_value.replace("{flag}", "--port")),
@@ -163,6 +184,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
             (port.is_some(), "--port"),
             (build_host.is_some(), "--build-host"),
             (session.is_some(), "--session"),
+            (socket.is_some(), "--socket"),
         ]
         .into_iter()
         .find_map(|(given, flag)| given.then_some(flag))
@@ -177,6 +199,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
             detach,
             setting_done,
             discard,
+            fresh,
         }));
     }
     if let Some(flag) = [
@@ -184,6 +207,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         (detach, "--detach"),
         (setting_done, "--setting-done"),
         (discard, "--discard"),
+        (fresh, "--fresh"),
     ]
     .into_iter()
     .find_map(|(given, flag)| given.then_some(flag))
@@ -204,6 +228,10 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
     }
     if session.is_some() && !rust {
         return Err(unexpected("--session"));
+    }
+    if socket.is_some() && (!rust || session.is_some()) {
+        // One daemon per loop: a socket or a session names it, not both.
+        return Err(unexpected("--socket"));
     }
     if chromium {
         if port.is_some() {
@@ -230,7 +258,7 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
             Some("status") => RustVerb::Status,
             _ => return Err(UsageError::new(messages.live.usage)),
         };
-        return Ok(Command::Rust { verb, worktree, build_host, session });
+        return Ok(Command::Rust { verb, worktree, build_host, session, socket });
     }
     match verb {
         Some("start") => Ok(Command::Start { worktree, port }),
@@ -240,8 +268,60 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
     }
 }
 
+/// `auto [start|stop|status] [--worktree PATH]`; `start` when no verb is given.
+fn parse_auto(rest: &[String]) -> Result<Command, UsageError> {
+    let messages = &crate::localization::catalog().app_control;
+    let mut verb = None;
+    let mut worktree = None;
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        let (flag, inline) = match word.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_owned())),
+            _ => (word.as_str(), None),
+        };
+        match flag {
+            "--worktree" => {
+                let value = inline.or_else(|| words.next().cloned()).filter(|v| !v.is_empty());
+                worktree = Some(PathBuf::from(value.ok_or_else(|| {
+                    UsageError::new(messages.missing_value.replace("{flag}", flag))
+                })?));
+            }
+            "start" if verb.is_none() => verb = Some(RustVerb::Start),
+            "stop" if verb.is_none() => verb = Some(RustVerb::Stop),
+            "status" if verb.is_none() => verb = Some(RustVerb::Status),
+            other => {
+                return Err(UsageError::new(
+                    messages.unexpected_argument.replace("{value}", other),
+                ));
+            }
+        }
+    }
+    Ok(Command::Auto { verb: verb.unwrap_or(RustVerb::Start), worktree })
+}
+
+/// `command` with the daemon `cmux --socket S live ...` or `cmux --session S live ...` names, when
+/// `start --rust` names none itself (the flag after the noun wins).
+pub(super) fn routed(command: &Command, socket: Option<&Path>, session: Option<&str>) -> Command {
+    match command {
+        Command::Rust {
+            verb: RustVerb::Start,
+            worktree,
+            build_host,
+            session: None,
+            socket: None,
+        } => Command::Rust {
+            verb: RustVerb::Start,
+            worktree: worktree.clone(),
+            build_host: build_host.clone(),
+            session: socket.is_none().then(|| session.map(str::to_owned)).flatten(),
+            socket: socket.map(Path::to_path_buf),
+        },
+        other => other.clone(),
+    }
+}
+
 /// Runs `command`: the checkout's script, with this process's terminal, and its exit status.
-pub(super) fn run(command: &Command) -> i32 {
+pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = &crate::localization::catalog().app_control.live;
     let (worktree, args): (&Option<PathBuf>, Vec<String>) = match command {
         Command::Help => {
@@ -260,6 +340,7 @@ pub(super) fn run(command: &Command) -> i32 {
         Command::Rust { .. } => return run_rust(command),
         Command::Swift(swift) => return run_swift(swift),
         Command::Chromium { verb, worktree, args } => return chromium::run(*verb, worktree, args),
+        Command::Auto { verb, worktree } => return run_auto(global, *verb, worktree.as_deref()),
     };
     let started = matches!(command, Command::Stop { .. } | Command::Status { .. });
     let Some(tree) = checkout(worktree.as_deref(), started) else {
@@ -269,6 +350,23 @@ pub(super) fn run(command: &Command) -> i32 {
         eprintln!("{}", messages.no_checkout);
         return 2;
     };
+    if matches!(command, Command::Start { .. })
+        && let Some(found) = web_abi::mismatch(
+            &tree,
+            &web_abi::target_apps(std::env::var_os("CMUX_WEB_OVERLAY_APP")),
+        )
+    {
+        // Nothing is started or written: a write to web-dev.json reloads every page of every app.
+        eprintln!(
+            "{}",
+            messages
+                .abi_mismatch
+                .replace("{tree_abi}", &found.tree_abi.to_string())
+                .replace("{app}", &found.app.display().to_string())
+                .replace("{app_abi}", &found.app_abi.to_string())
+        );
+        return 1;
+    }
     let mut process = Process::new("bash");
     process.arg(tree.join(SCRIPT)).args(&args).current_dir(&tree);
     if let Some(path) = tool_path(std::env::var_os("PATH"), std::env::var_os("HOME")) {
@@ -276,6 +374,16 @@ pub(super) fn run(command: &Command) -> i32 {
     }
     if matches!(command, Command::Start { .. }) {
         process.args(["--worktree".as_ref(), tree.as_os_str()]);
+    }
+    // The script writes web-dev.json beside this file. Passing the app's own path keeps a checkout's
+    // script from before NEXT moved to ~/.config/cmux-next (#53567) from writing a file no app reads.
+    // Same rule as the app's CmuxConfigFile.defaultURL: CMUX_NEXT_CONFIG_FILE (a DEV build's own), else
+    // ~/.config/cmux-next/cmux-next.json (https://github.com/manaflow-ai/cmux/issues/56156).
+    process.env(cmux_config::CONFIG_OVERRIDE, cmux_config::config_path());
+    if matches!(command, Command::Status { .. }) {
+        // The script's own `cmux settings get` reached no app this command was pointed at
+        // (`--app-socket`), and the `cmux` on a GUI app's `PATH` may be none at all.
+        process.env(LIVE_SETTING_ENV, live_setting(global));
     }
     match process.status() {
         Ok(status) => {
@@ -304,10 +412,157 @@ pub(super) fn run(command: &Command) -> i32 {
     }
 }
 
+/// Runs `auto`: one `live-auto` request to the session daemon, which owns the router.
+fn run_auto(global: &GlobalArgs, verb: RustVerb, worktree: Option<&Path>) -> i32 {
+    use super::super::safe_mode::{Answer, ask};
+    let messages = &crate::localization::catalog().app_control.live;
+    let around = || {
+        Process::new("git")
+            .args(["rev-parse", "--show-toplevel"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()))
+    };
+    let tree = match worktree {
+        Some(path) => Some(path.canonicalize().unwrap_or_else(|_| path.to_path_buf())),
+        None => around(),
+    };
+    let op = match verb {
+        RustVerb::Start => "start",
+        RustVerb::Stop => "stop",
+        RustVerb::Status => "status",
+    };
+    if verb == RustVerb::Start && tree.is_none() {
+        eprintln!("{}", messages.no_checkout);
+        return 2;
+    }
+    let mut frame = json!({"id": "cmux-live-auto-1", "cmd": "live-auto", "op": op});
+    // `stop` with no --worktree outside a checkout stops every one.
+    if let Some(tree) = tree.as_ref().filter(|_| verb != RustVerb::Status) {
+        if let Some(map) = frame.as_object_mut() {
+            map.insert("worktree".to_owned(), json!(tree.display().to_string()));
+        }
+    }
+    let answer = match ask(global, frame) {
+        Answer::Ok(answer) => answer,
+        Answer::Refused { code, message } => {
+            eprintln!(
+                "{}",
+                messages.auto_refused.replace("{error}", &format!("{code}: {message}"))
+            );
+            return 1;
+        }
+        Answer::NoDaemon(error) => {
+            eprintln!("{}", messages.auto_no_daemon.replace("{error}", &error));
+            return 1;
+        }
+    };
+    if matches!(global.output, super::super::OutputMode::Json | super::super::OutputMode::JsonLines)
+    {
+        println!("{answer}");
+        return 0;
+    }
+    if global.output == super::super::OutputMode::Quiet {
+        return 0;
+    }
+    for line in auto_lines(&answer, verb) {
+        println!("{line}");
+    }
+    0
+}
+
+/// `live-auto`'s answer as the lines `cmux live auto` prints.
+pub(super) fn auto_lines(answer: &Value, verb: RustVerb) -> Vec<String> {
+    let messages = &crate::localization::catalog().app_control.live;
+    let trees = answer.get("trees").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut lines = Vec::new();
+    if verb == RustVerb::Stop {
+        for tree in answer.get("stopped").and_then(Value::as_array).into_iter().flatten() {
+            lines.push(messages.auto_stopped.replace("{worktree}", tree.as_str().unwrap_or("")));
+        }
+    }
+    if trees.is_empty() {
+        lines.push(messages.auto_not_watching.to_owned());
+        return lines;
+    }
+    let on = |tree: &Value, layer: &str| {
+        tree.get("live").and_then(|live| live.get(layer)).and_then(Value::as_bool) == Some(true)
+    };
+    for tree in &trees {
+        let layers: Vec<&str> =
+            ["web", "rust", "swift"].into_iter().filter(|layer| on(tree, layer)).collect();
+        let number = |key: &str| {
+            tree.get("trigger_ms").and_then(|ms| ms.get(key)).and_then(Value::as_f64).unwrap_or(0.0)
+        };
+        lines.push(
+            messages
+                .auto_watching
+                .replace("{worktree}", tree["worktree"].as_str().unwrap_or(""))
+                .replace(
+                    "{layers}",
+                    &if layers.is_empty() { "-".to_owned() } else { layers.join(", ") },
+                )
+                .replace("{saves}", &tree["saves"].as_u64().unwrap_or(0).to_string())
+                .replace("{p50}", &format!("{:.1}", number("p50")))
+                .replace("{p95}", &format!("{:.1}", number("p95"))),
+        );
+        if let Some(error) = tree["error"].as_str() {
+            lines.push(format!("  {error}"));
+        }
+    }
+    for event in answer.get("recent").and_then(Value::as_array).into_iter().flatten().rev().take(5)
+    {
+        let paths: Vec<&str> =
+            event["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let note = event["error"].as_str().or(event["reason"].as_str()).unwrap_or("");
+        lines.push(format!(
+            "  {} {:.0} ms {}{}{}",
+            event["layer"].as_str().unwrap_or("?"),
+            event["ms"].as_f64().unwrap_or(0.0),
+            paths.join(" "),
+            if note.is_empty() { "" } else { ": " },
+            note
+        ));
+    }
+    lines
+}
+
+/// The cmux Live setting, read here for `status`.
+const LIVE_SETTING: &str = "updates.liveWebReload";
+/// How `status` hands [`LIVE_SETTING`] to [`SCRIPT`]: `true`, `false` or `unknown`.
+const LIVE_SETTING_ENV: &str = "CMUX_LIVE_WEB_RELOAD";
+
+/// [`LIVE_SETTING`] from the app this command reaches (`--app-socket`, `--socket`, else the app
+/// around this CLI or in its environment, as every app command finds it): `true` or `false`, else
+/// `unknown` when no app answered or it answered no boolean.
+fn live_setting(global: &GlobalArgs) -> String {
+    let Ok(mut stream) = super::connect_command(global) else { return "unknown".to_owned() };
+    let answer = super::exchange(
+        &mut stream,
+        "settings.get",
+        json!({ "path": LIVE_SETTING }),
+        super::READ_TIMEOUT,
+    );
+    match answer {
+        Ok(Ok(answer)) => setting_word(&answer),
+        _ => "unknown".to_owned(),
+    }
+}
+
+/// `settings.get`'s answer as the word the script reads.
+pub(super) fn setting_word(answer: &Value) -> String {
+    match answer.get("value") {
+        Some(Value::Bool(on)) => on.to_string(),
+        Some(Value::String(word)) if word == "true" || word == "false" => word.clone(),
+        _ => "unknown".to_owned(),
+    }
+}
+
 /// Runs a `--rust` command: the checkout's [`RUST_SCRIPT`], with this process's terminal.
 fn run_rust(command: &Command) -> i32 {
     let messages = &crate::localization::catalog().app_control.live;
-    let Command::Rust { verb, worktree, build_host, session } = command else {
+    let Command::Rust { verb, worktree, build_host, session, socket } = command else {
         return 2;
     };
     let tree = match worktree {
@@ -351,6 +606,9 @@ fn run_rust(command: &Command) -> i32 {
             if let Some(session) = session {
                 process.args(["--session", session]);
             }
+            if let Some(socket) = socket {
+                process.args(["--socket".as_ref(), socket.as_os_str()]);
+            }
         }
         RustVerb::Stop => {
             process.arg("stop");
@@ -390,6 +648,9 @@ fn run_swift(swift: &Swift) -> i32 {
     }
     if swift.discard {
         args.push("--discard".to_owned());
+    }
+    if swift.fresh {
+        args.push("--fresh".to_owned());
     }
     match swift_process(&tree, &args).status() {
         Ok(status) => status.code().unwrap_or(1),

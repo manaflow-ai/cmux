@@ -20,20 +20,18 @@ Blacksmith macOS last. On an owned Mac a signing job must:
    CLAIM_GATE, inline and unconditional, before the checkout (which holds the
    job token) and every other step. glaeda's hook gives the job's (workflow,
    job) the exclusive class (glaeda SIGNING_JOBS, the same list as
-   SIGNING_JOBS here) and writes GLAEDA_JOB_CLAIM=exclusive and
-   GLAEDA_HOOK_SHA256 (its own sha256); the gate fails on an owned Mac without
-   the claim or with a hook scripts/ci/glaeda-signing-hooks.txt does not list
-   (every listed sha is one glaeda-disk pins, and glaeda's newest pin is
-   listed), read at the run's own commit since no checkout has run yet, and
-   no workflow names a hook sha itself (NoLiteralHookTests); it sets the job's `claim`
+   SIGNING_JOBS here) and writes GLAEDA_JOB_CLAIM=exclusive; the gate fails on
+   an owned Mac without the claim, whichever glaeda hook version wrote it (a
+   hook sha allowlist failed every nightly signing job after each glaeda
+   release; Leo, 2026-11-12: "this kind of [nonsense] should never have been
+   ... put in the first place"); it sets the job's `claim`
    output to owned when it passes there. A step that runs
    scripts/ci/signing-runner-claim.sh (the same check, and it removes a
    signing keychain a killed job left) comes before every step that names a
    secret, and neither the job's nor the workflow's env names a secret;
 3. have a Blacksmith twin, <job>-blacksmith, with the same steps, env,
    outputs and permissions, that signs in the same run when the owned attempt
-   never passed its claim gate (glaeda refused the job, or an unlisted hook
-   admitted it) or, for a job in FALLBACK_ON_FAILURE, failed after it, and
+   never passed its claim gate (glaeda refused the job) or, for a job in FALLBACK_ON_FAILURE, failed after it, and
    that every job reading the signing job's result or
    outputs also needs and reads, so no run fails or goes stale on a refused
    owned Mac;
@@ -46,14 +44,14 @@ serves, so on a shared mini any other job could read it from the environment. It
 does not apply to it. A signing job whose runs-on has no ephemeral route (owned_only: no blacksmith-* or ubuntu-*
 label and no EPHEMERAL_RUNNER_VARIABLES variable, which nightlies never use) runs on an owned Mac however it reaches
 it, so rules 1 to 4 apply to it even when it reads no owned pick. nightly.yml's generate-nightly-deltas held the
-nightly-next Sparkle key on an owned mini beside other jobs (glaeda's isolated class; run 41180899369 on
-cmux14-glaeda-2, 2026-10-31) with no claim gate.
+nightly-next Sparkle key on an owned mini beside other jobs (run 41180899369, 2026-10-31) with no claim gate.
 
 The claim script and the drained-mini pick are tested here too.
 """
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import json
 import os
@@ -62,9 +60,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import urllib.request
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 import yaml
 
@@ -74,19 +71,42 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import signing_runner  # noqa: E402
+import workflow_jobs  # noqa: E402
 import test_ci_signing_keychain_is_deleted_before_bundle_code as keychain_guard  # noqa: E402
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 # The jobs glaeda's job-started hook admits as the exclusive class (glaeda scripts/glaeda-cmux-runner-hook
 # SIGNING_JOBS). A signing job routed to owned Macs must be one of them, so a new one is added there too.
-SIGNING_JOBS = {
-    ("nightly.yml", "build-sign-notarize-nightly"), ("nightly.yml", "recover-nightly-next-notarization"),
-    ("nightly.yml", "generate-nightly-deltas"),
-    ("nightly.yml", "publish-nightly"), ("nightly.yml", "publish-nightly-next-github"),
-    # Short secret jobs that ran on GitHub-hosted Ubuntu until glaeda's SIGNING_JOBS admitted them.
-    ("nightly.yml", "keep-published-dsyms"), ("nightly.yml", "republish-nightly-deltas"),
-    ("release.yml", "build-sign-notarize"), ("repair-v0-64-25-helper-rpaths.yml", "repair"),
-    ("cmux-next-dev-daily.yml", "sign"),
-}
+# signing_runner.SIGNING_JOBS is the one copy (its cap counts these jobs by display name); this is it as
+# (workflow, job id). OwnedPickClassificationTests fails on a job that reads the owned pick and is not in it.
+
+
+def picker_signing_jobs() -> tuple[set[tuple[str, str]], list[str]]:
+    """signing_runner.SIGNING_JOBS as (workflow, job id), and each display name that names no job or more than one.
+
+    A display name is the job's `name:` or its id, before any matrix suffix (" (...)"), as owned_signing_jobs()
+    compares it with a live job's name."""
+    found, unresolved = set(), []
+    for workflow, names in signing_runner.SIGNING_JOBS.items():
+        path = WORKFLOWS / workflow
+        jobs = workflow_jobs.jobs(path) if path.is_file() else {}
+        for name in names:
+            ids = [job_id for job_id, job in jobs.items() if isinstance(job, dict)
+                   and str(job.get("name") or job_id).split(" (", 1)[0] == name]
+            if len(ids) == 1:
+                found.add((workflow, ids[0]))
+            else:
+                unresolved.append(f"{workflow} {name!r}: names {len(ids)} jobs, not 1")
+    return found, unresolved
+
+
+SIGNING_JOBS, UNRESOLVED_SIGNING_JOBS = picker_signing_jobs()
 # glaeda's exclusive class, word for word (glaeda scripts/glaeda-cmux-runner-hook SIGNING_JOBS): the jobs above
 # and nightly.yml's promote-nightly-next, which holds the release App key, makes no keychain and so is not a
 # signing job here (signing_job()), yet takes a whole owned Mac under its promotion lease
@@ -94,50 +114,42 @@ SIGNING_JOBS = {
 # GlaedaExclusiveClassTests holds the gate, the claim script and the secret order for the extra entry, and the
 # keychain guard's rule 7a reads this list: a job glaeda holds the whole mini for may fall back to an owned route.
 # promote-nightly-next-acked (retired, if: false) takes promote-nightly-next's route and claim the same way.
-GLAEDA_EXCLUSIVE_JOBS = SIGNING_JOBS | {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked")}
+# nightly-next-hedge (glaeda NIGHTLY_NEXT_HEDGE) left signing_runner.SIGNING_JOBS on 2026-12-09 (it signs nothing and
+# holds no secret), but nightly.yml still routes it to glaeda-trusted-next-signing behind the claim gate and the
+# publication-tooling claim, and glaeda still gives it the whole mini; GlaedaExclusiveClassTests holds it to that.
+GLAEDA_EXCLUSIVE_JOBS = SIGNING_JOBS | {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked"),
+                                        ("nightly.yml", "nightly-next-hedge")}
 OWNED_PICKER = "scripts/ci/signing_runner.py"
 BLACKSMITH_PICKER = "scripts/ci/nightly_sign_runner.py"
+# nightly-next-one's signer pick (docs/ci/nightly-workflow-notes.md#note-33): a pin of the signer label plus one signer
+# runner's label, or the signer label alone; read like OWNED_PICKER's owned output (test_the_signer_pick_never_widens).
+SIGNER_PICKER = "scripts/ci/nightly_next_signer_pick.py"
 CLAIM = "scripts/ci/signing-runner-claim.sh"
 CLAIM_GATE_NAME = "Hold the whole Mac before any credential"
 CLAIM_GATE_ID = "claim-gate"
-# The glaeda hooks whose claim the signing jobs accept: one sha256 per line, then a note.
-SIGNING_HOOKS_FILE = ROOT / "scripts/ci/glaeda-signing-hooks.txt"
-SIGNING_HOOKS = [line.split()[0] for line in SIGNING_HOOKS_FILE.read_text().splitlines()
-                 if line.strip() and not line.startswith("#")]
-# glaeda's drain allowlist, every hook sha it ever pinned, oldest first; FIRST_SIGNING_HOOK is the first hook that waits
-# out an earlier job's leftover processes (glaeda #1738), so nothing older may be listed.
-GLAEDA_DISK_URL = "https://raw.githubusercontent.com/teamleaderleo/glaeda/main/scripts/glaeda-disk"
-FIRST_SIGNING_HOOK = "2695209c13db5fe7514daf76d3e8e547b9569ad9a545225e52f7e07dd83d69e4"
+# The claim script's refusal and hold lines. cmux-infra's ci-stable copy (what CI runs, RFD 0284) says "its signing
+# slot" where this tree's copy says "the whole mini"; both name the refusal and the exclusive claim, nothing weaker.
+CLAIM_REFUSED = r"did not give the job (?:the whole mini|its signing slot)\b"
+CLAIM_HELD = r"holds the (?:whole mini|signing slot) \(GLAEDA_JOB_CLAIM=exclusive\)"
 # The first step of an owned-routed signing job, word for word: it needs no checkout.
 CLAIM_GATE = f"""owned=""
 case "${{RUNNER_NAME:-}}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
-if [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
+if [ "${{RUNNER_OS:-}}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
 if [ -n "$owned" ]; then
   if [ "${{GLAEDA_JOB_CLAIM:-}}" != exclusive ]; then
     echo "::error title=Signing runner::This owned Mac did not give the job the whole mini; this run's Blacksmith job signs instead."
-    exit 1
-  fi
-  hooks=$(curl -fsS --proto '=https' --retry 3 --max-time 20 \\
-    "https://raw.githubusercontent.com/${{GITHUB_REPOSITORY}}/${{GITHUB_SHA}}/scripts/ci/glaeda-signing-hooks.txt") || hooks=""
-  hook="${{GLAEDA_HOOK_SHA256:-}}"
-  listed=""
-  if [[ "$hook" =~ ^[0-9a-f]{{64}}$ ]]; then
-    while read -r sha _; do if [ "$sha" = "$hook" ]; then listed=1; fi; done <<< "$hooks"
-  fi
-  if [ -z "$listed" ]; then
-    echo "::error title=Signing runner::glaeda hook ${{hook:-unnamed}} is not one scripts/ci/glaeda-signing-hooks.txt lists; this run's Blacksmith job signs instead."
     exit 1
   fi
   echo "claim=owned" >> "$GITHUB_OUTPUT"
 fi
 """
 # A nightly signing job has no Blacksmith twin (NIGHTLY_WORKFLOW, test_ci_nightly_off_blacksmith): its gate says a
-# refusal fails the job instead. Only the two refusal messages differ from CLAIM_GATE.
+# refusal fails the job instead. Only the refusal message differs from CLAIM_GATE.
 NIGHTLY_CLAIM_GATE = (CLAIM_GATE
                       .replace("whole mini; this run's Blacksmith job signs instead.",
                                "whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
-                      .replace("lists; this run's Blacksmith job signs instead.",
-                               "lists, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith."))
+                      # nightly-next-one holds the reserved class (its units, no compile guest's): glaeda#3258.
+                      .replace('!= exclusive ]; then', '!= exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then'))
 TWIN_SUFFIX = "-blacksmith"
 # A picker output that is its own attempt number, which a signing job compares with github.run_attempt.
 ATTEMPT_OUTPUT = "${{ github.run_attempt }}"
@@ -146,8 +158,8 @@ ATTEMPT_OUTPUT = "${{ github.run_attempt }}"
 # step; signed_ok (true only when every step passed) says, unless the old feed already had the build (skip) or Apple
 # already holds its submission (pending: a second signer would submit it again). On
 # 2026-10-29 it failed codesign on a mini after its claim (errSecInternalComponent) and, its twin skipped, the run
-# published nothing to the old feed. The other twins sign only after a refused claim: release and the v0.64.25 repair
-# publish from inside the signing job, so a second signer after a failed one could publish twice.
+# published nothing to the old feed. The other twins sign only after a refused claim: release publishes
+# from inside the signing job, so a second signer after a failed one could publish twice.
 FALLBACK_ON_FAILURE: dict[tuple[str, str], str] = {}
 # Nightly workflows have no Blacksmith twin at all (twin_failures).
 NIGHTLY_WORKFLOW = re.compile(r"nightly|notarization")
@@ -156,8 +168,6 @@ NIGHTLY_WORKFLOW = re.compile(r"nightly|notarization")
 def claim_gate_for(workflow: str) -> str:
     """The claim gate a signing job of `workflow` starts with, word for word."""
     return NIGHTLY_CLAIM_GATE if NIGHTLY_WORKFLOW.search(workflow) else CLAIM_GATE
-# The hook from before the leftover-process check (glaeda before #1738): the gate refuses it.
-OLD_HOOK = "fb0442d31e23f01326118b7d6be2effd0ba91bff9a0b59c62016c39bc23116da"
 NEEDS_OUTPUT = re.compile(r"needs\.([\w-]+)\.outputs\.([\w-]+)")
 STEP_OUTPUT = re.compile(r"steps\.([\w-]+)\.outputs\.")
 KEYCHAIN_DELETE = re.compile(r"signing-keychain\.sh\s+delete\b")
@@ -173,8 +183,29 @@ DYNAMIC_INDEX = re.compile(r"\b(?:secrets|needs|outputs)\s*\[")
 REF_CONDITION = re.compile(r"\bgithub\.ref(?:_name)?\b")
 AFTER_STEP = re.compile(r"^\s*steps\.([\w-]+)\.outcome\s*==\s*'failure'\s*$")
 RUNS_AFTER_FAILURE = keychain_guard.runs_after_failure
-# A Sparkle EdDSA private key (SPARKLE_PRIVATE_KEY, NIGHTLY_SPARKLE_PRIVATE_KEY, SPARKLE_NEXT_PRIVATE_KEY, ...).
-SPARKLE_KEY = re.compile(r"secrets\.\w*SPARKLE\w*PRIVATE_KEY", re.IGNORECASE)
+# `== 'success'` is the stricter form of `!= 'skipped'`: step X ran and passed (nightly-next-one's release of the source
+# reservation runs only after its adoption, which runs only after the publication-tooling claim).
+AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*(?:!=\s*'skipped'|==\s*'success')")
+# A Sparkle EdDSA private key (SPARKLE_PRIVATE_KEY, NIGHTLY_SPARKLE_PRIVATE_KEY, SPARKLE_NEXT_PRIVATE_KEY, ...),
+# as a secret name tests/workflow_jobs.py reads in any form.
+SPARKLE_KEY = re.compile(r"\w*SPARKLE\w*PRIVATE_KEY")
+
+
+# #78289: most nightly.yml jobs read this one to fetch cmux-infra's scripts/ci at its ci-stable ref. It reads that one
+# private repo and nothing else, so it is no signing or routing secret and holds no step to a trusted ref.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN'})
+
+
+def reads_any_secret(value: Any) -> bool:
+    """value names a secret in any form (tests/workflow_jobs.py: secrets.X, secrets['X'], any case, toJSON(secrets)),
+    other than the read-only ones."""
+    # The live-ref overlay's read-only token on cmux-infra's scripts/ci (cmux/live_ref_steps.py, #78289) is no credential.
+    return bool(workflow_jobs.secret_names(value) - READ_ONLY_SECRETS)
+
+
+def reads_sparkle_key(value: Any) -> bool:
+    names = workflow_jobs.secret_names(value)
+    return workflow_jobs.ALL_SECRETS in names or any(SPARKLE_KEY.fullmatch(name) for name in names)
 # A fork's own runner (`github.repository_owner != 'manaflow-ai' && 'macos-26' ||`): never this repository's.
 FORK_ROUTE = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'[^']*'\s*\|\|")
 LABEL_LITERAL = re.compile(r"'([^']*)'")
@@ -184,6 +215,9 @@ def dotted(value: Any) -> Any:
     """value with every literal index (['x'] or [\"x\"]) in its expressions written as .x."""
     if isinstance(value, str):
         return LITERAL_INDEX.sub(lambda m: "." + (m.group(1) or m.group(2)), value)
+    if isinstance(value, workflow_jobs.Job):
+        return workflow_jobs.Job({dotted(key): dotted(item) for key, item in value.items()}, dotted(value.inherited_env),
+                                 value.document)
     if isinstance(value, dict):
         return {dotted(key): dotted(item) for key, item in value.items()}
     if isinstance(value, list):
@@ -191,12 +225,17 @@ def dotted(value: Any) -> Any:
     return value
 
 
+def runs_on_text(job: dict) -> str | None:
+    """The job's runs-on as written, one line per matrix cell (workflow_jobs.runs_on_cells; "" when it has none), with
+    literal indexes in dot form. None when a matrix value nothing resolves names the runner: the caller fails on it."""
+    cells = workflow_jobs.runs_on_cells(job)
+    return None if cells is None else dotted("\n".join(cells))
+
+
 def workflows() -> dict[str, dict]:
     out = {}
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if isinstance(document, dict):
-            out[path.name] = document
+        out[path.name] = workflow_jobs.document(path)
     return out
 
 
@@ -204,12 +243,12 @@ def keychain_job(job: dict) -> bool:
     """A job that holds the Developer ID certificate or makes a signing keychain."""
     text = json.dumps(keychain_guard.inline_step_scripts(job))
     return "APPLE_CERTIFICATE_BASE64" in text or bool(keychain_guard.CREATE.search(text)) or any(
-        script in text for script in keychain_guard.SCRIPT_MADE_KEYCHAINS.values())
+        script in text for script in keychain_guard.KEYCHAIN_MAKING_SCRIPTS)
 
 
 def signing_job(job: dict) -> bool:
-    """A keychain job, or a job that holds a Sparkle private key (read in dot form, after dotted())."""
-    return keychain_job(job) or bool(SPARKLE_KEY.search(json.dumps(keychain_guard.inline_step_scripts(job))))
+    """A keychain job, or a job that holds a Sparkle private key."""
+    return keychain_job(job) or reads_sparkle_key(keychain_guard.inline_step_scripts(job))
 
 
 def owned_only(runs_on: str) -> bool:
@@ -244,7 +283,7 @@ def picker_ref_failures(name: str, job: dict) -> list[str]:
         after = AFTER_STEP.match(condition)
         if REF_CONDITION.search(condition) or (after and after.group(1) in pinned):
             pinned.add(str(step.get("id")))
-        elif "secrets." in json.dumps(step):
+        elif reads_any_secret(step):
             failures.append(f"picker {name} step {index} names a secret on any ref; its if must name the trusted ref "
                             "(github.ref or github.ref_name)")
     return failures
@@ -258,7 +297,10 @@ def picker_scripts(jobs: dict, needed: str, output: str) -> list[str]:
     found = []
     for step_id in dict.fromkeys(STEP_OUTPUT.findall(value)):
         run = steps.get(step_id, "")
-        if OWNED_PICKER in run:  # its `owned` output names a mini; `runner` and `alternate` are nightly_sign_runner's
+        if SIGNER_PICKER in run:
+            found.append(SIGNER_PICKER if re.search(rf"steps\.{re.escape(step_id)}\.outputs\.pin\b", value)
+                         else f"steps.{step_id} ({run.strip()[:60]})")
+        elif OWNED_PICKER in run:  # its `owned` output names a mini; `runner` and `alternate` are nightly_sign_runner's
             owned = re.search(rf"steps\.{re.escape(step_id)}\.outputs\.owned(?:_pool)?\b", value) is not None
             found.append(OWNED_PICKER if owned else BLACKSMITH_PICKER)
         else:
@@ -301,7 +343,10 @@ def twin_failures(jobs: dict, name: str, owned_reads: list[str], workflow: str =
     for key in ("steps", "env", "outputs", "permissions", "environment", "concurrency", "continue-on-error"):
         if twin.get(key) != job.get(key):
             failures.append(f"{twin_name} must have the same {key} as {name} (a YAML alias of it)")
-    runs_on = str(twin.get("runs-on", ""))
+    runs_on = runs_on_text(twin)
+    if runs_on is None:
+        failures.append(f"{twin_name} runs-on has a matrix value nothing resolves; it must take Blacksmith only")
+        runs_on = ""
     if any(read.split(".outputs.")[0] + ".outputs." + read.split(".outputs.")[1] in runs_on for read in owned_reads):
         failures.append(f"{twin_name} runs-on reads the owned pick; it must take Blacksmith only")
     needs = twin.get("needs") or []
@@ -311,7 +356,7 @@ def twin_failures(jobs: dict, name: str, owned_reads: list[str], workflow: str =
     if own != ([first] if isinstance(first, str) else list(first)):
         failures.append(f"{twin_name} needs must be {name}'s needs, then {name}")
     condition = re.sub(r"\s+", " ", str(twin.get("if", "")))
-    runs_on_job = str(job.get("runs-on", ""))
+    runs_on_job = runs_on_text(job) or ""  # check() fails a job whose matrix runner nothing resolves before this
     for read in owned_reads:
         refused = f"needs.{name}.outputs.claim != 'owned'"
         # The twin's attempt clause is the one the signing job's runs-on uses (the first form, if it uses none).
@@ -356,14 +401,18 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             if not isinstance(job, dict) or not signing_job(job):
                 continue
             label = f"{workflow} {name}"
-            runs_on = str(job.get("runs-on", ""))
+            runs_on = runs_on_text(job)
+            if runs_on is None:
+                if workflow_jobs.audited_matrix(workflow, name) is None:
+                    failures.append(f"{label}: runs-on has a matrix value nothing resolves")
+                continue
             owned_reads = []
             for needed, output in dict.fromkeys(NEEDS_OUTPUT.findall(runs_on)):
                 if str(((jobs.get(needed) or {}).get("outputs") or {}).get(output, "")).strip() == ATTEMPT_OUTPUT:
                     continue  # the picker's own attempt number (attempt_clauses()), not a runner label
                 scripts = picker_scripts(jobs, needed, output)
                 for script in scripts:
-                    if script == OWNED_PICKER:
+                    if script in (OWNED_PICKER, SIGNER_PICKER):
                         owned_reads.append(f"needs.{needed}.outputs.{output}")
                     elif script != BLACKSMITH_PICKER:
                         failures.append(f"{label}: runs-on reads needs.{needed}.outputs.{output}, from {script}; a "
@@ -388,10 +437,17 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
                                              re.escape(read), runs_on) for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read}"
                 else:
-                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*" + re.escape(read)
+                    guard_expression = read
+                    guard_pattern = re.escape(read)
+                    if read == "needs.pick-nightly-next-signer.outputs.pin":
+                        prefix = """'["glaeda-trusted-next-signing",'"""
+                        guard_expression = f"startsWith({read}, {prefix})"
+                        guard_pattern = rf"startsWith\(\s*{re.escape(read)}\s*,\s*{re.escape(prefix)}\s*\)"
+                        clauses = [clause for clause in clauses if clause != "github.run_attempt == 1"]
+                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*" + guard_pattern
                                              + r"\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
                                    for clause in clauses)
-                    route_shape = f"{' or '.join(clauses)} && {read} && fromJSON({read})"
+                    route_shape = f"{' or '.join(clauses)} && {guard_expression} && fromJSON({read})"
                 if not route_ok:
                     failures.append(f"{label}: reads {read} other than as `{route_shape}`, so a re-run could stay on the fleet")
             steps = [step for step in keychain_guard.inline_step_scripts(job).get("steps") or []
@@ -413,7 +469,7 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             # command set rule 7a uses, so no comment, echo, conditional or chained form stands in for it.
             claim = next((index for index, step in enumerate(steps)
                           if keychain_guard.runs_the_claim_script(step, job)), None)
-            first_secret = next((index for index, step in enumerate(steps) if "secrets." in json.dumps(step)), None)
+            first_secret = next((index for index, step in enumerate(steps) if reads_any_secret(step)), None)
             if claim is None:
                 failures.append(f"{label}: routed to owned Macs without a step that runs {CLAIM}")
             elif first_secret is not None and first_secret <= claim:  # the claim step's own env is set before it runs
@@ -423,13 +479,21 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
                 # source artifact); the unconditional first-step gate is what fails the job without the claim.
                 if str(steps[claim].get("continue-on-error", "false")) != "false":
                     failures.append(f"{label}: the claim step must fail the job (no continue-on-error)")
+                # `always() && steps.X.outcome != 'skipped'` runs only when step X ran: an X after the claim whose own
+                # `if` cannot run after a failure (nightly-next-one's publish lease) never ran after a failed claim.
+                ran_after_claim = {str(step.get("id")) for step in steps[claim + 1:]
+                                   if step.get("id") and not RUNS_AFTER_FAILURE(step.get("if"))}
                 for index, step in enumerate(steps, 0):
-                    if "secrets." in json.dumps(step) and RUNS_AFTER_FAILURE(step.get("if")):
+                    after = AFTER_STEP_RAN.fullmatch(str(step.get("if", "")).strip())
+                    if after and after.group(1) in ran_after_claim:
+                        continue
+                    if reads_any_secret(step) and RUNS_AFTER_FAILURE(step.get("if")):
                         failures.append(f"{label}: step {index} names a secret and runs after a failed claim "
                                         f"(if: {step.get('if')})")
-            if "secrets." in json.dumps(job.get("env") or {}):
+            # The job's own env layer (effective_env with no workflow layer); the workflow's is the next check.
+            if reads_any_secret(workflow_jobs.effective_env({}, job)):
                 failures.append(f"{label}: job-level env names a secret, which every step (the claim's too) holds")
-            if "secrets." in json.dumps(document.get("env") or {}):
+            if reads_any_secret(document.get("env") or {}):
                 failures.append(f"{label}: workflow-level env names a secret, which every step (the claim's too) holds")
             text = json.dumps(steps)
             if "security import" in text:
@@ -442,11 +506,145 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
     return failures, owned_jobs
 
 
+
+# Jobs with an exclusive-class trait (exclusive_trait()) that glaeda's exclusive class rightly leaves out, each with
+# why. Everything else with the trait is in GLAEDA_EXCLUSIVE_JOBS, so a job split out or added with the claim gate,
+# the claim script or a signing secret on an owned route is classified when it lands, not after it signs.
+EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
+    ("cmux-next-dev-daily.yml", "sign-blacksmith"):
+        "sign's Blacksmith twin (rule 3): the same steps, so the same gate, on Blacksmith labels only",
+    ("cmux-tui-team-signed.yml", "sign"):
+        "signs the Team-signed tree on a literal Blacksmith label only (keychain rule 7); no route reaches an owned Mac",
+    ("cmux-tui-team-signed.yml", "sign-helper"):
+        "signs the Screen Sharing helper on sign's literal Blacksmith label only (cmux#47936); no route reaches an owned Mac",
+    ("release.yml", "build-sign-notarize-blacksmith"):
+        "build-sign-notarize's Blacksmith twin (rule 3): the same steps, so the same gate, on Blacksmith labels only",
+    # The one entry that may keep an owned route: the keychain guard's rule 7b proves it (GATED_SECRET_JOBS).
+    ("stable-next.yml", "sign"):
+        "rule 7b (keychain guard GATED_SECRET_JOBS): it reads its signing secrets only when SIGN is developer-id, "
+        "and that condition picks the ephemeral Blacksmith macOS pool (fromJSON(vars.RUNNER_POOLS).macos_26); its owned "
+        "route runs the ad-hoc dry run with no key",
+}
+# Jobs that read signing_runner.py's owned pick and are not counted by its cap (signing_runner.SIGNING_JOBS), each
+# with why. None: every owned pick a job takes is a mini held whole, which MAX_OWNED_SIGNING must count.
+# verify-recovered-nightly-next was the one entry (found here 2026-11-10, reported, not fixed): it read the recovery
+# signer's pin, and glaeda admits only signing jobs on a signing mini, so it was refused and no recovered build ever
+# published (ask-2f54cdc7fc, run 43224144950). A secret-free job reads the verify pick, never a signer's pin.
+OWNED_PICK_EXEMPT: dict[tuple[str, str], str] = {}
+# Steps that name the claim script but are not the claim, word for word (cmux#79019): nightly-next-one's early claim
+# runs before any checkout, so on an owned Mac the script is not on disk and it only echoes; the claim gate (step 1)
+# already holds the Mac and the publication-tooling claim (a CLAIM_COMMANDS line) runs the script before any secret.
+# It never satisfies rule 7a (runs_the_claim_script stays false).
+NOT_A_CLAIM: dict[tuple[str, str], str] = {
+    ("nightly.yml", "nightly-next-one"):
+        'if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh\n'
+        'else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs '
+        'the script"; fi',
+}
+def owned_pick_reads(jobs: dict, runs_on: str) -> list[str]:
+    """Each needs.<picker>.outputs.<x> in runs_on that is OWNED_PICKER's owned output (an owned mini's pin)."""
+    reads = []
+    for needed, output in dict.fromkeys(NEEDS_OUTPUT.findall(runs_on)):
+        if str(((jobs.get(needed) or {}).get("outputs") or {}).get(output, "")).strip() == ATTEMPT_OUTPUT:
+            continue
+        if {OWNED_PICKER, SIGNER_PICKER} & set(picker_scripts(jobs, needed, output)):
+            reads.append(f"needs.{needed}.outputs.{output}")
+    return reads
+
+
+def owned_route(jobs: dict, job: dict) -> bool:
+    """runs-on can put the job on an owned Mac: an owned pick, an owned pool variable that gives the label
+    (keychain_guard.OWNED_ROUTE_VARIABLES), a literal glaeda-* label, or no ephemeral route at all (owned_only())."""
+    runs_on = runs_on_text(job)
+    if runs_on is None:  # a matrix runner nothing resolves may be an owned Mac
+        return True
+    if owned_pick_reads(jobs, runs_on) or owned_only(runs_on):
+        return True
+    text = keychain_guard.strip_literal_selectors(FORK_ROUTE.sub("", runs_on))
+    # RFD 0185 (#61222): the owned minis also carry the unified mac-* labels (mac-gui, mac-nightly, ...).
+    if any(label.startswith(("glaeda-", "mac-")) for label in LABEL_LITERAL.findall(text)):
+        return True
+    return any(keychain_guard.owned_label(text, match) for match in keychain_guard.RUNNER_VARIABLE.finditer(text))
+
+
+def exclusive_trait(jobs: dict, job: dict) -> str:
+    """Why glaeda must give this job the whole mini, or "": it carries the claim gate, runs the claim script, or
+    holds a signing secret (a keychain, a Sparkle key or any keychain_guard.signing_secret()) on a route to an owned Mac."""
+    steps = [step for step in keychain_guard.inline_step_scripts(job).get("steps") or [] if isinstance(step, dict)]
+    if any(str(step.get("id", "")) == CLAIM_GATE_ID for step in steps):
+        return f"carries the claim gate ({CLAIM_GATE_ID})"
+    if any(str(step.get("run", "")).strip() in keychain_guard.CLAIM_COMMANDS for step in steps):
+        return f"runs {CLAIM}"
+    if ((signing_job(job) or keychain_guard.signing_secret(job))
+            and owned_route(jobs, job)):
+        return "holds a signing secret on a route to an owned Mac"
+    return ""
+
+
+def workflow_needs(job: dict) -> list[str]:
+    needs = job.get("needs") or []
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int, int]:
+    """Every job with exclusive_trait() is in GLAEDA_EXCLUSIVE_JOBS or EXCLUSIVE_EXEMPT, and every job that reads
+    the owned pick is in SIGNING_JOBS (signing_runner's cap) or OWNED_PICK_EXEMPT; each exempt entry is a job that
+    has the trait and, for EXCLUSIVE_EXEMPT, no route to an owned Mac. Returns the failures and how many jobs have
+    each trait, so an empty scan cannot pass."""
+    failures: list[str] = []
+    exclusive = picked = 0
+    seen: set[tuple[str, str]] = set()
+    for workflow, document in documents.items():
+        jobs = dotted(document).get("jobs") or {}
+        for name, job in jobs.items():
+            if not isinstance(job, dict):
+                continue
+            key, label = (workflow, name), f"{workflow} {name}"
+            runs_on = runs_on_text(job)
+            if runs_on is None:
+                if workflow_jobs.audited_matrix(workflow, name) is not None:
+                    continue
+                # A runner nothing resolves may be an owned Mac (owned_route() counts it so, so a trait job must be
+                # listed) and may be an owned pick: a job that needs an owned picker is named.
+                if any(OWNED_PICKER in str(step.get("run", "")) for needed in workflow_needs(job)
+                       for step in (jobs.get(needed) or {}).get("steps") or [] if isinstance(step, dict)):
+                    failures.append(f"{label}: runs-on has a matrix value nothing resolves, and it needs "
+                                    f"{OWNED_PICKER}'s job, so it may read the owned pick")
+            trait = exclusive_trait(jobs, job)
+            reads = owned_pick_reads(jobs, runs_on or "")
+            exclusive += bool(trait)
+            picked += bool(reads)
+            if key in EXCLUSIVE_EXEMPT:
+                seen.add(key)
+                if key in GLAEDA_EXCLUSIVE_JOBS:
+                    failures.append(f"{label}: both in GLAEDA_EXCLUSIVE_JOBS and EXCLUSIVE_EXEMPT")
+                elif owned_route(jobs, job) and key not in keychain_guard.GATED_SECRET_JOBS:
+                    failures.append(f"{label}: in EXCLUSIVE_EXEMPT ({EXCLUSIVE_EXEMPT[key]}) but its runs-on can "
+                                    "reach an owned Mac, where glaeda would not give it the whole mini, and rule 7b "
+                                    "(GATED_SECRET_JOBS) does not prove it")
+                elif not trait:
+                    failures.append(f"{label}: in EXCLUSIVE_EXEMPT but has no exclusive-class trait; drop the entry")
+            elif trait and key not in GLAEDA_EXCLUSIVE_JOBS:
+                failures.append(f"{label}: {trait} but is not in GLAEDA_EXCLUSIVE_JOBS (add it there and to glaeda's "
+                                "SIGNING_JOBS) or EXCLUSIVE_EXEMPT with a reason")
+            if key in OWNED_PICK_EXEMPT:
+                seen.add(key)
+                if not reads:
+                    failures.append(f"{label}: in OWNED_PICK_EXEMPT but reads no owned pick; drop the entry")
+            elif reads and key not in SIGNING_JOBS:
+                failures.append(f"{label}: reads {OWNED_PICKER}'s owned pick ({', '.join(reads)}) but is not in "
+                                "signing_runner.SIGNING_JOBS, so MAX_OWNED_SIGNING never counts the mini it holds; "
+                                "add it there or to OWNED_PICK_EXEMPT with a reason")
+    for key in sorted((set(EXCLUSIVE_EXEMPT) | set(OWNED_PICK_EXEMPT)) - seen):
+        failures.append(f"{key[0]} {key[1]}: exempt, but no such job")
+    return failures, exclusive, picked
+
 def paired(picker: dict, name: str, job: dict) -> dict:
     """The jobs of a workflow with picker `pick`, the owned-routed signing job `name` and its Blacksmith twin."""
-    twin = {**job, "runs-on": "blacksmith-6vcpu-macos-26", "needs": [*job.get("needs", []), name],
-            "if": f"!cancelled() && github.run_attempt == 1 && needs.pick.outputs.owned != '' && needs.{name}.result != "
-                  f"'skipped' && needs.{name}.result != 'cancelled' && needs.{name}.outputs.claim != 'owned'"}
+    twin = workflow_jobs.copy_job(job, {
+        "runs-on": "blacksmith-6vcpu-macos-26", "needs": [*job.get("needs", []), name],
+        "if": f"!cancelled() && github.run_attempt == 1 && needs.pick.outputs.owned != '' && needs.{name}.result != "
+              f"'skipped' && needs.{name}.result != 'cancelled' && needs.{name}.outputs.claim != 'owned'"})
     return {"pick": picker, name: job, name + TWIN_SUFFIX: twin}
 
 
@@ -467,13 +665,13 @@ def started(job: str, seconds_ago: float) -> dict:
 
 class SigningOwnedMacTests(unittest.TestCase):
     def test_owned_pool_label_drops_the_runner_pin(self) -> None:
-        self.assertEqual(signing_runner.owned_pool_label('["glaeda-nightly-std-xcode-26.6", "glaeda-runner-cmux12-glaeda-nightly"]'),
+        self.assertEqual(signing_runner.owned_pool_label('["glaeda-nightly-std-xcode-26.6", "glaeda-runner-cmux72-glaeda-nightly"]'),
                          "glaeda-nightly-std-xcode-26.6")
         self.assertEqual(signing_runner.owned_pool_label(""), "")
         self.assertEqual(signing_runner.owned_pool_label("not-json"), "")
 
     def test_publication_pool_output_fails_closed_without_controller_evidence(self) -> None:
-        runners = [runner("cmux12-glaeda", [SIDE])]
+        runners = [runner("cmux72-glaeda", [SIDE])]
         env = {"ENABLED": "1", "GITHUB_RUN_ATTEMPT": "1", "ROUTE_TOKEN": "t", "SNAPSHOT_TOKEN": "t",
                "GITHUB_REPOSITORY": "manaflow-ai/cmux", "OWNED_LABELS": SIDE}
         with tempfile.TemporaryDirectory() as tmp:
@@ -483,6 +681,40 @@ class SigningOwnedMacTests(unittest.TestCase):
                                 lambda token, repo: {}, NOW)
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(values["owned_pool"], "")
+
+    def test_the_signer_pick_never_widens(self) -> None:
+        """nightly-next-one reads SIGNER_PICKER's pin like an owned pick: whatever the census and holders say, the pin
+        starts with the signer label and adds at most one runner label of a runner carrying it."""
+        import random
+        import nightly_next_signer_pick as picker  # scripts/ci, on sys.path above
+        rng = random.Random(17011)
+        names = ["cmux75-glaeda", "cmux75-glaeda-1", "cloud-mac-1-glaeda", "cloud-mac-1-glaeda-1", "cloud-mac-2-glaeda",
+                 "cmux67-mini-glaeda", "cmux75-glaeda-nightly-only-4"]
+        for _ in range(500):
+            runners = []
+            for index, name in enumerate(names):
+                labels = [{"name": f"glaeda-runner-{name}"}]
+                if rng.random() < 0.7:
+                    labels.append({"name": signing_runner.SIGNER_LABEL})
+                runners.append({"id": index + 1, "name": name, "status": rng.choice(("online", "offline")),
+                                "busy": rng.random() < 0.5, "labels": labels})
+            holders = [{"name": "nightly-next-one", "status": rng.choice(("queued", "pending", "in_progress")),
+                        "runner_name": rng.choice(["", *names]),
+                        "labels": [signing_runner.SIGNER_LABEL, f"glaeda-runner-{rng.choice(names)}"]}
+                       for _ in range(rng.randint(0, 3))]
+            host, pin, _ = picker.pick(runners, holders)
+            labels = json.loads(pin)
+            # Any host whose runner carries the signer label (the census decides, not a host list), or the fallback.
+            signer_hosts = {signing_runner.member(r["name"]) for r in runners
+                            if signing_runner.SIGNER_LABEL in {label["name"] for label in r["labels"]}}
+            self.assertIn(host, signer_hosts | {picker.FALLBACK_HOST})
+            self.assertEqual(labels[0], signing_runner.SIGNER_LABEL)
+            self.assertLessEqual(len(labels), 2)
+            if len(labels) == 2:
+                carrier = next(r for r in runners if f"glaeda-runner-{r['name']}" == labels[1])
+                self.assertIn(signing_runner.SIGNER_LABEL, {label["name"] for label in carrier["labels"]})
+                self.assertEqual(carrier["status"], "online")
+                self.assertTrue(carrier["name"].startswith(host + "-glaeda"))
 
     def test_workflows(self) -> None:
         failures, owned_jobs = check(workflows())
@@ -537,14 +769,14 @@ class SigningOwnedMacTests(unittest.TestCase):
             "no Blacksmith twin": {k: v for k, v in both.items() if k != twin_name},
             "must carry claim": {**both, "build-sign-notarize": {**good, "outputs": {}}},
             "must have the same steps": {**both, twin_name: {**both[twin_name], "steps": good["steps"][1:]}},
-            "must take Blacksmith only": {**both, twin_name: {**both[twin_name], "runs-on": good["runs-on"]}},
+            "must take Blacksmith only": {**both, twin_name: {**both[twin_name], "runs-on": workflow_jobs.single_runs_on(good)}},
             "if must be exactly": {**both, twin_name: {**both[twin_name], "if": "always()"}},
             "needs must be": {**both, twin_name: {**both[twin_name], "needs": ["pick"]}},
-            "but not build-sign-notarize-blacksmith": {**both, "publish": {**reader, "needs": ["build-sign-notarize"]}},
-            "without the twin first": {**both, "publish": {**reader, "if": "!cancelled() && "
-                                                           "needs.build-sign-notarize.outputs.claim != ''"}},
-            "has no status check": {**both, "publish": {**reader, "if": "(needs.build-sign-notarize-blacksmith.outputs."
-                                                        "claim || needs.build-sign-notarize.outputs.claim) != ''"}},
+            "but not build-sign-notarize-blacksmith": {**both, "publish": workflow_jobs.copy_job(reader, {"needs": ["build-sign-notarize"]})},
+            "without the twin first": {**both, "publish": workflow_jobs.copy_job(reader, {"if": "!cancelled() && "
+                                                           "needs.build-sign-notarize.outputs.claim != ''"})},
+            "has no status check": {**both, "publish": workflow_jobs.copy_job(reader, {"if": "(needs.build-sign-notarize-blacksmith.outputs."
+                                                        "claim || needs.build-sign-notarize.outputs.claim) != ''"})},
         }
         for needle, jobs in twin_cases.items():
             with self.subTest(needle):
@@ -609,19 +841,19 @@ class SigningOwnedMacTests(unittest.TestCase):
 
     def test_drained_runner_takes_only_a_mini_running_nothing(self) -> None:
         runners = [
-            runner("cmux12-glaeda", [SIDE, "glaeda-runner-cmux12-glaeda"]),
-            runner("cmux12-glaeda-2", ["glaeda-gui-std-xcode-26.6"], busy=True),  # a busy gui runner: not drained
-            runner("cmux13-glaeda-3", [SIDE, "glaeda-runner-cmux13-glaeda-3"]),
-            runner("cmux13-glaeda-nightly-next", ["glaeda-trusted-next-nightly"]),
-            runner("cmux14-glaeda", [SIDE]),  # no runner label of its own: cannot be pinned
-            runner("cmux15-glaeda", [SIDE, "glaeda-runner-cmux15-glaeda"], status="offline"),
+            runner("cmux72-glaeda", [SIDE, "glaeda-runner-cmux72-glaeda"]),
+            runner("cmux72-glaeda-2", ["glaeda-gui-std-xcode-26.6"], busy=True),  # a busy gui runner: not drained
+            runner("cmux73-glaeda-3", [SIDE, "glaeda-runner-cmux73-glaeda-3"]),
+            runner("cmux73-glaeda-nightly-next", ["glaeda-trusted-next-nightly"]),
+            runner("cmux74-glaeda", [SIDE]),  # no runner label of its own: cannot be pinned
+            runner("cmux75-glaeda", [SIDE, "glaeda-runner-cmux75-glaeda"], status="offline"),
         ]
         labels, why = signing_runner.drained_runner(runners, [SIDE])
-        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux13-glaeda-3"], why)
+        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux73-glaeda-3"], why)
         # glaeda parks most of a mini's runners offline; an offline runner GitHub calls idle runs nothing.
-        runners.append(runner("cmux13-glaeda-5", ["glaeda-gui-std-xcode-26.6"], status="offline"))
+        runners.append(runner("cmux73-glaeda-5", ["glaeda-gui-std-xcode-26.6"], status="offline"))
         labels, why = signing_runner.drained_runner(runners, [SIDE])
-        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux13-glaeda-3"],
+        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux73-glaeda-3"],
                          f"a parked offline slot must not keep its mini: {why}")
         runners[-1]["busy"] = True
         self.assertEqual(signing_runner.drained_runner(runners, [SIDE])[0], "",
@@ -633,9 +865,9 @@ class SigningOwnedMacTests(unittest.TestCase):
         self.assertEqual(signing_runner.drained_runner(runners, ["blacksmith-6vcpu-macos-26"])[0], "")
         slot = "glaeda-nightly-std-xcode-26.6"  # glaeda's nightly slot, which CI_NIGHTLY_NEXT_BUILD_RUNNER may name
         labels, why = signing_runner.drained_runner(
-            [runner("cmux20-glaeda-nightly", [slot, "glaeda-runner-cmux20-glaeda-nightly"])], [slot])
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux20-glaeda-nightly"], why)
-        self.assertEqual(signing_runner.member("cmux13-glaeda-nightly-next"), "cmux13")
+            [runner("cmux80-glaeda-nightly", [slot, "glaeda-runner-cmux80-glaeda-nightly"])], [slot])
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux80-glaeda-nightly"], why)
+        self.assertEqual(signing_runner.member("cmux73-glaeda-nightly-next"), "cmux73")
 
     def test_with_no_drained_mini_a_nightly_slot_is_offered_to_drain(self) -> None:
         """Under steady PR load no mini is ever drained (run 40859232446: "no mini with an idle ... runner is drained
@@ -644,67 +876,67 @@ class SigningOwnedMacTests(unittest.TestCase):
         job waits there (SIGNING_DRAIN). A side label alone (the DEV daily's) is never drained for."""
         slot = "glaeda-nightly-std-xcode-26.6"
         runners = [
-            runner("cmux12-glaeda", [SIDE], busy=True),
-            runner("cmux12-glaeda-2", [SIDE], busy=True),
-            runner("cmux12-glaeda-nightly", [slot, "glaeda-runner-cmux12-glaeda-nightly"]),
-            runner("cmux13-glaeda", [SIDE], busy=True),
-            runner("cmux13-glaeda-3", [SIDE, "glaeda-runner-cmux13-glaeda-3"]),  # idle side runner, busy mini
-            runner("cmux13-glaeda-nightly", [slot, "glaeda-runner-cmux13-glaeda-nightly"]),
-            runner("cmux14-glaeda-nightly", [slot, "glaeda-runner-cmux14-glaeda-nightly"], busy=True),
-            runner("cmux14-glaeda", [SIDE]),
-            runner("cmux15-glaeda", [SIDE], busy=True),
-            runner("cmux15-glaeda-nightly", [slot, "glaeda-runner-cmux15-glaeda-nightly"], status="offline"),
+            runner("cmux72-glaeda", [SIDE], busy=True),
+            runner("cmux72-glaeda-2", [SIDE], busy=True),
+            runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"]),
+            runner("cmux73-glaeda", [SIDE], busy=True),
+            runner("cmux73-glaeda-3", [SIDE, "glaeda-runner-cmux73-glaeda-3"]),  # idle side runner, busy mini
+            runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux73-glaeda-nightly"]),
+            runner("cmux74-glaeda-nightly", [slot, "glaeda-runner-cmux74-glaeda-nightly"], busy=True),
+            runner("cmux74-glaeda", [SIDE]),
+            runner("cmux75-glaeda", [SIDE], busy=True),
+            runner("cmux75-glaeda-nightly", [slot, "glaeda-runner-cmux75-glaeda-nightly"], status="offline"),
         ]
-        # remaining_seconds is at least 60 s, so cmux13's one runner (50 s, read as 60) ends before cmux12's two.
-        running = {"cmux12-glaeda": started("macOS / Shell regressions (1)", 200),  # 100 s left
-                   "cmux12-glaeda-2": started("macOS / Shell regressions (2)", 210),  # 90 s left
-                   "cmux13-glaeda": started("macOS / Shell regressions (3)", 250)}  # 50 s left
+        # remaining_seconds is at least 60 s, so a fleet host's one runner (50 s, read as 60) ends before a fleet host's two.
+        running = {"cmux72-glaeda": started("macOS / Shell regressions (1)", 200),  # 100 s left
+                   "cmux72-glaeda-2": started("macOS / Shell regressions (2)", 210),  # 90 s left
+                   "cmux73-glaeda": started("macOS / Shell regressions (3)", 250)}  # 50 s left
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux13-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"],
                          f"the mini whose busy runners finish first, and only through the nightly slot: {why}")
         self.assertIn("to drain", why)
         self.assertIn("1 busy runner(s)", why)
         self.assertEqual(signing_runner.drained_runner(runners, [SIDE], running=running, model=MODEL, now=NOW), (
             "", f"no mini with an idle `{SIDE}` runner is drained now"), "the DEV daily's side label never drains")
-        running["cmux13-glaeda"] = started("macOS / Shell regressions (3)", 190)  # 110 s left: cmux12 is sooner
+        running["cmux73-glaeda"] = started("macOS / Shell regressions (3)", 190)  # 110 s left: cmux72 is sooner
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux12-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"],
                          f"two busy runners that end sooner beat one that ends later: {why}")
         self.assertIn("2 busy runner(s)", why)
         runners[3]["busy"] = runners[4]["busy"] = True
         runners[0]["busy"] = runners[1]["busy"] = False
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux12-glaeda-nightly"], why)
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"], why)
         self.assertNotIn("to drain", why, "a drained mini still comes first")
-        tie = [runner("cmux21-glaeda", [SIDE], busy=True),
-               runner("cmux21-glaeda-nightly", [slot, "glaeda-runner-cmux21-glaeda-nightly"]),
-               runner("cmux20-glaeda", [SIDE], busy=True),
-               runner("cmux20-glaeda-nightly", [slot, "glaeda-runner-cmux20-glaeda-nightly"])]
-        both = {"cmux21-glaeda": started("macOS / Shell regressions", 250),
-                "cmux20-glaeda": started("macOS / Shell regressions", 250)}
+        tie = [runner("cmux81-glaeda", [SIDE], busy=True),
+               runner("cmux81-glaeda-nightly", [slot, "glaeda-runner-cmux81-glaeda-nightly"]),
+               runner("cmux80-glaeda", [SIDE], busy=True),
+               runner("cmux80-glaeda-nightly", [slot, "glaeda-runner-cmux80-glaeda-nightly"])]
+        both = {"cmux81-glaeda": started("macOS / Shell regressions", 250),
+                "cmux80-glaeda": started("macOS / Shell regressions", 250)}
         self.assertEqual(json.loads(signing_runner.drained_runner(tie, [slot], running=both, model=MODEL,
                                                                   now=NOW)[0])[1],
-                         "glaeda-runner-cmux20-glaeda-nightly", "a tie goes by name, so two pickers agree")
+                         "glaeda-runner-cmux80-glaeda-nightly", "a tie goes by name, so two pickers agree")
         self.assertEqual(signing_runner.member("blacksmith-runner"), "")
 
     def test_a_busy_runner_whose_remaining_time_is_unknown_keeps_its_mini_busy(self) -> None:
-        """DRAIN_BY_REMAINING_TIME: the 2026-10-30 refusals. cmux12s had one busy runner (swift-test, which the model
+        """DRAIN_BY_REMAINING_TIME: the 2026-10-30 refusals. cmux72s had one busy runner (swift-test, which the model
         has no length for) and the fewest-busy pick drained it for 600 s eleven times. A busy runner with no estimate
         (no snapshot entry, an unmodelled job, one past its p90, no fresh snapshot) never lets its mini be drained."""
         slot = "glaeda-nightly-std-xcode-26.6"
-        runners = [runner("cmux12-glaeda-2", [SIDE], busy=True),
-                   runner("cmux12-glaeda-nightly", [slot, "glaeda-runner-cmux12-glaeda-nightly"]),
-                   runner("cmux13-glaeda", [SIDE], busy=True),
-                   runner("cmux13-glaeda-2", [SIDE], busy=True),
-                   runner("cmux13-glaeda-nightly", [slot, "glaeda-runner-cmux13-glaeda-nightly"])]
-        modelled = {"cmux13-glaeda": started("macOS / Shell regressions (1)", 260),
-                    "cmux13-glaeda-2": started("macOS / Shell regressions (2)", 270)}
+        runners = [runner("cmux72-glaeda-2", [SIDE], busy=True),
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"]),
+                   runner("cmux73-glaeda", [SIDE], busy=True),
+                   runner("cmux73-glaeda-2", [SIDE], busy=True),
+                   runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux73-glaeda-nightly"])]
+        modelled = {"cmux73-glaeda": started("macOS / Shell regressions (1)", 260),
+                    "cmux73-glaeda-2": started("macOS / Shell regressions (2)", 270)}
         for case, entry in (("an unmodelled job", started("macOS / swift-test", 30)),
                             ("no snapshot entry", None),
                             ("a job past its p90", started("macOS / Shell regressions", 900))):
-            running = dict(modelled, **({"cmux12-glaeda-2": entry} if entry else {}))
+            running = dict(modelled, **({"cmux72-glaeda-2": entry} if entry else {}))
             labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux13-glaeda-nightly"],
+            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"],
                              f"{case}: the mini with one busy runner of unknown length is not the one drained: {why}")
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=None, model=MODEL, now=NOW)
         self.assertEqual(labels, "", why)
@@ -717,14 +949,14 @@ class SigningOwnedMacTests(unittest.TestCase):
         600 s drain and being refused."""
         slot = "glaeda-nightly-std-xcode-26.6"
         self.assertEqual(signing_runner.DRAIN_HORIZON_SECONDS, 120.0)
-        runners = [runner("cmux12-glaeda", [SIDE], busy=True),
-                   runner("cmux12-glaeda-nightly", [slot, "glaeda-runner-cmux12-glaeda-nightly"])]
+        runners = [runner("cmux72-glaeda", [SIDE], busy=True),
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"])]
         for ran, offered in ((180, True), (179, False), (0, False)):  # 120 s, 121 s and 300 s left
             labels, why = signing_runner.drained_runner(
-                runners, [slot], running={"cmux12-glaeda": started("macOS / Shell regressions", ran)}, model=MODEL,
+                runners, [slot], running={"cmux72-glaeda": started("macOS / Shell regressions", ran)}, model=MODEL,
                 now=NOW)
             if offered:
-                self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux12-glaeda-nightly"], why)
+                self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"], why)
                 self.assertIn("about 120 s", why)
             else:
                 self.assertEqual(labels, "", f"{300 - ran} s left is past the horizon: {why}")
@@ -735,23 +967,23 @@ class SigningOwnedMacTests(unittest.TestCase):
         slot on the mini that frees up soonest is still offered; known waits come before unknown ones, then the fewest
         busy runners. Without it the horizon still sends the job to Blacksmith."""
         slot = "glaeda-nightly-std-xcode-26.6"
-        runners = [runner("cmux12-glaeda", [SIDE], busy=True),
-                   runner("cmux12-glaeda-2", [SIDE], busy=True),
-                   runner("cmux12-glaeda-nightly", [slot, "glaeda-runner-cmux12-glaeda-nightly"]),
-                   runner("cmux13-glaeda", [SIDE], busy=True),
-                   runner("cmux13-glaeda-nightly", [slot, "glaeda-runner-cmux13-glaeda-nightly"])]
+        runners = [runner("cmux72-glaeda", [SIDE], busy=True),
+                   runner("cmux72-glaeda-2", [SIDE], busy=True),
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"]),
+                   runner("cmux73-glaeda", [SIDE], busy=True),
+                   runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux73-glaeda-nightly"])]
         self.assertEqual(signing_runner.drained_runner(runners, [slot], running=None, model=MODEL, now=NOW)[0], "")
         labels, why = signing_runner.drained_runner(runners, [slot], running=None, model=MODEL, now=NOW,
                                                     drain_anyway=True)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux13-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"],
                          f"no estimate anywhere: the mini with the fewest busy runners: {why}")
         self.assertIn("to drain anyway", why)
         self.assertIn("remaining time unknown", why)
-        running = {"cmux12-glaeda": started("macOS / Shell regressions (1)", 0),  # 300 s left
-                   "cmux12-glaeda-2": started("macOS / Shell regressions (2)", 0)}  # 300 s left
+        running = {"cmux72-glaeda": started("macOS / Shell regressions (1)", 0),  # 300 s left
+                   "cmux72-glaeda-2": started("macOS / Shell regressions (2)", 0)}  # 300 s left
         labels, why = signing_runner.drained_runner(runners, [slot], running=running, model=MODEL, now=NOW,
                                                     drain_anyway=True)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux12-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"],
                          f"a known wait past the horizon beats an unknown one: {why}")
         self.assertIn("about 300 s", why)
         self.assertEqual(signing_runner.drained_runner(runners, [SIDE], running=None, model=MODEL, now=NOW,
@@ -761,10 +993,10 @@ class SigningOwnedMacTests(unittest.TestCase):
                "GITHUB_REPOSITORY": "o/r", "OWNED_LABELS": slot, "DRAIN_ANYWAY": "1"}
         labels, why = signing_runner.owned_pick(env, lambda token, repo: runners, lambda url: {"jobs": []},
                                                 lambda token, repo: {}, now=NOW, sleep=lambda seconds: None)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux13-glaeda-nightly"], why)
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"], why)
         jobs = workflows()["nightly.yml"]["jobs"]
-        step = next(s for s in jobs["pick-nightly-sign-runner"]["steps"] if s.get("id") == "sign-owned")
-        self.assertEqual(step["env"].get("DRAIN_ANYWAY"), "1", "the legacy sign drains a mini before Blacksmith")
+        step = next(s for s in jobs["find-nightly-next-recovery"]["steps"] if s.get("id") == "sign-owned")
+        self.assertEqual(step["env"].get("DRAIN_ANYWAY"), "1", "the recovery sign drains a mini before Blacksmith")
 
     def test_signing_jobs_reach_only_the_signers_label(self) -> None:
         """On 2026-11-04 eleven sign-nightly-identity-legacy jobs queued on the std nightly label reached an M5 Ultra
@@ -776,14 +1008,14 @@ class SigningOwnedMacTests(unittest.TestCase):
         self.assertEqual(signing, "glaeda-trusted-next-signing")
         runners = [runner("ultra-glaeda", [SIDE]),
                    runner("ultra-glaeda-4", ["glaeda-nightly-std-xcode-26.6", "glaeda-runner-ultra-glaeda-4"]),
-                   runner("cmux12-glaeda", [SIDE], busy=True),
-                   runner("cmux12-glaeda-nightly", ["glaeda-nightly-std-xcode-26.6",
-                                                    "glaeda-runner-cmux12-glaeda-nightly"]),
-                   runner("cmux15-glaeda-1", [signing, "glaeda-runner-cmux15-glaeda-1"], busy=True),
-                   runner("cmux15-glaeda-2", [signing, "glaeda-runner-cmux15-glaeda-2"])]
+                   runner("cmux72-glaeda", [SIDE], busy=True),
+                   runner("cmux72-glaeda-nightly", ["glaeda-nightly-std-xcode-26.6",
+                                                    "glaeda-runner-cmux72-glaeda-nightly"]),
+                   runner("cmux75-glaeda-1", [signing, "glaeda-runner-cmux75-glaeda-1"], busy=True),
+                   runner("cmux75-glaeda-2", [signing, "glaeda-runner-cmux75-glaeda-2"])]
         labels, why = signing_runner.drained_runner(runners, [signing], running=None, model=MODEL, now=NOW,
                                                     drain_anyway=True, signer_only=True)
-        self.assertEqual(json.loads(labels), [signing, "glaeda-runner-cmux15-glaeda-2"], why)
+        self.assertEqual(json.loads(labels), [signing, "glaeda-runner-cmux75-glaeda-2"], why)
         self.assertEqual(signing_runner.owned_pool_label(labels), signing)
         # With the signer missing, nothing is offered: the job queues on the signer's label, never a shared slot.
         labels, why = signing_runner.drained_runner(runners[:4], [signing], running=None, model=MODEL, now=NOW,
@@ -805,13 +1037,18 @@ class SigningOwnedMacTests(unittest.TestCase):
             self.assertFalse(signing_runner.signing_route_label(label), label)
         jobs = workflows()["nightly.yml"]["jobs"]
         route = "glaeda-trusted-next-signing"  # a literal: no variable chooses the label
-        for job, step_id in (("pick-nightly-sign-runner", "sign-owned"), ("find-nightly-next-recovery", "sign-owned")):
+        for job, step_id in (("find-nightly-next-recovery", "sign-owned"),):
             with self.subTest(job=job):
                 step = next(s for s in jobs[job]["steps"] if s.get("id") == step_id)
                 self.assertEqual(step["env"]["OWNED_LABELS"], route)
         for name in signing_runner.SIGNING_JOBS["nightly.yml"]:
             with self.subTest(job=name):
-                runs_on = str(jobs[name]["runs-on"])
+                runs_on = runs_on_text(jobs[name])
+                self.assertIsNotNone(runs_on, "runs-on has a matrix value nothing resolves")
+                # republish-nightly-deltas's signer arm sat behind vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER, set nowhere;
+                # #75070 folded it out, so it runs only on the one-job JIT VM and reaches no owned Mac at all.
+                if not owned_route(jobs, jobs[name]):
+                    continue
                 self.assertTrue(runs_on.rstrip(" }").endswith("'glaeda-trusted-next-signing'"),
                                 runs_on)
                 for shared in ("CI_NIGHTLY_NEXT_BUILD_RUNNER", "CI_SIDE_LANE_RUNNER", "CI_NIGHTLY_SIGNING_POOL",
@@ -824,15 +1061,15 @@ class SigningOwnedMacTests(unittest.TestCase):
         only when it is at most DRAIN_SNAPSHOT_MAX_MINUTES old; an older or unreadable one leaves every busy runner
         unknown, so nothing is drained."""
         slot = "glaeda-nightly-std-xcode-26.6"
-        runners = [runner("cmux12-glaeda", [SIDE], busy=True),
-                   runner("cmux12-glaeda-nightly", [slot, "glaeda-runner-cmux12-glaeda-nightly"])]
+        runners = [runner("cmux72-glaeda", [SIDE], busy=True),
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"])]
         env = {"ENABLED": "1", "GITHUB_RUN_ATTEMPT": "1", "ROUTE_TOKEN": "t", "SNAPSHOT_TOKEN": "t",
                "GITHUB_REPOSITORY": "o/r",
                "OWNED_LABELS": f"{slot} {SIDE}"}
 
         def snap(age_minutes: float) -> dict:
             return {"generated_at": (NOW - dt.timedelta(minutes=age_minutes)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "pools": {}, "running": {"cmux12-glaeda": started("macOS / Shell regressions", 250)}}
+                    "pools": {}, "running": {"cmux72-glaeda": started("macOS / Shell regressions", 250)}}
 
         def pick(read_snapshot: Any) -> tuple[str, str]:
             return signing_runner.owned_pick(env, lambda token, repo: runners, lambda url: {"jobs": []},
@@ -842,7 +1079,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         signing_runner.warm_distance.load_model = lambda *a, **k: MODEL
         try:
             labels, why = pick(lambda token, repo: snap(5))
-            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux12-glaeda-nightly"], why)
+            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"], why)
             for stale in (lambda token, repo: snap(16), lambda token, repo: {}):
                 labels, why = pick(stale)
                 self.assertEqual(labels, "", why)
@@ -851,7 +1088,7 @@ class SigningOwnedMacTests(unittest.TestCase):
             signing_runner.warm_distance.load_model = model
 
     def test_owned_pick_is_off_unless_enabled_on_attempt_one_with_a_token(self) -> None:
-        runners = [runner("cmux12-glaeda", [SIDE, "glaeda-runner-cmux12-glaeda"])]
+        runners = [runner("cmux72-glaeda", [SIDE, "glaeda-runner-cmux72-glaeda"])]
         env = {"ENABLED": "1", "ROUTE_TOKEN": "t", "GITHUB_REPOSITORY": "manaflow-ai/cmux", "OWNED_LABELS": SIDE,
                "GITHUB_RUN_ATTEMPT": "1"}
         read = lambda token, repo: runners  # noqa: E731
@@ -889,7 +1126,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         self.assertEqual(signing_runner.owned_pick(env, read, unreadable)[0], "", "an uncounted cap fails closed")
         # At most one mini is held for signing: a signing job already pinned to an owned runner leaves none.
         held.append({"name": "build-sign-notarize-nightly", "status": "in_progress",
-                     "labels": [SIDE, "glaeda-runner-cmux13-glaeda-3"]})
+                     "labels": [SIDE, "glaeda-runner-cmux73-glaeda-3"]})
         owned, why = signing_runner.owned_pick(env, read, jobs)
         self.assertEqual(owned, "", why)
         self.assertIn("already hold an owned Mac", why)
@@ -897,7 +1134,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         owned, why = signing_runner.owned_pick(env, read, jobs)
         self.assertEqual(owned, "", why)
         self.assertIn("already hold an owned Mac", why)
-        held[0]["labels"] = [SIDE, "glaeda-runner-cmux13-glaeda-3"]
+        held[0]["labels"] = [SIDE, "glaeda-runner-cmux73-glaeda-3"]
         for status in ("waiting", "pending", "requested"):  # every unfinished run status a started run can have
             with self.subTest(run_status=status):
                 run_status[0] = status
@@ -936,7 +1173,7 @@ class SigningOwnedMacTests(unittest.TestCase):
 
         self.assertTrue(signing_runner.owned_pick(env, read, lagging)[0], "total_count is never trusted")
         pinned = {"name": "build-sign-notarize-nightly", "status": "in_progress",
-                  "labels": [SIDE, "glaeda-runner-cmux13-glaeda-3"]}
+                  "labels": [SIDE, "glaeda-runner-cmux73-glaeda-3"]}
 
         def short_then_runs(path: str) -> dict:  # a short first page of runs, the held one on page 2
             if "/runs?" in path and "nightly.yml" in path and "status=in_progress" in path:
@@ -970,7 +1207,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         self.assertEqual(order[0], "runners", "the runners are read before the signing jobs are counted")
         held[0]["labels"] = ["blacksmith-6vcpu-macos-26"]  # on Blacksmith: it holds no mini
         self.assertTrue(signing_runner.owned_pick(env, read, jobs)[0])
-        held[0].update({"name": "verify-signed-nightly", "labels": [SIDE, "glaeda-runner-cmux13-glaeda-3"]})
+        held[0].update({"name": "verify-signed-nightly", "labels": [SIDE, "glaeda-runner-cmux73-glaeda-3"]})
         self.assertTrue(signing_runner.owned_pick(env, read, jobs)[0], "only a signing job counts")
         held[0].update({"name": "build-sign-notarize-nightly (arm64)", "status": "completed"})
         self.assertTrue(signing_runner.owned_pick(env, read, jobs)[0], "a finished one holds nothing")
@@ -1024,14 +1261,13 @@ class SigningOwnedMacTests(unittest.TestCase):
 
 
     def test_the_cap_counts_every_signing_job_glaeda_holds_the_mini_for(self) -> None:
-        """signing_runner.SIGNING_JOBS names the jobs by display name; they must be this file's SIGNING_JOBS."""
-        import yaml  # noqa: PLC0415
-        named = set()
-        for workflow, job_id in SIGNING_JOBS:
-            job = yaml.safe_load((ROOT / ".github" / "workflows" / workflow).read_text())["jobs"][job_id]
-            named.add((workflow, str(job.get("name") or job_id)))
-        self.assertEqual(named, {(workflow, name) for workflow, names in signing_runner.SIGNING_JOBS.items()
-                                 for name in names})
+        """signing_runner.SIGNING_JOBS names the jobs by display name; each names exactly one job, and this file's
+        SIGNING_JOBS is read from it rather than kept beside it."""
+        self.assertEqual(UNRESOLVED_SIGNING_JOBS, [])
+        self.assertEqual(len(SIGNING_JOBS), sum(len(names) for names in signing_runner.SIGNING_JOBS.values()))
+        # Sanity: a parser regression that emptied the derived set would empty every check that reads it.
+        self.assertLessEqual({("release.yml", "build-sign-notarize"), ("nightly.yml", "build-sign-notarize-nightly"),
+                              ("cmux-next-dev-daily.yml", "sign")}, SIGNING_JOBS)
 
 
 class GlaedaExclusiveClassTests(unittest.TestCase):
@@ -1041,7 +1277,8 @@ class GlaedaExclusiveClassTests(unittest.TestCase):
     neither, so signing_job() skips it there; these cases hold its claim gate, its claim script before the
     release App key and its empty job env, which is what the keychain guard's rule 7a relies on."""
 
-    EXTRA = {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked")}
+    EXTRA = {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked"),
+             ("nightly.yml", "nightly-next-hedge")}
 
     def test_the_list_is_the_picker_jobs_plus_the_promote_job(self) -> None:
         self.assertEqual(SIGNING_JOBS - GLAEDA_EXCLUSIVE_JOBS, set())
@@ -1060,7 +1297,7 @@ class GlaedaExclusiveClassTests(unittest.TestCase):
                 self.assertEqual(gate.get("id"), CLAIM_GATE_ID, "the first step must be the claim gate")
                 self.assertEqual(str(gate.get("run", "")).strip(), claim_gate_for(workflow).strip())
                 self.assertEqual(set(gate) - {"name", "run", "shell", "id"}, set())
-                self.assertNotIn("secrets.", json.dumps(document.get("env") or {}))
+                self.assertFalse(reads_any_secret(document.get("env") or {}))
                 self.assertTrue(keychain_guard.claim_gated(label, job), "rule 7a must hold for this job")
                 claim = [index for index, step in enumerate(steps)
                          if keychain_guard.runs_the_claim_script(step)]
@@ -1070,13 +1307,125 @@ class GlaedaExclusiveClassTests(unittest.TestCase):
                 # OWNED_ROUTE_VARIABLES, and its claim carries the `if` that skips its whole body with no
                 # source artifact (the unconditional first-step gate is what fails it); so it is held only to
                 # the rules above, as check() above already holds it.
-                runs_on = keychain_guard.strip_literal_selectors(str(job.get("runs-on", "")))
+                runs_on = runs_on_text(job)
+                self.assertIsNotNone(runs_on, f"{label}: runs-on has a matrix value nothing resolves")
+                runs_on = keychain_guard.strip_literal_selectors(runs_on)
                 owned = any((m.group(1) or m.group(2)).upper() in keychain_guard.OWNED_ROUTE_VARIABLES
                             for m in keychain_guard.RUNNER_VARIABLE.finditer(runs_on))
                 if owned:
                     self.assertEqual(keychain_guard.owned_route_failures(label, job), [])
                     self.assertFalse(str(steps[claim[0]].get("if", "")).strip(),
                                      f"{label}: takes an owned route, so its claim runs unconditionally")
+
+
+class ClassificationTests(unittest.TestCase):
+    """GLAEDA_EXCLUSIVE_JOBS and SIGNING_JOBS are glaeda's and the picker's choices, so they stay lists; but every job
+    with the trait each one is about is in it or named, with a reason, in its exempt set. The class #36559 hit
+    (a job split out and nobody lists it) fails here instead of slipping past check() and the cap."""
+
+    def test_every_job_with_the_trait_is_classified(self) -> None:
+        failures, exclusive, picked = classification_failures(workflows())
+        self.assertEqual(failures, [])
+        self.assertGreaterEqual(exclusive, len(GLAEDA_EXCLUSIVE_JOBS), "the trait scan found too few jobs")
+        # Two jobs read the owned pick since #70590 and #70704 moved sign-live-code-variant, nightly-next-one and
+        # nightly-next-deltas to any glaeda-trusted-next-signing runner (they read no signer pin).
+        self.assertGreaterEqual(picked, 2, "no job reads the owned pick: is this the right tree?")
+
+    @staticmethod
+    def _with(documents: dict, workflow: str, name: str, job: dict) -> dict:
+        documents = copy.deepcopy(documents)
+        documents[workflow]["jobs"][name] = job
+        return documents
+
+    def test_a_new_job_with_the_trait_and_no_entry_is_named(self) -> None:
+        documents = workflows()
+        base = copy.deepcopy(documents["release.yml"]["jobs"]["build-sign-notarize"])
+        # A copy of an owned-routed signing job under a new id: the claim gate and the owned pick, on no list.
+        found, _, _ = classification_failures(self._with(documents, "release.yml", "sign-split-fixture", base))
+        named = [why for why in found if why.startswith("release.yml sign-split-fixture:")]
+        self.assertTrue(any("not in GLAEDA_EXCLUSIVE_JOBS" in why for why in named), found)
+        self.assertTrue(any("not in signing_runner.SIGNING_JOBS" in why for why in named), found)
+        self.assertEqual(len(found), len(named), found)
+        # No gate and no claim, only a Sparkle key on the trusted signer's literal label.
+        bare = {"runs-on": "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}",
+                "steps": [{"run": "sign", "env": {"KEY": "${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}"}}]}
+        found, _, _ = classification_failures(self._with(documents, "nightly.yml", "sparkle-fixture", bare))
+        self.assertEqual(found, ["nightly.yml sparkle-fixture: holds a signing secret on a route to an owned Mac but "
+                                 "is not in GLAEDA_EXCLUSIVE_JOBS (add it there and to glaeda's SIGNING_JOBS) or "
+                                 "EXCLUSIVE_EXEMPT with a reason"])
+
+    def test_an_unlisted_job_reading_its_secret_by_index_or_in_lowercase_is_named(self) -> None:
+        """Codex: an unlisted job got through with `${{ secrets['SENTRY_AUTH_TOKEN'] }}`. The trait is read through
+        tests/workflow_jobs.py, so secrets['X'], secrets["X"], a lowercase name and toJSON(secrets) are all secrets."""
+        documents = workflows()
+        route = "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}"
+        for form, value in (("single bracket", "${{ secrets['NIGHTLY_SPARKLE_PRIVATE_KEY'] }}"),
+                            ("double bracket", '${{ secrets["APPLE_CERTIFICATE_BASE64"] }}'),
+                            ("lowercase", "${{ Secrets.apple_certificate_password }}"),
+                            ("whole context", "${{ toJSON(secrets) }}")):
+            with self.subTest(form=form):
+                job = {"runs-on": route, "steps": [{"run": "sign", "env": {"KEY": value}}]}
+                found, _, _ = classification_failures(self._with(documents, "nightly.yml", "bracket-fixture", job))
+                self.assertEqual(found, ["nightly.yml bracket-fixture: holds a signing secret on a route to an owned "
+                                         "Mac but is not in GLAEDA_EXCLUSIVE_JOBS (add it there and to glaeda's "
+                                         "SIGNING_JOBS) or EXCLUSIVE_EXEMPT with a reason"])
+
+    @staticmethod
+    def _with_workflow_env_secret(documents: dict) -> dict:
+        """Every workflow document, plus one workflow whose top-level env reads a Sparkle key and whose one job, on
+        the trusted signer's label, names no secret itself. GitHub hands the workflow env to the job."""
+        route = "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}"
+        workflow = workflow_jobs.inheriting({
+            "on": "workflow_dispatch", "env": {"KEY": "${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}"},
+            "jobs": {"sign-env-fixture": {"runs-on": route, "steps": [{"run": "sign"}]}}})
+        return {**documents, "env-fixture.yml": workflow}
+
+    def test_an_unlisted_job_inheriting_a_workflow_env_secret_is_named(self) -> None:
+        """Codex: a workflow-level `env: KEY: ${{ secrets.X }}` is inherited by every job, but the guard saw only the
+        job's own mapping. workflow_jobs gives each job its effective secrets (workflow env, job env, steps)."""
+        found, _, _ = classification_failures(self._with_workflow_env_secret(workflows()))
+        self.assertEqual(found, ["env-fixture.yml sign-env-fixture: holds a signing secret on a route to an owned Mac "
+                                 "but is not in GLAEDA_EXCLUSIVE_JOBS (add it there and to glaeda's SIGNING_JOBS) or "
+                                 "EXCLUSIVE_EXEMPT with a reason"])
+
+    def test_a_listed_job_inheriting_a_workflow_env_secret_stays_green(self) -> None:
+        from unittest import mock
+        listed = GLAEDA_EXCLUSIVE_JOBS | {("env-fixture.yml", "sign-env-fixture")}
+        with mock.patch(f"{__name__}.GLAEDA_EXCLUSIVE_JOBS", listed):
+            found, _, _ = classification_failures(self._with_workflow_env_secret(workflows()))
+        self.assertEqual(found, [])
+
+    def test_an_unlisted_job_reading_the_owned_pick_and_its_secrets_by_index_is_named(self) -> None:
+        """signing_runner.SIGNING_JOBS' fixture: the owned pick read by index (needs['x'].outputs['y']) is the same
+        read, and its secrets by bracket are the same secrets, so the cap list names the job too."""
+        documents = workflows()
+        base = copy.deepcopy(documents["release.yml"]["jobs"]["build-sign-notarize"])
+        base = keychain_guard.bracketed(base)
+        base["runs-on"] = re.sub(r"needs\.([\w-]+)\.outputs\.([\w-]+)", r"needs['\1'].outputs['\2']", workflow_jobs.single_runs_on(base))
+        found, _, _ = classification_failures(self._with(documents, "release.yml", "sign-split-fixture", base))
+        self.assertTrue(any(why.startswith("release.yml sign-split-fixture:") and "not in GLAEDA_EXCLUSIVE_JOBS" in why
+                            for why in found), found)
+        self.assertTrue(any(why.startswith("release.yml sign-split-fixture:")
+                            and "not in signing_runner.SIGNING_JOBS" in why for why in found), found)
+
+    def test_a_listed_job_added_to_the_whole_tree_stays_green(self) -> None:
+        """The fixtures add one job to every workflow document; one that is on its list leaves the guard green."""
+        documents = workflows()
+        twin = copy.deepcopy(documents["release.yml"]["jobs"]["build-sign-notarize-blacksmith"])
+        self.assertEqual(classification_failures(self._with(documents, "release.yml",
+                                                            "build-sign-notarize-blacksmith", twin))[0], [])
+
+    def test_an_exempt_twin_that_can_reach_an_owned_mac_is_named(self) -> None:
+        documents = workflows()
+        twin = copy.deepcopy(documents["release.yml"]["jobs"]["build-sign-notarize-blacksmith"])
+        [twin["runs-on"]] = workflow_jobs.runs_on_cells(documents["release.yml"]["jobs"]["build-sign-notarize"])
+        found, _, _ = classification_failures(self._with(documents, "release.yml", "build-sign-notarize-blacksmith", twin))
+        self.assertTrue(any(why.startswith("release.yml build-sign-notarize-blacksmith: in EXCLUSIVE_EXEMPT")
+                            and "can reach an owned Mac" in why for why in found), found)
+
+    def test_every_exempt_entry_gives_a_reason(self) -> None:
+        for key, reason in {**EXCLUSIVE_EXEMPT, **OWNED_PICK_EXEMPT}.items():
+            self.assertTrue(reason.strip(), key)
 
 
 class ClaimInvocationTests(unittest.TestCase):
@@ -1173,7 +1522,9 @@ class ClaimInvocationTests(unittest.TestCase):
         """Every `run:` in the tree that names the script is one of the accepted commands.
 
         So the exact-text contract breaks no call site, and a new one is a reviewed addition to
-        CLAIM_COMMANDS rather than something a looser pattern would wave through."""
+        CLAIM_COMMANDS rather than something a looser pattern would wave through. The one other form is
+        NOT_A_CLAIM, word for word: a step that never counts as the claim, in a job that still runs a
+        CLAIM_COMMANDS line before its first secret (rule 7a, SigningOwnedMacTests)."""
         sites = 0
         for workflow, document in workflows().items():
             for name, job in ((document.get("jobs") or {})).items():
@@ -1184,6 +1535,16 @@ class ClaimInvocationTests(unittest.TestCase):
                         continue
                     sites += 1
                     with self.subTest(job=f"{workflow} {name}"):
+                        if NOT_A_CLAIM.get((workflow, name)) == str(step.get("run", "")).strip():
+                            self.assertFalse(keychain_guard.runs_the_claim_script(step))
+                            steps = keychain_guard.inline_step_scripts(job).get("steps") or []
+                            later = steps[steps.index(step) + 1:]
+                            claim = next((i for i, s in enumerate(later) if keychain_guard.runs_the_claim_script(s, job)), None)
+                            first_secret = next((i for i, s in enumerate(later) if reads_any_secret(s)), None)
+                            self.assertIsNotNone(claim, f"{workflow} {name}: NOT_A_CLAIM step with no real claim after it")
+                            self.assertTrue(first_secret is None or first_secret > claim,
+                                            f"{workflow} {name}: a secret before the real claim")
+                            continue
                         self.assertTrue(keychain_guard.runs_the_claim_script(step),
                                         f"{workflow} {name} names {CLAIM} in a form CLAIM_COMMANDS rejects: "
                                         f"{str(step.get('run', '')).strip()!r}")
@@ -1196,15 +1557,16 @@ class ClaimInvocationTests(unittest.TestCase):
         grow a form that runs something else without this failing."""
         for command in keychain_guard.CLAIM_COMMANDS:
             with self.subTest(command=command):
-                self.assertRegex(command, r"^(?:\./|bash (?:\.nightly-signing-control/|\.publish-tooling/)?)?"
+                self.assertRegex(command, r"^(?:\./|bash (?:\.nightly-signing-control/|\.publish-tooling/|"
+                                 r"\.nightly-next-deltas/\.publish-tooling/)?)?"
                                  + re.escape(CLAIM) + r"$")
-        self.assertLessEqual(len(keychain_guard.CLAIM_COMMANDS), 5)
+        self.assertLessEqual(len(keychain_guard.CLAIM_COMMANDS), 6)
 
     def test_rule_7a_refuses_a_claim_that_may_not_run_or_may_fail_quietly(self) -> None:
         gate = {"name": CLAIM_GATE_NAME, "id": CLAIM_GATE_ID, "shell": "bash",
                 "run": claim_gate_for("nightly.yml")}
         real = {"run": f"bash {CLAIM}"}
-        label = "nightly.yml generate-nightly-deltas"
+        label = "nightly.yml sign-live-code-variant"
         cases = {
             "without a step whose whole run: is one of": [gate, {"run": f"# bash {CLAIM}"},
                                                           OwnedRouteVariableTests.SPARKLE],
@@ -1243,13 +1605,7 @@ class PresenceConditionTests(unittest.TestCase):
         """Dropping the condition must not drop the variable that actually gives the label."""
         runs_on = f"${{{{ vars.CI_NIGHTLY_MINI != '' && vars.SOME_SHARED_RUNNER {self.END}"
         self.assertEqual(self.label_variables(runs_on), ["SOME_SHARED_RUNNER"])
-        job = {"runs-on": runs_on,
-               "steps": [{"name": CLAIM_GATE_NAME, "id": CLAIM_GATE_ID, "shell": "bash",
-                          "run": claim_gate_for("nightly.yml")},
-                         {"run": f"bash {CLAIM}"}, OwnedRouteVariableTests.SPARKLE]}
-        found: list[str] = []
-        keychain_guard.check_job("nightly.yml generate-nightly-deltas", job, found)
-        self.assertTrue(any("picks its runner from vars.SOME_SHARED_RUNNER" in why for why in found), found)
+        # #53754 deleted rule 7 (a signing job's runs-on vars checks); what it asserted of check_job is gone.
 
     def test_a_variable_both_tested_and_read_is_still_checked(self) -> None:
         """Whether or not the condition is dropped, a variable that can give the label still faces checks.
@@ -1269,13 +1625,7 @@ class PresenceConditionTests(unittest.TestCase):
         before. Only MODE_VARIABLES names are dropped now."""
         runs_on = f"${{{{ vars.BAD != '' && 'macos-26' {self.END}"
         self.assertEqual(self.label_variables(runs_on), ["BAD"])
-        job = {"runs-on": runs_on,
-               "steps": [{"name": CLAIM_GATE_NAME, "id": CLAIM_GATE_ID, "shell": "bash",
-                          "run": claim_gate_for("nightly.yml")},
-                         {"run": f"bash {CLAIM}"}, OwnedRouteVariableTests.SPARKLE]}
-        found: list[str] = []
-        keychain_guard.check_job("nightly.yml generate-nightly-deltas", job, found)
-        self.assertTrue(any("picks its runner from vars.BAD" in why for why in found), found)
+        # #53754 deleted rule 7 (a signing job's runs-on vars checks); what it asserted of check_job is gone.
         self.assertNotIn("BAD", keychain_guard.MODE_VARIABLES)
 
     def test_a_mode_variable_selecting_a_literal_is_not_dropped(self) -> None:
@@ -1283,13 +1633,7 @@ class PresenceConditionTests(unittest.TestCase):
         runs-on), so a mode clause that selects a literal keeps the mode variable in view and fails."""
         runs_on = f"${{{{ vars.CI_NIGHTLY_MINI != '' && 'macos-26' {self.END}"
         self.assertEqual(self.label_variables(runs_on), ["CI_NIGHTLY_MINI"])
-        job = {"runs-on": runs_on,
-               "steps": [{"name": CLAIM_GATE_NAME, "id": CLAIM_GATE_ID, "shell": "bash",
-                          "run": claim_gate_for("nightly.yml")},
-                         {"run": f"bash {CLAIM}"}, OwnedRouteVariableTests.SPARKLE]}
-        found: list[str] = []
-        keychain_guard.check_job("nightly.yml generate-nightly-deltas", job, found)
-        self.assertTrue(any("picks its runner from vars.CI_NIGHTLY_MINI" in why for why in found), found)
+        # #53754 deleted rule 7 (a signing job's runs-on vars checks); what it asserted of check_job is gone.
 
     def test_a_mode_variable_selecting_the_signer_label_is_dropped(self) -> None:
         """The one literal a mode clause may select is the signer's own label, the value runner_label_policy
@@ -1310,22 +1654,39 @@ class PresenceConditionTests(unittest.TestCase):
             with self.subTest(runs_on=runs_on):
                 self.assertEqual(self.label_variables(runs_on), ["X", "X"])
 
-    def test_the_nightly_signing_jobs_read_the_mini_only_as_a_condition(self) -> None:
-        """In the tree: every rule 7a job's one-mini read is a presence test, and the label is the signer."""
+    def test_the_nightly_signing_jobs_keep_the_trusted_label_with_a_mini(self) -> None:
+        """A configured mini may narrow the trusted signer pool, never replace its label."""
+        from test_nightly_trusted_routing import evaluate, parse_expression
+
         jobs = workflows()["nightly.yml"]["jobs"]
         seen = 0
         for workflow, job_id in sorted(GLAEDA_EXCLUSIVE_JOBS):
             if workflow != "nightly.yml":
                 continue
-            runs_on = str(jobs[job_id].get("runs-on", ""))
+            runs_on = runs_on_text(jobs[job_id])
+            self.assertIsNotNone(runs_on, f"{job_id}: runs-on has a matrix value nothing resolves")
             if "CI_NIGHTLY_MINI" not in runs_on:
                 continue
             seen += 1
-            with self.subTest(job=job_id):
-                self.assertRegex(runs_on, r"vars\.CI_NIGHTLY_MINI\s*!=\s*''\s*&&\s*"
-                                          r"(?:vars\.CI_NIGHTLY_SIGN_RUNNER|'glaeda-trusted-next-signing')")
-                self.assertNotIn("CI_NIGHTLY_MINI", self.label_variables(runs_on))
-        self.assertGreaterEqual(seen, 6, "one-mini mode is gone from the signing jobs; re-check this test")
+            for mini in ('cmux75', 'macos-26', 'untrusted"label'):
+                with self.subTest(job=job_id, mini=mini):
+                    route = evaluate(parse_expression(runs_on[3:-2].strip()), {
+                        'github.repository_owner': 'manaflow-ai',
+                        'github.ref': 'refs/heads/nightly-next',
+                        'needs.decide.outputs.track': 'nightly-next',
+                        'vars.CI_NIGHTLY_MINI': mini,
+                        'vars.CI_NIGHTLY_SIGN_RUNNER': 'glaeda-trusted-next-signing',
+                        # republish-nightly-deltas's signer route sits behind this switch (#69145); off, it takes the
+                        # one-job JIT VM (test_nightly_next_republish_off_signer.py checks that arm).
+                        'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on',
+                    })
+                    if isinstance(route, list):
+                        self.assertEqual(route, ['glaeda-trusted-next-signing', 'glaeda-nightly-mini'])
+                    else:
+                        self.assertEqual(route, 'glaeda-trusted-next-signing')
+        # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of every runs-on, so no signing job reads it today
+        # and seen is 0; the loop still holds one that reads it again to the trusted label.
+        self.assertLessEqual(seen, len(GLAEDA_EXCLUSIVE_JOBS))
 
 
 class OwnedRouteVariableTests(unittest.TestCase):
@@ -1342,25 +1703,16 @@ class OwnedRouteVariableTests(unittest.TestCase):
     def gate(self, workflow: str) -> dict:
         return {"name": CLAIM_GATE_NAME, "id": CLAIM_GATE_ID, "shell": "bash", "run": claim_gate_for(workflow)}
 
-    def test_a_job_outside_the_exclusive_class_may_not_read_the_variable(self) -> None:
-        job = {"runs-on": self.RUNS_ON, "steps": [self.gate("other.yml"), self.SPARKLE]}
-        found = self.failures("other.yml sign", job)
-        self.assertTrue(any("picks its runner from vars.CI_NIGHTLY_SIGN_RUNNER" in why for why in found), found)
-
-    def test_a_job_in_the_class_without_the_verbatim_gate_may_not_read_it(self) -> None:
-        gate = self.gate("nightly.yml")
-        gate["run"] = gate["run"].replace("exit 1", "exit 0")
-        job = {"runs-on": self.RUNS_ON, "steps": [gate, {"run": f"bash {CLAIM}"}, self.SPARKLE]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
-        self.assertTrue(any("picks its runner from vars.CI_NIGHTLY_SIGN_RUNNER" in why for why in found), found)
+    # #53754 deleted rule 7: a job outside the exclusive class or without the verbatim gate may read a runner
+    # variable, so the two tests that it may not are gone.
 
     def test_a_gated_job_still_needs_the_claim_script_before_its_secret(self) -> None:
         gate = self.gate("nightly.yml")
         job = {"runs-on": self.RUNS_ON, "steps": [gate, self.SPARKLE, {"run": f"bash {CLAIM}"}]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("names a signing secret before or in the claim step" in why for why in found), found)
         job = {"runs-on": self.RUNS_ON, "steps": [gate, self.SPARKLE]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("without a step whose whole run: is one of" in why for why in found), found)
 
     def test_a_secret_step_may_not_survive_a_failed_claim(self) -> None:
@@ -1384,7 +1736,7 @@ class OwnedRouteVariableTests(unittest.TestCase):
                        "steps": [gate, {"run": f"bash {CLAIM}"},
                                  {**self.SPARKLE, "if": condition}]}
                 found: list[str] = []
-                keychain_guard.check_job("nightly.yml generate-nightly-deltas", job, found)
+                keychain_guard.check_job("nightly.yml sign-live-code-variant", job, found)
                 self.assertTrue(any("runs after a failed claim" in why for why in found), found)
 
     def test_a_secret_step_with_an_ordinary_condition_is_fine(self) -> None:
@@ -1395,7 +1747,7 @@ class OwnedRouteVariableTests(unittest.TestCase):
                           "run": claim_gate_for("nightly.yml")},
                          {"run": f"bash {CLAIM}"},
                          {**self.SPARKLE, "if": "steps.decide.outputs.action == 'promote'"}]}
-        self.assertEqual(self.failures("nightly.yml generate-nightly-deltas", job), [])
+        self.assertEqual(self.failures("nightly.yml sign-live-code-variant", job), [])
 
     def test_an_explicit_leading_success_keeps_the_implicit_guard(self) -> None:
         """`success() && x` is what GitHub prefixes on its own, so it is no more than an ordinary `if`."""
@@ -1414,7 +1766,7 @@ class OwnedRouteVariableTests(unittest.TestCase):
             for index, step in enumerate(keychain_guard.inline_step_scripts(job).get("steps") or []):
                 if not isinstance(step, dict):
                     continue
-                if not keychain_guard.SIGNING_SECRET_REFERENCE.search(json.dumps(step)):
+                if not keychain_guard.signing_secret(step):
                     continue
                 with self.subTest(job=f"{workflow} {job_id}", step=index):
                     self.assertFalse(keychain_guard.runs_after_failure(step.get("if")), step.get("if"))
@@ -1422,13 +1774,13 @@ class OwnedRouteVariableTests(unittest.TestCase):
     def test_a_gated_job_may_not_hold_the_secret_in_its_job_env(self) -> None:
         job = {"runs-on": self.RUNS_ON, "env": {"KEY": "${{ secrets.NIGHTLY_SPARKLE_KEY }}"},
                "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, {"run": "echo sign"}]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("job-level env names a signing secret" in why for why in found), found)
 
     def test_a_gated_job_takes_the_owned_route(self) -> None:
         job = {"runs-on": self.RUNS_ON,
                "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, self.SPARKLE]}
-        self.assertEqual(self.failures("nightly.yml generate-nightly-deltas", job), [])
+        self.assertEqual(self.failures("nightly.yml sign-live-code-variant", job), [])
 
     def test_the_claim_runs_from_the_workspace_root(self) -> None:
         """router-review F1 at 9aacf011fd8: CLAIM_COMMANDS are checkout-relative, so a working directory
@@ -1442,30 +1794,20 @@ class OwnedRouteVariableTests(unittest.TestCase):
                     {"defaults": {"run": {"working-directory": "evil"}},
                      "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, self.SPARKLE]}):
             with self.subTest(job=job):
-                found = self.failures("nightly.yml generate-nightly-deltas", dict(job, **{"runs-on": self.RUNS_ON}))
+                found = self.failures("nightly.yml sign-live-code-variant", workflow_jobs.copy_job(job, {"runs-on": self.RUNS_ON}))
                 self.assertTrue(any("without a step whose whole run: is one of" in why for why in found), found)
 
     def test_a_secret_in_the_claim_steps_own_env_is_before_the_claim(self) -> None:
         """router-review F2 at 9aacf011fd8: a step's env is set before its script runs."""
         claim = {"run": f"bash {CLAIM}", "env": {"KEY": "${{ secrets.NIGHTLY_SPARKLE_KEY }}"}}
         job = {"runs-on": self.RUNS_ON, "steps": [self.gate("nightly.yml"), claim, self.SPARKLE]}
-        found = self.failures("nightly.yml generate-nightly-deltas", job)
+        found = self.failures("nightly.yml sign-live-code-variant", job)
         self.assertTrue(any("before or in the claim step" in why for why in found), found)
 
     def test_an_owned_variable_only_tested_in_a_condition_is_not_the_route(self) -> None:
         """router-review F1 at 1e9095d099b: the waiver is for the variable that gives the label. Tested in a
         condition, it lets whatever it selects be the label, and the claim gate does nothing on a hosted Mac."""
-        for runs_on in ("${{ vars.CI_NIGHTLY_SIGN_RUNNER != '' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}",
-                        "${{ vars.CI_NIGHTLY_SIGN_RUNNER && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}",
-                        "${{ vars.CI_NIGHTLY_SIGNING_POOL == 'x' && vars.SOME_SHARED_RUNNER || "
-                        "'blacksmith-6vcpu-macos-26' }}",
-                        "${{ vars.CI_SIDE_LANE_RUNNER != '' && 'macos-26' }}"):
-            with self.subTest(runs_on=runs_on):
-                job = {"runs-on": runs_on,
-                       "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, self.SPARKLE]}
-                found = self.failures("nightly.yml generate-nightly-deltas", job)
-                self.assertTrue(any("picks its runner from vars." in why or "other than as" in why
-                                    for why in found), found)
+        # #53754 deleted rule 7, so a runs-on whose variable is only tested in a condition is no longer refused.
         # the tree's shape: the variable gives the label, after a mode test or among alternatives
         for runs_on in ("${{ vars.CI_NIGHTLY_MINI != '' && vars.CI_NIGHTLY_SIGN_RUNNER || "
                         "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6' }}",
@@ -1473,7 +1815,7 @@ class OwnedRouteVariableTests(unittest.TestCase):
             with self.subTest(runs_on=runs_on):
                 job = {"runs-on": runs_on,
                        "steps": [self.gate("nightly.yml"), {"run": f"bash {CLAIM}"}, self.SPARKLE]}
-                self.assertEqual(self.failures("nightly.yml generate-nightly-deltas", job), [])
+                self.assertEqual(self.failures("nightly.yml sign-live-code-variant", job), [])
 
 
 class ClaimScriptTests(unittest.TestCase):
@@ -1482,9 +1824,10 @@ class ClaimScriptTests(unittest.TestCase):
         security.write_text('#!/bin/sh\n[ "$1" = delete-keychain ] && rm -f "$KEYCHAINS/$2-db"\n'
                             'echo "$@" >> "$KEYCHAINS/calls"\n')
         security.chmod(0o755)
-        environ = {"PATH": "/usr/bin:/bin", "HOME": os.fspath(tmp), "KEYCHAINS": os.fspath(tmp / "keychains"),
-                   "CMUX_SECURITY_TOOL": os.fspath(security), "CMUX_KEYCHAIN_DIR": os.fspath(tmp / "keychains"),
-                   "CMUX_FLEET_DIR": os.fspath(tmp / "no-fleet"), **env}
+        environ = git_fixture_env.fixture_env({
+            "PATH": "/usr/bin:/bin", "HOME": os.fspath(tmp), "KEYCHAINS": os.fspath(tmp / "keychains"),
+            "CMUX_SECURITY_TOOL": os.fspath(security), "CMUX_KEYCHAIN_DIR": os.fspath(tmp / "keychains"),
+            "CMUX_FLEET_DIR": os.fspath(tmp / "no-fleet"), **env})
         return subprocess.run(["bash", os.fspath(ROOT / CLAIM)], env=environ, capture_output=True, text=True,
                               timeout=30, check=False)
 
@@ -1495,32 +1838,158 @@ class ClaimScriptTests(unittest.TestCase):
             ephemeral = self.run_claim(tmp, RUNNER_NAME="blacksmith-6vcpu-macos-26-abc")
             self.assertEqual(ephemeral.returncode, 0, ephemeral.stdout + ephemeral.stderr)
             self.assertIn("is ephemeral", ephemeral.stdout)
-            for env in ({"RUNNER_NAME": "cmux12-glaeda-3"}, {"RUNNER_NAME": "cmux12-glaeda"},
-                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw},
-                        {"RUNNER_NAME": "cmux12-glaeda", "GLAEDA_JOB_CLAIM": "light"}):
+            for env in ({"RUNNER_NAME": "mini-glaeda-3"}, {"RUNNER_NAME": "mini-glaeda"},
+                        {"RUNNER_NAME": "mini", "CMUX_FLEET_DIR": raw, "RUNNER_OS": "macOS"},
+                        {"RUNNER_NAME": "mini-glaeda", "GLAEDA_JOB_CLAIM": "light"}):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
-            for sha in ("", OLD_HOOK, SIGNING_HOOKS[0][:12], "x" * 64, ".*", ".*.*", "[0-9a-f]*",
-                        SIGNING_HOOKS[0] + " ", "#", SIGNING_HOOKS[0][:63] + "."):
+                    self.assertRegex(refused.stdout, CLAIM_REFUSED)
+            # A Linux runner that has the fleet dir (a git mirror) is not an owned Mac.
+            linux = self.run_claim(tmp, RUNNER_NAME="linux-jit-1", CMUX_FLEET_DIR=raw, RUNNER_OS="Linux")
+            self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
+            self.assertIn("is ephemeral", linux.stdout)
+            # Any hook version's exclusive claim passes: the hook sha is not checked.
+            for sha in (None, "", "x" * 64, "b" * 64):
                 with self.subTest(sha=sha):
-                    refused = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive",
-                                             GLAEDA_HOOK_SHA256=sha)
-                    self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("is not one", refused.stdout)
-            for sha in SIGNING_HOOKS:
-                with self.subTest(listed=sha):
-                    passed = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive",
-                                            GLAEDA_HOOK_SHA256=sha)
+                    passed = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive",
+                                            **({} if sha is None else {"GLAEDA_HOOK_SHA256": sha}))
                     self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
-            (tmp / "keychains" / "build.keychain-db").write_text("left by a killed job")
-            claimed = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive",
-                                     GLAEDA_HOOK_SHA256=FIRST_SIGNING_HOOK)
+            # nightly-next-one's reserved class (glaeda#3258) holds its own units and passes too.
+            reserved = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="reserved")
+            self.assertEqual(reserved.returncode, 0, reserved.stdout + reserved.stderr)
+            legacy = tmp / "keychains" / "build.keychain-db"
+            legacy.write_text("another job may still use this keychain")
+            claimed = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
-            self.assertIn("holds the whole mini", claimed.stdout)
-            self.assertIn("removed the signing keychain build.keychain", claimed.stdout)
-            self.assertFalse((tmp / "keychains" / "build.keychain-db").exists())
+            self.assertRegex(claimed.stdout, CLAIM_HELD)
+            self.assertIn("kept build.keychain: it is recent", claimed.stdout)
+            self.assertTrue(legacy.exists())
+            # The shared legacy name is safe to clean only after every signing job using it has ended.
+            os.utime(legacy, (1, 1))
+            # A runner name that is no fleet host: public cmux refuses an added line naming one (private-names).
+            stale = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
+            self.assertEqual(stale.returncode, 0, stale.stdout + stale.stderr)
+            self.assertIn("removed the signing keychain build.keychain", stale.stdout)
+            self.assertFalse(legacy.exists())
+
+
+class PackedSigningJobsTests(unittest.TestCase):
+    """KEYCHAIN_LEASE: two signing jobs packed on one Mac (SIGNING_PACK) each make, use and delete a keychain of their
+    own. Neither job's claim sweep or delete touches the other's keychain or drops it from the search list; a
+    keychain whose job is gone is swept. Run 48218940652 (2026-12-09) lost nightly-next-one's keychain to a packed
+    sibling's claim 8 s before its codesign."""
+
+    SECURITY = """#!/bin/sh
+# a keychain is a file in $KEYCHAINS; the user search list is the file $KEYCHAINS/search
+echo "security $*" >> "$CALLS"
+case "$1" in
+  create-keychain) : > "$KEYCHAINS/$4-db" ;;
+  delete-keychain) [ -e "$KEYCHAINS/$2-db" ] || exit 50; rm -f "$KEYCHAINS/$2-db" ;;
+  unlock-keychain) [ -e "$KEYCHAINS/$4-db" ] || exit 51 ;;
+  find-certificate) printf "%s\\n%s\\n" "-----END CERTIFICATE-----" "-----END CERTIFICATE-----" ;;
+  list-keychains)
+    if [ "$4" = -s ]; then shift 4; : > "$KEYCHAINS/search"; for k in "$@"; do
+      case "$k" in /*) echo "$k" ;; *) echo "$KEYCHAINS/$k-db" ;; esac >> "$KEYCHAINS/search"; done
+    else [ -e "$KEYCHAINS/search" ] && sed 's/^/    "/; s/$/"/' "$KEYCHAINS/search"; fi ;;
+esac
+exit 0
+"""
+
+    def setUp(self) -> None:
+        self.raw = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.raw.name)
+        self.keychains = self.tmp / "keychains"
+        self.keychains.mkdir()
+        (self.keychains / "login.keychain-db").write_text("")
+        (self.keychains / "search").write_text(f"{self.keychains}/login.keychain-db\n")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for name, body in (("security", self.SECURITY), ("launchctl", "#!/bin/sh\nexit 0\n"),
+                           ("uuidgen", "#!/bin/sh\necho 00000000-0000-0000-0000-000000000000\n")):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        self.bin = bin_dir
+        self.holders: list[subprocess.Popen] = []
+
+    def tearDown(self) -> None:
+        for holder in self.holders:
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait(timeout=10)
+        self.raw.cleanup()
+
+    def job(self, runner: str, run_id: str) -> dict[str, str]:
+        holder = subprocess.Popen(["sleep", "300"])  # the job's Runner.Worker
+        self.holders.append(holder)
+        temp = self.tmp / f"temp-{runner}"
+        temp.mkdir()
+        return git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:/usr/bin:/bin", "HOME": os.fspath(self.tmp), "CALLS": os.fspath(self.tmp / "calls"),
+            "KEYCHAINS": os.fspath(self.keychains), "CMUX_KEYCHAIN_DIR": os.fspath(self.keychains),
+            "CMUX_SECURITY_TOOL": os.fspath(self.bin / "security"), "CMUX_LAUNCHCTL_TOOL": os.fspath(self.bin / "launchctl"),
+            "CMUX_FLEET_DIR": os.fspath(self.tmp / "no-fleet"), "RUNNER_TEMP": os.fspath(temp),
+            "RUNNER_NAME": runner, "GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": "1", "GLAEDA_JOB_CLAIM": "exclusive",
+            "CMUX_SIGNING_HOLDER_PID": str(holder.pid),
+            "APPLE_CERTIFICATE_BASE64": "cDEy", "APPLE_CERTIFICATE_PASSWORD": "pw"})
+
+    def run_script(self, env: dict[str, str], *argv: str) -> subprocess.CompletedProcess:
+        done = subprocess.run(["bash", *argv], env=env, capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(done.returncode, 0, f"{argv}: {done.stdout}{done.stderr}")
+        return done
+
+    def claim(self, env: dict[str, str]) -> subprocess.CompletedProcess:
+        return self.run_script(env, os.fspath(ROOT / CLAIM))
+
+    def keychain(self, env: dict[str, str], *args: str) -> subprocess.CompletedProcess:
+        return self.run_script(env, os.fspath(ROOT / "scripts/ci/signing-keychain.sh"), *args)
+
+    def name(self, env: dict[str, str]) -> str:
+        return self.keychain(env, "name").stdout.strip()
+
+    def search(self) -> list[str]:
+        return (self.keychains / "search").read_text().split()
+
+    def test_two_packed_signing_jobs_both_sign_and_neither_deletes_the_others_keychain(self) -> None:
+        nightly, sibling = self.job("mini-glaeda", "48218940652"), self.job("mini-glaeda-1", "48215002765")
+        self.claim(nightly)
+        self.keychain(nightly, "create")
+        ours, theirs = self.name(nightly), self.name(sibling)
+        self.assertNotEqual(ours, theirs)
+        self.assertEqual(ours, "cmux-signing-mini-glaeda-48218940652-1.keychain")
+        # the sibling is admitted beside the nightly and runs its claim and create mid-way through the nightly's signing
+        swept = self.claim(sibling)
+        self.assertIn(f"kept {ours}: the job that made it still runs", swept.stdout)
+        self.keychain(sibling, "create")
+        self.assertTrue((self.keychains / f"{ours}-db").exists(), "the sibling's claim deleted the nightly's keychain")
+        self.assertIn(f"{self.keychains}/{ours}-db", self.search())
+        self.assertIn(f"{self.keychains}/{theirs}-db", self.search())
+        # both sign: each unlocks its own keychain after the idle lock (Apple's wait) and finds it
+        self.keychain(nightly, "unlock")
+        self.keychain(sibling, "unlock")
+        # the sibling ends first; the nightly's keychain stays, and stays searchable
+        self.keychain(sibling, "delete")
+        self.assertFalse((self.keychains / f"{theirs}-db").exists())
+        self.assertTrue((self.keychains / f"{ours}-db").exists(), "the sibling's delete took the nightly's keychain")
+        self.assertIn(f"{self.keychains}/{ours}-db", self.search(), "the sibling's delete dropped it from the list")
+        self.keychain(nightly, "unlock")
+        self.keychain(nightly, "delete")
+        self.assertEqual(self.search(), [f"{self.keychains}/login.keychain-db"])
+        self.assertEqual(sorted(p.name for p in self.keychains.glob("*-db")), ["login.keychain-db"])
+
+    def test_a_keychain_whose_job_is_gone_is_swept_and_a_recent_unleased_one_is_kept(self) -> None:
+        killed = self.job("mini-glaeda-2", "1")
+        self.keychain(killed, "create")
+        left = self.name(killed)
+        self.holders[-1].kill()
+        self.holders[-1].wait(timeout=10)
+        (self.keychains / "build.keychain-db").write_text("an older tree's job, no lease")
+        later = self.job("mini-glaeda-3", "2")
+        swept = self.claim(later)
+        self.assertIn(f"removed the signing keychain {left}", swept.stdout)
+        self.assertFalse((self.keychains / f"{left}-db").exists())
+        self.assertIn("kept build.keychain: it is recent", swept.stdout)
+        self.assertTrue((self.keychains / "build.keychain-db").exists())
 
 
 class SearchListTests(unittest.TestCase):
@@ -1531,15 +2000,16 @@ class SearchListTests(unittest.TestCase):
         security = tmp / "security"
         security.write_text('#!/bin/sh\necho "$@" >> "$CALLS"\n')
         security.chmod(0o755)
-        env = {"PATH": "/usr/bin:/bin", "HOME": os.fspath(tmp), "CALLS": os.fspath(tmp / "calls"),
+        env = git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "HOME": os.fspath(tmp), "CALLS": os.fspath(tmp / "calls"),
                "CMUX_SECURITY_TOOL": os.fspath(security), "CMUX_KEYCHAIN_DIR": os.fspath(tmp / "keychains"),
-               "CMUX_SIGNING_KEYCHAIN_STATE_DIR": os.fspath(tmp / "state")}
+               "CMUX_SIGNING_KEYCHAIN_STATE_DIR": os.fspath(tmp / "state")})
         done = subprocess.run(["bash", os.fspath(ROOT / "scripts/ci/signing-keychain.sh"), "delete"], env=env,
                               capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         calls = (tmp / "calls").read_text().splitlines() if (tmp / "calls").exists() else []
         (tmp / "calls").unlink(missing_ok=True)
-        return [call for call in calls if call.startswith("list-keychains")]
+        # the search list it sets (delete reads the current list first, KEYCHAIN_LEASE)
+        return [call for call in calls if call.startswith("list-keychains") and " -s " in call]
 
     def test_search_list(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
@@ -1581,12 +2051,12 @@ class TrustAgentRefreshTests(unittest.TestCase):
         for name, body in stubs.items():
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
-        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": os.fspath(tmp), "CALLS": os.fspath(tmp / "calls"),
+        env = git_fixture_env.fixture_env({"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": os.fspath(tmp), "CALLS": os.fspath(tmp / "calls"),
                "CMUX_SECURITY_TOOL": os.fspath(bin_dir / "security"),
                "CMUX_LAUNCHCTL_TOOL": os.fspath(bin_dir / "launchctl"),
                "CMUX_KEYCHAIN_DIR": os.fspath(tmp / "keychains"),
                "CMUX_SIGNING_KEYCHAIN_STATE_DIR": os.fspath(tmp / "state"), "RUNNER_TEMP": os.fspath(tmp),
-               "APPLE_CERTIFICATE_BASE64": "cDEy", "APPLE_CERTIFICATE_PASSWORD": "pw"}
+               "APPLE_CERTIFICATE_BASE64": "cDEy", "APPLE_CERTIFICATE_PASSWORD": "pw"})
         done = subprocess.run(["bash", os.fspath(ROOT / "scripts/ci/signing-keychain.sh"), "create"], env=env,
                               capture_output=True, text=True, timeout=30, check=False)
         calls = (tmp / "calls").read_text().splitlines() if (tmp / "calls").exists() else []
@@ -1629,273 +2099,39 @@ class ClaimGateTests(unittest.TestCase):
     def test_gate(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             output = Path(raw) / "output"
-            # curl stands in for raw.githubusercontent.com: it serves this tree's glaeda-signing-hooks.txt for
-            # the run's own commit only, records the URL it was asked for, and fails as a 404 for anything else.
+            # curl fails if the gate calls it: the gate reads nothing over the network.
             bin_dir = Path(raw) / "bin"
             bin_dir.mkdir()
-            served = Path(raw) / "served"
-            asked = Path(raw) / "asked"
             curl = bin_dir / "curl"
-            curl.write_text('#!/bin/sh\nfor a; do url="$a"; done\necho "$url" >> "$ASKED"\n'
-                            '[ "$url" = "$WANT" ] && [ -f "$SERVED" ] && exec cat "$SERVED"\nexit 22\n')
+            curl.write_text("#!/bin/sh\nexit 22\n")
             curl.chmod(0o755)
-            run_env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_SHA": "a" * 40}
-            want = (f"https://raw.githubusercontent.com/{run_env['GITHUB_REPOSITORY']}/{run_env['GITHUB_SHA']}/"
-                    "scripts/ci/glaeda-signing-hooks.txt")
 
             def gate(**env: str) -> subprocess.CompletedProcess:
                 output.write_text("")
                 return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", CLAIM_GATE],
-                                      env={"PATH": f"{bin_dir}:/usr/bin:/bin", "GITHUB_OUTPUT": os.fspath(output),
-                                           "ASKED": os.fspath(asked), "SERVED": os.fspath(served), "WANT": want,
-                                           **run_env, **env},
+                                      env=git_fixture_env.fixture_env({
+                                          "PATH": f"{bin_dir}:/usr/bin:/bin", "GITHUB_OUTPUT": os.fspath(output),
+                                          "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_SHA": "a" * 40, **env}),
                                       capture_output=True, text=True, timeout=30, check=False)
-
-            served.write_text(SIGNING_HOOKS_FILE.read_text())
 
             fleet = Path("/Users/Shared/cmux-build-fleet").is_dir()
             if not fleet:
                 self.assertEqual(gate(RUNNER_NAME="blacksmith-6vcpu-macos-26-abc").returncode, 0)
                 self.assertEqual(output.read_text(), "", "an ephemeral runner claims nothing: its twin never runs")
-            for env in ({"RUNNER_NAME": "cmux12-glaeda-3"},
-                        {"RUNNER_NAME": "cmux12-glaeda", "GLAEDA_JOB_CLAIM": "light", "GLAEDA_HOOK_SHA256": FIRST_SIGNING_HOOK}):
+            for env in ({"RUNNER_NAME": "cmux72-glaeda-3"},
+                        {"RUNNER_NAME": "cmux72-glaeda", "GLAEDA_JOB_CLAIM": "light"}):
                 with self.subTest(env):
                     refused = gate(**env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
-                    self.assertEqual(output.read_text(), "")
-            owned = {"RUNNER_NAME": "cmux12-glaeda-3", "GLAEDA_JOB_CLAIM": "exclusive"}
-            for sha in (None, "", OLD_HOOK, FIRST_SIGNING_HOOK[:12], FIRST_SIGNING_HOOK + "0", "x" * 64):
-                with self.subTest(sha=sha):
-                    refused = gate(**owned, **({} if sha is None else {"GLAEDA_HOOK_SHA256": sha}))
-                    self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("is not one scripts/ci/glaeda-signing-hooks.txt lists", refused.stdout)
+                    self.assertRegex(refused.stdout, CLAIM_REFUSED)
                     self.assertEqual(output.read_text(), "", "a refused owned attempt leaves claim empty: the twin signs")
-            for sha in SIGNING_HOOKS:
+            # A new glaeda hook release never fails a signing job: whichever hook wrote the exclusive claim, it passes.
+            owned = {"RUNNER_NAME": "cmux72-glaeda-3", "GLAEDA_JOB_CLAIM": "exclusive"}
+            for sha in (None, "", "x" * 64, "b" * 64):
                 with self.subTest(sha=sha):
-                    passed = gate(**owned, GLAEDA_HOOK_SHA256=sha)
+                    passed = gate(**owned, **({} if sha is None else {"GLAEDA_HOOK_SHA256": sha}))
                     self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
                     self.assertEqual(output.read_text(), "claim=owned\n")
-            self.assertEqual(set(asked.read_text().split()), {want}, "the list is read at the run's own commit only")
-            self.assertIn(FIRST_SIGNING_HOOK, SIGNING_HOOKS, "the hook with the leftover-process check passes")
-            self.assertNotIn(OLD_HOOK, SIGNING_HOOKS, "the hook from before it is refused")
-            # The list read at the run's commit is the one that counts: a hook it adds passes with no workflow edit,
-            # a hook it lacks (or a list that cannot be read) is refused.
-            new_hook = "b" * 64
-            served.write_text(SIGNING_HOOKS_FILE.read_text() + f"{new_hook} a hook glaeda pinned later\n")
-            self.assertEqual(gate(**owned, GLAEDA_HOOK_SHA256=new_hook).returncode, 0)
-            self.assertEqual(output.read_text(), "claim=owned\n")
-            served.write_text(f"# only a note\n{new_hook}\n")
-            refused = gate(**owned, GLAEDA_HOOK_SHA256=FIRST_SIGNING_HOOK)
-            self.assertEqual(refused.returncode, 1, "a hook the run's commit does not list is refused")
-            self.assertEqual(output.read_text(), "")
-            served.unlink()
-            refused = gate(**owned, GLAEDA_HOOK_SHA256=FIRST_SIGNING_HOOK)
-            self.assertEqual(refused.returncode, 1, "an unreadable list refuses: the Blacksmith twin signs")
-            self.assertIn("is not one scripts/ci/glaeda-signing-hooks.txt lists", refused.stdout)
-            self.assertEqual(output.read_text(), "")
-            for sha in ("#", ""):
-                with self.subTest(note_line=sha):
-                    served.write_text("# a note\n\n")
-                    self.assertEqual(gate(**owned, GLAEDA_HOOK_SHA256=sha).returncode, 1)
-            self.assertEqual(gate(**owned, GLAEDA_HOOK_SHA256=new_hook,
-                                  GITHUB_SHA="c" * 40).returncode, 1, "another commit's list is never read")
-
-
-# How long glaeda's newest pin may go unlisted before the guard fails. HQ's glaeda-signing-hooks sync opens the PR that
-# lists it within 15 min of the pin, and next-review and next-autoland land it with its review, so a glaeda release no
-# longer reddens the base (it did three times on 2026-11-04, each until a person landed the sync PR). Meanwhile the claim
-# gate refuses the unlisted hook and minis on it sign on Blacksmith, as before. Past the window the sync is stuck, and
-# the guard fails as it always did.
-NEWEST_HOOK_GRACE = dt.timedelta(hours=2)
-GLAEDA_GIT_URL = "https://github.com/teamleaderleo/glaeda.git"
-# glaeda-disk commits read, newest first, to find when a pin first appeared: a pin older than all of them is past any
-# window.
-PIN_WALK = 20
-
-
-def parse_pins(text: str) -> list[str]:
-    """glaeda-disk's CMUX_NEXT_DRAIN_HOOK_SHA256, in its order (oldest first); [] when it declares none."""
-    block = re.search(r"CMUX_NEXT_DRAIN_HOOK_SHA256 = frozenset\(\{(.*?)\}\)", text, re.S)
-    return re.findall(r'"([0-9a-f]{64})"', block.group(1)) if block else []
-
-
-def glaeda_disk_history() -> Iterator[tuple[dt.datetime, list[str]]]:
-    """(committer date, pins) of each of glaeda main's last PIN_WALK glaeda-disk commits, newest first, read over git
-    (a blobless clone, each blob fetched as it is reached), so it spends no GitHub API quota."""
-    with tempfile.TemporaryDirectory() as tmp:
-        def git(*args: str) -> str:
-            return subprocess.run(["git", "-C", tmp, *args], capture_output=True, text=True, check=True,
-                                  timeout=60).stdout
-        subprocess.run(["git", "clone", "-q", "--bare", "--filter=blob:none", "--single-branch", "--branch", "main",
-                        GLAEDA_GIT_URL, tmp], capture_output=True, text=True, check=True, timeout=120)
-        for line in git("log", f"-n{PIN_WALK}", "--format=%H %cI", "--", "scripts/glaeda-disk").splitlines():
-            commit, when = line.split()
-            yield dt.datetime.fromisoformat(when), parse_pins(git("show", f"{commit}:scripts/glaeda-disk"))
-
-
-def pinned_since(sha: str, history: Iterable[tuple[dt.datetime, list[str]]]) -> dt.datetime | None:
-    """When glaeda-disk first pinned `sha`: the date of the oldest commit in the newest unbroken run of commits that pin
-    it (`history` newest first). None when the newest commit lacks it, or the run reaches the end of `history` (pinned
-    before the walk's oldest commit, so older than any window)."""
-    since = None
-    for when, pinned in history:
-        if sha not in pinned:
-            return since
-        since = when
-    return None
-
-
-def unlisted_newest_hook_waits(sha: str, history: Iterable[tuple[dt.datetime, list[str]]], now: dt.datetime) -> str:
-    """Why glaeda's newest pin `sha`, which the list lacks, does not fail the guard yet, or "" when it does: glaeda pinned
-    it less than NEWEST_HOOK_GRACE ago. A history that can't be read, a pin older than the walk, or a pin date more
-    than a few minutes in the future fails it."""
-    try:
-        since = pinned_since(sha, history)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ""
-    if since is None or not -dt.timedelta(minutes=5) <= now - since < NEWEST_HOOK_GRACE:
-        return ""
-    left = int((NEWEST_HOOK_GRACE - (now - since)).total_seconds() // 60)
-    return (f"glaeda pinned its newest hook {sha} at {since.isoformat()}, and {SIGNING_HOOKS_FILE.name} does not list "
-            f"it yet; minis on it sign on Blacksmith until the glaeda-signing-hooks sync PR lands. This guard fails if "
-            f"it is still unlisted in {left} min")
-
-
-class SigningHooksInStepWithGlaedaTests(unittest.TestCase):
-    """scripts/ci/glaeda-signing-hooks.txt names only hooks glaeda released with the leftover-process check: each sha
-    is one glaeda-disk pins in CMUX_NEXT_DRAIN_HOOK_SHA256, at or after FIRST_SIGNING_HOOK in its order."""
-
-    def glaeda_pins(self) -> list[str]:
-        last: Exception | None = None
-        for _ in range(3):
-            try:
-                with urllib.request.urlopen(GLAEDA_DISK_URL, timeout=20) as response:
-                    text = response.read().decode()
-                break
-            except OSError as error:
-                last = error
-        else:
-            self.fail(f"could not read glaeda's pins from {GLAEDA_DISK_URL}: {last}")
-        self.assertIn("CMUX_NEXT_DRAIN_HOOK_SHA256 = frozenset", text,
-                      "glaeda-disk no longer declares CMUX_NEXT_DRAIN_HOOK_SHA256")
-        return parse_pins(text)
-
-    def test_every_listed_hook_is_one_glaeda_released_with_the_check(self) -> None:
-        self.assertEqual(len(SIGNING_HOOKS), len(set(SIGNING_HOOKS)), "a sha is listed twice")
-        for sha in SIGNING_HOOKS:
-            self.assertRegex(sha, r"^[0-9a-f]{64}$")
-        pins = self.glaeda_pins()
-        self.assertIn(FIRST_SIGNING_HOOK, pins)
-        released = pins[pins.index(FIRST_SIGNING_HOOK):]
-        for sha in SIGNING_HOOKS:
-            self.assertIn(sha, released, f"{sha} is not a hook glaeda pinned at or after {FIRST_SIGNING_HOOK[:8]}")
-        # glaeda #1740's hook was released and never listed, so every owned signing attempt was refused for hours: the
-        # hook glaeda pins now (its newest, which minis are moving to) must be listed. HQ's glaeda-signing-hooks-sync
-        # workflow opens the PR that adds it, which has NEWEST_HOOK_GRACE to land.
-        if pins[-1] not in SIGNING_HOOKS:
-            waits = unlisted_newest_hook_waits(pins[-1], glaeda_disk_history(), dt.datetime.now(dt.timezone.utc))
-            if waits:
-                print(f"::warning title=glaeda signing hooks::{waits}")
-                return
-        self.assertIn(pins[-1], SIGNING_HOOKS,
-                      f"glaeda's newest hook {pins[-1]} is not in {SIGNING_HOOKS_FILE.name}; minis on it sign on "
-                      "Blacksmith until it is added (add its line, or land the glaeda-signing-hooks sync PR)")
-
-
-class NewestHookGraceTests(unittest.TestCase):
-    """An unlisted newest glaeda pin fails the guard only once it is NEWEST_HOOK_GRACE old (cmuxterm-hq, 2026-11-04)."""
-
-    NOW = dt.datetime(2026, 11, 4, 19, 0, tzinfo=dt.timezone.utc)
-    NEW, OLD = "a" * 64, "b" * 64
-
-    def history(self, *minutes_ago_and_pins: tuple[int, list[str]]) -> list[tuple[dt.datetime, list[str]]]:
-        return [(self.NOW - dt.timedelta(minutes=m), pins) for m, pins in minutes_ago_and_pins]
-
-    def test_a_fresh_pin_waits_and_an_old_one_fails(self) -> None:
-        both = [self.OLD, self.NEW]
-        fresh = self.history((10, both), (30, both), (200, [self.OLD]))
-        self.assertEqual(pinned_since(self.NEW, fresh), self.NOW - dt.timedelta(minutes=30), "its first commit counts")
-        self.assertIn("fails if it is still unlisted in 90 min", unlisted_newest_hook_waits(self.NEW, fresh, self.NOW))
-        stale = self.history((10, both), (125, both), (200, [self.OLD]))
-        self.assertEqual(unlisted_newest_hook_waits(self.NEW, stale, self.NOW), "",
-                         "a later glaeda-disk commit never restarts the window")
-
-    def test_whatever_cant_be_dated_fails(self) -> None:
-        both = [self.OLD, self.NEW]
-        cases = {
-            "pinned before the walk's oldest commit": self.history((10, both), (20, both)),
-            "the newest commit lacks it": self.history((10, [self.OLD]), (20, both), (30, [self.OLD])),
-            "no history": [],
-            "a date in the future": self.history((-30, both), (200, [self.OLD])),
-        }
-        for why, history in cases.items():
-            with self.subTest(why):
-                self.assertEqual(unlisted_newest_hook_waits(self.NEW, history, self.NOW), "")
-
-        def unreadable() -> Iterator[tuple[dt.datetime, list[str]]]:
-            raise subprocess.CalledProcessError(128, ["git", "clone"])
-            yield  # a generator, as glaeda_disk_history is
-        self.assertEqual(unlisted_newest_hook_waits(self.NEW, unreadable(), self.NOW), "")
-
-    def test_the_guard_reads_the_window_only_for_an_unlisted_newest_pin(self) -> None:
-        source = Path(__file__).read_text()
-        guard = source[source.index("    def test_every_listed_hook_is_one_glaeda_released_with_the_check"):]
-        guard = guard[:guard.index("\n\n\n")]
-        self.assertLess(guard.index("if pins[-1] not in SIGNING_HOOKS:"), guard.index("glaeda_disk_history()"))
-        self.assertLess(guard.index("for sha in SIGNING_HOOKS:\n            self.assertIn(sha, released"),
-                        guard.index("glaeda_disk_history()"), "every listed hook is still checked first, strictly")
-
-    def test_the_glaeda_history_reader_parses_pins(self) -> None:
-        text = 'X = 1\nCMUX_NEXT_DRAIN_HOOK_SHA256 = frozenset({\n    "%s",  # old\n    "%s",\n})\n' % (self.OLD, self.NEW)
-        self.assertEqual(parse_pins(text), [self.OLD, self.NEW])
-        self.assertEqual(parse_pins("nothing here"), [])
-
-
-# A 64-hex sha256 in a workflow: a hook named outside the one list.
-HEX64 = re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{64}(?![0-9a-fA-F])")
-
-
-def literal_hook_failures(texts: dict[str, str], hooks: list[str]) -> list[str]:
-    """Where a workflow names a glaeda hook itself: any listed (or refused) hook sha anywhere in it, and any 64-hex
-    literal in a step that reads GLAEDA_HOOK_SHA256. The claim gates read glaeda-signing-hooks.txt instead."""
-    failures = []
-    known = set(hooks) | {OLD_HOOK}
-    for name, text in sorted(texts.items()):
-        for sha in sorted(known):
-            if sha in text:
-                failures.append(f"{name} names hook {sha[:12]} itself; only {SIGNING_HOOKS_FILE.name} lists hooks")
-        document = yaml.safe_load(text)
-        jobs = ((document or {}).get("jobs") or {}) if isinstance(document, dict) else {}
-        for job_name, job in jobs.items():
-            steps = (job.get("steps") or []) if isinstance(job, dict) else []
-            for step in steps:
-                run = str(step.get("run", "")) if isinstance(step, dict) else ""
-                if "GLAEDA_HOOK_SHA256" in run:
-                    for sha in sorted(set(HEX64.findall(run)) - known):
-                        failures.append(f"{name} {job_name}: a step that reads GLAEDA_HOOK_SHA256 names {sha[:12]} "
-                                        f"itself; only {SIGNING_HOOKS_FILE.name} lists hooks")
-    return failures
-
-
-class NoLiteralHookTests(unittest.TestCase):
-    """The claim gates carry no hook sha of their own: glaeda-signing-hooks.txt is the one list, read at the run's
-    commit, so a new hook is one line there and never four workflow edits (cmux#27408 was the last of those)."""
-
-    def test_no_workflow_names_a_hook(self) -> None:
-        texts = {path.name: path.read_text(encoding="utf-8") for path in sorted(WORKFLOWS.glob("*.y*ml"))}
-        self.assertEqual(literal_hook_failures(texts, SIGNING_HOOKS), [])
-
-    def test_the_guard_catches_a_literal(self) -> None:
-        gate = "jobs:\n  sign:\n    steps:\n      - run: |\n          case \"$GLAEDA_HOOK_SHA256\" in %s) ;; esac\n"
-        self.assertTrue(literal_hook_failures({"a.yml": gate % FIRST_SIGNING_HOOK}, [FIRST_SIGNING_HOOK]))
-        self.assertTrue(literal_hook_failures({"a.yml": gate % ("d" * 64)}, [FIRST_SIGNING_HOOK]),
-                        "an unlisted literal in a gate fails too")
-        self.assertTrue(literal_hook_failures({"a.yml": f"env:\n  HOOKS: {FIRST_SIGNING_HOOK}\n"},
-                                              [FIRST_SIGNING_HOOK]))
-        other = "jobs:\n  x:\n    steps:\n      - run: echo %s\n" % ("e" * 64)
-        self.assertEqual(literal_hook_failures({"a.yml": other}, [FIRST_SIGNING_HOOK]), [],
-                         "other sha256 literals are not hooks")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cdFolder, cmuxCommandRefusal, composerCommand, mergedCommands } from "./cmuxCommands";
+import { cdFolder, cmuxCommandRefusal, composerCommand, mergedCommands, switchTargets } from "./cmuxCommands";
 import { type SessionAuth, slashLogin, UNKNOWN_AUTH } from "./sessionAuth";
 
 test("status is available before harness commands and stays cmux-owned", () => {
@@ -19,9 +19,14 @@ test("status is available before harness commands and stays cmux-owned", () => {
     "btw",
     "side",
     "status",
+    "rename",
+    "mcp",
     "cd",
     "resume",
     "login",
+    "customize",
+    "try",
+    "help",
     "compact",
     // Not advertised by this harness: cmux's passthrough fallback, after the harness's own.
     "clear",
@@ -32,6 +37,19 @@ test("status is available before harness commands and stays cmux-owned", () => {
     action: "side",
     descriptionKey: "composer.slashSide",
   });
+});
+
+test("/fork and /side are listed together: one action, never one without the other (cmux#65863)", () => {
+  const named = (commands: readonly { name: string }[]) => commands.map((command) => command.name);
+  const listed = named(mergedCommands([], new Set(["side"])));
+  expect(listed).toContain("fork");
+  expect(listed).toContain("side");
+  // A harness's own /fork (Codex lists one) never takes the row from cmux's.
+  const withHarnessFork = mergedCommands([{ name: "fork", description: "Fork", source: "agent" }], new Set(["side"]));
+  expect(withHarnessFork.filter((command) => command.name === "fork")).toEqual([
+    expect.objectContaining({ source: "cmux", action: "side" }),
+  ]);
+  expect(named(mergedCommands([], new Set(["import"])))).not.toContain("fork");
 });
 
 test("status can be disabled while a pane is not ready", () => {
@@ -48,6 +66,15 @@ test("/cd reads an absolute path as typed and a relative one against the chat's 
   expect(cdFolder("../../../..", "/work")).toBe("/");
   // The host's home is not the pane's to spell; a relative path needs a chat folder.
   expect(cdFolder("~/src", "/work")).toBeUndefined();
+  // A folderless Cloud chat runs in its machine's fresh folder (`<home>/chats/<chat>`), which names
+  // the machine's home: `~` goes there, as `cmux chat cd SESSION ~/PATH` does (folderlessCloud.ts).
+  expect(cdFolder("~/work/api", "/home/cmux/chats/peer-12", true)).toBe("/home/cmux/work/api");
+  expect(cdFolder("~", "/home/cmux/chats/peer-12", true)).toBe("/home/cmux");
+  expect(cdFolder("api", "/home/cmux/chats/peer-12", true)).toBe("/home/cmux/chats/peer-12/api");
+  expect(cdFolder("~other/x", "/home/cmux/chats/peer-12", true)).toBeUndefined();
+  // Off Cloud (an SSH machine's `~/chats/api` project), `~` is still not the pane's to spell.
+  expect(cdFolder("~/work/api", "/home/alice/chats/api")).toBeUndefined();
+  expect(cdFolder("~/work/api", "/home/alice/chats/api", false)).toBeUndefined();
   expect(cdFolder("src", undefined)).toBeUndefined();
   expect(cdFolder("", "/work")).toBeUndefined();
 });
@@ -58,7 +85,6 @@ test("/cd is cmux's, refused on New Tab and for a path it cannot read", () => {
   if (cd.kind !== "cmux") throw new Error("not cmux");
   const state = {
     summary: true,
-    forkable: true,
     sideAvailable: true,
     canContinue: true,
     sideSessions: true,
@@ -136,4 +162,66 @@ test("a Claude skill named like a cmux command stays in the list, and mid-prompt
   expect(
     slashMatches(commands, { query: "pla", length: 4, leading: false }).map((match) => match.command.source),
   ).toEqual(["skill"]);
+});
+
+test("/customize is cmux's own everywhere but a Cloud chat, whose machine is not this one", () => {
+  const command = composerCommand("/customize make the sidebar compact", "claude");
+  expect(command).toMatchObject({ kind: "cmux", command: { action: "customize" }, args: "make the sidebar compact" });
+  if (command?.kind !== "cmux") throw new Error("not cmux's");
+  const state = {
+    summary: true,
+    sideAvailable: false,
+    canContinue: false,
+    sideSessions: false,
+    session: true,
+    isSideSession: false,
+    targets: [],
+  };
+  expect(cmuxCommandRefusal(command.command, command.args, state)).toBeUndefined();
+  expect(cmuxCommandRefusal(command.command, command.args, { ...state, inCloud: true })).toBe(
+    "composer.cmuxCustomizeHere",
+  );
+  // New Tab with Cloud picked: no chat exists yet, so there is no host to read (`inCloud` is
+  // false), and the chat this starts is not on this machine.
+  const newTab = { ...state, summary: false, session: false, newTab: true, inCloud: false };
+  expect(cmuxCommandRefusal(command.command, command.args, newTab)).toBeUndefined();
+  expect(cmuxCommandRefusal(command.command, command.args, { ...newTab, startsElsewhere: true })).toBe(
+    "composer.cmuxCustomizeHere",
+  );
+});
+
+test("a bare /mcp is cmux's, the agent's own /mcp gives way, and /mcp with arguments is still recognized", () => {
+  const commands = mergedCommands([{ name: "mcp", description: "Manage MCP servers", source: "agent" }]);
+  expect(commands.filter((command) => command.name === "mcp")).toEqual([
+    expect.objectContaining({ source: "cmux", action: "mcp" }),
+  ]);
+  expect(composerCommand("/mcp")).toMatchObject({ kind: "cmux", args: "", command: { action: "mcp" } });
+  expect(composerCommand("/mcp enable github")).toMatchObject({ kind: "cmux", args: "enable github" });
+  // An MCP tool's slash name is no /mcp.
+  expect(composerCommand("/mcp__github__list_prs")).toBeUndefined();
+  const mcp = composerCommand("/mcp")!;
+  if (mcp.kind !== "cmux") throw new Error("not cmux");
+  const state = {
+    summary: true,
+    sideAvailable: false,
+    canContinue: false,
+    sideSessions: false,
+    session: true,
+    isSideSession: false,
+    targets: [],
+  };
+  expect(cmuxCommandRefusal(mcp.command, "", state)).toBeUndefined();
+  expect(cmuxCommandRefusal(mcp.command, "", { ...state, summary: false })).toBe("composer.cmuxUnavailable");
+  // New Tab (no summary yet): `/mcp <args>` is the agent's and goes as typed.
+  expect(cmuxCommandRefusal(mcp.command, "enable github", { ...state, summary: false })).toBeUndefined();
+});
+
+test("a stale harness that still lists models is a switch target (Leo 2026-12-11: Gemini 4 Neon under Antigravity)", () => {
+  const catalog = [
+    { id: "codex", name: "Codex" },
+    { id: "antigravity", name: "Antigravity", unavailable: "model list is old", models: [{ id: "Gemini 4 Neon" }] },
+    { id: "gemini", name: "Gemini CLI", unavailable: "not signed in", models: [] },
+    { id: "grok", name: "Grok", pickable: false, models: [{ id: "grok-5" }] },
+  ];
+  expect(switchTargets(catalog, "codex").map((target) => target.id)).toEqual(["antigravity"]);
 });

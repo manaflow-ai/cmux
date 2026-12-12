@@ -17,12 +17,35 @@ impl Mux {
             self.workspace_registry.lock().unwrap().interrupted_resource_creation_recoveries()?;
         let mut pending = false;
         for recovery in recoveries {
+            // A creation whose terminal waits for a late terminal holder
+            // stays pending and does not count here: the start does not wait
+            // for that holder, and the late thread settles the creation when
+            // the terminal re-attached or ended (mux/holder_late.rs). So
+            // does a creation whose terminal is kept for the next start,
+            // which settles it.
+            let late = self.creation_waits_on_late_holder(&recovery.intent);
             pending |= matches!(
                 self.settle_resource_creation(recovery, None)?,
                 ResourceCreationSettlement::Pending
-            );
+            ) && !late;
         }
         Ok(pending)
+    }
+
+    /// Whether the terminal that the creation `intent` reserved is one the
+    /// start kept, for a late terminal holder or for the next start.
+    fn creation_waits_on_late_holder(&self, intent: &Value) -> bool {
+        let Some(terminal_id) = intent
+            .get("terminal_reservation")
+            .and_then(|reservation| reservation.get("terminal_id"))
+            .and_then(Value::as_str)
+        else {
+            return false;
+        };
+        self.late_holder_terminals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(terminal_id)
     }
 
     pub(super) fn reconcile_interrupted_resource_creation(
@@ -65,16 +88,18 @@ impl Mux {
         if let Some(name) = name.as_deref() {
             Self::validate_workspace_name(name)?;
         }
-        // Read before the state lock: `surface_notifications` locks state.
-        let mut notifications = self.tree_decorations();
+        // Read before the state lock (it locks state). The delta serializes the new empty
+        // workspace only: no surface of the session.
+        let mut notifications = self.tree_decorations_of_new_empty_workspace();
         let reloads_presentation = mark.shows_in_tree();
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
         self.resolve_resource_path_in_state(&state, &registry, ResourceTarget::Session, &selectors)
             .map_err(anyhow::Error::new)?;
-        // A retry carries the same fields (the fingerprint), so the same source.
-        let name_source =
-            crate::resource_name::NameSource::for_requested_workspace_name(name.as_deref());
+        // A retry carries the same fields (the fingerprint), so the same source. The name a
+        // `workspace.create` caller gives (CLI and MCP `--name`) is its own, pinned (#56422).
+        let (name_source, name_revision) =
+            crate::resource_name::NameSource::for_created_workspace(name.as_deref(), true);
         let reserved_name = name.unwrap_or_else(|| self.default_workspace_name(&state));
         let proposed_intent = json!({
             "workspace_public_id":WorkspacePublicId::random()?,
@@ -118,10 +143,6 @@ impl Mux {
             }
             ResourceCreationPreparation::Execute { intent, .. } => intent,
         };
-        anyhow::ensure!(
-            state.workspaces.len() < WORKSPACE_REGISTRY_LIMIT,
-            "workspace limit reached ({WORKSPACE_REGISTRY_LIMIT})"
-        );
         let workspace_slot = self.next_id();
         let public_id = WorkspacePublicId::parse(
             intent["workspace_public_id"]
@@ -145,7 +166,7 @@ impl Mux {
             key: key.clone(),
             name: name.clone(),
             name_source,
-            name_revision: 0,
+            name_revision,
             screens: Vec::new(),
             active_screen: 0,
         };
@@ -183,7 +204,7 @@ impl Mux {
             registry.session_id().as_str(),
             &public_id,
             &name,
-            (name_source, 0),
+            (name_source, name_revision),
             index,
             focus,
         ));
@@ -194,7 +215,7 @@ impl Mux {
             key: key.clone(),
             name: name.clone(),
             name_source,
-            name_revision: 0,
+            name_revision,
             group_key: self.session.clone(),
         };
         let mut desired = self.registry_projection(&state);
@@ -269,7 +290,7 @@ impl Mux {
         // (`emit_committed_workspace_delta` in the legacy create path), so
         // `subscribe` clients see the empty workspace now instead of when
         // the next real change flushes an event.
-        let entity = crate::server::tree_entity_json(
+        let entity = crate::tree_wire::tree_entity_json(
             &state,
             &notifications,
             TreeDeltaKind::WorkspaceAdded,
@@ -289,6 +310,7 @@ impl Mux {
                 entity,
                 workspace_revision,
                 transaction: None,
+                mutation: None,
             },
             index > 0,
         );
@@ -389,6 +411,9 @@ impl Mux {
         if selector_candidates.len() > 1 {
             fingerprint.set("selector_fallbacks", json!(&selector_candidates[1..]));
         }
+        // This creation does not go through `commit_resource_topology_operation`, so an agent's split or new
+        // pane marks the views here, as that function does.
+        let agent_layout = self.mark_agent_layout_change(&mutation.actor, operation);
         let commit = self.resource_correlated_creation_operation(
             operation,
             selector_candidates,
@@ -396,7 +421,11 @@ impl Mux {
             None,
             mutation,
             &fingerprint,
-        )?;
+        );
+        if let Some(marks) = &agent_layout {
+            self.settle_agent_layout_marks(marks, operation, &commit);
+        }
+        let commit = commit?;
         if !commit.replayed {
             self.emit_resource_topology_legacy_events(operation, &commit);
         }
@@ -404,8 +433,32 @@ impl Mux {
         Ok((surface, commit.replayed))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::mux) fn commit_resource_topology_operation(
+        self: &Arc<Self>,
+        operation: ResourceOperation,
+        selectors: ResourceSelectors,
+        fields: Map<String, Value>,
+        expected_revision: Option<u64>,
+        mutation: &WorkspaceMutation,
+    ) -> anyhow::Result<ResourcePatchCommit> {
+        // An agent's layout change marks the views it can make smaller before the commit: a view's report can
+        // arrive before the commit returns.
+        let agent_layout = self.mark_agent_layout_change(&mutation.actor, operation);
+        let result = self.commit_unmarked_topology_operation(
+            operation,
+            selectors,
+            fields,
+            expected_revision,
+            mutation,
+        );
+        if let Some(marks) = &agent_layout {
+            self.settle_agent_layout_marks(marks, operation, &result);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_unmarked_topology_operation(
         self: &Arc<Self>,
         operation: ResourceOperation,
         selectors: ResourceSelectors,
@@ -474,6 +527,13 @@ impl Mux {
                 mutation,
                 &fingerprint,
             )?,
+            ResourceOperation::PaneMove => self.resource_move_pane(
+                selectors,
+                &fields,
+                expected_revision,
+                mutation,
+                &fingerprint,
+            )?,
             ResourceOperation::PaneZoom => self.resource_zoom_pane(
                 selectors,
                 fields.get("enabled").and_then(Value::as_bool),
@@ -481,6 +541,24 @@ impl Mux {
                 mutation,
                 &fingerprint,
             )?,
+            // `set-divider-visible`: the internal field replaces the ratio.
+            ResourceOperation::PaneSplitRatioSet if fields.contains_key(DIVIDER_HIDDEN_FIELD) => {
+                self.resource_set_split_divider_hidden(
+                    selectors,
+                    required_str(&fields, "split_id")?,
+                    fields
+                        .get(DIVIDER_HIDDEN_FIELD)
+                        .and_then(Value::as_bool)
+                        .context("field \"divider_hidden\" must be a boolean")?,
+                    LayoutMutationContext {
+                        coalesce: None,
+                        expected_revision,
+                        expected_layout_revision: None,
+                        mutation,
+                        fingerprint: &fingerprint,
+                    },
+                )?
+            }
             ResourceOperation::PaneSplitRatioSet => self.resource_set_split_ratio(
                 selectors,
                 required_str(&fields, "split_id")?,
@@ -488,6 +566,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },
@@ -499,6 +580,9 @@ impl Mux {
                 LayoutMutationContext {
                     coalesce: layout_resize_coalesce(&fields)?,
                     expected_revision,
+                    expected_layout_revision: fields
+                        .get(crate::state::layout_sizing::EXPECTED_LAYOUT_REVISION_FIELD)
+                        .and_then(Value::as_u64),
                     mutation,
                     fingerprint: &fingerprint,
                 },
@@ -549,6 +633,12 @@ impl Mux {
         if matches!(operation, ResourceOperation::PaneCreate | ResourceOperation::PaneSplit) {
             return;
         }
+        // A tab move's commit sends its own deltas (`emit_resource_tab_deltas`: `tab-changed`
+        // naming the tab's new pane and index), and falls back to `tree-changed` itself when no
+        // delta says what changed (a pane came or went with the move).
+        if matches!(operation, ResourceOperation::TabMove) {
+            return;
+        }
         // A terminal or browser tab create sends its exact deltas itself (workspace-added, screen-added
         // or tab-added, with its selection, and a later name as tab-changed): the workspace create path,
         // `create_terminal_in_workspace_impl` and its hosted binding, `effect_add_terminal_tab`, and the
@@ -567,6 +657,7 @@ impl Mux {
         if matches!(
             operation,
             ResourceOperation::PaneSwap
+                | ResourceOperation::PaneMove
                 | ResourceOperation::PaneZoom
                 | ResourceOperation::PaneSplitRatioSet
                 | ResourceOperation::PaneViewportWidthSet

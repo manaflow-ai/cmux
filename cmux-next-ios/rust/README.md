@@ -60,14 +60,12 @@ The tests need no network: they start a fake signaling server on loopback.
 - `cmux-mobile-link/tests/loopback.rs`: the fake backend keeps one socket per
   device (a reconnect closes the old one with 4000 `replaced`).
 - `cmux-mobile-host/tests/host.rs`: hostd over all three paths with every service
-  (`echo`, `daemon` against a fake cmux-tui socket with allowed and denied
-  lines, `file` inside and outside the roots, `acpmux` against a fake
+  (`echo`, `daemon` against a fake cmux-tui socket with forwarded lines and
+  refused identity lines, `file` inside and outside the roots, `acpmux` against a fake
   loopback WebSocket with bearer auth, an unknown service), and admission
   refusal when the backend does not stamp `fromUserId`.
 - `cmux-mobile-link-ffi/tests/ffi.rs`: the exported API (connect, observer events,
   open/send/recv/close, ping) over both transports.
-- `cmux-mobile-host` `policy::tests::mirrors_the_swift_allowlist` fails when
-  `DaemonLanePolicy.swift`'s allowlist and the Rust copy drift.
 
 ## iOS xcframework
 
@@ -168,7 +166,12 @@ with a TURN server it offers only its relayed address and the path is
 dial fails at once (the backend relay frames are retired). `blockUdp`
 (debug "Block UDP", or `CMUX_MOBILE_DEV_BLOCK_UDP` in the environment) sends and
 accepts no plain UDP and skips TURN over UDP: WireGuard rides TURN over TLS
-on 443 (path `turnTls`). The path enum is `Direct`, `Turn`, `TurnTls`,
+on 443 (path `turnTls`). `proxyOnly` (debug "Proxy only",
+`CMUX_MOBILE_DEV_PROXY_ONLY`) blocks UDP too and lets TURN over TLS out only
+through the system's proxy; `dropWireguard` (debug "Drop WireGuard",
+`CMUX_MOBILE_DEV_DROP_WIREGUARD`) drops every WireGuard datagram over UDP while
+STUN still answers, so the link falls through to TURN over TLS
+(PROTOCOL.md "Corporate networks"). The path enum is `Direct`, `Turn`, `TurnTls`,
 `NoPath`.
 
 ## cmux-mobile-host
@@ -185,6 +188,7 @@ target/release/cmux-mobile-host
 | --- | --- |
 | `CMUX_MOBILE_BASE_URL` | Backend base URL (required). |
 | `CMUX_MOBILE_TEAM_ID` | Team whose signaling hub to join (required). |
+| `CMUX_BUILD_SPACE` (or the older `CMUX_MOBILE_BUILD_SPACE`) | A dev build's cloud data space, `dev:<slug>`: sent as `X-Cmux-Build-Space` on every request and the signaling upgrade, so dev builds never share data with each other or with nightly and stable. The Mac app sets it for every Rust child of a dev build with a usable tag; unset is no space (nightly, stable) unless `CMUX_BUNDLE_ID` names a tagged dev build. A blank value, one not matching `^dev:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`, or the two names disagreeing stops the host at start (fail closed), never sending nightly's requests. Rules: cmux-tui `crates/cmux-build-space`. |
 | `CMUX_MOBILE_REFRESH_TOKEN` / `CMUX_MOBILE_REFRESH_TOKEN_FILE` | Stack refresh token; hostd mints access tokens at `POST <CMUX_MOBILE_STACK_API>/api/v1/auth/sessions/current/refresh` (`x-stack-access-type: client`). Preferred. |
 | `CMUX_MOBILE_ACCESS_TOKEN` / `CMUX_MOBILE_ACCESS_TOKEN_FILE` | A fixed Stack access token instead (expires; for short runs). |
 | `CMUX_MOBILE_STACK_PROJECT_ID` | Default the dev project `454ecd03-1db2-4050-845e-4ce5b0cd9895`. |
@@ -200,7 +204,7 @@ target/release/cmux-mobile-host
 | `CMUX_MOBILE_CONTROL=stdio` | Supervised mode (below): tokens and the acpmux endpoint come from stdin, events go to stdout. |
 | `CMUX_MOBILE_FILE_ROOTS` | Colon-separated workspace roots for the `file` service. Unset denies every read. |
 | `CMUX_MOBILE_AGENT_TAB_HOST` | The `agent_session.host` this Mac's app records on its own agent tabs (`install:<id>`). hostd sets it on a phone's `new-conversation-tab`. Unset refuses agent tabs from a phone. |
-| `CMUX_MOBILE_UPLOADS_DIR` | Where `upload` writes a file that has no `cwd`, one folder per link session. Default `$CMUX_MOBILE_STATE_DIR/uploads`. |
+| `CMUX_MOBILE_UPLOADS_DIR` | Where `upload` writes a file that has no `cwd`, one folder per link session (per phone for resumable uploads). Default `$CMUX_MOBILE_STATE_DIR/uploads`. |
 | `ACPMUX_HOME` | acpmux state dir (default `~/.acpmux`); hostd reads `websocket.listen` and `websocket.token` from its `config.json` at every `acpmux` open. `CMUX_MOBILE_ACPMUX_URL` / `CMUX_MOBILE_ACPMUX_TOKEN` override. |
 | `CMUX_MOBILE_INCLUDE_LOOPBACK=1` | Offer loopback candidates (same-host testing). |
 | `CMUX_MOBILE_PUSH=0` | Do not report agent events for push notifications. By default hostd watches acpmux (`_acpmux/watch`) and reports each new question, permission request and finished turn to `POST /v1/devices/:deviceId/notify` with labels only (kind, agent name, folder name, ids; never prompts, output, tool arguments or paths). See `src/notify.rs`. |
@@ -238,6 +242,18 @@ The app keeps the Stack session; hostd never sees a refresh token.
   it stopped and forgets its device id until the person allows iPhone
   connections again.
 
+Starting cmux from a phone (`mac-standby-v1`, `../PROTOCOL.md`; off by default): the app passes
+`CMUX_MOBILE_STANDBY_DIR` (`~/Library/Application Support/cmux-mobile-standby/<bundle id>`) and sends
+`{"type":"standby","enabled":true|false}` for `mobile.startFromPhone`. On, hostd makes the standby key
+once (`src/standby_setup.rs`), registers its public half (`PUT /v1/devices/:id/standby`) after the
+Mac registers, writes `standby.json` with the paired phones' identity keys, and answers
+`{"type":"standby_state","state":"on"|"off"|"failed","reason","last_wake"}`. Off, it deletes both
+files and the service forgets the key. The app's login item runs
+`cmux-mobile-host standby --bundle-id <id>` (`src/standby_helper.rs`): with only the standby key
+and `standby.json` (no Stack token), it holds `GET /v1/standby`, checks each wake against the
+paired phones (`src/standby.rs`, `Judge`), runs `/usr/bin/open -g -j <app>` for one that passes,
+and records each in `wakes.jsonl`. `CMUX_MOBILE_STANDBY_APP` overrides the `.app` it opens.
+
 Startup: refresh the access token, `POST /v1/devices {kind:"mac"}`, open the
 signaling socket, answer. On any failure it reconnects with backoff (1 s to
 60 s).
@@ -249,23 +265,32 @@ backend-stamped `fromUserId` equals the Mac's user. Anything else gets
 Services (default deny, `unknown_service` otherwise):
 
 - `echo`: echoes bytes.
-- `daemon` `{session?}`: splices to `<socket dir>/<session>.sock`. Every
-  phone request line goes through `policy.rs`, a mirror of
-  `Packages/macOS/CmuxNext/Sources/CmuxNextMobile/DaemonLane/DaemonLanePolicy.swift`
-  (command allowlist, creation commands limited to size and placement fields
-  so `argv`, `command`, `cwd`, `env` are refused, projections limited to
-  `ios-device:<phone deviceId>`). Refusals are answered locally as v12 error
-  lines. Responses reach the phone as whole lines.
+- `daemon` `{session?}`: splices to `<socket dir>/<session>.sock`. A phone
+  has this Mac's own rights there: `policy.rs` forwards every command and
+  `cmux.protocol/2` operation with any field, and refuses only identity (the
+  app's `client-hello`, the pairing approval, minting an agent's or a page's
+  credential, an `origin` or `credential` claim) and a personal projection of
+  another device. A machine peer keeps the earlier allowlist
+  (`machine_policy.rs`). Refusals are answered locally as v12 error lines.
+  Responses reach the phone as whole lines.
 - `acpmux`: splices to the acpmux loopback WebSocket with its bearer token
   (refused unless the listener is on loopback). One data frame per message.
   acpmux treats this as a remote-origin (`Web`) connection.
-- `file` `{path}`: an absolute path, canonicalized (symlinks resolved) and
-  required to stay inside a `CMUX_MOBILE_FILE_ROOTS` root; streams the regular file
-  of any size in bounded chunks, then closes with `eof`.
+- `file` `{path}`: an absolute path, canonicalized (symlinks resolved); a
+  phone reads any file the Mac app can (except in a folder macOS guards while
+  the app has no Full Disk Access; only the shared folders while the person
+  turned folder browsing off), a machine peer only inside a
+  `CMUX_MOBILE_FILE_ROOTS` root or a tab's folder; streams the regular file of any size in bounded chunks, then
+  closes with `eof`.
 - `upload` `{name, size, cwd?}`: writes the next `size` bytes to a new file
-  and answers `{"path","size"}`. The file goes into
-  `<cwd>/.cmux/attachments/phone-<session>/` when `cwd` is a folder of one of
-  the daemon's tabs or inside a root, else into `CMUX_MOBILE_UPLOADS_DIR/<session>/`.
+  and answers `{"path","size"}`. Adding `upload_id` and optional decimal
+  `offset` resumes a partial upload with newline-delimited `have` and `ack`
+  replies. The file goes into
+  `<cwd>/.cmux/attachments/phone-<session>/` when `cwd` is given (a phone's:
+  any folder; a machine peer's: a folder of one of the daemon's tabs or inside
+  a root), else into `CMUX_MOBILE_UPLOADS_DIR/<session>/`.
+  Resumable uploads publish to a stable device folder in place of the session, and keep their partial
+  files in a `.parts` folder beside it, keyed by `upload_id`, so they survive a redial.
   It never overwrites. The name is made safe. A refusal is answered
   `{"error","message"}`. See `../SECURITY.md`.
 

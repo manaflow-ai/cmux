@@ -1,0 +1,8 @@
+{
+  "cmuxProfile": 1,
+  "name": "moonrise",
+  "description": "Friedrich's moonrise behind frosted glass.",
+  "settings": {
+    "appearance.themeFile": "moonrise"
+  }
+}

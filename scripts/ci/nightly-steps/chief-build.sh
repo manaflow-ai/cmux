@@ -20,8 +20,12 @@ chief_bin="$RUNNER_TEMP/cmux-next-optchat-chief/optchat-chief"
 export CMUX_NEXT_OPTCHAT_CHIEF_INPUT_KEYED=1
 if [[ -z "${CMUX_NEXT_OPTCHAT_CHIEF_CACHE:-}" ]]; then
   case "${RUNNER_NAME:-}" in
-    *-glaeda|*-glaeda-[0-9]*)
-      export CMUX_NEXT_OPTCHAT_CHIEF_CACHE="$HOME/Library/Caches/cmux-nightly-next/$RUNNER_NAME/caches/optchat-chief"
+    *-glaeda|*-glaeda-*)
+      # The nightly runners are named <host>-glaeda-nightly-only[-xl]-N; the old *-glaeda-[0-9]* pattern matched
+      # none of them, so the Chief's cache fell back into the checkout and was cleaned away every run.
+      # Per host, not per runner slot: a nightly Mac rotates up to 8 runner slots, so a per-slot cache missed the
+      # input key another slot had already built (13 of 13 replayed prebuilds rebuilt it, 166-268 s).
+      export CMUX_NEXT_OPTCHAT_CHIEF_CACHE="$HOME/Library/Caches/cmux-nightly-next/host-caches/optchat-chief"
       ;;
   esac
 fi
@@ -32,9 +36,9 @@ fi
 # iPhone host's, here first, so no two background builds install into
 # one toolchain at once (both scripts then find them in place).
 toolchain="$(sed -n 's/^channel *= *"\(.*\)"/\1/p' cmux-tui/rust-toolchain.toml)"
-rustup toolchain install "$toolchain" --profile minimal >/dev/null
 # shellcheck source=scripts/lib/rust-targets.sh
 source scripts/lib/rust-targets.sh
+ensure_rust_toolchain "$toolchain" --profile minimal >/dev/null
 ensure_rust_targets --toolchain "$toolchain" aarch64-apple-darwin x86_64-apple-darwin >/dev/null
 (cd cmux-next-ios/rust && ensure_rust_targets aarch64-apple-darwin x86_64-apple-darwin >/dev/null)
 python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" optchat-chief -- \

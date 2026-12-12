@@ -1,0 +1,774 @@
+{
+  "schema": 1,
+  "labels": {
+    "bench": {
+      "fallback": "another runner pool",
+      "after_minutes": 3,
+      "controller_constant": "benchFallbackAfter"
+    },
+    "cmux-next-linux": {
+      "fallback": "another runner pool",
+      "after_minutes": 8
+    },
+    "glaeda-daemon-trusted-light-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "glaeda-promote-side-trusted-std-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "glaeda-promote-trusted-light-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "glaeda-promote-trusted-std-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "glaeda-runner-cmux22-nightly-next": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "glaeda-runner-cmux23-ios-internal": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "glaeda-trusted-next-nightly": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "glaeda-gateway-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 10
+    },
+    "cef-linux": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "chromium": {
+      "fallback": "another runner pool",
+      "after_minutes": 5,
+      "controller_constant": "chromiumLinuxFallbackAfter"
+    },
+    "gui": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "measure": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "controller_constant": "defaultPinFallbackAfter",
+      "note": "Kept in the maintainers' notes."
+    }
+  },
+  "controller_labels": [
+    "bench",
+    "cef-linux",
+    "cmux-next-linux",
+    "chromium",
+    "gui",
+    "measure"
+  ],
+  "single_host_prefixes": [
+    "glaeda-daemon-",
+    "glaeda-promote-",
+    "glaeda-runner-cmux22",
+    "glaeda-runner-cmux23",
+    "glaeda-trusted-next-nightly"
+  ],
+  "variables": {
+    "CMUX_NEXT_PERF_CRON_LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "note": "Kept in the maintainers' notes."
+    },
+    "CI_IOS_SIM_LOOP_SLOT": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "note": "Kept in the maintainers' notes."
+    },
+    "CI_FAST_TIER_FLEET_MAC_ON_LINUX": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "note": "Kept in the maintainers' notes."
+    },
+    "CI_GENERATED_FILES_SLOT": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "note": "Kept in the maintainers' notes."
+    },
+    "CI_LINUX_SPLIT": {
+      "fallback": "unset by default (the {} map), so each job falls through to CI_OVERFLOW_LINUX, then the cmux-linux literal; the HQ ci-overflow watchdog rewrites it every 5 min and sets only nscloud or cmux-linux",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX": {
+      "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_L": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_XL": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CI_GATE_LINUX": {
+      "fallback": "unset by default, so the gate jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal",
+      "after_minutes": 5
+    },
+    "CI_FORK_LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5,
+      "note": "Kept in the maintainers' notes."
+    },
+    "CI_OVERFLOW_MAC": {
+      "fallback": "another runner pool",
+      "after_minutes": 5,
+      "note": "Kept in the maintainers' notes."
+    },
+    "CI_RELEASE_PIN_SLOT": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_FFI_RELEASE_POOL": {
+      "fallback": "another runner pool",
+      "after_minutes": 20
+    },
+    "CI_NEXT_PROMOTE_POOL": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_NEXT_DAEMON_POOL": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_IOS_INTERNAL_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_NIGHTLY_NEXT_TRUSTED_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_CLOUD_OVERFLOW_SAVED": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_CONTROL_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 30
+    },
+    "CI_COMPILE_CHECK_GATEWAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_EVAL_STEP_GATEWAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_FAST_LANE_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_LIGHT_LANE_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_NIGHTLY_NEXT_TRUSTED_POOL": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_NIGHTLY_TRUSTED_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_PAID_MACOS_OVERFLOW": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_PERF_CRON_GATEWAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_PIN_DAEMON_POOL": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_PR_POOL_OWNED": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_RD_HOST_GATEWAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_SEED_TRUSTED_POOL": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_SESSION_LABEL": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_SESSION_LANE_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_SIDE_LANE_LABELS": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_SIDE_LANE_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_STEP_OVERFLOW_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_TEST_COMPILE_GATEWAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_TIP_TEST_COMPILE_GATEWAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_TRUSTED_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "LINUX_POOL_OVERFLOW_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "RUNNER_POOLS": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "LINUX_ARM64_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_15": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_26": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_BACKGROUND": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_DISPLAY": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_DUAL_XCODE": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_IOS": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_PR": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "MACOS_RUNNER_TESTS": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "NIGHTLY_NEXT_MAC_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "NIGHTLY_NEXT_SMALL_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "NIGHTLY_NEXT_TRAIN_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "SHADOW_MACOS_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "WINDOWS_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_NIGHTLY_NEXT_BUILD_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 25
+    },
+    "CI_NIGHTLY_ONLY_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "note": "Kept in the maintainers' notes."
+    },
+    "CI_LINUX_GATE_OWNED_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_NIGHTLY_MINI": {
+      "fallback": "another runner pool",
+      "after_minutes": 25
+    },
+    "CI_NIGHTLY_MINI_SIGNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 25
+    },
+    "CI_NIGHTLY_MINI_PUBLISHER": {
+      "fallback": "another runner pool",
+      "after_minutes": 25
+    },
+    "CI_NIGHTLY_MINI_BUILDER": {
+      "fallback": "another runner pool",
+      "after_minutes": 25
+    },
+    "CI_BLACKSMITH_MACOS": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
+    "CI_CLASSIC_NIGHTLY_MINI": {
+      "fallback": "another runner pool",
+      "after_minutes": 25
+    },
+    "CI_NIGHTLY_SIGN_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 25
+    },
+    "CI_DEPLOY_SKIP_FLEET": {
+      "fallback": "another runner pool",
+      "after_minutes": 10
+    },
+    "CI_PR_CONTROL_SKIP_FLEET": {
+      "fallback": "another runner pool",
+      "after_minutes": 10
+    },
+    "CI_REPAIR_SKIP_FLEET": {
+      "fallback": "another runner pool",
+      "after_minutes": 10
+    },
+    "CMUX_TUI_NIGHTLY_RUNNER": {
+      "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CI_NIGHTLY_LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 2,
+      "note": "Unset, the NIGHTLY tip build takes cmux-linux-nightly, which every owned Linux pool host serves first (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL); set to cmux-linux, it moves back to the shared pool."
+    },
+    "CMUX_TUI_PUBLISH_RUNNER": {
+      "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CI_CTL_LINUX": {
+      "fallback": "unset by default, so the job runs on the cmux-ctl-linux-x64 literal (many owned ctl slots); set it to move these container jobs to another pool",
+      "after_minutes": 5
+    }
+  },
+  "nightly_workflow_marker": "nightly",
+  "nightly_terminal_labels": {
+    "cmux-ctl-linux-x64": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "The packed controller slot serves thin fleet clients; its fallback keeps a stalled nightly job from holding the queue."
+    },
+    "cmux-linux-nightly": {
+      "fallback": "another runner pool",
+      "after_minutes": 2,
+      "served_by": "Every owned Linux pool host serves it first (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL); CI_NIGHTLY_LINUX_RUNNER=cmux-linux moves the tip build back to the shared pool."
+    },
+    "cmux-mac": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "glaeda-gateway-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "mac-gateway": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "blacksmith-12vcpu-macos-26": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "blacksmith-2vcpu-ubuntu-2404": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "blacksmith-4vcpu-ubuntu-2404": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "blacksmith-6vcpu-macos-15": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "blacksmith-6vcpu-macos-26": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "macos-15": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "macos-26": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "ubuntu-24.04": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "ubuntu-latest": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes."
+    },
+    "glaeda-std-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-light-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-root-std-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-root-light-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-side-std-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-session-std-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 15,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-session-light-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 15,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-gui-std-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 15,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-gui-light-xcode-27.2": {
+      "fallback": "another runner pool",
+      "after_minutes": 15,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "cmux-fleet-linux-x64": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "cmux-nightly-<lease>-<job>": {
+      "fallback": "another runner pool",
+      "after_minutes": 3,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "mac-nightly": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-nightly-only-m4pro": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "glaeda-trusted-next-signing": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Kept in the maintainers' notes."
+    },
+    "cmux-macos-vm-1": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-2": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-3": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-4": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-5": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-lawrence-2": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "glaeda-nightly-only-xl-builder": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Picked only while one of its runners is online and idle (cmux-infra nightly_build_runner.py rc_xl_builder_route), else build-nightly-app keeps glaeda-nightly-only-m4pro (cmux#80376)."
+    }
+  },
+  "nightly_job_outputs": {
+    "nightly.yml:pick-nightly-build-runner.trusted": {
+      "labels": [
+        "vars.CI_NIGHTLY_NEXT_TRUSTED_POOL"
+      ],
+      "array_pin": "glaeda-runner-",
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "needs.pick-nightly-build-runner.outputs.owned, then needs.pick-nightly-build-runner.outputs.blacksmith, then the literal blacksmith-6vcpu-macos-26, in build-nightly-app's runs-on; the job reads trusted only when pick-nightly-build-runner.outputs.attempt is the run's own attempt, and the picker job is continue-on-error, so a failed pick reads as empty."
+    },
+    "nightly.yml:pick-nightly-build-runner.owned": {
+      "labels": [
+        "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER",
+        "vars.CI_SIDE_LANE_RUNNER",
+        "glaeda-side-std-xcode-27.2"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "on nightly-next, build-nightly-app with no current-attempt trusted or owned pick takes vars.CI_NIGHTLY_ONLY_RUNNER, then glaeda-nightly-only-m4pro. verify-recovered-nightly-next takes vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
+    },
+    "nightly.yml:pick-nightly-build-runner.helper": {
+      "labels": [
+        "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER",
+        "vars.CI_SIDE_LANE_RUNNER",
+        "glaeda-side-std-xcode-27.2"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "build-nightly-ghostty-cli-helper reads helper only on a nightly-next run whose pick-nightly-build-runner.outputs.attempt is the run's own attempt and only when helper differs from pick-nightly-build-runner.outputs.dedicated; otherwise, or when empty, needs.pick-nightly-build-runner.outputs.blacksmith, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression."
+    },
+    "nightly-next-train.yml:pick-train-runner.owned": {
+      "labels": [
+        "vars.NIGHTLY_NEXT_TRAIN_RUNNER",
+        "vars.CI_SIDE_LANE_RUNNER",
+        "glaeda-side-std-xcode-27.2"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "needs.pick-train-runner.outputs.blacksmith, then vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the build reads `owned` only when pick-train-runner.outputs.attempt is the run's own attempt, so a re-run of a refused compile leaves the owned label, and the picker is continue-on-error, so a failed pick reads as empty."
+    },
+    "nightly-next-train.yml:pick-train-runner.blacksmith": {
+      "labels": [
+        "blacksmith-6vcpu-macos-26",
+        "blacksmith-12vcpu-macos-26",
+        "vars.MACOS_RUNNER_26"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the picker job and step are continue-on-error, so a failed pick reads as empty outputs."
+    },
+    "nightly.yml:pick-nightly-app-runner.cloud": {
+      "labels": [
+        "blacksmith-12vcpu-macos-26",
+        "blacksmith-6vcpu-macos-26"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "the literal blacksmith-12vcpu-macos-26 in the same runs-on expression; the pick steps are continue-on-error with their own timeouts, so a failed pick reads as an empty output."
+    },
+    "nightly.yml:pick-classic-sign-runner.runner": {
+      "labels": [
+        "blacksmith-6vcpu-macos-26",
+        "blacksmith-12vcpu-macos-26"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "the literal blacksmith-6vcpu-macos-26 in the same runs-on expression; the pick job's steps are continue-on-error, so a failed pick reads as an empty output."
+    },
+    "nightly.yml:pick-classic-sign-runner.alternate": {
+      "labels": [
+        "blacksmith-6vcpu-macos-26",
+        "blacksmith-12vcpu-macos-26"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "needs.pick-classic-sign-runner.outputs.runner, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression."
+    },
+    "ios-beta-testflight.yml:pick-archive-runner.fallback": {
+      "labels": [
+        "vars.MACOS_RUNNER_26",
+        "blacksmith-6vcpu-macos-26",
+        "cmux-mac",
+        "xcode-27.2"
+      ],
+      "array_pin": "glaeda-runner-",
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists; an empty output (the pick failed) takes the same array literal in the runs-on expression."
+    },
+    "nightly.yml:route-visual-gate-nightly.runs_on": {
+      "labels": [
+        "glaeda-session-std-xcode-27.2",
+        "glaeda-session-light-xcode-27.2",
+        "glaeda-gui-std-xcode-27.2",
+        "glaeda-gui-light-xcode-27.2"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "nothing runs: visual-gate-nightly and visual-gate-nightly-verdict are both skipped on an empty runs_on (their `if`), the route job reports verdict `unavailable`, and publish-nightly goes ahead unchecked."
+    },
+    "nightly.yml:find-nightly-next-recovery.sign_owned": {
+      "labels": [
+        "glaeda-trusted-next-signing"
+      ],
+      "array_pin": "glaeda-runner-",
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "recover-nightly-next-notarization reads sign_owned only on the current attempt, then falls back to glaeda-trusted-next-signing. verify-recovered-nightly-next reads the build runner picker, then vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
+    },
+    "nightly.yml:runner-preflight.vm_host_0": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_1": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_2": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_3": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_4": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_5": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:pick-nightly-build-runner.rc_xl_builder": {
+      "labels": [
+        "glaeda-nightly-only-xl-builder"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "build-nightly-app reads rc_xl_builder only on the first attempt of an Intel-bearing rc/* run, and only when it is non-empty; empty (the xl builder busy or offline, its runners unreadable, or cmux-infra's nightly_build_runner.py without the rc-xl mode) leaves the job on vars.CI_NIGHTLY_ONLY_RUNNER, then glaeda-nightly-only-m4pro, in the same runs-on expression (cmux#80376)."
+    }
+  }
+}

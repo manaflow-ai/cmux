@@ -17,13 +17,19 @@ if [ "${1:-}" != --pr ]; then
 fi
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
-CHECK_CONCURRENCY_ONLY=crash-class scripts/cmux-next/check-concurrency.sh "$ROOT/Packages/macOS/CmuxNext" 2>&1 | tee "$log" \
-  && exit 0
+CHECK_CONCURRENCY_ONLY=crash-class scripts/cmux-next/check-concurrency.sh "$ROOT/Packages/macOS/CmuxNext" 2>&1 | tee "$log"
+status=${PIPESTATUS[0]}
+[ "$status" -eq 0 ] && exit 0
+# Killed (SIGKILL or SIGTERM, a lane VM's memory cap): no verdict, so no "failed without a finding" red either.
+if [ "$status" -eq 137 ] || [ "$status" -eq 143 ]; then
+  echo "crash-class rules (concurrency): check-concurrency.sh was killed (exit $status): an infra error, not a finding" >&2
+  exit "$status"
+fi
 python3 scripts/ci/pr_owned_findings.py \
   --finding '^concurrency: (?P<path>[^:]+):\d+: ' \
   --context 'generic context: (?P<path>[^\s:;)]+):\d+' \
   --prefix Packages/macOS/CmuxNext/ \
   --summary '^check-concurrency: (?P<count>\d+) violation' \
   --manifests '^Packages/macOS/CmuxNext/Package\.swift$' \
-  --rules '^(scripts/cmux-next/(check-concurrency\.sh|check-main-actor-work\.py|swift_scope\.py)|scripts/ci/(crash-class-gate\.sh|pr_owned_findings\.py)|Packages/macOS/CmuxNext/Package\.swift|\.github/workflows/cmux-next-crash-class\.yml)$' \
+  --rules '^(scripts/cmux-next/(check-concurrency\.sh|check-closure-mutex\.py|check-main-actor-work\.py|swift_scope\.py)|scripts/ci/(crash-class-gate\.sh|pr_owned_findings\.py)|Packages/macOS/CmuxNext/Package\.swift|\.github/workflows/cmux-next-crash-class\.yml)$' \
   "$log"

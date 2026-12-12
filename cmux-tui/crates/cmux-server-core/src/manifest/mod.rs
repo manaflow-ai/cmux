@@ -35,6 +35,8 @@ use crate::layout::Layout;
 use crate::platform::HostPath;
 
 pub const SCHEMA: u32 = 1;
+/// The payload `purpose` carried by hybrid `cmux-signed-envelope` server manifests.
+pub const ENVELOPE_PURPOSE: &str = "cmux-server-manifest";
 
 /// The version scale of `min_cmux_version`: the release version of the
 /// `cmux` binary, which is the cmux-tui crate's version (the binary built
@@ -42,7 +44,7 @@ pub const SCHEMA: u32 = 1;
 /// `cmux server` mount passes that crate's `CARGO_PKG_VERSION`; the
 /// standalone `cmux-server` binary reports this constant, and a cmux-tui
 /// test keeps the two equal. Nothing stamps a version at build time.
-pub const CMUX_VERSION: &str = "1.0.0";
+pub const CMUX_VERSION: &str = "2.0.0";
 pub const SIGNATURE_LEN: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,9 +171,25 @@ pub fn verify(
     let key_id = ctx
         .keys
         .iter()
-        .find(|k| UnparsedPublicKey::new(&ED25519, &k.public_key).verify(bytes, signature).is_ok())
+        .find(|k| verify_ed25519_key(&k.public_key, bytes, signature))
         .map(|k| k.id.clone())
         .ok_or(ManifestError::BadSignature)?;
+    verify_payload_bytes(bytes, key_id, ctx)
+}
+
+/// Verifies one raw Ed25519 signature over `bytes` under `public_key`.
+pub fn verify_ed25519_key(public_key: &[u8; 32], bytes: &[u8], signature: &[u8]) -> bool {
+    signature.len() == SIGNATURE_LEN
+        && UnparsedPublicKey::new(&ED25519, public_key).verify(bytes, signature).is_ok()
+}
+
+/// Parses and validates manifest `bytes` whose signature was already verified under `key_id`
+/// (either detached Ed25519 via [`verify`] or hybrid `cmux-signed-envelope` in `cmux-server`).
+pub fn verify_payload_bytes(
+    bytes: &[u8],
+    key_id: String,
+    ctx: &VerifyContext<'_>,
+) -> Result<Verified, ManifestError> {
     let manifest: ChannelManifest =
         serde_json::from_slice(bytes).map_err(|e| ManifestError::Parse(e.to_string()))?;
     let expires_at_ms = validate::check(&manifest)?;
@@ -192,7 +210,7 @@ pub fn verify(
                 last_applied: last.sequence,
             });
         }
-        Some(last) if manifest.sequence == last.sequence && last.sha256 != sha256 => {
+        Some(last) if manifest.sequence == last.sequence && !ct_eq_32(&last.sha256, &sha256) => {
             return Err(ManifestError::SequenceReused { sequence: manifest.sequence });
         }
         Some(last) => manifest.sequence == last.sequence,
@@ -213,6 +231,14 @@ pub fn verify(
         sha256,
         reapply,
     })
+}
+
+fn ct_eq_32(left: &[u8; 32], right: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for (&lhs, &rhs) in left.iter().zip(right.iter()) {
+        diff |= std::hint::black_box(lhs ^ rhs);
+    }
+    std::hint::black_box(diff) == 0
 }
 
 /// `<store>/<sha256>`: where a package unpacks (lane 1 store layout).

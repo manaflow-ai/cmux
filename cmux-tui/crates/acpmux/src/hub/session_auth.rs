@@ -22,8 +22,8 @@ use super::*;
 
 use crate::harness_health::Auth;
 use crate::protocol::auth::{
-    SessionAuthLogin, SessionAuthLoginKind as LoginKind, SessionAuthResult,
-    SessionAuthSource as Source, SessionAuthState as State, SessionAuthTarget,
+    SessionAuthCredential as Credential, SessionAuthLogin, SessionAuthLoginKind as LoginKind,
+    SessionAuthResult, SessionAuthSource as Source, SessionAuthState as State, SessionAuthTarget,
 };
 use crate::{route_account, routes};
 use std::collections::BTreeMap;
@@ -39,6 +39,34 @@ pub(crate) struct TurnEvidence {
     pub state: State,
     pub at: u64,
     pub detail: String,
+    /// Whose credential refused the turn, by its error ([`credential_of`]); none for a turn
+    /// that completed.
+    pub credential: Option<Credential>,
+}
+
+/// Whose credential a sign-in failure's text is about: a provider's API key when it names one
+/// and sends no one to a login (`recovery::says_api_key`), else the agent's own login.
+pub(crate) fn credential_of(text: &str) -> Credential {
+    if crate::recovery::says_api_key(text) { Credential::ApiKey } else { Credential::Login }
+}
+
+/// The provider a chat's model names (`opencode-go` in `opencode-go/deepseek-v4.1-flash`), else
+/// the one its agent's family takes its key from.
+pub(crate) fn provider_of(model: Option<&str>, family: &str) -> Option<String> {
+    if let Some((provider, _)) = model.and_then(|m| m.split_once('/'))
+        && !provider.is_empty()
+    {
+        return Some(provider.to_owned());
+    }
+    let implied = match family {
+        "claude" => "anthropic",
+        "codex" => "openai",
+        "gemini" | "antigravity" => "google",
+        "grok" => "xai",
+        "deepseek" => "deepseek",
+        _ => return None,
+    };
+    Some(implied.to_owned())
 }
 
 /// What a chat's `lastTurn` says of its sign-in: `ready` when it completed, `signedOut` or
@@ -60,11 +88,11 @@ pub(crate) fn turn_evidence(last: &Value) -> Option<TurnEvidence> {
         }
         _ => return None,
     };
-    let detail = match state {
-        State::Ready => "its last turn completed".to_owned(),
-        _ => format!("its last turn failed: {text}"),
+    let (detail, credential) = match state {
+        State::Ready => ("its last turn completed".to_owned(), None),
+        _ => (format!("its last turn failed: {text}"), Some(credential_of(text))),
     };
-    Some(TurnEvidence { state, at, detail })
+    Some(TurnEvidence { state, at, detail, credential })
 }
 
 fn session_evidence(meta: &SessionMeta) -> Option<TurnEvidence> {
@@ -77,39 +105,234 @@ fn session_evidence(meta: &SessionMeta) -> Option<TurnEvidence> {
             state: State::Unknown,
             at: change.at,
             detail: "credentials changed; the next turn will check the new sign-in".into(),
+            credential: None,
         });
     }
     last.and_then(turn_evidence)
 }
 
+impl Hub {
+    /// This host's broken harness sign-ins for its health's `signIn` (`placement::sign_in`):
+    /// each chat's newest turn that says something of its agent's own login, and each harness
+    /// check that read it signed out or expired. A failure on an API key is that key's, not the
+    /// host's login, and says nothing here; so does a check that reads it signed in.
+    pub(crate) fn sign_in_census(&self) -> Value {
+        use crate::placement::sign_in::{Evidence, Seen, census};
+        let mut evidence = Vec::new();
+        for s in self.session_handles() {
+            let seen = s.read_meta(|meta| {
+                let turn = session_evidence(meta)?;
+                if turn.credential.is_some_and(|c| c != Credential::Login) {
+                    return None;
+                }
+                let seen = match turn.state {
+                    State::Ready => Seen::Ready,
+                    State::SignedOut => Seen::SignedOut,
+                    State::Expired => Seen::Expired,
+                    State::Unknown => Seen::Changed,
+                    _ => return None,
+                };
+                Some(Evidence {
+                    harness: meta.harness.clone(),
+                    at: turn.at,
+                    seen,
+                    detail: turn.detail,
+                })
+            });
+            evidence.extend(seen);
+        }
+        for row in self.health.rows() {
+            let seen = match row.auth {
+                Auth::SignedOut => Seen::SignedOut,
+                Auth::Expired => Seen::Expired,
+                Auth::SignedIn | Auth::Unknown => continue,
+            };
+            let detail = row.auth_detail.unwrap_or_else(|| "its harness check".into());
+            evidence.push(Evidence { harness: row.id, at: row.checked_at, seen, detail });
+        }
+        census(evidence, now_ms())
+    }
+}
+
+const MAX_CLAUDE_CONFIG_BYTES: u64 = 512 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClaudeConfigIdentity {
+    email: Option<String>,
+    account_uuid: Option<String>,
+}
+
+fn read_bounded_json(path: &Path, max_bytes: u64) -> Option<Value> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > max_bytes {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(len).ok()?);
+    file.take(max_bytes + 1).read_to_end(&mut buf).ok()?;
+    if (buf.len() as u64) > max_bytes {
+        return None;
+    }
+    serde_json::from_slice::<Value>(&buf).ok()
+}
+
+fn claude_oauth_identity(json: &Value) -> Option<ClaudeConfigIdentity> {
+    let obj = json.get("oauthAccount")?.as_object()?;
+    let email = obj
+        .get("emailAddress")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let account_uuid = obj
+        .get("accountUuid")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    if email.is_none() && account_uuid.is_none() {
+        return None;
+    }
+    Some(ClaudeConfigIdentity { email, account_uuid })
+}
+
+fn claude_config_path(env: &BTreeMap<String, String>, home: Option<&Path>) -> Option<PathBuf> {
+    let home = home.filter(|p| !p.as_os_str().is_empty());
+    let effective = crate::login_env::effective_for(Some("claude"), env);
+    home.map(|dir| dir.join(".claude.json"))
+        .or_else(|| {
+            effective
+                .get("CLAUDE_CONFIG_DIR")
+                .filter(|d| !d.is_empty())
+                .map(|dir| PathBuf::from(dir).join(".claude.json"))
+        })
+        .or_else(|| {
+            effective
+                .get("HOME")
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from)
+                .or_else(dirs::home_dir)
+                .map(|h| h.join(".claude.json"))
+        })
+}
+
 /// Terminal logins do not call agent_login/finish. A dedicated credential file written after
 /// the failed turn is evidence of a replacement, never evidence that the replacement works.
-/// Read metadata only; settings files and the keychain are deliberately not probed here.
+/// On macOS, Claude Code stores its OAuth token in the login Keychain and writes `oauthAccount`
+/// to `.claude.json` (never `.credentials.json`). Because Claude Code also rewrites `.claude.json`
+/// for routine UI/project metadata, `.claude.json` mtime clears `State::SignedOut` when a valid
+/// account appears, and clears `State::Expired` only when the `oauthAccount` identity actually
+/// changed from `previous_identity`.
 fn credential_file_changed(
     family: &str,
     env: &BTreeMap<String, String>,
     home: Option<&Path>,
     after: u64,
+    previous_state: State,
+    previous_identity: Option<&ClaudeConfigIdentity>,
 ) -> Option<u64> {
+    let mtime_after = |path: &Path| -> Option<u64> {
+        let modified = std::fs::metadata(path)
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis();
+        let modified = u64::try_from(modified).ok()?;
+        // A future timestamp is not evidence of a login since this turn.
+        (modified > after && modified <= now_ms()).then_some(modified)
+    };
+    // Copilot stores the token in the keychain. Its config names the account, but
+    // unrelated config writes cannot prove that an expired token was replaced.
+    if matches!(family, "copilot" | "github-copilot-cli") && previous_state == State::SignedOut {
+        use crate::harness_health::agent_files;
+        let effective = crate::login_env::effective_for(Some("copilot"), env);
+        let path = agent_files::auth_file_paths(family, &effective).into_iter().next()?;
+        let modified = mtime_after(&path)?;
+        return agent_files::copilot_has_user(&path).then_some(modified);
+    }
     let file = match family {
         "claude" => ".credentials.json",
         "codex" => "auth.json",
         _ => return None,
     };
-    let home = home.map(PathBuf::from).or_else(|| account_home(family, env))?;
-    let modified = std::fs::metadata(home.join(file))
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_millis();
-    let modified = u64::try_from(modified).ok()?;
-    // A future timestamp is not evidence of a login since this turn.
-    (modified > after && modified <= now_ms()).then_some(modified)
+    let home = home.filter(|p| !p.as_os_str().is_empty());
+    let resolved_home = home.map(PathBuf::from).or_else(|| account_home(family, env));
+    let mut best = resolved_home.as_deref().and_then(|dir| mtime_after(&dir.join(file)));
+    if family == "claude"
+        && let Some(path) = claude_config_path(env, home)
+        && let Some(modified) = mtime_after(&path)
+        && let Some(json) = read_bounded_json(&path, MAX_CLAUDE_CONFIG_BYTES)
+    {
+        let identity = claude_oauth_identity(&json);
+        let has_api_key = json
+            .get("primaryApiKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
+        let cleared = match previous_state {
+            State::SignedOut => identity.is_some() || has_api_key,
+            State::Expired => matches!(
+                (previous_identity, identity.as_ref()),
+                (Some(prev), Some(curr)) if curr != prev
+            ),
+            _ => false,
+        };
+        if cleared {
+            best = best.max(Some(modified));
+        }
+    }
+    best
+}
+
+fn credential_file_changed_tracked(
+    family: &str,
+    env: &BTreeMap<String, String>,
+    home: Option<&Path>,
+    after: u64,
+    previous_state: State,
+) -> Option<u64> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex as StdMutex, OnceLock};
+    static BASELINES: OnceLock<StdMutex<HashMap<PathBuf, (u64, ClaudeConfigIdentity)>>> =
+        OnceLock::new();
+
+    let mut previous_identity = None;
+    let config_path = (family == "claude" && previous_state == State::Expired)
+        .then(|| claude_config_path(env, home))
+        .flatten();
+    if let Some(path) = &config_path {
+        let mut cache =
+            BASELINES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_after, identity)) = cache.get(path)
+            && *cached_after == after
+        {
+            previous_identity = Some(identity.clone());
+        } else {
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            if let Some(json) = read_bounded_json(path, MAX_CLAUDE_CONFIG_BYTES)
+                && let Some(identity) = claude_oauth_identity(&json)
+            {
+                cache.insert(path.clone(), (after, identity));
+            }
+        }
+    }
+    credential_file_changed(family, env, home, after, previous_state, previous_identity.as_ref())
 }
 
 fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    if let Some(agent) = signs_in_by_store(family) {
+        // Where `agent_login` signs it in: `agent_login::Cli::store` over the same env.
+        let cli = crate::agent_login::Cli {
+            env: crate::login_env::effective_for(Some(family), env),
+            ..Default::default()
+        };
+        return Some(cli.store(agent));
+    }
     let var = route_account::home_var(family)?;
     let effective = crate::login_env::effective_for(Some(family), env);
     effective.get(var).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
@@ -119,6 +342,25 @@ fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf>
             .or_else(dirs::home_dir)
             .map(|p| p.join(format!(".{family}")))
     })
+}
+
+/// An `agent_login` agent whose account is its store alone (no route account home): Gemini
+/// (`$GEMINI_CLI_HOME/.gemini`), Grok (`$GROK_HOME`), Cursor (`$XDG_CONFIG_HOME/cursor`) and
+/// OpenCode (`$XDG_DATA_HOME/opencode`). A sign-in there supersedes the account's old failures,
+/// as for Claude and Codex.
+fn signs_in_by_store(family: &str) -> Option<crate::agent_login::Agent> {
+    use crate::agent_login::Agent;
+    Agent::parse(login_family(family)).filter(|a| {
+        matches!(
+            a,
+            Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode
+        )
+    })
+}
+
+/// Antigravity signs in to its own store (under `~/.gemini`), which also holds its API key.
+fn login_family(family: &str) -> &str {
+    family
 }
 
 fn mark_credentials_changed(meta: &mut SessionMeta, at: u64) {
@@ -143,6 +385,11 @@ pub(crate) struct Facts {
     pub check: Option<(u64, Result<(Auth, String), String>)>,
     /// The harness's login command, for `login`.
     pub login: Option<String>,
+    /// The kind of the route the chat is bound to: a refusal on the cmux model router is the
+    /// person's cmux account, one on an API-key route that key.
+    pub route_kind: Option<routes::RouteKind>,
+    /// The provider the chat's model is served by ([`provider_of`]), named with an API key.
+    pub provider: Option<String>,
 }
 
 impl Facts {
@@ -163,8 +410,23 @@ impl Facts {
     /// The answer: the first evidence that says something, else `unknown`; its `detail` one
     /// sentence ([`one_sentence`]).
     pub(crate) fn decide(self) -> SessionAuthResult {
+        let route_kind = self.route_kind;
+        let provider = self.provider.clone();
         let mut out = self.answer();
         out.detail = one_sentence(&out.detail);
+        if matches!(out.state, State::SignedOut | State::Expired | State::RouteAuthNeeded) {
+            // The route's kind names the party before the error's words do.
+            out.credential = match route_kind {
+                Some(routes::RouteKind::DirectApiKey) => Some(Credential::ApiKey),
+                _ if out.state == State::RouteAuthNeeded => None,
+                _ => out.credential.or(Some(Credential::Login)),
+            };
+        } else {
+            out.credential = None;
+        }
+        if out.credential == Some(Credential::ApiKey) {
+            out.provider = provider;
+        }
         out
     }
 
@@ -180,6 +442,8 @@ impl Facts {
             route_id: route.clone(),
             login: None,
             from_session_id: None,
+            credential: None,
+            provider: None,
         };
         let terminal = |command: &Option<String>| SessionAuthLogin {
             kind: LoginKind::Terminal,
@@ -217,6 +481,7 @@ impl Facts {
             out.evidence_at = (turn.state != State::Unknown).then_some(turn.at);
             out.detail = turn.detail;
             out.from_session_id = (turn.state != State::Unknown).then_some(from);
+            out.credential = turn.credential;
             if matches!(turn.state, State::SignedOut | State::Expired) {
                 out.login = Some(terminal(&self.login));
             }
@@ -234,6 +499,7 @@ impl Facts {
                 };
                 out.source = Source::AuthCheck;
                 out.evidence_at = Some(at);
+                out.credential = Some(credential_of(&detail));
                 out.detail = detail;
                 if matches!(out.state, State::SignedOut | State::Expired) {
                     out.login = Some(terminal(&self.login));
@@ -291,22 +557,48 @@ impl Hub {
         let mut profile = cfg.harnesses.get(&meta.harness).cloned().ok_or_else(|| {
             RpcError::invalid_params("the chat's harness is no longer configured")
         })?;
-        if crate::config::derive_family(&meta.harness, &profile) != family {
+        let harness_family = crate::config::derive_family(&meta.harness, &profile);
+        if login_family(&harness_family) != family {
             return Err(RpcError::invalid_params(
                 "the login agent does not match the chat's harness",
             ));
         }
+        let provider_route =
+            || RpcError::invalid_params("this chat uses a provider route; sign in to that route");
+        if family == "claude" {
+            if super::spawn::launch_requires_claude_team(&meta) {
+                return Err(provider_route());
+            }
+            if super::spawn::launch_requires_claude_machine_login(&meta) {
+                profile.env = crate::server::claude_machine_login_env(&cfg).ok_or_else(|| {
+                    super::spawn::claude_route_unavailable("claude.auth.no_machine_login")
+                })?;
+                return Ok((profile, None));
+            }
+        }
         let defaults = cfg.defaults_for(&meta.harness).env;
         let (dir, state) = routes::places(&cfg);
         drop(cfg);
-        let bindings = routes::bindings(&state);
-        let route = route_of(&bindings, dir.as_deref(), &meta, family, &profile.env)
-            .map_err(|e| RpcError::invalid_params(e.to_string()))?;
-        if route.as_ref().is_some_and(|(r, _)| r.file.kind != routes::RouteKind::DirectSubscription)
-        {
-            return Err(RpcError::invalid_params(
-                "this chat uses a provider route; sign in to that route",
-            ));
+        // The delivered credential uses the chat's profile and home without a guest route.
+        let route = if family == "claude" && self.has_delivered_credential(session) {
+            None
+        } else {
+            route_of(
+                &routes::bindings(&state),
+                dir.as_deref(),
+                &meta,
+                &harness_family,
+                &profile.env,
+            )
+            .map_err(|e| RpcError::invalid_params(e.to_string()))?
+        };
+        if route.as_ref().is_some_and(|(r, _)| {
+            !matches!(
+                r.file.kind,
+                routes::RouteKind::DirectSubscription | routes::RouteKind::ClaudeToken
+            )
+        }) {
+            return Err(provider_route());
         }
         let picked = route.as_ref().map(|(r, scope)| (r, *scope));
         let home = self.home_of(&meta, family, &defaults, picked).await;
@@ -329,10 +621,13 @@ impl Hub {
         home: &Path,
         route: Option<&str>,
     ) -> Result<(), RpcError> {
-        if route_account::home_var(family).is_none() {
+        if route_account::home_var(family).is_none() && signs_in_by_store(family).is_none() {
             return Ok(());
         }
         for session in self.sessions() {
+            if self.has_delivered_credential(&session) {
+                continue;
+            }
             let Ok((profile, current_route)) = self.login_profile(&session, family).await else {
                 continue;
             };
@@ -439,9 +734,11 @@ impl Hub {
                 notes
                     .as_ref()
                     .and_then(|n| n.login.clone())
+                    .or_else(|| crate::registry::copilot_login(&harness, &profile.as_ref()?.argv))
                     .or_else(|| crate::harness_health::builtin_login(&family).map(str::to_owned)),
                 var.zip(home.as_deref()),
             ),
+            route_kind: route.as_ref().map(|(r, _)| r.file.kind),
             ..Facts::default()
         };
         // Only a probe of the endpoint this harness uses says anything of it.
@@ -473,11 +770,18 @@ impl Hub {
             && matches!(previous.state, State::SignedOut | State::Expired)
         {
             let after = previous.at;
+            let previous_state = previous.state;
             let family = family.clone();
             let env = env.clone();
             let home = home.clone();
             let changed = tokio::task::spawn_blocking(move || {
-                credential_file_changed(&family, &env, home.as_deref(), after)
+                credential_file_changed_tracked(
+                    &family,
+                    &env,
+                    home.as_deref(),
+                    after,
+                    previous_state,
+                )
             })
             .await
             .unwrap_or(None);
@@ -485,7 +789,7 @@ impl Hub {
                 let source_turn_id = self
                     .resolve(id)
                     .ok()
-                    .and_then(|s| s.meta().last_turn)
+                    .and_then(|s| s.read_meta(|m| m.last_turn.clone()))
                     .and_then(|v| v.get("turnId").and_then(Value::as_str).map(str::to_owned));
                 if let Ok(changed_session) = self.resolve(id) {
                     let current = {
@@ -520,10 +824,20 @@ impl Hub {
                         detail:
                             "the credential file changed; the next turn will check the new sign-in"
                                 .into(),
+                        credential: None,
                     };
                 }
             }
         }
+        // The provider of the model the evidence ran: the failed chat's, else this one's.
+        let evidence_meta = facts
+            .turn
+            .as_ref()
+            .and_then(|(id, _)| self.resolve(id).ok())
+            .map(|s| s.meta())
+            .or(meta.clone());
+        let model = evidence_meta.as_ref().and_then(super::current_model);
+        facts.provider = provider_of(model.as_deref(), &family);
         // A provider route does not use the CLI's own subscription login. Its probe/turn
         // evidence answers for it; a local file token expiring cannot block that route.
         if !facts.settled()
@@ -584,7 +898,9 @@ impl Hub {
         let dir = routes::places(&*self.config.read().await).0;
         let mut best: Option<(String, TurnEvidence)> = None;
         for s in self.sessions() {
-            if s.meta().harness != harness || like.cwd != Some(s.meta().cwd.as_path()) {
+            if s.read_meta(|m| m.harness.clone()) != harness
+                || like.cwd != Some(s.read_meta(|m| m.cwd.clone()).as_path())
+            {
                 continue;
             }
             // A chat whose log is not read yet (a deferred start) has only its summary.
@@ -719,236 +1035,6 @@ fn target_home(
     picked.and_then(|(r, _)| r.file.account_home.as_ref().map(PathBuf::from)).or(pinned)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn turn(status: &str, kind: Option<&str>, text: &str, at: u64) -> Value {
-        json!({"status": status, "errorKind": kind, "errorText": text, "endedAt": at})
-    }
-
-    fn facts(probe: Option<&str>, last: Option<Value>, check: Option<Result<Auth, &str>>) -> Facts {
-        Facts {
-            harness: "claude".into(),
-            route_id: probe.map(|_| "proxy".into()),
-            probe: probe.map(|s| (5, json!({"status": s, "message": format!("HTTP: {s}")}))),
-            turn: last.as_ref().and_then(turn_evidence).map(|t| ("chat-1".into(), t)),
-            check: check.map(|c| (9, c.map(|a| (a, "`check` ran".into())).map_err(str::to_owned))),
-            login: Some("claude auth login".into()),
-        }
-    }
-
-    /// Each state from the evidence that gives it, with its source and when it was seen.
-    #[test]
-    fn each_state_comes_from_its_evidence() {
-        let signed_out = turn("failed", Some("auth.signed_out"), "Not logged in", 7);
-        let expired = turn("failed", Some("auth.expired"), "OAuth token has expired", 7);
-        for (f, state, source, at) in [
-            (
-                facts(None, Some(turn("completed", None, "", 7)), None),
-                State::Ready,
-                Source::Turn,
-                Some(7),
-            ),
-            (facts(None, Some(signed_out), None), State::SignedOut, Source::Turn, Some(7)),
-            (facts(None, Some(expired), None), State::Expired, Source::Turn, Some(7)),
-            (
-                facts(Some("auth_needed"), None, None),
-                State::RouteAuthNeeded,
-                Source::RouteProbe,
-                Some(5),
-            ),
-            (
-                facts(Some("unreachable"), None, None),
-                State::RouteUnreachable,
-                Source::RouteProbe,
-                Some(5),
-            ),
-            (
-                facts(None, None, Some(Ok(Auth::Expired))),
-                State::Expired,
-                Source::AuthCheck,
-                Some(9),
-            ),
-            (facts(None, None, Some(Ok(Auth::SignedIn))), State::Ready, Source::AuthCheck, Some(9)),
-            (
-                facts(None, None, Some(Ok(Auth::SignedOut))),
-                State::SignedOut,
-                Source::AuthCheck,
-                Some(9),
-            ),
-            (facts(None, None, None), State::Unknown, Source::None, None),
-            (
-                facts(None, None, Some(Ok(Auth::Unknown))),
-                State::Unknown,
-                Source::AuthCheck,
-                Some(9),
-            ),
-        ] {
-            let out = f.decide();
-            assert_eq!((out.state, out.source, out.evidence_at), (state, source, at), "{out:?}");
-            let blocks =
-                matches!(state, State::SignedOut | State::Expired | State::RouteAuthNeeded);
-            assert_eq!(out.login.is_some(), blocks, "{out:?}");
-        }
-    }
-
-    #[test]
-    fn a_new_refusal_supersedes_an_old_success_but_presence_does_not_clear_a_failure() {
-        for auth in [Auth::Expired, Auth::SignedOut] {
-            let f = facts(None, Some(turn("completed", None, "", 7)), Some(Ok(auth)));
-            assert!(!f.settled(), "an old success permits an explicit fresh check");
-            let out = f.decide();
-            assert_eq!(out.source, Source::AuthCheck);
-            assert!(matches!(out.state, State::Expired | State::SignedOut));
-        }
-        for check in [Ok(Auth::SignedIn), Ok(Auth::Unknown), Err("network error")] {
-            let out =
-                facts(None, Some(turn("failed", Some("auth.expired"), "expired", 7)), Some(check))
-                    .decide();
-            assert_eq!((out.state, out.source), (State::Expired, Source::Turn));
-        }
-        let out =
-            facts(None, Some(turn("completed", None, "", 7)), Some(Err("network error"))).decide();
-        assert_eq!((out.state, out.source), (State::Ready, Source::Turn));
-    }
-
-    #[test]
-    fn credential_change_survives_metadata_reload_without_changing_turn_history() {
-        let mut meta: SessionMeta = serde_json::from_value(json!({
-            "schema": crate::store::META_SCHEMA, "id": "chat", "name": "chat", "harness": "claude",
-            "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
-        }))
-        .unwrap();
-        assert!(meta.auth_change.is_none(), "older metadata remains readable");
-        let history = turn("failed", Some("auth.expired"), "expired", 7);
-        meta.last_turn = Some(history.clone());
-        mark_credentials_changed(&mut meta, 9);
-        let encoded = serde_json::to_value(&meta).unwrap();
-        let mut restored: SessionMeta = serde_json::from_value(encoded).unwrap();
-        assert_eq!(restored.last_turn, Some(history));
-        assert_eq!(session_evidence(&restored).unwrap().state, State::Unknown);
-        restored.last_turn = Some(turn("failed", Some("auth.expired"), "still expired", 10));
-        assert_eq!(session_evidence(&restored).unwrap().state, State::Expired);
-    }
-
-    /// No evidence, a check that could not answer, a connection error or a cancel: unknown,
-    /// never signed out.
-    #[test]
-    fn no_evidence_and_transport_errors_are_unknown() {
-        for last in [
-            turn("failed", None, "API Error: Connection error.", 7),
-            turn("failed", Some("agent.exited"), "agent process closed", 7),
-            turn("cancelled", None, "", 7),
-        ] {
-            assert_eq!(turn_evidence(&last), None, "{last}");
-            assert_eq!(facts(None, Some(last), None).decide().state, State::Unknown);
-        }
-        let out =
-            facts(None, None, Some(Err("Claude Code may keep its login in its keychain"))).decide();
-        assert_eq!((out.state, out.source, out.evidence_at), (State::Unknown, Source::None, None));
-        assert!(out.detail.contains("keychain"), "{out:?}");
-        // A turn recorded before the auth kinds is read by its text.
-        let old = turn("failed", None, "Not logged in · Please run /login", 7);
-        assert_eq!(turn_evidence(&old).map(|t| t.state), Some(State::SignedOut));
-    }
-
-    /// An agent's error of many lines and sentences is one sentence in `detail`.
-    #[test]
-    fn a_detail_is_one_sentence() {
-        let text = "API Error: 401 OAuth token has expired. Please run /login\n\nat step 2";
-        let out = facts(None, Some(turn("failed", Some("auth.expired"), text, 7)), None).decide();
-        assert_eq!(out.detail, "its last turn failed: API Error: 401 OAuth token has expired.");
-        assert_eq!(
-            one_sentence("not logged in\nrun claude auth login"),
-            "not logged in run claude auth login"
-        );
-        assert_eq!(one_sentence("see e.g. the docs"), "see e.g. the docs");
-        assert_eq!(one_sentence("not logged in. run /login"), "not logged in.");
-        assert_eq!(
-            one_sentence("Claude said: \"OAuth token expired.\" Please run /login"),
-            "Claude said: \"OAuth token expired.\""
-        );
-        assert_eq!(one_sentence("Error! try again"), "Error!");
-        assert_eq!(one_sentence("use v2.1 i.e. the new one"), "use v2.1 i.e. the new one");
-        let long = one_sentence(&"word ".repeat(100));
-        assert!(long.chars().count() <= DETAIL_CHARS && long.ends_with('…'), "{long}");
-    }
-
-    /// A rate-limited or unknown probe says nothing of the sign-in: the turn answers.
-    #[test]
-    fn a_rate_limited_probe_falls_through() {
-        for status in ["rate_limited", "unknown", "ok"] {
-            let out = facts(Some(status), Some(turn("completed", None, "", 7)), None).decide();
-            assert_eq!((out.state, out.source), (State::Ready, Source::Turn), "{status}");
-            assert_eq!(out.route_id.as_deref(), Some("proxy"));
-            let out = facts(Some(status), None, None).decide();
-            assert_eq!(out.state, State::Unknown, "{status}");
-        }
-    }
-
-    /// A target's account home is the one its spawn would use: a home the profile pins beats
-    /// a family or global route's, not one picked for the chat or the profile.
-    #[test]
-    fn a_target_keeps_the_home_its_profile_pins() {
-        let route = |home: &str| routes::Route {
-            id: "r".into(),
-            file: serde_json::from_value(
-                json!({"kind": "direct-subscription", "account_home": home}),
-            )
-            .unwrap(),
-            path: PathBuf::new(),
-        };
-        let at = |home: &str| BTreeMap::from([("CODEX_HOME".to_owned(), home.to_owned())]);
-        let pinned = at("/accounts/A");
-        let plain = BTreeMap::new();
-        let b = route("/accounts/B");
-        let home = |env: &BTreeMap<_, _>, scope| target_home(env, "codex", Some((&b, scope)), None);
-        assert_eq!(home(&pinned, "global"), Some(PathBuf::from("/accounts/A")));
-        assert_eq!(home(&pinned, "family"), Some(PathBuf::from("/accounts/A")));
-        assert_eq!(home(&pinned, "chat"), Some(PathBuf::from("/accounts/B")));
-        assert_eq!(home(&plain, "global"), Some(PathBuf::from("/accounts/B")));
-        assert_eq!(target_home(&pinned, "codex", None, None), Some(PathBuf::from("/accounts/A")));
-        let templated = BTreeMap::from([("CODEX_HOME".into(), "${cwd}/.codex".into())]);
-        assert_eq!(target_home(&templated, "codex", None, None), None);
-        assert_eq!(
-            target_home(&templated, "codex", None, Some(Path::new("/project"))),
-            Some(PathBuf::from("/project/.codex"))
-        );
-        // A home the defaults pin holds as the profile's does, and the profile's wins over it.
-        let defaulted = with_defaults(&at("/accounts/A"), BTreeMap::new());
-        assert_eq!(home(&defaulted, "global"), Some(PathBuf::from("/accounts/A")));
-        let both = with_defaults(&at("/accounts/A"), at("/accounts/C"));
-        assert_eq!(home(&both, "global"), Some(PathBuf::from("/accounts/C")));
-    }
-
-    /// A route a spawn refuses (gone, or named for the chat but not serving the harness) is an
-    /// error; a family or global one that does not serve it is none.
-    #[test]
-    fn a_route_is_taken_as_a_spawn_takes_it() {
-        let chosen = |id: &str, scope: &'static str| Some((id.to_owned(), scope));
-        assert!(spawn_route_for(None, chosen("gone", "family"), "claude").is_err());
-        assert!(spawn_route_for(None, chosen("cmux", "chat"), "codex").is_err());
-        assert!(spawn_route_for(None, chosen("cmux", "profile"), "codex").is_err());
-        assert!(matches!(spawn_route_for(None, chosen("cmux", "global"), "codex"), Ok(None)));
-        let served = spawn_route_for(None, chosen("cmux", "global"), "claude").unwrap();
-        assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some(("cmux".into(), "global")));
-        assert!(matches!(spawn_route_for(None, None, "claude"), Ok(None)));
-    }
-
-    #[test]
-    fn a_chat_in_its_own_account_home_signs_in_there() {
-        let home = Path::new("/Users/me/claude two");
-        assert_eq!(
-            route_account::login_command(
-                Some("claude auth login".into()),
-                Some(("CLAUDE_CONFIG_DIR", home))
-            ),
-            Some("CLAUDE_CONFIG_DIR='/Users/me/claude two' claude auth login".into())
-        );
-        assert_eq!(
-            route_account::login_command(Some("codex login".into()), None),
-            Some("codex login".into())
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "session_auth_tests.rs"]
+mod tests;

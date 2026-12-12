@@ -17,7 +17,7 @@ extension TabCell: StatusIndicatorConfigClient {
         // same phase (Lawrence 2026-10-20; Chromium's counter-clockwise waiting throbber put two
         // spinners on screen turning opposite ways).
         return StatusIndicatorPlan.make(item.indicator, style: config.style(hint: item.busyStyle),
-                                        animates: config.animatesLoops && isWindowVisible, set: config.iconSet, isStatic: config.isStatic,
+                                        animates: config.animatesLoops && isWindowVisible && isStripShown, set: config.iconSet, isStatic: config.isStatic,
                                         staticShapes: config.staticShapes, working: config.workingLook)
     }
 
@@ -30,17 +30,24 @@ extension TabCell: StatusIndicatorConfigClient {
         let plan = spinnerPlan
         if plan.glyph != .none {
             let spinner = makeSpinner()
-            let wasHidden = spinner.layer.isHidden || spinner.plan.glyph == .none || isSpinnerExiting
+            let wasExiting = isSpinnerExiting
+            let wasHidden = spinner.layer.isHidden || spinner.plan.glyph == .none || wasExiting
             isSpinnerExiting = false
+            spinnerExitsInSlot = false
             spinner.apply(plan, config: StatusIndicatorAppearance.shared.config)
             if wasHidden {
-                showSpinner(spinner, animated: item.indicator.isLoading)
+                showSpinner(spinner, animated: item.indicator.isLoading, resuming: wasExiting)
             } else {
                 spinner.layer.isHidden = false
             }
         } else {
             if let spinnerLayer {
-                hideSpinner(spinnerLayer, animated: TabTunables.loadingAnimation.value != .instant)
+                // The unread dot takes the spinner's place in one mark (`TabBusyUnreadMark`): the two cross-fade there.
+                let handsToDot = combinedBusyUnread != nil
+                let variant = handsToDot && TabTunables.loadingAnimation.value == .instant ? .fade : TabTunables.loadingAnimation.value
+                if !isSpinnerExiting || variant == .instant { hideSpinner(spinnerLayer, variant: variant) }
+                dotFadesIn = handsToDot && spinnerLayer === self.spinnerLayer
+                spinnerExitsInSlot = dotFadesIn
             }
         }
         layoutLayers()
@@ -49,52 +56,47 @@ extension TabCell: StatusIndicatorConfigClient {
     /// Shows a newly busy indicator without changing the tab's measured
     /// geometry. The variants are Debug Settings prototypes; `instant` is the
     /// default and preserves the old one-frame behavior.
-    private func showSpinner(_ spinner: StatusIndicatorLayer, animated: Bool) {
+    private func showSpinner(_ spinner: StatusIndicatorLayer, animated: Bool, resuming: Bool) {
+        spinnerFadeGeneration += 1
         let variant = animated ? TabTunables.loadingAnimation.value : .instant
         let layer = spinner.layer
-        layer.removeAnimation(forKey: "opacity")
-        layer.removeAnimation(forKey: "transform")
         layer.isHidden = false
         guard variant != .instant, Motion.indicators.duration(.fadeIn) > 0 else {
+            layer.removeAnimation(forKey: "opacity"); layer.removeAnimation(forKey: "transform")
             layer.opacity = 1
             layer.transform = CATransform3DIdentity
             return
         }
-
-        layer.opacity = 0
         switch variant {
         case .fade:
-            break
+            layer.removeAnimation(forKey: "transform"); layer.transform = CATransform3DIdentity
         case .fadeScale:
-            if Motion.indicators.animatesMovement {
-                layer.transform = prototypeTransform(scale: 0.86)
+            if Motion.indicators.animatesMovement(in: Motion.window(showing: layer)) {
                 Motion.indicators.set(layer, "transform", to: NSValue(caTransform3D: prototypeTransform()), movementFade: .fadeIn,
-                           from: NSValue(caTransform3D: prototypeTransform(scale: 0.86)))
+                           from: resuming ? nil : NSValue(caTransform3D: prototypeTransform(scale: 0.86)))
             } else {
-                layer.transform = CATransform3DIdentity
+                layer.removeAnimation(forKey: "transform"); layer.transform = CATransform3DIdentity
             }
         case .fadeSlide:
-            if Motion.indicators.animatesMovement {
-                layer.transform = prototypeTransform(y: 2)
+            if Motion.indicators.animatesMovement(in: Motion.window(showing: layer)) {
                 Motion.indicators.set(layer, "transform", to: NSValue(caTransform3D: prototypeTransform()), movementFade: .fadeIn,
-                           from: NSValue(caTransform3D: prototypeTransform(y: 2)))
+                           from: resuming ? nil : NSValue(caTransform3D: prototypeTransform(y: 2)))
             } else {
-                layer.transform = CATransform3DIdentity
+                layer.removeAnimation(forKey: "transform"); layer.transform = CATransform3DIdentity
             }
         case .instant:
             break
         }
-        Motion.indicators.set(layer, "opacity", to: 1.0, fade: .fadeIn, from: 0.0)
+        Motion.indicators.set(layer, "opacity", to: Float(1), fade: .fadeIn, from: resuming ? nil : Float(0))
     }
 
     /// Retains the indicator for the duration of a prototype exit so a busy
     /// tab does not flicker out. A new busy update cancels this transition and
     /// retargets the same layer in `showSpinner`.
-    private func hideSpinner(_ spinner: StatusIndicatorLayer, animated: Bool) {
-        let variant = animated ? TabTunables.loadingAnimation.value : .instant
+    private func hideSpinner(_ spinner: StatusIndicatorLayer, variant: TabLoadingAnimation) {
+        spinnerFadeGeneration += 1
+        let gen = spinnerFadeGeneration
         let layer = spinner.layer
-        layer.removeAnimation(forKey: "opacity")
-        layer.removeAnimation(forKey: "transform")
         guard variant != .instant, Motion.indicators.duration(.fadeOut) > 0 else {
             removeSpinner(spinner)
             return
@@ -104,18 +106,18 @@ extension TabCell: StatusIndicatorConfigClient {
         layer.isHidden = false
         CATransaction.begin()
         CATransaction.setMainCompletion { [weak self, weak spinner] in
-            guard let self, let spinner, self.spinnerLayer === spinner, !self.item.isBusy else { return }
+            guard let self, let spinner, self.spinnerFadeGeneration == gen, self.spinnerLayer === spinner, !self.item.isBusy else { return }
             self.removeSpinner(spinner)
         }
         switch variant {
         case .fade:
             break
         case .fadeScale:
-            if Motion.indicators.animatesMovement {
+            if Motion.indicators.animatesMovement(in: Motion.window(showing: layer)) {
                 Motion.indicators.set(layer, "transform", to: NSValue(caTransform3D: prototypeTransform(scale: 0.86)), movementFade: .fadeOut)
             }
         case .fadeSlide:
-            if Motion.indicators.animatesMovement {
+            if Motion.indicators.animatesMovement(in: Motion.window(showing: layer)) {
                 Motion.indicators.set(layer, "transform", to: NSValue(caTransform3D: prototypeTransform(y: 2)), movementFade: .fadeOut)
             }
         case .instant:
@@ -133,10 +135,12 @@ extension TabCell: StatusIndicatorConfigClient {
 
     private func removeSpinner(_ spinner: StatusIndicatorLayer) {
         guard spinnerLayer === spinner else { return }
+        spinnerFadeGeneration += 1
         spinner.layer.removeAllAnimations()
         spinner.layer.removeFromSuperlayer()
         spinnerLayer = nil
         isSpinnerExiting = false
+        spinnerExitsInSlot = false
     }
 
     /// Checks the indicator again (the app came back, a window became main, the Mac woke): now
@@ -153,6 +157,7 @@ extension TabCell: StatusIndicatorConfigClient {
 
     func statusIndicatorConfigDidChange(_ config: StatusIndicatorConfig) {
         if item.status != .none { updateStatusGlyph() }
+        updateNeedsYouGlowMotion() // loops on or off (the system's Reduce Motion reaches here on the app's return)
         guard item.isBusy else { return }
         updateSpinner()
         updateColors(animated: false)

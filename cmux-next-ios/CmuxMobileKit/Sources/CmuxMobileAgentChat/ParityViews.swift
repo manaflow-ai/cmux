@@ -1,4 +1,5 @@
 #if os(iOS)
+import enum CmuxMobileModel.UserFacingError
 import CmuxMobileArtifacts
 import CmuxMobileDesign
 import CmuxMobileDiff
@@ -89,7 +90,7 @@ struct SubagentStateGlyph: View {
     var body: some View {
         Group {
             switch state {
-            case .running: CmuxSpinner().controlSize(.small)
+            case .running: CmuxSpinner(role: .thinking).controlSize(.small)
             case .completed: Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.cmuxMobileSuccess)
             case .failed: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.cmuxMobileDanger)
             case .cancelled: Image(systemName: "stop.circle").foregroundStyle(.secondary)
@@ -145,7 +146,7 @@ struct SubagentGroupCard: View {
                     .frame(minHeight: 52)
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cmuxPressFill)
                 .accessibilityLabel("\(agent.name), \(agent.state.label)")
                 .accessibilityHint("Opens its transcript")
             }
@@ -160,43 +161,13 @@ struct SubagentsScreen: View {
     let store: AgentChatStore
     let surface: AgentChatSurface
     @State private var selected: String?
-
-    private var ordered: [(agent: AgentSubagent, depth: Int)] {
-        var out: [(AgentSubagent, Int)] = []
-        func visit(_ parent: String?, depth: Int) {
-            for agent in store.subagents where agent.parent == parent {
-                out.append((agent, depth))
-                visit(agent.id, depth: depth + 1)
-            }
-        }
-        visit(nil, depth: 0)
-        return out
-    }
+    @State private var order = SubagentOrderMemo()
 
     var body: some View {
         List {
-            ForEach(ordered, id: \.agent.id) { entry in
-                Button { selected = entry.agent.id } label: {
-                    HStack(spacing: 12) {
-                        SubagentStateGlyph(state: entry.agent.state)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.agent.name).font(.body).lineLimit(1)
-                            Text(subtitle(entry.agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 4)
-                        Text(Duration.seconds(entry.agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.tertiary)
-                        // Drill-down affordance, as on every pushed row.
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.leading, CGFloat(entry.depth) * 24)
-                    .frame(minHeight: 52)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
+            ForEach(order.ordered(store.subagents), id: \.agent.id) { entry in
+                SubagentListRow(agent: entry.agent, depth: entry.depth) { selected = $0 }
+                    .equatable()
             }
         }
         .listStyle(.plain)
@@ -214,6 +185,40 @@ struct SubagentsScreen: View {
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
         }
     }
+}
+
+/// A Subagents row. Equatable on what it draws, so a change to one subagent redraws its row only
+/// (the list follows a live chat's subagents several times a second).
+struct SubagentListRow: View, Equatable {
+    let agent: AgentSubagent
+    let depth: Int
+    let select: (String) -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.agent == rhs.agent && lhs.depth == rhs.depth }
+
+    var body: some View {
+        Button { select(agent.id) } label: {
+            HStack(spacing: 12) {
+                SubagentStateGlyph(state: agent.state)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name).font(.body).lineLimit(1)
+                    Text(subtitle(agent)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 4)
+                Text(Duration.seconds(agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                // Drill-down affordance, as on every pushed row.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.leading, CGFloat(depth) * 24)
+            .frame(minHeight: 52)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.cmuxPressFill)
+    }
 
     private func subtitle(_ agent: AgentSubagent) -> String {
         let status = agent.state == .running ? (agent.action ?? "Working") : agent.state.label
@@ -222,105 +227,139 @@ struct SubagentsScreen: View {
     }
 }
 
-/// A subagent's own transcript: the "Subagent of" pill, its task, then its
-/// rows by the chat's rules (tool groups, edits, nested subagent groups).
+/// A subagent's own transcript: the "Subagent of" pill, its task, then its rows by the chat's
+/// rules (tool groups, edits, nested subagent groups), then its state. Drawn by the chat's
+/// transcript list (`SubagentTranscriptHost`), which measures its rows and holds the reader's
+/// place as rows above them change height.
 struct SubagentTranscriptScreen: View {
     let store: AgentChatStore
     let surface: AgentChatSurface
     let subagentID: String
+    /// DEBUG rig: measures how far from the end a following reader gets (`FollowProbe`).
+    let probe: FollowProbe?
     @State private var nested: String?
+    @State private var filePreview: FilePreviewRequest?
+    /// The "↓ N new" pill: counted and jumped by the transcript host, drawn here.
+    @State private var newRows = SubagentNewRows()
+
+    init(store: AgentChatStore, surface: AgentChatSurface, subagentID: String, probe: FollowProbe? = nil) {
+        self.store = store
+        self.surface = surface
+        self.subagentID = subagentID
+        self.probe = probe
+    }
+
+    /// A file link in a subagent's answer opens its preview, as in the chat (#69265).
+    private var openFile: OpenFileAction {
+        let source = store.source.artifactSource
+        return OpenFileAction { path, line in
+            filePreview = FilePreviewRequest(reference: path, source: source, line: line)
+        }
+    }
 
     var body: some View {
         if let agent = store.subagent(subagentID) {
-            let turn = agent.asTurn
-            let rows = turn.rows
-            ScrollView {
-                // Lazy: a long subagent run builds the rows on screen only.
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.turn.down.right").font(.system(size: 12, weight: .semibold))
-                        Text("Subagent of \(agent.parent.flatMap { store.subagent($0)?.name } ?? store.summary.name)")
+            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile, newRows: newRows) { nested = $0 }
+                .ignoresSafeArea(.container, edges: .bottom)
+                // Over the transcript's bottom, above the home indicator (the overlay keeps the
+                // safe area the transcript reaches under).
+                .overlay(alignment: .bottom) { SubagentNewRowsPill(model: newRows) }
+                .overlay(alignment: .topLeading) {
+                    if let probe {
+                        Text(probe.summary)
+                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("chat.subagent.followprobe")
                     }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 28)
-                    .background(Color.cmuxMobileFill, in: .capsule)
-                    if let task = agent.task {
-                        Text(task)
-                            .font(.body)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .background(Color.cmuxMobileBubble, in: .rect(cornerRadius: 20, style: .continuous))
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    ForEach(rows) { row in
-                        SubagentRowView(row: row, turn: turn, store: store, diffs: store.diffs, isLast: row.id == rows.last?.id) { nested = $0 }
-                    }
-                    HStack(spacing: 8) {
-                        SubagentStateGlyph(state: agent.state)
-                        Text(agent.state == .running ? (agent.action ?? "Working") : agent.state.label)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.top, 4)
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-            }
-            .defaultScrollAnchor(.top)
-            .background(Color.cmuxMobileBackground)
-            .chatDemoReceiver(store: store, surface: surface)
-            .navigationTitle(agent.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(item: $nested) { id in
-                SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
-            }
+                .background(Color.cmuxMobileBackground)
+                .chatDemoReceiver(store: store, surface: surface)
+                .filePreview($filePreview)
+                .navigationTitle(agent.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(item: $nested) { id in
+                    SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
+                }
         } else {
             ContentUnavailableView("Subagent not found", systemImage: "person.2.slash")
         }
     }
 }
 
-/// A transcript row inside a subagent (no permission or question cards: those reach the parent).
-struct SubagentRowView: View {
-    let row: TurnRow
-    let turn: AgentTurn
-    let store: AgentChatStore
-    /// Diffs computed once each off the main thread (not per body).
-    let diffs: ChatDiffCache
-    let isLast: Bool
-    let open: (String) -> Void
+/// Whether a subagent transcript follows its end, and how its size changes hold the reader.
+struct SubagentFollow: Equatable {
+    enum Anchor { case top, bottom }
 
-    var body: some View {
-        switch row {
-        case .message(_, let markdown):
-            StreamingMarkdown(markdown: markdown, isStreaming: turn.status == .running && isLast)
-        case .thought(_, let text):
-            ThoughtRow(text: text, isLive: turn.status == .running && isLast)
-        case .tool(let call):
-            // One row (same id) as the run grows into a group: swap in
-            // place instead of crossfading two labels over each other.
-            ToolRowView(call: call).transition(.identity)
-        case .toolGroup(_, let calls):
-            ToolGroupView(calls: calls, turnRunning: turn.status == .running).transition(.identity)
-        case .edit(let call):
-            if call.isRunning {
-                ToolRowView(call: call)
-            } else {
-                DiffSnippet(call: call, previews: diffs.files(for: call)) {
-                    await diffs.changeSetReady(for: turn) ?? DiffChangeSet(id: call.id, title: "Changes", subtitle: "", files: [])
-                }
-            }
-        case .plan(_, let entries):
-            PlanCard(entries: entries)
-        case .subagents(_, let ids):
-            SubagentGroupCard(ids: ids, store: store, open: open)
-        case .permission, .question:
-            EmptyView()
+    /// The reader is on the end (within 60 pt), by their own scroll or at rest there.
+    var follows = false
+
+    /// Where size changes anchor: the end only while following a running subagent (growth keeps
+    /// the end in place in the same pass); otherwise the top, so rows measured as the reader
+    /// scrolls (a finished transcript's 15,000 pt log) move nothing on screen.
+    func sizeChangeAnchor(running: Bool) -> Anchor {
+        follows && running ? .bottom : .top
+    }
+
+    /// A scroll geometry change; true when the view should scroll to its end (rows came in below
+    /// a reader at rest on the end of a running subagent).
+    mutating func changed(atEnd: Bool, grew: Bool, scrolling: Bool, running: Bool) -> Bool {
+        if scrolling {
+            // The reader's own scroll decides.
+            follows = atEnd
+            return false
+        }
+        if atEnd {
+            follows = true
+            return false
+        }
+        return follows && running && grew
+    }
+}
+
+/// How far below the screen the end of a following subagent transcript got, over every layout
+/// pass while it grew (the list rig's `CMUX_MOBILE_LIST_EDGE=follow`).
+@MainActor @Observable
+public final class FollowProbe {
+    /// Samples count once armed (the stream started).
+    @ObservationIgnored public var armed = false
+    @ObservationIgnored private(set) var samples = 0
+    @ObservationIgnored private(set) var growths = 0
+    @ObservationIgnored private(set) var maxGap: CGFloat = 0
+    /// Redrawn twice a second, not per sample (the overlay would add a redraw per frame).
+    private(set) var summary = "follow probe: waiting"
+    @ObservationIgnored private var shownAt = Date.distantPast
+
+    public init() {}
+
+    func sample(gap: CGFloat, grew: Bool) {
+        guard armed else { return }
+        samples += 1
+        if grew { growths += 1 }
+        maxGap = max(maxGap, gap)
+        if Date().timeIntervalSince(shownAt) > 0.5 {
+            shownAt = Date()
+            summary = "follow gap max \(Int(maxGap.rounded())) pt over \(samples) passes, \(growths) growths"
         }
     }
 }
+
+/// A subagent transcript's first row: the agent that started it.
+struct SubagentOfPill: View {
+    let parent: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.turn.down.right").font(.system(size: 12, weight: .semibold))
+            Text("Subagent of \(parent)")
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .frame(minHeight: 28)
+        .background(Color.cmuxMobileFill, in: .capsule)
+    }
+}
+
 
 // MARK: Checkpoints
 
@@ -349,7 +388,7 @@ struct CheckpointsScreen: View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Checkpoints unavailable", systemImage: "clock.arrow.trianglehead.counterclockwise.rotate.90")
@@ -440,7 +479,7 @@ struct CheckpointsScreen: View {
             }
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .disabled(restoring != nil)
     }
 
@@ -450,7 +489,7 @@ struct CheckpointsScreen: View {
         } catch let error as AgentFeatureUnavailable {
             load = .unavailable(error.message)
         } catch {
-            load = .failed(error.localizedDescription)
+            load = .failed(UserFacingError.message(error))
         }
     }
 
@@ -464,7 +503,7 @@ struct CheckpointsScreen: View {
                 restoredTrigger += 1
                 await reload()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: error.localizedDescription)
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: UserFacingError.message(error, fallback: "Couldn't restore the checkpoint. Try again."))
             }
             restoring = nil
         }
@@ -487,7 +526,7 @@ struct HandoffScreen: View {
         Group {
             switch load {
             case .loading:
-                CmuxSpinner().frame(maxWidth: .infinity, maxHeight: .infinity)
+                CmuxSpinner(role: .page).frame(maxWidth: .infinity, maxHeight: .infinity)
             case .unavailable(let message):
                 ContentUnavailableView {
                     Label("Can't continue elsewhere", systemImage: "arrow.triangle.branch")
@@ -521,7 +560,7 @@ struct HandoffScreen: View {
                                 .frame(minHeight: 48)
                                 .contentShape(.rect)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.cmuxPressFill)
                             .disabled(target.unavailableReason != nil)
                             .opacity(target.unavailableReason == nil ? 1 : 0.5)
                         }
@@ -553,33 +592,16 @@ struct HandoffScreen: View {
         } catch let error as AgentFeatureUnavailable {
             load = .unavailable(error.message)
         } catch {
-            load = .failed(error.localizedDescription)
+            load = .failed(UserFacingError.message(error))
         }
     }
 }
 
-/// A round agent mark: the harness glyph on a raised circle (as Feed avatars).
+/// A round agent mark, as the Feed's avatars (`AgentAvatarMark`): the agent's own mark on its tinted circle.
 struct AgentGlyph: View {
     let harness: String
 
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .medium))
-            .frame(width: 32, height: 32)
-            .background(Color.cmuxMobileSurfaceRaised, in: .circle)
-            .accessibilityHidden(true)
-    }
-
-    private var symbol: String {
-        switch harness {
-        case "claude": "asterisk"
-        case "codex": "chevron.left.forwardslash.chevron.right"
-        case "cursor": "cursorarrow.rays"
-        case "gemini": "sparkles"
-        case "opencode": "curlybraces"
-        default: "sparkle"
-        }
-    }
+    var body: some View { AgentAvatar(harness: harness, side: 32) }
 }
 
 /// Review of one continuation: what it carries, the capsule text, the checkpoint attestation.
@@ -603,7 +625,7 @@ struct HandoffReviewScreen: View {
             switch load {
             case .loading:
                 VStack(spacing: 12) {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .page)
                     Text("Preparing the summary…").font(.footnote).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -713,7 +735,7 @@ struct HandoffReviewScreen: View {
                 start(draft)
             } label: {
                 HStack(spacing: 8) {
-                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent) }
+                    if starting { CmuxSpinner(tint: Color.cmuxMobileOnAccent, role: .button) }
                     Text(starting ? "Starting…" : "Continue in \(target.name)")
                 }
                 .frame(maxWidth: .infinity)
@@ -741,7 +763,7 @@ struct HandoffReviewScreen: View {
         } catch let error as AgentFeatureUnavailable {
             load = .unavailable(error.message)
         } catch {
-            load = .failed(error.localizedDescription)
+            load = .failed(UserFacingError.message(error))
         }
     }
 
@@ -756,7 +778,7 @@ struct HandoffReviewScreen: View {
             do {
                 receipt = try await store.source.startHandoff(reviewed)
             } catch {
-                self.error = error.localizedDescription
+                self.error = UserFacingError.message(error, fallback: "Couldn't start the handoff. Try again.")
             }
             starting = false
         }
@@ -771,7 +793,9 @@ struct SessionArtifactsSheet: View {
     let surface: AgentChatSurface
 
     var body: some View {
-        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
+        // MEM-CAP: the browser lists at most `TerminalArtifact.heldLimit`; the composer's `@` picker searches the whole chat.
+        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd,
+                                                 limit: TerminalArtifact.heldLimit)
         ArtifactsBrowser(
             title: "Files and Artifacts",
             artifacts: collected.artifacts,

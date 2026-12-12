@@ -107,6 +107,15 @@ processes and ~2,000 threads fewer.
   segment as custody. ATTACH carries the offset the daemon parsed, so the credit after an adoption
   or a resume counts from there and the ring never runs more than the credit window plus
   `UNSENT_HIGH_WATER` (768 KiB) past what the daemon parsed.
+  Wire v6 (RFD 0202, lane microVMs; `cmux-holder/src/suspend.rs`): SUSPEND_NOTICE (kind 22) d->h
+  `nonce u64, reason u8 (0 idle, 1 move, 2 drain), deadline_ms u32` before the provider snapshots
+  the guest, answered h->d with the same kind and `nonce u64` once the holder read every frame
+  before it (its rings are memory the snapshot keeps); the daemon snapshots after the answer or
+  the deadline, whichever comes first. RESUMED (kind 23) d->h `paused_ms u64, wall_jump_ms u64`
+  (an i64's bits), then the restored `state_digest` string; the holder rereads its token file at
+  once, and nothing answers. A daemon sends neither to a holder below v6
+  (`wire::SUSPEND_VERSION`): that holder sees a long pause, which it survives (its orphan wait
+  counts the wall clock beside the monotonic one).
 - Wire: multiplexed holder-protocol frames, `magic "CMHX" | kind u16 | flags u16 | chan u32 |
   len u32 | payload` (chan = terminal slot). Kinds: HELLO/WELCOME (token, version), SPAWN (argv,
   env, cwd, size; reply SPAWNED with pid and the master fd by SCM_RIGHTS: the daemon's custody

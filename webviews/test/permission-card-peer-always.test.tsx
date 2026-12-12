@@ -10,6 +10,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
+import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -31,7 +32,8 @@ const domClasses = Object.getOwnPropertyNames(dom.window).filter(
   (key) => /^(HTML|SVG|CSS|Document|Event|KeyboardEvent)/.test(key) && !(key in globals),
 );
 for (const key of domClasses) globals[key] = (dom.window as unknown as Record<string, unknown>)[key];
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   for (const [key, had, value] of saved) {
     if (had) globals[key] = value;
     else delete globals[key];
@@ -95,8 +97,8 @@ test("a peer's card keeps Always allow, disabled and saying why, and its key sen
     always.click();
     await card.shortcut("permissionAllowChat");
     expect(card.sent).toEqual([]);
-    // Allow once still answers from this Mac.
-    await act(async () => card.button(translate("permission.allowOnce"))!.click());
+    // Allow still answers from this Mac.
+    await act(async () => card.button(translate("permission.allow"))!.click());
     expect(card.sent).toEqual(["once"]);
   } finally {
     await card.unmount();

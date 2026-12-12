@@ -1,0 +1,23 @@
+{
+  "id": "terminal-size-yields-every-leave",
+  "title": "Every way the terminal stops being in front of the person gives the Mac its grid back: the app switcher, Control Center, Notification Center and system alerts (1 s), the app lock, the terminal's own chat face, the camera and the workspace sheets that take the screen (palette, New Agent Chat With..., Screen Sharing, Move and Group); a warm neighbour nobody opened never claims",
+  "source": [
+    "pr:74731",
+    "aziz:2026-12-05"
+  ],
+  "kit": [
+    "CmuxMobileTerminalTests/TerminalSizeClaimDebounceTests",
+    "CmuxMobileTerminalTests/TerminalSizeClaimerTests"
+  ],
+  "ui": [],
+  "pair_e2e": true,
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Session/TerminalSizeClaim.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/GhosttyTerminalTabContent.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabPage.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+TerminalChat.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift"
+  ]
+}

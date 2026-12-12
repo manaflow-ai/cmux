@@ -6,6 +6,7 @@ import creationReceiptIndex from "../../migrations/0011_cmux_vm_creation_receipt
  * (PGlite). No network database is involved.
  */
 import { PGlite } from "@electric-sql/pglite";
+import { freshPg } from "./fresh-pglite.ts";
 import { Effect, Layer, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import migration1 from "../../migrations/0001_cmux_vm_ownership.sql?raw";
@@ -14,7 +15,7 @@ import uncommittedCreations from "../../migrations/0012_cmux_vm_uncommitted_crea
 import migration2 from "../../migrations/0002_cmux_vm_display_name_audit.sql?raw";
 import { hashApiKey, generateApiKey } from "../../src/auth/credentials.ts";
 import { SqlClient, StoreError } from "../../src/db/sql.ts";
-import { ApiKeyStore, AuditStore, OwnershipStore, sqlStoresLayer, type OwnedResource } from "../../src/db/stores.ts";
+import { ApiKeyStore, AuditStore, OwnershipStore, ownershipConflictOf, sqlStoresLayer, type OwnedResource } from "../../src/db/stores.ts";
 import { newApiKeyId, newSnapshotId, newVmId, TenantId, UpstreamId } from "../../src/lib/ids.ts";
 
 let pg: PGlite;
@@ -25,7 +26,7 @@ const migrations = [migration1, migration2, creationReceipts, creationReceiptInd
 const run = <A, E>(effect: Effect.Effect<A, E, OwnershipStore | ApiKeyStore | AuditStore>) => Effect.runPromise(Effect.provide(effect, layer));
 
 beforeEach(async () => {
-  pg = new PGlite();
+  pg = await freshPg();
   for (const migration of migrations) await pg.exec(migration);
   layer = sqlStoresLayer.pipe(
     Layer.provide(
@@ -92,6 +93,27 @@ describe("ownership store", () => {
     expect(await run(store.allocationStatus(row.tenantId, row.cmuxId))).toBe("deleted");
     await expect(run(store.record(row))).rejects.toThrow();
     expect(Option.isNone(await run(store.find(row.tenantId, "vm", row.cmuxId)))).toBe(true);
+  });
+
+  it("sums the life since a time of a tenant's VMs deleted after it, matching its labels", async () => {
+    const store = await run(OwnershipStore);
+    const tenant = TenantId.make("team_a");
+    const vm = (labels: Record<string, string>, tenantId = tenant): OwnedResource => ({ tenantId, kind: "vm", cmuxId: newVmId(), upstreamId: UpstreamId.make(`up-${crypto.randomUUID()}`), createdBy: "service:tk-lanes", createdAt: new Date("2026-11-01T00:00:00Z"), displayName: null, labels });
+    const lanes = { "cmux.team-key": "lanes" };
+    const [old, early, late, other, otherTeam, live] = [vm(lanes), vm({ ...lanes, role: "x" }), vm(lanes), vm({ "cmux.team-key": "other" }), vm(lanes, TenantId.make("team_b")), vm(lanes)];
+    for (const row of [old, early, late, other, otherTeam, live]) await run(store.record(row!));
+    await run(store.markDeleted(tenant, "vm", old!.cmuxId, new Date("2026-10-31T00:00:00Z")));
+    await run(store.markDeleted(tenant, "vm", early!.cmuxId, new Date("2026-11-02T00:00:00Z")));
+    await run(store.markDeleted(tenant, "vm", late!.cmuxId, new Date("2026-11-03T00:00:00Z")));
+    await run(store.markDeleted(tenant, "vm", other!.cmuxId, new Date("2026-11-03T00:00:00Z")));
+    await run(store.markDeleted(TenantId.make("team_b"), "vm", otherTeam!.cmuxId, new Date("2026-11-03T00:00:00Z")));
+    const since = new Date("2026-11-01T00:00:00Z");
+    // A day and two days of life since `since`; the VM deleted before it and the other team's are not counted.
+    expect(await run(store.deletedVmSecondsSince(tenant, lanes, since))).toBe(3 * 86_400);
+    // A later `since` clips each VM's life to it, and drops the one deleted before it.
+    expect(await run(store.deletedVmSecondsSince(tenant, lanes, new Date("2026-11-02T12:00:00Z")))).toBe(43_200);
+    // No labels: every one of the tenant's VMs.
+    expect(await run(store.deletedVmSecondsSince(tenant, {}, since))).toBe(5 * 86_400);
   });
 
   it("finds a resource only for its own tenant", async () => {
@@ -318,4 +340,23 @@ it("keeps an uncommitted creation listed but out of the live count until the sam
   expect(Option.map(await run(store.find(tenantId, "vm", cmuxId)), (r) => r.committed)).toEqual(Option.some(undefined));
   await run(store.markDeleted(tenantId, "vm", cmuxId, new Date()));
   expect(await run(store.creationKey(tenantId, cmuxId))).toBe(key);
+});
+
+// Production 2026-11-29 04:03-04:08Z: same-key retries of recovered creates wrote nothing on record and the 503 named
+// no field. A refused record now names the differing columns (names only), and a re-record of the same allocation
+// whose JSON only orders its keys differently is the same allocation, as jsonb compares it.
+it("names the identity columns a refused record differs in, and treats reordered JSON keys as the same allocation", async () => {
+  const store = await run(OwnershipStore), tenantId = TenantId.make("team_conflict"), key = "c".repeat(64), cmuxId = newVmId();
+  const receipt = { id: cmuxId, displayName: "agent", labels: { a: "1", b: "2" }, idleTimeoutSeconds: 300, bootImage: { id: "cmux", revision: "r1", displayName: "cmux" } };
+  const row: OwnedResource = { cmuxId, tenantId, kind: "vm", upstreamId: UpstreamId.make("conflict-upstream"), createdBy: "service:cloud", createdAt: new Date("2026-10-01T00:00:00Z"), displayName: "agent", labels: { a: "1", b: "2" }, creation: { key, receipt } };
+  await run(store.record({ ...row, committed: false }));
+  const reordered = { bootImage: { displayName: "cmux", revision: "r1", id: "cmux" }, idleTimeoutSeconds: 300, labels: { b: "2", a: "1" }, displayName: "agent", id: cmuxId };
+  await run(store.record({ ...row, labels: { b: "2", a: "1" }, creation: { key, receipt: reordered } }));
+  expect(await run(store.allocationStatus(tenantId, cmuxId))).toBe("live");
+  const refusal = async (changed: OwnedResource) => ownershipConflictOf(await Effect.runPromise(Effect.flip(Effect.provide(Effect.flatMap(OwnershipStore, (s) => s.record(changed)), layer))));
+  expect(await refusal({ ...row, upstreamId: UpstreamId.make("another-instance") })).toEqual(["upstream_id"]);
+  expect(await refusal({ ...row, displayName: "renamed", labels: { a: "1" } })).toEqual(["display_name", "labels"]);
+  expect(await refusal({ ...row, creation: { key, receipt: { ...receipt, idleTimeoutSeconds: 600 } } })).toEqual(["creation_receipt"]);
+  await run(store.markDeleted(tenantId, "vm", cmuxId, new Date()));
+  expect(await refusal(row)).toEqual(["deleted"]);
 });

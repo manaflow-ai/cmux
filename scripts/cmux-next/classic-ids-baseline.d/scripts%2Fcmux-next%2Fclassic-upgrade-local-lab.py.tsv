@@ -1,0 +1,2 @@
+scripts/cmux-next/classic-upgrade-local-lab.py	.config/cmux	2	keep	local classic-to-NEXT upgrade test harness: reads cmux-next.json to warn if sidebar.showProjects is false (runbook B14)
+scripts/cmux-next/classic-upgrade-local-lab.py	com.cmuxterm.app	3	keep	local classic-to-NEXT upgrade test harness: tests in-place Sparkle upgrade from classic com.cmuxterm.app to cmux NEXT locally

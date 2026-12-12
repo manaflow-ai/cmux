@@ -16,8 +16,8 @@ input). A mapped path that no longer exists in the checkout is warned about too,
 
 A surface may name a `checklist` (the spec section every PR on it passes, one numbered rule per item with
 Leo's words, e.g. `design/model-picker.md#checklist`). Every PR that changes the surface gets a notice naming
-it, cited or not, so a lane patching one corner reads the whole list (Leo 2026-10-31: "WHY IS THE MODEL
-PICKER ALWAYS ALWAYS FUCKING SHIT", after many lanes patched the picker piecemeal).
+it, cited or not, so a lane patching one corner reads the whole list (Leo 2026-10-31: "Why is the model
+picker always always bad", after many lanes patched the picker piecemeal).
 
 The map is read twice: the base branch's (--map) and the pull request's (--pr-map). Their surfaces are joined,
 path by path, so a PR that drops or empties the map, or removes a surface's paths, is still judged by the

@@ -11,8 +11,11 @@
 //   transcript. Between turns a command shows only when acpmux's process registry says it runs; one
 //   only the transcript knows (a peer's chat, whose end never arrived) does not pin the tray.
 // - The tray's lines are the summary card's Subagents rows: one component (AgentLine.tsx).
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { PHASE_DWELL_MS } from "../src/agent-session/acpmux/subagents/hatStep";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test, afterEach } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { teardownDom } from "./support/domTeardown";
+import type { trayFoldHeadLook } from "../src/agent-session/acpmux/subagents/trayFoldHead.experiment";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -48,6 +51,8 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { RUNNING_TRAY_LINE, RUNNING_TRAY_LIST_LINE } =
+  await import("../src/agent-session/acpmux/subagents/subagentSelectors");
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 10_000 });
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 
@@ -56,8 +61,8 @@ const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
 const { SUBAGENTS } = await import("../src/agent-session/acpmux/subagents/subagentFold");
-const { SUBAGENT_DONE } = await import("../src/agent-session/acpmux/subagents/subagentRows");
-const { trayItems, finishedTrayItems, withSubagentLines, configureSubagentTray } =
+const { SUBAGENT_DONE, SUBAGENT_STARTED } = await import("../src/agent-session/acpmux/subagents/subagentRows");
+const { trayItems, finishedTrayItems, withSubagentLines } =
   await import("../src/agent-session/acpmux/subagents/runningTray");
 const { SubagentTray } = await import("../src/agent-session/acpmux/subagents/SubagentTray");
 const { resetTrayOpenMemory } = await import("../src/agent-session/acpmux/subagents/trayFoldMemory");
@@ -68,19 +73,26 @@ const { TurnActionsContext } = await import("../src/agent-session/acpmux/convers
 const { backgroundCommands, commandLabel } = await import("../src/agent-session/acpmux/session-info/processes");
 const { runningBackgroundTasks } = await import("../src/agent-session/acpmux/summary/sessionSummary");
 const { SubagentFold } = await import("../src/agent-session/acpmux/subagents/subagentFold");
+
+/// The header's stack of the lines' marks draws under the folded headers that are not `kinds`; `kinds`
+/// (the default since #48542) draws each kind's own mark instead. A test of the stack pins the
+/// `counts` arm, read when the tray mounts; every test ends with the arm unpinned.
+const experiments = globalThis as { cmuxExperiments?: Record<string, string> };
+function pinFoldHead(arm: keyof typeof trayFoldHeadLook.arms) {
+  experiments.cmuxExperiments = { ...experiments.cmuxExperiments, "subagent-tray-fold-head": arm };
+}
+// This suite checks the headers from before the `tally` arm (the default since Leo's 2026-11-23 ask);
+// subagent-tray-tally.test.tsx checks `tally`. Every test starts on `kinds`.
+pinFoldHead("kinds");
+afterEach(() => pinFoldHead("kinds"));
 type BackgroundCommand = import("../src/agent-session/acpmux/session-info/processes").BackgroundCommand;
 type StartedSession = import("../src/agent-session/acpmux/started/startedSessions").StartedSession;
 type Row = import("../src/agent-session/acpmux/model").AcpmuxRow;
 type Subagent = import("../src/agent-session/acpmux/subagents/subagentFold").Subagent;
 
-afterAll(() => {
+afterAll(async () => {
   setPaneLanguage("en");
-  configureSubagentTray(true);
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { window: dom.window, scope });
 });
 setPaneLanguage("en");
 
@@ -146,10 +158,10 @@ describe("the transcript keeps no running card", () => {
     row("a2", "assistant", 100, { text: "Both are back." }),
   ];
 
-  test("a running subagent draws no row; the tray has it", () => {
+  test("a running subagent keeps its start line while the tray owns its progress", () => {
     const rows = transcript([agent("Reviewer", { action: "Read src/app.ts" })]);
     const out = withSubagentLines(rows);
-    expect(out.map((entry) => entry.kind)).toEqual(["user", "assistant", "activity", "assistant"]);
+    expect(out.map((entry) => entry.kind)).toEqual(["user", "assistant", SUBAGENT_STARTED, "activity", "assistant"]);
     const items = trayItems([agent("Reviewer", { action: "Read src/app.ts" })], [], NONE, true);
     expect(items.map((item) => item.id)).toEqual(["Reviewer"]);
   });
@@ -163,22 +175,63 @@ describe("the transcript keeps no running card", () => {
     expect(out.map((entry) => entry.id)).toEqual([
       "u1",
       "a1",
+      `${SUBAGENT_STARTED}:${SUBAGENTS}-3`,
       "t1",
       `${SUBAGENT_DONE}:Tester`,
       `${SUBAGENT_DONE}:Reviewer`,
       "a2",
     ]);
     // The rows around them are the same objects, and so is a line whose subagent did not change.
-    expect(out[2]).toBe(rows[3]!);
+    expect(out[3]).toBe(rows[3]!);
     const cache = new Map();
     const first = withSubagentLines(rows, cache);
     const again = withSubagentLines([...rows], cache);
-    expect(again[3]).toBe(first[3]!);
+    expect(again[4]).toBe(first[4]!);
   });
 
   test("a transcript without subagents is returned as it is", () => {
     const rows = [row("u1", "user", 0), row("a1", "assistant", 5)];
     expect(withSubagentLines(rows)).toBe(rows);
+  });
+
+  test("a started line shares tool-row spacing and its name opens the actual agent", async () => {
+    const started = withSubagentLines(transcript([agent("Reviewer")])).find(
+      (entry) => entry.kind === SUBAGENT_STARTED,
+    )!;
+    const tool = row("read", "activity", 11, {
+      items: [
+        {
+          kind: "tool",
+          text: "Read source",
+          tool: { id: "read", title: "Read source", kind: "read", status: "completed" },
+        },
+      ],
+    });
+    const opened: string[] = [];
+    const { root, done } = await render(
+      createElement(
+        SubagentNavContext.Provider,
+        { value: (id: string | undefined) => void opened.push(String(id)) },
+        createElement(VirtualTranscript, {
+          rows: [started, tool],
+          onToggleActivity: () => {},
+          expanded: new Set<string>(),
+        }),
+      ),
+    );
+    try {
+      expect(
+        root.querySelector(`article[data-row-id="${started.id}"]`)?.classList.contains("acpmux-row--before-step"),
+      ).toBe(true);
+      expect(root.querySelector('article[data-row-id="read"]')?.classList.contains("acpmux-row--after-step")).toBe(
+        true,
+      );
+      const name = root.querySelector<HTMLButtonElement>(".cv-subagent-started .cv-agent-tag.is-open")!;
+      await act(async () => name.click());
+      expect(opened).toEqual(["Reviewer"]);
+    } finally {
+      await done();
+    }
   });
 
   test("the line names the subagent and how long it ran; a failure is marked failed", async () => {
@@ -201,10 +254,14 @@ describe("the transcript keeps no running card", () => {
       // The duration is the row's trailing column; the line's button still reads it whole.
       expect(lines.map((line) => [line.dataset.state, line.getAttribute("aria-label")])).toEqual([
         ["failed", "Subagent failed: Tester · 30s"],
-        ["completed", "Subagent finished: Reviewer · 1m 20s"],
+        ["completed", "Reviewer finished · 1m 20s"],
       ]);
       expect(root.querySelector(".cv-subagents")).toBeNull();
+      // Only its name chip opens it (Leo, 2026-11-05: "subagents need to have their clickable bit be
+      // highlighted instead of the whole line click").
       await act(async () => lines[1]!.click());
+      expect(opened).toEqual([]);
+      await act(async () => lines[1]!.querySelector<HTMLButtonElement>("button.cv-agent-tag.is-open")!.click());
       expect(opened).toEqual(["Reviewer"]);
     } finally {
       await done();
@@ -307,7 +364,7 @@ describe("the tray", () => {
     expect(between.map((item) => item.id)).toEqual(["Watcher", "c1"]);
   });
 
-  // Leo, 2026-10-31: "why is this still so ass in latest nightly"; earlier "eg a lot of these
+  // Leo, 2026-10-31: "why is this still so bad in latest nightly"; earlier "eg a lot of these
   // subtitles are bad" (design/chat-transcript.md "Subagent row anatomy"). And 2026-11-07: "when I
   // click into it and it's only the one sub-agent, like the fact that it immediately brings me over to
   // the sub-agent instead of expanding it is, like, ooh". One item heads the hat as several do: folded,
@@ -315,7 +372,14 @@ describe("the tray", () => {
   test("one running subagent heads the hat folded: its mark, name and time; a click expands, its line opens it", async () => {
     const now = Date.now();
     const items = trayItems(
-      [agent("Explore the daemon", { startedAt: now - 80_000, action: "Bash", kind: "general-purpose" })],
+      [
+        agent("Explore the daemon", {
+          startedAt: now - 80_000,
+          action: "Bash",
+          actionKind: "execute",
+          kind: "general-purpose",
+        }),
+      ],
       [],
       NONE,
       true,
@@ -337,14 +401,15 @@ describe("the tray", () => {
       // Folded, the header reads as the item's own line: its one mark, its name, its time.
       expect(head.querySelectorAll(".acpmux-running-tray__stack-mark").length).toBe(1);
       expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("Explore the daemon");
-      expect(head.querySelector(".acpmux-running-tray__latest")?.textContent).toContain("Bash");
+      // The step reads as its kind of work, one word held in a slot of fixed width (HatStepSlot.tsx).
+      expect(head.querySelector(".acpmux-running-tray__latest [data-on]")?.textContent).toBe("Running");
       expect(head.querySelector(".acpmux-running-tray__time[data-lone]")?.textContent).toMatch(/^1m 2\ds$/);
       // The first click expands the hat in place; it never navigates.
       await act(async () => head.click());
       expect(opened).toEqual([]);
       expect(head.getAttribute("aria-expanded")).toBe("true");
-      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("1 subagent running");
-      const lines = [...root.querySelectorAll(".acpmux-running-tray .acpmux-agent-line")];
+      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("1 subagent");
+      const lines = [...root.querySelectorAll(RUNNING_TRAY_LINE)];
       expect(lines.length).toBe(1);
       const text = (selector: string) => lines[0]!.querySelector(selector)?.textContent;
       expect(text(".acpmux-summary-agent__name")).toBe("Explore the daemon");
@@ -355,17 +420,17 @@ describe("the tray", () => {
       expect(text(".acpmux-agent-line__sr")).toBe("Running");
       const tooltip = lines[0]!.querySelector<HTMLElement>(".acpmux-agent-line__button")!.title;
       expect(tooltip).toContain("general-purpose");
-      expect(tooltip).toContain("Bash");
+      // A bare shell step is neither "Bash" (Leo, 2026-11-05) nor a running word (Leo, 2026-11-23).
+      expect(tooltip).not.toContain("Bash");
+      expect(tooltip).not.toContain("Running");
       expect(text(".acpmux-agent-line__time")).toMatch(/^1m 2\ds$/);
       expect(lines[0]!.querySelector(".acpmux-lineage__icon")?.getAttribute("data-state")).toBe("running");
-      // A click on the line expands it in place (Leo, 2026-11-07: "I would be expanding this"); its
-      // detail's Open chat is what opens the subagent.
-      await act(async () => lines[0]!.querySelector("button")!.click());
-      expect(opened).toEqual([]);
-      await act(async () =>
-        lines[0]!.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!.click(),
-      );
+      const link = lines[0]!.querySelector<HTMLButtonElement>(".acpmux-agent-line__button")!;
+      expect(link.type).toBe("button");
+      expect(link.hasAttribute("aria-expanded")).toBe(false);
+      await act(async () => link.click());
       expect(opened).toEqual(["Explore the daemon"]);
+      expect(lines[0]!.closest("li")!.querySelector("[data-line-detail]")).toBeNull();
     } finally {
       await done();
     }
@@ -406,7 +471,7 @@ describe("the tray", () => {
     }
   });
 
-  test("several get a header and start folded to it, however few (cmux#28875)", async () => {
+  test("the default header (`kinds`, #48542) draws each kind's mark and count, never the stack", async () => {
     const now = Date.now();
     const few = trayItems(
       [agent("A", { startedAt: now - 5000 }), agent("B", { startedAt: now - 4000 })],
@@ -416,6 +481,39 @@ describe("the tray", () => {
     );
     const shown = await render(
       createElement(SubagentTray, { items: few, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+    );
+    try {
+      const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
+      expect(head.getAttribute("aria-expanded")).toBe("false");
+      const kinds = head.querySelector(".acpmux-running-tray__kinds");
+      // One part per kind, the subagents then the server, in one line of counts; the stack of the lines'
+      // marks is the other arms' header, not this one's.
+      expect(kinds?.textContent).toBe("2 subagents · 1 server");
+      expect(head.querySelectorAll(".acpmux-running-tray__kind").length).toBe(2);
+      expect(head.querySelector("[data-tray-stack]")).toBeNull();
+    } finally {
+      await shown.done();
+    }
+  });
+
+  test("several get a header and start folded to it, however few (cmux#28875)", async () => {
+    pinFoldHead("counts");
+    const now = Date.now();
+    const few = trayItems(
+      [agent("A", { startedAt: now - 5000 }), agent("B", { startedAt: now - 4000 })],
+      [command("bg1", { command: "bun run dev", startedAt: now - 3000 })],
+      NONE,
+      true,
+    );
+    // The chat has a harness with no mark of its own: the hat draws no glyph while the harness is
+    // unknown (#62299), so each line's mark is the subagent fallback in its tone.
+    const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
+    const shown = await render(
+      createElement(
+        SubagentHarnessContext.Provider,
+        { value: "fixture-harness" },
+        createElement(SubagentTray, { items: few, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+      ),
     );
     try {
       const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
@@ -433,11 +531,12 @@ describe("the tray", () => {
       expect(head.querySelector(`svg[data-icon="app.sample.runningagents"]`)).toBeNull();
       expect(head.querySelector('svg[data-icon="agent.session"]')).toBeNull();
       expect(head.querySelector('[role="progressbar"]')).toBeNull();
-      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents running · 1 server");
+      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents · 1 server");
       expect(shown.root.querySelectorAll(".acpmux-agent-line").length).toBe(3);
-      // The header's time is its own, not a fourth line's.
+      // Each line keeps its own time; a several-item header draws none, only its reserved track
+      // (trayHeadClock.experiment.ts; Leo, 2026-11-22: "what are you timing man").
       expect(shown.root.querySelectorAll(".acpmux-agent-line__time").length).toBe(3);
-      expect(head.querySelector(".acpmux-running-tray__time")?.textContent).toMatch(/^[56]s$/);
+      expect(head.querySelector(".acpmux-running-tray__time")?.textContent ?? "").toBe("");
       await act(async () => head.click());
       expect(shown.root.querySelectorAll(".acpmux-agent-line").length).toBe(0);
     } finally {
@@ -493,7 +592,7 @@ describe("the tray", () => {
       await act(async () => head().click());
       // Open, the header counts (folded, it names what runs: subagent-tray-names.test.tsx).
       expect(head().querySelector(".acpmux-running-tray__title")?.textContent).toBe(
-        "Running in background · 1 subagent · 1 server · 1 command",
+        "1 subagent · 1 server · 1 command",
       );
       expect(root.querySelectorAll(".acpmux-agent-line").length).toBe(3);
       await show(tray("chat-2"));
@@ -591,8 +690,12 @@ describe("the tray", () => {
     const agents = Array.from({ length: 300 }, (_, index) => agent(`Agent ${index}`, { startedAt: now - index }));
     const items = trayItems(agents, [], NONE, true);
     let nameReads = 0;
-    // Header totals and elapsed time need the running state; the folded header names only the newest
-    // two. More reads than that prove the component constructed hidden AgentLine elements.
+    // Header totals and elapsed time need the running state; the folded header names only the faces
+    // that fit its row (HatFaces.tsx faceLayout: at most FACE_CAP wide at FACE_MIN_STEP apart, #49824).
+    // More reads than that prove the component constructed hidden AgentLine elements.
+    const { FACE_CAP } = await import("../src/agent-session/acpmux/subagents/HatFaces");
+    const { faceLayout } = await import("../src/agent-session/acpmux/subagents/hatFacesModel");
+    const faceCap = faceLayout(300, 0, FACE_CAP).shown;
     for (const item of items) {
       if (item.kind !== "agent") continue;
       const name = item.agent.name;
@@ -611,7 +714,7 @@ describe("the tray", () => {
       expect(head.getAttribute("aria-expanded")).toBe("false");
       expect(root.querySelectorAll(".acpmux-agent-line")).toHaveLength(0);
       const headReads = nameReads;
-      expect(headReads).toBeLessThanOrEqual(10);
+      expect(headReads).toBeLessThanOrEqual(faceCap + 10);
       // A header rerender while collapsed must also skip all row construction.
       await show(createElement(SubagentTray, { items, working: true, waiting: new Set<string>(), onOpen: () => {} }));
       expect(nameReads).toBe(headReads);
@@ -668,13 +771,14 @@ describe("the tray", () => {
     const live = agent("Reviewer", { startedAt: now - 39 * 60_000 });
     const ended = agent("Linter", { state: "completed", startedAt: now - 90_000, endedAt: now - 54_000 });
     const stopped: string[] = [];
+    const opened: string[] = [];
     const { root, done } = await render(
       createElement(SubagentTray, {
         items: trayItems([live], [], NONE, true),
         finished: finishedTrayItems([ended], NONE),
         working: true,
         waiting: new Set<string>(),
-        onOpen: () => {},
+        onOpen: (id: string) => opened.push(id),
         stop: async (id: string) => {
           stopped.push(id);
         },
@@ -682,7 +786,7 @@ describe("the tray", () => {
       { open: true },
     );
     try {
-      const lines = [...root.querySelectorAll<HTMLElement>(".acpmux-running-tray .acpmux-agent-line")];
+      const lines = [...root.querySelectorAll<HTMLElement>(RUNNING_TRAY_LINE)];
       const running = lines.find((line) => line.dataset.status === "running")!;
       const finished = lines.find((line) => line.dataset.status === "done")!;
       expect(running.hasAttribute("data-timed")).toBe(true);
@@ -696,6 +800,7 @@ describe("the tray", () => {
       expect(stop.querySelectorAll('svg[data-icon="action.stop"] path').length).toBe(2);
       await act(async () => stop.click());
       expect(stopped).toEqual(["Reviewer"]);
+      expect(opened).toEqual([]);
       expect(finished.hasAttribute("data-timed")).toBe(false);
       const mark = finished.querySelector<HTMLElement>(".acpmux-done-mark[data-hat-done]")!;
       expect(mark.dataset.look).toBe("check");
@@ -732,7 +837,7 @@ describe("the tray", () => {
   test("between turns a command only the transcript knows is not in the tray; the registry's is", () => {
     // A peer's chat: acpmux cannot list its registry, and the dev server's end never arrived.
     const transcript = [{ id: "call-dev", command: "bun run dev", state: "running" as const, startedAt: at(5) }];
-    const peer = backgroundCommands([], transcript, false);
+    const peer = backgroundCommands([], transcript, false, at(60));
     expect(trayItems([], peer, NONE, true).map((item) => item.id)).toEqual(["call-dev"]);
     expect(trayItems([], peer, NONE, false)).toEqual([]);
     // The registry lists a watcher it runs: it shows between turns too, by its process.
@@ -740,11 +845,11 @@ describe("the tray", () => {
       { id: "s/1", toolCallId: "call-watch", command: "cargo watch", startedAt: at(6), state: "running" },
       { id: "s/2", toolCallId: "call-make", command: "make", startedAt: at(7), state: "exited" },
     ];
-    const local = backgroundCommands(processes, transcript, false);
+    const local = backgroundCommands(processes, transcript, false, at(60));
     expect(trayItems([], local, NONE, false).map((item) => item.id)).toEqual(["s/1"]);
   });
 
-  test("between turns the header says it runs in the background; a line opens it, a process stops", async () => {
+  test("between turns the header counts what runs; a line opens it, a process stops", async () => {
     const now = Date.now();
     const registry = command("s/1", {
       command: "cargo watch",
@@ -774,21 +879,23 @@ describe("the tray", () => {
     );
     try {
       // A session the agent started reads as a session (trayHeadKinds.ts).
-      expect(root.querySelector(".acpmux-running-tray__title")?.textContent).toBe(
-        "Running in background · 1 subagent · 1 session · 1 command",
-      );
+      expect(root.querySelector(".acpmux-running-tray__title")?.textContent).toBe("1 subagent · 1 session · 1 command");
       const lines = [...root.querySelectorAll<HTMLElement>(".acpmux-agent-line")];
       expect(lines.map((line) => line.querySelector(".acpmux-summary-agent__name")?.textContent)).toEqual([
         "Watcher",
         "cargo watch",
         "Port the history page",
       ]);
-      // Each line expands in place; its detail's button opens it.
+      // Agent rows open directly; commands and started sessions retain their detail controls.
       for (const line of lines) await act(async () => line.querySelector<HTMLButtonElement>("button")!.click());
-      expect(opened).toEqual([]);
-      for (const line of lines)
+      expect(opened).toEqual(["agent:Watcher"]);
+      for (const line of lines.slice(1))
         await act(async () =>
-          line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!.click(),
+          // A command's detail is the chat's Shell block (#53464), whose own Wrap and Copy come first.
+          (
+            line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] .acpmux-running-tray__terminal") ??
+            line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!
+          ).click(),
         );
       expect(opened).toEqual(["agent:Watcher", "command:s/1", "chat:c1"]);
       await act(async () => lines[1]!.querySelector<HTMLButtonElement>(".acpmux-session-info-stop")!.click());
@@ -929,7 +1036,12 @@ describe("a tray line says what it is and what a click does", () => {
       // It expands to its tail in place; the tail's button opens its terminal.
       await act(async () => button.click());
       expect(opened).toEqual([]);
-      await act(async () => line.closest("li")!.querySelector<HTMLButtonElement>("[data-line-detail] button")!.click());
+      await act(async () =>
+        line
+          .closest("li")!
+          .querySelector<HTMLButtonElement>("[data-line-detail] .acpmux-running-tray__terminal")!
+          .click(),
+      );
       expect(opened).toEqual(["s/1"]);
       // One stop control on the line, and it says exactly what it stops.
       const stops = [...root.querySelectorAll<HTMLButtonElement>("button")].filter((each) =>
@@ -944,10 +1056,10 @@ describe("a tray line says what it is and what a click does", () => {
     }
   });
 
-  // Leo, 2026-10-29: "why are you saying sub-agent so many fucking times? Like, you can just add
+  // Leo, 2026-10-29: "why are you saying sub-agent so many times? Like, you can just add
   // the icon when it's in here."
   // and 2026-10-31, on a line with a chat bubble and a fork glyph before its title: "why is this
-  // still so ass in latest nightly", then "the leading icons — just the stupid fork one".
+  // still so bad in latest nightly", then "the leading icons — just the stupid fork one".
   test("a subagent leads with one glyph, its own mark, running or ended", async () => {
     const now = Date.now();
     const running = agent("Reviewer", { startedAt: now, action: "Read src/app.ts", tokens: 236_600, toolUses: 112 });
@@ -969,7 +1081,7 @@ describe("a tray line says what it is and what a click does", () => {
     try {
       const head = root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head");
       if (head && head.getAttribute("aria-expanded") !== "true") await act(async () => head.click());
-      const lines = [...root.querySelectorAll<HTMLElement>(".acpmux-running-tray__list .acpmux-agent-line")];
+      const lines = [...root.querySelectorAll<HTMLElement>(RUNNING_TRAY_LIST_LINE)];
       expect(lines).toHaveLength(2);
       for (const line of lines) {
         // One glyph: no word and no second icon before the name.
@@ -1105,10 +1217,12 @@ describe("the tray tells the truth", () => {
       // A chat that waits on the person is counted as waiting, never as running; a chat it started is
       // a session. What ended counts after what runs, its failures apart in the danger colour.
       if (head.getAttribute("aria-expanded") !== "true") await act(async () => head.click());
+      // The header is each kind's mark and count (trayFoldHead.experiment.ts `kinds`, #48542): what
+      // failed is its own kind, last, in the failed tone.
       expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe(
-        "2 subagents running · 1 session · 1 waiting · 1 server · 2 done",
+        "2 subagents · 1 session · 1 waiting · 1 server · 2 done · 2 failed",
       );
-      expect(head.querySelector(".acpmux-running-tray__failed")?.textContent).toBe("· 2 failed");
+      expect(head.querySelector('[data-kind="failed"]')?.getAttribute("data-tone")).toBe("failed");
       const lines = liveLines(root);
       expect(lines.length).toBe(5);
       // The chat waiting on the person leads (trayAttention.ts), so the list's height cap never
@@ -1155,7 +1269,7 @@ describe("the tray tells the truth", () => {
     );
     try {
       expect(root.querySelector(".acpmux-running-tray__title")?.textContent).toBe(
-        "Running in background · 2 subagents · 1 session · 1 command",
+        "2 subagents · 1 session · 1 command",
       );
       expect(root.querySelector(".acpmux-running-tray__finished")).toBeNull();
     } finally {
@@ -1282,8 +1396,9 @@ describe("the tray tells the truth", () => {
       ["A=$(touch marker); bun test", "touch marker · bun test"],
       ['A="$(git rev-parse HEAD)"; bun test', "git rev-parse HEAD · bun test"],
       ["A=`git rev-parse HEAD`; bun test", "git rev-parse HEAD · bun test"],
-      ['A=$(printf "%s" "$(git rev-parse HEAD)"); bun test', "git rev-parse HEAD · printf · bun test"],
-      ['printf "%s" "$(git rev-parse HEAD)"', "git rev-parse HEAD · printf"],
+      // printf, like echo and sleep, is a command's grammar, not its work (commandWorkLabel.ts QUIET, #48542).
+      ['A=$(printf "%s" "$(git rev-parse HEAD)"); bun test', "git rev-parse HEAD · bun test"],
+      ['printf "%s" "$(git rev-parse HEAD)"', "git rev-parse HEAD"],
       ["sleep $((60 * 5))", "sleep $((60 * 5))"],
       ["export A=$(git rev-parse HEAD); bun test", "git rev-parse HEAD · bun test"],
       ["cd /tmp && A=$(git rev-parse HEAD); /opt/bin/cmux-ci run --ref $A", "git rev-parse HEAD · cmux-ci run"],
@@ -1312,7 +1427,7 @@ describe("the tray tells the truth", () => {
         ],
       } as Partial<Row>),
     ];
-    const commands = backgroundCommands([], runningBackgroundTasks(rows), false);
+    const commands = backgroundCommands([], runningBackgroundTasks(rows), false, at(60));
     expect(commands.map(commandLabel)).toEqual(["Start the dev server", "nice bun test"]);
     // The registry's process takes the description of the call that started it.
     const registry = backgroundCommands(
@@ -1379,10 +1494,12 @@ describe('the tray\'s header stays (Leo 2026-10-25: "sometimes it disappears")',
       const tray = root.querySelector<HTMLElement>(".acpmux-running-tray")!;
       const list = tray.querySelector<HTMLElement>(".acpmux-running-tray__list")!;
       // The tray is the header, then the fold (trayMotion.tsx) with the list in it: the pinned header
-      // is outside the scroller, and nothing (no View all) follows the list.
+      // is outside the scroller, and nothing (no View all) follows the list. The rim's resize band
+      // (trayResize.ts) sits over the hat's top edge, out of the column's flow.
       expect([...tray.children].map((child) => child.className)).toEqual([
         expect.stringContaining("acpmux-running-tray__head"),
         "acpmux-running-tray__fold",
+        "acpmux-running-tray__rim",
       ]);
       expect([...tray.children[1]!.children].map((child) => child.className)).toEqual(["acpmux-running-tray__list"]);
       expect(list.querySelectorAll("li").length).toBe(118);
@@ -1417,22 +1534,23 @@ describe('the tray\'s header stays (Leo 2026-10-25: "sometimes it disappears")',
     try {
       const head = root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
       await act(async () => head.click());
-      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents running");
+      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents");
       head.focus();
-      // Run 1 ends: one runs, one ended. The header stays, the same node, focused and open.
+      // Run 1 ends past the header's dwell (hatStep.ts PHASE_DWELL_MS), so its words change at once:
+      // one runs, one ended. The header stays, the same node, focused and open.
+      setSystemTime(new Date(Date.now() + PHASE_DWELL_MS + 1));
       await show(tray([runs[0]!, { ...runs[1]!, state: "completed", endedAt: now }]));
       expect(root.querySelector(".acpmux-running-tray__head")).toBe(head);
       expect(dom.window.document.activeElement).toBe(head);
       expect(head.getAttribute("aria-expanded")).toBe("true");
       expect(head.getAttribute("aria-controls")).toBe(root.querySelector(".acpmux-running-tray__list")!.id);
       // The one that ended counts after what runs (trayHeadKinds.ts).
-      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe(
-        "1 subagent running · 1 subagent done",
-      );
+      expect(head.querySelector(".acpmux-running-tray__title")?.textContent).toBe("1 subagent · 1 subagent done");
       await act(async () => head.click());
       expect(root.querySelectorAll(".acpmux-agent-line").length).toBe(0);
       expect(root.querySelector(".acpmux-running-tray__head")).toBe(head);
     } finally {
+      setSystemTime();
       await done();
     }
     // Nothing runs, the ended lines stay: the header says what ended, never an empty title.
@@ -1456,8 +1574,7 @@ describe('the tray\'s header stays (Leo 2026-10-25: "sometimes it disappears")',
   test("only a tool call's title becomes a command; plan prose stays as written", async () => {
     const { toolDetail, doingDetail, isCommandTitle } =
       await import("../src/agent-session/acpmux/subagents/trayDetail");
-    const t = (key: string, values?: Record<string, unknown>) =>
-      key === "tools.runningCommand" ? `Running ${String(values?.command)}` : key;
+    const t = (key: string) => key;
     // ACP titles other calls in capitalized words; a shell call's title is the command as typed.
     for (const title of ["Read AgentCard.tsx", "Run cargo test -p acpmux", "Edit 2 files", "Grep retries"])
       expect(isCommandTitle(title)).toBe(false);
@@ -1477,14 +1594,14 @@ describe('the tray\'s header stays (Leo 2026-10-25: "sometimes it disappears")',
     // A shell call's own title (ACP execute) is its command whatever it starts with.
     expect(isCommandTitle("cat README.md", true)).toBe(true);
     expect(isCommandTitle("terraform plan", true)).toBe(true);
-    expect(toolDetail(t as never, "cd repo && terraform plan")).toBe("Running terraform plan");
+    expect(toolDetail(t as never, "cd repo && terraform plan")).toBe("terraform plan");
     expect(toolDetail(t as never, "Read AgentCard.tsx")).toBe("Read AgentCard.tsx");
     // A plan step is prose, whatever it starts with, and is never split: only the tool part changes.
     const step = 'find the bug in `SubagentTray.tsx` · make sure --help says "a · b"';
     expect(doingDetail(t as never, step, undefined)).toBe(step);
-    expect(doingDetail(t as never, `${step} · git status`, "git status")).toBe(`${step} · Running git status`);
+    expect(doingDetail(t as never, `${step} · git status`, "git status")).toBe(`${step} · git status`);
     const quoted = 'echo "a \\" · git status"';
-    expect(doingDetail(t as never, quoted, quoted)).toBe(`Running ${quoted}`);
+    expect(doingDetail(t as never, quoted, quoted)).toBe(quoted);
     expect(doingDetail(t as never, "Check the card · Read AgentCard.tsx", "Read AgentCard.tsx")).toBe(
       "Check the card · Read AgentCard.tsx",
     );
@@ -1581,11 +1698,11 @@ describe('the tray\'s header stays (Leo 2026-10-25: "sometimes it disappears")',
       await act(async () => root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!.click());
       // Four running, none waiting: the open header counts them all as running, the two chats the
       // agent started as sessions (trayHeadKinds.ts).
-      expect(root.querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents running · 2 sessions");
+      expect(root.querySelector(".acpmux-running-tray__title")?.textContent).toBe("2 subagents · 2 sessions");
       // What it does is the tooltip's, in words; the line has no subtitle.
       expect(root.querySelector(".acpmux-summary-agent__kind")).toBeNull();
       const tips = [...root.querySelectorAll<HTMLElement>(".acpmux-agent-line__button")].map((node) => node.title);
-      expect(tips[0]).toContain("Running bun test test/subagent-tray.test.tsx");
+      expect(tips[0]).toContain("bun test test/subagent-tray.test.tsx");
       expect(tips[0]).not.toContain("FOO=1");
       expect(tips[1]).toContain("find the bug in the fold");
       // The whole doing line is still the chat line's tooltip.
@@ -1766,10 +1883,8 @@ describe("the tray lists only the chat's own work", () => {
   });
 });
 
-// Leo, 2026-11-04: "didn't we see better stacked subagents or whatever earlier idk these all being
-// claude". Under a Claude chat its own subagents draw the subagent sparkle in each one's tone, never the
-// Claude mark on every line; only a subagent of another family (Codex) draws its harness's mark.
-describe("a subagent of the chat's own family draws its toned sparkle, not the chat's mark", () => {
+// A subagent keeps its harness logo even when it shares the parent chat's family.
+describe("subagents show their harness logos", () => {
   // Sender Badge: None draws each row's icon as before the sender badge (SenderIcon.tsx); these
   // tests pin that look.
   beforeAll(async () => {
@@ -1781,7 +1896,8 @@ describe("a subagent of the chat's own family draws its toned sparkle, not the c
     const { configureSenderIconLook } = await import("../src/agent-session/acpmux/subagents/senderIconLook");
     configureSenderIconLook({});
   });
-  test("Claude subagents under a Claude chat are toned sparkles; a Codex one keeps its mark", async () => {
+  test("same-family and inherited harnesses keep their logos alongside another family", async () => {
+    pinFoldHead("counts");
     const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
     const items = trayItems(
       [
@@ -1804,35 +1920,327 @@ describe("a subagent of the chat's own family draws its toned sparkle, not the c
     try {
       const icons = [...root.querySelectorAll(".acpmux-agent-line .acpmux-lineage__icon")];
       expect(icons.length).toBe(3);
-      const sparkles = icons.filter((icon) => icon.querySelector('[data-agent-tone] [data-icon="task.ai"]'));
-      expect(sparkles.length).toBe(2);
-      // The header stacks the same three marks: two toned sparkles and the Codex mark.
+      expect(icons.every((icon) => icon.querySelector(".agent-mark"))).toBe(true);
+      expect(icons.some((icon) => icon.querySelector('[data-icon="task.ai"]'))).toBe(false);
       const stack = root.querySelector(".acpmux-running-tray__stack")!;
       expect(stack.querySelectorAll(".acpmux-running-tray__stack-mark").length).toBe(3);
-      expect(stack.querySelectorAll('[data-icon="task.ai"]').length).toBe(2);
+      expect(stack.querySelectorAll(".agent-mark").length).toBe(3);
     } finally {
       await done();
     }
   });
 });
 
-// A plan with nothing running has no lines to stack: the header's slot stays blank, never the 3/4
-// ring Leo rejected (2026-11-01).
-test("a plan-only tray's header keeps a blank slot, not the ring", async () => {
-  const { root, done } = await render(
-    createElement(SubagentTray, {
-      items: [],
-      working: true,
-      waiting: new Set<string>(),
-      onOpen: () => {},
-      plan: [{ content: "Fix the grid", status: "in_progress" }],
-    }),
+test("many live and finished commands share one terminal header mark without hiding agents", async () => {
+  pinFoldHead("counts");
+  const { SubagentHarnessContext } = await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
+  const commands = Array.from({ length: 7 }, (_, index) => command(`wait-${index}`, { command: "sleep 300" }));
+  const agents = [agent("Reviewer", { harness: "claude" })];
+  const items = trayItems(agents, commands, NONE, true);
+  const finished = [{ kind: "command" as const, id: "done", command: command("done", { state: "completed" }) }];
+  const shown = await render(
+    createElement(
+      SubagentHarnessContext.Provider,
+      { value: "claude" },
+      createElement(SubagentTray, { items, finished, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+    ),
+    { open: true },
   );
   try {
-    const head = root.querySelector(".acpmux-running-tray__head")!;
-    expect(head.querySelector(".acpmux-running-tray__stack")).toBeNull();
-    expect(head.querySelector(".acpmux-lineage__icon")?.hasAttribute("data-blank")).toBe(true);
+    const stack = shown.root.querySelector(".acpmux-running-tray__stack")!;
+    expect(stack.querySelectorAll('[data-icon="terminal"]')).toHaveLength(1);
+    expect(stack.querySelectorAll(".agent-mark")).toHaveLength(1);
+    expect(shown.root.querySelectorAll(".acpmux-agent-line")).toHaveLength(9);
+    await shown.show(
+      createElement(SubagentTray, {
+        items: trayItems([], commands, NONE, true),
+        onOpen: () => {},
+        finished,
+        working: true,
+        waiting: new Set<string>(),
+      }),
+    );
+    expect(shown.root.querySelectorAll('.acpmux-running-tray__stack [data-icon="terminal"]')).toHaveLength(1);
+    const olderAgents = Array.from({ length: 6 }, (_, index) =>
+      agent(`Reviewer ${index}`, { harness: "claude", startedAt: at(0) }),
+    );
+    await shown.show(
+      createElement(SubagentTray, {
+        items: trayItems(olderAgents, commands, NONE, true),
+        finished,
+        working: true,
+        waiting: new Set<string>(),
+        onOpen: () => {},
+      }),
+    );
+    expect(shown.root.querySelectorAll('.acpmux-running-tray__stack [data-icon="terminal"]')).toHaveLength(1);
+    expect(shown.root.querySelectorAll(".acpmux-running-tray__stack .agent-mark")).toHaveLength(3);
   } finally {
-    await done();
+    await shown.done();
+  }
+});
+
+// The rim's drag (trayResize.ts) ends where its press does. With pointer capture the page hears most
+// releases, but one let go where it never does (the window lost focus mid-drag, the button came up
+// over another window) ends on the window's own blur or the next move with no button down: the
+// drag lands where it reached (hatDragEnd), and later moves size nothing.
+describe("the rim's drag ends on a release the page never hears", () => {
+  for (const release of ["the window's blur", "a move with no button down"] as const)
+    test(`${release} ends the drag at the height it reached`, async () => {
+      const { setHatHeight } = await import("../src/agent-session/acpmux/subagents/trayResize");
+      setHatHeight(undefined, true);
+      const items = trayItems([agent("Reviewer"), agent("Tester")], [], NONE, true);
+      const { root, done } = await render(
+        createElement(SubagentTray, { items, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+        { open: true },
+      );
+      const proto = dom.window.HTMLElement.prototype as unknown as Record<string, unknown>;
+      const capture = proto.setPointerCapture;
+      proto.setPointerCapture = () => {};
+      // The rim measures the list with the page's own getComputedStyle.
+      const hadStyle = "getComputedStyle" in scope;
+      const style = scope.getComputedStyle;
+      scope.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+      try {
+        const tray = root.querySelector<HTMLElement>(".acpmux-running-tray")!;
+        const rim = tray.querySelector<HTMLElement>(".acpmux-running-tray__rim")!;
+        const height = () => tray.style.getPropertyValue("--acpmux-tray-list-height");
+        const pointer = (target: EventTarget, type: string, clientY: number, buttons: number) =>
+          target.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, buttons, clientY }));
+        await act(async () => {
+          pointer(rim, "pointerdown", 500, 1);
+          pointer(rim, "pointermove", 400, 1);
+        });
+        expect(height()).not.toBe("");
+        expect(tray.hasAttribute("data-dragging")).toBe(true);
+        await act(async () => {
+          if (release === "the window's blur") dom.window.dispatchEvent(new dom.window.FocusEvent("blur"));
+          else pointer(dom.window.document.body, "pointermove", 400, 0);
+        });
+        expect(tray.hasAttribute("data-dragging")).toBe(false);
+        const landed = height();
+        expect(landed).not.toBe("");
+        // Over the rim again with a button down from elsewhere: no drag follows it.
+        await act(async () => void pointer(rim, "pointermove", 300, 1));
+        expect(height()).toBe(landed);
+        expect(tray.hasAttribute("data-dragging")).toBe(false);
+      } finally {
+        proto.setPointerCapture = capture;
+        if (hadStyle) scope.getComputedStyle = style;
+        else delete scope.getComputedStyle;
+        setHatHeight(undefined, true);
+        await done();
+      }
+    });
+});
+
+// The `tally` arm, the default (trayFoldHead.experiment.ts; Leo, 2026-11-23: "just listing the # of each
+// type of ongoing thing would be better. symbol for subagents, potentially per harness, then whatever
+// other commands with their own symbols"; ""running" doesn't need text").
+describe("the tally header", () => {
+  test("each kind is its mark and its number, subagents per harness, no words", async () => {
+    pinFoldHead("tally");
+    const now = Date.now();
+    const few = trayItems(
+      [
+        agent("A", { startedAt: now - 5000, harness: "claude" }),
+        agent("B", { startedAt: now - 4000, harness: "claude" }),
+        agent("C", { startedAt: now - 3500, harness: "codex" }),
+      ],
+      [command("bg1", { command: "bun run dev", startedAt: now - 3000 })],
+      NONE,
+      true,
+    );
+    const shown = await render(
+      createElement(SubagentTray, { items: few, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+    );
+    try {
+      const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
+      const kinds = [...head.querySelectorAll<HTMLElement>(".acpmux-running-tray__kind")];
+      expect(kinds.map((kind) => [kind.dataset.kind, kind.textContent])).toEqual([
+        ["agents:codex", "1"],
+        ["agents:claude", "2"],
+        ["servers", "1"],
+      ]);
+      // A reader still hears what each number counts; nothing says running.
+      expect(kinds.map((kind) => kind.getAttribute("aria-label"))).toEqual(["1 subagent", "2 subagents", "1 server"]);
+      expect(head.textContent).not.toMatch(/running/i);
+      expect(head.querySelector(".acpmux-running-tray__kind-sep")).toBeNull();
+      expect(head.querySelector("[data-tray-faces], .acpmux-hat-faces")).toBeNull();
+    } finally {
+      await shown.done();
+    }
+  });
+
+  test("a lone running subagent is counted too: no step words swap in", async () => {
+    pinFoldHead("tally");
+    const one = trayItems(
+      [agent("Solo", { startedAt: Date.now() - 5000, action: "Running a command" })],
+      [],
+      NONE,
+      true,
+    );
+    const shown = await render(
+      createElement(SubagentTray, { items: one, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+    );
+    try {
+      const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
+      expect(head.hasAttribute("data-lone")).toBe(false);
+      expect(head.querySelector(".acpmux-running-tray__latest")).toBeNull();
+      expect(head.querySelector(".acpmux-running-tray__kinds")?.textContent).toBe("1");
+      expect(head.textContent).not.toContain("Running a command");
+    } finally {
+      await shown.done();
+    }
+  });
+
+  test("ended work counts only when it failed, in the danger tone", async () => {
+    pinFoldHead("tally");
+    const now = Date.now();
+    const items = trayItems([agent("Live", { startedAt: now - 5000 })], [], NONE, true);
+    const finished = finishedTrayItems(
+      [
+        agent("Fine", { state: "completed", startedAt: now - 9000, endedAt: now - 8000 }),
+        agent("Broke", { state: "failed", startedAt: now - 9000, endedAt: now - 7000 }),
+      ],
+      NONE,
+    );
+    const shown = await render(
+      createElement(SubagentTray, { items, finished, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+    );
+    try {
+      const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
+      const kinds = [...head.querySelectorAll<HTMLElement>(".acpmux-running-tray__kind")];
+      expect(kinds.map((kind) => [kind.dataset.kind, kind.dataset.tone ?? "", kind.textContent])).toEqual([
+        ["agents:", "", "1"],
+        ["failed", "failed", "1"],
+      ]);
+    } finally {
+      await shown.done();
+    }
+  });
+});
+
+// The `summary` arm, the default (trayFoldHead.experiment.ts, HeadSummary.tsx; Leo, 2026-11-23: "this 2
+// is too bare. it being alone, it's just bad. ... x subagents running y commands running etc with full
+// text when you have space and it gradually shrinks when there is none").
+describe("the summary header", () => {
+  const proto = dom.window.HTMLElement.prototype;
+  /// Lays the probe out as a browser would, 7 px a character and 12 px a mark, in a line `line` px wide.
+  function layOut(line: number): () => void {
+    Object.defineProperty(proto, "getBoundingClientRect", {
+      configurable: true,
+      value(this: HTMLElement) {
+        const text = this.dataset.text ?? this.querySelector<HTMLElement>("[data-text]")?.dataset.text ?? "";
+        const mark = this.dataset.form ? 12 + 4 : 0;
+        const gap = this.dataset.probe === "gap" ? 12 : 0;
+        const width = text.length * 7 + mark + gap;
+        return { x: 0, y: 0, top: 0, left: 0, right: width, bottom: 10, width, height: 10, toJSON: () => ({}) };
+      },
+    });
+    Object.defineProperty(proto, "clientWidth", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains("acpmux-running-tray__summary-line") ? line : 0;
+      },
+    });
+    return () => {
+      delete (proto as { getBoundingClientRect?: unknown }).getBoundingClientRect;
+      delete (proto as { clientWidth?: unknown }).clientWidth;
+    };
+  }
+  const three = () => {
+    const now = Date.now();
+    return trayItems(
+      [
+        agent("A", { startedAt: now - 5000, harness: "claude", task: "Review the tray columns" }),
+        agent("B", { startedAt: now - 4000, harness: "claude" }),
+      ],
+      [command("bg1", { command: "bun run dev", startedAt: now - 3000 })],
+      NONE,
+      true,
+    );
+  };
+  const kindsOf = (head: HTMLElement) =>
+    [...head.querySelectorAll<HTMLElement>(".acpmux-running-tray__summary-line > * > .acpmux-running-tray__kind")].map(
+      (kind) => [kind.dataset.kind, kind.dataset.form, kind.textContent],
+    );
+
+  test("with room, every kind in words; a reader hears the long form", async () => {
+    pinFoldHead("summary");
+    const shown = await render(
+      createElement(SubagentTray, { items: three(), working: true, waiting: new Set<string>(), onOpen: () => {} }),
+    );
+    try {
+      const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
+      const title = head.querySelector<HTMLElement>(".acpmux-running-tray__summary")!;
+      expect(title.dataset.summary).toBe("long");
+      // The probe's words are CSS content: the header's text is only what it draws.
+      expect(title.textContent).toBe("2 subagents running · 1 server running");
+      expect(kindsOf(head)).toEqual([
+        ["agents:claude", "long", "2 subagents running"],
+        ["servers", "long", "1 server running"],
+      ]);
+      expect(
+        [...head.querySelectorAll<HTMLElement>(".acpmux-running-tray__summary-line > * > [aria-label]")].map((kind) =>
+          kind.getAttribute("aria-label"),
+        ),
+      ).toEqual(["2 subagents running", "1 server running"]);
+    } finally {
+      await shown.done();
+    }
+  });
+
+  test("a lone subagent reads its task, never a bare 1", async () => {
+    pinFoldHead("summary");
+    const one = trayItems(
+      [agent("Solo", { startedAt: Date.now() - 5000, task: "Bisect the fold test" })],
+      [],
+      NONE,
+      true,
+    );
+    const shown = await render(
+      createElement(SubagentTray, { items: one, working: true, waiting: new Set<string>(), onOpen: () => {} }),
+    );
+    try {
+      const head = shown.root.querySelector<HTMLButtonElement>(".acpmux-running-tray__head")!;
+      const title = head.querySelector<HTMLElement>(".acpmux-running-tray__summary")!;
+      expect(title.dataset.summary).toBe("named");
+      expect(title.textContent).toBe("Bisect the fold test");
+      expect(head.querySelector(".acpmux-running-tray__summary-line [aria-label]")?.getAttribute("aria-label")).toBe(
+        "1 subagent running · Bisect the fold test",
+      );
+    } finally {
+      await shown.done();
+    }
+  });
+
+  for (const [width, form, text] of [
+    [400, "long", "2 subagents running · 1 server running"],
+    // "2 subagents · 1 server": 11 + 8 characters, two marks and a separator.
+    [200, "short", "2 subagents · 1 server"],
+    [80, "count", "21"],
+    // The two counts need 58 px; one count, a gap and "+99" 56.
+    [57, "count", "2+1"],
+  ] as const) {
+    test(`at ${width} px the whole line takes the ${form} step`, async () => {
+      pinFoldHead("summary");
+      const restore = layOut(width);
+      const shown = await render(
+        createElement(SubagentTray, { items: three(), working: true, waiting: new Set<string>(), onOpen: () => {} }),
+      );
+      try {
+        const title = shown.root.querySelector<HTMLElement>(".acpmux-running-tray__summary")!;
+        expect(title.dataset.summary).toBe(form);
+        expect(title.textContent).toBe(text);
+        if (width === 57) {
+          const more = title.querySelector<HTMLElement>(".acpmux-running-tray__summary-more")!;
+          expect(more.getAttribute("aria-label")).toBe("1 server running");
+        }
+      } finally {
+        await shown.done();
+        restore();
+      }
+    });
   }
 });

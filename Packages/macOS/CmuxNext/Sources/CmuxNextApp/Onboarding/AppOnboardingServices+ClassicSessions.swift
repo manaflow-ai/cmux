@@ -1,38 +1,14 @@
-import CmuxNextAgentPane
+import AppKit
+import CmuxNextActions
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextLayout
 import CmuxNextOnboarding
 import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
-
-/// What `workspace.importClassic` opened and what it left in classic.
-struct ClassicImportSummary: Equatable {
-    var opened = 0
-    /// Cloud VM workspaces: cmux-next cannot reach a classic VM.
-    var leftCloudVMs = false
-    /// SSH workspaces whose host did not connect.
-    var leftSSH = false
-    /// Scrollback of SSH terminals: their shells run on the host, where this
-    /// Mac's replay file is not.
-    var leftSSHScrollback = false
-    /// Markdown and file preview tabs: nothing here shows them.
-    var leftTabs = false
-    /// Classic workspaces an earlier run brought over that are still open here.
-    var alreadyHere = 0
-
-    /// Adds what `other` (one workspace's import) opened and left.
-    mutating func merge(_ other: ClassicImportSummary) {
-        opened += other.opened
-        leftCloudVMs = leftCloudVMs || other.leftCloudVMs
-        leftSSH = leftSSH || other.leftSSH
-        leftSSHScrollback = leftSSHScrollback || other.leftSSHScrollback
-        leftTabs = leftTabs || other.leftTabs
-        alreadyHere += other.alreadyHere
-    }
-}
 
 /// Classic cmux session import (Leo, cx-aha.5): one workspace at a time, for
 /// `workspace.importClassic` (cx-rwlb, cx-1uacm) and for the one-time
@@ -44,13 +20,13 @@ extension AppOnboardingServices {
     /// with its window, group, color and pin. `progress` hears the share of classic workspaces
     /// handled, 0...1. See ``migrateClassic(_:firstWorkspace:confirmation:progress:)``.
     func importClassicSessions(progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicImportSummary? {
-        let outcome = try await migrateClassic(.manual, confirmation: confirmClassicImport, progress: progress)
+        let outcome = try await migrateClassic(.manual, confirmation: { await self.confirmClassicImport($0) }, progress: progress)
         return outcome.confirmed ? outcome.summary : nil
     }
 
     /// Opens one classic workspace here: a local or SSH workspace with its
     /// splits, terminal tabs in their folders, browser tabs on their pages,
-    /// agent sessions as chats resuming them, and a local terminal's
+    /// agent sessions in their original terminals, and a local terminal's
     /// scrollback printed above its first prompt. Commands that were running
     /// do not restart. A Cloud VM workspace, an SSH workspace whose host does
     /// not connect, SSH terminals' scrollback and tabs nothing here shows stay
@@ -62,7 +38,7 @@ extension AppOnboardingServices {
     /// - Returns: the new workspace's id, or nil when nothing of it comes over.
     func importClassicWorkspace(_ saved: ClassicSessionWorkspace, into target: String, frame: CGRect?,
                                 summary: inout ClassicImportSummary, unreachable: inout Set<String>,
-                                on host: DaemonService? = nil,
+                                resumes: inout [SurfaceID: ClassicSessionAgent], on host: DaemonService? = nil,
                                 created: (String) async -> Void) async throws -> String? {
         let windows = services.windows
         let logger = services.daemon.logger
@@ -98,15 +74,16 @@ extension AppOnboardingServices {
             let listed = FirstOutcome<Void>()
             spawn.onListed = { _, _ in listed.resolve(()) }
             // The workspace's first terminal is the first tab's.
-            if case .terminal(_, let replay?)? = node.tabs.first { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
+            if case .terminal(let cwd, let replay)? = node.tabs.first {
+                spawn.cwd = cwd ?? saved.workingDirectory
+                if let replay { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
+            }
             let id = try await windows.createWorkspace(spawn, on: daemon, into: target, frame: frame)
             await created(id)
             guard let connection = daemon.connection else { throw ClassicImportFailure.noDaemon }
             try await restoreClassicLayout(node, workspaceID: id, browsers: browsers, daemon: daemon, connection: connection)
-            let placed = try await restoreClassicTitles(layout, workspaceID: id, daemon: daemon, connection: connection)
-            // Adopted chats run in this Mac's acpmux, which has only this
-            // Mac's sessions: an SSH workspace's agent stays a terminal.
-            if daemon.isLocal { await openClassicChats(placed, on: daemon, connection: connection) }
+            resumes = try await restoreClassicTabs(layout, workspaceID: id, target: target, local: saved.remote == nil,
+                                                   daemon: daemon, connection: connection)
             // The run sets the workspace's classic group next. A slot placement still queued would land after
             // that, take the workspace out of the group again and delete the group it emptied (#26153).
             await Self.placementLanded(listed, queue: services.personalPlacements, doc: services.sidebarDoc)
@@ -213,7 +190,8 @@ extension AppOnboardingServices {
             daemon: daemon, connection: connection,
             key: WorkspaceKey(rawValue: workspaceID),
             browsers: browsers,
-            defaultEngine: engine
+            defaultEngine: engine,
+            targetSize: servicesSinglePaneTerminalSize(services, in: nil)
         )
         // A replaying terminal names its own environment: this Mac's terminal one.
         if daemon.isLocal { builder.replayEnvironment = await services.environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak services] in services?.settings?.snapshot.terminalTerm == .xtermGhostty })() }
@@ -225,12 +203,10 @@ extension AppOnboardingServices {
     private func blueprintNode(_ layout: ClassicSessionLayout, replays: Bool) -> WorkspaceBlueprint.Node {
         switch layout {
         case .pane(let pane):
-            // An agent's terminal holds its place until its chat opens, and
-            // replays nothing: its chat has the session's own history.
             return .pane(pane.tabs.map { tab in
                 tab.url.map { .browser(url: $0, engine: nil) }
                     ?? .terminal(cwd: tab.agent?.workingDirectory ?? tab.workingDirectory,
-                                 replay: replays && tab.agent == nil ? replayFile(tab.scrollback) : nil)
+                                 replay: replays ? replayFile(tab.scrollback) : nil)
             })
         case .split(let orientation, let ratio, let first, let second):
             return .split(
@@ -242,82 +218,97 @@ extension AppOnboardingServices {
         }
     }
 
-    /// `scrollback` written for its terminal's shell to print once; nil when
-    /// there is none or it cannot be written (the terminal then starts empty).
+    /// `scrollback` (the daemon's replay text) written for its terminal's shell to print once
+    /// (`CMUX_RESTORE_SCROLLBACK_FILE`); nil when there is none or it cannot be written (the terminal then starts empty).
     private func replayFile(_ scrollback: String?) -> String? {
-        guard let replay = scrollback.flatMap(ClassicScrollbackReplay.init) else { return nil }
+        guard let scrollback, !scrollback.isEmpty else { return nil }
         do {
-            return try replay.write().path
+            return try Self.writeReplay(scrollback).path
         } catch {
             services.daemon.logger.error("classic scrollback not written: \(String(describing: error), privacy: .public)")
             return nil
         }
     }
 
-    /// Names each tab as classic did and returns where each one landed (read from the store, never the whole tree).
-    private func restoreClassicTitles(_ layout: ClassicSessionLayout, workspaceID: String, daemon: DaemonService,
-                                      connection: DaemonConnection) async throws -> [ClassicPlacedTab] {
-        guard let screen = try await daemon.shape(of: WorkspaceKey(rawValue: workspaceID), after: connection)?.screens.first else { return [] }
-        var placed: [ClassicPlacedTab] = []
-        for paneID in screen.layout.paneIDs {
-            guard let pane = screen.panes.first(where: { $0.handle == paneID }) else { continue }
-            placed += pane.surfaces.enumerated().map { ClassicPlacedTab(pane: paneID, index: $0.offset, surface: $0.element) }
+    /// Writes `text` to a new file only this user can read, in a folder only this user can open,
+    /// under `directory` (the user's temporary folder).
+    nonisolated static func writeReplay(_ text: String, in directory: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        let folder = directory.appendingPathComponent("cmux-next-scrollback", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        let file = folder.appendingPathComponent(UUID().uuidString.lowercased())
+        guard FileManager.default.createFile(atPath: file.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: file.path])
         }
-        for (index, tab) in layout.tabs.enumerated() where index < placed.count {
-            placed[index].tab = tab
-            guard let title = tab.title, !title.isEmpty else { continue }
-            // A page whose tab takes no name keeps the page's title.
-            if tab.url != nil { try? await connection.renameTab(placed[index].surface, to: title) }
-            else { try await daemon.renameTab(placed[index].surface, to: title, in: WorkspaceKey(rawValue: workspaceID), on: connection) }
-        }
-        return placed
+        return file
     }
 
-    /// Replaces each agent's terminal with a chat resuming its session
-    /// (acpmux adopt), at the terminal's place in its pane. The terminal
-    /// stays when a tab already resumes that session, when acpmux would not
-    /// adopt it (its Open Chat plan), or when the chat does not open.
-    private func openClassicChats(_ placed: [ClassicPlacedTab], on daemon: DaemonService, connection: DaemonConnection) async {
-        for slot in placed {
-            guard let tab = slot.tab, let agent = tab.agent else { continue }
-            let adopt = AgentPaneAdopt(harness: agent.harness, agentSessionId: agent.sessionID)
-            let cwd = agent.workingDirectory ?? tab.workingDirectory
-            do {
-                guard services.agentTabs.tab(resuming: adopt) == nil,
-                      case .adopt? = try await classicChatPlan(adopt, cwd: cwd)?.action else { continue }
-                let pending = try services.agentTabs.open(
-                    in: slot.pane, of: daemon,
-                    seed: AgentPaneSeedSource(AgentPaneSeed(cwd: cwd, adopt: adopt)),
-                    adopt: adopt)
-                guard let created = try await pending.result?.value else { continue }
-                try await connection.moveTab(created.surface, to: slot.pane, index: slot.index)
-                try await connection.closeTab(slot.surface)
-            } catch {
-                services.daemon.logger.error("classic agent session did not open: \(String(describing: error), privacy: .public)")
+    /// Match within each pane. A terminal that exited during creation must never shift a
+    /// resume to a different terminal. Restore selection even for an unmounted workspace.
+    private func restoreClassicTabs(_ layout: ClassicSessionLayout, workspaceID: String, target: String, local: Bool,
+                                    daemon: DaemonService, connection: DaemonConnection) async throws -> [SurfaceID: ClassicSessionAgent] {
+        let key = WorkspaceKey(rawValue: workspaceID)
+        guard let screen = try await daemon.shape(of: key, after: connection)?.screens.first,
+              screen.layout.paneIDs.count == layout.panes.count else { throw ClassicImportFailure.layoutChanged }
+        var resumes: [SurfaceID: ClassicSessionAgent] = [:]
+        for (paneID, saved) in zip(screen.layout.paneIDs, layout.panes) {
+            guard let pane = screen.panes.first(where: { $0.handle == paneID }),
+                  pane.surfaces.count == saved.tabs.count else { throw ClassicImportFailure.layoutChanged }
+            for (surface, tab) in zip(pane.surfaces, saved.tabs) {
+                if local, tab.url == nil, let agent = tab.agent, agent.autoResume != nil {
+                    resumes[surface] = agent
+                }
+                guard let title = tab.title, !title.isEmpty else { continue }
+                if tab.url != nil { try? await connection.renameTab(surface, to: title) }
+                else { try await daemon.renameTab(surface, to: title, in: key, on: connection) }
+            }
+            if pane.surfaces.indices.contains(saved.selectedTab), let model = daemon.store.pane(paneID),
+               let tab = daemon.store.tab(surface: pane.surfaces[saved.selectedTab]) {
+                services.windows.states[target]?.selection.select(tab.id, in: model.id)
             }
         }
+        return resumes
     }
 }
 
 extension AppOnboardingServices {
-    /// What this Mac's acpmux would do with `adopt` (Open Chat's plan); nil
-    /// when acpmux is not available.
-    fileprivate func classicChatPlan(_ adopt: AgentPaneAdopt, cwd: String?) async throws -> AcpmuxChatOpenPlan? {
-        if let seam = owner.classicChatPlan { return try await seam(adopt, cwd) }
-        guard let environment = QuitAgents.environment(services) else { return nil }
-        return try await environment.chatOpenPlan(key: "\(adopt.harness):\(adopt.agentSessionId)", cwd: cwd)
+    /// Restores classic's per-window Dock into the window's right dock, hidden by default until Cmd-Opt-B opens it
+    /// (cmux#74660). Runs quietly so it never takes focus from the window's selected stage workspace.
+    func makeClassicDock(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState) async throws {
+        let frame = index == 0 ? nil : run.plan.windows[index].frame(onScreens: NSScreen.screens.map(\.visibleFrame))
+        let client = run.client, target = run.targets[index]
+        try await client.record(.workspace(key: saved.key, stage: .pending))
+        var summary = ClassicImportSummary(), unreachable = run.unreachable
+        defer { run.outcome.summary.merge(summary); run.unreachable.formUnion(unreachable) }
+        let quiet = ActionRunScope(origin: .user, allowsViewChange: false)
+        let made: String?
+        var resumes: [SurfaceID: ClassicSessionAgent] = [:]
+        do {
+            made = try await ActionRunScope.$current.withValue(quiet) { // concurrency-allow: binds quiet claim inside this run's task
+                try await importClassicWorkspace(saved, into: target, frame: frame, summary: &summary,
+                                                 unreachable: &unreachable, resumes: &resumes) { id in
+                    _ = try? await client.record(.workspace(key: saved.key, stage: .created, nextWorkspace: id))
+                }
+            }
+        } catch {
+            run.lastError = error; run.outcome.failures[saved.key] = String(describing: error)
+            return
+        }
+        guard let made else { return }
+        if let controller = services.windows.controller(for: target) {
+            controller.frameDockWhenReported(made, at: .right, hidden: true)
+        } else if let state = services.windows.states[target] {
+            state.docks.dock(made, at: .right, hidden: true)
+            services.windows.recordSaver.stateDidChange(state)
+        }
+        try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made, resumes: resumes))
+        run.outcome.opened.append(made)
+        if run.parksBackgroundTerminals { await parkClassicTerminals(of: made, saved: saved) }
     }
-}
-
-/// A classic tab and the daemon tab made for it.
-private struct ClassicPlacedTab {
-    var pane: PaneID
-    var index: Int
-    var surface: SurfaceID
-    var tab: ClassicSessionTab?
 }
 
 private enum ClassicImportFailure: Error {
     /// The new workspace's daemon has no connection to build its panes on.
     case noDaemon
+    case layoutChanged
 }

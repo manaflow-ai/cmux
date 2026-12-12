@@ -48,9 +48,17 @@ extension Dictionary where Key == SurfaceID, Value == ProcessAnswer {
 }
 
 extension DaemonService {
+    /// The live terminals of every workspace: what a quit that ends the sessions ends.
+    @MainActor public var liveTerminalCount: Int {
+        store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
+            .filter { $0.kind == .pty && !$0.dead && !ProvisionalTab.isProvisional(surface: $0.surface) }.count
+    }
+
     /// What each live terminal of `tabs` answered: one bounded read (1 s) per terminal, concurrent. With no connection,
     /// none answers. A stand-in (a terminal still opening) has no process to ask and runs nothing yet: never asked.
-    @MainActor public func processAnswers(of tabs: [TabModel]) async -> [SurfaceID: ProcessAnswer] {
+    /// `tabClose`: a tab close's read, where a background task's viewer answers no program: closing its tab leaves the
+    /// task running (``TerminalProcessInfoRequest/Response/programATabCloseAsksAbout``).
+    @MainActor public func processAnswers(of tabs: [TabModel], tabClose: Bool = false) async -> [SurfaceID: ProcessAnswer] {
         let terminals = tabs.filter { $0.kind == .pty && !$0.dead && !ProvisionalTab.isProvisional(surface: $0.surface) }
         guard let connection, !terminals.isEmpty else {
             var none: [SurfaceID: ProcessAnswer] = [:]
@@ -61,7 +69,7 @@ extension DaemonService {
         return await withTaskGroup(of: (SurfaceID, ProcessAnswer).self) { group in
             for tab in terminals {
                 let surface = tab.surface
-                group.addTask { (surface, await connection.readProcessInfo(surface, timeout: .seconds(1)).map { ProcessAnswer.program($0.runningProgram) } ?? ProcessAnswer.noAnswer) }
+                group.addTask { (surface, await connection.readProcessInfo(surface, timeout: .seconds(1)).map { ProcessAnswer.program(tabClose ? $0.programATabCloseAsksAbout : $0.runningProgram) } ?? ProcessAnswer.noAnswer) }
             }
             var answers: [SurfaceID: ProcessAnswer] = [:]
             for await (surface, answer) in group { answers[surface] = answer }
@@ -77,5 +85,11 @@ extension DaemonService {
         // No connection: nothing was asked (the base answer, an empty map), unless no answer counts as a program.
         guard connection != nil || unanswered != nil else { return [:] }
         return RunningPrograms(await processAnswers(of: tabs), of: tabs, unanswered: unanswered)
+    }
+
+    /// The foreground programs other than the shell in `workspace`'s live terminals, one per terminal, asked concurrently
+    /// with a short deadline. A terminal that does not answer counts as idle rather than blocking the close.
+    @MainActor public func runningProgramNames(in workspace: WorkspaceModel) async -> [String] {
+        await runningPrograms(of: workspace.screens.flatMap(\.panes).flatMap(\.tabs)).programNames
     }
 }

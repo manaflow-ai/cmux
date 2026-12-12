@@ -32,6 +32,18 @@ export type MockSession = {
   };
   /// The agent's last reply, for sessions other than the worked one.
   reply?: string;
+  /// The composer footer's status rundown for showcase captures. This is passed through the
+  /// mock daemon's session summary exactly as acpmux sends it.
+  composerStatus?: {
+    items: {
+      kind: string;
+      level: "info" | "attention" | "problem";
+      words: string;
+      subject?: string;
+      action?: string;
+    }[];
+    facts: unknown[];
+  };
   /// Images the last reply shows under its text (the image viewer's mock chat).
   images?: { alt: string; svg: string }[];
   /// What a session needing input waits on: the tool call its permission card names.
@@ -118,11 +130,15 @@ const codexCollaboration = {
     { value: "plan", name: "Plan", description: "Write a plan before editing." },
   ],
 };
-/// A session's config options: its effort level, and Codex's collaboration mode for /plan.
-const sessionOptions = (codex: boolean) => [
+/// A session's config options: its effort level, and Codex's collaboration mode for /plan. One copy
+/// per harness, as acpmux holds one per agent: built per session, the in-page daemon held a new
+/// set for each of a 3,000-chat list in every chat's page, which acpmux's process holds outside
+/// the app's webviews (bench/sim-ladder.bench.ts). A change is a new list (`set_config_option`).
+const harnessOptions = (codex: boolean) => [
   ...effort(codex ? "high" : "medium"),
   ...(codex ? [codexCollaboration] : []),
 ];
+const sessionOptions = (codex: boolean) => (codex ? sharedOptions.codex : sharedOptions.claude);
 const effort = (currentValue: string) => [
   {
     id: "effort",
@@ -136,6 +152,8 @@ const effort = (currentValue: string) => [
     ],
   },
 ];
+// After `effort`: built as the module loads.
+const sharedOptions = { codex: harnessOptions(true), claude: harnessOptions(false) };
 
 /// The session the pane opens on: one fully worked turn.
 export const WORKED_SESSION = "mock-session";
@@ -166,7 +184,7 @@ export const SUBAGENT_NAMES_SESSION = "mock-subagent-names";
 export const SUBAGENT_NAMES_AGENT_ID = "a6ab68f9e2c41d07b";
 export const SUBAGENT_NAMES_TASK = "Watch CI for #33005";
 /// Four background agents in mixed states (Leo, 2026-11-03, watching Claude Code Desktop run agents in
-/// parallel: "yo wtf i want this kind of feature in cmux-next too", then "Tray only, richer").
+/// parallel: "yo i want this kind of feature in cmux-next too", then "Tray only, richer").
 export const PARALLEL_AGENTS_SESSION = "mock-parallel-agents";
 
 export const mockSessions: MockSession[] = [
@@ -189,6 +207,23 @@ export const mockSessions: MockSession[] = [
       state: "open",
       reviewReady: true,
       checks: "passing",
+    },
+    composerStatus: {
+      items: [
+        {
+          kind: "stuck",
+          level: "problem",
+          words: "status.stuck.spawnFailed",
+          subject: "Codex",
+        },
+        {
+          kind: "rateLimited",
+          level: "attention",
+          words: "status.rateLimited.parked",
+          subject: "Claude Code",
+        },
+      ],
+      facts: [],
     },
   },
   {
@@ -484,6 +519,7 @@ export const mockSessions: MockSession[] = [
     ago: 2000,
     host: LOCAL_HOST,
     hostKind: "local",
+    // motion-allow: mock reply text
     reply: "Restoring 40 workspaces now takes 180 ms; terminals start lazily when first shown.",
   },
   {
@@ -1016,27 +1052,27 @@ export const mockSessions: MockSession[] = [
 /// `HOST/NAME` no daemon knows, and code that only looks like one.
 export const SESSION_LINKS_SESSION = "mock-session-links";
 export const SESSION_LINK_REFS = {
-  swarm: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
-  lane: "https://cmux.com/deeplink/agent?host=gcp-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
-  name: "gcp-agent-lane-1/opus-session-info",
+  swarm: "https://cmux.com/deeplink/agent?host=box-agent-lane-7&session=01a19ee7-0000-7de2-862f-0b255ab41dd0",
+  lane: "https://cmux.com/deeplink/agent?host=box-agent-lane-2&session=01a18a4b-0000-7950-b4c1-d1053077a7b7",
+  name: "box-agent-lane-1/opus-session-info",
   notYours:
     "https://cmux.com/deeplink/agent?harness=claude&session=0cfd5322-0000-4e01-b71c-aaf0edfb4de8&host=elsewhere",
-  unknown: "gcp-agent-lane-9/nobody-here",
+  unknown: "box-agent-lane-9/nobody-here",
   path: "src/app",
 };
 /// What the mock `_acpmux/resolve` answers: each query that names a session this daemon lists,
 /// and that session (a fixture chat, so a click opens something). Any other query is not found.
 export const mockResolvable: Record<string, { sessionId: string; name: string; host: string }> = {
-  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "gcp-agent-lane-7" },
+  "01a19ee7-0000-7de2-862f-0b255ab41dd0": { sessionId: "mock-zsh", name: "codex-swarm-07", host: "box-agent-lane-7" },
   "01a18a4b-0000-7950-b4c1-d1053077a7b7": {
     sessionId: "mock-ghostty-config",
     name: "lane-2",
-    host: "gcp-agent-lane-2",
+    host: "box-agent-lane-2",
   },
-  "gcp-agent-lane-1/opus-session-info": {
+  "box-agent-lane-1/opus-session-info": {
     sessionId: "mock-notice-mid-reply",
     name: "opus-session-info",
-    host: "gcp-agent-lane-1",
+    host: "box-agent-lane-1",
   },
   // A lane's shell-sent message names only its sender (SESSION_LINKS_SESSION's received lines).
   "review-box/session-info-lane": {
@@ -1069,6 +1105,133 @@ export function sessionSummary(session: MockSession, now: number, turnCount: num
     indicator: fixtureIndicator(session),
     modes: session.harness === "codex" ? codexModes : claudeModes,
     configOptions: [...sessionOptions(session.harness === "codex"), ...(extraOptions ?? [])],
+  };
+}
+
+/// Listed session `index` of a large list (bench/update-one.bench.ts): an idle finished chat with a
+/// title, a status dot and a cost, no history; every tenth one unread. Five wait on the person at every
+/// size from 100 (the first hundred hold them), so what waits on the person stays the same as it grows.
+export function listedSession(index: number, now: number): Record<string, unknown> {
+  const waiting = index < 100 && index % 20 === 7;
+  return {
+    ...newSessionSummary(`listed-${index}`, `~/code/listed-${index % 40}`, now - (index + 10) * 60_000),
+    title: `Listed chat ${index}`,
+    status: waiting ? "waiting" : "idle",
+    indicator: waiting ? "input" : "done",
+    inputSince: waiting ? now - index * 1000 : null,
+    unread: index % 10 === 3,
+    turnCount: 1 + (index % 7),
+    usageStats: { costUsd24h: (index % 97) / 10, tokens24h: 1000 * (index % 31), updatedAt: now },
+  };
+}
+
+/// Text of `length` characters for a fleet row's free text (titles, previews, prompts).
+const fleetText = (seed: number, length: number) =>
+  `${`Fleet chat ${seed} `.padEnd(length, "lorem ipsum dolor sit amet ")}`.slice(0, length);
+
+/// The peers a fleet Mac mirrors (2026-11-18: 27 machines behind one daemon's list).
+const FLEET_PEERS = Array.from({ length: 27 }, (_, index) => `fleet-host-${index}`);
+
+/// Every this-many listed rows of a fleet list, one is open (not closed): about 5 %, as on a fleet Mac.
+export const FLEET_OPEN_EVERY = 20;
+/// Coordinators other fleet chats were started by (`parent`, `spawnedBy`, `lane.reportsTo`): 366 for 2,330
+/// started chats in the measured list, a few with 100 or more.
+const FLEET_COORDINATORS = 366;
+
+/// A fleet row's folder: about 4,000 of them, nearly all named for their worktree's lane; the
+/// measured list's most shared folder name ("review") named 32 of them, so one in 125 shares one.
+const fleetFolder = (index: number) => {
+  const folder = index % 4000;
+  return `/home/fleet/code/repo-${folder % 40}/${folder % 125 === 0 ? "review" : `lane-${folder}`}`;
+};
+
+/// Listed session `index` of a fleet-sized list (`cmuxAcpmuxMockListShape: "fleet"`; bench/session-scale-typing):
+/// the shape of the rows a Mac that mirrors a fleet lists, measured on one (Leo's, 2026-11-18: 10,790 rows, 38 MB
+/// of JSON, 3.9 KB a row at the median): on another machine (`peer`), closed but one in twenty, a fifth started by
+/// another chat (`parent`, `root`, `spawnedBy`, `lane.reportsTo`) of a few hundred coordinators, in one of about
+/// 4,000 folders, with the turn, receipt and policy members every acpmux row carries.
+export function fleetListedSession(index: number, now: number): Record<string, unknown> {
+  const sessionId = `listed-${index}`;
+  const open = index % FLEET_OPEN_EVERY === 0;
+  const peer = index % 19 === 5 ? undefined : FLEET_PEERS[index % FLEET_PEERS.length];
+  // Skewed fan-out: low coordinator numbers start most chats.
+  const started = index % 5 === 1 && index > FLEET_COORDINATORS;
+  const coordinator = Math.floor(((index * 7919) % 1000) ** 2 / ((1000 * 1000) / FLEET_COORDINATORS));
+  const parent = started ? `listed-${coordinator}` : null;
+  const updatedAt = now - (index + 10) * 60_000;
+  const harness = ["claude", "codex", "codex-review-box", "claude"][index % 4]!;
+  return {
+    ...newSessionSummary(sessionId, fleetFolder(index), updatedAt),
+    agentSessionId: `agent-${index}`,
+    attached: 0,
+    children: 0,
+    commandsRunning: 0,
+    createdBy: started ? { kind: "agent", session: parent } : null,
+    depth: started ? 1 : 0,
+    effort: "high",
+    enforcement: {
+      detail: fleetText(index, 82),
+      isolation: "unverified",
+      label: "native_policy",
+      policy: "approve-all",
+    },
+    eventCount: 1000 + index,
+    family: harness.startsWith("codex") ? "codex" : "claude",
+    harness,
+    heldMessages: [],
+    hostBuild: open ? "1.0.0-fleet" : null,
+    hostBuildDiffers: open,
+    indicator: open ? (index % 3 === 0 ? "working" : "done") : null,
+    lane:
+      open && started
+        ? { state: "working", since: updatedAt, step: fleetText(index, 201), title: fleetText(index, 32) }
+        : null,
+    lastMessage: { role: "agent", text: fleetText(index, 160) },
+    lastPrompt: fleetText(index + 1, 200),
+    lastSeq: 1000 + index,
+    lastTurn: {
+      endedAt: updatedAt,
+      promptId: `prompt-${index}`,
+      status: "completed",
+      stopReason: "end_turn",
+      turnCount: 10,
+      turnId: `turn-${index}`,
+      turnSeq: 900 + index,
+    },
+    model: harness.startsWith("codex") ? "gpt-codex" : "claude-opus",
+    name: `fleet-lane-${index}`,
+    nameGiven: index % 3 !== 0,
+    parent,
+    parentId: null,
+    ...(peer ? { peer, peerState: "connected", stale: false, qualifiedSessionId: `${peer}/${sessionId}` } : {}),
+    pendingPermissions: 0,
+    policy: "approve-all",
+    preview: fleetText(index + 2, 160),
+    pullRequests: index % 25 === 0 ? [{ number: 40000 + index, repo: "fleet/repo", state: "open" }] : [],
+    queue: [],
+    root: parent ?? sessionId,
+    sessionReceipt: {
+      agentSessionId: `agent-${index}`,
+      generation: updatedAt,
+      hostId: peer ?? "local",
+      muxSessionId: sessionId,
+    },
+    shortName: index % 4 === 0 ? `lane-${index}` : null,
+    spawnedBy: parent,
+    startedBy: started && index % 12 === 1 ? parent : null,
+    state: open ? "running" : "closed",
+    status: open ? (index % 3 === 0 ? "running" : "idle") : "closed",
+    steering: true,
+    tags: started
+      ? { "lane.reportsTo": parent, ...(index % 10 === 1 ? { "mux.parent": parent, "mux.handle": `h-${index}` } : {}) }
+      : {},
+    title: fleetText(index, 32),
+    titleSource: "harness",
+    turnCount: 1 + (index % 41),
+    unread: false,
+    updatedAt,
+    usageStats:
+      index % 16 === 0 ? { costUsd24h: (index % 97) / 10, tokens24h: 1000 * (index % 31), updatedAt: now } : undefined,
   };
 }
 

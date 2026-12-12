@@ -16,88 +16,182 @@ workspace = true
 [workspace]
 resolver = "2"
 members = [
+    "crates/cmux-workspace-hack",
     "crates/acpmux",
+    "crates/cmux-bytes",
+    "crates/cmux-pool-pod",
+    "crates/cmux-terminal-host-protocol",
+    "crates/acpmux-tui",
+    "crates/cmux-egress",
+    "crates/cmux-proxy",
+    "crates/acpmux-core",
+    "crates/acpmux-client",
+    "crates/acpmux-list-types",
+    "crates/acpmux-team-space",
+    "crates/cmux-agent-cli-render",
     "crates/cmux-tailnet",
+    "crates/cmux-tailnet-front",
+    "crates/cmux-tailnet-local",
     "crates/acpmux-build-id",
-    "crates/cmux-coderouter",
+    "crates/acpmux-sandbox",
+    "crates/acpmux-standalone",
+    "crates/acpmux-book",
     "crates/cmux-history",
+    "crates/cmux-forum-hosted",
+    "crates/cmux-session-cloud",
     "crates/cmux-imessage",
     "crates/cmux-chat-index",
+    "crates/cmux-apps",
     "crates/cmux-cloud-cli",
     "crates/cmux-cloud-environment",
     "crates/cmux-conversation",
+    "crates/cmux-sync",
+    "crates/cmux-live-sync",
+    "crates/cmux-team-messaging",
+    "crates/cmux-message-preview",
+    "crates/cmux-share-approval",
     "crates/cmux-chief",
+    "crates/cmux-upstream-error",
+    "crates/cmux-shotdiff",
     "bindings/rust",
     "bindings/rust-sidebar",
     "bindings/rust-daemon-client",
     "crates/ghostty-vt-sys",
     "crates/ghostty-vt",
-    "crates/cmux-mux2",
     "crates/cmux-tui-cdp",
     "crates/cmux-browser-host",
     "crates/cmux-git",
+    "crates/cmux-git-cache",
+    "crates/cmux-transport-rewrite",
     "crates/cmux-worktree-care",
     "crates/cmux-conductor-import",
+    "crates/cmux-migrate",
     "crates/cmux-classic-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
     "crates/cmux-tui-hooks",
+    "crates/cmux-agent-customize",
     "crates/cmux-tui-util",
     "crates/cmux-json",
+    "crates/cmux-browser-grants",
+    "crates/cmux-intent",
     "crates/cmux-local-url",
     "crates/cmux-journal",
+    "crates/cmux-session-pack",
+    "crates/cmux-cas",
+    "crates/cmux-bundle",
     "crates/cmux-kitty-media",
     "crates/cmux-api-compat",
+    "crates/cmux-wire-lockstep",
     "crates/cmux-tui-remote-access",
     "crates/cmux-layout-reducer",
     "crates/cmux-focus-core",
+    "crates/cmux-follow-cam",
     "crates/cmux-cloud-start-core",
+    "crates/cmux-tab-discard",
+    "crates/cmux-app-feed",
+    "crates/cmux-phone-core",
+    "crates/cmux-browser-rules",
+    "crates/cmux-app-closed-tabs",
+    "crates/cmux-app-workspace-creation",
+    "crates/cmux-error-journal",
+    "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
+    "crates/cmux-voice",
+    "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
+    "crates/cmux-build-space",
+    "crates/cmux-output-paint",
+    "crates/cmux-relay-snapshot",
     "crates/cmux-cloud-client",
-    "crates/cmux-cloud-codex-holder",
     "crates/cmux-cloud-api",
     "crates/cmux-unix-socket",
     "crates/cmux-panic-log",
     "crates/cmux-pty",
     "crates/cmux-holder",
+    "crates/cmux-launch-preread",
     "crates/cmux-flow-trace",
+    "crates/cmux-critpath",
     "crates/cmux-holder-v3",
     "crates/cmux-process",
+    "crates/cmux-hub-host",
+    "crates/cmux-signed-bundle",
+    "crates/cmux-signed-envelope",
+    "crates/cmux-web-pieces",
+    "crates/cmux-web-route",
+    "crates/cmux-scope",
+    "crates/cmux-file-lock",
+    "crates/cmux-tcp-listeners",
+    "crates/cmux-tag-cache",
+    "crates/cmux-install-check",
+    "crates/cmux-files-host",
+    "crates/cmux-projection",
+    "crates/cmux-deadline",
+    "crates/cmux-tailnet-join",
+    "crates/cmux-bounded",
+    "crates/cmux-tier-caps",
+    "crates/cmux-no-checkout",
     "crates/cmux-remote-protocol",
+    "crates/cmux-remote-web",
+    "crates/cmux-braid-session",
     "crates/cmux-build-identity",
+    "crates/cmux-netwatch",
+    "crates/cmux-nat-probe",
     "crates/cmux-remote",
     "crates/cmux-terminal-client",
     "crates/cmux-relay",
+    "crates/cmux-hop-relay",
+    "crates/cmux-fault",
+    "crates/cmux-composer-send",
+    "crates/cmux-mobile-last-place",
+    "crates/cmux-duress",
+    "crates/cmux-mock-codex",
     "crates/chatmux-relay",
     "crates/cmux-tui-machine-agent-protocol",
     "crates/cmux-tui-machine-protocol",
     "crates/cmux-tui",
+    "crates/cmux-tui-lib",
+    "crates/cmux-tui/tests/it/modules",
     "crates/cmux-wg",
     "crates/cmux-wg-tun",
     "crates/cmux-weft",
     "crates/cmux-transport",
+    "crates/cmux-braid-carrier",
+    "crates/cmux-braid-path",
+    "crates/cmux-braid-class",
     "crates/cmux-tasks-core",
     "crates/cmux-bookmarks-core",
     "crates/cmux-bookmarks-ops",
     "crates/cmux-automations",
     "crates/cmux-feed-core",
+    "crates/cmux-presence",
     "crates/cmux-tasks",
     "crates/cmux-server-core",
     "crates/cmux-server",
     "crates/cmux-host",
     "crates/cmux-motion",
+    "crates/cmux-interactivity",
+    "crates/cmux-wallpaper",
     "crates/cmux-config",
+    "crates/cmux-home-rules",
+    "crates/cmux-customize",
+    "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
+    "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
+    "crates/cmux-theme-pack",
+    "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
+    "crates/cmux-extension-sdk",
     "crates/cmux-terminal-iface",
     "crates/cmux-rd-proto",
     "crates/cmux-rd-core",
+    "crates/cmux-rd-screen",
+    "crates/cmux-rd-screen-ffi",
     "crates/cmux-rd-engine",
     "crates/cmux-rd-link",
     "crates/cmux-vnc",
@@ -105,34 +199,82 @@ members = [
     "crates/cmux-mcp-connect",
     "crates/cmux-remote-browser",
     "crates/cmux-local-auth",
+    "crates/cmux-stack-auth",
     "crates/cmux-agent-pane-policy",
     "crates/cmux-daemon-conn-core",
     "crates/cmux-daemon-launch-core",
+    "crates/cmux-update-prewarm-core",
+    "crates/cmux-feed-push-core",
+    "crates/cmux-health-core",
+    "crates/cmux-sign-clone-sweep",
+    "crates/cmux-launch-image",
+    "crates/cmux-pane-pictures",
+    "crates/cmux-design-core",
+    "crates/cmux-chat-markdown",
+    "crates/cmux-acpmux-remote-wire",
+    "crates/cmux-screen-stream",
+    "crates/cmux-screenshots",
+    "crates/cmux-supervise-core",
     "crates/cmux-cookie-sync",
+    "crates/cmux-browser-import",
+    "crates/cmux-browser-sync",
     "crates/cmux-terminal-prediction",
+    "crates/cmux-felt",
+    "crates/cmux-terminal-projection",
     "crates/cmux-link",
     "crates/cmux-pane-protocol",
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
     "crates/cmux-mobile-core",
+    "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
+    "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
+    "crates/cmux-cloud-disk",
+    "crates/cmux-tab-snapshots",
+    "crates/cmux-phone-page",
     "crates/cmux-palette-ranker",
+    "crates/cmux-keymap",
+    "crates/cmux-terminal-find",
     "crates/cmux-palette-eval",
+    "crates/cmux-backdrop-gen",
     "crates/cmux-action-catalog",
     "crates/cmux-host-budget",
+    "crates/cmux-device-kind",
+    "crates/cmux-usage-patterns",
+    "crates/cmux-usage-share",
     "crates/cmux-vault-egress",
+    "crates/cmux-vault-e2e",
     "crates/cmux-url-input",
     "crates/cmux-view-rows",
+    "crates/cmux-computer-use",
+    "crates/cmux-computer-use-ffi",
     "crates/acpmux-hot",
     "crates/cmux-command-class",
+    "crates/cmux-source-scan",
+    "crates/cmux-embed",
+    "crates/cmux-embed-macros",
+    "crates/cmux-redact",
+    "crates/cmux-repro",
+    "crates/cmux-rollout",
 ]
 default-members = [
     "crates/acpmux",
+    "crates/acpmux-core",
+    "crates/acpmux-client",
+    "crates/acpmux-list-types",
+    "crates/acpmux-team-space",
     "crates/acpmux-build-id",
-    "crates/cmux-coderouter",
+    "crates/acpmux-sandbox",
+    "crates/acpmux-standalone",
+    "crates/acpmux-book",
+    "crates/cmux-apps",
     "crates/cmux-cloud-cli",
     "crates/cmux-conversation",
+    "crates/cmux-sync",
+    "crates/cmux-live-sync",
+    "crates/cmux-message-preview",
+    "crates/cmux-share-approval",
     "bindings/rust",
     "bindings/rust-sidebar",
     "bindings/rust-daemon-client",
@@ -141,16 +283,22 @@ default-members = [
     "crates/cmux-tui-cdp",
     "crates/cmux-browser-host",
     "crates/cmux-git",
+    "crates/cmux-git-cache",
+    "crates/cmux-transport-rewrite",
     "crates/cmux-worktree-care",
     "crates/cmux-conductor-import",
+    "crates/cmux-migrate",
     "crates/cmux-classic-import",
     "crates/cmux-tui-core",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
     "crates/cmux-tui-hooks",
+    "crates/cmux-agent-customize",
     "crates/cmux-tui-util",
     "crates/cmux-json",
+    "crates/cmux-browser-grants",
+    "crates/cmux-intent",
     "crates/cmux-local-url",
     "crates/cmux-journal",
     "crates/cmux-api-compat",
@@ -158,44 +306,91 @@ default-members = [
     "crates/cmux-layout-reducer",
     "crates/cmux-focus-core",
     "crates/cmux-cloud-start-core",
+    "crates/cmux-tab-discard",
+    "crates/cmux-app-feed",
+    "crates/cmux-phone-core",
+    "crates/cmux-browser-rules",
+    "crates/cmux-app-closed-tabs",
+    "crates/cmux-app-workspace-creation",
+    "crates/cmux-error-journal",
+    "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
-    "crates/cmux-cloud-tasks",
     "crates/cmux-cloud-config",
+    "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
+    "crates/cmux-build-space",
+    "crates/cmux-output-paint",
+    "crates/cmux-relay-snapshot",
     "crates/cmux-cloud-client",
-    "crates/cmux-cloud-codex-holder",
     "crates/cmux-cloud-api",
     "crates/cmux-pty",
     "crates/cmux-process",
+    "crates/cmux-hub-host",
+    "crates/cmux-signed-bundle",
+    "crates/cmux-signed-envelope",
+    "crates/cmux-web-pieces",
+    "crates/cmux-web-route",
+    "crates/cmux-scope",
+    "crates/cmux-file-lock",
+    "crates/cmux-tcp-listeners",
+    "crates/cmux-tag-cache",
+    "crates/cmux-install-check",
+    "crates/cmux-deadline",
+    "crates/cmux-tailnet-join",
+    "crates/cmux-bounded",
+    "crates/cmux-tier-caps",
     "crates/cmux-remote-protocol",
+    "crates/cmux-braid-session",
     "crates/cmux-build-identity",
+    "crates/cmux-netwatch",
     "crates/cmux-remote",
     "crates/cmux-relay",
+    "crates/cmux-hop-relay",
+    "crates/cmux-fault",
+    "crates/cmux-duress",
+    "crates/cmux-mock-codex",
     "crates/chatmux-relay",
     "crates/cmux-tui-machine-agent-protocol",
     "crates/cmux-tui-machine-protocol",
     "crates/cmux-tui",
+    "crates/cmux-tui-lib",
     "crates/cmux-wg",
     "crates/cmux-wg-tun",
     "crates/cmux-weft",
     "crates/cmux-transport",
+    "crates/cmux-braid-carrier",
+    "crates/cmux-braid-path",
+    "crates/cmux-braid-class",
     "crates/cmux-tasks-core",
     "crates/cmux-bookmarks-core",
     "crates/cmux-bookmarks-ops",
     "crates/cmux-automations",
     "crates/cmux-feed-core",
+    "crates/cmux-presence",
     "crates/cmux-tasks",
     "crates/cmux-server-core",
     "crates/cmux-server",
     "crates/cmux-host",
     "crates/cmux-motion",
+    "crates/cmux-interactivity",
+    "crates/cmux-wallpaper",
     "crates/cmux-config",
+    "crates/cmux-home-rules",
+    "crates/cmux-customize",
+    "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
+    "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
+    "crates/cmux-theme-pack",
+    "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
+    "crates/cmux-extension-sdk",
     "crates/cmux-terminal-iface",
     "crates/cmux-rd-proto",
     "crates/cmux-rd-core",
+    "crates/cmux-rd-screen",
+    "crates/cmux-rd-screen-ffi",
     "crates/cmux-rd-engine",
     "crates/cmux-rd-link",
     "crates/cmux-vnc",
@@ -203,37 +398,67 @@ default-members = [
     "crates/cmux-mcp-connect",
     "crates/cmux-remote-browser",
     "crates/cmux-local-auth",
+    "crates/cmux-stack-auth",
     "crates/cmux-daemon-launch-core",
+    "crates/cmux-update-prewarm-core",
+    "crates/cmux-feed-push-core",
+    "crates/cmux-health-core",
+    "crates/cmux-sign-clone-sweep",
+    "crates/cmux-launch-image",
+    "crates/cmux-pane-pictures",
+    "crates/cmux-design-core",
+    "crates/cmux-chat-markdown",
+    "crates/cmux-acpmux-remote-wire",
+    "crates/cmux-screen-stream",
+    "crates/cmux-screenshots",
+    "crates/cmux-supervise-core",
     "crates/cmux-cookie-sync",
+    "crates/cmux-browser-import",
+    "crates/cmux-browser-sync",
     "crates/cmux-terminal-prediction",
+    "crates/cmux-felt",
+    "crates/cmux-terminal-projection",
     "crates/cmux-link",
     "crates/cmux-pane-protocol",
     "crates/cmux-app-host",
     "crates/cmux-terminal-sizing",
     "crates/cmux-mobile-core",
+    "crates/cmux-mobile-workspaces-list",
     "crates/cmux-mobile-ffi",
+    "crates/cmux-mobile-host-core",
     "crates/cmux-cloud-wire",
+    "crates/cmux-cloud-disk",
     "crates/cmux-palette-ranker",
+    "crates/cmux-keymap",
+    "crates/cmux-terminal-find",
     "crates/cmux-palette-eval",
     "crates/cmux-action-catalog",
     "crates/cmux-host-budget",
+    "crates/cmux-device-kind",
     "crates/cmux-url-input",
     "crates/cmux-view-rows",
+    "crates/cmux-embed",
+    "crates/cmux-embed-macros",
+    "crates/cmux-computer-use",
+    "crates/cmux-computer-use-ffi",
 ]
 exclude = [
     "vendor/crossterm",
     "vendor/smoltcp",
     "crates/cmux-rd-host",
-    "crates/cmux-cellgrid-bench",
+    "crates/cmux-codecs",
     "crates/acpmux-hot/guest",
+    # Its own workspace and lockfile (a standalone reference plugin); cmux-tui
+    # links it as a path dependency (bin/cmux runs it by argv[0]).
+    "bindings/examples/rust-agent-screen-detection",
 ]
 
 [workspace.package]
 # The cmux-next version: the one source of truth for every version surface
-# (bundled CLIs, app CFBundleShortVersionString, nightly 1.0.0-nightly.<build>).
+# (bundled CLIs, app CFBundleShortVersionString, nightly 2.0.0-nightly.<build>).
 # Read by scripts/ci/nightly_version.py next-base; checked on every built app by
 # scripts/cmux-next/check-version-surfaces.sh.
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
@@ -250,41 +475,74 @@ uninlined_format_args = "warn"
 semicolon_if_nothing_returned = "warn"
 redundant_clone = "warn"
 # A std/parking_lot guard or RefCell borrow held across `.await` stalls every other locker on the
-# runtime's thread until the task is polled again. 0 findings when enabled; the clippy job's
-# `-D warnings` makes a new one red. Proof: crates/cmux-tui-core/tests/lock_scope_lints.rs.
-await_holding_lock = "warn"
-await_holding_refcell_ref = "warn"
+# runtime's thread until the task is polled again. 0 findings when enabled. "deny", not "warn": pull request
+# clippy runs keep warnings soft (scripts/ci/warnings_policy.py), and this one must stay red. Proof:
+# crates/cmux-tui-core/tests/lock_scope_lints.rs.
+await_holding_lock = "deny"
+await_holding_refcell_ref = "deny"
 # Evaluated and dropped for the same lock-held-across-work class (counts on 2026-11-07's tree, all
 # targets): significant_drop_tightening 1742 (and silent on #32326's shape, whose guard is written
 # after the commit), significant_drop_in_scrutinee 195, large_futures 330 (311 in acpmux).
 # Evaluated and dropped: needless_pass_by_value causes signature churn across cmux-tui-core call sites.
 
 [workspace.dependencies]
+cmux-egress = { path = "crates/cmux-egress" }
+cmux-proxy = { path = "crates/cmux-proxy" }
 chrono = "0.4"
 chrono-tz = "0.10"
-cmux-coderouter = { path = "crates/cmux-coderouter" }
+cmux-session-cloud = { path = "crates/cmux-session-cloud" }
 cmux-automations = { path = "crates/cmux-automations" }
 cmux-tailnet = { path = "crates/cmux-tailnet" }
+cmux-tailnet-local = { path = "crates/cmux-tailnet-local" }
+cmux-tailnet-front = { path = "crates/cmux-tailnet-front" }
 ghostty-vt-sys = { path = "crates/ghostty-vt-sys" }
 ghostty-vt = { path = "crates/ghostty-vt" }
 cmux-tui-core = { path = "crates/cmux-tui-core" }
 cmux-git = { path = "crates/cmux-git" }
+cmux-git-cache = { path = "crates/cmux-git-cache" }
+cmux-transport-rewrite = { path = "crates/cmux-transport-rewrite" }
+cmux-supervise-core = { path = "crates/cmux-supervise-core" }
+cmux-file-lock = { path = "crates/cmux-file-lock" }
+cmux-tcp-listeners = { path = "crates/cmux-tcp-listeners" }
+cmux-tag-cache = { path = "crates/cmux-tag-cache" }
+cmux-install-check = { path = "crates/cmux-install-check" }
+cmux-signed-envelope = { path = "crates/cmux-signed-envelope" }
+cmux-rollout = { path = "crates/cmux-rollout" }
+cmux-cas = { path = "crates/cmux-cas" }
+cmux-web-pieces = { path = "crates/cmux-web-pieces" }
+cmux-web-route = { path = "crates/cmux-web-route" }
+cmux-projection = { path = "crates/cmux-projection" }
+cmux-bytes = { path = "crates/cmux-bytes" }
+cmux-deadline = { path = "crates/cmux-deadline" }
+cmux-interactivity = { path = "crates/cmux-interactivity" }
+cmux-tailnet-join = { path = "crates/cmux-tailnet-join" }
+cmux-bounded = { path = "crates/cmux-bounded" }
+cmux-tier-caps = { path = "crates/cmux-tier-caps" }
+cmux-no-checkout = { path = "crates/cmux-no-checkout" }
 cmux-worktree-care = { path = "crates/cmux-worktree-care" }
 cmux-conductor-import = { path = "crates/cmux-conductor-import" }
+cmux-migrate = { path = "crates/cmux-migrate" }
+cmux-browser-import = { path = "crates/cmux-browser-import" }
+cmux-browser-sync = { path = "crates/cmux-browser-sync" }
 cmux-classic-import = { path = "crates/cmux-classic-import" }
+cmux-presence = { path = "crates/cmux-presence" }
 cmux-feed-core = { path = "crates/cmux-feed-core" }
 cmux-layout-reducer = { path = "crates/cmux-layout-reducer" }
 cmux-focus-core = { path = "crates/cmux-focus-core" }
+cmux-follow-cam = { path = "crates/cmux-follow-cam" }
 cmux-bookmarks-core = { path = "crates/cmux-bookmarks-core" }
 cmux-bookmarks-ops = { path = "crates/cmux-bookmarks-ops" }
 cmux-cloud-start-core = { path = "crates/cmux-cloud-start-core" }
+cmux-lifeline = { path = "crates/cmux-lifeline" }
 cmux-cloud-machine = { path = "crates/cmux-cloud-machine" }
-cmux-cloud-tasks = { path = "crates/cmux-cloud-tasks" }
 cmux-cloud-config = { path = "crates/cmux-cloud-config" }
 cmux-cloud-handlers = { path = "crates/cmux-cloud-handlers" }
 cmux-window-rules = { path = "crates/cmux-window-rules" }
+cmux-apps = { path = "crates/cmux-apps" }
+cmux-build-space = { path = "crates/cmux-build-space" }
+cmux-output-paint = { path = "crates/cmux-output-paint" }
+cmux-relay-snapshot = { path = "crates/cmux-relay-snapshot" }
 cmux-cloud-client = { path = "crates/cmux-cloud-client" }
-cmux-cloud-codex-holder = { path = "crates/cmux-cloud-codex-holder" }
 cmux-cloud-api = { path = "crates/cmux-cloud-api" }
 cmux-cloud-environment = { path = "crates/cmux-cloud-environment" }
 cmux-unix-socket = { path = "crates/cmux-unix-socket" }
@@ -294,39 +552,78 @@ cmux-daemon-conn-core = { path = "crates/cmux-daemon-conn-core" }
 acpmux-hot = { path = "crates/acpmux-hot" }
 cmux-chat-index = { path = "crates/cmux-chat-index" }
 cmux-palette-ranker = { path = "crates/cmux-palette-ranker" }
+cmux-keymap = { path = "crates/cmux-keymap" }
+cmux-terminal-find = { path = "crates/cmux-terminal-find" }
+cmux-theme-tokens = { path = "crates/cmux-theme-tokens" }
+cmux-theme-pack = { path = "crates/cmux-theme-pack" }
+cmux-image-linear = { path = "crates/cmux-image-linear" }
 cmux-action-catalog = { path = "crates/cmux-action-catalog" }
 cmux-host-budget = { path = "crates/cmux-host-budget" }
+cmux-device-kind = { path = "crates/cmux-device-kind" }
+cmux-usage-patterns = { path = "crates/cmux-usage-patterns" }
+cmux-usage-share = { path = "crates/cmux-usage-share" }
+cmux-command-class = { path = "crates/cmux-command-class" }
 cmux-vault-egress = { path = "crates/cmux-vault-egress" }
+cmux-vault-e2e = { path = "crates/cmux-vault-e2e" }
 cmux-url-input = { path = "crates/cmux-url-input" }
 cmux-tui-cdp = { path = "crates/cmux-tui-cdp" }
 cmux-pty = { path = "crates/cmux-pty" }
 cmux-holder = { path = "crates/cmux-holder" }
 cmux-process = { path = "crates/cmux-process" }
+cmux-pool-pod = { path = "crates/cmux-pool-pod" }
+cmux-hub-host = { path = "crates/cmux-hub-host" }
+cmux-signed-bundle = { path = "crates/cmux-signed-bundle" }
+cmux-scope = { path = "crates/cmux-scope" }
 cmux-flow-trace = { path = "crates/cmux-flow-trace" }
+cmux-felt = { path = "crates/cmux-felt" }
 cmux-remote-protocol = { path = "crates/cmux-remote-protocol" }
+cmux-braid-session = { path = "crates/cmux-braid-session" }
 cmux-conversation = { path = "crates/cmux-conversation" }
+cmux-sync = { path = "crates/cmux-sync" }
+cmux-live-sync = { path = "crates/cmux-live-sync" }
+cmux-team-messaging = { path = "crates/cmux-team-messaging" }
+cmux-message-preview = { path = "crates/cmux-message-preview" }
+cmux-share-approval = { path = "crates/cmux-share-approval" }
 cmux-history = { path = "crates/cmux-history" }
 cmux-tasks = { path = "crates/cmux-tasks" }
 cmux-tasks-core = { path = "crates/cmux-tasks-core" }
 cmux-imessage = { path = "crates/cmux-imessage" }
 cmux-local-auth = { path = "crates/cmux-local-auth" }
+cmux-stack-auth = { path = "crates/cmux-stack-auth" }
 cmux-mcp-connect = { path = "crates/cmux-mcp-connect" }
 cmux-config = { path = "crates/cmux-config" }
+cmux-home-rules = { path = "crates/cmux-home-rules" }
+cmux-customize = { path = "crates/cmux-customize" }
+cmux-customize-recipes = { path = "crates/cmux-customize-recipes" }
 cmux-tui-cloud-conversations = { path = "crates/cmux-tui-cloud-conversations" }
 cmux-tui-platform = { path = "crates/cmux-tui-platform" }
 cmux-tui-image-paste = { path = "crates/cmux-tui-image-paste" }
 cmux-tui-hooks = { path = "crates/cmux-tui-hooks" }
+cmux-agent-customize = { path = "crates/cmux-agent-customize" }
 cmux-tui-util = { path = "crates/cmux-tui-util" }
+cmux-terminal-host-protocol = { path = "crates/cmux-terminal-host-protocol" }
 cmux-json = { path = "crates/cmux-json" }
+cmux-browser-grants = { path = "crates/cmux-browser-grants" }
+cmux-intent = { path = "crates/cmux-intent" }
+cmux-embed = { path = "crates/cmux-embed" }
 cmux-local-url = { path = "crates/cmux-local-url" }
 cmux-journal = { path = "crates/cmux-journal" }
 cmux-kitty-media = { path = "crates/cmux-kitty-media" }
 cmux-api-compat = { path = "crates/cmux-api-compat" }
+cmux-wire-lockstep = { path = "crates/cmux-wire-lockstep" }
 cmux-tui-remote-access = { path = "crates/cmux-tui-remote-access" }
 cmux-link = { path = "crates/cmux-link" }
 cmux-build-identity = { path = "crates/cmux-build-identity" }
+cmux-netwatch = { path = "crates/cmux-netwatch" }
+cmux-fault = { path = "crates/cmux-fault" }
+cmux-composer-send = { path = "crates/cmux-composer-send" }
+cmux-mobile-last-place = { path = "crates/cmux-mobile-last-place" }
+cmux-duress = { path = "crates/cmux-duress" }
 cmux-remote = { path = "crates/cmux-remote", default-features = false, features = ["wireguard-transport"] }
 cmux-wg = { path = "crates/cmux-wg" }
+cmux-braid-carrier = { path = "crates/cmux-braid-carrier" }
+cmux-braid-path = { path = "crates/cmux-braid-path" }
+cmux-braid-class = { path = "crates/cmux-braid-class" }
 cmux-server = { path = "crates/cmux-server" }
 cmux-server-core = { path = "crates/cmux-server-core" }
 cmux-host = { path = "crates/cmux-host" }
@@ -337,13 +634,20 @@ cmux-terminal-iface = { path = "crates/cmux-terminal-iface" }
 cmux-app-host = { path = "crates/cmux-app-host", default-features = false }
 cmux-terminal-sizing = { path = "crates/cmux-terminal-sizing" }
 cmux-mobile-core = { path = "crates/cmux-mobile-core" }
+# The iPhone Workspaces list's store and plan (cmux-next-ios I40 P3).
+cmux-mobile-workspaces-list = { path = "crates/cmux-mobile-workspaces-list" }
+cmux-feed-push-core = { path = "crates/cmux-feed-push-core" }
 cmux-cloud-wire = { path = "crates/cmux-cloud-wire" }
+cmux-phone-page = { path = "crates/cmux-phone-page" }
+cmux-cloud-disk = { path = "crates/cmux-cloud-disk" }
 cmux-vnc = { path = "crates/cmux-vnc" }
+cmux-computer-use = { path = "crates/cmux-computer-use", default-features = false }
 anyhow = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+indexmap = "2"
 toml = "0.8"
 # Same version toml 0.8 already pulls in; used for comment-preserving edits of
 # the user's codex config.toml when syncing hook trust state.
@@ -352,7 +656,12 @@ portable-pty = "0.9"
 crossterm = "0.29"
 crossbeam-channel = "0.5"
 ratatui = "0.30"
-unicode-width = "0.2"
+# ratatui-core 0.1 adds one cell for each halfwidth katakana sound mark
+# (U+FF9E, U+FF9F) because unicode-width gave them 0; unicode-width 0.2.3
+# gives them 1 itself, so with 0.2.3 each mark takes 2 cells in every layout
+# and table. Lift this bound together with a ratatui-core that drops its
+# own adjustment.
+unicode-width = ">=0.2.2, <0.2.3"
 unicode-segmentation = "1"
 unicode-normalization = "0.1"
 base64 = "0.22"
@@ -364,10 +673,17 @@ ip_network = "0.4"
 # smoltcp is the userspace TCP/IP stack those tunnels terminate in. Without a
 # congestion-control feature it runs with none and bursts a full window into
 # any bottleneck; CUBIC is the controller cmux-wg selects.
-smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-cubic", "async"] }
+smoltcp = { version = "0.14", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-tcp-cubic", "socket-tcp-bbr", "async"] }
 png = "0.17"
+jpeg-encoder = "0.6"
 libc = "0.2"
+# One poller for every idle terminal-host link (cmux-tui-core surface/idle_links.rs); tokio
+# already links mio with these features.
+mio = { version = "1", features = ["os-poll", "os-ext"] }
 memchr = "2"
+# SIMD UTF-8 validation for ghostty-vt's neutral-run scan; already in the
+# graph via tokio-websockets and encoding_rs, so no new transitive code.
+simdutf8 = "0.1.5"
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 # Debug-only daemon hot-patching (cmux-tui-core feature `hotpatch`); pinned to
 # the Dioxus CLI that sends the patches (dx 0.7.10).
@@ -375,6 +691,10 @@ subsecond = "=0.7.10"
 uds_windows = "1.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
 regex = "1"
+# Already in the graph (jsonschema); cmux-tui-core reads the relevance map's Python-syntax path rules with it.
+fancy-regex = "0.16"
+# A cache the caller owns (`cmux-local-url`): `regex::Regex` keeps one per thread that ever searched.
+regex-automata = "0.4"
 # reqwest and time are already in the dependency graph via iroh; declaring
 # them here adds no new transitive code. chatmux-relay uses reqwest for the
 # single pairing bootstrap POST and time for enrollment expiry parsing.
@@ -420,14 +740,20 @@ subtle = "2.6.1"
 parking_lot = "0.12"
 # One-load published snapshots (cmux-tui-core `published.rs`, R-DAEMON-STATE); already in the tree through iroh-dns.
 arc-swap = "1.9"
+# Persistent maps: the peers' rows (acpmux `hub/remote_rows.rs`) clone in O(1), so a writer
+# changes a structurally shared copy while readers hold a published snapshot (`remote_table.rs`).
+imbl = "7"
 wait-timeout = "0.2"
 # rusqlite 0.40's libsqlite3-sys build script requires Rust 1.95 without
 # declaring that MSRV. Keep the workspace's advertised Rust 1.91 support.
-rusqlite = { version = "=0.39.0", default-features = false, features = ["bundled", "hooks", "limits"] }
+rusqlite = { version = "=0.39.0", default-features = false, features = ["bundled", "cache", "hooks", "limits"] }
 # Unicode normalization for history search folding (cmux-history). Already in
 # the graph through url -> idna -> idna_adapter at this version; compiled
 # data only, no new transitive code.
 icu_normalizer = { version = "2.2", default-features = false, features = ["compiled_data"] }
+# Git blob ids of prefetched files (acpmux hub/prefetch.rs). Already in the
+# graph at this version (RustCrypto, beside sha2).
+sha1 = "0.10"
 sha2 = "0.10"
 tar = "0.4"
 # XML parser for the SVG icon sanitizer (cmux-tui-core). Already in the graph
@@ -436,9 +762,14 @@ quick-xml = { version = "0.41", default-features = false }
 # Ed25519 verification of the signed channel manifest (cmux-server-core).
 # ring is already in the graph through rustls; this adds no new code.
 ring = "0.17"
+# ML-DSA-87 (FIPS 204) for the hybrid signed envelope (cmux-signed-envelope src/hybrid.rs) and
+# ML-KEM. AWS-LC is FIPS 140-3 validated, ML-DSA and ML-KEM included; no aws-lc-sys bindgen,
+# the C build uses cc (no cmake or nasm on macOS or Linux).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # TCP keepalive on accepted daemon WebSocket sockets (cmux-tui-core).
 socket2 = { version = "0.6", features = ["all"] }
 snow = "0.10"
+wasm-bindgen = "0.2"
 tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 tokio-util = { version = "0.7", features = ["rt"] }
@@ -462,26 +793,115 @@ terminput-crossterm = { path = "vendor/terminput-crossterm" }
 # RFC 6928's 10 segments (vendor/smoltcp/CMUX_PATCH.md).
 smoltcp = { path = "vendor/smoltcp" }
 
-# Thin LTO. Every tree build compiles this profile, and NEXT nightly waits on the
-# tree. Fat LTO in one codegen unit (#19666) spent about 6 single-threaded
-# minutes linking the cmux-tui binary and 2.5 more on acpmux; thin LTO runs that
-# work in parallel. On a 32 vCPU Linux box, the cmux-tui group went from 606 to
-# 168 s and acpmux from 368 to 135 s. Stripped cmux-tui is 24% larger (105.9 ->
-# 131.7 MB, x86_64 Linux). Terminal throughput and daemon request latency stayed
-# within noise. Dependencies keep one codegen unit each: on cmux-tui that is
-# 4 MB smaller than 16, for the same build time. The three crates on the
-# critical path get 16, so thin LTO has more modules to work on in parallel.
+# Thin LTO with one codegen unit (Leo, 2026-11-14: "yes"). Every NEXT nightly
+# waits on this build, so its time is merge-to-feed time. Built natively on one
+# fleet Mac (aarch64-apple-darwin), thin took 653 s against fat's 871 s (-25%);
+# the stripped binary grew 116.5 -> 133.3 MB (xz 34.61 -> 36.28 MB) and CLI p50
+# went ~4.93 -> ~5.20 ms. #27830 measured thin with 16 codegen units on x86_64
+# at +24% size; the package overrides below keep one unit per heavy crate.
+# cmux-tui-build-package.yml's `lto: fat` input means "this profile"; its
+# `lto: thin` is the machine channel's LTO-off build.
+#
+# opt-level "z" everywhere, with the hot path kept at 3 (goal bundle-size-falls,
+# CMUX-570; Leo: "decreasing bundle size"). Cross-built for aarch64-apple-darwin
+# on the fleet Linux pool at 618a36c442d4 (scripts/measure/optlevel-size.sh on
+# lane/bundle-size-falls-optlevel-exp): fully stripped 139.16 -> 115.47 MB
+# (-23.7), strip -x 146.24 -> 137.65 MB (-8.6), xz 41.14 -> 40.08 MB. "s"
+# instead of "z" saved only 4.7 MB stripped and grew the strip -x file by
+# 6.3 MB. The hot list: the per-frame render/diff path (cmux-tui-core,
+# ghostty-vt, ghostty-vt-sys, ratatui, ratatui-core, crossterm), the runtime
+# (tokio) and the JSON rewriter on every translated daemon message
+# (cmux-api-compat). acpmux (19.1 MiB of .text, the largest crate) goes to "z".
+# A crate joins the hot list only with a bench that shows "z" costs it more
+# than noise.
 [profile.release]
+opt-level = "z"
 lto = "thin"
 codegen-units = 1
 
+# Proc-macro and build-script dylibs keep their symbols: Rust before 1.98 strips a
+# Mach-O without padding its LINKEDIT string pool to 8 bytes (rust-lang/rust#157750),
+# and macOS 27 dyld refuses such an image built against the Xcode 27 SDK, so rustc
+# reports `E0463 can't find crate` for the macro (cmux#17311; the app FFI release
+# after the fleet's move to Xcode 27.2, #60808). Only build-time code: what ships
+# is unchanged.
+[profile.release.build-override]
+strip = false
+
 [profile.release.package.cmux-tui]
-codegen-units = 16
+opt-level = "z"
+codegen-units = 1
 
 [profile.release.package.cmux-tui-core]
-codegen-units = 16
+opt-level = 3
+codegen-units = 1
+
+[profile.release.package.ghostty-vt]
+opt-level = 3
+
+[profile.release.package.ghostty-vt-sys]
+opt-level = 3
+
+[profile.release.package.tokio]
+opt-level = 3
+
+[profile.release.package.ratatui]
+opt-level = 3
+
+[profile.release.package.ratatui-core]
+opt-level = 3
+
+[profile.release.package.crossterm]
+opt-level = 3
+
+[profile.release.package.cmux-api-compat]
+opt-level = 3
+
+# The agent service runs in its hot path: the v2 mirror gate
+# (`v2.pr08.mirror_local_row_thirty`, 10 ms) times acpmux-core's release build,
+# and the shipped daemon is the same code. Under the workspace's "z" (#47836)
+# its capped p95 went from 9.6 ms to 12.8 ms on the 30-core pool; these two
+# packages at 3 bring it back to 10.8 ms.
+[profile.release.package.acpmux-core]
+opt-level = 3
+
+[profile.release.package.acpmux-book]
+opt-level = 3
 
 [profile.release.package.acpmux]
+codegen-units = 1
+
+# The agent service v2 gates (god against small, 1.2x) in `acpmux`'s own tests
+# build here: `cargo test --profile gate -p acpmux --lib NAME -- --ignored`. It is release's
+# code generation without its link-time cost. A release test build of `acpmux`
+# does not end on an 8-vCPU CI runner: with one codegen unit rustc for the test
+# library was killed (signal 9) after 16 minutes under fat LTO, and with LTO off
+# by environment it still ran past 40 minutes, because the package override
+# above keeps `acpmux` at one unit. A gate is a ratio of two sides measured in
+# one build, so it does not need the shipped binary's size settings. Nothing
+# ships from this profile, so it keeps opt-level 3: the gates time optimized
+# code, and release's "z" would change what they time.
+[profile.gate]
+inherits = "release"
+opt-level = 3
+lto = "off"
+codegen-units = 16
+
+[profile.gate.package.acpmux]
+codegen-units = 16
+
+# A custom profile inherits its parent's package overrides too, so every
+# `[profile.release.package.X]` above that sets codegen-units = 1 needs its
+# line here. cmux-tui-core at one unit (from #47836) made its gate test build
+# take 35 minutes, and the v2 gate step ran out its limit before the last group
+# (acpmux-v2-connection, the `v2.pr04.*` rows) started. cmux-tui gets opt-level
+# 3 too: the gates time optimized code, not release's "z".
+# test_gate_profile_overrides_every_single_unit_release_package keeps this whole.
+[profile.gate.package.cmux-tui-core]
+codegen-units = 16
+
+[profile.gate.package.cmux-tui]
+opt-level = 3
 codegen-units = 16
 
 # Debug builds are what mux-dev dogfood runs; opt-level 0 makes the
@@ -492,13 +912,23 @@ opt-level = 1
 # opt-level 1 with many codegen units turns on rustc's crate-local ThinLTO,
 # which reruns over every codegen unit of the edited crate: 5.3 s of a 9.8 s
 # cmux-tui rebuild after a one-line edit (-Z time-passes, crate-split lane 3).
-# Off: about 11 s -> 5.5 s per edit; release builds keep lto = "thin".
+# Off: about 11 s -> 5.5 s per edit; release builds use fat LTO for size.
 lto = "off"
 # Line tables keep file:line in panics, backtraces and profiles; full DWARF made
 # each worktree's target about twice the size (Huge Blue, 10-19: 11 GB -> 5.4 GB
 # cold, with cold builds 360 s -> 251 s). Use `debug = true` locally to step
 # through locals in a debugger.
 debug = "line-tables-only"
+
+# Proc-macro and build-script dylibs keep their symbols in dev and test builds too (see
+# [profile.release.build-override]): a host config that turns debuginfo off, such as
+# `[profile.test] debug = 0` in ~/.cargo/config.toml, makes cargo strip debuginfo
+# implicitly, and macOS 27 then refuses the macro (`E0463 can't find crate`).
+[profile.dev.build-override]
+strip = false
+
+[profile.test.build-override]
+strip = false
 
 [profile.dev.package."*"]
 opt-level = 3
@@ -517,3 +947,317 @@ opt-level = 0
 # Rex parity bench (tests/rex_parity_bench.rs) measure it optimized.
 [profile.dev.package.cmux-api-compat]
 opt-level = 3
+
+# Targeted dev overrides for heavy C and shader dependencies that otherwise
+# compile at -O3 on every cold dev/test build. syn@2 stays at opt-level 3
+# because source-scan tests (home_writers_by_path_tests) parse ~650k LOC.
+#
+# Shader compiler pulled in via cmux-wallpaper (build.rs and optional compile
+# feature); not on the runtime or dogfood hot path.
+[profile.dev.package.naga]
+opt-level = 0
+
+# C crypto library for signed-envelope verification; no hot-loop use in dev or tests.
+[profile.dev.package.aws-lc-sys]
+opt-level = 0
+
+# QuickJS-ng C engine: -O1 cuts cold C compile time while keeping JS tests fast.
+[profile.dev.package.rquickjs-sys]
+opt-level = 1
+
+# 250k-LOC sqlite3.c amalgamation: -O1 cuts cold C compile time while keeping
+# the 1.6M-row compaction test well under nextest timeouts.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 1
+
+# Compression library used by cmux-embed-macros and cmux-journal.
+[profile.dev.package.zstd-sys]
+opt-level = 1
+
+# >>> dev-host-opt0 (scripts/dev-host-opt0.py writes this block; do not edit by hand) >>>
+[profile.dev.package."askama_derive"]
+opt-level = 0
+
+[profile.dev.package."askama_parser"]
+opt-level = 0
+
+[profile.dev.package."asn1-rs-derive"]
+opt-level = 0
+
+[profile.dev.package."asn1-rs-impl"]
+opt-level = 0
+
+[profile.dev.package."async-trait"]
+opt-level = 0
+
+[profile.dev.package."autocfg"]
+opt-level = 0
+
+[profile.dev.package."axum-macros"]
+opt-level = 0
+
+[profile.dev.package."basic-toml"]
+opt-level = 0
+
+[profile.dev.package."bindgen"]
+opt-level = 0
+
+[profile.dev.package."cc"]
+opt-level = 0
+
+[profile.dev.package."cexpr"]
+opt-level = 0
+
+[profile.dev.package."cfg_aliases"]
+opt-level = 0
+
+[profile.dev.package."clang-sys"]
+opt-level = 0
+
+[profile.dev.package."clap_derive"]
+opt-level = 0
+
+[profile.dev.package."cmake"]
+opt-level = 0
+
+[profile.dev.package."convert_case"]
+opt-level = 0
+
+[profile.dev.package."darling"]
+opt-level = 0
+
+[profile.dev.package."darling_core"]
+opt-level = 0
+
+[profile.dev.package."darling_macro"]
+opt-level = 0
+
+[profile.dev.package."data-encoding-macro-internal"]
+opt-level = 0
+
+[profile.dev.package."derive_more-impl"]
+opt-level = 0
+
+[profile.dev.package."displaydoc"]
+opt-level = 0
+
+[profile.dev.package."document-features"]
+opt-level = 0
+
+[profile.dev.package."dunce"]
+opt-level = 0
+
+[profile.dev.package."enum-assoc"]
+opt-level = 0
+
+[profile.dev.package."find-msvc-tools"]
+opt-level = 0
+
+[profile.dev.package."fs_extra"]
+opt-level = 0
+
+[profile.dev.package."futures-macro"]
+opt-level = 0
+
+[profile.dev.package."ident_case"]
+opt-level = 0
+
+[profile.dev.package."indoc"]
+opt-level = 0
+
+[profile.dev.package."instability"]
+opt-level = 0
+
+[profile.dev.package."iroh-metrics-derive"]
+opt-level = 0
+
+[profile.dev.package."itertools@0.13.0"]
+opt-level = 0
+
+[profile.dev.package."jobserver"]
+opt-level = 0
+
+[profile.dev.package."libloading"]
+opt-level = 0
+
+[profile.dev.package."litrs"]
+opt-level = 0
+
+[profile.dev.package."multiversion_no_op"]
+opt-level = 0
+
+[profile.dev.package."n0-error-macros"]
+opt-level = 0
+
+[profile.dev.package."num-derive"]
+opt-level = 0
+
+[profile.dev.package."num_enum_derive"]
+opt-level = 0
+
+[profile.dev.package."openapiv3"]
+opt-level = 0
+
+[profile.dev.package."pin-project-internal"]
+opt-level = 0
+
+[profile.dev.package."pkg-config"]
+opt-level = 0
+
+[profile.dev.package."postcard-derive"]
+opt-level = 0
+
+[profile.dev.package."prettyplease"]
+opt-level = 0
+
+[profile.dev.package."proc-macro-crate"]
+opt-level = 0
+
+[profile.dev.package."progenitor"]
+opt-level = 0
+
+[profile.dev.package."progenitor-impl"]
+opt-level = 0
+
+[profile.dev.package."pulley-macros"]
+opt-level = 0
+
+[profile.dev.package."ref-cast-impl"]
+opt-level = 0
+
+[profile.dev.package."rustc_version"]
+opt-level = 0
+
+[profile.dev.package."rustversion"]
+opt-level = 0
+
+[profile.dev.package."schemars@0.8.22"]
+opt-level = 0
+
+[profile.dev.package."schemars_derive"]
+opt-level = 0
+
+[profile.dev.package."scroll_derive"]
+opt-level = 0
+
+[profile.dev.package."serde_derive"]
+opt-level = 0
+
+[profile.dev.package."serde_derive_internals"]
+opt-level = 0
+
+[profile.dev.package."serde_tokenstream"]
+opt-level = 0
+
+[profile.dev.package."shlex"]
+opt-level = 0
+
+[profile.dev.package."spez"]
+opt-level = 0
+
+[profile.dev.package."strum_macros"]
+opt-level = 0
+
+[profile.dev.package."syn@3.0.6"]
+opt-level = 0
+
+[profile.dev.package."synstructure"]
+opt-level = 0
+
+[profile.dev.package."thiserror-impl"]
+opt-level = 0
+
+[profile.dev.package."time-macros"]
+opt-level = 0
+
+[profile.dev.package."tokio-macros"]
+opt-level = 0
+
+[profile.dev.package."toml_datetime@1.1.1+spec-1.1.0"]
+opt-level = 0
+
+[profile.dev.package."toml_edit@0.25.13+spec-1.1.0"]
+opt-level = 0
+
+[profile.dev.package."toml_parser"]
+opt-level = 0
+
+[profile.dev.package."tracing-attributes"]
+opt-level = 0
+
+[profile.dev.package."typify"]
+opt-level = 0
+
+[profile.dev.package."typify-impl"]
+opt-level = 0
+
+[profile.dev.package."typify-macro"]
+opt-level = 0
+
+[profile.dev.package."unicode-xid"]
+opt-level = 0
+
+[profile.dev.package."uniffi_internal_macros"]
+opt-level = 0
+
+[profile.dev.package."uniffi_macros"]
+opt-level = 0
+
+[profile.dev.package."vcpkg"]
+opt-level = 0
+
+[profile.dev.package."version_check"]
+opt-level = 0
+
+[profile.dev.package."wasm-bindgen-macro"]
+opt-level = 0
+
+[profile.dev.package."wasm-bindgen-macro-support"]
+opt-level = 0
+
+[profile.dev.package."winnow@1.0.4"]
+opt-level = 0
+
+[profile.dev.package."yoke-derive"]
+opt-level = 0
+
+[profile.dev.package."zerocopy-derive"]
+opt-level = 0
+
+[profile.dev.package."zerofrom-derive"]
+opt-level = 0
+
+[profile.dev.package."zeroize_derive"]
+opt-level = 0
+
+[profile.dev.package."zerovec-derive"]
+opt-level = 0
+# <<< dev-host-opt0 <<<
+
+# Opt-in cold-build test profile for ephemeral CI runners and fresh local
+# worktrees (`cargo nextest run --cargo-profile fast-test`, or
+# `cmux-ci test --setup rust --profile fast-test`). Compiles workspace crates
+# and third-party dependencies at opt-level 0 while keeping proc-macros
+# unstripped (see [profile.dev.build-override]) and lightly optimizing the two
+# dependencies that dominate test runtime.
+[profile.fast-test]
+inherits = "dev"
+opt-level = 0
+lto = "off"
+debug = "line-tables-only"
+
+[profile.fast-test.build-override]
+strip = false
+
+[profile.fast-test.package."*"]
+opt-level = 0
+debug = false
+
+# Keep syn@2 and libsqlite3-sys lightly optimized so source-scan and 1.6M-row
+# SQLite compaction tests stay well within nextest timeouts. Version-qualify
+# syn@2 so it does not collide with the inherited [profile.dev.package."syn@3.0.6"].
+[profile.fast-test.package."syn@2"]
+opt-level = 1
+
+[profile.fast-test.package.libsqlite3-sys]
+opt-level = 1

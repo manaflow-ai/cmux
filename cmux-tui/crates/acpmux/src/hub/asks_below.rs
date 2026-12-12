@@ -81,7 +81,7 @@ impl Hub {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            let child = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned();
+            let child = self.session_get(&id);
             let Some(child) = child else { continue };
             if pending(&child) {
                 return Some(id);
@@ -111,6 +111,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "asks_below_tests.rs"]
 mod asks_below_tests;

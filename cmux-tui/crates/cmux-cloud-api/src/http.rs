@@ -33,6 +33,10 @@ pub enum Failure {
         message: Option<String>,
         action: Option<String>,
         trace_id: Option<String>,
+        /// The body's own `retryable` (cmux-platform#1192 sends one on every Cloud refusal).
+        retryable: Option<bool>,
+        /// A rate limit's window: the body's `retryAfterSeconds`.
+        retry_after_s: Option<u64>,
     },
     /// A refusal a paid plan lifts (`pro` or `max`).
     PlanRequired {
@@ -79,7 +83,15 @@ impl Failure {
     }
 
     pub(crate) fn http(status: u16, code: Option<String>, message: Option<String>) -> Self {
-        Failure::Http { status, code, message, action: None, trace_id: None }
+        Failure::Http {
+            status,
+            code,
+            message,
+            action: None,
+            trace_id: None,
+            retryable: None,
+            retry_after_s: None,
+        }
     }
 
     pub fn json(&self) -> Value {
@@ -87,10 +99,22 @@ impl Failure {
             Failure::TimedOut(path) => json!({ "kind": "timed_out", "path": path }),
             Failure::Transport(message) => json!({ "kind": "transport", "message": message }),
             Failure::NoBackend => json!({ "kind": "no_backend" }),
-            Failure::Http { status, code, message, action, trace_id } => json!({
-                "kind": "http", "status": status, "code": code, "message": message,
-                "action": action, "trace_id": trace_id,
-            }),
+            Failure::Http { status, code, message, action, trace_id, retryable, retry_after_s } => {
+                let mut line = json!({
+                    "kind": "http", "status": status, "code": code, "message": message,
+                    "action": action, "trace_id": trace_id,
+                });
+                // Only when the refusal said: the app's error cases stay as they were otherwise.
+                if let Value::Object(object) = &mut line {
+                    if let Some(retryable) = retryable {
+                        object.insert("retryable".into(), json!(retryable));
+                    }
+                    if let Some(seconds) = retry_after_s {
+                        object.insert("retry_after_s".into(), json!(seconds));
+                    }
+                }
+                line
+            }
             Failure::PlanRequired { message, upgrade_url, plan } => json!({
                 "kind": "plan_required", "message": message, "upgrade_url": upgrade_url, "plan": plan,
             }),
@@ -112,6 +136,12 @@ pub(crate) struct Reply {
     pub(crate) status: u16,
     /// `x-cmux-vm-error`, classic's code header.
     pub(crate) header_code: Option<String>,
+    /// `Retry-After`: a rate limit's window, in seconds.
+    pub(crate) retry_after: Option<String>,
+    /// `Content-Type`, as sent.
+    pub(crate) content_type: Option<String>,
+    /// `X-Artifacts-Commit`: the commit an artifacts read resolved to.
+    pub(crate) commit: Option<String>,
     pub(crate) body: Vec<u8>,
 }
 
@@ -125,9 +155,37 @@ impl Reply {
     }
 }
 
+/// The process's clients for one build space's headers, built once and shared by every call.
+/// A client per call built a new connection pool, so every Cloud call paid a full TLS handshake
+/// and certificate check (2026-11-29: `rustls` session config and `webpki` issuer checks were
+/// the acpmux daemon's top frames). A shared client keeps its connections and TLS sessions.
+/// Everything else the builder sets is per process: the egress gate reads the allow list and the
+/// proxy environment per connection, so a host `allow_named` adds later still passes.
+fn shared_clients(
+    space: reqwest::header::HeaderMap,
+) -> reqwest::Result<cmux_cloud_client::connect_retry::Clients> {
+    let mut clients = SHARED_CLIENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, found)) = clients.iter().find(|(key, _)| *key == space) {
+        return Ok(found.clone());
+    }
+    let built = cmux_cloud_client::connect_retry::Clients::build(|| {
+        cmux_egress::client_builder("cmux_cloud_api::http")
+            .default_headers(space.clone())
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
+    })?;
+    clients.push((space, built.clone()));
+    Ok(built)
+}
+
+/// [`shared_clients`]' cache: one entry per distinct build-space header set (one in practice).
+static SHARED_CLIENTS: std::sync::Mutex<
+    Vec<(reqwest::header::HeaderMap, cmux_cloud_client::connect_retry::Clients)>,
+> = std::sync::Mutex::new(Vec::new());
+
 /// One call's session: the client, the base URL and the credentials.
 pub struct Http {
-    client: reqwest::Client,
+    clients: cmux_cloud_client::connect_retry::Clients,
     base: reqwest::Url,
     pub(crate) auth: Auth,
     credential: String,
@@ -141,13 +199,16 @@ impl Http {
     pub fn new(request: &Request) -> Result<Self, Failure> {
         let base = base_url(&request.api).map_err(Failure::Transport)?;
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| Failure::Transport(e.to_string()))?;
+        // A dev build's space on every request (`x-cmux-build-space`); a dev build
+        // without a usable one calls nothing rather than nightly's backend.
+        let space = cmux_build_space::headers().map_err(|e| Failure::Transport(e.to_string()))?;
+        // A black-holed SYN costs 1 s per address, then a new socket (`connect_retry`); the last
+        // try connects with no connect timeout. Both clients carry the space.
+        // The API base is the person's (or the build's) setting, so the gate lets its host through.
+        cmux_egress::allow_named(base.as_str());
+        let clients = shared_clients(space).map_err(|e| Failure::Transport(e.to_string()))?;
         Ok(Http {
-            client,
+            clients,
             base,
             auth: request.auth,
             credential: request.credential.clone(),
@@ -156,6 +217,12 @@ impl Http {
             app_version: request.app_version.clone().unwrap_or_else(|| "cmux-next".into()),
             local_only: request.local_only,
         })
+    }
+
+    /// The call's own credential: the bearer, which `owner.account` also hands on in its account
+    /// token header ([`crate::account`]).
+    pub(crate) fn credential(&self) -> &str {
+        &self.credential
     }
 
     /// `base` and `segments` (each one percent-encoded, `/` included) with `query`.
@@ -183,8 +250,69 @@ impl Http {
         timeout: Duration,
         path: &str,
     ) -> Result<Reply, Failure> {
+        self.send_named(method, url, body, (idempotency_key, &[]), timeout, path).await
+    }
+
+    /// [`Http::send`] with `named` headers beside the auth's own: the idempotency key, and
+    /// headers that name the writer and hold no key (an Auto chat's chunk upload names its
+    /// holder and epoch, `auto_sessions.rs`). The rule below still holds: never a secret.
+    pub(crate) async fn send_named(
+        &self,
+        method: reqwest::Method,
+        url: reqwest::Url,
+        body: Option<Body>,
+        named: (Option<&str>, &[(&'static str, String)]),
+        timeout: Duration,
+        path: &str,
+    ) -> Result<Reply, Failure> {
+        let (reply, _) =
+            self.send_with(method, url, body, named, timeout, path, BodyMode::Refuse).await?;
+        Ok(reply)
+    }
+
+    /// A GET whose body past `limit` bytes is counted, not kept: the reply's body is empty then,
+    /// and the second value is the body's whole length either way (a declared length over `limit`
+    /// is read no further).
+    pub(crate) async fn send_counted(
+        &self,
+        url: reqwest::Url,
+        timeout: Duration,
+        path: &str,
+        limit: usize,
+    ) -> Result<(Reply, usize), Failure> {
+        self.send_with(
+            reqwest::Method::GET,
+            url,
+            None,
+            (None, &[]),
+            timeout,
+            path,
+            BodyMode::Count(limit),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn send_with(
+        &self,
+        method: reqwest::Method,
+        url: reqwest::Url,
+        body: Option<Body>,
+        named: (Option<&str>, &[(&'static str, String)]),
+        timeout: Duration,
+        path: &str,
+        mode: BodyMode,
+    ) -> Result<(Reply, usize), Failure> {
+        let (idempotency_key, headers) = named;
         let mut builder =
-            self.client.request(method, url).bearer_auth(&self.credential).timeout(timeout);
+            self.clients.fast.request(method, url).bearer_auth(&self.credential).timeout(timeout);
+        for (name, value) in headers {
+            builder = match named_value(name, value) {
+                Ok(value) => builder.header(*name, value),
+                // Not a header value: the builder records the same error, which the send answers.
+                Err(_) => builder.header(*name, value),
+            };
+        }
         match self.auth {
             Auth::Stack => {
                 builder = builder
@@ -196,8 +324,18 @@ impl Http {
                 }
             }
             // RULE (cx-kvmz, hq-84): Authorization, Content-Type, Content-Length and x-cmux-team
-            // only. The Worker's invocation log records every other header and the URL, so no
-            // other header, no query and no path part that could hold a key is ever added.
+            // only, plus the client's x-cmux-build-space (a dev build's tag, no secret) and
+            // `owner.op`'s x-cmux-client-version (the app's version, no secret) and
+            // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret) and the keyed
+            // start's x-cmux-acpmux-restart (the word `never`; owner.rs RESTART_HEADER). No other
+            // header, no query and no path part that could hold a key is ever added. The API
+            // Worker's invocation log records every header but Authorization; it is off in every
+            // environment (backend/apps/api/wrangler.jsonc, cx-dgsp; #75768 turned off the last,
+            // development and previews), and a log turned back on must find no key. One
+            // exception, kept from the app's Swift: `owner.account`'s x-cmux-account-token is the
+            // same token as Authorization, which the control plane's model route requires on
+            // those four routes (cloud-ts MODEL_ROUTE_ACCOUNT_HEADER; account.rs); it is marked
+            // sensitive like Authorization ([`named_value`]).
             Auth::Owner | Auth::Worker => {
                 if let Some(team) = &self.team {
                     builder = builder.header(crate::session::TEAM_HEADER, team);
@@ -214,7 +352,9 @@ impl Http {
                 .body(bytes::Bytes::from_owner(bytes)),
             None => builder,
         };
-        let response = match tokio::time::timeout(timeout, builder.send()).await {
+        // Sent again only when it did not connect: no byte of it reached the server.
+        let send = cmux_cloud_client::connect_retry::send(&self.clients, builder);
+        let response = match tokio::time::timeout(timeout, send).await {
             Err(_) => return Err(Failure::TimedOut(path.to_owned())),
             Ok(Err(e)) if e.is_timeout() => return Err(Failure::TimedOut(path.to_owned())),
             Ok(Err(e)) if self.local_only && e.is_connect() => return Err(Failure::NoBackend),
@@ -222,53 +362,73 @@ impl Http {
             Ok(Ok(response)) => response,
         };
         let status = response.status().as_u16();
-        let header_code = response
-            .headers()
-            .get("x-cmux-vm-error")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let body =
-            match tokio::time::timeout(timeout, bounded_body(response, crate::MAX_ANSWER_BYTES))
-                .await
-            {
-                Err(_) => return Err(Failure::TimedOut(path.to_owned())),
-                Ok(Err(BodyError::Read(e))) if e.is_timeout() => {
-                    return Err(Failure::TimedOut(path.to_owned()));
+        let header = |name: &str| {
+            response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
+        };
+        let header_code = header("x-cmux-vm-error");
+        let retry_after = header(reqwest::header::RETRY_AFTER.as_str());
+        let content_type = header(reqwest::header::CONTENT_TYPE.as_str());
+        let commit = header("x-artifacts-commit");
+        let read = async {
+            match mode {
+                BodyMode::Refuse => {
+                    bounded_body(response, crate::MAX_ANSWER_BYTES).await.map(|b| {
+                        let size = b.len();
+                        (b, size)
+                    })
                 }
-                Ok(Err(BodyError::Read(e))) => return Err(Failure::Transport(transport_text(e))),
-                Ok(Err(BodyError::TooLarge(limit))) => {
-                    return Err(Failure::Transport(format!(
-                        "{path}: the answer is larger than {limit} bytes"
-                    )));
+                BodyMode::Count(limit) => {
+                    counted_body(response, limit).await.map_err(BodyError::Read)
                 }
-                Ok(Ok(bytes)) => bytes,
-            };
-        Ok(Reply { status, header_code, body })
+            }
+        };
+        let (body, size) = match tokio::time::timeout(timeout, read).await {
+            Err(_) => return Err(Failure::TimedOut(path.to_owned())),
+            Ok(Err(BodyError::Read(e))) if e.is_timeout() => {
+                return Err(Failure::TimedOut(path.to_owned()));
+            }
+            Ok(Err(BodyError::Read(e))) => return Err(Failure::Transport(transport_text(e))),
+            Ok(Err(BodyError::TooLarge(limit))) => {
+                return Err(Failure::Transport(format!(
+                    "{path}: the answer is larger than {limit} bytes"
+                )));
+            }
+            Ok(Ok(read)) => read,
+        };
+        Ok((Reply { status, header_code, retry_after, content_type, commit, body }, size))
     }
+}
 
-    /// A classic call (`/api/vm`, `/api/runs`): a 2xx body as JSON (`null` when it has none),
-    /// a refusal read by [`vm_error`].
-    pub(crate) async fn classic(
-        &self,
-        method: reqwest::Method,
-        segments: &[&str],
-        query: &[(&str, String)],
-        body: Option<Value>,
-        idempotency_key: Option<&str>,
-        timeout: Duration,
-    ) -> Result<Value, Failure> {
-        let path = path_text(segments);
-        let url = self.url(segments, query);
-        let reply =
-            self.send(method, url, body.map(Body::Json), idempotency_key, timeout, &path).await?;
-        if !reply.ok() {
-            return Err(vm_error(reply.status, &reply.body, reply.header_code.as_deref()));
-        }
-        if reply.body.iter().all(u8::is_ascii_whitespace) {
-            return Ok(Value::Null);
-        }
-        reply.json().ok_or_else(|| Failure::Decoding(format!("{path}: the answer is not JSON")))
+/// How [`Http`] reads a body: refused past [`crate::MAX_ANSWER_BYTES`], or kept to a limit and
+/// counted past it ([`counted_body`]).
+#[derive(Clone, Copy)]
+enum BodyMode {
+    Refuse,
+    Count(usize),
+}
+
+/// `response`'s body and its length: kept while it is at most `limit` bytes; past that, the bytes
+/// are dropped and only counted (memory stays at `limit`). A declared length over `limit` is
+/// answered at once, with no read.
+pub(crate) async fn counted_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<(Vec<u8>, usize), reqwest::Error> {
+    let declared = response.content_length().and_then(|n| usize::try_from(n).ok());
+    if let Some(declared) = declared.filter(|&n| n > limit) {
+        return Ok((Vec::new(), declared));
     }
+    let mut body = Vec::new();
+    let mut size = 0_usize;
+    while let Some(chunk) = response.chunk().await? {
+        size = size.saturating_add(chunk.len());
+        if size > limit {
+            body = Vec::new();
+        } else {
+            body.extend_from_slice(&chunk);
+        }
+    }
+    Ok((body, size))
 }
 
 /// Why [`bounded_body`] read no body.
@@ -303,6 +463,18 @@ pub(crate) async fn bounded_body(
 pub(crate) async fn bounded_json(response: reqwest::Response, limit: usize) -> Option<Value> {
     let body = bounded_body(response, limit).await.ok()?;
     serde_json::from_slice(&body).ok()
+}
+
+/// A named header's value. The account token is the credential itself, so it is marked
+/// sensitive as `bearer_auth` marks Authorization: HTTP/2 never indexes it in a header table and
+/// a debug print of the request shows `Sensitive`.
+fn named_value(
+    name: &str,
+    value: &str,
+) -> Result<reqwest::header::HeaderValue, reqwest::header::InvalidHeaderValue> {
+    let mut value = reqwest::header::HeaderValue::from_str(value)?;
+    value.set_sensitive(name.eq_ignore_ascii_case(crate::account::ACCOUNT_TOKEN_HEADER));
+    Ok(value)
 }
 
 fn transport_text(error: reqwest::Error) -> String {
@@ -346,18 +518,56 @@ pub(crate) fn vm_error(status: u16, body: &[u8], header_code: Option<&str>) -> F
         ApiError::PlanRequired { message, upgrade_url, plan } => {
             Failure::PlanRequired { message, upgrade_url, plan }
         }
-        ApiError::Http { code, message, action, trace_id, .. } => {
-            Failure::Http { status, code, message, action, trace_id }
-        }
+        ApiError::Http { code, message, action, trace_id, .. } => Failure::Http {
+            status,
+            code,
+            message,
+            action,
+            trace_id,
+            retryable: None,
+            retry_after_s: None,
+        },
         // `from_response` reads a response, so it answers one of the two above.
         _ => Failure::http(status, None, None),
     }
 }
 
-/// The Worker's refusal: `{error: {code, message}}`.
+/// A Worker refusal: the one platform parser ([`super::turns::refusal_with`]), so the flat
+/// `{_tag, code, message, retryable}` a 503 can answer with keeps its code, message and
+/// `retryable` like the nested `{error: {code, message}}`.
 pub(crate) fn worker_error(status: u16, body: Option<&Value>) -> Failure {
-    let error = body.and_then(|b| b.get("error"));
-    let text =
-        |name: &str| error.and_then(|e| e.get(name)).and_then(Value::as_str).map(str::to_owned);
-    Failure::http(status, text("code"), text("message"))
+    super::turns::refusal_with(status, body, None)
 }
+
+#[cfg(test)]
+mod worker_error_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parts(f: Failure) -> (Option<String>, Option<String>, Option<bool>) {
+        match f {
+            Failure::Http { code, message, retryable, .. } => (code, message, retryable),
+            other => panic!("not http: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nested_and_flat_refusals_both_name_code_and_message() {
+        let nested = json!({"ok": false, "error": {"code": "a.b", "message": "nested"}});
+        assert_eq!(
+            parts(worker_error(400, Some(&nested))),
+            (Some("a.b".into()), Some("nested".into()), None)
+        );
+        let flat = json!({"_tag": "Unavailable", "code": "do.reset", "message": "cpu limit", "retryable": true});
+        assert_eq!(
+            parts(worker_error(503, Some(&flat))),
+            (Some("do.reset".into()), Some("cpu limit".into()), Some(true))
+        );
+        assert_eq!(parts(worker_error(500, Some(&json!({"x": 1})))), (None, None, None));
+        assert_eq!(parts(worker_error(500, None)), (None, None, None));
+    }
+}
+
+#[cfg(test)]
+#[path = "http_seeded_tests.rs"]
+mod seeded_tests;

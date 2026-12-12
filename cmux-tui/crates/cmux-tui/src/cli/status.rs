@@ -24,12 +24,17 @@
 //! shows a state. `cmux terminal <t> wait --until idle|prompt` lives here too
 //! (status/terminal_wait.rs): it waits on the same status facts.
 
+use std::io::BufReader;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::command::CommandPlan;
-use super::{GlobalArgs, OutputMode, Surface, UsageError};
+use cmux_tui_core::platform::transport;
+use serde_json::{Map, Value, json};
+
+use super::command::{CommandPlan, RequestPlan};
+use super::resolve::{self, Failure, SocketRoute};
+use super::{GlobalArgs, OutputMode, Surface, UsageError, wire};
 
 mod status_wait;
 mod terminal_wait;
@@ -38,6 +43,70 @@ pub(super) use terminal_wait::duration;
 #[cfg(test)]
 pub(super) fn terminal_wait_flags_parse(words: &[String]) -> bool {
     terminal_wait::parse(words).is_ok()
+}
+
+enum WaitScope {
+    Status,
+    Terminal,
+}
+
+/// Open the daemon connection and resolve the target before running a wait.
+fn with_wait<T>(
+    global: &GlobalArgs,
+    words: &[String],
+    scope: WaitScope,
+    timeout: Option<Duration>,
+    hold: impl FnOnce(
+        &mut BufReader<Box<dyn transport::Stream>>,
+        &SocketRoute<'_>,
+        Map<String, Value>,
+        Option<Instant>,
+    ) -> Result<T, Failure>,
+) -> Result<(RequestPlan, T), i32> {
+    let invalid = |message: &str| super::app::failure("usage.invalid", message, global.output, 2);
+    let mut plan = match super::command::parse(words, Surface::current()) {
+        Ok(CommandPlan::Protocol(plan)) => *plan,
+        Ok(_) => {
+            return Err(invalid(match scope {
+                WaitScope::Status => "cmux: status wait is a daemon request",
+                WaitScope::Terminal => "cmux: terminal wait is a daemon request",
+            }));
+        }
+        Err(error) => return Err(invalid(&format!("cmux: {error}"))),
+    };
+    if let Err(error) = resolve::apply_global_route(global, &mut plan) {
+        eprintln!("cmux: {error}");
+        return Err(2);
+    }
+    let (socket, derived) = wire::resolve_socket_or_report(global)?;
+    let deadline = timeout.and_then(|timeout| Instant::now().checked_add(timeout));
+    let early_caller_route =
+        matches!(scope, WaitScope::Status).then(|| wire::routes_to_caller_session(global));
+    let result = cmux_tui_core::server::connect_session_socket(&socket, derived)
+        .map_err(|error| Failure::Local {
+            error: json!({
+                "code": "socket.unreachable",
+                "message": wire::connect_failure(&socket, &error),
+                "details": {"socket": socket.display().to_string()},
+                "retryable": false,
+            }),
+            exit: 3,
+        })
+        .and_then(|stream| {
+            let _ = stream.set_read_timeout(Some(terminal_wait::ANSWER_TIMEOUT));
+            let mut reader = BufReader::new(stream);
+            let route = SocketRoute::new(&socket, derived, global);
+            let caller_route =
+                early_caller_route.unwrap_or_else(|| wire::routes_to_caller_session(global));
+            if matches!(scope, WaitScope::Terminal) || !plan.resolve.is_empty() {
+                resolve::apply(&mut reader, &mut plan, caller_route, &route)?;
+            }
+            let params = plan.params.as_object().cloned().ok_or_else(|| {
+                Failure::Transport("cmux: request params are not an object".into())
+            })?;
+            hold(&mut reader, &route, params, deadline)
+        });
+    result.map(|record| (plan, record)).map_err(|failure| failure.report(global.output))
 }
 
 const DEFAULT_BADGE_TTL: &str = "8s";
@@ -96,9 +165,6 @@ fn run(global: &GlobalArgs, command: &[String]) -> Option<i32> {
     }
     if super::canonical_scope(first) == "workspace" {
         return super::worktree_workspace::run(global, rest);
-    }
-    if super::canonical_scope(first) == "pane" {
-        return super::pane_move::run(global, rest);
     }
     if first != "status" {
         return None;
@@ -266,7 +332,9 @@ fn parse(words: &[String]) -> Result<Status, UsageError> {
             Ok(Status::Run(RunPlan { key, label, target, badge_ttl, argv }))
         }
         (["run"], _) => Err(UsageError::new("status run needs a command after --")),
-        _ => Err(UsageError::new("status takes set, clear, list, run or wait")),
+        _ => Err(UsageError::new(
+            "status takes set, clear, list, run or wait; run `cmux status --help`",
+        )),
     }
 }
 
@@ -434,52 +502,5 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn words(args: &[&str]) -> Vec<String> {
-        args.iter().map(|arg| (*arg).to_owned()).collect()
-    }
-
-    fn sent(args: &[&str]) -> Vec<String> {
-        match parse(&words(args)) {
-            Ok(Status::Send(words)) => words,
-            other => panic!("{args:?} did not send: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn status_list_all_lists_every_workspace() {
-        assert_eq!(sent(&["list", "--all"]), words(&["workspace", "status", "list", "--all"]));
-    }
-
-    #[test]
-    fn status_list_all_with_a_target_is_refused() {
-        assert!(parse(&words(&["list", "--all", "--target", "ws_1"])).is_err());
-    }
-
-    #[test]
-    fn status_flags_a_verb_does_not_read_are_refused() {
-        for args in [
-            &["set", "k", "text", "--all"][..],
-            &["run", "--all", "--", "true"],
-            &["list", "--label", "x"],
-            &["clear", "--label", "x"],
-            &["set", "k", "text", "--badge-ttl", "3s"],
-            &["clear", "--badge-ttl", "3s"],
-            &["list", "--badge-ttl", "3s"],
-        ] {
-            assert!(parse(&words(args)).is_err(), "{args:?} was accepted");
-        }
-    }
-
-    #[test]
-    fn status_run_keeps_its_label_and_badge_ttl() {
-        let Ok(Status::Run(run)) =
-            parse(&words(&["run", "--label", "build", "--badge-ttl", "3s", "--", "make"]))
-        else {
-            panic!("run did not parse");
-        };
-        assert_eq!((run.label.as_str(), run.badge_ttl.as_str()), ("build", "3s"));
-    }
-}
+#[path = "status_tests.rs"]
+mod tests;

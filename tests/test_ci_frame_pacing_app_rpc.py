@@ -97,7 +97,7 @@ def test_the_bench_result_file_summarizes() -> None:
         # bench.sh writes each measured fling as {"fling":<fling_stats>,"perf":<perf_stats>}.
         (out / "1-1.json").write_text('{"fling":%s,"perf":%s}\n' % (fling.stdout.strip(), perf.stdout.strip()))
         assert json.loads((out / "1-1.json").read_text())["fling"]["frames"] == 360
-        summary = subprocess.run([sys.executable, str(SUMMARIZE), str(out)], capture_output=True, text=True, check=True)
+        summary = subprocess.run([sys.executable, str(SUMMARIZE), str(out)], capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         assert "360" in summary.stdout, summary.stdout
 
 
@@ -131,14 +131,15 @@ def test_bench_sh_uses_the_app_socket_for_every_request() -> None:
     assert "app-rpc.py" in bench
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    failures = 0
-    for name, test in list(globals().items()):
-        if name.startswith("test_") and callable(test):
-            try:
-                test()
-                print(f"ok {name}")
-            except Exception as error:
-                failures += 1
-                print(f"FAIL {name}: {type(error).__name__}: {error}")
-    sys.exit(1 if failures else 0)
+    import unittest
+
+    unittest.main()

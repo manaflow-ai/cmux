@@ -100,28 +100,19 @@ import SwiftUI
 }
 
 @Suite @MainActor struct ChiefSessionHomeStateTests {
-    /// SPEC 1.6: Needs You and the pin's preview follow the outbox.
-    @Test func outboxMeansChiefWaitsOnYou() {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString).json")
-        let session = ChiefSession(backend: ChiefOfflineBackend(), outbox: ChiefOutbox(file: file))
+    /// SPEC 1.6: a new Chief with nothing in it doesn't need you.
+    @Test func emptyChiefDoesNotWaitOnYou() {
+        let session = ChiefSession(backend: ChiefOfflineBackend())
         #expect(!session.needsYou)
         #expect(!session.isWaitingOnYou)
-        session.send(ConversationComposeMessage(text: "status?"))
-        #expect(session.needsYou)
-        #expect(session.isWaitingOnYou)
-        session.discardOutbox()
-        #expect(!session.needsYou)
-        // F6: waiting on you (a question not yet seen) counts as Needs You,
-        // as the pin's bubble shows it; covered with the mock below.
         #expect(session.avatar == "C")
     }
 
     #if DEBUG
     /// F6: Chief's unseen question shows on the pin and counts as Needs You.
     @Test func unseenQuestionIsNeedsYou() async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString).json")
         let preferences = ChiefPreferences(defaults: try #require(UserDefaults(suiteName: "chief-seen-\(UUID().uuidString)")))
-        let session = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), preferences: preferences, outbox: ChiefOutbox(file: file))
+        let session = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), preferences: preferences)
         try await waitUntil("Chief's first message") { session.lastMessage != nil }
         #expect(session.isWaitingOnYou)
         #expect(session.needsYou)
@@ -129,7 +120,7 @@ import SwiftUI
         #expect(!session.isWaitingOnYou)
         // QA 2026-10-27: after a relaunch the question seen before stays seen
         // (the marker was in memory only, so every old question came back).
-        let relaunched = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), preferences: preferences, outbox: ChiefOutbox(file: file))
+        let relaunched = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), preferences: preferences)
         try await waitUntil("Chief's first message after a relaunch") { relaunched.lastMessage != nil }
         #expect(!relaunched.isWaitingOnYou)
     }
@@ -176,6 +167,33 @@ import SwiftUI
         #expect(ChiefSettingsView.defaultModelLabel(chosen) == "Default")
     }
 
+    /// Lucas 2026-12-08: no "Default" item. While no model or effort is chosen the pickers select what
+    /// runs (GPT-6.1 Sol, the brain's level); an older Mac that names no model keeps "Default".
+    @Test func thePickersSelectWhatRunsWithNoDefaultItem() throws {
+        var new = try ChiefEngineReportDesignTests.newMacCodex()
+        new.choice.effort = nil
+        #expect(new.standingModelID == "gpt-6.1-sol")
+        #expect(ChiefSettingsView.modelSelection(new) == "gpt-6.1-sol")
+        #expect(new.standingEffort == "high")
+        #expect(ChiefSettingsView.effortSelection(new) == "high")
+        // A chosen value wins.
+        new.choice.model = "gpt-6.2"
+        new.choice.effort = "low"
+        #expect(ChiefSettingsView.modelSelection(new) == "gpt-6.2")
+        #expect(ChiefSettingsView.effortSelection(new) == "low")
+        // An older Mac: no model to name, so the Default item stays.
+        let old = try ChiefEngineReportDesignTests.olderMacCodex()
+        #expect(old.standingModelID == nil)
+        #expect(ChiefSettingsView.modelSelection(old) == "default")
+        // A resolved model the Mac does not offer to pick has no row to select.
+        let unlisted = ChiefEngineReport(engine: .init(harness: "claude", model: "opus", modelIsDefault: true),
+                                         offered: .init(models: [.init(id: "sonnet", name: "Claude Sonnet")]))
+        #expect(unlisted.standingModelID == nil)
+        // An effort the Mac does not offer keeps Default.
+        let odd = ChiefEngineReport(engine: .init(harness: "claude", effort: "minimal"), offered: .init(models: [], efforts: ["low", "high"]))
+        #expect(odd.standingEffort == nil && ChiefSettingsView.effortSelection(odd) == "default")
+    }
+
     /// F2: no Swift error dumps on the page.
     @Test func errorsAreSentences() {
         struct Weird: Error {}
@@ -185,6 +203,10 @@ import SwiftUI
         #expect(ChiefSettingsView.errorText(refused, doing: .change) == refused.description)
         let avatar = ChiefControlError(code: "invalid_avatar", reason: nil, message: "avatar too long: 17")
         #expect(ChiefSettingsView.errorText(avatar, doing: .change) == "Use an emoji or one or two letters.")
+        // T45: a Mac's refusal reads as the Mac's own words; the phone adds no rule of its own.
+        let forbidden = ChiefControlError(code: "origin.forbidden", reason: nil, message: "Chief's settings are locked on this Mac.")
+        #expect(ChiefSettingsView.errorText(forbidden, doing: .change) == "Chief's settings are locked on this Mac.")
+        #expect(!forbidden.description.contains("phone"))
     }
 
     /// F4: the pin's bubble and label lose Markdown like the rows.

@@ -1,3 +1,4 @@
+import CmuxNextDesign
 import CmuxNextWakeups
 
 /// The wait before a connecting machine's section shows its placeholder bars
@@ -7,9 +8,16 @@ import CmuxNextWakeups
 @MainActor
 public final class SidebarPlaceholderGrace {
     public static let delay: Duration = .milliseconds(300)
-    /// The wait before one list names "Connecting…": the daemon's startup deadline
-    /// (`DaemonStartup.defaultDeadline`, which the store's drop grace uses too).
-    public static let connectingDelay: Duration = .seconds(10)
+    /// The wait before one list names "Connecting…": the shared connection quiet time
+    /// (``QuietHold/connectionDelay``: the daemon's startup deadline, which the store's drop grace uses too).
+    public static let connectingDelay: Duration = QuietHold.connectionDelay
+    /// Settings > Advanced > Experiments > Quiet Connections (`experiments.quietConnect`, off by
+    /// default; Leo, 2026-11-24: "don't unilaterally MERGE ui stuff yet ... having people be able to
+    /// easily toggle" it). On, a resuming Cloud machine is held like a connecting one. Read each pass from
+    /// ``DesignSettings/experiments`` (the settings applier's copy of every switch turned on).
+    var quietConnect: Bool { quietConnectOverride ?? DesignSettings.shared.experiment("quietConnect") }
+    /// This grace's own answer for `quietConnect` (a test's); nil reads the switch.
+    public var quietConnectOverride: Bool?
 
     /// Runs when a section's wait ends (the bridge runs its rows pass again).
     public var onEnd: (@MainActor () -> Void)?
@@ -55,22 +63,46 @@ public final class SidebarPlaceholderGrace {
         ended.remove(section)
     }
 
-    /// `sections` with each other machine that has been connecting for less than this grace's wait
-    /// marked `holdsStatusLabel`: one list names "Connecting…" only on a connect that lasts (it showed
-    /// from the first frame of every launch). A machine that stops connecting waits again next time.
+    /// `sections` with each machine (This Mac too) whose link has been coming up, dropped or out of reach for
+    /// less than this grace's wait marked `holdsStatusLabel`: neither its header (`SectionHeaderRowView`)
+    /// nor one list names "Connecting…", "Reconnecting…", "Unreachable" or "Offline" until it lasts
+    /// (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"), since the link
+    /// redials on its own and most drops end inside the wait. The wait spans every such state in a
+    /// row (reconnecting, then unreachable) and starts again once the link is up. A state a person
+    /// must act on (sign-in, install, update) is never held.
+    ///
+    /// A link coming up or redialing is held for good, however long it lasts: the header keeps its last
+    /// look, with no spinner and no "Connecting…" or "Reconnecting…" (Leo, 2026-11-24: "all the
+    /// connecting... indicators and the graying out of workspaces, nah let's not do that. let's just keep
+    /// optimistically connecting and reinforcing the connection and sync-ups can be satisfying instead of
+    /// making the user think they're constsntly suspended in a state of connection limbo"). Only a link
+    /// that settled out of reach (unreachable, offline) says so once it lasts the wait.
     public func holdingConnectingLabels(_ sections: [SidebarSection]) -> [SidebarSection] {
         keep(Set(sections.map(\.id)))
-        return sections.map { section in
-            guard var machine = section.machine, machine.kind != .local else { return section }
-            guard machine.status == .connecting else {
+        var request = RustSidebarRules.Request("label_plan")
+        request.statuses = sections.map { $0.machine?.status.rawValue }
+        request.quiet_resume = quietConnect
+        guard let verdicts = RustSidebarRules.call(request)?.verdicts, verdicts.count == sections.count else { return sections }
+        return zip(sections, verdicts).map { section, verdict in
+            guard var machine = section.machine else { return section }
+            switch verdict {
+            case "reset":
                 reset(section.id)
                 return section
+            case "hold_unless_allowed" where allows(section.id), "keep":
+                return section
+            default:
+                machine.holdsStatusLabel = true
+                var held = section
+                held.kind = .machine(machine)
+                return held
             }
-            guard !allows(section.id) else { return section }
-            machine.holdsStatusLabel = true
-            var held = section
-            held.kind = .machine(machine)
-            return held
         }
+    }
+
+    /// A link coming up or redialing: never said, at any age (`sidebar_rules` `is_on_its_way`; read per machine
+    /// status by the SSH bridge, so a plain comparison here, not a call).
+    public nonisolated static func isOnItsWay(_ status: SidebarMachine.Status) -> Bool {
+        status == .connecting || status == .reconnecting
     }
 }

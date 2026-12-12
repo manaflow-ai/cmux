@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import UIKit
 
 /// What a native transcript row is laid out for: its width, the text size and the
@@ -151,7 +152,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         case .paragraph(let source):
             if ChatInlineText.needsWeb(source) { return nil }
             let text = ChatInlineText.make(source, font: body, color: .label)
-            let size = measure(text, width: width)
+            let size = measureRun(text, width: width)
             return ChatNativeLayout(content: .drawn(Drawn(texts: [Text(text: text, frame: CGRect(x: 0, y: 0, width: width, height: size.height))])),
                                     height: size.height)
         case .heading(let level, let source):
@@ -164,7 +165,7 @@ struct ChatNativeLayout: @unchecked Sendable {
                                     height: top + size.height)
         case .quote(let source):
             let text = ChatInlineText.make(source, font: body, color: .secondaryLabel)
-            let size = measure(text, width: width - 15)
+            let size = measureRun(text, width: width - 15)
             return ChatNativeLayout(content: .drawn(Drawn(texts: [Text(text: text, frame: CGRect(x: 15, y: 0, width: width - 15, height: size.height))],
                                                           bars: [CGRect(x: 0, y: 0, width: 3, height: size.height)])),
                                     height: size.height)
@@ -195,7 +196,7 @@ struct ChatNativeLayout: @unchecked Sendable {
             if let checked = item.checked {
                 let font = styles.font(.subheadline)
                 let name = checked ? "checkmark.square.fill" : "square"
-                let size = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(font: font))?.size ?? CGSize(width: 16, height: 16)
+                let size = ChatSymbols.image(name, font)?.size ?? CGSize(width: 16, height: 16)
                 markerWidth = max(14, size.width)
                 // On the text's first line, centered on its x-height band like a baseline-aligned glyph.
                 let lineMid = body.ascender - body.xHeight / 2
@@ -204,17 +205,24 @@ struct ChatNativeLayout: @unchecked Sendable {
                                                           width: size.width, height: size.height)))
             } else {
                 let markerFont = item.ordinal != nil ? UIFont.monospacedDigitSystemFont(ofSize: body.pointSize, weight: .regular) : body
-                let marker = NSAttributedString(string: item.ordinal.map { "\($0)." } ?? (item.depth == 0 ? "•" : "◦"),
-                                                attributes: [.font: markerFont, .foregroundColor: UIColor.secondaryLabel])
-                let size = measure(marker, width: .greatestFiniteMagnitude)
+                let mark = item.ordinal.map { "\($0)." } ?? (item.depth == 0 ? "•" : "◦")
+                let marker = ChatLayoutCache.text(mark, font: markerFont, color: .secondaryLabel, paragraph: nil, plain: true) {
+                    NSAttributedString(string: mark, attributes: [.font: markerFont, .foregroundColor: UIColor.secondaryLabel])
+                }
+                // As drawn (no leading), so its line sits where the item's first line does.
+                let size = measureDrawn(marker, width: .greatestFiniteMagnitude)
                 markerWidth = max(14, size.width)
                 drawn.texts.append(Text(text: marker, frame: CGRect(x: lead + markerWidth - size.width, y: y, width: size.width, height: size.height)))
             }
             let x = lead + markerWidth + 8
             let text = ChatInlineText.make(item.text, font: body, color: .label)
-            let size = measure(text, width: max(width - x, 20))
-            drawn.texts.append(Text(text: text, frame: CGRect(x: x, y: y, width: max(width - x, 20), height: size.height)))
-            y += size.height
+            // The label hugs the text it draws: `measure` adds the font's leading to every line,
+            // which UILabel does not draw, and UILabel centers its text in a taller frame. That
+            // pushed an item's first line down by half a leading per line, below its marker. Items
+            // are 8 pt apart, as `MarkdownListView`, whatever their length.
+            let drawnHeight = measureDrawn(text, width: max(width - x, 20)).height
+            drawn.texts.append(Text(text: text, frame: CGRect(x: x, y: y, width: max(width - x, 20), height: drawnHeight)))
+            y += drawnHeight
             if index < list.items.count - 1 { y += 8 }
         }
         return ChatNativeLayout(content: .drawn(drawn), height: y)
@@ -353,6 +361,11 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// The lines `text` takes at `width` (TextKit).
     static func lineCount(_ text: NSAttributedString, width: CGFloat) -> Int {
         guard text.length > 0 else { return 1 }
+        if let sizes = ChatLayoutCache.sizes(of: text) { return sizes.lineCount(width: width) { countLines(text, width: width) } }
+        return countLines(text, width: width)
+    }
+
+    private static func countLines(_ text: NSAttributedString, width: CGFloat) -> Int {
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
@@ -374,9 +387,49 @@ struct ChatNativeLayout: @unchecked Sendable {
     /// Text laid out at `width` as UILabel draws it, rounded up to the pixel grid.
     static func measure(_ text: NSAttributedString, width: CGFloat) -> CGSize {
         guard text.length > 0 else { return .zero }
+        if let sizes = ChatLayoutCache.sizes(of: text) { return sizes.size(width: width, leading: true) { bounds(text, width: width, leading: true) } }
+        return bounds(text, width: width, leading: true)
+    }
+
+    /// `text` laid out at `width`, with the font's leading between lines or without it.
+    private static func bounds(_ text: NSAttributedString, width: CGFloat, leading: Bool) -> CGSize {
         let rect = text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                                     options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+                                     options: leading ? [.usesLineFragmentOrigin, .usesFontLeading] : [.usesLineFragmentOrigin], context: nil)
         return CGSize(width: (rect.width * 3).rounded(.up) / 3, height: (rect.height * 3).rounded(.up) / 3)
+    }
+
+    /// The most a text run's frame is taller than the text its label draws, in points.
+    static let slackLimit: CGFloat = 34
+    /// A run shorter than this is not measured a second time (its slack is far under the limit).
+    private static let slackCheckedFrom: CGFloat = 272
+
+    /// The size of a paragraph's or a quote's frame at `width`: `measure`'s, until that is more
+    /// than `slackLimit` taller than the text the label draws; from there the drawn text's height
+    /// plus `slackLimit`.
+    ///
+    /// `measure` counts the font's leading under every line and UILabel draws none, centering its
+    /// text in the frame, so the frame's extra height (at body size about 1.7 pt a line) showed
+    /// as blank chat above and below the text. A dozen lines hid it in the space between blocks;
+    /// an answer that was one paragraph of 4,000 words (some 570 lines) had about 500 pt of
+    /// blank at each end, a screen of nothing where its last lines should be (fleet pair,
+    /// 2026-12-11). Under the limit nothing changes, and a paragraph that grows past it while
+    /// it streams keeps growing a line at a time.
+    static func measureRun(_ text: NSAttributedString, width: CGFloat) -> CGSize {
+        let size = measure(text, width: width)
+        guard size.height >= slackCheckedFrom else { return size }
+        let drawn = measureDrawn(text, width: width).height
+        guard size.height - drawn > slackLimit else { return size }
+        return CGSize(width: size.width, height: drawn + slackLimit)
+    }
+
+    /// Text at `width` exactly as a multi-line UILabel draws it: lines at their glyphs' own heights
+    /// plus the paragraph's line spacing between them, with no font leading (UILabel draws none; a
+    /// fleet probe at body 17 pt matched UILabel's `textRect` to the pixel from 1 to 2,500 lines),
+    /// rounded up to the pixel grid. For a label whose frame must hug its text.
+    static func measureDrawn(_ text: NSAttributedString, width: CGFloat) -> CGSize {
+        guard text.length > 0 else { return .zero }
+        if let sizes = ChatLayoutCache.sizes(of: text) { return sizes.size(width: width, leading: false) { bounds(text, width: width, leading: false) } }
+        return bounds(text, width: width, leading: false)
     }
 }
 
@@ -385,6 +438,14 @@ struct ChatNativeLayout: @unchecked Sendable {
 /// color, and file paths in code linked (the chat opens their preview). 5 pt between lines.
 enum ChatInlineText {
     static func make(_ source: String, font: UIFont, color: UIColor, paragraph: NSParagraphStyle? = nil) -> NSAttributedString {
+        // Parsed once for the same source and look (`ChatLayoutCache`): a list or a table that
+        // streams in asks for every item and cell again with each stretch of text.
+        ChatLayoutCache.text(source, font: font, color: color, paragraph: paragraph, plain: false) {
+            build(source, font: font, color: color, paragraph: paragraph)
+        }
+    }
+
+    private static func build(_ source: String, font: UIFont, color: UIColor, paragraph: NSParagraphStyle?) -> NSAttributedString {
         let style: NSParagraphStyle = paragraph ?? {
             let style = NSMutableParagraphStyle()
             style.lineSpacing = 5
@@ -408,7 +469,11 @@ enum ChatInlineText {
                 if intent.contains(.code) {
                     mono = true
                     attributes[.backgroundColor] = UIColor.cmuxMobileFill
-                    if link == nil, let path = MarkdownFilePath(text)?.url { link = path }
+                    if link == nil, let path = MarkdownFilePath(text)?.url {
+                        link = path
+                    } else if link == nil, let url = URL(string: text), CmuxLink(url: url) != nil {
+                        link = url
+                    }
                 }
             }
             var runFont = font
@@ -432,7 +497,9 @@ enum ChatInlineText {
 
     /// Inline math goes to the web renderer (the SwiftUI row draws it).
     static func needsWeb(_ text: String) -> Bool {
-        MarkdownDocument(parsing: text).needsWebRenderer
+        // Math has a `$` or a backslash in it: text without either needs no parse to say so.
+        guard MarkdownScan.mayHoldMath(text) else { return false }
+        return MarkdownDocument(parsing: text).needsWebRenderer
     }
 }
 #endif
@@ -515,6 +582,30 @@ final class ChatNativeLayouts {
         let layout = ChatNativeLayout.make(row.kind, id: row.id, expanded: expanded, environment: environment)
         entries[row.id] = Entry(revision: revision, expanded: expanded, layout: layout)
         return layout
+    }
+
+    /// The layouts of `jobs`, made before this returns: rows the list shows in this frame (a jump
+    /// to the newest turn puts two screens of them in at once).
+    ///
+    /// One after another on the calling (main) thread, never on every core at once while the main
+    /// thread waits (`DispatchQueue.concurrentPerform`, as this did): the first text layout of a
+    /// launch initializes TextKit (`+[NSParagraphArbitrator initialize]` registers defaults and
+    /// posts a notification that waits for the main thread), so on a worker it waited for the main
+    /// thread while the main thread waited for it, and the app hung for good on opening a chat
+    /// (spindump, 2026-12-07, a gallery chat's first frame). All cores at once had measured no faster.
+    func makeTogether(_ jobs: [Job]) {
+        guard let environment else { return }
+        let fresh = jobs.filter { !has($0.id, revision: $0.revision, expanded: $0.expanded) }
+        guard fresh.count > 1 else { return }
+        #if DEBUG
+        let start = CACurrentMediaTime()
+        defer { ChatRowCost.add("together", "sync", CACurrentMediaTime() - start) }
+        #endif
+        for job in fresh {
+            entries[job.id] = Entry(revision: job.revision, expanded: job.expanded,
+                                    layout: ChatNativeLayout.make(job.kind, id: job.id, expanded: job.expanded, environment: environment))
+        }
+        madeNow += fresh.count
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).

@@ -20,11 +20,13 @@ segment, and only the cmux NEXT classification accepts ring-tagged items. Every 
       The build to promote, as GITHUB_OUTPUT lines: build, run_id, short_version, url, length,
       minimum_system_version, and skip=true with skip_reason when the stable feed already serves
       that build or a newer one. The newest item Nightly apps are offered (untagged, cmux-next or
-      cmux-next-stable) that was never pulled from the stable feed, or B. Refuses (exit 1) a build
-      pulled from the cmux NEXT feed, a build pulled from the stable feed, and a fail verdict.
+      cmux-next-stable) that was never pulled from either feed, has no fail verdict and has release
+      notes, or B. A newer build passed over for a pull or a fail verdict is named in refused_newer.
+      Refuses (exit 1) when no offered build qualifies, and B when it was pulled from either feed or
+      has a fail verdict.
   published-tonight --stable STABLE.xml --night-start ISO
       published=true|false: whether the stable feed's newest item was published since night_start.
-  merge-feed --new NEW.xml [--live LIVE.xml] --out OUT.xml [--keep N]
+  merge-feed --new NEW.xml [--live LIVE.xml] --out OUT.xml --source-sha SHA [--keep N]
       The stable feed after publishing NEW's one item: that item, tagged cmux-next-stable, then the
       live feed's items below its build, newest first, KEEP (3) items in all, so a rollback always
       has earlier stable builds to serve. Refuses when the live feed already has this build or a newer.
@@ -61,11 +63,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 STABLE_CHANNEL = "cmux-next-stable"
@@ -135,6 +141,31 @@ def window(now: dt.datetime) -> dict[str, str]:
 
 # pick ---------------------------------------------------------------------------------------------
 
+def notes_published(source: str, build: int) -> bool:
+    """Whether notes/<build>.json is published under SOURCE (an https base URL or a folder)."""
+    if not re.match(r"^https://", source):
+        return (Path(source) / f"{build}.json").is_file()
+    request = urllib.request.Request(f"{source.rstrip('/')}/{build}.json", method="HEAD",
+                                     headers={"User-Agent": "cmux-stable-next/1"})
+    last = None
+    for attempt in range(3):  # a transient 5xx or timeout must not fail plan (it counts toward the night's 3 failures)
+        try:
+            # The whole call ends in 30 s, not each socket wait (tests/test_ci_no_bare_urlopen.py).
+            deadline_http.request(request, 30, raise_errors=True)
+            return True
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return False
+            if error.code < 500:
+                raise Refused(f"notes/{build}.json: HTTP {error.code}") from error
+            last = error
+        except (urllib.error.URLError, TimeoutError) as error:
+            last = error
+        if attempt < 2:
+            time.sleep(5 * (attempt + 1))  # backoff between HTTP retries, not synchronization
+    raise Refused(f"notes/{build}.json could not be read: {last}")
+
+
 def read_verdict(source: str | None, build: int) -> str | None:
     if not source:
         return None
@@ -142,8 +173,8 @@ def read_verdict(source: str | None, build: int) -> str | None:
         # The feed's CDN refuses Python's default user agent (403).
         request = urllib.request.Request(f"{source.rstrip('/')}/{build}.json", headers={"User-Agent": "cmux-stable-next/1"})
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return json.load(response).get("verdict")
+            _, body, _ = deadline_http.request(request, 30, raise_errors=True)
+            return json.loads(body).get("verdict")
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 return None
@@ -165,7 +196,7 @@ def pulled_builds(path: str | None) -> set[int]:
 
 
 def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int | None,
-         stable_pulled: set[int] = frozenset()) -> dict[str, str]:
+         stable_pulled: set[int] = frozenset(), has_notes=None) -> dict[str, str]:
     offered = [(m, b) for m, b in items(feed) if channel_of(m.group(0)) in NIGHTLY_CHANNELS]
     if build is not None and build in stable_pulled:
         raise Refused(f"build {build} was pulled from the stable feed")
@@ -176,12 +207,36 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
             raise Refused(f"build {build} is not on the cmux NEXT feed")
     if not offered:
         raise Refused("the cmux NEXT feed offers Nightly apps no build that was not pulled from stable")
-    match, chosen = max(offered, key=lambda entry: entry[1])
-    if chosen in pulled:
-        raise Refused(f"build {chosen} was pulled from the cmux NEXT feed")
-    verdict = verdict_of(chosen)
-    if verdict == "fail":
-        raise Refused(f"build {chosen} has a fail verdict from the cmux NEXT canary")
+    offered.sort(key=lambda entry: entry[1], reverse=True)
+    # Newest first, the first build that qualifies. The gates test the commit a build's release notes record
+    # (notes/<build>.json "head"). nightly.yml publishes them after the feed, sometimes much later, and some runs
+    # not at all (4424316677601, 2026-11-17: plan failed on every tick that night): a build without notes is passed
+    # over and tested next tick. A build pulled from the cmux NEXT feed or with a canary fail verdict is passed over
+    # too: plan refused every tick while the newest nightly had a fail verdict (build 4745175953701, run
+    # 47503262052, 2026-12-05), though the build before it was a candidate. An explicit --build is still refused.
+    passed, refused, found, verdict = [], [], None, None
+    for match, candidate in offered:
+        if has_notes is not None and not has_notes(candidate):
+            passed.append(candidate)
+            continue
+        if candidate in pulled:
+            why = f"build {candidate} was pulled from the cmux NEXT feed"
+        else:
+            verdict = verdict_of(candidate)
+            why = f"build {candidate} has a fail verdict from the cmux NEXT canary" if verdict == "fail" else ""
+        if why and build is not None:
+            raise Refused(why)
+        if why:
+            refused.append(why)
+            continue
+        found = (match, candidate)
+        break
+    if found is None:
+        if not refused:
+            raise Refused(f"no build on the feed has published release notes (newest {offered[0][1]})")
+        raise Refused("no build on the cmux NEXT feed qualifies: " + "; ".join(refused)
+                      + (f"; without release notes: {', '.join(str(b) for b in passed)}" if passed else ""))
+    match, chosen = found
     item = match.group(0)
     enclosure = enclosure_of(item)
     url, length = enclosure.get("url", ""), enclosure.get("length", "")
@@ -189,6 +244,8 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
         raise Refused(f"build {chosen} has no usable enclosure")
     short = SHORT.search(item)
     minimum = MINIMUM.search(item)
+    date = PUBDATE.search(item)
+    published = email.utils.parsedate_to_datetime(date.group(1)) if date else None
     result = {
         "build": str(chosen),
         # nightly.yml's build number is <run id><two-digit attempt>.
@@ -197,7 +254,12 @@ def pick(feed: str, stable: str | None, pulled: set[int], verdict_of, build: int
         "url": url,
         "length": length,
         "minimum_system_version": minimum.group(1) if minimum else "",
+        # The plan warns when the newest build is old: a feed that stopped moving (the retired
+        # nightly-next/next feed, 11-06 to 11-10) re-tests one build every night.
+        "published_at": published.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if published else "",
         "verdict": verdict or "none",
+        "passed_without_notes": ",".join(str(b) for b in passed),
+        "refused_newer": "; ".join(refused),
         "skip": "false",
         "skip_reason": "",
     }
@@ -245,12 +307,27 @@ def set_channel(item: str, channel: str) -> str:
     return item.replace("<item>", f"<item>\n            <sparkle:channel>{channel}</sparkle:channel>", 1)
 
 
-def merge_feed(new: str, live: str | None, keep: int = KEEP) -> str:
+SOURCE_TAG = re.compile(r"<cmux:sourceCommit(?:\s[^>]*)?>\s*[0-9a-fA-F]{7,40}\s*</cmux:sourceCommit>")
+
+
+def set_source(item: str, source: str) -> str:
+    """Stamp the build's source commit on the new stable item, as the nightly writer does."""
+    if not re.fullmatch(r"[0-9a-f]{40}", source):
+        raise Refused(f"the stable item needs a full lowercase source commit, got {source!r}")
+    tag = f'<cmux:sourceCommit xmlns:cmux="https://cmux.com/xml-namespaces/cmux">{source}</cmux:sourceCommit>'
+    if SOURCE_TAG.search(item):
+        return SOURCE_TAG.sub(tag, item, count=1)
+    return item.replace("</item>", f"    {tag}\n        </item>", 1)
+
+
+def merge_feed(new: str, live: str | None, keep: int = KEEP, source: str | None = None) -> str:
     fresh = items(new)
     if len(fresh) != 1:
         raise Refused(f"the new feed must hold exactly one item, it holds {len(fresh)}")
     match, build = fresh[0]
     item = set_channel(match.group(0).strip("\n"), STABLE_CHANNEL)
+    if source is not None:
+        item = set_source(item, source)
     kept = []
     if live:
         older = []
@@ -348,8 +425,15 @@ def crash_delta(base_tree: Path, head_tree: Path) -> list[str]:
     ratchet = _ratchet_module(head_tree)
     old, new = ratchet.scan_tree(str(base_tree), True), ratchet.scan_tree(str(head_tree), True)
     base_rows, head_rows = scan_rows(ratchet, old), scan_rows(ratchet, new)
+    # A counted row the candidate's own reviewed baseline allows is no new hit: the ratchet already
+    # passed it on feat-cmux-next. The stable build can sit under a row's baseline (a hit fixed, the
+    # baseline not lowered), and a reviewed hit added later brings it back to it: acpmux's
+    # parent-death exit(0), 4 -> 5 under a baseline of 5 (run 42918010143).
+    reviewed = ratchet.load_baseline(str(head_tree / "scripts/cmux-next/crash-safety-baseline.json"))
+    allowed = ratchet.baseline_rows(reviewed) if reviewed else {}
     found = []
-    risen = {row: n for row, n in head_rows.items() if row[0] != ratchet.WAIVED and n > base_rows.get(row, 0)}
+    risen = {row: n for row, n in head_rows.items()
+             if row[0] != ratchet.WAIVED and n > base_rows.get(row, 0) and n > allowed.get(row, 0)}
     if risen:
         allowance, _ = ratchet.carry_moves(base_rows, risen, ratchet.proven_moves(old, new))
         found += [f"{ratchet.row_label(row)}: {base_rows.get(row, 0)} -> {n}"
@@ -373,11 +457,20 @@ def sentry_new_crashes(release: str, org: str, project: str, token: str) -> list
     params = urllib.parse.urlencode({"project": project, "query": query, "statsPeriod": "14d", "limit": 25})
     request = urllib.request.Request(f"https://sentry.io/api/0/organizations/{org}/issues/?{params}",
                                      headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.load(response)
+    # user-agent: sentry.io's API, no CDN of ours
+    _, body, _ = deadline_http.request(request, 60, raise_errors=True)
+    return json.loads(body)
 
 
 # main ---------------------------------------------------------------------------------------------
+
+def annotate(title: str, lines: list[str]) -> None:
+    """An error annotation on the job in GitHub Actions: the reason stable_next_slack.py posts."""
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not lines:
+        return
+    body = "\n".join(lines).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+    print(f"::error title=cmux NEXT Stable: {title}::{body}")
+
 
 def read_optional(path: str | None) -> str | None:
     if not path:
@@ -398,6 +491,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--stable-pulled")
     p.add_argument("--verdicts")
     p.add_argument("--build", type=int)
+    p.add_argument("--notes", help="base URL or folder of the release notes (notes/<build>.json); "
+                                    "take the newest build whose notes are published")
     t = sub.add_parser("published-tonight")
     t.add_argument("--stable", required=True)
     t.add_argument("--night-start", required=True)
@@ -406,6 +501,8 @@ def main(argv: list[str]) -> int:
     m.add_argument("--live")
     m.add_argument("--out", required=True)
     m.add_argument("--keep", type=int, default=KEEP)
+    m.add_argument("--source-sha", required=True,
+                   help="the build's full source commit, stamped as the new item's cmux:sourceCommit")
     r = sub.add_parser("rollback")
     r.add_argument("--live", required=True)
     r.add_argument("--out", required=True)
@@ -440,15 +537,17 @@ def main(argv: list[str]) -> int:
             out(window(now), github_output)
         elif args.command == "pick":
             feed = Path(args.feed).read_text(encoding="utf-8")
+            notes = (lambda b: notes_published(args.notes, b)) if args.notes else None
             result = pick(feed, read_optional(args.stable), pulled_builds(args.pulled),
-                          lambda b: read_verdict(args.verdicts, b), args.build, pulled_builds(args.stable_pulled))
+                          lambda b: read_verdict(args.verdicts, b), args.build, pulled_builds(args.stable_pulled), notes)
             out(result, github_output)
         elif args.command == "published-tonight":
             start = dt.datetime.fromisoformat(args.night_start.replace("Z", "+00:00"))
             out({"published": "true" if published_tonight(read_optional(args.stable), start) else "false"},
                 github_output)
         elif args.command == "merge-feed":
-            merged = merge_feed(Path(args.new).read_text(encoding="utf-8"), read_optional(args.live), args.keep)
+            merged = merge_feed(Path(args.new).read_text(encoding="utf-8"), read_optional(args.live), args.keep,
+                                args.source_sha.lower())
             Path(args.out).write_text(merged, encoding="utf-8")
             print(f"stable feed: {', '.join(str(b) for _, b in items(merged))}")
         elif args.command == "rollback":
@@ -471,6 +570,8 @@ def main(argv: list[str]) -> int:
             for line in risen:
                 print(f"crash-delta: {line}")
             print(f"crash-delta: {len(risen)} crash-class row(s) rose over the last stable build")
+            if risen:
+                annotate("new crash-risk code since the last stable build", risen)
             return 1 if risen else 0
         elif args.command == "sentry-new-crashes":
             token = os.environ.get("SENTRY_AUTH_TOKEN", "").strip()
@@ -488,6 +589,7 @@ def main(argv: list[str]) -> int:
             return 1 if issues else 0
     except Refused as error:
         print(f"refused: {error}", file=sys.stderr)
+        annotate("refused", [str(error)])
         return 1
     return 0
 

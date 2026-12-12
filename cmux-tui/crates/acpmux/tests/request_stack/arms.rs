@@ -54,6 +54,7 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_GITHUB_APP_LEASE,
             Any(json!({}), "a connection that is not the person is refused"),
         ),
+        (method::MUX_GITHUB_REST, Any(json!({}), "a connection that is not the person is refused")),
         (
             method::MUX_GITHUB_ACTION,
             Any(
@@ -99,10 +100,32 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             Run(json!({"key": "0000000000000000000000000000000000000000000000000000000000000000"})),
         ),
         (
-            method::MUX_COMPUTER_USE_ENROLL,
+            method::MUX_COMPUTER_USE_CALL,
             Any(
-                json!({"socket": "$CWD/cua.sock", "agentToken": "t"}),
-                "an unsigned build refuses (invalid params) before it reads the socket",
+                json!({"machine": "nowhere", "name": "status", "session": "$S", "call_id": "c1"}),
+                "the hub has no peer of that name (unknown_machine)",
+            ),
+        ),
+        (method::MUX_COMPUTER_USE_MACHINES, Run(json!({}))),
+        (
+            method::MUX_COMPUTER_USE_STATE,
+            Any(
+                json!({}),
+                "the local socket is refused: only a peer asks for this machine's state",
+            ),
+        ),
+        (
+            method::MUX_MACHINE_FILES_CALL,
+            Any(
+                json!({"machine": "nowhere", "action": "fs.read", "params": {"path": "/tmp/x"}}),
+                "the hub's book lists no signed-in machine of that name (unknown_machine)",
+            ),
+        ),
+        (
+            method::MUX_KEYS_MINT,
+            Any(
+                json!({"machine": "nowhere", "kind": "cloudflare-r2", "bucket": "bucket", "access": "ro"}),
+                "the hub has no peer of that name (unknown_machine)",
             ),
         ),
         (method::SESSION_NEW, Run(json!({"cwd": "$CWD", "mcpServers": []}))),
@@ -135,6 +158,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             Skip("starts the embedded tailnet node (network, a real account)"),
         ),
         (
+            method::MUX_TAILNET_JOIN,
+            Any(
+                json!({"key": "tskey-auth-x"}),
+                "the person check refuses this connection before any tailnet work",
+            ),
+        ),
+        (
             method::MUX_TAILNET_LOGIN,
             Skip("signs the embedded tailnet in (network, a real account)"),
         ),
@@ -143,8 +173,36 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_TAILNET_LOGOUT,
             Any(json!({}), "the person check refuses this connection before any tailnet work"),
         ),
+        (
+            method::MUX_TAILNET_PLACEMENT,
+            Run(
+                json!({"kind": "set", "v": 1, "workspace": "w", "placement": {"ssh": "127.0.0.1:1"}}),
+            ),
+        ),
+        (method::MUX_CALLERS, Run(json!({}))),
+        (method::MUX_FELT_SNAPSHOT, Run(json!({}))),
+        (method::MUX_WATCHDOG_HOLD, Run(json!({}))),
+        (
+            method::MUX_BG_REARM,
+            Any(
+                json!({"version": 1, "sessionId": "$S", "waits": []}),
+                "the session move requires the person's connection; this harness has no person proof",
+            ),
+        ),
+        (method::MUX_HEAP_PROFILE, Run(json!({}))),
+        (method::MUX_PERF, Run(json!({"op": "snapshot"}))),
+        (method::SESSION_SIGNATURE, Run(json!({"sessionIds": ["$S"]}))),
+        (
+            method::MUX_SEND_FANOUT,
+            Run(json!({"session": "$S", "hash": "00112233445566778899aabbccddeeff"})),
+        ),
+        (
+            method::MUX_SEND_HOP,
+            Any(json!({"host": "local"}), "only a paired peer daemon can query a relay"),
+        ),
         (method::MUX_STATUS, Run(json!({}))),
         (method::MUX_SESSIONS, Run(json!({"usage": true}))),
+        (method::MUX_USAGE, Run(json!({}))),
         (
             method::MUX_WEB_MODES,
             Run(json!({"sessionId": "$S", "configId": "model", "value": "m1"})),
@@ -158,13 +216,34 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_START_MODE, Run(json!({"harness": "fake", "cwd": "$CWD"}))),
         ("_acpmux/set_default_policy", Run(json!({"policy": "ask"}))),
         ("_acpmux/peers", Run(json!({}))),
+        (
+            "_acpmux/wireguard_admit",
+            Any(
+                json!({"address": "127.0.0.1:51820", "publicKey": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}),
+                "the in-process hub has no WireGuard transport",
+            ),
+        ),
         ("_acpmux/host_health", Run(json!({}))),
         ("_acpmux/peer_status", Run(json!({}))),
         ("_acpmux/vm_host", Run(json!({}))),
         ("_acpmux/host_notice", Run(json!({"text": "test notice"}))),
         ("_acpmux/peer_snapshot", Run(json!({"sessionId": "nopeer/x1"}))),
         ("_acpmux/place", Run(json!({}))),
+        ("_acpmux/place_set", Run(json!({"sessionId": "$S", "place": {"mode": "auto"}}))),
+        ("_acpmux/place_get", Run(json!({"sessionId": "$S"}))),
+        ("_acpmux/place_undo", Run(json!({"sessionId": "$S"}))),
+        ("_acpmux/place_cancel", Run(json!({"sessionId": "$S"}))),
+        (method::MUX_PLACE_CHAT, Run(json!({}))),
+        ("_acpmux/move_targets", Run(json!({"source": "local"}))),
         ("_acpmux/peer_snapshots_clear", Run(json!({}))),
+        (
+            "_acpmux/journal_restore",
+            Any(
+                json!({"sessionId": "$S", "createdAt": 0, "afterSeq": 0, "records": []}),
+                "a restore names the chat's createdAt, which no row here knows: refused as another generation",
+            ),
+        ),
+        ("_acpmux/attachments_held", Run(json!({"sessionId": "$S", "files": []}))),
         ("_acpmux/directories", Run(json!({"cwd": "$CWD"}))),
         ("_acpmux/models", Run(json!({}))),
         ("catalog.get", Run(json!({}))),
@@ -186,6 +265,7 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             Any(json!({"sessionId": "$S"}), "only the chat's own agent or the person reads it"),
         ),
         (method::MUX_SESSION_FILES, Run(json!({"sessionId": "$S"}))),
+        (method::MUX_LAST_REPLIES, Run(json!({"sessionId": "$S", "count": 2}))),
         (method::MUX_CONTEXT, Run(json!({"sessionId": "$S"}))),
         // The test config has no file (`Config.path` is not read from JSON), so the save writes nothing.
         (
@@ -199,6 +279,8 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_SCHEMA, Run(json!({}))),
         (method::MUX_PROTOCOL, Run(json!({}))),
         (method::MUX_HISTORY, Run(json!({"sessionId": "$S", "limit": 5}))),
+        (method::MUX_LAST, Run(json!({"sessionId": "$S", "count": 1}))),
+        (method::MUX_SESSION_RESOURCES, Run(json!({"sessionId": "$S"}))),
         (method::MUX_SESSION_SEARCH, Run(json!({"sessionId": "$S", "query": "echo"}))),
         (method::MUX_DRAFT_GET, Run(json!({"sessionId": "$S"}))),
         (method::MUX_DRAFT_SET, Run(json!({"sessionId": "$S", "text": "lso draft"}))),
@@ -211,6 +293,44 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_COMPOSERS, Run(json!({"sessionId": "$S"}))),
         (method::MUX_BOOKMARK_GET, Run(json!({"sessionId": "$S"}))),
         (method::MUX_BOOKMARK_SET, Run(json!({"sessionId": "$S", "seq": 1, "bookmarked": false}))),
+        (method::MUX_PROMPTS_LIST, Run(json!({}))),
+        (
+            method::MUX_PROMPTS_SAVE,
+            Any(
+                json!({"name": "stack", "text": "on a small stack"}),
+                "the person check refuses this connection",
+            ),
+        ),
+        (
+            method::MUX_PROMPTS_DELETE,
+            Any(json!({"name": "stack"}), "the person check refuses this connection"),
+        ),
+        (
+            method::MUX_STASH_LIST,
+            Any(json!({"chat": "stack"}), "the person check refuses this connection"),
+        ),
+        (
+            method::MUX_STASH_PUSH,
+            Any(
+                json!({"chat": "stack", "text": "aside"}),
+                "the person check refuses this connection",
+            ),
+        ),
+        (
+            method::MUX_STASH_GET,
+            Any(json!({"chat": "stack", "id": "x"}), "the person check refuses this connection"),
+        ),
+        (
+            method::MUX_STASH_DROP,
+            Any(json!({"chat": "stack", "id": "x"}), "the person check refuses this connection"),
+        ),
+        (
+            method::MUX_STASH_MOVE,
+            Any(
+                json!({"chat": "stack", "to": "other"}),
+                "the person check refuses this connection",
+            ),
+        ),
         (method::MUX_ASK, Run(json!({"sessionId": "$S", "text": "what did you say?"}))),
         (
             method::MUX_BTW,
@@ -222,7 +342,28 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_TAG, Run(json!({"sessionId": "$S", "set": {"lso": "1"}}))),
         (method::MUX_DETACH_PARENT, Run(json!({"sessionId": "$S"}))),
         (method::MUX_ARCHIVE, Run(json!({"sessionId": "$S", "archived": false}))),
+        // `archived: false` brings a log back: an in-memory store has no archive file, so the
+        // chat `$S` stays as it is for the rows after this one.
+        (method::MUX_COLD_ARCHIVE, Run(json!({"sessionId": "$S", "archived": false}))),
+        // This hub runs no holder loop, so the switch answers `auto.unavailable` (the arm's own
+        // answer); `$S` has no kept changes, so `show` lists none.
+        (method::MUX_AUTO_SESSION_SET, Run(json!({"sessionId": "$S", "auto": false}))),
+        // No holder loop here either: the move answers `auto.unavailable`.
+        (method::MUX_AUTO_SESSION_MOVE, Run(json!({"sessionId": "$S", "to": "cloud"}))),
+        // `$S` has Auto off, so it is local already and nothing is asked of a holder loop.
+        (method::MUX_CHAT_MOVE, Run(json!({"sessionId": "$S", "on": "local"}))),
+        (method::MUX_AUTO_SESSION_LEFTOVER, Run(json!({"sessionId": "$S", "action": "show"}))),
+        (method::MUX_AUTO_SESSION_WAKE, Run(json!({}))),
+        // No holder loop: the chat's own log is its transcript (`projection: null`).
+        (method::MUX_AUTO_SESSION_TRANSCRIPT, Run(json!({"sessionId": "$S"}))),
         (method::MUX_SIDE, Run(json!({"sessionId": "$S", "chat": "lso-no-such-chat"}))),
+        (
+            method::MUX_HARNESS_DISABLE,
+            Any(
+                json!({"folder": "$CWD", "id": "fake"}),
+                "the in-memory configuration has no folder profile gate",
+            ),
+        ),
         (
             method::MUX_HARNESS_ENABLE,
             Any(
@@ -230,7 +371,23 @@ pub fn table() -> Vec<(&'static str, Ask)> {
                 "an in-process hub has no home, so folder profiles are off (invalid params)",
             ),
         ),
+        // Makes `~/Projects/lso-project` with `git init` and trusts it: this process's HOME is
+        // its hermetic scratch home (`support/daemon_env.rs`), never the person's.
+        (method::MUX_PROJECT_NEW, Run(json!({"name": "lso-project"}))),
         (method::MUX_AGENT_LOGIN_START, Skip("starts a real claude or codex sign-in")),
+        (method::MUX_AGENT_LOGIN_RECOVER_START, Skip("starts a real Claude recovery sign-in")),
+        (
+            method::MUX_AGENT_LOGIN_RECOVER_FINISH,
+            Any(
+                json!({"recoverySession": "$S", "loginId": "lso-none"}),
+                "no real recovery sign-in has started, so no pending login can finish",
+            ),
+        ),
+        (
+            method::MUX_AGENT_LOGIN_STATUS,
+            Skip("runs the installed Claude CLI against the real machine login"),
+        ),
+        (method::MUX_AGENT_LOGIN_LOGOUT, Skip("signs out the real machine's Claude login")),
         (
             method::MUX_AGENT_LOGIN_FINISH,
             Any(
@@ -242,6 +399,80 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (
             method::MUX_AGENT_LOGIN_API_KEY,
             Skip("writes the agent's credential store or runs a real codex login"),
+        ),
+        (method::MUX_AGENT_LOGIN_RECOVER_START, Skip("starts a real claude or codex sign-in")),
+        (
+            method::MUX_AGENT_LOGIN_RECOVER_FINISH,
+            Any(
+                json!({"loginId": "lso-none"}),
+                "no sign-in can start here, so the id is unknown (invalid params)",
+            ),
+        ),
+        (method::MUX_AGENT_LOGIN_STATUS, Any(json!({}), "reads the agent's sign-in state")),
+        (
+            method::MUX_AGENT_LOGIN_LOGOUT,
+            Skip("signs the agent's real login out (its credential store)"),
+        ),
+        (
+            method::MUX_BG_REARM,
+            Any(
+                json!({"version": 1, "sessionId": "$S", "waits": []}),
+                "re-arms waits another hub holds; this one may refuse the version or the chat",
+            ),
+        ),
+        (
+            method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN,
+            Skip("asks OpenAI for a device code (network, a real account)"),
+        ),
+        (
+            method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT,
+            Skip("polls OpenAI until the device code is approved (network)"),
+        ),
+        (
+            method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL,
+            Any(
+                json!({"attempt": "lso-no-attempt"}),
+                "no device sign-in is open, so the id is unknown",
+            ),
+        ),
+        (
+            method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN,
+            Skip("starts a provider sign-in (network, a real account)"),
+        ),
+        (method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT, Skip("waits on a provider sign-in (network)")),
+        (
+            method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL,
+            Any(json!({"attempt": "lso-no-attempt"}), "no sign-in is open, so the id is unknown"),
+        ),
+        (method::MUX_CONNECTIONS_GROK_HOOK, Skip("installs a hook into the person's Grok config")),
+        (method::MUX_CONNECTIONS_SECRET_STORE, Skip("writes the system keychain")),
+        (method::MUX_CONNECTIONS_SECRET_DELETE, Skip("deletes from the system keychain")),
+        (
+            method::MUX_LAST,
+            Any(json!({"count": 1}), "reads other chats; this hub may refuse the caller"),
+        ),
+        (
+            method::MUX_SESSION_RESOURCES,
+            Any(
+                json!({"sessionId": "$S"}),
+                "reads a chat's process resources; the stand-in has none",
+            ),
+        ),
+        (
+            method::MUX_TEAM_CUSTOMIZATION,
+            Any(json!({}), "the team-messaging gate refuses a hub with no team"),
+        ),
+        (
+            method::MUX_TEAM_CUSTOMIZE,
+            Any(json!({}), "the team-messaging gate refuses a hub with no team"),
+        ),
+        (
+            method::MUX_TEAM_HANDOFF,
+            Any(json!({}), "the team-messaging gate refuses a hub with no team"),
+        ),
+        (
+            method::MUX_WATCHDOG_HOLD,
+            Any(json!({}), "reads the watchdog's hold; this connection may be refused"),
         ),
         (
             method::MUX_HARNESS_ADD,
@@ -283,6 +514,84 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_ACCOUNT_USAGE,
             Skip("starts the account's `codex app-server`, which asks ChatGPT"),
         ),
+        (method::MUX_ACCOUNT_READINESS, Run(json!({}))),
+        (method::MUX_ACCOUNTS_STATE, Run(json!({"families": ["codex", "claude"]}))),
+        (method::MUX_ACCOUNTS_MODELS, Run(json!({"account": "claude-login"}))),
+        (method::MUX_CHAT_SELECT, Run(json!({"sessionId": "$S", "model": "default"}))),
+        (method::MUX_ACCOUNT_SIGN_IN, Run(json!({"account": "lso-no-such-account"}))),
+        (method::MUX_ACCOUNT_SWITCH, Run(json!({"account": "lso-no-such-account"}))),
+        (method::MUX_ACCOUNT_REMOVE, Run(json!({"account": "lso-no-such-account"}))),
+        (method::MUX_ACCOUNT_SIGN_OUT, Run(json!({"account": "lso-no-such-account"}))),
+        (
+            method::MUX_ACCOUNT_SIGN_IN_FINISH,
+            Any(
+                json!({"loginId": "lso-none"}),
+                "no real sign-in has started, so no pending login can finish",
+            ),
+        ),
+        (method::MUX_ACCOUNT_SIGN_IN_CANCEL, Run(json!({"loginId": "lso-none"}))),
+        (method::MUX_CONNECTIONS, Run(json!({}))),
+        (method::MUX_CONNECTIONS_ORDER_SET, Run(json!({"ids": []}))),
+        (method::MUX_CONNECTIONS_SPREAD_SET, Run(json!({"on": false}))),
+        (
+            method::MUX_CONNECTIONS_KEY_ADD,
+            Run(json!({"provider": "anthropic", "secret": "keychain:lso-key"})),
+        ),
+        (
+            method::MUX_CONNECTIONS_KEY_CHECK,
+            Run(json!({"provider": "anthropic", "secret": "not-an-anthropic-key"})),
+        ),
+        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD, Run(json!({"secret": "keychain:lso-token"}))),
+        (
+            method::MUX_CONNECTIONS_REMOVE,
+            Any(
+                json!({"id": "anthropic-key", "instance": "lso-no-instance"}),
+                "the connection's own check refuses an instance that is not the saved one (invalid params)",
+            ),
+        ),
+        (method::MUX_CONNECTIONS_CHATGPT_BEGIN, Run(json!({"id": "lso-no-connection"}))),
+        (method::MUX_CONNECTIONS_CHATGPT_WAIT, Run(json!({"attempt": "lso-no-attempt"}))),
+        (method::MUX_CONNECTIONS_CHATGPT_CANCEL, Run(json!({"attempt": "lso-no-attempt"}))),
+        (method::MUX_CONNECTIONS_CHATGPT_DEVICE_BEGIN, Run(json!({"id": "lso-no-connection"}))),
+        (method::MUX_CONNECTIONS_CHATGPT_DEVICE_WAIT, Run(json!({"attempt": "lso-no-attempt"}))),
+        (method::MUX_CONNECTIONS_CHATGPT_DEVICE_CANCEL, Run(json!({"attempt": "lso-no-attempt"}))),
+        (
+            method::MUX_CONNECTIONS_SECRET_STORE,
+            Skip("writes to the real login Keychain, outside the scratch configuration"),
+        ),
+        (
+            method::MUX_CONNECTIONS_SECRET_DELETE,
+            Skip("deletes from the real login Keychain, outside the scratch configuration"),
+        ),
+        (
+            method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN,
+            Skip("starts a real provider device-login request"),
+        ),
+        (method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT, Run(json!({"attempt": "lso-no-attempt"}))),
+        (method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL, Run(json!({"attempt": "lso-no-attempt"}))),
+        (
+            method::MUX_CONNECTIONS_GROK_HOOK,
+            Any(json!({}), "the retired Grok hook explicitly returns method not found"),
+        ),
+        (
+            method::MUX_CONNECTIONS_CHATGPT_IMPORT,
+            Any(
+                json!({"secret_file": "$CWD/no-such-auth.json"}),
+                "the CI credential import is disabled on this hub",
+            ),
+        ),
+        (
+            method::MUX_CONNECTIONS_CLAUDE_TOKEN_BEGIN,
+            Skip("starts the real claude setup-token sign-in"),
+        ),
+        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_WAIT, Run(json!({"attempt": "lso-no-attempt"}))),
+        (
+            method::MUX_CONNECTIONS_CLAUDE_TOKEN_CODE,
+            Run(json!({"attempt": "lso-no-attempt", "code": "000000"})),
+        ),
+        (method::MUX_CONNECTIONS_CLAUDE_TOKEN_CANCEL, Run(json!({"attempt": "lso-no-attempt"}))),
+        (method::MUX_CONNECTIONS_CHATGPT_TOKEN, Run(json!({"id": "lso-no-connection"}))),
+        (method::MUX_CONNECTIONS_CREDENTIAL, Run(json!({"id": "lso-no-connection"}))),
         (method::ACP_TRUST_GET, Run(json!({"cwd": "$CWD"}))),
         (method::ACP_TRUST_SET, Run(json!({"cwd": "$CWD", "level": "trusted"}))),
         (
@@ -319,6 +628,7 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_VIEW, Run(json!({"sessionId": "$S", "visible": true}))),
         (method::MUX_TYPING, Run(json!({"sessionId": "$S", "on": true}))),
         (method::MUX_MARK_UNREAD, Run(json!({"sessionId": "$S"}))),
+        (method::MUX_MARK_READ, Run(json!({"sessionId": "$S"}))),
         (
             method::MUX_APP_REPLY,
             Any(
@@ -329,10 +639,20 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_HARNESS_INVENTORY_WATCH, Run(json!({"enabled": true}))),
         (method::MUX_WATCH, Run(json!({}))),
         (method::MUX_EVENTS, Run(json!({"sessionId": "$S"}))),
+        (method::MUX_ROWS, Run(json!({"sessionId": "$S"}))),
         (
             method::MUX_ATTACHMENT,
             Run(
                 json!({"sessionId": "$S", "id": "0000000000000000000000000000000000000000000000000000000000000000"}),
+            ),
+        ),
+        (method::MUX_TURN_SHOTS, Run(json!({"sessionId": "$S", "turnId": "t1"}))),
+        (method::MUX_TURN_FRAMES, Run(json!({"sessionId": "$S", "turnId": "t1"}))),
+        (
+            method::MUX_CUSTOMIZE_RUN,
+            Any(
+                json!({"run": {"customize": "try", "target": "--help"}}),
+                "target must be pr:N, branch:B, sha:S, dir:PATH or a profile name (invalid params)",
             ),
         ),
         (method::MUX_QUEUE_TEXT, Run(json!({"sessionId": "$S", "promptId": "p1"}))),
@@ -340,6 +660,35 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_MAIL_SEND,
             Run(json!({"id": "m1", "sender": "$S", "target": "reports:test", "body": "hi"})),
         ),
+        (
+            method::MUX_CONTROLS,
+            Any(json!({"kinds": ["asks"]}), "only a peer daemon on a v2 link may open controls"),
+        ),
+        (method::MUX_BROWSER_WORKSPACE_SOURCE_SET, Run(json!({}))),
+        (method::MUX_BROWSER_WORKSPACES, Run(json!({}))),
+        (
+            method::MUX_PAUSED_FILES,
+            Any(
+                json!({"op": "list", "machine": "local", "path": "$CWD"}),
+                "only the person may browse files on a paused machine",
+            ),
+        ),
+        (method::MUX_SESSION_RESYNC, Run(json!({"sessionId": "$S"}))),
+        (
+            method::MUX_HERE_BEAT,
+            Run(
+                json!({"device": "test-device", "deviceKind": "vm", "seq": 1, "activity": "present", "scopes": ["$S"]}),
+            ),
+        ),
+        (method::MUX_HERE, Run(json!({"scope": "$S"}))),
+        (method::MUX_LIVE, Run(json!({}))),
+        (method::MUX_LIVE_LIST, Run(json!({}))),
+        (method::MUX_ROOMS, Run(json!({"chats": ["$S"]}))),
+        (method::MUX_FOLLOW, Run(json!({"target": null}))),
+        (method::MUX_PIN, Run(json!({"sessionId": "$S", "pinned": true}))),
+        (method::MUX_SEEN, Run(json!({"sessionId": "$S", "seq": 1}))),
+        (method::MUX_SYNC_PULL, Run(json!({"vv": {}}))),
+        (method::MUX_SYNC_PUSH, Run(json!({"delta": {"since": {}, "covers": {}, "entries": []}}))),
         (method::MUX_DETACH, Run(json!({"sessionId": "$S"}))),
         (method::MUX_MAIL_READ, Run(json!({"recipient": "reports:test"}))),
         (method::MUX_MAIL_WAIT, Run(json!({"recipient": "reports:test", "timeoutMs": 100}))),
@@ -369,6 +718,42 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_TEAM_ACK,
             Any(json!({"id": "x"}), "team messaging is off without a mesh relay (invalid params)"),
         ),
+        (method::MUX_TEAM_NAVIGATOR, Any(json!({}), "team messaging is off without a mesh relay")),
+        (
+            method::MUX_TEAM_CUSTOMIZATION,
+            Any(json!({}), "team messaging is off before reading customization"),
+        ),
+        (
+            method::MUX_TEAM_CUSTOMIZE,
+            Any(json!({}), "team messaging is off before writing settings"),
+        ),
+        (
+            method::MUX_TEAM_HANDOFF,
+            Any(json!({}), "team messaging is off before resolving or binding a handoff"),
+        ),
+        (
+            method::MUX_TEAM_PICK,
+            Any(json!({"query": "test"}), "team messaging is off without a mesh relay"),
+        ),
+        (
+            method::MUX_TEAM_SESSION_INFO,
+            Any(json!({"sessionId": "$S"}), "team messaging is off without a mesh relay"),
+        ),
+        (
+            method::MUX_TEAM_LISTEN,
+            Any(json!({"op": "ls"}), "team messaging is off without a mesh relay (invalid params)"),
+        ),
+        (
+            method::MUX_REGISTER,
+            Any(
+                json!({"name": "lso-register"}),
+                "taken only from the unix socket, by the peer's pid (invalid params)",
+            ),
+        ),
+        (
+            method::MUX_INBOX_RELAY,
+            Any(json!({}), "taken only from a process a Claude Code session runs (invalid params)"),
+        ),
         (method::MUX_RENAME, Run(json!({"sessionId": "$S", "newName": "renamed-s"}))),
         (
             method::MUX_KEEP,
@@ -380,6 +765,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (
             method::MUX_WATCH_TAKE_OVER,
             Any(json!({"sessionId": "$S"}), "the chat watches no conversation (invalid params)"),
+        ),
+        (
+            method::MUX_RELEASE_TO_WATCH,
+            Any(
+                json!({"sessionId": "$S"}),
+                "the stand-in agent's chat is no Claude Code or Codex one (invalid params)",
+            ),
         ),
         (method::MUX_QUEUE_EDIT, Run(json!({"sessionId": "$S", "op": "resume"}))),
         (method::MUX_QUEUE_REMOVE, Run(json!({"sessionId": "$S", "promptId": "p1"}))),
@@ -422,6 +814,20 @@ pub fn table() -> Vec<(&'static str, Ask)> {
                 "the turn that send_queue started still runs (invalid params: retry.busy)",
             ),
         ),
+        (method::MUX_SUCCEED, Run(json!({"sessionId": "$S", "names": ["stack-former-session"]}))),
+        (method::MUX_ROLE, Run(json!({"op": "ls"}))),
+        (method::MUX_SUBAGENT_LIST, Run(json!({"sessionId": "$S"}))),
+        (
+            method::MUX_INBOX_SUBSCRIPTION_SET,
+            Run(json!({"sessionId": "$S", "threadId": "stack-thread"})),
+        ),
+        (method::MUX_INBOX_SUBSCRIPTIONS, Run(json!({"sessionId": "$S"}))),
+        (
+            method::MUX_INBOX_SUBSCRIPTION_REMOVE,
+            Run(json!({"sessionId": "$S", "threadId": "stack-thread"})),
+        ),
+        (method::MUX_SESSION_HOLD, Run(json!({"sessionId": "$S", "held": false}))),
+        (method::MUX_FLEET_HOLD, Run(json!({}))),
         (method::MUX_INBOX_DIGEST, Run(json!({"sessionId": "$S", "dryRun": true}))),
         (method::MUX_PERMISSION_GROUPS, Run(json!({"sessionId": "$S"}))),
         (
@@ -520,6 +926,13 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_HANDOFF_DISCARD, Run(json!({"handoffId": "h1"}))),
         (method::SESSION_CLOSE, Run(json!({"sessionId": "$T"}))),
         (method::SESSION_DELETE, Run(json!({"sessionId": "$T"}))),
-        (method::MUX_KILL, Run(json!({"sessionId": "$T"}))),
+        // Pauses its own new chat, which the next `$T` row replaces.
+        (method::MUX_PAUSE, Run(json!({"sessionId": "$T"}))),
+        // `$S` runs: nothing to wake.
+        (method::MUX_WAKE, Run(json!({"sessionId": "$S"}))),
+        // All other rows have finished with $S. Keep it for the list and restore requests.
+        (method::MUX_KILL, Run(json!({"sessionId": "$S", "purge": true, "grace": true}))),
+        (method::MUX_DELETED, Run(json!({}))),
+        (method::MUX_UNDELETE, Run(json!({"sessionId": "$S"}))),
     ]
 }

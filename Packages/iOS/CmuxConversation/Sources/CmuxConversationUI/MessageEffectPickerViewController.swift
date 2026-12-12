@@ -184,7 +184,7 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
     private var bubbleSize: CGSize {
         let t = ConversationTheme.self
         // The transcript's own bubble rule (85% between the margins, wider at AX sizes).
-        let maxBubble = t.maxBubbleWidth(forAvailableWidth: view.bounds.width - 2 * margin)
+        let maxBubble = t.maxBubbleWidth(forAvailableWidth: view.bounds.width - view.layoutMargins.left - view.layoutMargins.right)
         let measured = MessageCellLayout.measure(stage.label.attributedText ?? text, maxWidth: maxBubble - 2 * t.bubbleHorizontalPadding)
         let lines = min(CGFloat(Self.previewLineLimit), max(1, round(measured.height / t.lineHeight)))
         let textHeight = lines * t.lineHeight
@@ -192,7 +192,11 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
         return CGSize(width: body + t.tailWidth, height: textHeight + 2 * t.bubbleVerticalPadding)
     }
 
-    private var margin: CGFloat { view.directionalLayoutMargins.trailing }
+    /// The screen's horizontal safe-area insets, each side its own (an
+    /// iPhone Duo's vertical system bar is on one side only).
+    private var safeSides: ConversationSideInsets {
+        ConversationSideInsets(left: view.safeAreaInsets.left, right: view.safeAreaInsets.right)
+    }
     /// Messages' ink for the title and the effects' names: gray 90, or white
     /// at 80% in dark mode.
     static let secondaryInk = UIColor.resolving { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.8) : UIColor(white: 90 / 255, alpha: 1) }
@@ -201,9 +205,9 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
     private var geometry: EffectPickerGeometry {
         var send = view.convert(sendButtonFrame, from: nil)
         if send.width <= 0 {
-            send = CGRect(x: view.bounds.width - margin - 38, y: view.bounds.height - view.safeAreaInsets.bottom - 34, width: 38, height: 28)
+            send = CGRect(x: view.bounds.width - view.layoutMargins.right - 38, y: view.bounds.height - view.safeAreaInsets.bottom - 34, width: 38, height: 28)
         }
-        return EffectPickerGeometry(sendButton: send, width: view.bounds.width, safeTop: view.safeAreaInsets.top, effectCount: rows.count)
+        return EffectPickerGeometry(sendButton: send, width: view.bounds.width, safeTop: view.safeAreaInsets.top, effectCount: rows.count, sides: safeSides)
     }
 
     private var cancelCenter: CGPoint { CGPoint(x: geometry.cancel.midX, y: geometry.cancel.midY) }
@@ -242,11 +246,12 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
         }
         pager.frame = view.bounds
         pager.contentSize = CGSize(width: view.bounds.width * CGFloat(pageLabels.count), height: view.bounds.height)
+        let safe = safeSides
         for (index, label) in pageLabels.enumerated() {
-            label.frame = CGRect(x: CGFloat(index) * view.bounds.width + 20, y: modeControl.frame.maxY + 18, width: view.bounds.width - 40, height: 22)
+            label.frame = CGRect(x: CGFloat(index) * view.bounds.width + safe.left + 20, y: modeControl.frame.maxY + 18, width: view.bounds.width - safe.left - safe.right - 40, height: 22)
         }
         pageControl.sizeToFit()
-        pageControl.center = CGPoint(x: view.bounds.midX, y: homeBubbleFrame.minY - 26)
+        pageControl.center = CGPoint(x: view.bounds.midX + (safe.left - safe.right) / 2, y: homeBubbleFrame.minY - 26)
         screenSendButton.bounds = CGRect(x: 0, y: 0, width: EffectPickerGeometry.dotSize, height: EffectPickerGeometry.dotSize)
         screenSendButton.center = CGPoint(x: g.cancel.midX, y: homeBubbleFrame.minY - 26)
         view.bringSubviewToFront(pager)
@@ -296,7 +301,7 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
             }
         }
         guard changed else { play(); return }
-        UIView.animate(withDuration: reduceMotion ? 0 : 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+        UIView.animateUnlessReduceMotion(withDuration: reduceMotion ? 0 : 0.32, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.placeStage(target)
             self.view.setNeedsLayout()
             self.view.layoutIfNeeded()
@@ -320,9 +325,14 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
         pager.isHidden = !isScreen
         pageControl.isHidden = !isScreen
         screenSendButton.isHidden = !isScreen
+        // The stage moves to its slot (at once under Reduce Motion); the
+        // screen preview crossfades.
+        UIView.animateUnlessReduceMotion(withDuration: 0.25) {
+            self.placeStage(self.slotFrame(for: isScreen ? nil : self.selectedBubbleEffect))
+        }
+        // motion: allow crossfade, the Reduce Motion form
         UIView.animate(withDuration: 0.25) {
             self.screenPreview.alpha = isScreen ? 1 : 0
-            self.placeStage(self.slotFrame(for: isScreen ? nil : self.selectedBubbleEffect))
         }
         if isScreen {
             playScreenPreview()
@@ -334,6 +344,8 @@ final class MessageEffectPickerViewController: UIViewController, UIScrollViewDel
     }
 
     private func scrollToPage(_ page: Int, animated: Bool) {
+        // Under Reduce Motion the page lands at once.
+        let animated = animated && !UIView.reducesMotion
         pager.setContentOffset(CGPoint(x: CGFloat(page) * pager.bounds.width, y: 0), animated: animated)
         if !animated { pageSettled() }
     }
@@ -480,7 +492,7 @@ private final class EffectRow {
         labelButton.setTitle(name.localizedUppercase, for: .normal)
         labelButton.alpha = selected == false ? 0.4 : 1
         let selected = selected == true
-        UIView.animate(withDuration: 0.2) { self.dot.isSelectedForSend = selected }
+        UIView.animateUnlessReduceMotion(withDuration: 0.2) { self.dot.isSelectedForSend = selected }
         dot.accessibilityLabel = selected
             ? String(format: String(localized: "conversation.effect.sendWithNamed", defaultValue: "Send with %@", bundle: .module), effect.localizedName)
             : effect.localizedName

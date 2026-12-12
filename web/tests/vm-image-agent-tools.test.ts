@@ -3,7 +3,35 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentStepPlan, parseRecordedLaunch, probeOptionsFromArgv, rdActivateCommand, rdConnectCommand, rdOtherUserCommand, rdReadCommand, rdStaticCheckCommand, recorderScript, requiredTools, staticCheckCommand, toolListProblems } from "../scripts/cmux-vm-image/agent-tools-probe";
+import {
+  agentStepPlan,
+  DAEMON_TERMINAL_TRIES,
+  guestEvidenceCommand,
+  stallEvidenceCommand,
+  workspaceEnsureCommand,
+  attachedComputerUse,
+  computerUseWorkerCommand,
+  CU_SERVER,
+  gatewayProblems,
+  LEGACY_CU_SERVER,
+  parseRecordedLaunch,
+  probeOptionsFromArgv,
+  rdActivateCommand,
+  rdConnectCommand,
+  rdOtherUserCommand,
+  rdReadCommand,
+  rdStaticCheckCommand,
+  RECORD_TRIES,
+  recorderScript,
+  recordSteps,
+  requiredTools,
+  screenshotShowsDisplay,
+  staticCheckCommand,
+  toolListProblems,
+  videoToolProblems,
+  browserStallDiagnosticsCommand,
+  browserWarmCommand,
+} from "../scripts/cmux-vm-image/agent-tools-probe";
 import { readFileSync as readSource } from "node:fs";
 import {
   A11Y_SCRIPT,
@@ -41,20 +69,37 @@ import {
   RD_TMPFILES,
   RD_UNIT,
   RD_USER,
+  RD_LINK_STUN,
   RD_XAUTHORITY,
   rdCookieCopy,
   rdHostPath,
+  rdOpenh264InstallCommand,
   rdOpenh264Unit,
+  RD_OPENH264_START_TIMEOUT_S,
   rdSetupCommand,
   rdSocketUnit,
   rdStartScript,
   rdTmpfiles,
   rdUnit,
+  AGENT_DISPLAY_SIZE,
+  DESKTOP_CHECK_SCRIPT,
+  DESKTOP_CHECK_SECONDS,
+  DESKTOP_SESSION_SCRIPT,
+  DESKTOP_SESSION_UNIT,
+  desktopCheckScript,
+  desktopSessionScript,
+  desktopSessionUnit,
+  DESKTOP_STARTER,
+  desktopStarterScript,
+  NO_NEW_PRIVS_ENV,
+  WORK_USER_CMUX_JSON_TEXT,
+  namedCheck,
 } from "../scripts/cmux-vm-image/agent-tools";
 import { bakeOptionsFromArgv, daemonUnit, desktopRecord, refusedFirstUsePackages } from "../scripts/cmux-vm-image/bake";
 import { CURRENT_BIN, type InputsLock, type LockedProgram, readInputsLock, rolesManifest, storeEntry } from "../scripts/cmux-vm-image/lock";
 import { DEVBOX_WORK_UID } from "../services/vms/images/workUser";
 import { runChild } from "./helpers/run-child";
+import net from "node:net";
 
 const lock = readInputsLock();
 /**
@@ -144,8 +189,8 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     expect(() => daemonEnvLines({ A: "has space" })).toThrow();
   });
 
-  test("--agent-tools is a dev-only bake option", () => {
-    expect(bakeOptionsFromArgv(["bun", "bake.ts", "--tag", "t"]).agentTools).toBe(false);
+  test("Cloud Native bakes include the desktop closure by default", () => {
+    expect(bakeOptionsFromArgv(["bun", "bake.ts", "--tag", "t"]).agentTools).toBe(true);
     expect(bakeOptionsFromArgv(["bun", "bake.ts", "--tag", "t", "--agent-tools"]).agentTools).toBe(true);
     expect(() => bakeOptionsFromArgv(["bun", "bake.ts", "--tag", "t", "--agent-tools", "--promotion"])).toThrow(/dev snapshots only/);
   });
@@ -158,7 +203,24 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     await bashSyntax(agentToolsProfileScript());
     for (const file of agentToolsFiles(rdLock).filter((f) => f.path.endsWith("cmux-cua"))) await bashSyntax(file.text);
     const phases = browserRoleBakePhases(lock);
-    expect(phases.map((p) => p.name)).toEqual(["agent-tools-browser-apt-update", "agent-tools-browser-apt-install", "agent-tools-browser-program-chrome-for-testing", "agent-tools-browser-program-cmux-browser-host", "agent-tools-browser-lists"]);
+    expect(phases.map((p) => p.name)).toEqual([
+      "agent-tools-browser-apt-fetch",
+      "agent-tools-browser-apt-install",
+      "agent-tools-browser-program-chrome-for-testing",
+      "agent-tools-browser-program-cmux-browser-host",
+      "agent-tools-display-wm-apt-fetch",
+      "agent-tools-display-wm-apt-install",
+      "agent-tools-browser-path",
+      "agent-tools-browser-lists",
+    ]);
+    // An agent's `chromium --headless` finds the baked Chrome on PATH.
+    const browserPath = phases.find((p) => p.name === "agent-tools-browser-path")!.command;
+    for (const name of ["chromium", "chromium-browser", "google-chrome"]) expect(browserPath).toContain(`/usr/local/bin/${name}`);
+    expect(browserPath).toContain(rolesManifest(lock).roles.browser!.env.CMUX_BROWSER_HOST_CHROMIUM!);
+    // The desktop session's closure, pinned from the lock like the browser's: each .deb by its locked sha256.
+    const wm = phases.find((p) => p.name === "agent-tools-display-wm-apt-fetch")!.command;
+    for (const [name, version] of Object.entries(lock.apt.ubuntu.firstUse["display-wm"])) expect(wm).toContain(lock.apt.ubuntu.debs[`${name}=${version}`]!.sha256);
+    expect(lock.roles["display-wm"].apt).toEqual(["openbox", "xterm"]);
     for (const phase of phases) await bashSyntax(phase.command);
     await bashSyntax(staticCheckCommand());
   });
@@ -186,8 +248,8 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     expect(cua).not.toContain("[Install]");
   });
 
-  test("probe: the tool list must name the cua tools, the browser REPL tools and the browser skill", () => {
-    const full = "mcp__cmux-cua__get_desktop_state\nmcp__cmux-cua__click\nmcp__cmux__browser_repl_eval\nmcp__cmux__browser_repl_open\n- cmux:cmux-browser";
+  test("probe: the tool list must name the Computer Use tools, the browser REPL tools and the browser skill", () => {
+    const full = "mcp__cmux-computer-use__screenshot\nmcp__cmux-computer-use__click\nmcp__cmux__browser_repl_eval\nmcp__cmux__browser_repl_open\n- cmux:cmux-browser";
     expect(toolListProblems(full)).toEqual([]);
     expect(toolListProblems("I have no MCP servers connected.")).toHaveLength(5);
     expect(toolListProblems(full.replace("mcp__cmux__browser_repl_eval", ""))).toEqual(["the agent does not list mcp__cmux__browser_repl_eval"]);
@@ -198,7 +260,7 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     for (const word of ["claude-token-file", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN", "anthropic-oauth"]) expect(source).not.toContain(word);
     const base = ["bun", "probe.ts", "--snapshot", "sh-1", "--tag", "t"];
     const parsed = probeOptionsFromArgv(base);
-    expect({ ...parsed, outDir: typeof parsed.outDir }).toEqual({ snapshotId: "sh-1", tag: "t", vmId: undefined, modelRoute: "none", outDir: "string" });
+    expect({ ...parsed, outDir: typeof parsed.outDir }).toEqual({ snapshotId: "sh-1", tag: "t", vmId: undefined, modelRoute: "none", outDir: "string", baseline: "none" });
     for (const flag of ["--claude-token-file", "--token-file", "--credentials", "--anthropic-key-file"]) expect(() => probeOptionsFromArgv([...base, flag, "/x"])).toThrow();
   });
 
@@ -232,11 +294,150 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     }
   });
 
+  test("probe: launches acpmux makes at once (the session and live_models' -p model list) never interleave their records (roll 45906244147)", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-agent-tools-rec-"));
+    try {
+      const out = path.join(dir, "launches.txt");
+      writeFileSync(path.join(dir, "claude"), recorderScript(out));
+      chmodSync(path.join(dir, "claude"), 0o755);
+      const configFile = path.join(dir, "session.json");
+      writeFileSync(configFile, JSON.stringify({ mcpServers: { cmux: { type: "stdio", command: `${AGENT_TOOLS_BIN}/cmux`, args: ["mcp", "serve"], env: { PAD: "x".repeat(4000) } } } }), { mode: 0o600 });
+      // A session launch of ~50 arguments, like acpmux's, beside model-list launches, many times over.
+      const session = [...Array.from({ length: 24 }, (_, i) => [`--flag-${i}`, `value-${i}`]).flat(), "--mcp-config", configFile, "--plugin-dir", "/p/x", "--name", "recorder"];
+      const modelList = ["-p", "--input-format", "stream-json", "--no-session-persistence", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"disableAllHooks":true}'];
+      const rounds = 12;
+      for (let round = 0; round < rounds; round++) {
+        await Promise.all([runChild(path.join(dir, "claude"), session, { timeout: 20_000 }), ...Array.from({ length: 3 }, () => runChild(path.join(dir, "claude"), modelList, { timeout: 20_000 }))]);
+      }
+      const records = readFileSync(out, "utf8").split("\x1e\n").filter((r) => r.trim());
+      expect(records.length).toBe(rounds * 4);
+      const sessions = records.filter((r) => r.includes("\n--plugin-dir\n") || r.startsWith("--plugin-dir\n"));
+      expect(sessions.length).toBe(rounds);
+      for (const r of sessions) {
+        expect(r).toContain("MCP_CONFIG_FILE ");
+        expect(r).not.toContain("--strict-mcp-config");
+        expect(parseRecordedLaunch(`${r}\x1e\n`).servers.map((s) => s.name)).toEqual(["cmux"]);
+      }
+      // Whichever launch was recorded last, the probe reads the session's.
+      expect(parseRecordedLaunch(readFileSync(out, "utf8")).servers.map((s) => s.name)).toEqual(["cmux"]);
+      expect(parseRecordedLaunch(`${sessions[0]}\x1e\n${records.find((r) => r.includes("--strict-mcp-config"))}\x1e\n`).pluginDir).toBe("/p/x");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("probe: a record step whose session launch was not recorded starts it once more (roll 45914140136)", () => {
+    const script = recordSteps("gateway", "PATH=/x:$PATH", "/tmp/l.txt").join("\n");
+    expect(RECORD_TRIES).toBe(2);
+    expect(script).toContain(`for try in $(seq 1 ${RECORD_TRIES}); do`);
+    expect(script).toContain("grep -qx -- --plugin-dir /tmp/l.txt 2>/dev/null && break");
+    expect(script.match(/acp new -d -m claude -n gateway/g)?.length).toBe(1);
+  });
+
+  test("probe: a model listing that acpmux starts after the chat's launch is not read as the chat's (roll 45890407908)", () => {
+    const chat = `-p\n--session-id\ns-1\n--mcp-config\n${JSON.stringify({ mcpServers: { cmux: { type: "stdio", command: `${AGENT_TOOLS_BIN}/cmux`, args: ["mcp", "serve"] } } })}\n\x1e\n`;
+    const listing = `-p\n--no-session-persistence\n--strict-mcp-config\n--mcp-config\n{"mcpServers":{}}\n--settings\n{"disableAllHooks":true}\n\x1e\n`;
+    expect(parseRecordedLaunch(`--version\n\x1e\n${listing}${chat}${listing}`).servers.map((s) => s.name)).toEqual(["cmux"]);
+    expect(parseRecordedLaunch(listing).servers).toEqual([]);
+  });
+
+  test("probe: launches recorded at once never interleave their lines (roll 45906244147 attempt 2)", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-agent-tools-rec-"));
+    try {
+      const out = path.join(dir, "launches.txt");
+      writeFileSync(path.join(dir, "claude"), recorderScript(out));
+      chmodSync(path.join(dir, "claude"), 0o755);
+      const many = (tag: string) => Array.from({ length: 200 }, (_, i) => `${tag}-${i}`);
+      await Promise.all(Array.from({ length: 8 }, (_, n) => runChild(path.join(dir, "claude"), many(`launch${n}`), { timeout: 20_000 })));
+      const records = readFileSync(out, "utf8").split("\x1e\n").filter((b) => b.trim());
+      expect(records).toHaveLength(8);
+      for (const record of records) {
+        const tag = record.split("\n")[0].split("-")[0];
+        expect(record.trim().split("\n")).toEqual(many(tag));
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("probe: acpmux's gateway (#48374) attaches cmux as loopback HTTP with no command; the parser keeps its url", () => {
+    // Bake run 44875111659: the launch's cmux entry was {type: http, url} and the probe threw on its missing command.
+    const url = "http://127.0.0.1:41733/mcp/s-1f2e/tools";
+    const text = `--print\n--mcp-config\n${JSON.stringify({ mcpServers: { cmux: { type: "http", url, headers: { Authorization: "Bearer x" } } } })}\n\x1e\n`;
+    const servers = parseRecordedLaunch(text).servers;
+    expect(servers).toEqual([{ name: "cmux", command: "", args: [], env: {}, url }]);
+    expect(gatewayProblems(servers)).toEqual([]);
+    expect(attachedComputerUse(servers)).toBeNull();
+    expect(gatewayProblems([{ ...servers[0], url: "http://10.0.0.5:41733/mcp/s-1f2e/tools" }])).toEqual(["cmux url http://10.0.0.5:41733/mcp/s-1f2e/tools is not loopback"]);
+    // Roll 44895229777: acpmux gives a harness its session endpoint itself, `/mcp/<session>` (mcp_gateway.rs).
+    for (const path of ["/mcp/s-1f2e", "/mcp/s-1f2e/tools/cmux"]) expect(gatewayProblems([{ ...servers[0], url: `http://127.0.0.1:41733${path}` }])).toEqual([]);
+    expect(gatewayProblems([{ ...servers[0], url: "http://127.0.0.1:41733/other" }])).toHaveLength(1);
+    expect(gatewayProblems([{ ...servers[0], url: "http://127.0.0.1:41733/mcp/s-1f2e/admin" }])).toHaveLength(1);
+    expect(gatewayProblems([{ name: "cmux", command: `${AGENT_TOOLS_BIN}/cmux`, args: ["mcp", "serve"], env: {} }])).toEqual([]);
+    expect(gatewayProblems([{ name: "cmux", command: "/tmp/cmux", args: [], env: {} }])).toHaveLength(1);
+    expect(gatewayProblems([])).toEqual(["no cmux server"]);
+  });
+
   test("probe: in code mode the cmux server must list cmux_exec; with --all-tools its browser tools; cmux-cua always its own", () => {
     // Bake run 42112724172: the code-mode cmux server listed ["cmux_exec", "cmux_workflow"] and answered browser_repl_eval.
     expect(requiredTools("cmux", ["mcp", "serve"])).toEqual(["cmux_exec"]);
     expect(requiredTools("cmux", ["mcp", "serve", "--all-tools"])).toEqual(["browser_repl_eval", "browser_repl_open"]);
     expect(requiredTools("cmux-cua", ["mcp"])).toEqual(["get_desktop_state", "click"]);
+    expect(requiredTools(CU_SERVER, ["acp", "computer-use-mcp"])).toEqual(["screenshot", "list_windows", "click", "type_text", "get_ui_tree"]);
+  });
+
+  test("probe: the Computer Use server is the one acpmux attached: cmux-tui's own (#37003) from the image's cmux-tui, else the cmux-cua wrapper", () => {
+    // What roll 44806546922's candidate recorded (acpmux at cmux-tui 067b466a), folded into the cmux server's upstreams.
+    const store = "/opt/cmux/store/25c0f8363379dd03d9da4b27b43a067f52602cd4abdb6aa5596413de2413afc6/cmux-tui";
+    const cmux = { name: "cmux", command: `${AGENT_TOOLS_BIN}/cmux`, args: ["mcp", "serve"], env: {} };
+    const cu = { name: CU_SERVER, command: store, args: ["acp", "computer-use-mcp"], env: {} };
+    expect(attachedComputerUse([cmux, cu])).toEqual({ name: CU_SERVER, ok: true, legacy: false });
+    expect(attachedComputerUse([{ ...cu, command: "/tmp/fake-cu" }])).toEqual({ name: CU_SERVER, ok: false, legacy: false });
+    expect(attachedComputerUse([{ ...cu, args: ["acp", "offer-mcp"] }])?.ok).toBe(false);
+    const legacy = { name: LEGACY_CU_SERVER, command: `${AGENT_TOOLS_BIN}/cmux-cua`, args: ["mcp"], env: {} };
+    expect(attachedComputerUse([cmux, legacy])).toEqual({ name: LEGACY_CU_SERVER, ok: true, legacy: true });
+    expect(attachedComputerUse([{ ...legacy, command: `${CURRENT_BIN}/cmux-cua` }])?.ok).toBe(false);
+    // Both: cmux-tui's own wins; none: null, and the probe fails cmux-computer-use's checks.
+    expect(attachedComputerUse([legacy, cu])?.name).toBe(CU_SERVER);
+    expect(attachedComputerUse([cmux])).toBeNull();
+  });
+
+  test("probe: a Computer Use screenshot shows the whole display, at its size or scaled down whole (cmux-computer-use's 1456 px edge)", () => {
+    expect(screenshotShowsDisplay("1920x1080", "1920x1080")).toBe(true);
+    expect(screenshotShowsDisplay("1456x819", "1920x1080")).toBe(true);
+    expect(screenshotShowsDisplay("1456x818", "1920x1080")).toBe(true);
+    // A window-sized shot, a crop, a thumbnail, a larger image or nothing readable is not the display.
+    expect(screenshotShowsDisplay("1280x800", "1920x1080")).toBe(false);
+    expect(screenshotShowsDisplay("1456x1092", "1920x1080")).toBe(false);
+    expect(screenshotShowsDisplay("1920x1000", "1920x1080")).toBe(false);
+    expect(screenshotShowsDisplay("640x360", "1920x1080")).toBe(false);
+    expect(screenshotShowsDisplay("3840x2160", "1920x1080")).toBe(false);
+    expect(screenshotShowsDisplay("", "1920x1080")).toBe(false);
+  });
+
+  test("probe: role cua-video stays off: cmux-tui's Computer Use server may list no video or install tool", () => {
+    // The bridge's catalog (cmux-computer-use tools.rs) as tools/list answers it.
+    const catalog = ["status", "list_machines", "list_apps", "list_windows", "screenshot", "get_ui_tree", "click", "type_text", "press_key", "scroll", "drag", "set_value", "perform_action", "wait", "batch", "launch_app", "request_permission"];
+    expect(videoToolProblems(catalog)).toEqual([]);
+    expect(videoToolProblems([...catalog, "install_ffmpeg", "start_recording", "screen_video"])).toEqual(["lists install_ffmpeg", "lists start_recording", "lists screen_video"]);
+  });
+
+  test("probe: the record tool (#50070) passes only when a call to it was refused for want of an H.264 encoder", () => {
+    const tools = ["status", "screenshot", "record"];
+    expect(videoToolProblems(tools)).toEqual(["lists record"]);
+    expect(videoToolProblems(tools, { isError: true, text: "unsupported: this desktop has no H.264 encoder, so it cannot record the screen yet" })).toEqual([]);
+    expect(videoToolProblems(tools, { isError: true, text: "unsupported: the host has no H.264 encoder for recordings" })).toEqual([]);
+    expect(videoToolProblems(tools, { isError: false, text: '{"path":"/tmp/r.mp4"}' })).toEqual(["lists record"]);
+    expect(videoToolProblems(tools, { isError: true, text: "screen is locked" })).toEqual(["lists record"]);
+    expect(videoToolProblems([...tools, "start_recording"], { isError: true, text: "unsupported: no H.264 encoder" })).toEqual(["lists start_recording"]);
+  });
+
+  test("probe: the worker check parses and reads the worker by its hidden mode, never its own pgrep line", async () => {
+    const command = computerUseWorkerCommand();
+    await bashSyntax(command);
+    expect(command).toContain("pgrep -u cmux -f '[_]_computer-use-worker'");
+    expect(command).toContain(`${DISPLAY_UNIT} ${A11Y_UNIT}`);
+    expect(command).toContain("NoNewPrivs");
   });
 
   test("probe: acpmux's --mcp-config is a 0600 file it removes later: the recorder keeps its JSON, and code mode's upstreams count as servers", async () => {
@@ -263,22 +464,100 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     }
   });
 
+  describe("desktop starter (cmux-tui's Computer Use worker on the agent display, #37003)", () => {
+    /** Runs the starter with a recording `sudo` (exit 1 for `failUnit`) and, with `socket`, the display's X11 socket. */
+    async function runStarter(opts: { failUnit?: string; socket?: boolean }): Promise<{ status: number | null; stdout: string; stderr: string; calls: string[] }> {
+      const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-cu-starter-"));
+      const x11 = path.join(dir, "x11");
+      mkdirSync(x11);
+      const server = opts.socket ? net.createServer() : null;
+      try {
+        if (server) await new Promise<void>((resolve) => server.listen(path.join(x11, "X99"), resolve));
+        const log = path.join(dir, "calls.log");
+        writeFileSync(path.join(dir, "sudo"), `#!/bin/sh\necho "sudo $*" >> ${log}\necho "starting $4" >&2\ncase "$4" in ${opts.failUnit ?? "none"}) exit 1;; esac\nexit 0\n`);
+        chmodSync(path.join(dir, "sudo"), 0o755);
+        writeFileSync(path.join(dir, "starter"), desktopStarterScript(x11));
+        chmodSync(path.join(dir, "starter"), 0o755);
+        const r = await runChild(path.join(dir, "starter"), [], { timeout: 20_000, env: { ...process.env, PATH: `${dir}:/usr/bin:/bin` } });
+        const calls = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+        return { status: r.status, stdout: r.stdout, stderr: r.stderr, calls };
+      } finally {
+        server?.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    test("it starts the display, then its AT-SPI bus, and names the worker's display, bus, headless switch, refusing PATH and no-new-privileges", async () => {
+      const r = await runStarter({ socket: true });
+      expect(r.status).toBe(0);
+      expect(r.calls).toEqual([`sudo -n systemctl start ${DISPLAY_UNIT}`, `sudo -n systemctl start ${A11Y_UNIT}`]);
+      const vars = Object.fromEntries(r.stdout.trim().split("\n").map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+      const { PATH: workerPath, ...rest } = vars;
+      expect(rest).toEqual({
+        DISPLAY: ":99",
+        XAUTHORITY: AGENT_XAUTHORITY,
+        CMUX_CU_HEADLESS: "1",
+        [NO_NEW_PRIVS_ENV]: "1",
+        DBUS_SESSION_BUS_ADDRESS: `unix:path=${a11yRuntimeDir("99")}/bus`,
+      });
+      // The refusing tools first, then the daemon's PATH, so the worker still finds everything else.
+      expect(workerPath.startsWith(`${CUA_REFUSE_DIR}:`)).toBe(true);
+      expect(workerPath.endsWith(":/usr/bin:/bin")).toBe(true);
+
+      // systemctl's own words go to stderr, never into the variables.
+      expect(r.stdout).not.toContain("starting");
+    });
+
+    test("a bus that does not start leaves screenshots and X11 input: the display is named, the bus is not, and it says why", async () => {
+      const r = await runStarter({ socket: true, failUnit: A11Y_UNIT });
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain("DISPLAY=:99");
+      expect(r.stdout).not.toContain("DBUS_SESSION_BUS_ADDRESS");
+      expect(r.stderr).toContain(`systemctl status ${A11Y_UNIT}`);
+    });
+
+    test("a display that does not start, or has no socket, gives no desktop and names the unit", async () => {
+      for (const opts of [{ socket: true, failUnit: DISPLAY_UNIT }, { socket: false }]) {
+        const r = await runStarter(opts);
+        expect(r.status).toBe(1);
+        expect(r.stdout).not.toContain("DISPLAY=");
+        expect(r.stderr).toMatch(new RegExp(`systemctl status ${DISPLAY_UNIT}|has no socket`));
+      }
+    });
+
+    test("the bake installs it root-owned at the path cmux-tui trusts, checks it parses and its folder is root's, and parses as sh", async () => {
+      const file = agentToolsFiles(rdLock).find((f) => f.path === DESKTOP_STARTER);
+      expect(DESKTOP_STARTER).toBe("/etc/cmux/computer-use-desktop");
+      expect(file).toEqual({ path: DESKTOP_STARTER, text: desktopStarterScript(), mode: 0o755 });
+      expect(agentToolsLinkCommand()).toContain(`sh -n ${DESKTOP_STARTER}`);
+      expect(agentToolsLinkCommand()).toContain("'root:root 755 root:root 755 '");
+      const r = await runChild("sh", ["-n"], { input: desktopStarterScript(), timeout: 20_000 });
+      expect(r.status).toBe(0);
+    });
+  });
+
+  test("the work user's cmux.json turns the cmux server on and gives agents cmux's tools (agents.cmuxMcp on, acpmux agent_tools.rs)", () => {
+    // Without agents.cmuxMcp acpmux attaches no cmux server: roll 44806546922's candidate had no browser tools.
+    expect(JSON.parse(WORK_USER_CMUX_JSON_TEXT)).toEqual({ mcp: { enabled: true }, agents: { cmuxMcp: "on" } });
+  });
+
   test("cua-video stays off: the computer-use driver cannot install ffmpeg (install_ffmpeg runs `sudo -n apt-get install -y ffmpeg`)", async () => {
     const cua = cuaUnit();
     expect(cua).toContain("NoNewPrivileges=yes");
     expect(cua).toMatch(new RegExp(`Environment=PATH=${CUA_REFUSE_DIR}:`));
     const files = agentToolsFiles(rdLock).filter((f) => f.path.startsWith(`${CUA_REFUSE_DIR}/`));
-    expect(files.map((f) => path.basename(f.path)).sort()).toEqual(["apt", "apt-get", "sudo"]);
+    expect(files.map((f) => path.basename(f.path)).sort()).toEqual(["apt", "apt-get", "ffmpeg", "ffprobe", "sudo"]);
     const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-cua-refuse-"));
     try {
-      for (const name of ["sudo", "apt-get"]) {
+      for (const name of ["sudo", "apt-get", "ffmpeg", "ffprobe"]) {
         writeFileSync(path.join(dir, name), cuaRefuseScript(name));
         chmodSync(path.join(dir, name), 0o755);
       }
       const env = { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` };
       const found = await runChild("sh", ["-c", "command -v apt-get"], { env, timeout: 20_000 });
       expect(found.stdout.trim()).toBe(path.join(dir, "apt-get"));
-      for (const argv of [["sudo", "-n", "apt-get", "install", "-y", "ffmpeg"], ["apt-get", "install", "-y", "ffmpeg"]]) {
+      // The image carries ffmpeg for people (graduated.json); the driver finds the refusing one first.
+      for (const argv of [["sudo", "-n", "apt-get", "install", "-y", "ffmpeg"], ["apt-get", "install", "-y", "ffmpeg"], ["ffmpeg", "-f", "x11grab", "-i", ":99", "out.mp4"], ["ffprobe", "-version"]]) {
         const r = await runChild(argv[0], argv.slice(1), { env, timeout: 20_000 });
         expect(r.status).not.toBe(0);
         expect(r.stderr).toContain("cua-video");
@@ -291,7 +570,8 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
 
   test("per-display units (cx-ncc.5): Xvfb on :%i with its own cookie and -noreset, the a11y bus needs its display, both ship off", () => {
     const display = displayTemplateUnit();
-    expect(display).toContain(`ExecStart=/usr/bin/Xvfb :%i -screen 0 1280x800x24 -nolisten tcp -auth ${agentXauthority("%i")} -s 0 -dpms -noreset\n`);
+    expect(AGENT_DISPLAY_SIZE).toBe("1920x1080");
+    expect(display).toContain(`ExecStart=/usr/bin/Xvfb :%i -screen 0 1920x1080x24 -nolisten tcp -auth ${agentXauthority("%i")} -s 0 -dpms -noreset\n`);
     expect(display).toContain(`xauth -q -f ${agentXauthority("%i")} add :%i . "$(mcookie)"`);
     expect(display).toContain("[ -S /tmp/.X11-unix/X%i ]");
     expect(display).toContain("User=cmux");
@@ -387,6 +667,90 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
     }
   });
 
+  test("the desktop session (ask-da398bba67): openbox and a terminal on :99 as the work user, bound to the display, its start checked", async () => {
+    const unit = desktopSessionUnit();
+    expect(DESKTOP_SESSION_UNIT).toBe("cmux-agent-desktop-session.service");
+    expect(unit).toContain(`BindsTo=${DISPLAY_UNIT}\nAfter=${DISPLAY_UNIT}\n`);
+    expect(unit).toContain("User=cmux\nGroup=cmux\n");
+    expect(unit).toContain("Environment=DISPLAY=:99\n");
+    expect(unit).toContain(`Environment=XAUTHORITY=${AGENT_XAUTHORITY}\n`);
+    expect(unit).toContain(`ExecStart=${DESKTOP_SESSION_SCRIPT}\n`);
+    // The start check: a session that shows nothing fails the unit, it does not pass quietly.
+    expect(unit).toContain(`ExecStartPost=${DESKTOP_CHECK_SCRIPT} --wait ${DESKTOP_CHECK_SECONDS}\n`);
+    expect(unit).toContain("Restart=on-failure\n");
+    // No [Install]: the remote desktop host's unit wants it, so nothing runs while nobody looks.
+    expect(unit).not.toContain("[Install]");
+    const script = desktopSessionScript();
+    await bashSyntax(script);
+    expect(script).toContain("openbox --sm-disable &");
+    expect(script).toMatch(/\nxterm .*&\n/);
+    expect(script).toContain('wait "$wm"');
+    const files = new Map(agentToolsFiles(rdLock).map((f) => [f.path, f]));
+    expect(files.get(`/etc/systemd/system/${DESKTOP_SESSION_UNIT}`)).toEqual({ path: `/etc/systemd/system/${DESKTOP_SESSION_UNIT}`, text: unit, mode: 0o644 });
+    expect(files.get(DESKTOP_SESSION_SCRIPT)?.mode).toBe(0o755);
+    expect(files.get(DESKTOP_CHECK_SCRIPT)).toEqual({ path: DESKTOP_CHECK_SCRIPT, text: desktopCheckScript(), mode: 0o755 });
+    const setup = rdSetupCommand();
+    expect(setup).toContain(`/etc/systemd/system/${DESKTOP_SESSION_UNIT}`);
+    expect(setup).toContain("command -v openbox >/dev/null && command -v xterm >/dev/null");
+    expect(setup).toContain(`! systemctl is-active --quiet ${DESKTOP_SESSION_UNIT}`);
+    // The host's start also checks, in the background, and names a black display in its own journal.
+    const start = rdStartScript("/store/cmux-rd");
+    expect(start).toContain(`DISPLAY=:99 ${DESKTOP_CHECK_SCRIPT} --wait ${DESKTOP_CHECK_SECONDS + 10} >/dev/null || echo "<3>cmux-rd-start: display :99 has no windows`);
+    expect(start.indexOf(DESKTOP_CHECK_SCRIPT)).toBeLessThan(start.indexOf("exec '/store/cmux-rd' host"));
+    const parsed = await runChild("python3", ["-I", "-c", "import ast, sys; ast.parse(sys.stdin.read())"], { input: desktopCheckScript(), timeout: 20_000 });
+    expect(parsed.stderr).toBe("");
+    expect(parsed.status).toBe(0);
+  });
+
+  const haveXvfbAlone = ["/usr/bin/Xvfb", "/usr/bin/xauth", "/usr/bin/mcookie"].every((f) => existsSync(f));
+  (haveXvfbAlone ? test : test.skip)("the desktop check fails loudly on a black display and passes once a window is mapped (runs where Xvfb is installed)", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-desktop-check-"));
+    const display = `:${200 + Math.floor(Math.random() * 500)}`;
+    const auth = path.join(dir, "Xauthority");
+    const cookie = (await runChild("/usr/bin/mcookie", [])).stdout.trim();
+    expect((await runChild("/usr/bin/xauth", ["-q", "-f", auth, "add", display, ".", cookie])).status).toBe(0);
+    const xvfb = spawn("/usr/bin/Xvfb", [display, "-screen", "0", `${AGENT_DISPLAY_SIZE}x24`, "-nolisten", "tcp", "-auth", auth, "-noreset"], { stdio: "ignore" });
+    let client: ReturnType<typeof spawn> | undefined;
+    try {
+      const sock = `/tmp/.X11-unix/X${display.slice(1)}`;
+      for (let i = 0; i < 100 && !existsSync(sock); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+      writeFileSync(path.join(dir, "check"), desktopCheckScript());
+      const env = { ...process.env, DISPLAY: display, XAUTHORITY: auth };
+      const black = await runChild("python3", ["-I", path.join(dir, "check"), "--wait", "1"], { env, timeout: 20_000 });
+      expect(black.status).toBe(1);
+      expect(black.stdout.trim()).toBe(`windows=0 viewable=0 nonblack=0 size=${AGENT_DISPLAY_SIZE}`);
+      // Error level in the journal (systemd reads the <3> prefix), naming the display.
+      expect(black.stderr).toContain(`<3>cmux-agent-desktop-check: display ${display} shows a black screen`);
+      // A client maps one white 400x300 window: the X11 helpers of the check, then CreateWindow and MapWindow.
+      const mapWindow = `${desktopCheckScript().split("\ndef connect():")[0].replace(/^#!.*\n/, "")}
+number = os.environ["DISPLAY"].split(":", 1)[1]
+an, ad = cookie(number)
+s = socket.socket(socket.AF_UNIX); s.connect("/tmp/.X11-unix/X" + number)
+s.sendall(struct.pack("<BxHHHHxx", 0x6C, 11, 0, len(an), len(ad)) + pad(an) + pad(ad))
+head = recv(s, 8); body = recv(s, 4 * struct.unpack_from("<H", head, 6)[0])
+vendor = struct.unpack_from("<H", body, 16)[0]
+root = struct.unpack_from("<I", body, 32 + len(pad(b"v" * vendor)) + 8 * body[21])[0]
+wid = struct.unpack_from("<I", body, 4)[0] | 1
+s.sendall(struct.pack("<BBHIIhhHHHHII", 1, 0, 9, wid, root, 50, 50, 400, 300, 0, 1, 0, 2) + struct.pack("<I", 0xFFFFFF))
+s.sendall(struct.pack("<BxHI", 8, 2, wid))
+s.sendall(struct.pack("<BxH", 43, 1)); reply(s)
+print("mapped", flush=True)
+sys.stdin.read()
+`;
+      writeFileSync(path.join(dir, "window"), mapWindow);
+      client = spawn("python3", ["-I", path.join(dir, "window")], { env, stdio: ["pipe", "pipe", "inherit"] });
+      await new Promise<void>((resolve) => client!.stdout!.once("data", () => resolve()));
+      const lit = await runChild("python3", ["-I", path.join(dir, "check"), "--wait", "5"], { env, timeout: 20_000 });
+      expect(lit.stderr).toBe("");
+      expect(lit.status).toBe(0);
+      expect(lit.stdout).toMatch(new RegExp(`^windows=1 viewable=1 nonblack=[1-9]\\d* size=${AGENT_DISPLAY_SIZE}\\n$`));
+    } finally {
+      client?.kill();
+      xvfb.kill();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe("desktop (cmux.rd/1 on the agent display over the owner's Native link, service desktop)", () => {
     const rd = rdLock.programs.find((p) => p.name === "cmux-rd")!;
     const hostBin = `${storeEntry(rd.sha256)}/bin/cmux-rd`;
@@ -425,7 +789,7 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
       expect(RD_PEER_UID).toBe(DEVBOX_WORK_UID);
       // ExecStart is the start script, which execs exactly this host command (rdStartScript).
       expect(unit).toContain(`\nExecStart=${RD_START_SCRIPT}\n`);
-      expect(rdStartScript(hostBin)).toContain(`exec '${hostBin}' host --listen-systemd --peer-uid ${DEVBOX_WORK_UID} --display :99 --xauthority ${RD_XAUTHORITY} --codec openh264\n`);
+      expect(rdStartScript(hostBin)).toContain(`exec '${hostBin}' host --listen-systemd --peer-uid ${DEVBOX_WORK_UID} --display :99 --xauthority ${RD_XAUTHORITY} --codec openh264 --link-stun ${RD_LINK_STUN}\n`);
       // The cookie copy lives in the host's own runtime dir, not in the socket dir the work user can traverse.
       expect(RD_HOST_DIR).toBe("/run/cmux-rd-host");
       expect(RD_XAUTHORITY).toBe("/run/cmux-rd-host/Xauthority-99");
@@ -441,6 +805,8 @@ describe("cmux VM agent tools (bead cx-h8n)", () => {
       expect(deps).toEqual([
         `BindsTo=${DISPLAY_UNIT}`,
         `Wants=${RD_OPENH264_UNIT}`,
+        // The person's desktop on the display, wanted and not waited for (ask-da398bba67).
+        `Wants=${DESKTOP_SESSION_UNIT}`,
         `After=${RD_OPENH264_UNIT} ${RD_SOCKET_UNIT}`,
         `Requires=${RD_SOCKET_UNIT}`,
       ]);
@@ -521,7 +887,7 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(pid).toBe(String(r.pid));
       expect(listenPid).toBe(String(r.pid));
       expect(listenFds).toBe("1");
-      expect(argv.join(" ")).toBe(`host --listen-systemd --peer-uid ${DEVBOX_WORK_UID} --display :99 --xauthority ${RD_XAUTHORITY} --codec openh264`);
+      expect(argv.join(" ")).toBe(`host --listen-systemd --peer-uid ${DEVBOX_WORK_UID} --display :99 --xauthority ${RD_XAUTHORITY} --codec openh264 --link-stun ${RD_LINK_STUN}`);
       // The stub never accepted: the connection is still open (the real host would serve it).
       expect(r.clients).toEqual(["open"]);
     });
@@ -557,7 +923,7 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
 
     test("OpenH264 is its own oneshot unit as cmux-rd, first start only, the only cmux-rd unit with network families", () => {
       const unit = rdOpenh264Unit(hostBin);
-      expect(unit).toContain(`ExecStart=${hostBin} openh264-install\n`);
+      expect(unit).toContain(`ExecStart=/bin/sh -c '${rdOpenh264InstallCommand(hostBin)}'\n`);
       expect(unit).toContain("ConditionPathExists=!/var/lib/cmux-rd/openh264-installed\n");
       expect(unit).toContain("ExecStartPost=/usr/bin/touch /var/lib/cmux-rd/openh264-installed\n");
       expect(unit).toContain("Type=oneshot\n");
@@ -566,6 +932,39 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(unit).toContain("\nCapabilityBoundingSet=\n");
       expect(unit).toContain("\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n");
       expect(unit).not.toContain("[Install]");
+    });
+
+    // Roll 48852573583: the first start's one download from Cisco failed (exit-code) and the host never started.
+    // Cisco's license covers only a binary each machine downloads from Cisco, so it cannot be baked: the unit retries.
+    test("OpenH264 install retries a failed download, bounded (three tries, backoff, one start timeout that covers them)", async () => {
+      const unit = rdOpenh264Unit(hostBin);
+      const command = rdOpenh264InstallCommand(hostBin);
+      // systemd expands $ and % in ExecStart, and the command sits in single quotes.
+      expect(command).not.toMatch(/[$%']/);
+      expect(command.split(`${hostBin} openh264-install`).length - 1).toBe(3);
+      expect(command).toContain("sleep 5");
+      expect(command).toContain("sleep 15");
+      // Three tries of at most 30 s connect plus reads, and the sleeps, fit the start timeout; the probe waits it out.
+      expect(RD_OPENH264_START_TIMEOUT_S).toBeGreaterThanOrEqual(200);
+      expect(unit).toContain(`TimeoutStartSec=${RD_OPENH264_START_TIMEOUT_S}\n`);
+      expect(rdActivateCommand()).toContain(`seq 1 ${(RD_OPENH264_START_TIMEOUT_S + 10) * 5}`);
+      const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-rd-openh264-"));
+      try {
+        const count = path.join(dir, "count");
+        const stub = path.join(dir, "cmux-rd");
+        // Fails its first `fails` calls, then succeeds; counts every call.
+        writeFileSync(stub, `#!/bin/sh\nn=$(($(cat ${count} 2>/dev/null || echo 0) + 1)); echo $n > ${count}\n[ "$n" -gt "$(cat ${count}.fails)" ]\n`);
+        chmodSync(stub, 0o755);
+        for (const [fails, status, calls] of [[0, 0, 1], [2, 0, 3], [5, 1, 3]] as const) {
+          rmSync(count, { force: true });
+          writeFileSync(`${count}.fails`, String(fails));
+          const r = await runChild("sh", ["-c", rdOpenh264InstallCommand(stub, [0, 0])], { timeout: 20_000 });
+          expect([fails, r.status]).toEqual([fails, status]);
+          expect([fails, readFileSync(count, "utf8").trim()]).toEqual([fails, String(calls)]);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     test("ExecStartPre: root never opens the agent's cookie; it is read as cmux (no groups, no caps), regular files only, size-capped", async () => {
@@ -673,6 +1072,11 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(read).toBeLessThan(activate.indexOf('kill "$held"'));
       // The host is started by a connection as the work user, the link receiver's uid; another user is refused.
       expect(rdActivateCommand()).toContain(`setpriv --reuid=cmux --regid=cmux --init-groups python3`);
+      // A failed host start names the OpenH264 first-start unit's state and its last journal lines (roll 48852573583
+      // failed on "unit failed" with no reason in the step log).
+      expect(activate).toContain("rd-openh264=$(systemctl is-active cmux-agent-rd-openh264.service)");
+      expect(activate).toContain("journalctl -u cmux-agent-rd-openh264.service");
+      expect(activate).toContain("journalctl -u cmux-agent-rd.service");
       expect(rdOtherUserCommand()).toContain("setpriv --reuid=nobody --regid=nogroup --clear-groups python3");
       const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-rd-connect-"));
       try {
@@ -725,15 +1129,127 @@ describe("refusedFirstUsePackages", () => {
     expect(refusedFirstUsePackages(lock, false)).toEqual(all);
   });
 
-  test("with agent tools, the browser closure the bake installs is not refused, the rest still is", () => {
+  test("with agent tools, the browser and display-wm closures the bake installs are not refused, the rest still is", () => {
     const refused = refusedFirstUsePackages(lock, true);
-    for (const name of Object.keys(closures.browser)) expect(refused).not.toContain(name);
+    for (const name of [...Object.keys(closures.browser), ...Object.keys(closures["display-wm"])]) expect(refused).not.toContain(name);
     // The layered bake's agents layer failed on this one: browser and display-wm both carry it.
     expect(closures.browser.fontconfig).toBeDefined();
     expect(closures["display-wm"].fontconfig).toBeDefined();
     expect(refused).not.toContain("fontconfig");
-    expect(refused).toContain("openbox");
+    // The desktop session's window manager and terminal are baked with the agent tools.
+    expect(refused).not.toContain("openbox");
+    expect(refused).not.toContain("xterm");
     expect(refused).toContain("ffmpeg");
-    expect(refused).toEqual(all.filter((name) => !(name in closures.browser)));
+    expect(refused).toEqual(all.filter((name) => !(name in closures.browser) && !(name in closures["display-wm"])));
+  });
+});
+
+describe("browserStallDiagnosticsCommand", () => {
+  test("parses as shell, times a fresh Chrome start, and prints only the host env values it names", async () => {
+    const command = browserStallDiagnosticsCommand();
+    expect((await runChild("bash", ["-n", "-c", command], { timeout: 20_000 })).status).toBe(0);
+    expect(command).toContain("chrome-start-ms=");
+    expect(command).toContain("/proc/pressure/");
+    const env = "DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=ghp_secret\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n";
+    const sed = /sed -E '([^']+)'/.exec(command)?.[1] ?? "";
+    const out = (await runChild("sed", ["-E", sed], { input: env, timeout: 20_000 })).stdout;
+    expect(out).toBe("DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=(set)\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n");
+  });
+});
+
+describe("browserWarmCommand", () => {
+  test("parses as shell, reads Chrome's tree and the fonts once, bounded, and never fails the probe", async () => {
+    const command = browserWarmCommand();
+    expect((await runChild("bash", ["-n", "-c", command], { timeout: 20_000 })).status).toBe(0);
+    expect(command).toContain("CMUX_BROWSER_HOST_CHROMIUM=");
+    expect(command).toContain("timeout 120 find");
+    expect(command).toContain("/usr/share/fonts");
+    const noDaemon = command.replace("pgrep -f 'cmux-tui server [s]tart'", "pgrep -f no-such-process-xyz");
+    expect((await runChild("bash", ["-c", noDaemon], { timeout: 20_000 })).status).toBe(0);
+  });
+});
+
+describe("image tools (bc, browser on PATH)", () => {
+  test("the agents layer does not run cmux: this lock's cmux-tui arrives in the app layer (roll 46228478948)", async () => {
+    const m = await import("../scripts/cmux-vm-image/agent-tools");
+    const link = m.agentToolsLinkCommand("/opt/x/chrome");
+    expect(link).not.toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux &&`);
+    expect(link).not.toContain(`test -x ${m.AGENT_TOOLS_BIN}/cmux;`);
+    const check = m.agentToolsCmuxCheckCommand();
+    expect(check).toContain(`${m.AGENT_TOOLS_BIN}/cmux --version`);
+    expect(check).toContain("agent-tools-cmux: check failed: cmux --version");
+    await bashSyntax(check);
+    const bake = readFileSync(new URL("../scripts/cmux-vm-image/bake.ts", import.meta.url), "utf8");
+    const app = bake.slice(bake.indexOf("await wireCmuxTui(ctx);\n  if (ctx.options.agentTools) await checkAgentToolsCmux(ctx);"));
+    expect(app.length).toBeLessThan(bake.length);
+  });
+
+  test("the profile exports the baked browser and the bake links and runs it headless", async () => {
+    const m = await import("../scripts/cmux-vm-image/agent-tools");
+    expect(m.agentToolsProfileScript("/opt/x/chrome")).toContain("export CHROME_BIN=/opt/x/chrome");
+    expect(m.agentToolsProfileScript()).not.toContain("CHROME_BIN");
+    const cmd = m.browserLinkCommand("/opt/x/chrome");
+    for (const l of m.BROWSER_LINKS) expect(cmd).toContain(l);
+    expect(cmd).toContain("--headless=new");
+    expect(m.imageToolsSmokeCommand()).toContain("bc");
+  });
+});
+
+describe("the probe asks a slow clone's daemon for its workspace again (roll 46100096471)", () => {
+  test("the workspace ask is show-or-create, so a second try is safe", () => {
+    expect(DAEMON_TERMINAL_TRIES).toBe(2);
+    const cmd = workspaceEnsureCommand("/x/cmux-tui --session cloud");
+    expect(cmd).toMatch(/^\/x\/cmux-tui --session cloud workspace name:\S+ show >\/dev\/null 2>&1 \|\| \/x\/cmux-tui --session cloud workspace create --name \S+ >\/dev\/null && echo ok$/);
+  });
+
+  test("a stalled daemon's machine is read without the daemon's socket", async () => {
+    const cmd = stallEvidenceCommand();
+    expect(cmd).not.toContain("cmux-tui --session");
+    for (const part of ["/proc/loadavg", "/proc/pressure/$r", "--sort=-pcpu", "cmux-tui server [s]tart"]) expect(cmd).toContain(part);
+    const out = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
+      const child = spawn("bash", ["-c", cmd]);
+      let stdout = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.on("close", (code) => resolve({ code, stdout }));
+    });
+    expect(out.code).toBe(0);
+    expect(out.stdout).toMatch(/^uptime: \S+s load: /);
+    expect(out.stdout).toMatch(/daemon(: no cmux-tui server process| \d+ threads: )/);
+  });
+});
+
+describe("a failing agent-tools-link check names itself (rolls 46227523819, 46228478948: status 1, stderr empty)", () => {
+  test("a silent test failure prints its label and the diagnostic, and stops the chain", async () => {
+    const cmd = [namedCheck("agent-tools-link", "units not running", "! true", "echo saw-active"), "echo after"].join(" && ");
+    const r = await runChild("sh", ["-c", cmd], { timeout: 20_000 });
+    expect(r.status).toBe(1);
+    expect(r.stdout).not.toContain("after");
+    expect(r.stderr).toContain("agent-tools-link: check failed: units not running");
+    expect(r.stderr).toContain("saw-active");
+  });
+  test("a passing check prints nothing extra, and every link check is named", async () => {
+    const r = await runChild("sh", ["-c", `${namedCheck("s", "ok", "true", "echo no")} && echo after`], { timeout: 20_000 });
+    expect(r.status).toBe(0);
+    expect(r.stdout.trim()).toBe("after");
+    expect(r.stderr).toBe("");
+    const link = agentToolsLinkCommand("/opt/x/chrome");
+    for (const label of ["browser link and headless run", "cmux-cua executable", "display and cua units not running at bake"])
+      expect(link).toContain(`agent-tools-link: check failed: ${label}`);
+    await bashSyntax(link);
+  });
+});
+
+describe("agent tools probe guest evidence", () => {
+  test("reads load, pressure, processes and every recent daemon.log, and parses as bash", async () => {
+    const cmd = guestEvidenceCommand();
+    for (const part of ["/proc/loadavg", "/proc/pressure/", "--sort=-time", "-name daemon.log", "/tmp/cmux-agent-tools-probe", "journalctl"]) expect(cmd).toContain(part);
+    await bashSyntax(`{ ${cmd}; } 2>&1`);
+  });
+
+  test("is read from the candidate and the live clone before each is deleted", () => {
+    const source = readSource(new URL("../scripts/cmux-vm-image/agent-tools-probe.ts", import.meta.url), "utf8");
+    expect(source).toContain("await guestEvidence(created.vm, outDir);\n      await deleteVm(created.vm");
+    expect(source).toContain("await guestEvidence(vm, options.outDir);\n    if (!options.vmId) await deleteVm(vm");
   });
 });

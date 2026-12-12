@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-04",
+  "row": "app_lines",
+  "allow": 12,
+  "why": "Replays the Mac half of the iPhone site-data hand-off (cmux#58953, cmux#59717) that cmux#73277 rolled back. The exporter and its rules are in CmuxNextMobileHost (MobileSiteDataExporter) and CmuxNextMobile (MobileHostSupervisor+SiteData); the App keeps only the one read function (an extension of MobileSiteDataExporter, so the AppServices type does not grow) in AppServices+Cloud.swift that needs App-only types (locateTab, TabContentCache.existingBrowser, BrowserTabService.isIncognitoTab, AgentBrowserProfile). CmuxNextMobileHost is a service target and may not import CmuxNextBrowser (ui), so the page lookup cannot move there.",
+  "author": "claude session for azooz2003-bit (Mac site-data hand-off replay)",
+  "owner": "azooz2003-bit (moves the closure when the Cloud folder leaves CmuxNextApp, the destination map's Cloud row)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 365d8c05c859b58c1bc8c2599bb849d83ac968a8",
+  "expiry": "2027-03-04",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

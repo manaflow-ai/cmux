@@ -10,13 +10,11 @@ import CmuxNextHomeModel
 import CmuxNextHomeEngine
 import Observation
 
-/// The Home top page, two columns: MessagesLab's conversation list
-/// (`HomeSidebarView` over `HomeSidebarSource`: search, the pinned grid with
-/// the Chiefs, then conversations newest first) on the left, and the chosen conversation's native transcript
-/// (`HomeHostView`, MessagesLab's code) on the right. The page opens on the
-/// Chief conversation when there is one, else on the newest conversation.
-/// The store's home workspace and its chief tab stay as they are (other
-/// clients read them); this page reads the same store.
+/// The Home top page, two columns: MessagesLab's conversation list (`HomeSidebarView` over
+/// `HomeSidebarSource`: search, the pinned grid with the Chiefs, then conversations newest first) on the left,
+/// and the chosen conversation's native transcript (`HomeHostView`, MessagesLab's code) on the right. The page
+/// opens on the Chief conversation when there is one, else on the newest conversation. The store's home
+/// workspace and its chief tab stay as they are (other clients read them); this page reads the same store.
 @MainActor
 final class TopHomePageView: NSView {
     private weak var services: AppServices?
@@ -30,6 +28,9 @@ final class TopHomePageView: NSView {
     var lines: [HomeConversationLine] { rows.homeLines }
     private(set) var host: HomeHostView?
     private(set) var shown: ConversationID?
+    private lazy var chats = HomeChatStack<ConversationID, HomeHostView>(column: transcriptColumn)
+    /// New Chief's create is running: another click waits for it (one Chief per click, not per bounce).
+    private var creatingChief = false
     /// The New Message page (Messages' New Message: a page, not a sheet).
     /// Kept while hidden when the person typed something, with its row in the list.
     private(set) var newMessage: HomeNewMessageView?
@@ -45,6 +46,7 @@ final class TopHomePageView: NSView {
     /// What the person picked is never this, so it is never taken off them: ``show(_:)`` clears it
     /// and only the two observations that open one themselves set it again.
     private(set) var followedChief: String?
+    private let launchHost = FirstFrameHold() // the first conversation's host (~90 ms on main): after the launch's first frame
     private var accountObservation: Task<Void, Never>?
     private var requestsObservation: Task<Void, Never>?
     private var unreadColorObservation: Task<Void, Never>?
@@ -54,6 +56,8 @@ final class TopHomePageView: NSView {
         sidebar = services.home.makeSidebarSource()
         split = HomeSidebarSplitView(sidebar: list, content: transcriptColumn)
         super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         setAccessibilityIdentifier("cmux.topPage.home")
         split.windowKey = windowKey
         split.frame = bounds
@@ -71,12 +75,8 @@ final class TopHomePageView: NSView {
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
     // Each handle here is Sendable and stops from any thread: a release off main cleans up too.
     nonisolated deinit {
-        rowsObservation?.cancel()
-        selectionObservation?.cancel()
-        chiefObservation?.cancel()
-        accountObservation?.cancel()
-        requestsObservation?.cancel()
-        unreadColorObservation?.cancel()
+        let observations = [rowsObservation, selectionObservation, chiefObservation, accountObservation, requestsObservation]
+        for observation in observations + [unreadColorObservation] { observation?.cancel() }
     }
 
     /// Redraws the list after a pin change (`home.togglePin`).
@@ -110,8 +110,8 @@ final class TopHomePageView: NSView {
             sidebar.place(id, at: index)
             self?.list.update(sidebar.model())
         }
-        let home = services.home
-        let registry = services.registry
+        let home = services.home, registry = services.registry
+        list.setDragOut(LinkDragSession.chiefDragOut(services) { [weak home] in home.flatMap(Self.chief) })
         // Mark as Read: the user's unread mark goes, and the read cursor moves to the newest message.
         list.onMarkRead = { id in
             sidebar.setMarkedUnread(false, id)
@@ -129,18 +129,16 @@ final class TopHomePageView: NSView {
                 HomeSidebarView.menuItem(entry.title) { entry.perform(in: registry, window: nil) }
             }
         }
-        // Delete Conversation… and a row's left swipe: asks as Messages does, then takes it off the list
-        // (`home.hideConversation`; a newer message or Show Hidden Conversations lists it again).
-        list.onDelete = { [weak self] id in
+        // Delete Conversation and a row's left swipe: off the list at once, with Undo in its toast
+        // (`home.hideConversation`; a newer message or Show Hidden Conversations lists it again too).
+        list.onDelete = { id in
             guard id != HomeSidebarView.draftRowID, home.homeStore.rows.contains(where: { $0.id == id }) else { return }
-            HomeListActions.confirmDelete(in: self?.window) {
-                _ = registry.perform("home.hideConversation", invocation: ActionInvocation(arguments: ["conversation": .string(id.rawValue)], origin: .user))
-            }
+            _ = registry.perform("home.hideConversation", invocation: ActionInvocation(arguments: ["conversation": .string(id.rawValue)], origin: .user))
         }
         // Search: teammates with no DM yet, under the conversations; choosing one starts the DM.
         list.teammates = { [weak sidebar] query in
-            guard let sidebar else { return [] }
-            return HomeSidebarModel(rows: home.homeStore.rows, pins: sidebar.pins, me: home.homeStore.me?.id, query: query,
+            guard let sidebar, HomeTunables.peopleMessaging.value else { return [] }
+            return HomeSidebarModel(rows: home.visibleHomeRows(home.homeStore.rows), pins: sidebar.pins, me: home.homeStore.me?.id, query: query,
                                     contacts: home.contacts()).people
         }
         list.onStartTeammate = { [weak self] person in
@@ -170,14 +168,11 @@ final class TopHomePageView: NSView {
             // (a picture set by a tool or the CLI) reads the rows again, and the pictures with them.
             var picturedRows: [HomeInboxRequest.Response?]?
             var picturedChiefs: Set<String>?
-            // Each Chief's pet character is its avatar when it has none of its own: a new pick redraws the list.
-            for await (all, archived, _, _, _, _, owned, _, _, _, _, _) in ObservationStream({
+            for await (all, _, _, _, _, _, owned, _, _, _, _, _, _) in ObservationStream({
                 (store.rows, home.directory.archivedChiefs, sidebar.query, sidebar.pins, sidebar.unreadMarks, home.chiefFaces,
-                 sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster, home.services.settings?.snapshot.homeChiefPetMascot,
-                 // The team is read after the page opens: its teammates are rows once it lands.
-                 home.directory.teamMembers,
-                 // A rename of a Chief redraws its tile.
-                 home.chiefNames)
+                 sidebar.ownerRows, home.directory.chiefHarnesses, home.chiefRoster,
+                 home.directory.teamMembers, home.chiefNames,
+                 HomeTunables.multipleChiefs.value, HomeTunables.peopleMessaging.value)
             }) {
                 guard let self else { return }
                 let chiefs = Set(all.flatMap { $0.summary.participants.filter(\.isChief).map(\.id.rawValue) })
@@ -190,7 +185,9 @@ final class TopHomePageView: NSView {
                     picturedChiefs = chiefs
                     home.refreshChiefAvatars()
                 }
-                rows = HomeArchivedChiefs(archived, me: store.me?.id).visible(all)
+                rows = home.visibleHomeRows(all)
+                if !HomeTunables.peopleMessaging.value, newMessage != nil { endNewMessage() }
+                chats.keep { id in rows.contains { $0.id == id } }  // a kept chat that left the list goes
                 // A conversation came or went (a lease arrived, a request was accepted): requests may have changed.
                 if Set(all.map(\.id)) != listed { listed = Set(all.map(\.id)); home.requests.refresh() }
                 list.update(sidebar.model())
@@ -233,7 +230,7 @@ final class TopHomePageView: NSView {
         }
         // task-owner: lives as long as this view; event-driven (Observation)
         requestsObservation = Task { [weak self] in
-            for await count in ObservationStream({ home.requests.items.count }) { self?.list.showRequests(count) }
+            for await (count, enabled) in ObservationStream({ (home.requests.items.count, HomeTunables.peopleMessaging.value) }) { self?.list.showRequests(enabled ? count : 0) }
         }
         // task-owner: lives as long as this view; event-driven (Observation). The unread dot is
         // the unread rings' color (`notifications.attention.color`, nil: the notification blue).
@@ -244,13 +241,13 @@ final class TopHomePageView: NSView {
         }
         // task-owner: lives as long as this view; event-driven (Observation)
         selectionObservation = Task { [weak self] in
-            for await pending in ObservationStream({ (home.pendingSelection, store.rows.map(\.id)) }) {
+            for await pending in ObservationStream({ (home.pendingSelection, home.visibleHomeRows(store.rows).map(\.id)) }) {
                 guard let self, let id = pending.0, pending.1.contains(id) else { continue }
                 home.pendingSelection = nil
                 show(id)
                 if opening == id {
                     opening = nil
-                    host?.takeKeyboardOnOpen()
+                    launchHost.runNow(); host?.takeKeyboardOnOpen()
                 }
             }
         }
@@ -270,26 +267,8 @@ final class TopHomePageView: NSView {
         home.homeStore.rows.contains { $0.id == id } && !rows.contains { $0.id == id }
     }
 
-    /// What the Chief observation watches: the preferred Chief and whether this Mac's Chief is the
-    /// choice. The Engine row changes the choice while the preferred Chief stays nil (the cloud
-    /// read has not landed and this Mac's Chief is not listed yet), and the page must reconcile
-    /// what it opened by itself then too, so the choice is part of what it watches.
-    struct ChiefKey: Equatable {
-        var chief: String?
-        var prefersLocal: Bool
-    }
-
-    static func chiefKey(_ home: HomeService) -> ChiefKey {
-        ChiefKey(chief: chief(home), prefersLocal: home.prefersLocalChief)
-    }
-
-    /// What the page does when the preferred Chief changes, and which Chief it follows afterwards.
-    struct ChiefFollowUp: Equatable {
-        /// The conversation to open; nil: what is shown stays.
-        var open: ConversationID?
-        /// The Chief conversation the page opened by itself, which a later Chief replaces. What the
-        /// person picked themselves is never replaced, so it is not this.
-        var followed: String?
+    static func chiefKey(_ home: HomeService) -> HomePageChiefKey {
+        HomePageChiefKey(chief: chief(home), prefersLocal: home.prefersLocalChief)
     }
 
     /// The preferred Chief is now `chief` (``HomeService/defaultChiefConversation``), the page
@@ -297,7 +276,7 @@ final class TopHomePageView: NSView {
     /// transition is under test: the Engine row's switch to This Mac goes through a stretch with no
     /// Chief at all, and the Chief that arrives after it must still open.
     static func followUp(chief: String?, shown: ConversationID?, followed: String?, composing: Bool,
-                         rows: [InboxRow], home: HomeService) -> ChiefFollowUp {
+                         rows: [InboxRow], home: HomeService) -> HomePageChiefFollowUp {
         // Only what the page opened itself is ever replaced: the conversation the person picked
         // stays, and so does the New Message page, which `show(_:)` would leave.
         let mine = !composing && (shown == nil || shown?.rawValue == followed)
@@ -310,16 +289,16 @@ final class TopHomePageView: NSView {
                 // Nothing the row allows is listed, the person is on a conversation of their own,
                 // or the New Message page is up: what is shown stays, rather than leave an empty
                 // window or take the person off what they opened.
-                return ChiefFollowUp(open: nil, followed: followed)
+                return HomePageChiefFollowUp(open: nil, followed: followed)
             }
-            return ChiefFollowUp(open: next, followed: next.rawValue)
+            return HomePageChiefFollowUp(open: next, followed: next.rawValue)
         }
         // Following only what it actually opened: a Chief it left the person alone for is not
         // theirs to be taken off later. Auto makes that sequence ordinary — the person opens the
         // Hosted Chief while this Mac's brain runs, that brain dies so Hosted becomes preferred
         // (nothing opens, they are already there), and its restart must not move them.
-        guard mine else { return ChiefFollowUp(open: nil, followed: followed) }
-        return ChiefFollowUp(open: ConversationID(chief), followed: chief)
+        guard mine else { return HomePageChiefFollowUp(open: nil, followed: followed) }
+        return HomePageChiefFollowUp(open: ConversationID(chief), followed: chief)
     }
 
     /// What the page shows once there is no Chief conversation at all: the first conversation the
@@ -334,7 +313,8 @@ final class TopHomePageView: NSView {
     /// The preferred Chief's conversation, unless Archive Chief hid it (``HomeArchivedChiefs/openable(_:listed:)``).
     static func chief(_ home: HomeService) -> String? {
         HomeArchivedChiefs(home.directory.archivedChiefs, me: home.homeStore.me?.id)
-            .openable(home.defaultChiefConversation, listed: home.homeStore.rows)
+            .openable(home.defaultChiefConversation, listed: home.homeStore.rows,
+                      participants: { home.participants(of: $0).map(\.id) })
     }
 
     /// The shown conversation is one the owner's own inbox does not have:
@@ -382,15 +362,14 @@ final class TopHomePageView: NSView {
             return
         }
         shown = id
-        host?.removeFromSuperview()
-        let view = HomeHostView(services: services, conversation: id.rawValue)
-        view.isHidden = isComposingNewMessage
-        view.frame = transcriptColumn.bounds
-        view.autoresizingMask = [.width, .height]
-        transcriptColumn.addSubview(view)
-        host = view
-        services.home.homeDidOpen(asked: true)
-        if window.map({ ($0.firstResponder === $0 || $0.firstResponder == nil) && !$0.pendingCreationOwnsKeyboard }) ?? true { focusPrimaryInput() } // unasked
+        launchHost.run(after: host == nil ? services.launchReveal.firstFrame : nil) { [weak self] in guard let self, let id = shown, let services = self.services else { return }
+            // The chat left stays made, hidden: switching back to it draws at once (HomeChatStack).
+            host = chats.show(id, hidden: isComposingNewMessage) {
+                DebugTimings.markLaunch("home.page_host_made"); return HomeHostView(services: services, conversation: id.rawValue)
+            }
+            services.home.homeDidOpen(asked: true)
+            if window.map({ ($0.firstResponder === $0 || $0.firstResponder == nil) && !$0.pendingCreationOwnsKeyboard }) ?? true { focusPrimaryInput() } // unasked
+        }
     }
 
     /// The person opened `id` (a click on its row or pinned tile, the shown one too; Return in the
@@ -400,7 +379,7 @@ final class TopHomePageView: NSView {
     func open(_ id: ConversationID) {
         show(id)
         guard shown == id else { return }
-        host?.takeKeyboardOnOpen()
+        launchHost.runNow(); host?.takeKeyboardOnOpen()
     }
 
     /// A conversation the person just started or made (a teammate from search, a sheet): opened
@@ -416,13 +395,13 @@ final class TopHomePageView: NSView {
     }
 
     /// A permalink: its conversation, and its message's thread at its branch (any depth).
-    func show(_ link: HomeDockSelection) { show(ConversationID(link.conversation)); if let m = link.message, let host { HomePageTab.transcript(in: host)?.reveal(message: m) } }
+    func show(_ link: HomeDockSelection) { show(ConversationID(link.conversation)); launchHost.runNow(); if let m = link.message, let host { HomeNativeTranscriptView.first(in: host)?.reveal(message: m) } }
 
     /// Home's primary input (the message box; To: on the New Message page) takes the keyboard:
     /// the message box at once or, while the shown conversation's first page loads, once it exists.
     func focusPrimaryInput() {
         if isComposingNewMessage {
-            if let target = newMessage?.focusTarget { window?.makeFirstResponder(target) }
+            if let target = newMessage?.focusTarget { FocusRoute(.system, "Home's new message field").moveKeyboard(in: window, to: target) }
             return
         }
         host?.takeKeyboardOnOpen()
@@ -436,7 +415,7 @@ final class TopHomePageView: NSView {
     /// transcript column, with the caret in To:. A kept draft comes back as
     /// the person left it.
     func presentNewMessage() {
-        guard let services else { return }
+        guard let services else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
         let page = newMessage ?? makeNewMessage(services)
         if page.superview == nil {
             page.frame = transcriptColumn.bounds
@@ -450,7 +429,7 @@ final class TopHomePageView: NSView {
         list.select(HomeSidebarView.draftRowID)
         page.needsLayout = true
         page.layoutSubtreeIfNeeded()
-        window?.makeFirstResponder(page.focusTarget)
+        FocusRoute(.system, "Home's primary input").moveKeyboard(in: window, to: page.focusTarget)
     }
 
     private func makeNewMessage(_ services: AppServices) -> HomeNewMessageView {
@@ -513,7 +492,7 @@ final class TopHomePageView: NSView {
     // MARK: Sheets
 
     func presentInvite(prefill: String) {
-        guard let services else { return }
+        guard let services else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
         let home = services.home
         let pending = home.homeStore.rows.pendingInvites.map(\.contact)
         let sheet = HomeInviteSheet(prefill: prefill, pending: pending)
@@ -523,7 +502,7 @@ final class TopHomePageView: NSView {
 
     /// Message Requests: Accept opens the conversation; Decline and Block stay silent to the sender.
     func presentRequests() {
-        guard let services else { return }
+        guard let services else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
         let requests = services.home.requests
         let sheet = HomeRequestsSheet(requests: requests.items)
         sheet.onAnswer = { id, answer in await requests.answer(id, answer) }
@@ -531,11 +510,32 @@ final class TopHomePageView: NSView {
         requests.refresh()
     }
 
+    /// The New Chief button, as classic cmux's Chief list (ChiefHomeView.newConversation, #21063): another Chief
+    /// at once, under the next free name ("Chief 2"), its conversation shown with the message box
+    /// focused so the person can ask it something; a refusal says why. New Chief… (the sheet) names
+    /// one first.
+    func startChiefConversation() {
+        guard !creatingChief, let services else { return }; guard HomeTunables.multipleChiefs.value else { return services.registry.refuse(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
+        let home = services.home, registry = services.registry
+        // The names the list shows (records and pending renames) and the Chief rows' titles.
+        let taken = Set(home.chiefNames.values).union(home.homeStore.rows.filter { $0.kind == .chief }.map(\.title))
+        creatingChief = true
+        // task-owner: one create; ends with the owner's answer
+        Task { [weak self] in
+            let outcome = await home.createChief(named: HomeChiefName.next(taken: taken))
+            self?.creatingChief = false
+            guard case .opened(let id) = outcome else { return registry.refuse(outcome.message ?? "") }
+            // Its message box takes the keyboard when it shows: now when listed, else once the inbox lists it.
+            self?.openWhenListed(id)
+        }
+    }
+
     func presentNewChief() {
-        guard let services else { return }
-        let home = services.home
-        let sheet = HomeNewChiefSheet()
+        guard let services else { return }; guard HomeTunables.multipleChiefs.value else { return services.registry.refuse(HomeMessagingPolicy.multipleChiefsDisabledMessage) }
+        let home = services.home, sheet = HomeNewChiefSheet()
         sheet.onCreate = { name, backend in await home.createChief(named: name, backend: backend) }
+        sheet.onCreateOnMachine = HomeMachineChiefStart(cli: services.bundledCLI, auth: services.cloud.auth, socket: { [weak services] in await services?.machines.local.connection?.endpoint?.socketPath }).create(opened: { [weak home] in home?.pendingSelection = $0 })
+        sheet.onCreateOnThisMac = { name, backend in await home.createChief(named: name, backend: backend, onThisMac: true) }
         present(sheet)
     }
 
@@ -543,7 +543,7 @@ final class TopHomePageView: NSView {
     /// Leave, each through `HomeService.groupActions` (Leave through its action, which asks first).
     /// It follows the conversation while it shows.
     func presentGroupInfo(_ id: ConversationID) {
-        guard let services, let window else { return }
+        guard let services, let window else { return }; guard HomeTunables.peopleMessaging.value else { return services.registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
         let actions = services.home.groupActions
         guard let info = actions.info(id) else { return services.registry.refuse(HomeGroupOutcome.unknownConversation.message ?? "") }
         let registry = services.registry
@@ -561,7 +561,7 @@ final class TopHomePageView: NSView {
         let sheet = HomeGroupInfoSheet(model: model, colors: performWithTheme { HomeGroupInfoColors.resolve() })
         // task-owner: lives while the sheet shows; event-driven (Observation): members, name and mute as the owner says
         let watch = Task { [weak sheet] in
-            for await info in ObservationStream({ actions.info(id) }) {
+            for await info in ObservationStream({ HomeTunables.peopleMessaging.value ? actions.info(id) : nil }) {
                 guard let info else { sheet?.close(); return }
                 model.update(info: info, addable: actions.addable(to: id))
             }

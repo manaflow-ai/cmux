@@ -14,8 +14,6 @@ name: macOS cross-compile parity
 # A difference fails the run. It publishes nothing and holds no credentials.
 
 on:
-  schedule:
-    - cron: "17 6 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -24,9 +22,21 @@ concurrency:
 
 permissions: {}
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: macos-cross-parity
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # The Mac reference: the build job of cmux-tui artifacts with the Mac builder.
   mac-build:
+    needs: ci-infra-overlay
     permissions:
       contents: read
       id-token: write
@@ -35,6 +45,8 @@ jobs:
     with:
       version: 0.0.0-r2.sha-${{ github.sha }}
       package_npm: false
+      # A parity check, never shipped: a same-tree leg reuses the stored result.
+      reuse_by_tree: true
       package_pypi: false
       include_windows: false
       target_set: macos
@@ -43,18 +55,26 @@ jobs:
   linux-build:
     name: build on Linux and compare (no Apple SDK)
     needs: [mac-build]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER_DARWIN_CROSS || !startsWith(vars.LINUX_RUNNER, 'blacksmith-') && vars.LINUX_RUNNER || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}
-    timeout-minutes: 60
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-build-l' }} # the build VM label: cmux-need-l started no job in 24 h on 2026-12-12 (tests/test_macos_cross_parity_route.py)
+    # Cold, this job builds both macOS targets one after the other: on cmux-need-l (LINUX_RUNNER_DARWIN_CROSS)
+    # run 44985475776 took 1934 s for aarch64-apple-darwin alone and was cancelled at 60 min mid x86_64. 90 fits two cold targets.
+    timeout-minutes: 90
     permissions:
       contents: read
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_SERVER_RELEASE_KEYS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Unit-test the parity verdict and the stub tools
         run: |
           python3 tests/test_ci_macho_parity.py
@@ -63,10 +83,22 @@ jobs:
       - name: Init ghostty submodule
         run: git submodule update --init --depth 1 ghostty-next
 
+      # The apt LLVM 19 stays for what the system packages bring (lld's libxml2); the build uses LLVM 21 below.
       - name: Install LLVM 19 (clang, ld64.lld, llvm tools)
+        run: bash scripts/ci/apt-ensure.sh clang-19 lld-19 llvm-19
+
+      # Ubuntu 24.04's clang 19.1.1 left 10 _aws_lc_0_47_0_* functions (SHA1_Init, MD5_Init, ...) exported in
+      # cmux-tui-acpmux that Apple clang 21 inlines at -Oz and dead-strips, so exported_symbols failed (run
+      # 48705444087, job 149741647929). LLVM 21 inlines them as Apple's does. The runners have no sudo, so the
+      # pinned LLVM 21.1.8 slim tree comes from the CI cache bucket into the job's temp dir, checked against
+      # scripts/ci/llvm-toolchain.pin (scripts/ci/llvm-r2.sh; cmux-next-fast-tier-seed.yml seeds it). A miss fails:
+      # nothing is downloaded from a third-party host here.
+      - name: Fetch the pinned LLVM 21 (CI cache bucket, checksum-verified)
+        timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 llvm-19
+          set -euo pipefail
+          bin="$(bash scripts/ci/llvm-r2.sh fetch "$RUNNER_TEMP/llvm" | tail -1)"
+          { echo "LLVM_BIN=$bin"; echo "LLVM_VERSION=21"; } >> "$GITHUB_ENV"
 
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
@@ -80,6 +112,10 @@ jobs:
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
         with:
           version: ${{ steps.ghostty-zig-version.outputs.version }}
+          # Its own cache saves a new entry per run; zig-global-cache keys it stably.
+          use-cache: false
+      - name: Restore the Zig global cache (feat-cmux-next pushes save it)
+        uses: ./.github/actions/zig-global-cache
 
       - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
         uses: ./.github/actions/ghostty-zig-packages
@@ -92,11 +128,18 @@ jobs:
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Download the Mac-built references
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: "*-apple-darwin"
           path: ${{ runner.temp }}/macos-cross/ref
           merge-multiple: true
+
+      # cmux-tailnet's build.rs builds libtailscale with this Go (cmux-tui-build-package.yml pins the same).
+      - name: Install Go for the embedded tailnet archive
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: cmux-tui/crates/cmux-tailnet/go-version
+          cache: false
 
       - name: Build on Linux (no Apple SDK)
         run: |
@@ -104,9 +147,11 @@ jobs:
           sdk="$(./scripts/ci/macos-cross.sh ref-sdk "$RUNNER_TEMP/macos-cross/ref/cmux-tui-app-host-aarch64-apple-darwin")"
           ./scripts/ci/macos-cross.sh toolchain "$sdk"
           ghostty="$(git -C ghostty-next rev-parse HEAD)"
-          ./scripts/ci/macos-cross.sh hosts "$GITHUB_SHA" "$ghostty"
+          # all: the package build's own pass (cmux-tui-build-package.yml), every cargo invocation of a target at once in
+          # its own target dir (cargo-groups.sh). hosts then bins ran them one at a time: with codegen-units 1 the slowest
+          # crate's last unit holds one core while the rest wait (run 44985475776: bins 1934 s for aarch64 alone).
+          ./scripts/ci/macos-cross.sh all "$GITHUB_SHA" "$ghostty" "0.0.0-r2.sha-$GITHUB_SHA"
           ./scripts/ci/macos-cross.sh vt
-          ./scripts/ci/macos-cross.sh bins "$GITHUB_SHA" "$ghostty" "0.0.0-r2.sha-$GITHUB_SHA"
 
       - name: Compare with the Mac builds
         run: |
@@ -126,7 +171,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-cross-parity
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           path: ${{ runner.temp }}/macos-cross/reports/
           if-no-files-found: warn
 
@@ -137,17 +182,17 @@ jobs:
           name: macos-cross-binaries
           path: ${{ runner.temp }}/macos-cross/linux/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
   runtime-x86_64:
     name: run-time check (x86_64 under Rosetta)
     needs: [linux-build]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -169,18 +214,24 @@ jobs:
           /usr/bin/arch -x86_64 /usr/bin/uname -m | grep -qx x86_64
 
       - name: Download the Linux-built macOS binaries
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: macos-cross-binaries
           path: ${{ runner.temp }}/linux
 
       - name: Download the Mac-built references
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: "*-x86_64-apple-darwin"
           path: ${{ runner.temp }}/mac
           merge-multiple: true
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Run the Linux-built binaries beside the Mac-built ones
         run: |
           set -o pipefail

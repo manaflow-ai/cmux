@@ -38,6 +38,9 @@ binds to your cmux workspace, or to the focused workspace outside cmux.
   for every tab in the workspace without attaching or waking it; `list({ all: true })` adds the
   user's tabs in other workspaces and windows (with `workspace`), and
   `use(id)` takes any of them; `use(id)` and `get(id)` return a `Page`.
+  A tab the person links (`cmux-nightly://tab/tab_…`) is `use(link)` or `use("tab_…")`:
+  the app's tabs list in a session opened with `engine: "cef"` (or `webkit`), never in a
+  headless one.
   `content({ urls, format })` loads URLs in background tabs and returns
   `[{ url, title, status, content }]` (`format`: `text`, `markdown`,
   `html`, `snapshot`) without changing the current tab.
@@ -61,6 +64,20 @@ binds to your cmux workspace, or to the focused workspace outside cmux.
   in milliseconds (default `30000`, `0` disables it). Both must be finite and
   nonnegative. For UI changes, inspect this evidence before reporting
   completion; page load alone does not prove the UI works.
+- `verifyFlow(portOrUrl, steps, { timeout: 5000 })`: before you say a UI
+  change is done, click through it and attach the proof. Steps run in order
+  in a background tab: `{ open: "/path" }`, `{ click: "text=Save" }` (any
+  locator selector), `{ type: "#name", text: "Ada" }`, `{ expect: "Saved" }`
+  (visible text; `in: "#out"` scopes it). Each may carry `note`, its one line.
+  A flow that does not start with `open` opens the target first. Every step
+  gets a JPEG (a step whose page can't be drawn fails); the first failure
+  skips the rest. `timeout` bounds each step, and page loads too when given
+  (otherwise a load gets 30 s). It returns
+  `{ passed, url, error?, steps: [{ n, line, ok, skipped?, error?, screenshot }] }`
+  (`url` is the last page the flow reached)
+  and prints PASS or FAIL per step; the chat draws it as a walkthrough under
+  your final message. No server on the port fails with "No dev server answers
+  at …". At most 12 steps; the newest 96 screenshots are kept.
 - `fetch(url, init)`: standard fetch with the current tab's cookies
   (`credentials: "same-origin"` or `"omit"` to send fewer); bodies over
   64 MiB fail, download those in a tab.
@@ -82,7 +99,10 @@ binds to your cmux workspace, or to the focused workspace outside cmux.
   claimed keeps its own; `null` clears one; a proxy applies to tabs opened afterwards, in a private
   profile without your cookies); `incognito: true` opens every later tab in a store that keeps
   nothing (one way). `tabs.open(url, { incognito: true })` opens one such tab: no cookie of your
-  profile, no history, never kept; `tabs.list()` marks it `incognito`. `storageState({ path })`
+  profile, no history, never kept; `tabs.list()` marks it `incognito`. In the cmux app the
+  session's incognito tabs share one in-memory store of their own, in a background incognito
+  workspace of the session's (no focus changes), and that workspace and store go when the
+  session ends; on the app `configure` takes `incognito` alone. `storageState({ path })`
   and `setStorageState(stateOrPath)` save and restore cookies and
   localStorage (Playwright's format); a save covers the current tab's site
   only, `{ all: true }` the whole profile, `{ urls }` those URLs. `downloads()` lists downloads.

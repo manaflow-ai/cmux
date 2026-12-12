@@ -133,6 +133,47 @@ expect_env "$current_developer" "$log"
 [[ "$(cat "$xcode_select_log")" == "-s $current_developer" ]] \
   || fail "xcode-select was not pointed at the pinned developer dir" "$xcode_select_log"
 
+# 1a. The required SDK major is a minimum for a Swift build: a pinned Xcode 27
+#     with SDK 27 passes a workflow that still requires 26 (nightly run
+#     45956456120 failed here on Xcode 27.2), and the ceiling still applies.
+log="$tmp_dir/pinned-newer-sdk.log"
+run_select "$log" CMUX_CI_XCODE_APP="$apps_dir/Xcode_27.0.app" CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=26 \
+  || fail "a pinned Xcode with a newer SDK major should select" "$log"
+expect_env "$future_developer" "$log"
+: > "$env_file"
+log="$tmp_dir/pinned-newer-sdk-ceiling.log"
+if run_select "$log" CMUX_CI_XCODE_APP="$apps_dir/Xcode_27.0.app" CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=26 CMUX_CI_MAX_MACOS_SDK_MAJOR=26; then
+  fail "the SDK ceiling should still refuse SDK 27" "$log"
+fi
+grep -Fq "maximum major is 26" "$log" || fail "the ceiling refusal was not reported" "$log"
+: > "$env_file"
+#     A below-floor opt-out keeps the exact match.
+log="$tmp_dir/pinned-helper-exact.log"
+if run_select "$log" CMUX_CI_XCODE_APP="$apps_dir/Xcode_26.2.app" CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=15 CMUX_CI_XCODE_ALLOW_BELOW_FLOOR=1; then
+  fail "the helper's SDK 15 requirement should refuse SDK 26" "$log"
+fi
+grep -Fq "required major is 15" "$log" || fail "the helper exact-match refusal was not reported" "$log"
+: > "$env_file"
+: > "$xcode_select_log"
+
+# 1b. An Xcode older than the pool pin (macOS 26.1 pins 26.2) stops at once with one error naming both: cmux#74123
+#     broke the NIGHTLY Release compile and #74055's package test failed, on fleet Macs defaulting to different Xcodes.
+#     CMUX_CI_ALLOW_OFF_POOL_PIN=1 is the opt-out for a job that needs the older Xcode on purpose.
+older_pool_developer="$(make_xcode Xcode_26.1.app 26.1 26.1)"
+log="$tmp_dir/older-than-pool.log"
+if run_select "$log" CMUX_CI_XCODE_APP="$apps_dir/Xcode_26.1.app"; then
+  fail "an Xcode older than the pool pin should fail" "$log"
+fi
+expect_one_error "$log" "selected Xcode 26.1 ($older_pool_developer) on runner "
+grep -Fq "older than the Xcode 26.2 that scripts/ci/xcode-pins.txt pins for macOS 26" "$log" \
+  || fail "the older-than-pin error did not name the pool pin" "$log"
+log="$tmp_dir/older-than-pool-optout.log"
+run_select "$log" CMUX_CI_XCODE_APP="$apps_dir/Xcode_26.1.app" CMUX_CI_ALLOW_OFF_POOL_PIN=1 \
+  || fail "CMUX_CI_ALLOW_OFF_POOL_PIN=1 should let an older Xcode select" "$log"
+grep -Fq "::warning::" "$log" || fail "the opt-out should still warn" "$log"
+: > "$env_file"
+: > "$xcode_select_log"
+
 # 2. Shared-machine workloads keep the host-global selector untouched.
 log="$tmp_dir/skip.log"
 run_select "$log" CMUX_CI_DEVELOPER_DIR="$current_developer" CMUX_CI_SKIP_XCODE_SELECT=1 \
@@ -212,10 +253,15 @@ log="$tmp_dir/pool-15.log"
 run_select "$log" CMUX_TEST_MACOS_VERSION=15.7.4 || fail "a macOS 15 runner should take its pin" "$log"
 expect_env "$fifteen_developer" "$log"
 
-# 11. An explicit pin that disagrees with the pool is allowed but warned about.
+# 11. An explicit pin NEWER than the pool's is allowed but warned about (an older one fails: case 1b).
+# Kept outside apps_dir so the later scan cases never see it.
+newer_developer="$tmp_dir/newer/Xcode_26.3.app/Contents/Developer"
+mkdir -p "$newer_developer"
+printf '%s\n' 26.3 > "$newer_developer/xcode-version"
+printf '%s\n' 26.3 > "$newer_developer/sdk-version"
 log="$tmp_dir/pin-disagrees.log"
-run_select "$log" CMUX_CI_DEVELOPER_DIR="$fifteen_developer" || fail "a disagreeing pin should still select" "$log"
-grep -Fq "::warning::This job pins Xcode 26.1, but scripts/ci/xcode-pins.txt pins Xcode 26.2 for macOS 26 runners" "$log" \
+run_select "$log" CMUX_CI_DEVELOPER_DIR="$newer_developer" || fail "a newer pin should still select" "$log"
+grep -Fq "::warning::This job pins Xcode 26.3, but scripts/ci/xcode-pins.txt pins Xcode 26.2 for macOS 26 runners" "$log" \
   || fail "a pin that disagrees with the pool should warn" "$log"
 
 # 12. The pool pin matches by reported version, so an app not named

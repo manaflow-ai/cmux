@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 WRAPPER="$ROOT_DIR/scripts/ci/run-xcodebuild-with-diagnostics.sh"
+RELOAD="$ROOT_DIR/scripts/reload.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 # The wrapper keeps a failed build's output under TMPDIR when RUNNER_TEMP is unset.
@@ -73,6 +74,49 @@ fi
 exit "${FAKE_XCODEBUILD_STATUS:-0}"
 EOF
 chmod +x "$TMP_DIR/fake-xcodebuild.sh"
+
+# reload.sh must route CI builds through the diagnostics wrapper (the media tour
+# calls reload.sh directly), while a local reload keeps invoking xcodebuild.
+set_xcodebuild_command_body="$(sed -n '/^set_xcodebuild_command() {/,/^}/p' "$RELOAD")"
+reload_is_measurement_step() { return 1; }
+SCRIPT_DIR="$ROOT_DIR/scripts"
+DERIVED_DATA="$TMP_DIR/derived"
+RELOAD_LOG="$TMP_DIR/reload.log"
+CI=1
+GITHUB_ACTIONS=""
+eval "$set_xcodebuild_command_body"
+set_xcodebuild_command
+if [[ "${XCODEBUILD_COMMAND[*]}" != "$ROOT_DIR/scripts/ci/run-xcodebuild-with-diagnostics.sh -- xcodebuild" ]]; then
+  echo "FAIL: CI reload must use the xcodebuild diagnostics wrapper" >&2
+  printf 'command: %q\n' "${XCODEBUILD_COMMAND[@]}" >&2
+  exit 1
+fi
+CI=""
+eval "$set_xcodebuild_command_body"
+set_xcodebuild_command
+if [[ "${XCODEBUILD_COMMAND[*]}" != "xcodebuild" ]]; then
+  echo "FAIL: local reload must keep using raw xcodebuild" >&2
+  printf 'command: %q\n' "${XCODEBUILD_COMMAND[@]}" >&2
+  exit 1
+fi
+reload_is_measurement_step() { return 0; }
+measurement_derived_data_path() { printf '%s\n' "$DERIVED_DATA"; }
+CI=1
+eval "$set_xcodebuild_command_body"
+set_xcodebuild_command
+expected_measurement=(
+  "$ROOT_DIR/scripts/cmux-next/stale-module-second-build.sh"
+  "$DERIVED_DATA"
+  "$RELOAD_LOG"
+  "$ROOT_DIR/scripts/ci/run-xcodebuild-with-diagnostics.sh"
+  --
+  xcodebuild
+)
+if [[ "${XCODEBUILD_COMMAND[*]}" != "${expected_measurement[*]}" ]]; then
+  echo "FAIL: measurement reload must retain stale-module retry around diagnostics wrapper" >&2
+  printf 'command: %q\n' "${XCODEBUILD_COMMAND[@]}" >&2
+  exit 1
+fi
 
 if ! "$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux >"$TMP_DIR/success.log" 2>&1; then
   echo "FAIL: wrapper must preserve a successful xcodebuild exit" >&2
@@ -245,4 +289,194 @@ if grep -Fq 'cef-line' <<<"$tui_section"; then
   exit 1
 fi
 
-echo "PASS: xcodebuild failures retain diagnostics and quiet builds emit heartbeats"
+# A build that stops (no output, no new process, no CPU) is ended with status 124,
+# as run 43673773157's deadlocked build service should have been, instead of
+# heartbeating until the job's timeout. Without the watchdog this fixture sleeps
+# 120 seconds and exits 0. The bound below (60 s) sits well under that sleep and
+# well over the 2 s window, so a loaded land-gates host (22 s at 8b598f94da0c,
+# #78606) still passes while a missing watchdog still fails.
+cat >"$TMP_DIR/fake-stalled.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "SwiftDriver MessagesLabHome normal arm64 (in target 'MessagesLabHome' from project 'CmuxMessagesLab')"
+python3 -c 'import time; time.sleep(120)'
+echo "fake stalled build finished"
+EOF
+chmod +x "$TMP_DIR/fake-stalled.sh"
+stall_started="$(date '+%s')"
+set +e
+CMUX_XCODEBUILD_HEARTBEAT_SECONDS=0.1 CMUX_XCODEBUILD_STALL_SECONDS=2 \
+  "$WRAPPER" -- "$TMP_DIR/fake-stalled.sh" >"$TMP_DIR/stalled.log" 2>&1
+status=$?
+set -e
+stall_took=$(( $(date '+%s') - stall_started ))
+if [[ "$status" -ne 124 ]]; then
+  echo "FAIL: a stalled build must end with status 124, got $status after ${stall_took}s" >&2
+  cat "$TMP_DIR/stalled.log" >&2
+  exit 1
+fi
+if [[ "$stall_took" -ge 60 ]]; then
+  echo "FAIL: the stalled build must end soon after its stall window, took ${stall_took}s" >&2
+  exit 1
+fi
+grep -Fq '::error::xcodebuild stalled: no output' "$TMP_DIR/stalled.log"
+grep -Fq 'xcodebuild termination: stalled' "$TMP_DIR/stalled.log"
+grep -Fq -- '--- stalled build process tree ---' "$TMP_DIR/stalled.log"
+if grep -Fq 'fake stalled build finished' "$TMP_DIR/stalled.log"; then
+  echo "FAIL: the stalled build's process tree must be ended" >&2
+  exit 1
+fi
+
+# A silent build that is still using CPU (one long Swift-driver step) is not
+# stalled, however long its silence.
+# Why 4 s: on Linux, ps prints CPU time in whole seconds and the idle clock counts whole seconds, so a 2 s window
+# could close after about 1 s of wall time with the busy loop's CPU still reading the same whole second. On a loaded
+# guard runner that read as a stall (status 124; cmux-next guards run 45383801233, job 138410334575). A 4 s window
+# needs only about a third of a core to tick the next whole CPU second inside it. macOS ps keeps fractions.
+cat >"$TMP_DIR/fake-busy-silent.sh" <<'EOF'
+#!/usr/bin/env bash
+python3 -c '
+import time
+end = time.time() + 7
+while time.time() < end:
+    pass
+'
+echo "fake busy build finished"
+EOF
+chmod +x "$TMP_DIR/fake-busy-silent.sh"
+set +e
+CMUX_XCODEBUILD_HEARTBEAT_SECONDS=0.1 CMUX_XCODEBUILD_STALL_SECONDS=4 CMUX_XCODEBUILD_STALL_CPU_SECONDS=0.5 \
+  "$WRAPPER" -- "$TMP_DIR/fake-busy-silent.sh" >"$TMP_DIR/busy-silent.log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 0 ]] || ! grep -Fq 'fake busy build finished' "$TMP_DIR/busy-silent.log"; then
+  echo "FAIL: a silent build that uses CPU must run to the end, got $status" >&2
+  cat "$TMP_DIR/busy-silent.log" >&2
+  exit 1
+fi
+if grep -Fq 'xcodebuild stalled' "$TMP_DIR/busy-silent.log"; then
+  echo "FAIL: a build using CPU must never be called stalled" >&2
+  exit 1
+fi
+
+# A build service crash ("The Xcode build system has crashed. Build again to continue.") builds once more, once.
+# The fake counts its runs in a file; FAKE_CRASH_TIMES says how many of them crash.
+cat >"$TMP_DIR/fake-service-crash.sh" <<'EOF'
+#!/usr/bin/env bash
+count_file="$FAKE_CRASH_COUNT_FILE"
+runs=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$runs" >"$count_file"
+echo "fake build run $runs"
+if (( runs <= FAKE_CRASH_TIMES )); then
+  echo "error: unexpected service error: The Xcode build system has crashed. Build again to continue."
+  echo "** BUILD FAILED **"
+  exit 65
+fi
+echo "** BUILD SUCCEEDED **"
+EOF
+chmod +x "$TMP_DIR/fake-service-crash.sh"
+# Baseline: the media path used to invoke xcodebuild directly, so one service
+# crash failed the build after its first attempt.
+set +e
+FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-raw.count" FAKE_CRASH_TIMES=1 \
+  "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-raw.log" 2>&1
+raw_status=$?
+set -e
+if [[ "$raw_status" -ne 65 || "$(cat "$TMP_DIR/crash-raw.count")" != 1 ]]; then
+  echo "FAIL: the raw xcodebuild baseline must fail after one service-crash attempt" >&2
+  cat "$TMP_DIR/crash-raw.log" >&2
+  exit 1
+fi
+set +e
+FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-once.count" FAKE_CRASH_TIMES=1 \
+  "$WRAPPER" -- "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-once.log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 0 || "$(cat "$TMP_DIR/crash-once.count")" != 2 ]] \
+  || ! grep -q '^::warning::xcodebuild: the Xcode build service crashed' "$TMP_DIR/crash-once.log"; then
+  echo "FAIL: a build service crash must build once more and pass, got status $status" >&2
+  cat "$TMP_DIR/crash-once.log" >&2
+  exit 1
+fi
+echo "metric: raw xcodebuild crash fixture = 1 attempt, exit 65; diagnostics wrapper = 2 attempts, exit 0"
+set +e
+FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-twice.count" FAKE_CRASH_TIMES=9 \
+  "$WRAPPER" -- "$TMP_DIR/fake-service-crash.sh" >"$TMP_DIR/crash-twice.log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 65 || "$(cat "$TMP_DIR/crash-twice.count")" != 2 ]]; then
+  echo "FAIL: a build service that crashes again must fail after exactly one rerun, got status $status after $(cat "$TMP_DIR/crash-twice.count") runs" >&2
+  cat "$TMP_DIR/crash-twice.log" >&2
+  exit 1
+fi
+# The rerun builds without the compilation cache when the crashed build had it on
+# (nightly-next on ultra1-glaeda, 2026-11-27: every attempt on the kept CAS crashed).
+cat >"$TMP_DIR/fake-cas-crash.sh" <<'EOF2'
+#!/usr/bin/env bash
+count_file="$FAKE_CRASH_COUNT_FILE"
+runs=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$runs" >"$count_file"
+echo "fake build run $runs args: $*"
+for arg in "$@"; do
+  if [[ "$arg" == COMPILATION_CACHE_ENABLE_CACHING=YES ]]; then
+    echo "error: unexpected service error: The Xcode build system has crashed. Build again to continue."
+    exit 65
+  fi
+done
+echo "** BUILD SUCCEEDED **"
+EOF2
+chmod +x "$TMP_DIR/fake-cas-crash.sh"
+set +e
+FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-cas.count" \
+  "$WRAPPER" -- "$TMP_DIR/fake-cas-crash.sh" -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=1 \
+  >"$TMP_DIR/crash-cas.log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 0 || "$(cat "$TMP_DIR/crash-cas.count")" != 2 ]] \
+  || ! grep -q 'building once more, without the compilation cache' "$TMP_DIR/crash-cas.log" \
+  || ! grep -q 'fake build run 2 args: -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=NO COMPILATION_CACHE_LIMIT_SIZE=1$' "$TMP_DIR/crash-cas.log"; then
+  echo "FAIL: a build service crash with the compilation cache on must rerun with it off, got status $status" >&2
+  cat "$TMP_DIR/crash-cas.log" >&2
+  exit 1
+fi
+# A cached build compiles Swift one file per job (Xcode 27.2 crashes replaying a
+# cached batch job); the crash rerun above dropped it with the cache.
+if ! grep -q 'fake build run 1 args: -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=1 SWIFT_ENABLE_BATCH_MODE=NO$' "$TMP_DIR/crash-cas.log"; then
+  echo "FAIL: a build with the compilation cache on must turn Swift batch mode off" >&2
+  cat "$TMP_DIR/crash-cas.log" >&2
+  exit 1
+fi
+"$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_BATCH_MODE=YES >"$TMP_DIR/batch-given.log" 2>&1
+if ! grep -q 'fake xcodebuild args: -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_BATCH_MODE=YES$' "$TMP_DIR/batch-given.log"; then
+  echo "FAIL: a caller's own SWIFT_ENABLE_BATCH_MODE must be kept" >&2
+  cat "$TMP_DIR/batch-given.log" >&2
+  exit 1
+fi
+"$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux >"$TMP_DIR/no-cache.log" 2>&1
+if grep -q 'SWIFT_ENABLE_BATCH_MODE' "$TMP_DIR/no-cache.log"; then
+  echo "FAIL: a build without the compilation cache must keep batch mode" >&2
+  cat "$TMP_DIR/no-cache.log" >&2
+  exit 1
+fi
+# A crash on a kept host build root marks it for nightly_build_state.prune_host.
+mkdir -p "$TMP_DIR/host-root"
+set +e
+CMUX_NIGHTLY_HOST_ROOT="$TMP_DIR/host-root" FAKE_CRASH_COUNT_FILE="$TMP_DIR/crash-mark.count" \
+  "$WRAPPER" -- "$TMP_DIR/fake-cas-crash.sh" COMPILATION_CACHE_ENABLE_CACHING=YES >"$TMP_DIR/crash-mark.log" 2>&1
+status=$?
+set -e
+if [[ "$status" -ne 0 || ! -f "$TMP_DIR/host-root/xcode-service-crashed" ]]; then
+  echo "FAIL: a build service crash must mark the host build root, got status $status" >&2
+  cat "$TMP_DIR/crash-mark.log" >&2
+  exit 1
+fi
+# A plain compile error never reruns.
+set +e
+FAKE_XCODEBUILD_ERRORS=1 FAKE_XCODEBUILD_STATUS=65 \
+  "$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux >"$TMP_DIR/no-crash.log" 2>&1
+set -e
+if grep -q '^::warning::xcodebuild: the Xcode build service crashed' "$TMP_DIR/no-crash.log"; then
+  echo "FAIL: a compile error must not be retried as a build service crash" >&2
+  exit 1
+fi
+
+echo "PASS: xcodebuild failures retain diagnostics, quiet builds emit heartbeats, stalled builds end, and a build service crash builds once more"

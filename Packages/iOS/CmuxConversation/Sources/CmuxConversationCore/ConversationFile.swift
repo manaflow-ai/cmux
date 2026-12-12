@@ -27,6 +27,9 @@ public struct ConversationFileInfo: Sendable, Hashable, Codable {
     /// Images sent as files still open in the photo viewer.
     public var isImage: Bool { type.conforms(to: .image) }
 
+    /// A movie (MP4, QuickTime): sent as a video, with its poster.
+    public var isVideo: Bool { type.conforms(to: .movie) }
+
     /// The MIME type the upload declares.
     public var mimeType: String { type.preferredMIMEType ?? "application/octet-stream" }
 
@@ -54,13 +57,16 @@ public struct ConversationFileInfo: Sendable, Hashable, Codable {
 }
 
 /// A file picked for sending, waiting for upload.
-public struct ConversationPendingFile: Sendable, Hashable {
+public struct ConversationPendingFile: Sendable, Hashable, Codable {
     public var data: Data
     public var info: ConversationFileInfo
+    /// A video's length, size and poster: the file goes as a video (`ConversationVideoBackend`).
+    public var video: ConversationVideoInfo?
 
-    public init(data: Data, info: ConversationFileInfo) {
+    public init(data: Data, info: ConversationFileInfo, video: ConversationVideoInfo? = nil) {
         self.data = data
         self.info = info
+        self.video = video
     }
 
     /// `name`'s type; a picked image becomes a photo attachment instead.

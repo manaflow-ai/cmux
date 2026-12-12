@@ -2,6 +2,7 @@
 // React reads it through `useSyncExternalStore`. It reads on start, when the window or grouping
 // changes and on Refresh; never on a timer. A reply for a choice the person already left is dropped.
 import { isPageError, type PageClient } from "../shared/pageClient";
+import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
 import { ChiefUsageOps, type UsageBy, type UsageQuery, type UsageSummary, type UsageWindow } from "./types";
 
 /** How many of the most expensive units the page lists. */
@@ -16,7 +17,7 @@ export interface ChiefUsageSnapshot {
    * Why the summary did not load: the app's own message when it cannot run the tool (already in
    * the person's language), else none, and the page says it failed in its own words.
    */
-  failed?: { message?: string };
+  failed?: { message?: string; missing?: boolean };
   /** The page has no host to ask. */
   unavailable?: boolean;
 }
@@ -80,7 +81,11 @@ export class ChiefUsageStore {
         window,
         by,
         loading: false,
-        failed: { message: unavailable ? error.message : undefined },
+        // `missing`: this build has no local Chief (Release): Usage & Billing leaves the section out.
+        failed: {
+          message: unavailable ? userMessage(error, { [error.code]: OWNER_SENTENCE }) : undefined,
+          missing: unavailable,
+        },
       });
     }
   }

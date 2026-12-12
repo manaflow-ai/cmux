@@ -48,11 +48,14 @@ public struct RelativeStamp: Sendable {
         }
     }
 
-    /// "Online", or "Last seen 2h ago" for an offline Mac.
-    public func presence(isOnline: Bool, lastSeenAt: Date?) -> String {
+    /// "Online", or "Last seen 2h ago" for an offline Mac. With the reason the Mac gave
+    /// (``MacOfflineReason``) it comes first: "Asleep · Last seen 2h ago", or just "Asleep"
+    /// when the last-seen time is not known.
+    public func presence(isOnline: Bool, lastSeenAt: Date?, reason: MacOfflineReason? = nil) -> String {
         if isOnline { return "Online" }
-        guard let lastSeenAt else { return "Offline" }
+        guard let lastSeenAt else { return reason?.detail ?? "Offline" }
         let value = string(for: lastSeenAt)
-        return value == "now" ? "Last seen just now" : (value.count <= 4 ? "Last seen \(value) ago" : "Last seen \(value)")
+        let seen = value == "now" ? "Last seen just now" : (value.count <= 4 ? "Last seen \(value) ago" : "Last seen \(value)")
+        return reason.map { "\($0.detail) · \(seen)" } ?? seen
     }
 }

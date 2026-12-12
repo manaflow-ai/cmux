@@ -10,30 +10,12 @@ use cmux_json::JsonSet as _;
 mod preset_bind;
 pub(crate) use preset_bind::StartGrant;
 
-/// The env var that carries a session's caller token to its harness (and
-/// so to the acpmux CLI its agent runs).
-pub const CALLER_TOKEN_ENV: &str = "ACPMUX_SESSION_TOKEN";
-/// The env var that names the socket of the daemon that issued the caller
-/// token: the CLI sends the token to that socket only (`client.rs`).
-pub const CALLER_SOCKET_ENV: &str = "ACPMUX_SESSION_TOKEN_SOCKET";
-/// The env vars `caller_env` sets: acpmux's alone, never a profile's,
-/// preset's or request's (`agent/command.rs` drops them from those).
-pub const CALLER_ENV_KEYS: [&str; 2] = [CALLER_TOKEN_ENV, CALLER_SOCKET_ENV];
-/// `_meta.acpmux` field of a first `initialize`: `{sessionId, token}`.
-pub const CALLER_FIELD: &str = "callerSession";
+pub use crate::meta_fields::CALLER_FIELD;
+pub use crate::person_tokens::{
+    CALLER_ENV_KEYS, CALLER_SOCKET_ENV, CALLER_TOKEN_ENV, caller_env, caller_token,
+};
 /// `_meta.acpmux` field of `session/new`: the mode the session starts in.
 pub const START_MODE_FIELD: &str = "mode";
-
-/// This daemon run's caller secret: 32 random bytes, in memory only.
-fn caller_secret() -> &'static [u8; 32] {
-    static SECRET: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    SECRET.get_or_init(|| {
-        let mut bytes = [0u8; 32];
-        // No randomness means no safe token: the daemon cannot serve.
-        getrandom::fill(&mut bytes).expect("the OS random generator for the caller secret"); // crash-allow: no randomness, no safe token
-        bytes
-    })
-}
 
 /// Caller tokens of an earlier daemon run, by session: the one each host
 /// this run adopted started its harness with (`Hub::adopt_caller_token`).
@@ -49,26 +31,6 @@ fn adopted_callers() -> &'static std::sync::Mutex<HashMap<String, String>> {
     static ADOPTED: std::sync::OnceLock<std::sync::Mutex<HashMap<String, String>>> =
         std::sync::OnceLock::new();
     ADOPTED.get_or_init(Default::default)
-}
-
-/// The caller token of session `session_id` on this daemon run (`hub/person.rs`
-/// (a)): lowercase hex HMAC-SHA256(run secret,
-/// "acpmux-caller-session-v1" 0 session id).
-pub fn caller_token(session_id: &str) -> String {
-    let mut message = b"acpmux-caller-session-v1".to_vec();
-    message.push(0);
-    message.extend_from_slice(session_id.as_bytes());
-    cmux_local_auth::frontend_proof::hex(&cmux_local_auth::frontend_proof::hmac_sha256(
-        caller_secret(),
-        &message,
-    ))
-}
-
-/// The env a harness of session `session_id` gets for (a): its caller token
-/// and this daemon's socket, the one place the token is sent.
-pub fn caller_env(session_id: &str) -> [(&'static str, String); 2] {
-    let socket = crate::config::socket_path().to_string_lossy().into_owned();
-    [(CALLER_TOKEN_ENV, caller_token(session_id)), (CALLER_SOCKET_ENV, socket)]
 }
 
 /// Whether `token` is the caller token of `session_id` (constant time).
@@ -88,35 +50,7 @@ pub fn take_caller(params: &mut Value) -> Option<(String, String)> {
     Some((field("sessionId")?, field("token")?))
 }
 
-/// The name of this host the refusal names (module docs, (d)): the host
-/// name without a trailing `.local`, as the person sees it in cmux NEXT.
-pub fn host_label() -> &'static str {
-    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    HOST.get_or_init(|| {
-        let name = read_host_name().unwrap_or_default();
-        let name = name.trim();
-        let name = name.strip_suffix(".local").unwrap_or(name);
-        if name.is_empty() { "this machine".to_owned() } else { name.to_owned() }
-    })
-}
-
-#[cfg(unix)]
-fn read_host_name() -> Option<String> {
-    let mut buf = [0u8; 256];
-    // SAFETY: a writable buffer of the length passed; gethostname writes at
-    // most that many bytes.
-    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
-    if rc != 0 {
-        return None;
-    }
-    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-    Some(String::from_utf8_lossy(&buf[..end]).into_owned())
-}
-
-#[cfg(not(unix))]
-fn read_host_name() -> Option<String> {
-    std::env::var("COMPUTERNAME").ok()
-}
+pub use crate::host_label::host_label;
 
 /// The refusal of a mode that does not ask (module docs, (d)): one
 /// sentence that names where the person approves it. `start`: a
@@ -201,6 +135,19 @@ impl StartMode {
         let preset_approved = preset_fits && preset.is_some_and(|p| p.mode_approved());
         Some(Self { mode, preset: preset_name, preset_fits, preset_approved, adopts })
     }
+}
+
+/// The start mode a `session/new` names (`StartMode`), with who asks it, carried into the start
+/// (`NewRequest::start_mode_ask`): a fresh Claude Code chat spawns in it when it passes the same
+/// checks `Hub::start_in_mode` runs after the start (`start_mode.rs` `claude_spawn_asked_mode`),
+/// so no `set_permission_mode` waits out Claude Code's boot. `start_in_mode` still checks it.
+#[derive(Clone, Debug)]
+pub struct StartModeAsk {
+    pub(crate) start: StartMode,
+    /// The connection is the person (`Conn::is_person`).
+    pub(crate) person: bool,
+    /// The proven caller session (`Conn::caller`).
+    pub(crate) caller: Option<String>,
 }
 
 /// What a start-level grant checks (`Hub::names_start_level`): the request as it
@@ -316,12 +263,15 @@ impl Hub {
         if pick("peer").is_some_and(|p| !p.is_empty()) {
             return Ok(());
         }
+        let adopted =
+            crate::adopt::AdoptRequest::from_meta(meta).ok().flatten().and_then(|a| a.harness);
+        let harness = pick("harness").or(adopted);
+        // As the handler does next (`rediscover.rs`): a harness installed since the catalog
+        // loaded is checked here too, never skipped as not startable and then started.
+        self.rediscover_head(harness.as_deref(), pick("preset").as_deref()).await;
         let (family, target, bridge, start) = {
             let cfg = self.config.read().await;
             let Some(start) = StartMode::of(params, &cfg) else { return Ok(()) };
-            let adopted =
-                crate::adopt::AdoptRequest::from_meta(meta).ok().flatten().and_then(|a| a.harness);
-            let harness = pick("harness").or(adopted);
             let cwd = params.get("cwd").and_then(Value::as_str).map(std::path::Path::new);
             match self.resolve_new(
                 &cfg,
@@ -366,7 +316,19 @@ impl Hub {
         bridge: bool,
         start: &StartMode,
     ) -> Result<StartGrant, RpcError> {
-        if self.web_modes().config_value_asks(family, None, Some(start.mode.as_str()))
+        // The family whose modes the configured harness offers (`Hub::trusted_mode_family`): a
+        // launcher profile of Claude Code (`claude-sr2`) asks in Claude's `default` and `plan`
+        // too; an agent that only names itself Claude Code does not.
+        let modes_of = match target {
+            LevelTarget::Request { agent, profile, folder } => {
+                crate::web_modes::trusted_mode_family(
+                    (!folder).then_some(profile),
+                    crate::config::derive_family(agent, profile),
+                )
+            }
+            LevelTarget::Session(meta) => self.trusted_mode_family(meta),
+        };
+        if self.web_modes().config_value_asks(&modes_of, None, Some(start.mode.as_str()))
             || (bridge
                 && !start.adopts
                 && super::start_mode::NARROW_MODES.contains(&start.mode.as_str()))
@@ -418,8 +380,11 @@ impl Hub {
     /// profile is full access with `sessions.allowFullAccess` on, the mode is
     /// the full-access one the harness offers, no folder profile and no profile
     /// that pins its mode; `Hub::plain_session_is` again on the started
-    /// session). A proven caller session must itself run full access: a chat
-    /// it starts is never wider than it (`hub/start_mode.rs`, "Inherit").
+    /// session). Also Claude Code's own Auto, which a running chat may move to
+    /// without the person under the same start level or the harness's own
+    /// (`Hub::plain_own_start_is`). A proven caller session must itself run
+    /// full access: a chat it starts is never wider than it
+    /// (`hub/start_mode.rs`, "Inherit").
     async fn names_start_level(
         &self,
         caller: Option<&str>,
@@ -429,11 +394,17 @@ impl Hub {
         if start.adopts || start.preset.is_some() {
             return false;
         }
+        // The full-access mode a start naming none gets here, or Claude Code's own Auto under a
+        // start level that covers it (`plain_own_start_is`).
         let plain = match target {
             LevelTarget::Request { agent, profile, folder } => {
                 self.plain_start_is(agent, profile, folder, &start.mode).await
+                    || self.plain_own_start_is(agent, profile, folder, &start.mode).await
             }
-            LevelTarget::Session(meta) => self.plain_session_is(meta, &start.mode).await,
+            LevelTarget::Session(meta) => {
+                self.plain_session_is(meta, &start.mode).await
+                    || self.plain_own_session_is(meta, &start.mode).await
+            }
         };
         if !plain {
             return false;
@@ -489,7 +460,7 @@ impl Hub {
         let caller = caller.and_then(|id| self.resolve(id).ok());
         caller.is_some_and(|s| {
             let m = s.meta();
-            let family = crate::web_modes::family_of(&m);
+            let family = self.trusted_mode_family(&m);
             self.web_modes().config_value_asks(
                 &family,
                 None,
@@ -504,7 +475,7 @@ impl Hub {
     pub(crate) fn starter_of(&self, web: bool, caller: Option<&str>) -> Option<String> {
         let id = caller.filter(|_| !web)?;
         let s = self.resolve(id).ok().filter(|s| s.id == id)?;
-        (!s.meta().remote_origin).then(|| s.id.clone())
+        (!s.read_meta(|m| m.remote_origin)).then(|| s.id.clone())
     }
 
     /// A `_acpmux/presets` write without the person (module docs, (b)): no
@@ -526,14 +497,30 @@ impl Hub {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .or_else(|| name.and_then(|n| cfg.presets.get(n)).map(|p| p.harness.clone()));
-            harness
-                .and_then(|h| cfg.resolve_harness(&h).ok())
-                .map(|profile| crate::config::derive_family(&profile, &cfg.harnesses[&profile]))
+            harness.and_then(|h| cfg.resolve_harness(&h).ok()).map(|profile| {
+                crate::web_modes::profile_mode_family(&profile, &cfg.harnesses[&profile])
+            })
         };
         match family {
             Some(f) if self.web_modes().config_value_asks(&f, None, Some(mode)) => Ok(()),
             _ => Err(refused()),
         }
+    }
+
+    /// The start mode `params` names, for a spawn in it (`StartModeAsk`): never a preset's (its
+    /// approval is bound to what the session resolved, `preset_bind.rs`) nor an adopt's.
+    pub(crate) async fn start_mode_ask(
+        &self,
+        person: bool,
+        caller: Option<&str>,
+        params: &Value,
+    ) -> Option<StartModeAsk> {
+        let start = StartMode::of(params, &*self.config.read().await)?;
+        (start.preset.is_none() && !start.adopts).then(|| StartModeAsk {
+            start,
+            person,
+            caller: caller.map(str::to_owned),
+        })
     }
 
     /// A new session's start mode (`hub/person.rs` (a), (b)):
@@ -557,6 +544,12 @@ impl Hub {
         // (`policy_mode.rs`): the chat keeps its policy's mode and starts anyway.
         let wanted = json!({"modeId": start.mode});
         if let Err(e) = self.refuse_wider_mode(s, method::SESSION_SET_MODE, &wanted).await {
+            // Spawned in that mode (`claude_spawn_asked_mode`, a policy changed since): it never
+            // runs wider than its policy, so the start fails as a refused mode does.
+            if !adopting && spawned_in(s, &start.mode) {
+                let _ = self.kill(s, true).await;
+                return Err(e);
+            }
             tracing::warn!(session = %s.id, mode = %start.mode, "start mode skipped: {}", e.message);
             self.append(
                 s,
@@ -581,7 +574,7 @@ impl Hub {
             .await
         };
         let applied = match checked {
-            Ok(grant) => match self.set_mode(s, &start.mode).await {
+            Ok(grant) => match self.start_set_mode(s, &start.mode, adopting).await {
                 // The bridge's mode set on what runs now: `set_mode` may have respawned the
                 // harness from a profile changed since the check.
                 Ok(_)
@@ -618,6 +611,29 @@ impl Hub {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// `set_mode` for `start_in_mode`. A chat that spawned in the mode (`claude_spawn_asked_mode`)
+    /// already runs it: the switch's own gates (`forward_as`) run, and nothing goes to the agent,
+    /// whose answer would come only once Claude Code booted.
+    async fn start_set_mode(
+        self: &Arc<Self>,
+        s: &Arc<Session>,
+        mode: &str,
+        adopting: bool,
+    ) -> Result<Value, RpcError> {
+        if adopting || !spawned_in(s, mode) {
+            return self.set_mode(s, mode).await;
+        }
+        let params = json!({"modeId": mode});
+        if super::start_mode::requests_full_access(method::SESSION_SET_MODE, &params)
+            && !self.off_latch().allows_full_access()
+        {
+            return Err(super::start_mode::full_access_off());
+        }
+        self.refuse_wider_mode(s, method::SESSION_SET_MODE, &params).await?;
+        self.append(s, "mux", "mode", params.clone());
+        Ok(params)
     }
 
     /// Whether session `caller` runs in the mode cmux last set on it (`SessionMeta::mode_set_by_cmux`).
@@ -657,8 +673,19 @@ impl Hub {
             found = last();
         }
         if let Some(line) = found {
-            e.message = format!("agent process closed ({}): {line}", session.meta().harness);
+            e.message = format!(
+                "agent process closed ({}): {line}",
+                session.read_meta(|m| m.harness.clone())
+            );
         }
         e
     }
+}
+
+/// Whether `s` runs `mode` because cmux set it (`SessionMeta::mode_set_by_cmux`), as a Claude Code
+/// chat spawned in its start mode does (`lifecycle.rs`).
+fn spawned_in(s: &Session, mode: &str) -> bool {
+    let m = s.meta();
+    m.mode_set_by_cmux.as_deref() == Some(mode)
+        && crate::web_modes::mode_of(&m).as_deref() == Some(mode)
 }

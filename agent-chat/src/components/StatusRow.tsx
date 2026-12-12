@@ -2,7 +2,7 @@ import { Popover } from "@base-ui-components/react/popover";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { menuActionForKey } from "../keymap";
 import type { OptionValue, Provider, SessionOption } from "../session";
-import { BarsIcon, BoltIcon, Check, Chevron, EllipsisIcon, FolderIcon, PinwheelSpinner, PlanIcon, ProviderIcon, SearchIcon, ShieldIcon, SparkIcon, basename } from "./icons";
+import { BarsIcon, BoltIcon, Check, Chevron, EllipsisIcon, FolderIcon, Spinner, PlanIcon, ProviderIcon, SearchIcon, ShieldIcon, SparkIcon, basename } from "./icons";
 import { CmdkMenu, type CmdkGroup } from "./CmdkMenu";
 import { HintTooltip } from "./Tooltips";
 import { currentChoice, effortFill, isOffLikeValue, optionAction, optionTooltip, optionsForSelectedModel, prettyValue, visibleChoices } from "./options";
@@ -283,6 +283,30 @@ function fuzzyScore(name: string, query: string): number {
   return score + n.length / 1000;
 }
 
+export function ModelPickerFamily({ provider, searching }: { provider?: Provider; searching: boolean }) {
+  return (
+    <div className="model-picker-family" aria-live="polite">
+      {!searching && provider ? <ProviderIcon provider={provider} /> : null}
+      <span>{searching ? "Models" : provider?.label ?? "Models"}</span>
+    </div>
+  );
+}
+
+export function ModelPickerRowIdentity({ item, searching }: { item: PickerModelItem; searching: boolean }) {
+  const detail = item.disabled ? item.disabledReason ?? "Unavailable" : item.description ?? item.provider.label;
+  return (
+    <>
+      {searching ? <ProviderIcon provider={item.provider} /> : null}
+      <span className="model-row-main">
+        <span className="model-row-name">{item.label}</span>
+        <span className="model-row-subtitle">
+          {searching && detail !== item.provider.label ? `${item.provider.label} · ${detail}` : detail}
+        </span>
+      </span>
+    </>
+  );
+}
+
 export function HarnessModelPicker({
   provider,
   providers,
@@ -400,7 +424,7 @@ export function HarnessModelPicker({
         aria-label={isCurrentProviderLoading ? loadingLabel : undefined}
         aria-hidden={isCurrentProviderLoading ? undefined : true}
       >
-        <PinwheelSpinner size={11} />
+        <Spinner size={11} />
       </span>
       <span className="chev"><Chevron /></span>
     </button>
@@ -447,7 +471,7 @@ export function HarnessModelPicker({
                               <ProviderIcon provider={p} />
                               {loadingProviderIds.has(p.id) ? (
                                 <span className="rail-loading-indicator" aria-hidden="true">
-                                  <PinwheelSpinner size={8} />
+                                  <Spinner size={8} />
                                 </span>
                               ) : null}
                             </button>
@@ -475,6 +499,7 @@ export function HarnessModelPicker({
                     </div>
                   ) : null}
                   <div className="model-picker-main">
+                    <ModelPickerFamily provider={activeProvider} searching={Boolean(q)} />
                     <div className="model-picker-search">
                       <SearchIcon />
                       <input
@@ -492,7 +517,7 @@ export function HarnessModelPicker({
                     </div>
                     {isListLoading && listItems.length ? (
                       <div className="model-picker-loading" role="status" aria-live="polite">
-                        <PinwheelSpinner size={listItems.length ? 12 : 20} />
+                        <Spinner size={listItems.length ? 12 : 20} />
                         <span>{loadingLabel}</span>
                       </div>
                     ) : null}
@@ -503,7 +528,7 @@ export function HarnessModelPicker({
                       aria-live={isListLoading && !listItems.length ? "polite" : undefined}
                       aria-hidden={isListLoading && !listItems.length ? undefined : true}
                     >
-                      <PinwheelSpinner size={20} />
+                      <Spinner size={20} />
                       <span>{loadingLabel}</span>
                     </div>
                     <div className="model-picker-list" id="model-picker-list" role="listbox" aria-label="Models" aria-busy={isListLoading} ref={listRef}>
@@ -521,13 +546,7 @@ export function HarnessModelPicker({
                             onMouseEnter={() => setActiveIndex(i)}
                             onClick={() => choose(item)}
                           >
-                            <ProviderIcon provider={item.provider} />
-                            <span className="model-row-main">
-                              <span className="model-row-name">{item.label}</span>
-                              <span className="model-row-subtitle">
-                                {item.disabled ? item.disabledReason ?? "Unavailable" : item.description ?? item.provider.label}
-                              </span>
-                            </span>
+                            <ModelPickerRowIdentity item={item} searching={Boolean(q)} />
                             {item.selected ? <span className="mi-check selected"><Check /></span> : null}
                           </button>
                         );
@@ -607,7 +626,7 @@ export function StatusRow({
         : <StaticProvider provider={providerInfo} running={running} />}
       {loadingProviderIds?.has(provider) ? (
         <span className="effort-picker-loading" role="status" aria-label={effortLoadingLabel()}>
-          <PinwheelSpinner size={11} />
+          <Spinner size={11} />
           <span>{effortLoadingLabel()}</span>
         </span>
       ) : null}

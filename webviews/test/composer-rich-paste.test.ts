@@ -9,6 +9,7 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-rich-paste.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -48,7 +49,7 @@ await requireBrowserLane("composer-rich-paste.test.ts", async () => {
     await vite?.close();
   });
 
-  const FIELD = ".acpmux-composer-prompt [contenteditable='true']";
+  const FIELD = COMPOSER_EDITOR;
 
   async function newChat(engine: string): Promise<Page> {
     const page = await browsers.get(engine)!.newPage({ viewport: { width: 900, height: 700 } });
@@ -165,7 +166,7 @@ await requireBrowserLane("composer-rich-paste.test.ts", async () => {
       const page = await newChat(engine);
       await page.locator(FIELD).press("Meta+Shift+V");
       // The menu's Paste as Plain Text goes through the host, so its paste can come late: the field
-      // keeps it plain for the composer's whole window (pastedChips.ts PLAIN_PASTE_MS).
+      // keeps it plain for the composer's whole window (plainPaste.ts PLAIN_PASTE_MS).
       // fixed-wait: the time since ⌘⇧V is the behavior here (a late paste, past the old 1 s window).
       await page.waitForTimeout(1500);
       await paste(page, { "text/plain": "- one\n- two" });

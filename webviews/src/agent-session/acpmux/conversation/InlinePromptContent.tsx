@@ -2,6 +2,8 @@ import { Fragment, memo, useContext, useLayoutEffect, useMemo, type ReactNode } 
 import type { PromptContentPart, PromptImage } from "../model";
 import { FileAttachment } from "../FileAttachment";
 import { attachmentPath } from "../fileAttachmentModel";
+import { useExperimentSwitch } from "../../../experiments/switches";
+import { useT } from "../i18n";
 import { PastedText, PromptText, PromptTyped } from "./PromptText";
 import { FindReveal, foldFind } from "./chatFind";
 import {
@@ -16,6 +18,8 @@ import {
 import { useTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { experimentArm } from "../../../experiments/experiment";
 import { sentPasteJoin } from "./sentPasteJoin.experiment";
+import { SentUIPickChip } from "./SentUIPick";
+import { sentUIPick } from "./sentUIPickModel";
 
 /** Sent prompt content in ACP order. Text and attachment runs stay in one bubble, like Messages.
  * The typed text and the person's pastes between two attachments are one text body
@@ -24,12 +28,14 @@ import { sentPasteJoin } from "./sentPasteJoin.experiment";
  * file too) keeps its chip. */
 export const InlinePromptContent = memo(function InlinePromptContent({
   rowId,
+  messageAt,
   parts,
   show,
   renderImage,
   renderFile,
 }: {
   rowId: string;
+  messageAt?: number;
   parts: readonly PromptContentPart[];
   show(text: string): string;
   renderImage(image: PromptImage): ReactNode;
@@ -39,9 +45,16 @@ export const InlinePromptContent = memo(function InlinePromptContent({
   const join = experimentArm(sentPasteJoin);
   // The words between two pastes are the draft's own runs, so as typed the runs join with nothing.
   const body = useMemo(() => drawnBody(parts, join), [parts, join]);
+  // The typed part the prompt starts with, past attachments placed before it (as send reads the
+  // prompt's first word): its first word draws as a command when it names one (PromptTyped `lead`).
+  const firstWords = body.findIndex(
+    (part) => part.kind === "pasted" || (part.kind === "text" && part.text.trim() !== ""),
+  );
+  const firstTyped = body[firstWords]?.kind === "text" ? firstWords : -1;
   return (
     <PromptText
       rowId={rowId}
+      messageAt={messageAt}
       // What the fold measures: the words the bubble draws, from the same join.
       text={bodyText(body)}
       // What Find searches (chatFind.ts `drawnPromptText`, the same text): those words and each text
@@ -73,11 +86,19 @@ export const InlinePromptContent = memo(function InlinePromptContent({
   function renderPart(part: PromptContentPart, index: number, collapsed: boolean, open: () => void): ReactNode {
     if (part.kind === "text")
       return (
-        <PromptTyped key={`text-${index}`} text={part.text} show={show} plain={"huge" in part && part.huge === true} />
+        <PromptTyped
+          key={`text-${index}`}
+          messageAt={messageAt}
+          text={part.text}
+          show={show}
+          plain={"huge" in part && part.huge === true}
+          slot={`typed:${index}`}
+          lead={index === firstTyped}
+        />
       );
     if (part.kind === "image")
       return (
-        <span key={`image-${part.id}-${index}`} className="cv-user__inline-image">
+        <span key={`image-${part.attachmentId ?? part.id}-${index}`} className="cv-user__inline-image">
           {renderImage(part)}
         </span>
       );
@@ -86,6 +107,11 @@ export const InlinePromptContent = memo(function InlinePromptContent({
     if (part.kind === "pasted" && part.text)
       return <PastedText key={`pasted-${index}`} text={part.text} collapsed={collapsed} />;
     const stored = blockText(part);
+    // An inspector pick placed in the text went as a text file of its report (inlinePrompt.ts): it
+    // draws as the composer's chip, opening the report in place (SentUIPick.tsx), not a file chip.
+    const pick = part.kind === "file" && stored ? sentUIPick(stored) : undefined;
+    // Its disclosure is the file chip's (`paste:<index>`), so a message opened before keeps it open.
+    if (pick) return <SentUIPickChip key={`pick-${index}`} slot={`paste:${index}`} name={pick.name} text={pick.text} />;
     if (part.kind === "file" && stored)
       return (
         <PromptTextFile
@@ -106,6 +132,10 @@ export const InlinePromptContent = memo(function InlinePromptContent({
  * band): the same file chip a legacy prompt's band and the composer draw (FileAttachment.tsx), with
  * its size and its whole path as its tooltip, so two files of one name read apart. */
 export function PromptFile({ part }: { part: Exclude<PromptContentPart, { kind: "text" | "image" }> }) {
+  const t = useT();
+  // Transcript Work Log: the chip says what the file did for the turn, in place of its size
+  // (model.ts `attachmentBox` measures the same words).
+  const note = useExperimentSwitch("transcriptWorkLog") ? t("worklog.addedToContext") : undefined;
   return (
     <span className="cv-user__inline-file">
       <FileAttachment
@@ -117,6 +147,7 @@ export function PromptFile({ part }: { part: Exclude<PromptContentPart, { kind: 
           // The app it came from: its icon and tooltip line, as the legacy band's file chip has.
           source: part.source,
         }}
+        note={note}
       />
     </span>
   );

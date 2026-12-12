@@ -1,5 +1,6 @@
 // The agent chat's feature tips (leo-workspace design/feature-tips.md): the controls a tip may point
 // at in this page, the app's tip records (`tips.state`), and the one host App mounts in a chat.
+import { memo } from "react";
 import { FeatureTipHost, type FeatureTipHostProps } from "../../ui/featureTips/FeatureTipHost";
 
 import type { TipHost } from "../../ui/featureTips/store";
@@ -9,7 +10,7 @@ import { useT } from "./i18n";
 import { PANE_TIP_ANCHORS, PANE_TIPS, paneTipHost, composerHasDraft } from "./featureTipsModel";
 /** The chat's tips: mounted once per chat page (App.tsx), drawn in a portal. The gallery passes its
  *  own records and schedule; the app uses the defaults. */
-export function PaneFeatureTips({
+function PaneFeatureTipsView({
   streaming,
   host = paneTipHost,
   schedule,
@@ -35,3 +36,7 @@ export function PaneFeatureTips({
     />
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const PaneFeatureTips = memo(PaneFeatureTipsView);

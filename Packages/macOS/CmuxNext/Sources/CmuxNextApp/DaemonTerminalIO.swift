@@ -4,6 +4,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextTerminal
+import CmuxNextTerminalSharing
 import CmuxNextWakeups
 import Foundation
 import os
@@ -43,21 +44,25 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     struct Target: Sendable {
         var attachment: TerminalAttachment.Target
         var initialSize: CellSize
-        /// The user's Ghostty cursor: a replay's cursor restore never overrides it.
+        var targetSize: CellSize?
         var cursorDefault: TerminalCursorDefault = .ghostty
+        init(attachment: TerminalAttachment.Target, initialSize: CellSize, targetSize: CellSize? = nil, cursorDefault: TerminalCursorDefault = .ghostty) {
+            (self.attachment, self.initialSize, self.targetSize, self.cursorDefault) = (attachment, initialSize, targetSize, cursorDefault)
+        }
     }
 
     let events: AsyncStream<TerminalIOEvent>
     var uploadsPasteboardFiles: Bool { fileTransfer.isRemote }
     private let fileTransfer: TerminalFileTransfer
     private let driver: TerminalAttachDriver<TerminalAttachment>
-    private let creatingInput: CreatingTerminalInput?
+    let creatingInput: CreatingTerminalInput? // its `close()`: the person closed the view before its terminal started
     /// The target's surface id for the typing probe (0: not resolved at init, a terminal still being made).
     private let probeSurface: UInt64
     /// The burst bench's grid echo and first-output marks (nil: none; a Release build compiles them out).
     private let burstTrace: BurstTrace?
     /// The app's grid sender (`AppServices.resizes`): a view's grid now, one in flight.
     private let resizes: ResizeCoordinator
+    let predictsEcho: Bool // the shell runs on another machine (a Cloud machine's daemon): keys show before their echo
     /// The id of the terminal still being created whose keys go to the daemon by id, nil otherwise.
     var creatingTerminalID: String? { creatingInput?.terminalID }
 
@@ -69,32 +74,38 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     /// go while the burst bench records (`debug.burst`).
     /// `resizes`: the app's grid sender (``ResizeCoordinator``), from its composition root.
     init(target: Target, resizes: ResizeCoordinator, visible: Bool = true, gate: TerminalTargetGate? = nil,
-         creatingInput: CreatingTerminalInput? = nil,
+         creatingInput: CreatingTerminalInput? = nil, remoteShell: Bool = false,
          uploadsPasteboardFiles: Bool = false,
          burstTrace: BurstTrace? = nil, policyBlocked: @escaping @Sendable () -> Bool = { false },
          endpoint: @escaping @Sendable () async throws -> DaemonEndpoint) {
         self.resizes = resizes
+        predictsEcho = remoteShell
         let fileTransfer = TerminalFileTransfer(target: target.attachment, gate: gate, isRemote: uploadsPasteboardFiles,
                                                 policyBlocked: policyBlocked, endpoint: endpoint)
         self.fileTransfer = fileTransfer
         probeSurface = target.attachment.surface.rawValue
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.terminal")
         let surface = target.attachment.surface.rawValue
+        let claimsOnAttach = target.targetSize != nil && target.attachment.surface != TerminalAttachment.unresolvedSurface
         let driver = TerminalAttachDriver<TerminalAttachment>(
-            initialSize: target.initialSize,
+            initialSize: target.targetSize ?? target.initialSize,
+            targetSize: target.targetSize,
             visible: visible,
-            // A view with no gate attaches to a terminal that already runs: a restore.
+            // A view with no gate attaches to a terminal that already runs: a restore. One with a
+            // gate waits for a terminal the daemon has not confirmed: it says `starting` until its first replay.
             restoring: gate == nil,
+            creating: gate != nil,
+            claimsOnAttach: claimsOnAttach,
             opener: { size in
                 let attachment = try await fileTransfer.target()
                 #if DEBUG
                 try await DebugSlowAttach.shared.beforeAttach(surface: String(surface))
                 #endif
                 return try await TerminalAttachment.attach(endpoint: try await endpoint(), target: attachment,
-                                                    size: size, claimGeometry: false,
+                                                    size: size, claimGeometry: claimsOnAttach && size != nil,
                                                     snapshotVersion: Self.attachSnapshotVersion,
                                                     localHistory: Self.attachLocalHistory,
-                                                    device: await Self.sizingDevice.value)
+                                                    device: await TerminalSharingMap.sizingDevice.value)
             },
             onFailure: { error in
                 logger.error("attach \(surface) failed: \(String(describing: error), privacy: .public)")
@@ -129,7 +140,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
                     }
                 }
                 switch event {
-                case .status(.disconnected), .status(.restoring):
+                case .status(.disconnected), .status(.restoring), .status(.starting):
                     guard policyBlocked() else { return event }
                     return .status(.disconnected(.turnedOffByOrganization, reconnecting: false))
                 default:
@@ -183,11 +194,8 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         driver.reconnect()
     }
 
-    /// The surface's local history did not match the host's: ask for a
-    /// fresh READY + history.
-    func resyncRequested() async {
-        driver.requestResync()
-    }
+    /// The mirror cannot be trusted: READY + history, `gap` (local history) or `digest_mismatch` (screen digest).
+    func resyncRequested(reason: TerminalResyncReason) async { driver.requestResync(reason: reason == .digestMismatch ? .digestMismatch : .gap) }
 
     func resize(cols: Int, rows: Int, pixelWidth: Int, pixelHeight: Int) async {
         guard cols > 0, rows > 0 else { return }
@@ -208,9 +216,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
     }
 
     /// Called by `ResizeCoordinator` once the size settled.
-    @MainActor func applySettled(_ size: CellSize) {
-        driver.resize(size)
-    }
+    @MainActor func applySettled(_ size: CellSize) { driver.resize(size) }
 
     @MainActor var awaitsEcho: Bool { !driver.machine.echoesDue.isEmpty }
 
@@ -229,34 +235,28 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
 
     /// Hidden views release canonical geometry so another client (or the
     /// next visible view) owns it; shown views claim it again.
-    @MainActor func setVisible(_ visible: Bool) {
-        driver.setVisible(visible)
-    }
+    @MainActor func setVisible(_ visible: Bool) { driver.setVisible(visible) }
 
     /// The terminal or the daemon connection is back: a disconnected view
     /// re-attaches (one attempt; nothing happens otherwise).
-    @MainActor func reconnect() {
-        driver.reconnect()
-    }
+    @MainActor func reconnect() { driver.reconnect() }
 
     /// The daemon reports the terminal's process ended: show the last screen
     /// with "Process exited" and never re-attach.
-    @MainActor func processExited() {
-        driver.processExited()
-    }
+    @MainActor func processExited() { driver.processExited() }
 
     /// The daemon reports the terminal running again after a dead report:
     /// an exited view re-attaches.
-    @MainActor func processRevived() {
-        driver.processRevived()
-    }
+    @MainActor func processRevived() { driver.processRevived() }
 
-    /// Ends the attachment (or cancels the attach in flight). The terminal
-    /// keeps running in the daemon.
-    @MainActor func close() {
-        driver.close()
-        resizes.cancel(self)
+    /// Ends the attachment (or cancels the attach in flight). The terminal keeps running in the daemon.
+    /// `handingOffInput`: hands back the keys queued while it attached, for the view replacing it (``carry(_:)``).
+    @MainActor @discardableResult func close(handingOffInput: Bool = false) -> [Data] {
+        defer { resizes.cancel(self) }
+        if handingOffInput { return driver.closeHandingOffInput() } else { driver.close(); return [] }
     }
+    /// A replaced view's keys: queued here in order, ahead of anything typed next, sent right after this view's replay.
+    @MainActor func carry(_ input: [Data]) { input.forEach(driver.input) }
 
     /// Attachment state for diagnostics and tests.
     var attachPhase: TerminalAttachDriver<TerminalAttachment>.Machine.Phase { driver.machine.phase }
@@ -281,25 +281,17 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .output(let data): .output(data)
         case .exited: .exited
         case .status(let status): .status(Self.connection(status))
-        case .sizing(let notice): .sizedFor(notice.map(Self.sizedFor))
+        case .sizing(let notice): .sizedFor(notice.map(TerminalSharingMap.sizedFor))
+        case .sharing(let state, let participant): .sizeSharing(TerminalSharingMap.sharing(state, participant: participant))
+        case .digest(let d): .screenDigest(.init(version: d.version, alternate: d.alternate, columns: d.cols, rows: d.rows, cursorX: d.cursorX, cursorY: d.cursorY, rowHashes: d.rowHashes))
         }
-    }
-
-    /// This Mac in the terminal's shared sizing: views name it, and their attach joins
-    /// `shared-sizing-v1` (size states for "Sized for", and the Mac's name on other devices).
-    /// Read once, off the main actor (MacName).
-    static let sizingDevice = Task { TerminalSizingDevice(kind: "mac", name: await MacName().computerName()) }
-
-    static func sizedFor(_ notice: TerminalSizeNotice) -> TerminalSizedFor {
-        TerminalSizedFor(deviceName: notice.ownerName, deviceKind: notice.ownerKind, sameDevice: notice.sameDevice,
-                         grid: TerminalGridSize(columns: notice.cols, rows: notice.rows),
-                         fixedSize: notice.fixedSize, takeOverSetsLatest: notice.takeOverSetsLatest)
     }
 
     static func connection(_ status: TerminalLinkStatus) -> TerminalConnectionStatus {
         switch status {
         case .connected: .connected
         case .restoring: .restoring
+        case .starting: .starting
         case .exited: .exited
         case .disconnected(let reason, let reconnecting): .disconnected(cause(reason), reconnecting: reconnecting)
         }
@@ -311,6 +303,7 @@ nonisolated final class DaemonTerminalIO: TerminalIO {
         case .connectionLost: .connectionLost
         case .attachFailed: .attachFailed
         case .fellBehind: .fellBehind
+        case .terminalClosed: .terminalClosed
         }
     }
 

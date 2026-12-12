@@ -2,7 +2,8 @@
 # gh, named in the job log: one `gh-call` line (scripts/ci/gh_call_log.py), then the real gh with the
 # same argv, stdin, stdout and stderr (see env.sh). The line holds only the subcommand words, or
 # for `gh api` the method and the endpoint path with ids folded and no query string. Never a flag
-# value, a field, a header or a token. The rate-limit columns are `-`: gh shows response headers
+# value, a field, a header or a token (`tok=` is 8 hex digits of the token's SHA-256, never the token).
+# The rate-limit columns are `-`: gh shows response headers
 # only through --include or GH_DEBUG, and both change what the step sees.
 set -f
 self=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
@@ -13,7 +14,9 @@ self=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 # so the two wrappers never call each other in a loop. Any other gh under it (gh's own children)
 # is a fresh call.
 reentry=""
-if [ -n "${API_CALL_LOG_GH_SEEN:-}" ]; then
+# This shim's own GET /rate_limit (below) goes straight to gh, unlogged.
+[ -n "${API_CALL_LOG_GH_PROBE:-}" ] && reentry=1
+if [ -z "$reentry" ] && [ -n "${API_CALL_LOG_GH_SEEN:-}" ]; then
   if [ "${API_CALL_LOG_GH_PID:-}" = "$$" ] || [ "${API_CALL_LOG_GH_PID:-}" = "$PPID" ]; then
     reentry=1
   else
@@ -55,7 +58,7 @@ export API_CALL_LOG_GH_SEEN="$real" API_CALL_LOG_GH_PID="$$"
 word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 
 {
-  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take=""
+  cmd="" sub="" ep="" meth="" fields="" n=0 skip="" take="" bundle=""
   for a in "$@"; do
     if [ -n "$skip" ]; then
       [ "$take" = method ] && meth=$a
@@ -67,6 +70,8 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       --method=*) meth=${a#--method=}; continue ;;
       -f | -F | --field | --raw-field | --input) skip=1 fields=1; continue ;;
       --field=* | --raw-field=* | --input=*) fields=1; continue ;;
+      -b | --bundle) skip=1 bundle=1; continue ;;
+      --bundle=*) bundle=1; continue ;;
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview | -R | --repo) skip=1; continue ;;
       -*) continue ;;
     esac
@@ -94,10 +99,20 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
       meth=GET
     fi
     [ "$ep" = /graphql ] && meth="GRAPHQL"
-    req="$meth $ep [gh]"
+    req="$meth $ep"
   else
-    req="GH $cmd $(word "$sub") [gh]"
+    req="GH $cmd $(word "$sub")"
   fi
+  # Which token: 8 hex digits of its SHA-256 (gh's own order: GH_TOKEN, then GITHUB_TOKEN), never the token.
+  tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  if [ -z "$tok" ]; then
+    fp=none
+  else
+    fp=$(printf '%s' "$tok" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-8)
+    case $fp in *[!0-9a-f]* | "") fp="?" ;; esac
+  fi
+  unset tok
+  req="$req [gh tok=$fp]"
   clean() { printf '%s' "$1" | tr '\t\r\n' '   '; }
   stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   out=$(printf 'gh-call\t%s\t%s\t%s\t-\t-\t-\t-\t%s' "$stamp" "$(clean "${GITHUB_WORKFLOW:-}")" "$(clean "${GITHUB_JOB:-}")" "$req")
@@ -111,8 +126,104 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
         ;;
     esac
     printf '%s\n' "$out" >>"$sink" 2>/dev/null || printf '%s\n' "$out" >>"${API_CALL_LOG_DIR:-/nonexistent}/pending.log" 2>/dev/null
+    # The token's hour, once per token per job: the shim sees no rate-limit headers, and a job token's calls draw
+    # on one of the repository's GITHUB_TOKEN hours. GET /rate_limit costs no quota.
+    mark="${API_CALL_LOG_DIR:-/nonexistent}/bucket-$fp"
+    case $fp in
+      [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+        if [ -n "${API_CALL_LOG_DIR:-}" ] && [ ! -e "$mark" ] && : >"$mark"; then
+          if command -v timeout >/dev/null 2>&1; then lim="timeout 15"; else lim=""; fi
+          b=$(API_CALL_LOG_GH_PROBE=1 GH_PROMPT_DISABLED=1 $lim "$real" api rate_limit \
+            --jq '.resources.core | "\(.used)\t\(.remaining)\t\(.reset)"' 2>/dev/null | head -n 1)
+          case $b in
+            [0-9]*"$(printf '\t')"[0-9]*"$(printf '\t')"[0-9]*)
+              out=$(printf 'gh-call\t%s\t%s\t%s\tcore\t%s\tGET /rate_limit [gh-bucket tok=%s]' "$stamp" \
+                "$(clean "${GITHUB_WORKFLOW:-}")" "$(clean "${GITHUB_JOB:-}")" "$b" "$fp")
+              printf '%s\n' "$out" >>"$sink" 2>/dev/null || printf '%s\n' "$out" >>"${API_CALL_LOG_DIR:-/nonexistent}/pending.log" 2>/dev/null
+              ;;
+          esac
+        fi
+        ;;
+    esac
   fi
 } >/dev/null 2>&1 </dev/null
+
+# The hour's pace (github_token_pace.py, cmuxterm-hq docs/handbook/shared-quota-drained.md): every job draws on one
+# GITHUB_TOKEN hour, and a plain `gh` in a shell step spent it without asking, so the hour ran dry 16-39 minutes in
+# (ci-token-budget-sampler.yml, 2026-11-30 03:55Z-09:55Z) after the github-script and gh_budget_wait.sh waiters were
+# paced. Before a core call the shim reads the token's hour (GET /rate_limit, no quota) and, when the hour has used
+# more than the pace line allows, sleeps until it is on pace: the same line as github_token_pace.py, 4% at the open,
+# then an even share of the rest each minute, plus 0-30 s of jitter. Bounded: at most one read per token every 30 s
+# or 25 calls, at most 120 s a call and 600 s a job. A read that fails is on pace. API_CALL_LOG_PACE=off skips it.
+# Only a bulk caller is paced: a job's first API_CALL_LOG_PACE_FROM (40) core calls never read or sleep. A sleep
+# bills the runner for every second of it and only moves a few calls later in the same hour, so it buys nothing for
+# a job that makes a handful; a loop of hundreds is what drains the hour, and it is still paced from its 41st call.
+# Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814, #70872; cmuxterm-hq
+# docs/handbook/billed-runner-sleeps-for-pace.md).
+# A wait that cannot reach the line or the reset inside that bound is not taken: it only holds the runner and the call
+# spends the same quota 2 minutes later (12-01 09-12Z, after #71020: resolve, post and path-route jobs slept 120 s
+# 1,015-1,856 calls ahead, 13-23 minutes off the line, and the call still met "rate limit exceeded").
+# It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
+# A call that spends no core quota is never paced: `gh attestation verify --bundle FILE` checks a local Sigstore
+# bundle against the Sigstore trust root and asks the GitHub API nothing, yet NIGHTLY 47225896809 (2026-12-03)
+# slept 120 s before one in "Bundle the cmux-tui client" (that step's p95 over the last 10 runs: 139 s; p50 17 s).
+offline=""
+[ "${cmd:-}" = attestation ] && [ "${sub:-}" = verify ] && [ -n "${bundle:-}" ] && offline=1
+if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
+  [ "${ep:-}" != /rate_limit ] && [ -z "$offline" ] && [ -d "$API_CALL_LOG_DIR" ]; then
+  {
+    st="$API_CALL_LOG_DIR/pace-$fp"
+    now=$(date +%s)
+    last=0 calls=0 spent=0 total=0
+    [ -f "$st" ] && read -r last calls spent total <"$st"
+    case "$last$calls$spent" in *[!0-9]* | "") last=0 calls=0 spent=0 ;; esac
+    case $total in "" | *[!0-9]*) total=0 ;; esac
+    calls=$((calls + 1)) total=$((total + 1))
+    from=${API_CALL_LOG_PACE_FROM:-40}
+    case $from in "" | *[!0-9]*) from=40 ;; esac
+    if [ "$total" -le "$from" ]; then
+      # Not a bulk caller yet: no read, no sleep (see the note above).
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    elif [ $((now - last)) -lt 30 ] && [ "$calls" -lt 25 ]; then
+      printf '%s %s %s %s\n' "$last" "$calls" "$spent" "$total" >"$st"
+    else
+      left=$((600 - spent))
+      [ "$left" -gt 120 ] && left=120
+      waited=0 used="" limit="" reset=""
+      if [ "$left" -gt 0 ]; then
+        if command -v timeout >/dev/null 2>&1; then lim="timeout 15"; else lim=""; fi
+        b=$(API_CALL_LOG_GH_PROBE=1 GH_PROMPT_DISABLED=1 $lim "$real" api rate_limit \
+          --jq '.resources.core | "\(.used)\t\(.remaining)\t\(.reset)"' 2>/dev/null | head -n 1)
+        case $b in
+          [0-9]*"$(printf '\t')"[0-9]*"$(printf '\t')"[0-9]*)
+            used=$(printf '%s' "$b" | cut -f1)
+            limit=$((used + $(printf '%s' "$b" | cut -f2)))
+            reset=$(printf '%s' "$b" | cut -f3)
+            due=$(awk -v u="$used" -v l="$limit" -v r="$reset" -v n="$now" -v left="$left" -v seed="$$" 'BEGIN {
+              srand(seed + n); share = (n - (r - 3600)) / 3600; if (share < 0) share = 0; if (share > 1) share = 1
+              allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
+              if (a <= 0 || l <= 0) { print 0; exit }
+              s = a / (l * 0.96 / 60) * 60; if (s > r - n) s = r - n; if (s <= 0) { print 0; exit }
+              if (s > left) { print 0; exit }
+              s += rand() * 30; if (s > left) s = left; print int(s + 0.999) }')
+            case $due in *[!0-9]* | "") due=0 ;; esac
+            if [ "$due" -gt 0 ]; then
+              ${API_CALL_LOG_PACE_SLEEP:-sleep} "$due" && waited=$due
+              allowed=$(awk -v l="$limit" -v r="$reset" -v n="$now" 'BEGIN { s = (n - (r - 3600)) / 3600
+                if (s < 0) s = 0; if (s > 1) s = 1; print int(l * (0.04 + 0.96 * s)) }')
+              out=$(printf 'job-token-pace: gh-shim at=%s used=%s allowed=%s ahead=%s waited=%s workflow=%s job=%s tok=%s' \
+                "$now" "$used" "$allowed" "$((used - allowed))" "$waited" "$(clean "${GITHUB_WORKFLOW:-}")" \
+                "$(clean "${GITHUB_JOB:-}")" "$fp")
+              printf '%s\n' "$out" >>"${sink:-/nonexistent}" 2>/dev/null ||
+                printf '%s\n' "$out" >>"$API_CALL_LOG_DIR/pending.log" 2>/dev/null
+            fi
+            ;;
+        esac
+      fi
+      printf '%s 0 %s %s\n' "$(date +%s)" "$((spent + waited))" "$total" >"$st"
+    fi
+  } >/dev/null 2>&1 </dev/null
+fi
 
 set +f
 exec "$real" "$@"

@@ -26,42 +26,35 @@ public nonisolated struct CmuxDialogKeys {
         case focusPrevious
     }
 
-    /// The action for one key press in a dialog showing `spec`; nil lets
+    /// The action for one key press in a dialog showing `spec` (`dialog.action`); nil lets
     /// the key reach the focused control (typing in a field).
     public static func action(for key: Key, modifiers: Modifiers, in spec: CmuxDialogSpec) -> Action? {
-        let others = modifiers.subtracting(.shift)
-        switch key {
-        case .return:
-            guard others.isEmpty || others == .command else { return nil }
-            return spec.defaultButton.map { .press($0.id) }
-        case .escape:
-            return spec.cancelButton.map { .press($0.id) }
-        case .tab:
-            guard others.isEmpty else { return nil }
-            return modifiers.contains(.shift) ? .focusPrevious : .focusNext
-        case .character(let character):
-            guard others == .command else { return nil }
-            if character == "." { return spec.cancelButton.map { .press($0.id) } }
-            let lowered = Character(character.lowercased())
-            return spec.buttons.first { $0.key == lowered }.map { .press($0.id) }
-        }
+        let request = ActionRequest(key: key.wireName, modifiers: modifiers.rawValue, spec: DialogWireSpec(spec))
+        return DesignCore.value("dialog.action", request, else: DialogWireAction?.none)?.action
     }
 
-    /// The key that presses `button` in a dialog showing `spec`, the inverse of
+    /// The key that presses `button` in a dialog showing `spec` (`dialog.hint`), the inverse of
     /// ``action(for:modifiers:in:)``: Return for the default button, Escape for the
     /// cancel button, else Command plus the button's `key`; nil when no key presses it.
     public static func hint(for button: CmuxDialogButton, in spec: CmuxDialogSpec) -> CmuxDialogKeyHint? {
-        if spec.defaultButton?.id == button.id { return .return }
-        if spec.cancelButton?.id == button.id { return .escape }
-        guard let key = button.key, spec.buttons.first(where: { $0.key == key })?.id == button.id else { return nil }
-        return .command(key)
+        DialogWireButtonInSpec(button, spec).hint("dialog.hint")
     }
 
-    /// The control after (or before) `current` among `count` controls,
+    /// The control after (or before) `current` among `count` controls (`dialog.focus`),
     /// wrapping at both ends; with none focused, the first (or last).
     public static func focus(after current: Int?, count: Int, backward: Bool) -> Int? {
-        guard count > 0 else { return nil }
-        guard let current, (0..<count).contains(current) else { return backward ? count - 1 : 0 }
-        return backward ? (current + count - 1) % count : (current + 1) % count
+        DesignCore.value("dialog.focus", FocusRequest(current: current, count: count, backward: backward), else: Int?.none)
+    }
+
+    private nonisolated struct ActionRequest: Encodable {
+        let key: String
+        let modifiers: Int
+        let spec: DialogWireSpec
+    }
+
+    private nonisolated struct FocusRequest: Encodable {
+        let current: Int?
+        let count: Int
+        let backward: Bool
     }
 }

@@ -17,7 +17,11 @@
 //! - `{"op":"open","peer":DEVICE_ID,"service":S,"args":{}}`:
 //!   a link to the peer (reused while it lives), `auth` as a Mac with this
 //!   Mac's identity key (the peer may answer `pending` while its person
-//!   decides; each is passed on as `{"pending":true}`), then the channel.
+//!   decides; each asked one is passed on as `{"pending":true}`, a held one
+//!   with `asked: false` is not), then the channel.
+//! - `{"op":"traffic"}`: this host's bytes in and out per service since it
+//!   started, and per second over the last 10 s and 60 s (`traffic.rs`;
+//!   `cmux device traffic`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,7 +44,7 @@ use crate::pairing::MacIdentity;
 /// How long a dial may take before the CLI hears `timeout`.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long the peer's person may take to decide (its `APPROVAL_WAIT` and a margin).
-const AUTH_TIMEOUT: Duration = Duration::from_secs(150);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(crate::pairing::APPROVAL_WAIT.as_secs() + 30);
 /// A request line's size limit.
 const MAX_REQUEST: usize = 64 * 1024;
 
@@ -49,6 +53,8 @@ pub struct Dialer {
     pub device_id: String,
     pub device_name: String,
     pub base_url: String,
+    /// A dev build's `x-cmux-build-space` (`HostConfig::build_space`).
+    pub build_space: Option<cmux_mobile_link::BuildSpace>,
     pub tokens: Arc<Tokens>,
     pub ice: IceSource,
     /// The current signaling socket (`None` while reconnecting).
@@ -125,13 +131,30 @@ async fn handle(stream: UnixStream, dialer: Arc<Dialer>) -> Result<()> {
             reply(&mut write, answer).await
         }
         Some("open") => open(&dialer, &request, read, write).await,
-        _ => reply(&mut write, json!({"error": "bad_request", "message": "op is machines or open"})).await,
+        Some("traffic") => reply(&mut write, traffic_reply(Instant::now())).await,
+        _ => {
+            reply(&mut write, json!({"error": "bad_request", "message": "op is machines, open or traffic"}))
+                .await
+        }
     }
+}
+
+/// `{"op":"traffic"}`: this host's bytes in and out per service (`traffic.rs`).
+fn traffic_reply(now: Instant) -> Value {
+    let mut answer = crate::traffic::TRAFFIC.report(now);
+    if let Some(fields) = answer.as_object_mut() {
+        fields.insert("ok".into(), json!(true));
+        fields.insert("pid".into(), json!(std::process::id()));
+    }
+    answer
 }
 
 async fn machines(dialer: &Dialer) -> Result<Vec<Value>> {
     let token = dialer.tokens.access_token().await?;
-    let devices = ApiClient::new(&dialer.base_url, &token).my_devices().await?;
+    let devices = ApiClient::new(&dialer.base_url, &token)
+        .with_build_space(dialer.build_space.clone())
+        .my_devices()
+        .await?;
     Ok(devices
         .into_iter()
         .filter(|d| d.kind == "mac")
@@ -213,7 +236,11 @@ async fn splice(
     read: &mut tokio::net::unix::OwnedReadHalf,
     write: &mut tokio::net::unix::OwnedWriteHalf,
 ) {
-    let (sender, mut receiver) = channel.split();
+    let (mut sender, mut receiver) = channel.split();
+    // This Mac's own use of another machine counts as `remote` (traffic.rs).
+    let meter = crate::traffic::TRAFFIC.meter(crate::traffic::Kind::Remote);
+    sender.count_into(Arc::clone(&meter));
+    receiver.count_into(meter);
     let upstream = async {
         let mut buffer = vec![0u8; 64 * 1024];
         loop {
@@ -274,8 +301,9 @@ async fn link_to(
         text if text.contains("offline") => ("offline", "that machine is offline".to_owned()),
         text => ("unreachable", text),
     })?;
+    let tunnel_keys = connected.tunnel_keys.clone();
     let link = Arc::new(connected.link);
-    authenticate(&link, dialer, &identity, peer, write).await?;
+    authenticate(&link, tunnel_keys.as_ref(), dialer, &identity, peer, write).await?;
     dialer.links.lock().expect("links").insert(peer.to_owned(), Arc::clone(&link));
     Ok(link)
 }
@@ -283,26 +311,48 @@ async fn link_to(
 /// `auth` as a Mac: the peer's challenge signed with this Mac's identity key.
 async fn authenticate(
     link: &Link,
+    tunnel_keys: Option<&crate::pairing::TunnelKeys>,
     dialer: &Dialer,
     identity: &MacIdentity,
     peer: &str,
     write: &mut tokio::net::unix::OwnedWriteHalf,
 ) -> Result<(), Refused> {
     let closed = |what: &str| ("closed", format!("the link closed during {what}"));
-    let mut channel = link
-        .open(
-            "auth",
-            json!({"identityKey": identity.public_key(), "approvalKey": "", "name": dialer.device_name, "kind": "mac"}),
-        )
-        .await
-        .map_err(|_| closed("auth"))?;
+    let mut args = json!({"identityKey": identity.public_key(), "approvalKey": "", "name": dialer.device_name, "kind": "mac"});
+    // On a tunnel, this Mac's signature covers the keys its tunnel handshook with.
+    if tunnel_keys.is_some() {
+        args["proofVersion"] = json!(crate::pairing::PROOF_V2);
+    }
+    let mut channel = link.open("auth", args).await.map_err(|_| closed("auth"))?;
     let challenge = next_reply(&mut channel).await?;
     let nonce = challenge.get("challenge").and_then(Value::as_str).unwrap_or_default();
     if challenge.get("mac").and_then(Value::as_str) != Some(peer) {
         return Err(("bad_reply", "that machine answered for another device id".to_owned()));
     }
-    let message =
-        crate::pairing::challenge_message(peer, &dialer.device_id, nonce, identity.public_key(), "", "pair");
+    let v2 = challenge.get("proofVersion").and_then(Value::as_str) == Some(crate::pairing::PROOF_V2);
+    let message = match tunnel_keys {
+        Some(keys) if v2 => crate::pairing::challenge_message_v2(
+            peer,
+            &dialer.device_id,
+            nonce,
+            identity.public_key(),
+            "",
+            "pair",
+            keys,
+        ),
+        // The answering Mac said v2 on a link with no tunnel keys here: not this link's Mac.
+        None if v2 => {
+            return Err(("bad_reply", "that machine proved a tunnel this link does not have".to_owned()));
+        }
+        _ => crate::pairing::challenge_message(
+            peer,
+            &dialer.device_id,
+            nonce,
+            identity.public_key(),
+            "",
+            "pair",
+        ),
+    };
     let signature = identity.sign(&message).ok_or(("unavailable", "could not sign".to_owned()))?;
     channel
         .send(Bytes::from(json!({"signature": signature}).to_string()))
@@ -314,8 +364,12 @@ async fn authenticate(
             return Ok(());
         }
         if answer.get("pending").and_then(Value::as_bool) == Some(true) {
-            // The CLI says "Allow it on that Mac or on your phone" while it waits.
-            let _ = reply(write, json!({"pending": true})).await;
+            // Held while that Mac's app decides (`asked: false`): it may let this Mac in by
+            // itself, so the CLI says nothing yet. Asked (or an older Mac that says only
+            // `pending`): the CLI says "Allow it on that Mac or on your phone" while it waits.
+            if answer.get("asked").and_then(Value::as_bool) != Some(false) {
+                let _ = reply(write, json!({"pending": true})).await;
+            }
             continue;
         }
         return Err(("bad_reply", answer.to_string()));

@@ -9,10 +9,13 @@
 //!    from `web/data/model-catalog` by `web/tools/refresh-model-catalog-snapshot.ts`).
 //!
 //! A stored copy older than the bundled one (an app update shipped newer
-//! data) loses to it. The daemon fetches at start and every 6 h with
-//! If-None-Match; `catalog.refresh` fetches now. A body that is too big, not
-//! valid, or of a newer major schema version never replaces the current
-//! copy. Every change is announced to every connection as `catalog.changed`.
+//! data) loses to it. The daemon reads no other host for models: the catalog
+//! servers read models.dev and project it through cmux's rules
+//! (`web/services/model-catalog`), so a new model reaches the pickers with the
+//! next publish. The daemon fetches at start and every hour with If-None-Match;
+//! `catalog.refresh` fetches now. A body that is too big, not valid, or of a
+//! newer major schema version never replaces the current copy. Every change
+//! is announced to every connection as `catalog.changed`.
 
 use cmux_json::JsonSet as _;
 
@@ -36,14 +39,16 @@ pub const RPC_GET: &str = "catalog.get";
 pub const RPC_REFRESH: &str = "catalog.refresh";
 /// `catalog.changed {schemaVersion, generatedAt, source, delivery}`: sent to every connection when the catalog in use changes.
 pub const EVENT_CHANGED: &str = "catalog.changed";
-/// How often the daemon checks for a new catalog.
-pub const REFRESH_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How often the daemon checks for a new catalog: each check is a conditional GET that costs no
+/// body when nothing changed, so a newly published catalog shows within the hour.
+pub const REFRESH_EVERY: Duration = Duration::from_secs(60 * 60);
 /// A refresh request within this long of the last network read answers from the current copy.
 pub const MIN_FETCH_SPACING: Duration = Duration::from_secs(10);
 const STORE_FILE: &str = "models-v1.json";
 
 /// The copy bundled at build time.
-pub const BUNDLED: &str = include_str!("../../catalog/models-v1.json");
+pub static BUNDLED: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../catalog/models-v1.json"));
 
 /// Where the catalog in use came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,7 +69,10 @@ struct StoredCopy {
 }
 
 struct State {
+    /// The catalog in use: `base` without its disabled models.
     catalog: Arc<Catalog>,
+    /// The fetched, stored or bundled copy.
+    base: Arc<Catalog>,
     source: Source,
     etag: Option<String>,
     fetched_at_ms: Option<u64>,
@@ -91,7 +99,7 @@ fn now_ms() -> u64 {
 /// The bundled copy. It is checked by a test, so a bad one never ships; if it
 /// still fails to read, the catalog is empty and harnesses keep their own lists.
 fn bundled() -> Catalog {
-    schema::parse(BUNDLED.as_bytes()).unwrap_or_else(|e| {
+    schema::parse(BUNDLED.inflate().as_bytes()).unwrap_or_else(|e| {
         tracing::error!("the bundled model catalog does not read: {e}");
         Catalog {
             schema_version: schema::SCHEMA_VERSION,
@@ -100,40 +108,47 @@ fn bundled() -> Catalog {
             harnesses: Vec::new(),
             models: Default::default(),
             providers: Default::default(),
+            search_words: None,
         }
     })
 }
 
-/// Writes `bytes` to `path` through a temporary file in the same folder, so a reader sees the old or the new file.
+/// Writes `bytes` to `path` through a temporary file in the same folder, so a reader sees the old
+/// or the new file ([`crate::config::write_atomic`], which also removes the copies of a writer
+/// stopped before its rename).
 fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent folder"))?;
     // A refresh that ends after the home was lost never makes it again (`config::mark_home_lost`).
     crate::config::refuse_lost_home(path).map_err(std::io::Error::other)?;
-    // Owner-only whatever the umask, like the rest of the acpmux home.
-    let mut made = std::fs::DirBuilder::new();
-    made.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
-    made.create(dir)?;
-    let tmp = dir.join(format!(".{STORE_FILE}.{}.tmp", std::process::id()));
-    // A file a crashed process left under a reused pid keeps its mode: start anew.
-    let _ = std::fs::remove_file(&tmp);
-    let result = (|| {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        std::fs::rename(&tmp, path)?;
-        std::fs::File::open(dir)?.sync_all()
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    // Through the folder this daemon holds (`home_fs`): a home replaced after the check never
+    // gets the file. Owner-only whatever the umask, like the rest of the acpmux home.
+    crate::home_fs::create_dir_all(dir, 0o700)?;
+    crate::config::write_atomic_checked(path, bytes).map_err(std::io::Error::other)
+}
+
+/// Drops every model row marked `disabled` (the live catalog's kill switch) from `catalog`. Their
+/// ids go to [`schema::CatalogHarness::disabled`]; a default model that is disabled is cleared.
+fn drop_disabled(catalog: &mut Catalog) {
+    for harness in &mut catalog.harnesses {
+        let (off, on): (Vec<_>, Vec<_>) = std::mem::take(&mut harness.models)
+            .into_iter()
+            .partition(|m| m.status.as_deref() == Some("disabled"));
+        harness.models = on;
+        harness.disabled = off.into_iter().map(|m| m.id).collect();
+        if harness.default_model.as_ref().is_some_and(|d| harness.disabled.contains(d)) {
+            harness.default_model = None;
+        }
     }
-    result
+}
+
+impl State {
+    /// Takes `base` as the copy in use, with its disabled models dropped.
+    fn set_base(&mut self, base: Catalog) {
+        let mut catalog = base.clone();
+        drop_disabled(&mut catalog);
+        self.catalog = Arc::new(catalog);
+        self.base = Arc::new(base);
+    }
 }
 
 impl Default for CatalogService {
@@ -150,9 +165,12 @@ impl CatalogService {
 
     /// Starts from `catalog` as the bundled copy (tests).
     pub fn with_bundled(catalog: Catalog) -> Self {
+        let mut in_use = catalog.clone();
+        drop_disabled(&mut in_use);
         Self {
             state: Mutex::new(State {
-                catalog: Arc::new(catalog),
+                base: Arc::new(catalog),
+                catalog: Arc::new(in_use),
                 source: Source::Bundled,
                 etag: None,
                 fetched_at_ms: None,
@@ -189,13 +207,19 @@ impl CatalogService {
         if let Some((catalog, copy)) = stored {
             let mut state = self.state();
             // ISO-8601 UTC strings of the same shape order as text.
-            if catalog.generated_at >= state.catalog.generated_at {
-                state.catalog = Arc::new(catalog);
+            if catalog.generated_at >= state.base.generated_at {
+                state.set_base(catalog);
                 state.source = Source::Stored;
                 state.etag = copy.etag;
                 state.fetched_at_ms = Some(copy.fetched_at_ms);
             }
         }
+    }
+
+    /// The daemon's network reads: the cmux catalog URLs ([`HttpsFetcher::current`]) and no
+    /// other host. Those servers serve models.dev already projected through cmux's rules.
+    pub fn attach_daemon(&self, dir: PathBuf) {
+        self.attach(dir, Some(Arc::new(HttpsFetcher::current())));
     }
 
     /// The catalog in use.
@@ -241,8 +265,9 @@ impl CatalogService {
         let fetched_at = now_ms();
         let changed = {
             let mut state = self.state();
-            let changed = *state.catalog != catalog;
-            state.catalog = Arc::new(catalog);
+            let before = state.catalog.clone();
+            state.set_base(catalog);
+            let changed = *before != *state.catalog;
             state.source = Source::Fetched;
             state.etag = etag.clone();
             state.fetched_at_ms = Some(fetched_at);
@@ -295,16 +320,17 @@ impl CatalogService {
             }
             Err(e) => Err(e),
         };
-        let mut state = self.state();
-        state.last_fetch = Some(std::time::Instant::now());
+        {
+            let mut state = self.state();
+            state.last_fetch = Some(std::time::Instant::now());
+            state.last_error = result.as_ref().err().cloned();
+        }
+        // Logged with the state unlocked: a log write can wait (stdout a full pipe), and every
+        // request that reads the catalog in use takes this lock (`log_lock_tests.rs`).
         match result {
-            Ok(changed) => {
-                state.last_error = None;
-                (changed, None)
-            }
+            Ok(changed) => (changed, None),
             Err(e) => {
                 tracing::warn!("model catalog refresh: {e}; keeping the current copy");
-                state.last_error = Some(e.clone());
                 (false, Some(e))
             }
         }
@@ -320,3 +346,11 @@ impl CatalogService {
         }
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "log_lock_tests.rs"]
+mod log_lock_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "service_tests.rs"]
+mod service_tests;

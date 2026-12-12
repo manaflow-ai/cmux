@@ -1,6 +1,7 @@
 //! Workspace identity (title, color, icon) and workspace status (entries,
 //! progress, log) as v2 state mutations.
 
+use cmux_json::JsonSet as _;
 use serde::Serialize;
 
 use crate::Actor;
@@ -44,7 +45,7 @@ pub(crate) enum WorkspaceStatusChange {
 }
 
 impl Mux {
-    /// `workspace.update`: set or clear the shared title, color, and icon.
+    /// `workspace.update`: set or clear the shared title, color, icon, and sidebar pin.
     pub(crate) fn state_update_workspace(
         &self,
         mutation: &WorkspaceMutation,
@@ -53,7 +54,7 @@ impl Mux {
         update: WorkspacePresentationUpdate,
     ) -> anyhow::Result<StateCommit> {
         update.validate()?;
-        let fingerprint = serde_json::json!({
+        let mut fingerprint = serde_json::json!({
             "operation": "workspace.update",
             "selectors": selectors,
             "title": update.title,
@@ -62,13 +63,19 @@ impl Mux {
             "description": update.description,
             "task_status": update.task_status,
         });
-        // The raw tree (`list-workspaces`) carries the title, color and icon
+        if let Some(pinned) = update.pinned {
+            fingerprint.set("pinned", pinned.into());
+        }
+        // The raw tree (`list-workspaces`) carries the title, color, icon, and pin
         // but not the notes (description, task status): those reach every
         // client in the workspace's `extra` on the state feed. A notes-only
         // update sends no `tree-changed`, which made every delta client
         // refetch and re-apply the whole tree for one workspace's status
         // (the app's sidebar churn: ~10 Hz of `--task-status`).
-        let shown = update.title.is_some() || update.color.is_some() || update.icon.is_some();
+        let shown = update.title.is_some()
+            || update.color.is_some()
+            || update.icon.is_some()
+            || update.pinned.is_some();
         // A shown field reaches delta clients as that workspace's entity
         // (`workspace-presentation-changed`), never as a `tree-changed` that makes
         // each of them read the whole tree for one workspace (#32408).
@@ -84,10 +91,32 @@ impl Mux {
                     self.resolve_in_state(state, crate::ResourceTarget::Workspace, selectors)?;
                 let (key, public_id) = workspace_identity(state, resolved.workspace)?;
                 changed.set(resolved.workspace);
+                let mut changes = Vec::new();
+                if let Some(pinned) = update.pinned
+                    && super::sidebar_doc_store::is_migrated(transaction)?
+                {
+                    changes =
+                        super::sidebar_doc_ops::apply_ops(transaction, &mutation.id, |tx, doc| {
+                            let local = super::values::local_registry_id(tx)?;
+                            Ok(super::workspace_sidebar::pin_ops(
+                                doc,
+                                &local,
+                                public_id.as_str(),
+                                pinned,
+                            ))
+                        })?
+                        .changes;
+                }
                 write_workspace_identity(transaction, &key, &update)?;
-                let changes = fresh_upserts(transaction, &[public_id.to_string()], &[], &[])?;
-                let result = upserted_value(&changes, "workspace", public_id.as_str())
+                changes.extend(fresh_upserts(transaction, &[public_id.to_string()], &[], &[])?);
+                let mut result = upserted_value(&changes, "workspace", public_id.as_str())
                     .context("updated workspace has no public value")?;
+                if update.pinned.is_some() {
+                    super::workspace_sidebar::decorate(
+                        transaction,
+                        std::slice::from_mut(&mut result),
+                    )?;
+                }
                 Ok(StateChanges::new(result, changes))
             },
         )?;
@@ -129,6 +158,15 @@ impl Mux {
                 match &change {
                     WorkspaceStatusChange::Set { key, text, icon, color, meta } => {
                         meta.validate(|id| state.terminal_catalog.contains_key(id))?;
+                        // `tail:term_…` is a terminal tail pin's record
+                        // (`mux/terminal_tail_pins.rs`): only the daemon sets one.
+                        if key.starts_with(RESERVED_TAIL_KEY_PREFIX)
+                            && !matches!(mutation.actor, Actor::Daemon)
+                        {
+                            anyhow::bail!(
+                                "bad request: status keys starting with {RESERVED_TAIL_KEY_PREFIX} are reserved for terminal tail pins"
+                            );
+                        }
                         // Checked here, after the replay check, so a retry of
                         // a committed set returns its stored result.
                         let owner_process = match meta.owner_pid {
@@ -236,8 +274,13 @@ impl Mux {
         // Owned status entries a previous run left: re-arm their watches and
         // drop the ones whose TTL passed while the daemon was down.
         crate::state::status_owners::resume(self);
+        self.clear_stale_terminal_tails();
+        self.reconcile_terminal_ports();
         let ephemeral = self.read_registry_state(crate::state::store::ephemeral_workspaces)?;
         for workspace_id in ephemeral {
+            // Noted first: one the close keeps (failing closed) stays hidden from a remote
+            // device's streams, which read nothing while nothing was noted (incognito_stream.rs).
+            crate::state::store::note_ephemeral(&workspace_id);
             self.close_ephemeral_workspace(&workspace_id, TerminalCloseGuard::None)?;
         }
         Ok(())

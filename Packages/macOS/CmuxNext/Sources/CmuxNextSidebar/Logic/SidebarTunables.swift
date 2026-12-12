@@ -1,26 +1,6 @@
 public import CmuxNextDesign
 public import CoreGraphics
 
-/// How a machine's group shows its room (`sidebar.remoteMachines.resources`): free RAM, cores
-/// busy and free disk, from the reading acpmux's link keeps (Leo 2026-10-24: "how much RAM do you
-/// have before you start ... how much CPU utilization").
-public nonisolated enum RemoteMachineResourcesStyle: String, Sendable, CaseIterable, Hashable, TunableChoice {
-    /// An unfolded group's first row: "31 GB free · CPU 12/32" (free disk too when it is low).
-    case row
-    /// The header after the name: "huge-blue · 31 GB free", folded or not.
-    case header
-    /// Neither.
-    case off
-
-    public var tunableTitle: String {
-        switch self {
-        case .row: "Row under the machine (unfolded)"
-        case .header: "Free RAM after the machine's name"
-        case .off: "Off"
-        }
-    }
-}
-
 /// Prototype variants for the sidebar's width transition (Debug Settings
 /// `sidebar.collapseMotion`). The default keeps the existing slide-only
 /// behavior; the fade variant is opt-in so the two looks can be compared
@@ -51,12 +31,16 @@ public nonisolated enum SidebarWorkspaceTitleMotionVariant: String, Sendable, Ca
     case instant
     case crossfade
     case lift
+    /// The agent chat's tool-call roll (`MotionGate.rollTitle`): the old name rises and fades out
+    /// above as the new one rises in from below, softening as it goes.
+    case roll
 
     public var tunableTitle: String {
         switch self {
         case .instant: "Instant"
         case .crossfade: "Crossfade"
         case .lift: "Lift"
+        case .roll: "Roll (as a chat's tool calls)"
         }
     }
 }
@@ -96,6 +80,13 @@ public nonisolated enum SidebarTunables {
         help: "Where a workspace row draws the brand mark of an agent running in it (R79 prototype).",
         default: .off, code: "SidebarTunables.agentMark")
 
+    /// How a row shows an agent driving the screen or a browser (`AgentDriveIndicatorView`): on whatever
+    /// `presenceDots` says, since it is the one presence mark that needs the person's eye.
+    public static let driveIndicator = Tunable<SidebarDriveIndicatorVariant>.choice(
+        "sidebar.driveIndicator", .sidebar, "Agent drive indicator",
+        help: "How a workspace row shows an agent using the computer or a browser: a capsule with its name, a glyph, a solid badge or the old dot.",
+        default: .capsule, code: "SidebarTunables.driveIndicator")
+
     /// Multiplayer agent presence (cx-gg84): off until the dots are styled
     /// into the row; the daemon feed (`agent-presence-v1`) runs either way.
     public static let presenceDots = Tunable<Bool>.toggle(
@@ -133,6 +124,20 @@ public nonisolated enum SidebarTunables {
         "sidebar.groupRowLimit", .sidebar, "Rows before Show more",
         help: "A group or list longer than this shows its first rows, the ones that need you and the active one, then a Show more row. 0 shows every row.",
         default: 0, range: 0...100, step: 1, unit: .count, code: "SidebarTunables.groupRowLimit")
+
+    /// Black over the sidebar so it reads a step dimmer than the panes beside it, as the Codex desktop sidebar's
+    /// under-surface does (https://github.com/manaflow-ai/cmux/issues/39956). Off by default: the sidebar is the
+    /// chrome's own surface, one color with the footer, its cards and the titlebar (Leo 2026-11-11, on the nightly
+    /// that shipped a 0.2 dim: "bro why is the sidebar now a different color?"). A Debug toggle to try the dim.
+    /// Only where nothing else shades the sidebar: no `appearance.surfaces.sidebar` color, no separate chrome shade.
+    public static let surfaceDimDark = Tunable<Double>.number(
+        "sidebar.surfaceDim.dark", .sidebar, "Sidebar dim (dark themes)",
+        help: "Dark themes: black over the sidebar so it reads a step dimmer than the panes, as the Codex sidebar does. 0 (the default) draws the sidebar on the window's own color.",
+        default: 0, range: 0...0.6, step: 0.01, unit: .fraction, code: "SidebarTunables.surfaceDimDark")
+    public static let surfaceDimLight = Tunable<Double>.number(
+        "sidebar.surfaceDim.light", .sidebar, "Sidebar dim (light themes)",
+        help: "Light themes: black over the sidebar so it reads a step dimmer than the panes, as the Codex sidebar does. 0 (the default) draws the sidebar on the window's own color.",
+        default: 0, range: 0...0.3, step: 0.005, unit: .fraction, code: "SidebarTunables.surfaceDimLight")
     /// `groupRowLimit` as a row count.
     public static var rowLimit: Int { max(0, Int(groupRowLimit.value)) }
 
@@ -149,11 +154,11 @@ public nonisolated enum SidebarTunables {
         help: "Gives every workspace row a sample agent chat (needs you, working, done, failed or idle), to see the row states without real sessions.",
         default: false, code: "SidebarTunables.laneFixture")
 
-    /// How a remote machine's group shows its free RAM, cores busy and free disk (`RemoteMachinesSidebar`).
-    public static let remoteMachineResources = Tunable<RemoteMachineResourcesStyle>.choice(
-        "sidebar.remoteMachines.resources", .sidebar, "Remote machines' room",
-        help: "How a machine's group shows its free RAM, cores busy and free disk, from the reading acpmux takes every minute.",
-        default: .row, code: "SidebarTunables.remoteMachineResources")
+    /// Sample subagents on rows for captures (`SidebarSubagentFixture`), as `laneFixture` gives sample chats.
+    public static let subagentFixture = Tunable<Bool>.toggle(
+        "sidebar.subagents.fixture", .sidebar, "Sample subagents on rows",
+        help: "Gives workspace rows sample subagents (running, done, failed), to see the hover card's count and the failed mark without real sessions.",
+        default: false, code: "SidebarTunables.subagentFixture")
 
     /// Leo 2026-10-21 (item D, multi-view): a press on a workspace row selects nothing; the click
     /// (mouse-up on the same row) navigates, and a hold-then-drag moves the row without leaving the
@@ -199,11 +204,13 @@ public nonisolated enum SidebarTunables {
         default: .slide, code: "SidebarTunables.collapseMotion")
 
     /// The transition used when a workspace row receives its generated or
-    /// agent-derived title after creation. Crossfade is the shipped default (#21242).
+    /// agent-derived title after creation, or is renamed. Roll is the shipped default (Leo,
+    /// 2026-11-08: "i feel like when workspaces get renamed (esp by agents) it should have that
+    /// same fade in animation that the tool call situation has...").
     public static let workspaceTitleMotion = Tunable<SidebarWorkspaceTitleMotionVariant>.choice(
         "sidebar.workspaceTitleMotion", .sidebar, "Workspace title motion",
-        help: "Prototype for a late workspace or agent-chat title: instant, crossfade, or a short upward lift in the existing title slot.",
-        default: .instant, code: "SidebarTunables.workspaceTitleMotion")
+        help: "A late or renamed workspace or agent-chat title: instant, crossfade, a short upward lift in the existing title slot, or the chat's tool-call roll.",
+        default: .roll, code: "SidebarTunables.workspaceTitleMotion")
 
     /// Where a hovered workspace row's ✕ sits (`SidebarRowCloseSpot`); at the row's end by default.
     public static let rowCloseSpot = Tunable<SidebarRowCloseSpot>.choice(
@@ -234,15 +241,17 @@ public nonisolated enum SidebarTunables {
             agentMark.descriptor,
             collapseMotion.descriptor,
             dragThreshold.descriptor,
+            driveIndicator.descriptor,
             groupByStatus.descriptor,
             groupChromeShape.descriptor,
             groupEdgeFraction.descriptor,
             groupExitFraction.descriptor,
             groupRowLimit.descriptor,
+            surfaceDimDark.descriptor,
+            surfaceDimLight.descriptor,
             laneStatus.descriptor,
             rowStatus.descriptor,
             laneFixture.descriptor,
-            remoteMachineResources.descriptor,
             nowLine.descriptor,
             multiView.descriptor,
             NotificationBadgeLook.tunable.descriptor,
@@ -254,6 +263,7 @@ public nonisolated enum SidebarTunables {
             rowTitlePreview.descriptor,
             rowTitleSingleChat.descriptor,
             sectionTopFraction.descriptor,
+            SidebarBusyUnreadMark.tunable.descriptor,
             SidebarChatsDesign.tunable.descriptor,
             SidebarFaviconStyle.tunable.descriptor,
             SidebarGroupHeaderStyle.tunable.descriptor,
@@ -262,17 +272,23 @@ public nonisolated enum SidebarTunables {
             SidebarNoColorGroupLook.tunable.descriptor,
             SidebarGroupGlass.tunable.descriptor,
             SidebarLeadingColumnLook.tunable.descriptor,
+            SidebarPinnedRowLeading.tunable.descriptor,
             SidebarInsertMotion.nudgeDistance.descriptor,
             SidebarInsertMotion.tunable.descriptor,
             SidebarRowBadgeStackCap.tunable.descriptor,
             SidebarRowBadgeStyle.tunable.descriptor,
             simulatePendingUpdate.descriptor,
+            subagentFixture.descriptor,
             updateCardAutomaticControl.descriptor,
+            updateCardAutomaticSize.descriptor,
             updateCardButton.descriptor,
+            updateCardLayout.descriptor,
+            workspaceHoverCardLeave.descriptor,
+            workspaceHoverCardTitle.descriptor,
             workspaceOntoEnd.descriptor,
             workspaceOntoStart.descriptor,
             workspacesAsTabs.descriptor,
             workspaceTitleMotion.descriptor,
-        ] + SidebarSectionTunables.all
+        ] + SidebarSectionTunables.all + SidebarRowTuning.all
     }
 }

@@ -145,14 +145,13 @@ extension SidebarViewComponents {
     /// Whether a drag is active now (a tile drag hides no list row, so `dragging` can be empty while it runs).
     public func debugDragActive() -> Bool { list.drag != nil }
 
-    /// The middle of the topmost shown usage warning badge in window coordinates, for a synthetic
-    /// pointer (`debug.pointer_hover {usageWarning: true}`), so a capture shows its tooltip; nil
-    /// when no row shows one.
-    public func debugUsageWarningCenterInWindow() -> CGPoint? {
-        list.rowViews.values.compactMap { ($0 as? WorkspaceRowView)?.usageWarningMark }
-            .filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil }
-            .map { $0.convert(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil) }
-            .max { $0.y < $1.y }
+    /// The middle of workspace `id`'s pull request badge in window coordinates (bottom-left origin), for a
+    /// synthetic pointer (`debug.update_surfaces {action: "pull-request-badge"}`, hovercard-delay-live.py);
+    /// nil when its row shows no badge.
+    public func debugPullRequestBadgeCenterInWindow(workspace id: String) -> CGPoint? {
+        guard let badge = (debugRowView(workspace: id) as? WorkspaceRowView)?.pullRequests, badge.window != nil,
+              !badge.isHiddenOrHasHiddenAncestor else { return nil }
+        return badge.convert(CGPoint(x: badge.bounds.midX, y: badge.bounds.midY), to: nil)
     }
 
     /// The middle of workspace `id`'s drawn row in window coordinates (bottom-left origin), read now, for a
@@ -200,6 +199,16 @@ extension SidebarViewComponents {
     /// The drag's last drop probe (debug): nil while nothing is dragged.
     public func debugDropProbe() -> SidebarDropProbe? { list.drag?.probe }
 
+    /// The relaunch bench's layout film (relaunch_restore_check.py --layout-film, hq#18554 ask 2): in a bench-hooks
+    /// build started with CMUX_BENCH_LAUNCH_MOTION=1, each sidebar samples every display frame from before its first on
+    /// screen, so a row that moves after it shows is seen. `debug.sidebar_rows {motion: "stop"}` ends the first window's.
+    func startLaunchFilmIfAsked() {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        guard ProcessInfo.processInfo.environment["CMUX_BENCH_LAUNCH_MOTION"] == "1" else { return }
+        list.motionProbe.start()
+        #endif
+    }
+
     /// Starts (`start` true) or stops the per-display-frame motion samples; stop returns them.
     public func debugMotion(start: Bool) -> [SidebarMotionFrame] {
         guard start else { return list.motionProbe.stop() }
@@ -207,11 +216,17 @@ extension SidebarViewComponents {
         return []
     }
 
-    public func debugRows() -> (rows: [SidebarDebugRow], selection: [String], dragging: [String]) {
+    /// `realizedOnly`: only the rows that have a view now (``SidebarListView/rowViews``), in list order.
+    public func debugRows(realizedOnly: Bool = false) -> (rows: [SidebarDebugRow], selection: [String], dragging: [String]) {
         // One lookup table: a per-row `model.workspace` scan is O(rows²) (seconds at 1,000 rows, a watchdog trip).
         var byID: [WorkspaceID: SidebarWorkspace] = [:]
         for ws in model.sections.flatMap(\.workspaces) where byID[ws.id] == nil { byID[ws.id] = ws }
-        let rows = list.displayed.rows.map { row -> SidebarDebugRow in
+        // Realized only: the rows that have a view, in list order: a poll converts and serializes the rows on screen, not every listed row.
+        let listed = realizedOnly
+            ? list.rowViews.keys.compactMap { list.displayed.position(of: $0) }.sorted().map { list.displayed.rows[$0] }
+            : list.displayed.rows
+        let height = window?.contentView?.bounds.height ?? 0
+        let rows = listed.map { row -> SidebarDebugRow in
             let view = list.rowViews[row.key]
             var title: String?
             var muted = false
@@ -221,10 +236,10 @@ extension SidebarViewComponents {
                 muted = workspace.muted
                 activity = String(describing: workspace.activity)
             }
-            let inWindow = list.convert(list.frame(for: row), to: nil)
-            let height = window?.contentView?.bounds.height ?? 0
+            let frame = list.frame(for: row)
+            let inWindow = list.convert(frame, to: nil)
             let windowFrame = CGRect(x: inWindow.minX, y: height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
-            let debugRow = SidebarDebugRow(key: String(describing: row.key), title: title, frame: list.frame(for: row), windowFrame: windowFrame,
+            let debugRow = SidebarDebugRow(key: String(describing: row.key), title: title, frame: frame, windowFrame: windowFrame,
                                    viewFrame: view?.frame, viewAlpha: view?.alphaValue, inList: view?.superview === list,
                                    suppressed: list.suppressed.contains(row.key), selected: view?.isSelected == true, muted: muted,
                                    activity: activity, icon: view?.debugIcon, shownFrame: view?.shownFrame, clips: view?.clipsToBounds == true, group: row.group?.rawValue,
@@ -254,7 +269,6 @@ extension SidebarViewComponents {
             info["neighbor"] = describe(neighbor.view)
             info["neighbor_rows"] = "\(neighbor.list.displayed.rows.count) views=\(neighbor.list.rowViews.count) frame=\(neighbor.list.frame)"
         }
-        info["snapshot"] = describe(spacePaging.snapshotView)
         return info
     }
 }

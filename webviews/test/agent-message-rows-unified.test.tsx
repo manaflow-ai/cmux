@@ -12,17 +12,38 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { IncomingMessageLine } from "../src/agent-session/acpmux/conversation/IncomingMessageCard";
-import { InboxNoticeCard } from "../src/agent-session/acpmux/conversation/InboxNoticeCard";
-import { inboxNotice, type InboxNotice } from "../src/agent-session/acpmux/conversation/inboxNotice";
-import { incomingPrompt, type IncomingMessage } from "../src/agent-session/acpmux/conversation/incomingMessage";
-import { relayEnvelope, withoutRelayHead } from "../src/agent-session/acpmux/conversation/relayEnvelope";
-import { AcpmuxSendLine } from "../src/agent-session/acpmux/conversation/SentMessageLine";
-import { acpmuxSendCall } from "../src/agent-session/acpmux/conversation/acpmuxSends";
-import { SubagentDoneLine } from "../src/agent-session/acpmux/subagents/SubagentDoneLine";
-import { DoneReportLookContext } from "../src/agent-session/acpmux/subagents/subagentDoneLineModel";
-import { SubagentNavContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
+import type { InboxNotice } from "../src/agent-session/acpmux/conversation/inboxNotice";
+import type { IncomingMessage } from "../src/agent-session/acpmux/conversation/incomingMessage";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { IncomingMessageLine } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/IncomingMessageCard"),
+);
+const { InboxNoticeCard } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/InboxNoticeCard"),
+);
+const { inboxNotice } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/inboxNotice"));
+const { incomingPrompt } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/incomingMessage"),
+);
+const { relayEnvelope, withoutRelayHead } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/relayEnvelope"),
+);
+const { AcpmuxSendLine } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/SentMessageLine"),
+);
+const { acpmuxSendCall } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/acpmuxSends"));
+const { SubagentDoneLine } = await importWithDom(
+  () => import("../src/agent-session/acpmux/subagents/SubagentDoneLine"),
+);
+const { DoneReportLookContext } = await importWithDom(
+  () => import("../src/agent-session/acpmux/subagents/subagentDoneLineModel"),
+);
+const { SubagentNavContext } = await importWithDom(
+  () => import("../src/agent-session/acpmux/subagents/subagentGroupModel"),
+);
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -60,6 +81,7 @@ function installDom(): HTMLElement {
 afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -129,20 +151,19 @@ test("a verified relayed message: the bare name, its family's mark, and the whol
   expect(text).not.toContain("[end of message");
 });
 
-test("an unverified sender gets the marker only: no 'self-declared' words anywhere in the row", async () => {
+test("an unverified sender gets no mark and no 'self-declared' words anywhere in the row", async () => {
   const name = `gcp-codex-swarm-05/cloud-start-matrix ${SUFFIX}`;
   const message = received("Matrix run 14 is green.", { verification: "declared" }, name);
   const container = await render(<IncomingMessageLine id="m-declared" message={message} onOpen={() => undefined} />);
   await openAll(container);
-  const marker = container.querySelector(".cv-unverified");
-  expect(marker?.getAttribute("title")).toBe("Sender not verified");
+  // The question bubble is gone (Leo, 2026-11-25: "get rid of this tiny icon").
+  expect(container.querySelector(".cv-unverified")).toBeNull();
   expect(container.innerHTML).not.toContain("self-declared");
   expect(container.innerHTML).not.toContain("unauthenticated");
   expect(container.textContent).toContain("gcp-codex-swarm-05/cloud-start-matrix");
   expect(container.textContent).not.toContain("Received message from");
-  // Review of #37653: the marker is the one sign; the chip carries no "Unverified" word beside it.
+  // Review of #37653: the chip carries no "Unverified" word either.
   expect(container.textContent).not.toMatch(/unverified/i);
-  expect(container.querySelectorAll(".cv-unverified").length).toBe(1);
 });
 
 test("an older acpmux's sender with only the suffix (no record) is marked unverified, the name bare", async () => {
@@ -162,7 +183,7 @@ test("an older record whose broker label names a suffixed sender keeps its marke
   const container = await render(
     <IncomingMessageLine id="m-old-label" message={prompt.message} onOpen={() => undefined} />,
   );
-  expect(container.querySelector(".cv-unverified")).not.toBeNull();
+  expect(container.querySelector(".cv-unverified")).toBeNull();
   expect(container.textContent).toContain("gcp-codex-swarm-05/cloud-start-matrix");
   expect(container.innerHTML).not.toContain("self-declared");
 });
@@ -200,7 +221,7 @@ test("an older acpmux's inbox notice: bare names, no label, the whole message on
   expect(JSON.stringify(notice)).not.toContain("self-declared");
 });
 
-test("a notice thread rendered: the marker, the first line as its preview, the whole message opened", async () => {
+test("a notice thread rendered: the marker, and the whole message under its line before it is opened", async () => {
   const from = `gcp-codex-swarm-05/cloud-start-matrix ${SUFFIX}`;
   const whole = relayed("Matrix run 14 is green.\n\nNext: the cold-start numbers.", "56d7d1c5", from);
   const notice = inboxNotice("[inbox] New messages from other agents in 1 thread.", {
@@ -218,8 +239,12 @@ test("a notice thread rendered: the marker, the first line as its preview, the w
   })!;
   const container = await render(<InboxNoticeCard rowId="r-old" notice={notice} onOpen={() => undefined} />);
   expect(container.querySelector(".cv-agentmsg")).not.toBeNull();
-  expect(container.querySelector(".cv-unverified")).not.toBeNull();
-  expect(container.querySelector(".cv-agentmsg__preview")?.textContent).toContain("Matrix run 14 is green.");
+  expect(container.querySelector(".cv-unverified")).toBeNull();
+  // Shut, the card under the line holds the message whole (Leo, 2026-11-09); the line says it once.
+  const newest = container.querySelector(".cv-inbox__newest")?.textContent ?? "";
+  expect(newest).toContain("Matrix run 14 is green.");
+  expect(newest).toContain("Next: the cold-start numbers.");
+  expect(container.querySelector(".cv-agentmsg__preview")?.textContent).toBe("");
   await openAll(container);
   const text = container.textContent ?? "";
   expect(text).toContain("Next: the cold-start numbers.");
@@ -247,7 +272,9 @@ test("a thread with no messages and no preview reads them from acpmux before it 
   );
   await act(async () => undefined);
   expect(reads).toEqual(["pr:9"]);
-  expect(container.querySelector(".cv-agentmsg__preview")?.textContent).toContain("The whole message.");
+  // One short line, read whole: on the line, as a received line reads (inboxThreadRead.ts `fitsLine`).
+  expect(container.querySelector(".cv-agentmsg__preview")?.textContent).toBe("The whole message.");
+  expect(container.querySelector(".cv-inbox__newest")).toBeNull();
   await openAll(container);
   expect(container.querySelector(".cv-received__text")?.textContent).toBe("The whole message.");
 });
@@ -298,8 +325,9 @@ test("a send and a subagent's report draw through the same row as a received mes
 });
 
 test("a group's hover lists its messages newest first, short names, two lines each, then +N more", async () => {
-  const { GroupHoverLookContext, MessageGroupHover, hoverMessages } =
-    await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { GroupHoverLookContext, hoverMessages } =
+    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
   const list: IncomingMessage[] = Array.from({ length: 7 }, (_, index) => ({
     name: `gcp-agent-lane-3/lane-${index} ${SUFFIX}`,
     text: relayed(`message ${index}\nsecond line ${index}`, `abcd000${index}`, `gcp-agent-lane-3/lane-${index}`),
@@ -322,12 +350,13 @@ test("a group's hover lists its messages newest first, short names, two lines ea
   expect(text).toContain("second line 6");
   expect(text).not.toContain("lane-1");
   expect(text).toContain("+2 more");
-  expect(container.querySelectorAll(".cv-unverified").length).toBe(1);
+  expect(container.querySelectorAll(".cv-unverified").length).toBe(0);
 });
 
 test("an inbox notice's hover lists every message of every thread, newest first, and counts the rest", async () => {
-  const { GroupHoverLookContext, MessageGroupHover, inboxHover } =
-    await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { GroupHoverLookContext, inboxHover } =
+    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
   const notice: InboxNotice = {
     threads: [
       {
@@ -388,7 +417,7 @@ test("an inbox notice's hover lists every message of every thread, newest first,
 });
 
 test("a lane batch's hover counts a preview-only delivery as its thread's whole count", async () => {
-  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
   const one = (name: string, text: string): IncomingMessage => ({ name, text, raw: "" });
   const list = hoverMessages([one("a", "older"), one("b", "newer")], [undefined, 6]);
   expect(list.messages.map((m) => m.text)).toEqual(["newer", "older"]);
@@ -399,7 +428,7 @@ test("a lane batch's hover counts a preview-only delivery as its thread's whole 
 // (an inbox message's `at`, else its row's), not by the rows' order reversed: a notice lists its
 // threads in its own order, which is not the messages' age.
 test("a lane batch's hover lists its messages newest first by their time, not their order", async () => {
-  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
   const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
   const notice: InboxNotice = {
     threads: [
@@ -443,11 +472,12 @@ test("a lane batch's hover lists its messages newest first by their time, not th
 
 // Review of #37653: acpmux may say a thread's newest sender is unverified only on the thread (its
 // sender record, or an older acpmux's suffix on its `from`), not on each message. That message's
-// row and the group's hover still show "Sender not verified".
+// row and the group's hover still mark its sender's name as a claim.
 test("a thread's unverified sender marks its newest message's row and hover", async () => {
   const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-  const { GroupHoverLookContext, MessageGroupHover, hoverMessages, inboxHover } =
-    await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
+  const { GroupHoverLookContext, hoverMessages, inboxHover } =
+    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
   const notice = inboxNotice("[inbox] New messages from other agents in 1 thread.", {
     threads: [
       {
@@ -488,8 +518,7 @@ test("a thread's unverified sender marks its newest message's row and hover", as
   );
   const items = [...container.querySelectorAll(".cv-group-hover__item")];
   expect(items[0]?.textContent).toContain("second");
-  expect(items[0]?.querySelector(".cv-unverified")?.getAttribute("title")).toBe("Sender not verified");
-  expect(items[1]?.querySelector(".cv-unverified")).toBeNull();
+  expect(container.querySelector(".cv-unverified")).toBeNull();
   // The notice card's own hover reads the same.
   expect(inboxHover(notice.threads).messages.map((m) => [m.text, m.unverified === true])).toEqual([
     ["second", true],
@@ -747,12 +776,13 @@ test("two preview-only notices from one sender whose previews clean to nothing b
   expect(again).toEqual(["pr:1"]);
 });
 
-// Opening a received line or an inbox thread keeps the line as it was, its first line in place, as
-// the disclosure line these rows drew before kept its label: the chevron after the words stays on
-// its pixel instead of jumping back to the chip (gallery health, agent-pane.inbox-notice#one-open,
-// whose layout-shift row is 0). Leo, 2026-11-04: "we move all our affected, possibly affected
-// elements in the cohesive way".
-test("an opened received line or inbox thread keeps its first line, so its chevron does not move", async () => {
+// Opening a received line or an inbox thread keeps the line as it was, as the disclosure line these
+// rows drew before kept its label: the chevron after the words stays on its pixel instead of jumping
+// back to the chip (gallery health, agent-pane.inbox-notice#one-open, whose layout-shift row is 0).
+// A received line keeps its first line; an inbox thread's line carries none in either state, its
+// text in the card under it (Leo, 2026-11-09). Leo, 2026-11-04: "we move all our affected, possibly
+// affected elements in the cohesive way".
+test("an opened received line or inbox thread keeps its line as it was, so its chevron does not move", async () => {
   const message = received(
     relayed("Matrix run 14 is green.\n\nNext: the cold-start numbers.", "56d7d1c5", "vm/lane-a"),
     { verification: "verified", harness: "codex", relay: { by: "lane-gh broker", machine: "vm" } },
@@ -777,7 +807,10 @@ test("an opened received line or inbox thread keeps its first line, so its chevr
     ],
   };
   const thread = await render(<InboxNoticeCard rowId="r-keep" notice={notice} onOpen={() => undefined} />);
+  expect(thread.querySelector(".cv-agentmsg__preview")?.textContent).toBe("");
+  expect(thread.querySelector(".cv-agentmsg__card")?.textContent).toContain("Rebase on main.");
   await openAll(thread);
   expect(thread.querySelector(".cv-agentmsg[data-open]")).not.toBeNull();
-  expect(thread.querySelector(".cv-agentmsg__preview")?.textContent).toBe("Rebase on main.");
+  expect(thread.querySelector(".cv-agentmsg__preview")?.textContent).toBe("");
+  expect(thread.querySelector(".cv-agentmsg__card")?.textContent).toContain("Rebase on main.");
 });

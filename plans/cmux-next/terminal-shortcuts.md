@@ -47,7 +47,7 @@ terminal program gets the encoded key. FIXED = changed by this audit.
 | --- | --- | --- | --- | --- |
 | Split right / down | Cmd-D / Cmd-Shift-D | `new_split:right` / `new_split:down` | Cmd-D `splitRight` / Cmd-Shift-D `splitDown` | match |
 | Focus pane in a direction | Cmd-Opt-arrows | Cmd-Opt-arrows `goto_split` | Cmd-Opt-arrows `focusLeft` etc. (also Ctrl-Cmd-H/J/K/L). 2f3e1f95983 had moved Cmd-Opt-Left / Right to the sidebar; back to pane focus 2026-10-20 and reserved (schemas/keybindings/ghostty-reserved-keys.json) | match |
-| Focus previous / next pane, focus history | Cmd-[ / Cmd-] focus history Back / Forward (no pane previous / next key) | Cmd-[ / Cmd-] `goto_split:previous/next` | Cmd-[ / Cmd-] `focusHistoryBack` / `focusHistoryForward` everywhere but a web page (Back / Forward there), also Ctrl-- / Ctrl-Shift-- outside a terminal; Opt-Cmd-, / Opt-Cmd-. (the catalog keys, Lawrence 2026-11-07) in every pane, a web page and a terminal included. Before: the key router consumed Cmd-[ / Cmd-] outside a browser, so they did nothing in a terminal | FIXED (chief decision): matches the shipping cmux; a `super+[` / `super+]` keybind in the user's Ghostty config still wins |
+| Focus previous / next pane, focus history | Cmd-[ / Cmd-] focus history Back / Forward (no pane previous / next key) | Cmd-[ / Cmd-] `goto_split:previous/next` | Opt-Cmd-, / Opt-Cmd-. Go Back / Go Forward in every pane. Cmd-[ / Cmd-] are Back / Forward only in a web page and the Markdown viewer; cmux unbinds Ghostty's `super+[` / `super+]` (`GhosttyRuntime.cmuxDefaultKeybindLines`, Lawrence 2026-12-06: they were a second pane key, shown on the pane Ctrl-Cmd-L reaches, whose meaning changed with focus). Focus Previous / Next Pane have no default key (palette, `cmux pane focus-previous|next`) | DIVERGE (user decision 2026-12-06): a `super+[` / `super+]` keybind in the user's Ghostty config still wins |
 | Focus pane N | Ctrl-Cmd-1...9 | none | Ctrl-Cmd-1...9 `focusPaneByNumber` | match |
 | Resize pane | Ctrl-Shift-H/J/K/L; Ctrl-Cmd-arrows (Ghostty) | Ctrl-Cmd-arrows `resize_split` | both, `resizePane*`. One press moves one divider one step in the arrow's direction, as `resize_split` does: the deepest split along that axis; in a strip without one, the column's right edge (its left edge for the last column), the two columns trading width; a side dock's inner edge (`PaneResize`, 2026-11-03) | match |
 | Zoom pane | Cmd-Shift-Return | Cmd-Shift-Return `toggle_split_zoom` | Cmd-Shift-Return `toggleSplitZoom` | match |
@@ -140,7 +140,10 @@ Cmd-A runs terminalCopy). The OWNER lines match the cmux-next column. The script
 first-terminal Cmd-K rows fail in both runs because that terminal is not first responder
 (child bead of cx-442); the Cmd-K rows in the focused split pass.
 
-4. Cmd-[ / Cmd-] (chief decision 2026-10-11): `KeyBindingDefaults.focusHistoryAliases` bind
+4. Superseded 2026-12-02 (Lawrence: "get rid of cmd[] shortcuts for navigating history, only
+   allow cmd opt <>"): Cmd-[ / Cmd-] no longer run Go Back / Go Forward anywhere; outside a web
+   page and the Markdown viewer they do nothing. Go Back / Go Forward are Opt-Cmd-, / Opt-Cmd-..
+   Before: Cmd-[ / Cmd-] (chief decision 2026-10-11): `KeyBindingDefaults.focusHistoryAliases` bind
    them to `focusHistoryBack` / `focusHistoryForward` with `when: surfaceKind != page && !codeEditorFocused`
    (the code editor keeps outdent / indent). They
    sit first in the default layer, so the browser's and the Markdown viewer's own Back /

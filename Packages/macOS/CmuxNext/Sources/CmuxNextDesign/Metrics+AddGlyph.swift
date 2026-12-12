@@ -7,45 +7,32 @@ public import AppKit
 // an 8 pt + at 0.9 pt; both now draw the one + between them, and the chevron beside a + matches it.
 extension Metrics {
     /// How far the + reaches end to end: 9 pt at Compact, between the two it replaces.
-    public static var addGlyphExtent: CGFloat { (smallIconSize * 0.75 * 2).rounded() / 2 }
-    /// The +'s stroke at rest (a held press draws it heavier, `addGlyphPressedLineWidth`).
-    public static var addGlyphLineWidth: CGFloat { space1 * 0.6 }
-    /// The +'s stroke while held or while its menu is open.
-    public static var addGlyphPressedLineWidth: CGFloat { space1 * 0.9 }
+    public static var addGlyphExtent: CGFloat { addGlyph.extent }
+    /// The add controls' stroke in every interaction state.
+    public static var addGlyphLineWidth: CGFloat { addGlyph.lineWidth }
     /// The tab row's pane-type chevron beside its +: an SF chevron at this point size spans about
     /// the +'s width. (The sidebar's chooser keeps its smaller menu-indicator chevron.)
-    public static var addMenuChevronPointSize: CGFloat { (addGlyphExtent + space1 / 2).rounded() }
-}
+    public static var addMenuChevronPointSize: CGFloat { addGlyph.chevronPointSize }
 
-extension CGPath {
-    /// The add buttons' +, centered on `center` and snapped to the device pixels of `scale`.
-    public static func addGlyph(center: CGPoint, scale: CGFloat) -> CGPath {
-        let arm = Metrics.addGlyphExtent / 2
-        let scale = max(scale, 1)
-        let center = CGPoint(x: (center.x * scale).rounded() / scale, y: (center.y * scale).rounded() / scale)
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: center.x - arm, y: center.y))
-        path.addLine(to: CGPoint(x: center.x + arm, y: center.y))
-        path.move(to: CGPoint(x: center.x, y: center.y - arm))
-        path.addLine(to: CGPoint(x: center.x, y: center.y + arm))
-        return path
+    /// The three, from `tokens.metrics_add_glyph` (three quarters of the small icon on the half-point grid).
+    private static var addGlyph: AddGlyphRule.Reply {
+        Metrics.memo.rules.answer(AddGlyphRule(smallIconSize: smallIconSize, space1: space1))
     }
 }
 
-extension NSImage {
-    /// The add buttons' + as a template image `side` points square (an image button tints it).
-    public static func addGlyph(side: CGFloat) -> NSImage {
-        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            let scale = NSGraphicsContext.current.flatMap { $0.cgContext.userSpaceToDeviceSpaceTransform.a } ?? 2
-            context.addPath(CGPath.addGlyph(center: CGPoint(x: rect.midX, y: rect.midY), scale: scale))
-            context.setLineWidth(Metrics.addGlyphLineWidth)
-            context.setLineCap(.round)
-            context.setStrokeColor(NSColor.black.cgColor)
-            context.strokePath()
-            return true
+extension CGPath {
+    /// The add buttons' +, centered on `center` and snapped to the device pixels of `scale`. Draw it through
+    /// ``PlusButtonLook`` (a + button) or ``PlusButtonLook/drawGlyph(in:center:ink:)``, never on its own: the
+    /// `plus-button` guardrail refuses any other +.
+    public static func addGlyph(center: CGPoint, scale: CGFloat) -> CGPath {
+        // `tokens.metrics_add_glyph_path`: the horizontal then the vertical stroke, the center on the pixel grid.
+        let strokes = Metrics.memo.rules.answer(AddGlyphPathRule(center: RulePoint(center), scale: scale,
+                                                           smallIconSize: Metrics.smallIconSize))
+        let path = CGMutablePath()
+        for stroke in strokes {
+            path.move(to: stroke[0].point)
+            path.addLine(to: stroke[1].point)
         }
-        image.isTemplate = true
-        return image
+        return path
     }
 }

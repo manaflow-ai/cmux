@@ -129,3 +129,72 @@ UI tests at the final head:
 - Split and floating keyboards were not exercised: the app is iPhone-only and
   an iPhone app on iPad cannot float its keyboard in these runs.
 - Real devices were not used (no real-phone verification was requested).
+
+## Caret trace on a phone
+
+Chief's caret was seen about 34 pt up, above the composer field's top edge, on a
+phone and in no simulator (2026-12-06). The Caret Trace developer switch records
+the readings that place the caret, on the phone itself, for as long as it is on.
+It is off by default.
+
+- Turn it on: Settings > Developer > Switches > Caret Trace > On. From the Mac
+  the phone is plugged into: `cmux-next-ios/scripts/switch.sh --tag <tag> set
+  debug.caretTrace on` (`--bundle dev.cmux.mobile.dev` for cmux Dev). Or open
+  `cmux-dev://switch?name=debug.caretTrace&value=on`. It applies at once, with
+  no relaunch; Off stops it. Only builds with the Developer page have it (DEBUG
+  and Demo: a tagged dev build, cmux Dev, the Demo build); cmux INTERNAL and the
+  App Store app do not.
+- What it writes (`CaretTrace`, CmuxMobileShell): while a composer field is
+  focused, a line for each frame on which its geometry moved: the window size
+  (`win`), the field, the keyboard's top (`kb`), the dock (`dg`), the drawn
+  caret's top, bottom and x (`cr`), `crm`, `vis`, `gl`, `tvo`, `sel` or `ln`.
+  The caret's blink alone writes nothing. Each such line carries every token of
+  `KeyboardPinTrace.caretReading` (`cr`, `crn`, `crk`, `crp`, `crm`, `vis`,
+  `gl`, `tvo`, `tvc`, `tvh`, `tvs`, `sel`, `tl`, `ln`, `lp`, `cv`, `cc`) plus
+  the field's top and bottom (`fy`, `fb`). It also writes a line for each keyboard
+  notification (the same `ev=` lines as `kbd-pin-trace.txt`), focus change
+  (`ev=focus`, `ev=blur`), and change of the app's activity (`ev=active`,
+  `ev=inactive`). `ev=start` gives the phone's model, iOS, the app's version and
+  bundle; `ev=stop` marks the switch going off. Every line starts with `t=`
+  (seconds since the trace started) and `wall=` (UTC, to the millisecond).
+- It draws nothing: no probe label, and no view, responder or layout changes.
+  Its display link runs only while a composer field is focused, and the file's
+  writes run off the main thread. The launch argument
+  `-cmux-mobile-kbd-pin-trace` and its probe are unchanged.
+- Checked in a simulator by `UITests/CaretTraceUITests.swift`: the switch turned
+  on through the link, Chief's composer focused and typed in, the switch turned
+  off; the file holds the start, the focus, the keyboard's notifications,
+  readings with every token and no two alike in a row, the stop, and nothing
+  typed after it. `CmuxMobileShellTests/CaretTraceTests` covers the switch's
+  default and the rolling file.
+- Where: in the app's container, `Documents/caret-trace/caret-trace.txt`. Past
+  2 MiB it becomes `caret-trace.1.txt` (the previous one becomes
+  `caret-trace.2.txt`, and the one before that is deleted), so at most three
+  files, about 6 MB, hold the newest readings. A relaunch appends to the same
+  file. A failed write (a full disk) drops the line.
+
+Copy it off a dev-signed phone from the Mac it is plugged into. The bundle id is
+the build's: `dev.cmux.mobile.<tag>` for a tagged dev build,
+`dev.cmux.mobile.dev` for cmux Dev, `dev.cmux.mobile.demo` for the Demo build.
+
+```bash
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+xcrun devicectl list devices    # the phone's identifier
+xcrun devicectl device copy from --device <udid> --domain-type appDataContainer \
+  --domain-identifier dev.cmux.mobile.<tag> --source Documents/caret-trace --destination ./caret-trace
+```
+
+Or one file at a time: `--source Documents/caret-trace/caret-trace.txt
+--destination ./caret-trace.txt`, then `caret-trace.1.txt` and
+`caret-trace.2.txt`.
+
+The lines where the drawn caret's top is above the visible text's top, oldest
+first:
+
+```bash
+cat caret-trace/caret-trace.2.txt caret-trace/caret-trace.1.txt caret-trace/caret-trace.txt 2>/dev/null |
+  awk '{ delete v; for (i = 1; i <= NF; i++) { n = index($i, "="); if (n) v[substr($i, 1, n - 1)] = substr($i, n + 1) }
+         if (v["cr"] == "" || v["cr"] == "-" || v["vis"] == "") next
+         split(v["cr"], c, ","); split(v["vis"], s, ",")
+         if (c[1] + 0 < s[1] - 1) print }'
+```

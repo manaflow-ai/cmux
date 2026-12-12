@@ -16,6 +16,8 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
     private final String group;
     private final Object pane;
     private final Field<Double> ratio;
+    /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+    private final Field<SplitSizingPolicy> sizing;
     private final Field<String> transaction;
 
     private MoveTabGroupToSplitRequest(Builder builder) {
@@ -26,6 +28,7 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
         if (!builder.paneSet) throw new IllegalArgumentException("pane is required");
         this.pane = Wire.nonNull(builder.pane, "pane");
         this.ratio = builder.ratio;
+        this.sizing = builder.sizing;
         this.transaction = builder.transaction;
     }
 
@@ -35,6 +38,7 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
     public String group() { return group; }
     public Object pane() { return pane; }
     public Field<Double> ratio() { return ratio; }
+    public Field<SplitSizingPolicy> sizing() { return sizing; }
     public Field<String> transaction() { return transaction; }
 
     public static MoveTabGroupToSplitRequest fromWire(Object value) {
@@ -45,10 +49,14 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
         Object rawGroup = Wire.required(object, "group");
         builder.group(Wire.string(rawGroup, "MoveTabGroupToSplitRequest.group"));
         Object rawPane = Wire.required(object, "pane");
-        builder.pane(Wire.immutableJson(rawPane));
+        builder.pane(Wire.immutableJson(ProtocolSupport.nonNull(rawPane, "MoveTabGroupToSplitRequest.pane")));
         Object rawRatio = Wire.optional(object, "ratio");
         if (!Wire.isMissing(rawRatio)) {
             builder.ratio(rawRatio == null ? null : Wire.float64(rawRatio, "MoveTabGroupToSplitRequest.ratio"));
+        }
+        Object rawSizing = Wire.optional(object, "sizing");
+        if (!Wire.isMissing(rawSizing)) {
+            builder.sizing(rawSizing == null ? null : SplitSizingPolicy.fromWire(rawSizing));
         }
         Object rawTransaction = Wire.optional(object, "transaction");
         if (!Wire.isMissing(rawTransaction)) {
@@ -64,6 +72,7 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
         Wire.put(object, "group", group);
         Wire.put(object, "pane", pane);
         Wire.put(object, "ratio", ratio);
+        Wire.put(object, "sizing", sizing);
         Wire.put(object, "transaction", transaction);
         return Collections.unmodifiableMap(object);
     }
@@ -71,11 +80,11 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof MoveTabGroupToSplitRequest that)) return false;
-        return Objects.equals(edge, that.edge) && Objects.equals(group, that.group) && Objects.equals(pane, that.pane) && Objects.equals(ratio, that.ratio) && Objects.equals(transaction, that.transaction);
+        return Objects.equals(edge, that.edge) && Objects.equals(group, that.group) && Objects.equals(pane, that.pane) && Objects.equals(ratio, that.ratio) && Objects.equals(sizing, that.sizing) && Objects.equals(transaction, that.transaction);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(edge, group, pane, ratio, transaction); }
+    public int hashCode() { return Objects.hash(edge, group, pane, ratio, sizing, transaction); }
 
     @Override
     public String toString() { return "MoveTabGroupToSplitRequest" + toWire(); }
@@ -88,6 +97,7 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
         private Object pane;
         private boolean paneSet;
         private Field<Double> ratio = Field.omitted();
+        private Field<SplitSizingPolicy> sizing = Field.omitted();
         private Field<String> transaction = Field.omitted();
 
         public Builder edge(String value) {
@@ -107,6 +117,10 @@ public final class MoveTabGroupToSplitRequest implements WireValue {
         }
         public Builder ratio(Double value) {
             this.ratio = Field.ofNullable(value);
+            return this;
+        }
+        public Builder sizing(SplitSizingPolicy value) {
+            this.sizing = Field.ofNullable(value);
             return this;
         }
         public Builder transaction(String value) {

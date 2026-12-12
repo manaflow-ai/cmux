@@ -36,7 +36,7 @@ public nonisolated enum SidebarEdits {
                 case (.emoji?, _): break // an emoji keeps its own colors
                 case let (_, color?): ws.icon = .swatch(color)
                 case (.swatch?, nil), (nil, nil): ws.icon = nil
-                case (.favicon?, nil), (.pagePlaceholder?, nil): break // a page's favicon (or its globe) is not the user's to clear
+                case (.favicon?, nil), (.pagePlaceholder?, nil), (.page?, nil): break // a page's favicon (or its globe) is not the user's to clear
                 }
             }
         case let .setIcon(ids, icon):
@@ -51,6 +51,39 @@ public nonisolated enum SidebarEdits {
         default:
             return edit(intent, in: &sections)
         }
+    }
+
+    /// Applies a document-backed group field edit (`.renameGroup`, `.setGroupColor`, `.setGroupIcon`) to every
+    /// matching `.group(id)` across `sections` (a multi-machine band group lists in each owning machine's section).
+    /// Returns true when the caller should redraw (including empty band groups not present in `sections`); custom
+    /// asset icons (`WorkspaceIcon.parse == nil`) return false so the current icon stays until asset lookup runs.
+    @discardableResult
+    public static func applyDocumentGroupEdit(_ intent: SidebarIntent, groupID: (String) -> GroupID,
+                                              to sections: inout [SidebarSection]) -> Bool {
+        let target: GroupID
+        let mutate: (inout SidebarGroup) -> Void
+        switch intent {
+        case let .renameGroup(group, name):
+            target = groupID(group.rawValue)
+            mutate = { $0.name = name }
+        case let .setGroupColor(group, color):
+            target = groupID(group.rawValue)
+            mutate = { $0.tint = color }
+        case let .setGroupIcon(group, icon):
+            if let icon, WorkspaceIcon.parse(icon) == nil { return false }
+            target = groupID(group.rawValue)
+            mutate = { $0.icon = icon.flatMap { WorkspaceIcon.parse($0) } }
+        default:
+            return false
+        }
+        for s in sections.indices {
+            for n in sections[s].nodes.indices {
+                guard case var .group(found) = sections[s].nodes[n], found.id == target else { continue }
+                mutate(&found)
+                sections[s].nodes[n] = .group(found)
+            }
+        }
+        return true
     }
 
     /// Runs a structural intent through the shared rules; false for one with no tree edit or a refused one.
@@ -142,15 +175,25 @@ public nonisolated enum SidebarEdits {
         }
     }
 
+    /// Whether a drag's look may show rows in a group of `section`: a machine's groups, and a document section's (a
+    /// pinned group is a group of the Pinned section, a custom section lists its own). Favorites lists no group. The
+    /// look refused every group outside a machine, so a row held in a pinned group, or over one, opened no gap
+    /// there: the rows stayed where they were and the card covered the row under it, while the drop landed.
+    static func looksIntoGroups(of section: SidebarSection) -> Bool {
+        section.machine != nil || section.isDocSection
+    }
+
     // MARK: Edits
 
     /// A drag's in-place result (`SidebarListView.displayLayout`, each layout pass of a drag): `ids` moved to
     /// `position`. It stays here, not a call to the shared rules, because it runs per layout pass; it follows
-    /// `sidebar_edits::reorder` (whose tests hold the cases). `prunes` false keeps a group the move empties (an
-    /// emptied group is still a drop target); the committed edit goes through ``apply(_:to:)``.
+    /// `sidebar_edits::reorder` (whose tests hold the cases), and takes a group of a document section too
+    /// (``looksIntoGroups(of:)``): the document's own acceptance decided that drop before the look was asked. `prunes`
+    /// false keeps a group the move empties (an emptied group is still a drop target); the committed edit goes
+    /// through ``apply(_:to:)``.
     static func reorder(_ ids: [WorkspaceID], to position: DropPosition, in sections: inout [SidebarSection], prunes: Bool = true) -> Bool {
         guard let s = sections.firstIndex(where: { $0.id == position.section }) else { return false }
-        if position.group != nil, sections[s].machine == nil { return false }
+        if position.group != nil, !looksIntoGroups(of: sections[s]) { return false }
         let ordered = treeOrder(ids, in: sections)
         guard !ordered.isEmpty else { return false }
         let moving = ordered.compactMap { workspace($0, in: sections) }

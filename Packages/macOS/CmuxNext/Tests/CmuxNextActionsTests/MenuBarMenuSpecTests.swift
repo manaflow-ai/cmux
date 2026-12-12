@@ -13,9 +13,11 @@ struct MenuBarMenuSpecTests {
             case .separator: "-"
             case .info(let text, _, _): "info:\(text)"
             case .action(let id, _, _): id.rawValue
+            case .setting(let text, let key, _): "setting:\(key):\(text)"
             case .header(let title): "header:\(title)"
             case .chat(let chat): "chat:\(chat.id)"
             case .command(let command, _, _): "command:\(command)"
+            case .sessionAction(let id, let session, _, _): "\(id.rawValue)@\(session)"
             case .computerUse(let app, _, _): "computerUse:\(app ?? "")"
             }
         }
@@ -23,34 +25,45 @@ struct MenuBarMenuSpecTests {
 
     private static let everything: (ActionID) -> Bool = { _ in true }
 
-    /// Signed out: Sign In first, then Raycast's order with cmux's rows; Discord, X and GitHub
-    /// as the community rows (no Slack); Settings near the end and Quit last.
+    /// Signed out: Sign In first, then Open cmux / New Workspace / Home, Updates & Settings, and Quit last.
+    /// Social, docs, logs and About rows left the menu bar menu (status_menus.rs).
     @Test func signedOutOrder() {
         let ids = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(), isBound: Self.everything))
         #expect(ids == [
             "palette.auth.signIn", "-",
-            "showMainWindow", "newTab", "home.show", "home.messageChiefPet", "palette.quickAgentChat", "-",
-            "sendFeedback", "help.documentation", "help.troubleshooting", "-",
-            "help.discord", "help.followOnX", "help.github", "updates.whatsNew", "-",
-            "about", "palette.checkForUpdates", "openSettings", "-",
-            "help.revealLogs", "help.copyLogs", "-",
+            "showMainWindow", "newTab", "home.show", "-",
+            "palette.checkForUpdates", "openSettings", "-",
             "quit",
         ])
-        #expect(!ids.contains { $0.lowercased().contains("slack") })
+        for gone in ["about", "sendFeedback", "help.documentation", "help.troubleshooting", "help.discord",
+                     "help.followOnX", "help.github", "updates.whatsNew", "help.revealLogs", "help.copyLogs"] {
+            #expect(!ids.contains(gone), "\(gone) left the menu bar menu")
+        }
     }
 
-    /// Signed in: who it is on top (the first line with the avatar), the team row, Sign Out
-    /// above Quit, and no Sign In.
-    @Test func signedInShowsWhoAndSignOut() throws {
+    /// Signed out on a dev build: the line under Sign In names the backend it signs in to (Leo: "why
+    /// is the stuff so weird to log in to dev builds?"); signed in, no such line.
+    @Test func signInNamesItsBackend() {
+        let line = "Signs in to Development backend · dev-abc.cmux.dev"
+        let signedOut = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(signInBackend: line), isBound: Self.everything))
+        #expect(Array(signedOut.prefix(3)) == ["palette.auth.signIn", "info:\(line)", "-"])
+        let signedIn = MenuBarMenuState(account: .init(lines: ["Ada"]), signInBackend: line)
+        #expect(!Self.ids(MenuBarMenuSpec().items(for: signedIn, isBound: Self.everything)).contains("info:\(line)"))
+    }
+
+    /// Signed in: account/team/Sign Out live in the bottom-left account menu, not the menu bar;
+    /// Sign In disappears and Quit stays last.
+    @Test func signedInHidesSignInAndRemovedAccountRows() {
         let state = MenuBarMenuState(account: .init(lines: ["Ada Lovelace", "ada@example.com"], team: "Manaflow"))
-        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything)
-        let ids = Self.ids(items)
-        #expect(Array(ids.prefix(4)) == ["info:Ada Lovelace", "info:ada@example.com", "openTeamPicker", "-"])
-        #expect(items.first == .info("Ada Lovelace", symbol: nil, avatar: true))
-        #expect(items[1] == .info("ada@example.com", symbol: nil, avatar: false))
-        #expect(items[2] == .action("openTeamPicker", title: "Manaflow", symbol: "person.2"))
-        #expect(Array(ids.suffix(2)) == ["palette.auth.signOut", "quit"])
+        let ids = Self.ids(MenuBarMenuSpec().items(for: state, isBound: Self.everything))
+        #expect(ids == [
+            "showMainWindow", "newTab", "home.show", "-",
+            "palette.checkForUpdates", "openSettings", "-",
+            "quit",
+        ])
         #expect(!ids.contains("palette.auth.signIn"))
+        #expect(!ids.contains("palette.auth.signOut"))
+        #expect(!ids.contains("openTeamPicker"))
     }
 
     /// Agents that work show a line; agents that wait show a row that jumps to them. Neither shows at 0.
@@ -70,19 +83,25 @@ struct MenuBarMenuSpecTests {
     /// While cmux keeps the Mac awake the agents section says so first, with the terminal commands that
     /// count; with no hold there is no line.
     @Test func keepingAwakeLeadsTheAgentsSection() throws {
-        let state = MenuBarMenuState(agentsWorking: 2, keepingAwake: .init(commands: 1))
+        let state = MenuBarMenuState(agentsWorking: 2, keepingAwake: .init(commands: 1, setting: "sessions.keepAwake"))
         let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything)
         let ids = Self.ids(items)
         let start = try #require(ids.firstIndex(of: "-")) + 1
-        #expect(Array(ids[start..<start + 4]) == ["info:Keeping Mac awake", "info:Commands running: 1", "info:Agents working: 2", "-"])
-        #expect(items[start] == .info("Keeping Mac awake", symbol: "cup.and.saucer", avatar: false))
+        #expect(Array(ids[start..<start + 4]) == ["setting:sessions.keepAwake:Keeping Mac awake", "info:Commands running: 1", "info:Agents working: 2", "-"])
+        #expect(items[start] == .setting("Keeping Mac awake", key: "sessions.keepAwake", symbol: "cup.and.saucer"))
 
-        let agentsOnly = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(agentsWorking: 1, keepingAwake: .init()), isBound: Self.everything))
-        #expect(agentsOnly.contains("info:Keeping Mac awake"))
+        let agentsOnly = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(agentsWorking: 1, keepingAwake: .init(setting: "sessions.keepAwake")), isBound: Self.everything))
+        #expect(agentsOnly.contains("setting:sessions.keepAwake:Keeping Mac awake"))
         #expect(!agentsOnly.contains { $0.hasPrefix("info:Commands running") })
 
+        // Phones hold: the line opens their setting. The Keep Mac Awake action alone: a plain line.
+        let phone = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(keepingAwake: .init(setting: "phone.keepAwake")), isBound: Self.everything))
+        #expect(phone.contains("setting:phone.keepAwake:Keeping Mac awake"))
+        let manual = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(keepingAwake: .init()), isBound: Self.everything))
+        #expect(manual.contains("info:Keeping Mac awake"))
+
         let none = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(agentsWorking: 1), isBound: Self.everything))
-        #expect(!none.contains("info:Keeping Mac awake"))
+        #expect(!none.contains { $0.hasPrefix("setting:sessions.keepAwake") })
     }
 
     /// A downloaded update: Restart to Update (the install path, run only on this click) takes
@@ -92,39 +111,53 @@ struct MenuBarMenuSpecTests {
         let ids = Self.ids(items)
         #expect(!ids.contains("palette.checkForUpdates"))
         let index = try #require(ids.firstIndex(of: "palette.applyUpdateIfAvailable"))
-        #expect(ids[index - 1] == "about")
+        #expect(ids[index - 1] == "-" && ids[index + 1] == "openSettings")
         #expect(items[index] == .action("palette.applyUpdateIfAvailable", title: "Restart to Update", symbol: "arrow.down.circle.fill"))
     }
 
     /// Rows whose action the build does not bind are left out; a section left empty leaves no
     /// separator, and none starts or ends the menu.
     @Test func unboundRowsAndEmptySectionsAreLeftOut() {
-        let bound: Set<ActionID> = ["showMainWindow", "help.discord", "quit"]
+        let bound: Set<ActionID> = ["showMainWindow", "openSettings", "quit"]
         let ids = Self.ids(MenuBarMenuSpec().items(for: MenuBarMenuState(), isBound: { bound.contains($0) }))
-        #expect(ids == ["showMainWindow", "-", "help.discord", "-", "quit"])
+        #expect(ids == ["showMainWindow", "-", "openSettings", "-", "quit"])
+    }
+
+    /// Keeping Mac awake is one click from its setting: the row runs Settings… at sessions.keepAwake,
+    /// enabled, with no shortcut, beside Settings… itself.
+    @Test func keepingAwakeOpensItsSetting() throws {
+        let registry = ActionRegistry.standard()
+        registry.bind("openSettings") {}
+        let menu = NSMenu()
+        MenuBarMenuBuilder(registry: registry).fill(menu, state: MenuBarMenuState(keepingAwake: .init(setting: "sessions.keepAwake")))
+        let row = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.setting.sessions.keepAwake" })
+        #expect(row.title == "Keeping Mac awake")
+        #expect(row.keyEquivalent.isEmpty)
+        #expect(row.action != nil)
+        let run = try #require(ActionRegistry.menuRun(of: row))
+        #expect(run.id == "openSettings")
+        #expect(run.arguments == ["setting": .string("sessions.keepAwake")])
+        #expect(menu.items.filter { $0.identifier?.rawValue == "cmux.action.openSettings" }.count == 1)
     }
 
     /// The builder: registry rows with their ids, a disabled info line, the global key on Open cmux.
     @Test func builderMakesRegistryRows() throws {
         let registry = ActionRegistry.standard()
-        for id: ActionID in ["showMainWindow", "help.discord", "help.followOnX", "openSettings", "quit"] { registry.bind(id) {} }
+        for id: ActionID in ["showMainWindow", "newTab", "openSettings", "quit"] { registry.bind(id) {} }
         let menu = NSMenu()
         MenuBarMenuBuilder(registry: registry).fill(menu, state: MenuBarMenuState(agentsWorking: 2, showsGlobalKey: true))
         let ids = menu.items.map { $0.isSeparatorItem ? "-" : ($0.identifier?.rawValue ?? $0.title) }
-        #expect(ids == ["Agents working: 2", "-", "cmux.action.showMainWindow", "-", "cmux.action.help.discord",
-                        "cmux.action.help.followOnX", "-", "cmux.action.openSettings", "-", "cmux.action.quit"])
+        #expect(ids == ["Agents working: 2", "-", "cmux.action.showMainWindow", "cmux.action.newTab", "-",
+                        "cmux.action.openSettings", "-", "cmux.action.quit"])
         #expect(menu.items[0].isEnabled == false)
         let open = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.showMainWindow" })
         #expect(open.title == "Open cmux")
         #expect(open.keyEquivalent == ".")
         #expect(open.keyEquivalentModifierMask == [.control, .option, .command])
         #expect(open.image != nil)
-        let discord = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.help.discord" })
-        #expect(discord.title == "Join the cmux Discord")
-        #expect(ActionRegistry.menuRun(of: discord) == nil, "a plain row runs its id")
-        #expect(discord.representedObject as? String == "help.discord")
-        let x = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.help.followOnX" })
-        #expect(x.title == "Follow @cmux on X")
+        let workspace = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.newTab" })
+        #expect(ActionRegistry.menuRun(of: workspace)?.id == "newTab")
+        #expect(workspace.representedObject as? String == "newTab")
         let settings = try #require(menu.items.first { $0.identifier?.rawValue == "cmux.action.openSettings" })
         #expect(settings.keyEquivalent == ",")
 
@@ -139,27 +172,48 @@ struct MenuBarMenuSpecTests {
     /// Unread and Running chats under their headers, each capped with More…, before the account.
     @Test func computerUseThenUnreadThenRunningOnTop() throws {
         let chats = (1...10).map { MenuBarMenuState.Chat(id: "c\($0)", title: "Chat \($0)", harness: "codex") }
-        let state = MenuBarMenuState(computerUse: .init(session: .init(id: "s1", appName: "Calculator", bundleID: "com.apple.calculator")),
+        let state = MenuBarMenuState(computerUse: .init(sessions: [
+                                         .init(id: "s1", agent: "Claude Code", appName: "Calculator", bundleID: "com.apple.calculator", acting: true),
+                                         .init(id: "s2", agent: "Codex"),
+                                     ]),
                                      unread: .init(Array(chats.prefix(2))), running: .init(chats))
-        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything)
-        let ids = Self.ids(items)
-        #expect(Array(ids.prefix(16)) == [
+        // The pinned app FFI may predate the Active section (its header and New Agent Chat after
+        // the list, cmux-action-catalog `chat_rows`): both read the same until the re-pin.
+        let items = MenuBarMenuSpec().items(for: state, isBound: Self.everything).filter { $0 != .action("palette.newAgentChat", title: nil, symbol: "square.and.pencil") }
+        let ids = Self.ids(items).map { $0 == "header:Active" ? "header:Running" : $0 }
+        #expect(Array(ids.prefix(13)) == [
             "computerUse:Calculator", "-",
             "header:Unread", "chat:c1", "chat:c2", "-",
-            "header:Running", "chat:c1", "chat:c2", "chat:c3", "chat:c4", "chat:c5", "chat:c6", "chat:c7", "chat:c8", "search.chats",
+            "header:Running", "chat:c1", "chat:c2", "chat:c3", "chat:c4", "chat:c5", "search.chats",
         ])
-        #expect(ids[16] == "-" && ids[17] == "palette.auth.signIn")
-        #expect(items[15] == .action("search.chats", title: "More…", symbol: "ellipsis"))
+        #expect(ids[13] == "-" && ids[14] == "palette.auth.signIn")
+        #expect(items[12] == .action("search.chats", title: "More…", symbol: "ellipsis"))
         guard case .computerUse(_, let bundleID, let sub) = items[0] else { throw CancellationError() }
         #expect(bundleID == "com.apple.calculator")
-        #expect(Self.ids(sub) == ["command:takeOver(\"s1\")", "computerUseFocus", "computerUseFocusCallingTerminal",
-                                  "computerUseStop", "-", "agentActivity.open"])
-        let paused = MenuBarMenuState(computerUse: .init(session: .init(id: "s1", paused: true)))
-        guard case .computerUse(let app, _, let pausedSub) = MenuBarMenuSpec().items(for: paused, isBound: Self.everything)[0] else {
+        // Per agent session (user 2026-11-09): its line (who, on which app; acting now or not), then
+        // Stop, Show Cursor and Show Window for that agent; then the rows for every agent. No Take
+        // Over: the person takes over by using the mouse or keyboard.
+        #expect(Self.ids(sub) == [
+            "info:Claude Code in Calculator", "computerUseStop@s1", "command:computerUseShowCursor(\"s1\")", "computerUseFocus@s1", "-",
+            "info:Codex", "computerUseStop@s2", "command:computerUseShowCursor(\"s2\")", "computerUseFocus@s2", "-",
+            "computerUseFocusCallingTerminal", "computerUseStop", "-", "agentActivity.open",
+        ])
+        #expect(sub[0] == .info("Claude Code in Calculator", symbol: "cursorarrow.motionlines", avatar: false))
+        #expect(sub[1] == .sessionAction("computerUseStop", session: "s1", title: "Stop", symbol: "stop.circle"))
+        #expect(sub[2] == .command(.computerUseShowCursor("s1"), title: "Show Cursor", symbol: "scope"))
+        #expect(sub[3] == .sessionAction("computerUseFocus", session: "s1", title: "Show Window", symbol: "macwindow"))
+        #expect(sub[5] == .info("Codex", symbol: "cursorarrow", avatar: false))
+        #expect(sub[11] == .action("computerUseStop", title: "Stop All Agents", symbol: "stop.circle"))
+        let many = MenuBarMenuState(computerUse: .init(sessions: (1...8).map { .init(id: "s\($0)", appName: "App \($0)") }))
+        guard case .computerUse(let app, _, let manySub) = MenuBarMenuSpec().items(for: many, isBound: Self.everything)[0] else {
             throw CancellationError()
         }
-        #expect(app == nil)
-        #expect(pausedSub.first == .command(.handBack("s1"), title: "Hand Back", symbol: "arrow.uturn.backward"))
+        #expect(app == "App 1")
+        #expect(manySub.filter { if case .info = $0 { true } else { false } }.count == MenuBarMenuSpec.computerUseSessionLimit)
+        guard case .computerUse(_, _, let anonymous) = MenuBarMenuSpec().items(for: MenuBarMenuState(computerUse: .init(sessions: [.init(id: "x")])), isBound: Self.everything)[0] else {
+            throw CancellationError()
+        }
+        #expect(anonymous[0] == .info("An agent", symbol: "cursorarrow", avatar: false))
     }
 
     /// No Computer Use (off or not set up) and no chats: none of the new rows. Computer Use on with
@@ -176,7 +230,43 @@ struct MenuBarMenuSpecTests {
         guard case .computerUse(_, _, let trimmed) = MenuBarMenuSpec().items(for: some, isBound: { bound.contains($0) })[0] else {
             throw CancellationError()
         }
-        #expect(Self.ids(trimmed) == ["command:takeOver(\"s\")", "computerUseStop"])
+        #expect(Self.ids(trimmed) == ["info:An agent", "computerUseStop@s", "command:computerUseShowCursor(\"s\")", "-", "computerUseStop"])
+    }
+
+    /// `computerUse.floatingPreview` (prototype; user 2026-11-22: "...THE ABILITY TO DRAG IT AROUND AND
+    /// HIDE IT"): on, the Computer Use submenu shows or hides the floating panel, before
+    /// Agent Activity, with or without a session; off, no row.
+    @Test func floatingPreviewRowShowsOrHidesThePanel() throws {
+        func sub(_ computerUse: MenuBarMenuState.ComputerUse) throws -> [MenuBarMenuSpec.Item] {
+            guard case .computerUse(_, _, let sub) = MenuBarMenuSpec().items(for: MenuBarMenuState(computerUse: computerUse),
+                                                                            isBound: Self.everything)[0] else { throw CancellationError() }
+            return sub
+        }
+        #expect(Self.ids(try sub(.init(floatingPreview: false))) == [
+            "command:computerUseFloatingPreview(true)", "agentActivity.open", "palette.computerUse.setup",
+        ])
+        #expect(try sub(.init(floatingPreview: false))[0]
+            == .command(.computerUseFloatingPreview(true), title: "Show Floating Preview", symbol: "pip"))
+        let running = try sub(.init(sessions: [.init(id: "s1", appName: "Notes")], floatingPreview: true))
+        #expect(Array(Self.ids(running).suffix(2)) == ["command:computerUseFloatingPreview(false)", "agentActivity.open"])
+        #expect(running[running.count - 2] == .command(.computerUseFloatingPreview(false), title: "Hide Floating Preview", symbol: "pip.remove"))
+        #expect(!Self.ids(try sub(.init(sessions: [.init(id: "s1")]))).contains { $0.contains("FloatingPreview") })
+    }
+
+    /// A stopped agent: its line says Stopped, Resume replaces Stop, and it never counts as acting.
+    @Test func aStoppedSessionOffersResume() throws {
+        let state = MenuBarMenuState(computerUse: .init(sessions: [
+            .init(id: "s1", agent: "Claude Code", appName: "Notes", acting: false, stopped: true),
+        ]))
+        guard case .computerUse(_, _, let sub) = MenuBarMenuSpec().items(for: state, isBound: Self.everything)[0] else {
+            throw CancellationError()
+        }
+        #expect(Self.ids(Array(sub.prefix(4))) == [
+            "info:Claude Code in Notes (Stopped)", "command:computerUseResume(\"s1\")", "command:computerUseShowCursor(\"s1\")",
+            "computerUseFocus@s1",
+        ])
+        #expect(sub[0] == .info("Claude Code in Notes (Stopped)", symbol: "stop.circle", avatar: false))
+        #expect(sub[1] == .command(.computerUseResume("s1"), title: "Resume", symbol: "play.circle"))
     }
 
     /// The builder: native section headers, chat rows that run their command with the harness
@@ -188,24 +278,69 @@ struct MenuBarMenuSpecTests {
         let target = MenuBarCommandTarget { ran.append($0) }
         let mark = NSImage(size: NSSize(width: 14, height: 14))
         let menu = NSMenu()
-        let state = MenuBarMenuState(computerUse: .init(session: .init(id: "s1", appName: "Notes")),
+        let state = MenuBarMenuState(computerUse: .init(session: .init(id: "s1", agent: "Claude Code", appName: "Notes")),
                                      unread: .init([.init(id: "a", title: "Fix the sidebar", harness: "claude-code")]))
         MenuBarMenuBuilder(registry: registry).fill(menu, state: state, commands: target, chatImage: { _ in mark })
         #expect(menu.items[0].title == "Computer Use")
         #expect(menu.items[0].badge?.stringValue == "Notes")
         let sub = try #require(menu.items[0].submenu)
-        #expect(sub.items.map(\.title) == ["Take Over", "Stop Computer Use"])
+        #expect(sub.items.map(\.title) == ["Claude Code in Notes", "Stop", "Show Cursor", "", "Stop All Agents"])
+        #expect(!sub.items[0].isEnabled, "a session line is information, not a command")
+        #expect(sub.items[1].indentationLevel == 1 && sub.items[2].indentationLevel == 1, "an agent's rows sit under its line")
+        let stop = try #require(sub.items[1].representedObject as? ActionMenuPayload)
+        #expect(stop.id == "computerUseStop" && stop.arguments["session"] == .string("s1"), "Stop names its agent's session")
+        _ = sub.items[2].target?.perform(sub.items[2].action, with: sub.items[2])
+        #expect(ran == [.computerUseShowCursor("s1")])
+        ran.removeAll()
         #expect(menu.items[2].isSectionHeader && menu.items[2].title == "Unread")
         let chat = menu.items[3]
         #expect(chat.title == "Fix the sidebar" && chat.image === mark)
         _ = chat.target?.perform(chat.action, with: chat)
-        _ = sub.items[0].target?.perform(sub.items[0].action, with: sub.items[0])
-        #expect(ran == [.openChat("a"), .takeOver("s1")])
+        #expect(ran == [.openChat("a")])
 
-        // The host's answer after opening rewrites the row in place: paused shows Hand Back.
-        MenuBarMenuBuilder(registry: registry).updateComputerUse(in: menu, .init(session: .init(id: "s1", paused: true)), commands: target)
+        // The worker's sessions change while the menu is open: the row is rewritten in place.
+        MenuBarMenuBuilder(registry: registry).updateComputerUse(in: menu, .init(session: .init(id: "s2", agent: "Codex")), commands: target)
         #expect(menu.items[0].badge == nil)
-        #expect(menu.items[0].submenu?.items.first?.title == "Hand Back")
+        #expect(menu.items[0].submenu?.items.first?.title == "Codex")
         #expect(menu.items[2].title == "Unread", "no other row moves")
+    }
+}
+
+/// The chat rows (Leo, 2026-12-01: "we need to be able to actually surface the names of the chats
+/// and/or workspaces"): the fields the app sends Rust and the row's title and tooltip. What Rust
+/// words is checked in cmux-action-catalog's `status_menus` tests (names, fallbacks, middle truncation).
+@MainActor
+struct MenuBarChatRowTests {
+    /// A chat's name, workspace and folder reach Rust; an unset one is left out.
+    @Test func chatFieldsReachRust() throws {
+        let chat = MenuBarMenuState.Chat(id: "c1", title: "fix-login", harness: "claude", workspace: "acme-web", project: "cmux")
+        let json = MenuBarMenuState(running: .init([chat])).json
+        let running = try #require(json["running"] as? [String: Any])
+        let sent = try #require((running["shown"] as? [[String: Any]])?.first)
+        #expect(sent["title"] as? String == "fix-login")
+        #expect(sent["workspace"] as? String == "acme-web")
+        #expect(sent["project"] as? String == "cmux")
+        #expect(sent["harness"] as? String == "claude")
+        let bare = try #require(((MenuBarMenuState(unread: .init([.init(id: "c2", title: "")])).json["unread"] as? [String: Any])?["shown"]
+                as? [[String: Any]])?.first)
+        #expect(Set(bare.keys) == ["id", "title"], "no workspace or folder is sent as empty")
+    }
+
+    /// Rust's row reaches the menu: the title names the chat and its workspace, the tooltip holds
+    /// the whole name; a row without a name of its own keeps its title as the tooltip.
+    @Test func rowShowsNameAndWorkspace() throws {
+        let item = try #require(MenuBarMenuSpec.Item(row: ["chat": ["id": "c1", "title": "fix-the-login-r…-retry · acme-web",
+                                                                     "name": "fix-the-login-redirect-loop-retry", "harness": "claude"]]))
+        guard case .chat(let chat) = item else { Issue.record("not a chat row: \(item)"); return }
+        #expect(chat.name == "fix-the-login-redirect-loop-retry")
+        let row = NSMenuItem()
+        MenuBarMenuBuilder.show(chat, on: row, image: nil)
+        #expect(row.title == "fix-the-login-r…-retry · acme-web")
+        #expect(row.toolTip == "fix-the-login-redirect-loop-retry")
+
+        let plain = NSMenuItem()
+        MenuBarMenuBuilder.show(.init(id: "c2", title: "acme-web", name: ""), on: plain, image: nil)
+        #expect(plain.title == "acme-web")
+        #expect(plain.toolTip == "acme-web")
     }
 }

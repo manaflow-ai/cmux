@@ -11,8 +11,8 @@ import Observation
 /// The Action Button, Siri and Shortcuts intents call ``handle(_:)``: the
 /// screen comes up and recording starts at once; a second press while
 /// recording ends the call. The finished note is transcribed on the phone and
-/// sent to the default Chief (``ChiefSources/primary``) as text; the Chief
-/// session keeps it in its own outbox while the Chief is not connected.
+/// sent to the default Chief (``ChiefSources/primary``) as text, through its
+/// conversation store.
 @MainActor
 @Observable
 public final class ChiefVoiceController {
@@ -67,6 +67,7 @@ public final class ChiefVoiceController {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?.appendingPathComponent("ChiefVoiceNotes", isDirectory: true)
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("ChiefVoiceNotes", isDirectory: true)
+        #if DEBUG
         let recorder = AudioSessionRecorder(session: .sharedInstance())
         return ChiefVoiceController(
             sources: sources, recorder: recorder, transcriber: OnDeviceSpeechTranscriber(locale: .current),
@@ -74,6 +75,16 @@ public final class ChiefVoiceController {
             noTranscript: { seconds in VoiceText.noTranscript(seconds: Int(seconds.rounded())) },
             interruptions: recorder.interruptions()
         )
+        #else
+        // Release has no microphone or speech (``VoiceBuild``): every note is refused as a denied
+        // microphone would be, and no audio API is linked.
+        return ChiefVoiceController(
+            sources: sources, recorder: CompiledOutRecorder(), transcriber: CompiledOutTranscriber(),
+            microphone: CompiledOutMicrophone(), notesRoot: directory,
+            noTranscript: { seconds in VoiceText.noTranscript(seconds: Int(seconds.rounded())) },
+            interruptions: AsyncStream { $0.finish() }
+        )
+        #endif
     }
 
     /// Selects the authenticated account and its private pending-note outbox.
@@ -148,7 +159,8 @@ public final class ChiefVoiceController {
                 guard let self, let sources, self.accountID == accountID, sources.activeUserID == accountID else {
                     throw AccountChanged()
                 }
-                try await sources.primary.send(ConversationComposeMessage(text: text))
+                // Chief offline: the note stays in its own outbox (VoiceNoteOutbox) for the next try.
+                guard sources.primary.send(ConversationComposeMessage(text: text)) else { throw ChiefNotConnected() }
             },
             noTranscript: noTranscript
         )
@@ -184,5 +196,7 @@ public final class ChiefVoiceController {
         var accountID: String?
     }
     private struct AccountChanged: Error {}
+    /// Chief is offline: nothing was sent (ChiefSession has no outbox), so the note is kept.
+    private struct ChiefNotConnected: Error {}
 }
 #endif

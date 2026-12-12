@@ -1,14 +1,20 @@
 // The new tab screen's actions as host requests (plans/cmux-next/new-tab.md section 5). An agent
 // row starts the chat in this page; everything else asks the host to replace the tab.
 import type { AllChatsPage } from "./allChatsListModel";
-import type { NewTabScreenActions } from "./NewTabScreen";
+import type { NewTabOpenHow, NewTabScreenActions } from "./NewTabScreen";
 import { savedEnvironmentHost } from "../environments";
+import { cloudMachineForRegistry } from "../cloudMachines";
 import { rememberStartedProject } from "./startedProject";
 import { rememberPick } from "../lastPick";
 import { translate } from "../i18n";
 import { isStartCancelled, startCancelled } from "../transportErrors";
 
 type Native = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
+/// Where a pick opens: in this page's tab (`inPlace`: never the pane on the right or a new split,
+/// Lucas 2026-11-18), or where links go for a browser pick the person asked to open as a new tab
+/// (Option-Return, `beside`).
+const placeParam = (how?: NewTabOpenHow) => (how?.beside ? { beside: true } : { inPlace: true });
 
 export function newTabScreenActions(deps: {
   callNative: Native;
@@ -31,10 +37,13 @@ export function newTabScreenActions(deps: {
   requestFolder?(cwd: string, start: (folder: string) => void, cancel?: (refusal?: unknown) => void): void;
   /// false: the page's chats run on another machine, whose folders are never this Mac's default.
   startsHere?(): boolean;
+  /// true: the chat may not take `text` now (`@computer-use` while Computer Use is not ready on this
+  /// Mac, toolMentions.ts, or for a chat on another machine, `here` false, which has no Computer Use
+  /// tools, #48541); the pane opened its setup or said why, and the page keeps the prompt.
+  holdsSend?(text: string, here: boolean): boolean;
   /// Captures the page/selection owning this attempt, before any asynchronous work.
   startScope?(allowReconnect: boolean): () => boolean;
-  clearError?(): void;
-  showError?(error: unknown): void;
+  peerCloudRegistry?(peer: string): string | undefined;
 }): NewTabScreenActions {
   const { callNative, cwd } = deps;
   const ignore = (result: Promise<unknown>) => void result.catch(() => undefined);
@@ -43,10 +52,31 @@ export function newTabScreenActions(deps: {
   const remember = (agent: string, model: string | undefined, folder: string | undefined) =>
     rememberPick({ harness: agent, ...(model ? { model } : {}) }, folder, callNative);
   return {
-    onAsk(harness, text, picked, model, noProject, attachments, saved) {
+    async onAsk(harness, text, picked, model, noProject, attachments, saved) {
       const peer = saved?.peer;
+      // A newer folder pick made while this chat starts stays the next New Tab's default.
+      const sentAt = Date.now();
+      // Held for Computer Use (decided at once): the page keeps the prompt, nothing starts.
+      if (deps.holdsSend?.(text, !peer && deps.startsHere?.() !== false)) return Promise.reject(startCancelled());
       const queuedStart = !!harness && !peer && !noProject;
       const current = deps.startScope?.(queuedStart) ?? (() => true);
+      const cloudRegistryId = peer ? deps.peerCloudRegistry?.(peer) : undefined;
+      if (peer && saved?.cloudEnvironment) {
+        const machine = cloudMachineForRegistry(cloudRegistryId);
+        const readiness =
+          machine &&
+          (await callNative("cloud.setup.state", {
+            machine: machine.id,
+            environment: saved.cloudEnvironment,
+          }).catch(() => undefined));
+        if (!current()) throw startCancelled();
+        if (
+          (readiness as { environmentMatches?: boolean } | undefined)?.environmentMatches !== true ||
+          deps.peerCloudRegistry?.(peer) !== cloudRegistryId
+        ) {
+          throw new Error(translate("composer.envNotConnected"));
+        }
+      }
       // The prompt goes in the same turn as the switch: the switch queues it, and a folder trust
       // refusal then holds it with the send's gesture (holdPrompt), so Trust sends it. Sending
       // after `chat.new` settled lost it: the switch had stopped on the refusal with nothing
@@ -58,6 +88,9 @@ export function newTabScreenActions(deps: {
           settleFailed(isStartCancelled(error) || !current() ? startCancelled() : error);
         const start = (folder?: string) => {
           if (!current()) return reject(startCancelled());
+          // Asked again when the chat starts: a folder question or a new worktree can take long enough for
+          // Computer Use to change, so the page keeps the prompt and says why (CMUX-682).
+          if (text && deps.holdsSend?.(text, !peer && deps.startsHere?.() !== false)) return reject(startCancelled());
           // In the folder the chat starts in, which the next New Tab there reads; a chat on another
           // machine names that machine's agents, so this Mac's new chats keep theirs.
           if (!peer) remember(harness, model, folder);
@@ -68,6 +101,7 @@ export function newTabScreenActions(deps: {
             ...(folder ? { cwd: folder } : noProject ? { noProject: true } : {}),
             ...(model ? { model } : {}),
             ...(peer ? { peer } : {}),
+            ...(cloudRegistryId ? { cloudRegistryId } : {}),
           });
           const message = { text, ...(attachments?.length ? { attachments } : {}) };
           const asks = !!text || !!attachments?.length;
@@ -76,7 +110,7 @@ export function newTabScreenActions(deps: {
               .then(async (started) => {
                 if (!current()) throw startCancelled();
                 if (!started) throw new Error(translate("switch.noSession"));
-                if (!peer && asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative);
+                if (!peer && asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative, sentAt);
                 // The send names this start's session; a later selected chat cannot take it.
                 if (asks) {
                   let taken = false;
@@ -99,13 +133,13 @@ export function newTabScreenActions(deps: {
           // The switch's queue holds the prompt as the chat's first row, "Starting Claude Code…"
           // (harnessSwitch.ts), and hands it back to the chat's composer if the start fails. So the
           // page becomes that chat at once, never after the start: a busy daemon can take a minute
-          // and a half to give a harness session (Leo 2026-10-30: "I TSHOULDN'T FUCKING MATTER IF
-          // MY COMPUTER IS LOADED" / "I SHOULD BE ALWAYS ABLE TO SATRT NEW FUCKGN CHATS").
+          // and a half to give a harness session (Leo 2026-10-30: "I tshouldn't matter if
+          // my computer is loaded" / "I should be always able to satrt new chats").
           if (asks) deps.leave();
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
             if (started) {
-              if (asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative);
+              if (asks && deps.startsHere?.() !== false) rememberStartedProject(folder, callNative, sentAt);
               if (!asks) deps.leave();
             } else if (!asks) throw new Error(translate("switch.noSession"));
           });
@@ -125,51 +159,42 @@ export function newTabScreenActions(deps: {
         } else start(deps.chatCwd);
       });
     },
-    onFixFromLink: (url, selectedCwd, harness, model) => {
-      const current = deps.startScope?.(false) ?? (() => true);
-      deps.clearError?.();
-      return callNative("chat.fix_from_link", {
-        url,
-        ...(selectedCwd ? { cwd: selectedCwd } : {}),
-        ...(harness ? { harness } : {}),
-        ...(model ? { model } : {}),
-      })
-        .then((result) => {
-          if (!current()) throw startCancelled();
-          const sessionId =
-            result && typeof result === "object" && typeof (result as { sessionId?: unknown }).sessionId === "string"
-              ? (result as { sessionId: string }).sessionId
-              : undefined;
-          // l10n-allow: internal transport shape failure; the user sees the host error surface.
-          if (!sessionId) throw new Error("fix-from-link did not return a session");
-          deps.selectSession(sessionId);
-        })
-        .catch((error) => {
-          if (!isStartCancelled(error)) deps.showError?.(error);
-        });
-    },
     savedEnvironments: savedEnvironmentHost(callNative),
-    onOpen: (url) => {
+    onOpen: (url, how) => {
       if (url.startsWith("file://"))
         return ignore(callNative("file.open", { path: decodeURIComponent(new URL(url).pathname), where: "tab" }));
-      ignore(callNative("tab.open", { kind: "browser", text: url }));
+      // `inPlace`: the host navigates this page's tab (NewTabPage.replace); `beside` opens where links go; `pick`: from a Cloud tab, binds to its machine.
+      ignore(callNative("tab.open", { kind: "browser", text: url, pick: true, ...placeParam(how) }));
     },
     // Open in Profile… and Open in New Profile: the same browser open, in the profile the row names.
-    onOpenInProfile: (url, id) => ignore(callNative("tab.open", { kind: "browser", text: url, profile: id })),
+    onOpenInProfile: (url, id, how) =>
+      ignore(callNative("tab.open", { kind: "browser", text: url, profile: id, ...placeParam(how) })),
     onOpenInNewProfile: (url, name) =>
       ignore(
         callNative("tab.open", {
           kind: "browser",
           text: url,
           newProfile: true,
+          inPlace: true,
           ...(name ? { profileName: name } : {}),
         }),
       ),
-    onSearch: (text) => ignore(callNative("tab.open", { kind: "browser", text, search: true })),
-    // `!cmd`: the page becomes a chat in its folder, its first block the command; no terminal tab.
+    onSearch: (text, how) =>
+      ignore(callNative("tab.open", { kind: "browser", text, search: true, pick: true, ...placeParam(how) })),
+    // A typed command (the Run row): a terminal in the tab's folder runs it, in this page's tab. The
+    // page stays until the host closes it under the terminal, so a refused open keeps the typed text.
+    // `pick`: the page's own pick, so a page opened from a Cloud chat runs it on the chat's machine (cmux#57249).
     onShell(command) {
-      deps.leave();
-      ignore(callNative("tab.open", { kind: "terminal", text: command, run: true, ...(cwd ? { cwd } : {}) }));
+      ignore(
+        callNative("tab.open", {
+          kind: "terminal",
+          text: command,
+          run: true,
+          inPlace: true,
+          pick: true,
+          ...(cwd ? { cwd } : {}),
+        }),
+      );
     },
     onJump: (target, id) => ignore(callNative("tab.jump", { target, id })),
     onAction: (id) => ignore(callNative("app.action", { id })),
@@ -182,18 +207,24 @@ export function newTabScreenActions(deps: {
     onOpenChatInTerminal: (key) => ignore(callNative("chats.openInTerminal", { key })),
     onViewChat: (key) => ignore(callNative("chats.watch", { key })),
     loadChatsPage: (params) => callNative("chats.page", params) as Promise<AllChatsPage | undefined>,
+    // A typed path's subfolders (launchRows.ts): names only; the host refuses protected folders.
+    completeFolder: (path) =>
+      callNative("folder.complete", { path }).then((reply) => {
+        const folders = (reply as { folders?: unknown } | undefined)?.folders;
+        return Array.isArray(folders) ? folders.filter((name): name is string => typeof name === "string") : undefined;
+      }),
     onShowAll: deps.showAllChats,
     onTouched: () => ignore(callNative("newTab.touched")),
     onNowPlaying: (command) => ignore(callNative("nowPlaying.command", { command })),
     // A blank terminal in the tab's folder (nothing typed), or a browser tab on the new tab page.
-    // `inPlace`: it takes this page's tab, never a split (picks still go where links do).
+    // `inPlace`: it takes this page's tab, never a split, as every pick does; `pick`: from a Cloud chat, on its machine.
     onCreate: (kind) =>
       ignore(
         callNative(
           "tab.open",
           kind === "terminal"
-            ? { kind, text: "", run: false, inPlace: true, ...(cwd ? { cwd } : {}) }
-            : { kind, text: "", inPlace: true },
+            ? { kind, text: "", run: false, inPlace: true, pick: true, ...(cwd ? { cwd } : {}) }
+            : { kind, text: "", inPlace: true, pick: true },
         ),
       ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),

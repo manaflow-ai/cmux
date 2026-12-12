@@ -8,6 +8,7 @@ import { Window } from "happy-dom";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "cmux-agent://pane/index.html",
@@ -49,12 +50,9 @@ Object.assign(scope, replacements);
 const host = dom.window.document.getElementById("root")!;
 let root: Root | undefined;
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root?.unmount());
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { scope });
 });
 
 const LIGHT = {
@@ -98,7 +96,11 @@ async function frameMessage(theme: typeof LIGHT, html: string): Promise<{ html: 
   frame.postMessage = ((message: unknown) => sent.push(message)) as never;
   // The frame document asks for its page once it loads.
   const ready = new Event("message") as MessageEvent;
-  Object.defineProperties(ready, { data: { value: { type: "cmux-render-ready" } }, source: { value: frame } });
+  Object.defineProperties(ready, {
+    data: { value: { type: "cmux-render-ready" } },
+    origin: { value: "null" },
+    source: { value: frame },
+  });
   act(() => {
     globalThis.dispatchEvent(ready);
   });

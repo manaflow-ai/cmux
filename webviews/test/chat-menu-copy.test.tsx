@@ -5,6 +5,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 // Base UI's menus read these window globals.
@@ -42,17 +43,16 @@ beforeAll(() => {
   doc = window.document;
 });
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root?.unmount());
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { scope });
 });
 
 const rows = (popup: Element) =>
   [...popup.querySelectorAll(".acpmux-chat-menu-item")].map((row) =>
-    [row.querySelector(".acpmux-chat-menu-label")?.textContent, row.querySelector("kbd")?.textContent].filter(Boolean),
+    [row.querySelector(".acpmux-chat-menu-label")?.textContent, row.querySelector(".ui-key-hint")?.textContent].filter(
+      Boolean,
+    ),
   );
 
 test("Copy offers the link with its keycap, the last response and the chat as Markdown", async () => {
@@ -86,7 +86,7 @@ test("Copy offers the link with its keycap, the last response and the chat as Ma
   await act(async () => (doc.querySelector(".acpmux-chat-menu-popover .acpmux-chat-menu-item") as HTMLElement).click());
   const popups = doc.querySelectorAll(".acpmux-chat-menu-popover");
   expect(popups.length).toBe(2);
-  expect(rows(popups[1])).toEqual([["Copy link", "⇧⌘C"], ["Copy last response"], ["Copy as Markdown"]]);
+  expect(rows(popups[1])).toEqual([["Copy Chat Link", "⇧⌘C"], ["Copy Last Response"], ["Copy as Markdown"]]);
   const items = [...popups[1].querySelectorAll<HTMLElement>(".acpmux-chat-menu-item")];
   await act(async () => items[1].click());
   await act(async () => void openPicker("Chat actions"));

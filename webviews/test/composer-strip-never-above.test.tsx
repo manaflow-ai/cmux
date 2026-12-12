@@ -6,7 +6,7 @@
 // not show yet was the strip's, and for a frame the paste stood above the text, growing the composer
 // upward, before it jumped into its place. The box now knows the chip is the text's from the moment
 // it is placed, whatever the host's value says.
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, useState } from "react";
 import type { Root } from "react-dom/client";
@@ -14,7 +14,11 @@ import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments
 import type { ComposerBoxHandle } from "../src/agent-session/acpmux/ComposerBox";
 import type { PendingAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
 import type { MarkdownFieldHandle } from "../src/agent-session/acpmux/MarkdownField";
-import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
+const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -72,18 +76,18 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
+// The inline view (the default): every attachment stays inline, never also in the strip above.
+beforeEach(() => setComposerSettings({ attachmentView: "inline" }));
+
 afterEach(() => {
+  setComposerSettings({ attachmentView: "inline" });
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));

@@ -2,22 +2,13 @@ import {
   CmuxAuthenticationRejectedError,
   CmuxConnectionError,
 } from "./errors.js";
-import { WebSocketLifecycle } from "./internal/websocket-lifecycle.js";
+import { WebSocketLifecycle, resolveWebSocketLimits } from "./internal/websocket-lifecycle.js";
 import type {
   DispatchGuard,
   OnDispatched,
   Transport,
   Unsubscribe,
 } from "./transport.js";
-import {
-  MAX_INBOUND_MESSAGE_BYTES,
-  MAX_OUTBOUND_MESSAGE_BYTES,
-  MAX_PENDING_BYTES,
-  MAX_PENDING_MESSAGES,
-  MAX_PREAUTH_MESSAGE_BYTES,
-  positiveLimit,
-  utf8ByteLength,
-} from "./transport-limits.js";
 
 interface WebSocketEventMap {
   open: unknown;
@@ -69,65 +60,22 @@ export interface PairingChallenge {
   readonly expiresIn: number;
 }
 
-interface PendingMessage {
-  readonly json: string;
-  readonly bytes: number;
-  readonly onDispatched: OnDispatched;
-  readonly dispatchGuard: DispatchGuard | undefined;
-}
-
 /** Browser-safe text-frame transport with bounded pre-open buffering. */
 export class WebSocketTransport implements Transport {
   readonly supportsDispatchGuard: true = true;
-  private readonly socket: WebSocketLike;
   private readonly lifecycle: WebSocketLifecycle;
-  private readonly pending: PendingMessage[] = [];
-  private readonly messages = new Set<(json: string) => void>();
-  private readonly maxOutboundMessageBytes: number;
-  private readonly maxPendingBytes: number;
-  private readonly maxPendingMessages: number;
-  private pendingBytes = 0;
-  private flushing = false;
 
   constructor(url: string | URL, options: WebSocketTransportOptions = {}) {
     const Constructor = options.WebSocket ?? globalWebSocket();
-    const maxInboundMessageBytes = positiveLimit(
-      "maxInboundMessageBytes",
-      options.maxInboundMessageBytes,
-      MAX_INBOUND_MESSAGE_BYTES,
-    );
-    this.maxOutboundMessageBytes = positiveLimit(
-      "maxOutboundMessageBytes",
-      options.maxOutboundMessageBytes,
-      MAX_OUTBOUND_MESSAGE_BYTES,
-    );
-    this.maxPendingBytes = positiveLimit(
-      "maxPendingBytes",
-      options.maxPendingBytes,
-      MAX_PENDING_BYTES,
-    );
-    this.maxPendingMessages = positiveLimit(
-      "maxPendingMessages",
-      options.maxPendingMessages,
-      MAX_PENDING_MESSAGES,
-    );
-    const maxPreauthenticationMessageBytes = positiveLimit(
-      "maxPreauthenticationMessageBytes",
-      options.maxPreauthenticationMessageBytes,
-      MAX_PREAUTH_MESSAGE_BYTES,
-    );
-    this.socket = new Constructor(url, options.protocols);
+    const limits = resolveWebSocketLimits(options);
+    const socket = new Constructor(url, options.protocols);
     this.lifecycle = new WebSocketLifecycle({
-      socket: this.socket,
+      socket,
       authToken: options.authToken,
-      maxInboundMessageBytes,
-      maxPreauthenticationMessageBytes,
+      limits,
       createError: (message) => new CmuxConnectionError(message),
       createAuthenticationRejectedError: () =>
         new CmuxAuthenticationRejectedError("WebSocket authentication rejected"),
-      flushPending: () => this.flush(),
-      clearPending: () => this.clearPending(),
-      deliverMessage: (json) => this.deliverMessage(json),
       onPairingChallenge: options.onPairingChallenge
         ? ({ code, peer, expiresIn }) =>
           options.onPairingChallenge?.({ code, peer, expiresIn })
@@ -135,16 +83,11 @@ export class WebSocketTransport implements Transport {
       onPairingCredential: options.onPairingCredential,
       onAuthenticationRejected: options.onAuthenticationRejected,
     });
-    this.listen("open", () => this.lifecycle.open());
-    this.listen("message", (event) => this.lifecycle.receive(event));
-    this.listen("error", (event) => this.lifecycle.receiveError(event));
-    this.listen("close", (event, reason) => {
-      this.lifecycle.finish(event, reason);
-    });
+    this.lifecycle.attachListeners("WebSocket does not support event listeners");
   }
 
   send(json: string): void {
-    this.enqueue(json, () => undefined);
+    this.lifecycle.sendCancellable(json, () => undefined);
   }
 
   sendCancellable(
@@ -152,47 +95,11 @@ export class WebSocketTransport implements Transport {
     onDispatched: OnDispatched,
     dispatchGuard?: DispatchGuard,
   ): Unsubscribe {
-    return this.enqueue(json, onDispatched, dispatchGuard);
-  }
-
-  private enqueue(
-    json: string,
-    onDispatched: OnDispatched,
-    dispatchGuard?: DispatchGuard,
-  ): Unsubscribe {
-    this.lifecycle.assertOpen();
-    const bytes = utf8ByteLength(json);
-    if (bytes > this.maxOutboundMessageBytes) {
-      throw new CmuxConnectionError(
-        `outbound message exceeds ${this.maxOutboundMessageBytes} bytes`,
-      );
-    }
-    const mustBuffer =
-      !this.lifecycle.canDispatch
-      || this.flushing
-      || this.pending.length > 0;
-    if (
-      mustBuffer
-      && (this.pending.length >= this.maxPendingMessages
-        || bytes > this.maxPendingBytes - this.pendingBytes)
-    ) {
-      throw new CmuxConnectionError("pending WebSocket message buffer is full");
-    }
-    const message = { json, bytes, onDispatched, dispatchGuard };
-    this.pending.push(message);
-    this.pendingBytes += bytes;
-    if (this.lifecycle.canDispatch) this.flush();
-    return () => {
-      const index = this.pending.indexOf(message);
-      if (index < 0) return;
-      this.pending.splice(index, 1);
-      this.pendingBytes -= bytes;
-    };
+    return this.lifecycle.sendCancellable(json, onDispatched, dispatchGuard);
   }
 
   onMessage(handler: (json: string) => void): Unsubscribe {
-    this.messages.add(handler);
-    return () => this.messages.delete(handler);
+    return this.lifecycle.onMessage(handler);
   }
 
   onClose(handler: () => void): Unsubscribe {
@@ -205,50 +112,6 @@ export class WebSocketTransport implements Transport {
 
   close(): void {
     this.lifecycle.close();
-  }
-
-  private listen<Kind extends keyof WebSocketEventMap>(
-    type: Kind,
-    handler: (event: WebSocketEventMap[Kind], ...args: unknown[]) => void,
-  ): void {
-    if (this.socket.addEventListener) {
-      this.socket.addEventListener(type, handler);
-      return;
-    }
-    if (this.socket.on) {
-      this.socket.on(type, handler as (...args: unknown[]) => void);
-      return;
-    }
-    throw new CmuxConnectionError("WebSocket does not support event listeners");
-  }
-
-  private flush(): void {
-    if (this.flushing || !this.lifecycle.canDispatch) return;
-    this.flushing = true;
-    try {
-      while (this.lifecycle.canDispatch && this.pending.length > 0) {
-        const message = this.pending.shift()!;
-        this.pendingBytes -= message.bytes;
-        const result = this.lifecycle.dispatch(
-          message.json,
-          message.onDispatched,
-          message.dispatchGuard,
-        );
-        if (result === "vetoed") continue;
-        if (result === "failed") return;
-      }
-    } finally {
-      this.flushing = false;
-    }
-  }
-
-  private clearPending(): void {
-    this.pending.length = 0;
-    this.pendingBytes = 0;
-  }
-
-  private deliverMessage(json: string): void {
-    for (const handler of this.messages) handler(json);
   }
 }
 

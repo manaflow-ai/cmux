@@ -13,6 +13,10 @@ use super::*;
 /// snapshot save runs there (plans/cmux-next/perf-lead.md D1).
 const ROSTER_OWNER_THREAD: &str = "cmux-agent-roster";
 
+/// How long a test keeps the roster's fold paused while requests run: the event a request must
+/// not wait for. A request that waits for the paused fold never answers within it.
+const PAUSED_FOR: Duration = Duration::from_secs(30);
+
 fn saved_roster_cursor(mux: &Mux) -> u64 {
     assert!(mux.settle_agent_roster_for_test(), "the roster owner settles");
     mux.workspace_registry
@@ -90,8 +94,7 @@ fn a_roster_fold_reads_the_journal_tail_with_the_registry_and_roster_locks_free(
     assert!(roster_free, "the roster fold holds the roster lock while it reads the journal tail");
     assert_eq!(saved_roster_cursor(&mux), head, "the fold reaches the journal head");
     assert_eq!(roster_agent_state(&mux, &terminal_id).as_deref(), Some("idle"));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -103,7 +106,7 @@ fn a_roster_fold_reads_the_journal_tail_with_the_registry_and_roster_locks_free(
 /// on one connection run in order on one dispatch thread, so one of them waiting there held every
 /// later request of the app (#34628's 5-8 s step timed out `workspace.place`,
 /// `new-conversation-tab` and others together; #35075 raised the app's deadline to 30 s for it).
-/// While a catch-up is mid-tail, those requests must finish within the typing budget, and the
+/// While a catch-up is mid-tail, those requests must answer without waiting for it, and the
 /// roster still does what they asked: it folds the hook and retires the closed terminal.
 #[test]
 fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
@@ -123,7 +126,10 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
         mux.create_empty_workspace(Some(format!("tail-{index}")), None, None).unwrap();
     }
 
-    let budget = Duration::from_millis(500);
+    // The catch-up stays paused until both requests answered or this wait ends: a request that
+    // waits for it never answers, however fast the machine. A 500 ms budget here failed requests
+    // that did not wait but ran slow on a loaded machine.
+    let paused_for = PAUSED_FOR;
     let (hooked, closed) = std::thread::scope(|scope| {
         let (entered_sender, entered) = std::sync::mpsc::sync_channel(0);
         let (release, release_receiver) = std::sync::mpsc::sync_channel(0);
@@ -148,7 +154,7 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
             let _ = done_sender.send(("close", started.elapsed()));
         });
         let mut results = HashMap::new();
-        let deadline = Instant::now() + budget;
+        let deadline = Instant::now() + paused_for;
         while results.len() < 2 {
             let left = deadline.saturating_duration_since(Instant::now());
             match done.recv_timeout(left) {
@@ -165,11 +171,11 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
     });
     assert!(
         hooked.is_some(),
-        "an agent hook waited for the roster catch-up's tail read (budget {budget:?})"
+        "an agent hook waited for the roster catch-up's tail read (paused {paused_for:?})"
     );
     assert!(
         closed.is_some(),
-        "a terminal close waited for the roster catch-up's tail read (budget {budget:?})"
+        "a terminal close waited for the roster catch-up's tail read (paused {paused_for:?})"
     );
     // What they asked for is done once the roster's work settles.
     assert_eq!(
@@ -183,8 +189,7 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
         Some("working"),
         "the hook's prompt makes the agent working"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -249,8 +254,7 @@ fn a_hook_recorded_while_the_roster_runs_a_pass_that_makes_no_progress_is_folded
          state {state:?}"
     );
     assert_eq!(state.as_deref(), Some("working"), "the hook's prompt makes the agent working");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -259,7 +263,7 @@ fn a_hook_recorded_while_the_roster_runs_a_pass_that_makes_no_progress_is_folded
 /// purge the journal head is past the roster cursor. A close that found the fold free read the
 /// whole tail since the last fold on its request thread, page by page, then saved the snapshot,
 /// before it answered; a hook that found it free read its own record's page the same way. Both must
-/// answer within the typing budget while the roster's fold of that tail waits at the page seam
+/// answer while the roster's fold of that tail waits at the page seam
 /// (whichever thread reads the first page waits there).
 #[test]
 fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal_tail() {
@@ -279,7 +283,10 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
         mux.create_empty_workspace(Some(format!("tail-{index}")), None, None).unwrap();
     }
 
-    let budget = Duration::from_millis(500);
+    // The fold stays at the page seam until both requests answered or this wait ends: a request
+    // that reads the tail on its own thread waits there and never answers in it. A 500 ms budget
+    // here failed requests that did not wait but ran slow on a loaded machine.
+    let paused_for = PAUSED_FOR;
     let (closed, hooked, hook_sequence) = std::thread::scope(|scope| {
         let (entered_sender, entered) = std::sync::mpsc::sync_channel(0);
         let (release, release_receiver) = std::sync::mpsc::sync_channel(0);
@@ -297,7 +304,7 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
             sequence
         });
         let mut results = HashMap::new();
-        let deadline = Instant::now() + budget;
+        let deadline = Instant::now() + paused_for;
         while results.len() < 2 {
             let left = deadline.saturating_duration_since(Instant::now());
             match done.recv_timeout(left) {
@@ -316,12 +323,12 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
     assert!(
         closed.is_some(),
         "a terminal close read the roster's journal tail on its own thread before it answered \
-         (budget {budget:?})"
+         (paused {paused_for:?})"
     );
     assert!(
         hooked.is_some(),
         "an agent hook read the roster's journal tail on its own thread before it answered \
-         (budget {budget:?})"
+         (paused {paused_for:?})"
     );
     let cursor = saved_roster_cursor(&mux);
     assert_eq!(cursor, roster_cursor(&mux), "the saved snapshot is at the roster's cursor");
@@ -332,8 +339,7 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
         Some("working"),
         "the hook's prompt makes the agent working"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -392,7 +398,54 @@ fn only_the_roster_owner_reads_the_journal_or_saves_the_roster_for_a_close_or_a_
         Some("working"),
         "the hook's prompt makes the agent working"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
+}
+
+/// Each agent hook moves the roster's cursor, and each pass that moved it
+/// rewrote the whole roster snapshot into the registry: at 170 agent
+/// terminals 96 KB, 0.42 ms to serialize under the roster lock and 0.13 ms
+/// to write under the writer's connection lock, per hook (at 800: 452 KB,
+/// 2.05 ms + 0.58 ms; agent_roster_snapshot_save_cost_probe). The journal
+/// is the truth and a start replays it from the saved cursor, so hooks save
+/// once per bounded stretch of the journal; a wait for the roster (the
+/// maintenance catch-up, a settle, the stop) and a retirement still save at
+/// once.
+#[test]
+fn hooks_do_not_rewrite_the_roster_snapshot_one_by_one() {
+    const HOOKS: usize = 40;
+    let root = std::env::temp_dir()
+        .join(format!("cmux-roster-save-burst-{}", crate::workspace_registry::new_uuid_v4()));
+    let mux = open_persistent_test_mux("roster-save-burst", &root);
+    // The maintenance catch-up saves on its own ticks; this test counts the
+    // saves of the hooks' passes alone.
+    mux.stop_journal_maintenance();
+    let surface = mux.new_workspace(None, None).unwrap();
+    let terminal_id = surface.terminal_public_id().cloned().expect("workspace terminal");
+    append_journal_hook(&mux, &terminal_id, "SessionStart", Some("save-burst"));
+    assert!(mux.settle_agent_roster_for_test(), "the roster owner settles");
+    let saves_before = mux.agent_roster_snapshot_saves_for_test();
+    let mut last = 0;
+    for index in 0..HOOKS {
+        let event = if index % 2 == 0 { "PreToolUse" } else { "PostToolUse" };
+        last = append_hook(&mux, &terminal_id, event, "save-burst");
+        // Each hook gets its own pass, as hooks spaced out in time do.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while roster_cursor(&mux) < last {
+            assert!(Instant::now() < deadline, "the roster did not fold hook {index}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let saves = mux.agent_roster_snapshot_saves_for_test() - saves_before;
+    assert!(saves <= 1, "{HOOKS} hooks rewrote the whole roster snapshot {saves} times");
+    // A wait for the roster still leaves the snapshot at its cursor.
+    let cursor = saved_roster_cursor(&mux);
+    assert_eq!(cursor, roster_cursor(&mux), "the saved snapshot is at the roster's cursor");
+    assert!(cursor >= last, "the saved snapshot holds the last hook (at {last}): {cursor}");
+    let state = roster_agent_state(&mux, &terminal_id);
+    stop_test_daemon(mux);
+    let reopened = open_persistent_test_mux("roster-save-burst", &root);
+    assert_eq!(roster_agent_state(&reopened, &terminal_id), state, "a restart keeps the roster");
+    stop_test_daemon(reopened);
+    let _ = std::fs::remove_dir_all(root);
 }

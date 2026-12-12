@@ -13,6 +13,14 @@ final class CEFOrphanTabs {
     /// Tabs Chromium created in no window or in a window cmux does not host,
     /// waiting for the fork to insert them into a pane window (fork API 8).
     var unplaced: [Int32: CEFCreatedBy] = [:]
+    /// The display events (load, address, title, favicon, progress) of browsers Chromium created
+    /// that no tab owns yet, in order. Chromium starts the new tab's load at once, while its
+    /// adoption waits for the fork's insertion and a main-actor turn: dropped, the tab showed no
+    /// address and no loading state until its first response (Chrome shows both from the first
+    /// frame). The adopting tab replays them (``takeEarlyEvents(_:)``).
+    private var earlyEvents: [Int32: [CEFShimEvent]] = [:]
+    /// Per browser; past it the oldest go (a load's start, then a new load's, is what counts).
+    static let maximumEarlyEvents = 64
 
     init(runtime: CEFRuntime) {
         self.runtime = runtime
@@ -30,13 +38,14 @@ final class CEFOrphanTabs {
         // A popup window's tab may already belong to its popup host (fork API 11).
         guard !ledger.isClosed(browser), runtime.tabsByBrowser[browser] == nil else { return }
         guard let disposition = linkDisposition(browser: browser, created: created) else { return }
+        earlyEvents[browser] = []
         if let host = runtime.hosts.values.first(where: { $0.owns(window: window) }) {
             let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
-            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds)
+            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
             return
         }
         if runtime.hosts.values.contains(where: \.isCreatingWindow) {
-            ledger.enqueue(Orphan(browser: browser, window: window))
+            ledger.enqueue(Orphan(browser: browser, window: window, url: created.url))
             return
         }
         if runtime.forkAPIVersion >= 8 {
@@ -44,7 +53,7 @@ final class CEFOrphanTabs {
             return
         }
         // The opener's pane (a popup, a link); else the last shown pane.
-        moveIntoShownPane(browser: browser, disposition: disposition, preferred: runtime.tabsByBrowser[created.opener]?.host)
+        moveIntoShownPane(browser: browser, disposition: disposition, preferred: runtime.tabsByBrowser[created.opener]?.host, url: created.url)
     }
 
     /// The fork inserted `browser` into `window` (fork API 8): a tab that
@@ -60,8 +69,16 @@ final class CEFOrphanTabs {
         // on the next main-actor turn.
         Task { @MainActor [weak self, weak host] in
             guard let self, let host, self.runtime.tabsByBrowser[browser] == nil, !self.ledger.isClosed(browser) else { return }
-            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds)
+            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, url: created.url)
         }
+    }
+
+    /// A tab waiting for the fork's insertion (`unplaced`) that took no popup at its creation (no URL yet: a
+    /// Command-click's or middle click's tab, or a window.open it ran): the shim matched it by its URL as the fork
+    /// inserts it. It opens as the click asked (`placeUnplaced`), not as an unknown tab, which opens selected.
+    func linkOpened(browser: Int32, created: CEFCreatedBy) {
+        guard let waiting = unplaced[browser], waiting.disposition == .unknown else { return }
+        unplaced[browser] = created
     }
 
     /// How a tab Chromium created for a page opens (`CEFLinkClicks`); nil
@@ -105,13 +122,15 @@ final class CEFOrphanTabs {
         for orphan in waiting {
             if host.owns(window: orphan.window) {
                 let placement = runtime.takePlacement(window: orphan.window, fallback: .foregroundTab)
-                host.adoptChromiumTab(browser: orphan.browser, disposition: placement.disposition, bounds: placement.bounds)
+                host.adoptChromiumTab(browser: orphan.browser, disposition: placement.disposition, bounds: placement.bounds, url: orphan.url)
             } else if runtime.hosts.values.contains(where: \.isCreatingWindow) {
                 ledger.enqueue(orphan)
             } else if runtime.forkAPIVersion >= 8 {
-                unplaced[orphan.browser] = CEFCreatedBy.none
+                var created = CEFCreatedBy.none
+                created.url = orphan.url
+                unplaced[orphan.browser] = created
             } else {
-                moveIntoShownPane(browser: orphan.browser, disposition: .foregroundTab)
+                moveIntoShownPane(browser: orphan.browser, disposition: .foregroundTab, url: orphan.url)
             }
         }
     }
@@ -121,18 +140,38 @@ final class CEFOrphanTabs {
     func closedUnregistered(_ browser: Int32) {
         ledger.closedUnregistered(browser)
         unplaced[browser] = nil
+        earlyEvents[browser] = nil
+    }
+
+    /// Keeps `event` of `browser` for its tab when that browser waits for adoption; false
+    /// for any other browser (the spare page, a browser no one will adopt).
+    func keepEarly(_ event: CEFShimEvent, browser: Int32) -> Bool {
+        guard event.isDisplayEvent || event.isNavigationReroute, var events = earlyEvents[browser] else { return false }
+        if events.count == Self.maximumEarlyEvents { events.removeFirst() }
+        events.append(event)
+        earlyEvents[browser] = events
+        return true
+    }
+
+    /// The spare page `browser` loads a tab's address before that tab takes it (`CEFSpareWindow.loadAhead`): its
+    /// display events are kept for the tab from now on, as an adopted tab's are.
+    func keepEarlyEvents(of browser: Int32) { earlyEvents[browser] = [] }
+
+    /// The events `browser` had before its tab took it, in order; it keeps none after.
+    func takeEarlyEvents(_ browser: Int32) -> [CEFShimEvent] {
+        earlyEvents.removeValue(forKey: browser) ?? []
     }
 
     /// Runs on the next main-actor turn: this is reached from
     /// OnAfterCreated, inside Chromium's tab insertion, where moving the tab
     /// to another tab strip would re-enter it.
-    private func moveIntoShownPane(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost? = nil) {
+    private func moveIntoShownPane(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost? = nil, url: String? = nil) {
         Task { @MainActor [weak self, weak preferred] in
-            self?.moveIntoShownPaneNow(browser: browser, disposition: disposition, preferred: preferred)
+            self?.moveIntoShownPaneNow(browser: browser, disposition: disposition, preferred: preferred, url: url)
         }
     }
 
-    private func moveIntoShownPaneNow(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost?) {
+    private func moveIntoShownPaneNow(browser: Int32, disposition: BrowserNewTabDisposition, preferred: CEFPaneHost?, url: String?) {
         // Chromium may have closed it meanwhile (a tab an extension opened
         // and removed at once): adopting it would leave a ghost tab.
         guard runtime.tabsByBrowser[browser] == nil, !ledger.isClosed(browser) else { return }
@@ -145,6 +184,6 @@ final class CEFOrphanTabs {
             runtime.shim?.close(browser)
             return
         }
-        host.adoptChromiumTab(browser: browser, disposition: disposition)
+        host.adoptChromiumTab(browser: browser, disposition: disposition, url: url)
     }
 }

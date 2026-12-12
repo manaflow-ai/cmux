@@ -1,19 +1,21 @@
 //! The C ABI of cmux-motion for the macOS app (`include/cmux_motion_ffi.h`,
 //! Swift module `CCmuxMotionFFI`): the closed-form spring step, the token
-//! table, the structural bounce rule and the per-kind switches, and the
-//! tab strip's tweens and geometry (Chrome's strip motion). The app's
+//! table and the per-kind switches, and the tab strip's tweens and geometry
+//! (Chrome's strip motion). The app's
 //! `MotionClock` keeps only the display link and the layer updates; the
 //! physics and the rules live once, in cmux-motion. Every function is pure
 //! (no globals, no allocation) and never panics on any input.
 
+use cmux_design_core::wallpaper::legibility;
+use cmux_design_core::wallpaper::light::Rgb as LegibilityRgb;
 use cmux_motion::{
-    AnimationSwitches, MotionBounce, MotionFade, MotionKind, MotionPolicy, MotionSpeed,
-    MotionSpring, MotionTween, SpringParameters, TabStripGeometry, TweenCurve, TweenValue,
-    advance_spring,
+    AnimationSwitches, LIGHT_DOMINANT_COUNT, LightField, MotionFade, MotionKind, MotionPolicy,
+    MotionSpeed, MotionSpring, MotionTween, SpringParameters, TabStripGeometry, TweenCurve,
+    TweenValue, advance_spring, light_field, light_point, light_rim, light_style,
 };
 
 /// Bumped on any change to a type or function in the header.
-const ABI_VERSION: u32 = 5;
+const ABI_VERSION: u32 = 9;
 
 /// `SpringParameters`.
 #[repr(C)]
@@ -33,13 +35,13 @@ pub struct CmuxMotionState {
 }
 
 /// The host's settings for one resolve: `speed` 0 fast, 1 normal, 2 off;
-/// `bounce` 0 none, 1 subtle; the three `ui.animations.*` switches.
+/// the three `ui.animations.*` switches. No field sets a bounce: every
+/// spring token is critically damped (Lawrence 2026-11-10).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CmuxMotionPolicy {
     pub speed: u8,
     pub reduce_motion: bool,
-    pub bounce: u8,
     pub pane_animations: bool,
     pub new_tab: bool,
     pub new_workspace: bool,
@@ -63,12 +65,10 @@ fn policy(p: &CmuxMotionPolicy) -> MotionPolicy {
         2 => MotionSpeed::Off,
         _ => MotionSpeed::Fast,
     };
-    let bounce = if p.bounce == 1 { MotionBounce::Subtle } else { MotionBounce::None };
     MotionPolicy::new(speed, p.reduce_motion).with_animations(AnimationSwitches {
         pane_animations: p.pane_animations,
         new_tab: p.new_tab,
         new_workspace: p.new_workspace,
-        bounce,
     })
 }
 
@@ -79,9 +79,9 @@ pub extern "C" fn cmux_motion_ffi_abi_version() -> u32 {
 }
 
 /// The spring token `token` (`MotionSpring` order: 0 move, 1 appear, 2
-/// disappear, 3 settle, 4 scroll, 5 screen, 6 track, 7 selection, 8 panel,
-/// 9 pinDrag, 10 zoom, 11 exit, 12 tabOpen; the macOS `MotionSpring` declares its
-/// cases in this order) at speed `fast` from the spec, before the policy. Returns
+/// disappear, 3 settle, 4 scroll, 5 track, 6 selection, 7 panel, 8 pinDrag,
+/// 9 zoom, 10 exit, 11 tabOpen; the macOS `MotionSpring` declares its cases
+/// in this order) at speed `fast` from the spec, before the policy. Returns
 /// false for an unknown token.
 ///
 /// # Safety
@@ -97,30 +97,16 @@ pub unsafe extern "C" fn cmux_motion_spring_base(token: u8, out: *mut CmuxMotion
     true
 }
 
-/// True when spring token `token` is structural (follows the bounce).
-#[unsafe(no_mangle)]
-pub extern "C" fn cmux_motion_spring_is_structural(token: u8) -> bool {
-    MotionSpring::ALL.get(usize::from(token)).is_some_and(|t| t.is_structural())
-}
-
 /// Resolves `base` (a token's speed-`fast` tuning, possibly a host
-/// override) under `policy`: a structural spring is critically damped with
-/// bounce none and takes the subtle bounce with bounce subtle; then the
-/// speed scales the response. The same rule as `MotionPolicy::spring`.
+/// override) under `policy`: the speed scales the response and the damping
+/// fraction stays. The same rule as `MotionPolicy::spring`.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_motion_resolve(
     base: CmuxMotionSpring,
-    structural: bool,
     policy: CmuxMotionPolicy,
 ) -> CmuxMotionSpring {
     let p = self::policy(&policy);
-    let mut s = SpringParameters::from(base);
-    if structural {
-        s = match p.animations.bounce {
-            MotionBounce::None => SpringParameters::new(s.response, s.damping_fraction.max(1.)),
-            MotionBounce::Subtle => s.with_bounce(MotionBounce::Subtle.amount()),
-        };
-    }
+    let s = SpringParameters::from(base);
     if p.speed == MotionSpeed::Off { s.into() } else { s.scaled(p.speed.time_scale()).into() }
 }
 
@@ -394,3 +380,337 @@ pub unsafe extern "C" fn cmux_motion_tab_strip_geometry(
     unsafe { out.write(c) };
     true
 }
+
+/// A wallpaper's light field (cmux-motion `LightField`, `appearance.wallpaperLighting`):
+/// colors are straight sRGB 0..=1, positions 0..=1 of the picture from its top
+/// left. The first `dominant_count` of `dominant` and `dominant_weight` are set.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLightField {
+    pub ambient: [f64; 3],
+    pub ambient_luminance: f64,
+    pub key: [f64; 3],
+    pub key_x: f64,
+    pub key_y: f64,
+    pub key_strength: f64,
+    pub key_spread: f64,
+    pub dominant: [[f64; 3]; 4],
+    pub dominant_weight: [f64; 4],
+    pub dominant_count: u32,
+    pub rim: [f64; 3],
+    pub bloom: [f64; 3],
+    pub tint: [f64; 3],
+}
+
+impl From<LightField> for CmuxLightField {
+    fn from(f: LightField) -> Self {
+        Self {
+            ambient: f.ambient,
+            ambient_luminance: f.ambient_luminance,
+            key: f.key,
+            key_x: f.key_x,
+            key_y: f.key_y,
+            key_strength: f.key_strength,
+            key_spread: f.key_spread,
+            dominant: f.dominant,
+            dominant_weight: f.dominant_weight,
+            dominant_count: f.dominant_count as u32,
+            rim: f.rim,
+            bloom: f.bloom,
+            tint: f.tint,
+        }
+    }
+}
+
+impl From<&CmuxLightField> for LightField {
+    fn from(f: &CmuxLightField) -> Self {
+        Self {
+            ambient: f.ambient,
+            ambient_luminance: f.ambient_luminance,
+            key: f.key,
+            key_x: f.key_x,
+            key_y: f.key_y,
+            key_strength: f.key_strength,
+            key_spread: f.key_spread,
+            dominant: f.dominant,
+            dominant_weight: f.dominant_weight,
+            dominant_count: (f.dominant_count as usize).min(LIGHT_DOMINANT_COUNT),
+            rim: f.rim,
+            bloom: f.bloom,
+            tint: f.tint,
+        }
+    }
+}
+
+/// cmux-motion `LightRim`: a rectangle's radial rim gradient toward the key
+/// light, in the rectangle's unit space, and its peak opacity.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLightRim {
+    pub center_x: f64,
+    pub center_y: f64,
+    pub radius_x: f64,
+    pub radius_y: f64,
+    pub alpha: f64,
+}
+
+/// The light field of a small RGBA8 picture with premultiplied alpha (a
+/// `CGContext` with `premultipliedLast`), rows top first, `bytes_per_row`
+/// apart, `len` bytes in all. Read once per wallpaper, never per frame. False
+/// for a null pointer, an empty, too large (over 128 by 128) or fully
+/// transparent picture, or a buffer shorter than its size.
+///
+/// # Safety
+/// `pixels` is null or points to `len` readable bytes; `out` is null or points
+/// to a writable `CmuxLightField`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_light_field(
+    pixels: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    out: *mut CmuxLightField,
+) -> bool {
+    if pixels.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: non-null and `len` readable bytes per the contract above.
+    let bytes = unsafe { std::slice::from_raw_parts(pixels, len) };
+    let Some(field) = light_field(bytes, width as usize, height as usize, bytes_per_row as usize)
+    else {
+        return false;
+    };
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(field.into()) };
+    true
+}
+
+/// A picture's legibility stats (cmux-design-core `wallpaper::legibility::PictureStats`): its 2nd-percentile and
+/// darkest straight sRGB colors after a 3 by 3 blur, and its busyness, 0 to 1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxPictureLegibility {
+    pub reference: [f64; 3],
+    pub darkest: [f64; 3],
+    pub busyness: f64,
+}
+
+/// A light theme's surface and inks, straight sRGB 0..=1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLegibilityInks {
+    pub surface: [f64; 3],
+    pub primary: [f64; 3],
+    pub secondary: [f64; 3],
+    pub tertiary: [f64; 3],
+}
+
+/// The automatic veil (cmux-design-core `wallpaper::legibility::Veil`): the window's wash over the picture and a
+/// card's lift over the window, both alphas of the theme background.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLegibilityVeil {
+    pub wash: f64,
+    pub card_lift: f64,
+}
+
+fn legibility_rgb(c: [f64; 3]) -> LegibilityRgb {
+    LegibilityRgb { red: c[0], green: c[1], blue: c[2] }
+}
+
+fn legibility_triple(c: LegibilityRgb) -> [f64; 3] {
+    [c.red, c.green, c.blue]
+}
+
+/// The legibility stats of a small RGBA8 picture with premultiplied alpha (rows top first, `bytes_per_row` apart,
+/// `len` bytes in all), read once when the picture loads or rotates in. False for a null pointer, an empty, too
+/// large (over 128 by 128) or fully transparent picture, or a buffer shorter than its size.
+///
+/// # Safety
+/// `pixels` is null or points to `len` readable bytes; `out` is null or points to a writable
+/// `CmuxPictureLegibility`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_picture_legibility(
+    pixels: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    bytes_per_row: u32,
+    out: *mut CmuxPictureLegibility,
+) -> bool {
+    if pixels.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: non-null and `len` readable bytes per the contract above.
+    let bytes = unsafe { std::slice::from_raw_parts(pixels, len) };
+    let Some(stats) =
+        legibility::read(bytes, width as usize, height as usize, bytes_per_row as usize)
+    else {
+        return false;
+    };
+    let value = CmuxPictureLegibility {
+        reference: legibility_triple(stats.reference),
+        darkest: legibility_triple(stats.darkest),
+        busyness: stats.busyness,
+    };
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(value) };
+    true
+}
+
+/// The automatic veil for a light theme's `inks` over a picture with `stats`; `fixed_wash` is the theme's own
+/// wash (`ThemeTokens.wallpaperTintOpacity`), the most the automatic wash gives. False for a null pointer.
+///
+/// # Safety
+/// `inks` and `stats` are null or point to readable values; `out` is null or points to a writable
+/// `CmuxLegibilityVeil`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_legibility_veil(
+    inks: *const CmuxLegibilityInks,
+    stats: *const CmuxPictureLegibility,
+    fixed_wash: f64,
+    out: *mut CmuxLegibilityVeil,
+) -> bool {
+    if inks.is_null() || stats.is_null() || out.is_null() || !fixed_wash.is_finite() {
+        return false;
+    }
+    // SAFETY: non-null and readable per the contract.
+    let (i, s) = unsafe { (*inks, *stats) };
+    let veil = legibility::veil(
+        &legibility::Inks {
+            surface: legibility_rgb(i.surface),
+            primary: legibility_rgb(i.primary),
+            secondary: legibility_rgb(i.secondary),
+            tertiary: legibility_rgb(i.tertiary),
+        },
+        &legibility::PictureStats {
+            reference: legibility_rgb(s.reference),
+            darkest: legibility_rgb(s.darkest),
+            busyness: s.busyness,
+        },
+        fixed_wash,
+    );
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(CmuxLegibilityVeil { wash: veil.wash, card_lift: veil.card_lift }) };
+    true
+}
+
+/// Where `field`'s key light falls on a `width` by `height` container that a
+/// picture of `picture_aspect` (width over height) fills, aspect fill and
+/// centered, in points from the container's top left (`out_xy[0]`, `[1]`).
+/// False for a null pointer.
+///
+/// # Safety
+/// `field` is null or points to a readable `CmuxLightField`; `out_xy` is null
+/// or points to 2 writable doubles.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_light_point(
+    field: *const CmuxLightField,
+    picture_aspect: f64,
+    width: f64,
+    height: f64,
+    out_xy: *mut f64,
+) -> bool {
+    if field.is_null() || out_xy.is_null() {
+        return false;
+    }
+    // SAFETY: non-null and readable per the contract.
+    let field: LightField = unsafe { &*field }.into();
+    let (x, y) = light_point(&field, picture_aspect, width, height);
+    // SAFETY: `out_xy` is non-null and points to 2 writable doubles.
+    unsafe { *(out_xy as *mut [f64; 2]) = [x, y] };
+    true
+}
+
+/// The rim light of `rect` (x, y, width, height) in a container `diagonal`
+/// points across whose key light sits at `light_x, light_y` (from
+/// `cmux_motion_light_point`). False for a null pointer or a degenerate
+/// rectangle.
+///
+/// # Safety
+/// `field` is null or points to a readable `CmuxLightField`; `rect` is null or
+/// points to 4 readable doubles; `out` is null or points to a writable
+/// `CmuxLightRim`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_light_rim(
+    field: *const CmuxLightField,
+    light_x: f64,
+    light_y: f64,
+    rect: *const f64,
+    diagonal: f64,
+    out: *mut CmuxLightRim,
+) -> bool {
+    if field.is_null() || rect.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: non-null and sized per the contract.
+    let (field, r): (LightField, [f64; 4]) =
+        unsafe { ((&*field).into(), *(rect as *const [f64; 4])) };
+    let Some(rim) = light_rim(&field, light_x, light_y, r[0], r[1], r[2], r[3], diagonal) else {
+        return false;
+    };
+    let c = CmuxLightRim {
+        center_x: rim.center_x,
+        center_y: rim.center_y,
+        radius_x: rim.radius_x,
+        radius_y: rim.radius_y,
+        alpha: rim.alpha,
+    };
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(c) };
+    true
+}
+
+/// cmux-motion `LightStyle`: what a page's glass draws from the light.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CmuxLightStyle {
+    pub dx: f64,
+    pub dy: f64,
+    pub rim_alpha: f64,
+    pub bloom_alpha: f64,
+    pub tint_share: f64,
+}
+
+/// The light style of `rect` (x, y, width, height; a window) with the same
+/// inputs as `cmux_motion_light_rim`. False for a null pointer or a
+/// degenerate rectangle.
+///
+/// # Safety
+/// `field` is null or points to a readable `CmuxLightField`; `rect` is null or
+/// points to 4 readable doubles; `out` is null or points to a writable
+/// `CmuxLightStyle`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_motion_light_style(
+    field: *const CmuxLightField,
+    light_x: f64,
+    light_y: f64,
+    rect: *const f64,
+    diagonal: f64,
+    out: *mut CmuxLightStyle,
+) -> bool {
+    if field.is_null() || rect.is_null() || out.is_null() {
+        return false;
+    }
+    // SAFETY: non-null and sized per the contract.
+    let (field, r): (LightField, [f64; 4]) =
+        unsafe { ((&*field).into(), *(rect as *const [f64; 4])) };
+    let Some(s) = light_style(&field, light_x, light_y, r[0], r[1], r[2], r[3], diagonal) else {
+        return false;
+    };
+    let c = CmuxLightStyle {
+        dx: s.dx,
+        dy: s.dy,
+        rim_alpha: s.rim_alpha,
+        bloom_alpha: s.bloom_alpha,
+        tint_share: s.tint_share,
+    };
+    // SAFETY: `out` is non-null and writable per the contract.
+    unsafe { out.write(c) };
+    true
+}
+
+#[cfg(test)]
+#[path = "motion_tests.rs"]
+mod tests;

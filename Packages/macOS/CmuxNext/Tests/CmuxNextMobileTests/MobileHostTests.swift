@@ -108,7 +108,7 @@ import Testing
     @Test func deviceIDPersists() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-device-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let identity = MobileHostDeviceIdentity(directory: directory)
+        let identity = MobileHostDeviceIdentity(directory: directory, owner: "user-a", hostUUID: { Data(repeating: 7, count: 16) })
         let first = try identity.deviceID()
         #expect(UUID(uuidString: first) != nil)
         #expect(try identity.deviceID() == first)
@@ -116,9 +116,8 @@ import Testing
         #expect(mode?.intValue == 0o600)
     }
 
-    /// A stand-in hostd: reports online and one phone once it has a token,
-    /// asks for acpmux, and exits when stdin closes (as hostd does).
-    @Test(.timeLimit(.minutes(1))) func supervisorRunsHostdAndStops() async throws {
+    /// With two phones online, removing one leaves the other on the same hostd.
+    @Test(.timeLimit(.minutes(1))) func supervisorDropsOnlyTheRemovedPhoneAndThenStops() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-sup-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -126,11 +125,26 @@ import Testing
         try """
         #!/bin/sh
         echo '{"type":"connecting"}'
+        read folders
+        case "$folders" in *'"type":"folder_access"'*) ;; *) exit 3 ;; esac
         read token
         case "$token" in *'"type":"token"'*) ;; *) exit 3 ;; esac
         echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
-        echo '{"type":"phone_up","session_id":"s","phone_device_id":"phone","transport":"wireguard","path":"relay"}'
-        while read line; do :; done
+        echo '{"type":"phone_up","session_id":"s1","phone_device_id":"first","transport":"wireguard","path":"relay"}'
+        echo '{"type":"phone_up","session_id":"s2","phone_device_id":"second","transport":"wireguard","path":"relay"}'
+        while IFS= read -r line; do
+          case "$line" in
+            '{"phone_device_id":"first","type":"drop_phone"}')
+              echo '{"type":"phone_down","session_id":"s1","reason":"removed"}'
+              ;;
+            '{"phone_device_id":"second","type":"drop_phone"}')
+              echo '{"type":"phone_down","session_id":"s2","reason":"removed"}'
+              ;;
+            *'"type":"session_exposure"'*)
+              echo '{"type":"session_exposure_state","available":true,"configured":true,"sessions":["chat"],"blocked_sessions":[]}'
+              ;;
+          esac
+        done
         """.write(to: script, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
 
@@ -138,13 +152,22 @@ import Testing
         let states = supervisor.states
         await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "h.e.s" },
                                      acpmux: { nil }, log: directory.appendingPathComponent("log")))
-        var reached = false
-        for await state in states where state.phase == .online && state.phones.count == 1 {
-            #expect(state.phones.first?.phoneDeviceID == "phone")
-            reached = true
+        for await state in states where state.phase == .online && state.phones.count == 2 {
             break
         }
-        #expect(reached)
+        let beforeRemoval = await supervisor.current
+        #expect(Set(beforeRemoval.phones.map(\.phoneDeviceID)) == ["first", "second"])
+        await supervisor.drop(phoneDeviceIDs: ["first"])
+        // This reply comes after any preceding phone-down events on the same pipe.
+        do {
+            try await supervisor.setSessionExposure(sessionID: "chat", allowed: true)
+        } catch {
+            await supervisor.stop()
+            throw error
+        }
+        let afterRemoval = await supervisor.current
+        #expect(afterRemoval.phase == .online)
+        #expect(afterRemoval.phones.map(\.phoneDeviceID) == ["second"])
         await supervisor.stop()
         #expect(await supervisor.current.phase == .off)
         #expect(await supervisor.current.phones.isEmpty)
@@ -247,6 +270,43 @@ import Testing
         #expect(twins.map(\.deviceIDs) == [["x"], ["y"], ["z"]])
     }
 
+    @Test func aRefusedDeviceIDIsAPhaseThatDropsPhones() {
+        #expect(MobileHostEvent(line: #"{"type":"device_not_owned"}"#) == .deviceIDTaken)
+        var state = MobileHostState(phase: .online)
+        state.apply(.phoneUp(MobileHostPhoneLink(sessionID: "a", phoneDeviceID: "p", transport: "webrtc", path: "direct")), at: Date())
+        state.apply(.deviceIDTaken, at: Date())
+        #expect(state.phase == .deviceIDTaken && state.phones.isEmpty)
+    }
+
+    /// hostd reports a refused device id and exits 79: the supervisor shows it and does not
+    /// restart hostd with the same id (the iPhone host renews the id and starts it again).
+    @Test(.timeLimit(.minutes(1))) func aHostdWithARefusedDeviceIDIsNotRestartedAsIs() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-taken-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = directory.appendingPathComponent("cmux-mobile-host")
+        let starts = directory.appendingPathComponent("starts")
+        try """
+        #!/bin/sh
+        echo start >> "\(starts.path)"
+        echo '{"type":"device_not_owned"}'
+        exit 79
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let supervisor = MobileHostSupervisor()
+        let states = supervisor.states
+        await supervisor.start(.init(launch: Self.launch(executable: script), accessToken: { _ in "t" }, acpmux: { nil }, log: nil))
+        for await state in states where state.phase == .deviceIDTaken { break }
+        // A restart would come after the first backoff (1 s ± 20%); wait past it.
+        try await Task.sleep(for: .seconds(2))
+        #expect(await supervisor.current.phase == .deviceIDTaken)
+        // It says whose hostd was refused, so only that account's exact id is forgotten.
+        #expect(await supervisor.current.stoppedDevice == MobileHostStoppedDevice(owner: "u", deviceID: "d"))
+        let runs = try String(contentsOf: starts, encoding: .utf8).split(separator: "\n").count
+        #expect(runs == 1)
+        await supervisor.stop()
+    }
+
     @Test func aRemovalIsAPhaseThatDropsPhones() {
         #expect(MobileHostEvent(line: #"{"type":"removed"}"#) == .removed)
         var state = MobileHostState(phase: .online)
@@ -258,14 +318,17 @@ import Testing
     @Test func theRemovalMarkerForgetsTheDeviceAndHoldsPerAccount() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-mobile-removed-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        let identity = MobileHostDeviceIdentity(directory: directory)
+        let identity = MobileHostDeviceIdentity(directory: directory, owner: "u", hostUUID: { Data(repeating: 7, count: 16) })
+        let other = MobileHostDeviceIdentity(directory: directory, owner: "v", hostUUID: { Data(repeating: 7, count: 16) })
         let first = try identity.deviceID()
+        let othersID = try other.deviceID()
         let marker = MobileHostRemovalMarker(directory: directory)
         #expect(marker.account() == nil)
         try marker.record(account: "u\u{0}personal-u", identity: identity)
         #expect(marker.account() == "u\u{0}personal-u")
-        // Allowing again registers a new device.
+        // Allowing again registers a new device; another account's id is untouched.
         #expect(try identity.deviceID() != first)
+        #expect(try other.deviceID() == othersID)
         marker.clear()
         #expect(marker.account() == nil)
     }
@@ -344,10 +407,73 @@ import Testing
         #expect(String(decoding: MobileHostLaunch.needsYouLine([]), as: UTF8.self) == #"{"items":[],"type":"needs_you"}"# + "\n")
     }
 
+    /// ask-87d30da8e5: the Mac's theme and wallpaper reach hostd as one `appearance` line, which
+    /// `cmux-mobile-host` `appearance.rs` parses (its `the_control_line_parses_with_defaults`).
+    @Test func appearanceLineCarriesTheThemeAndThePhoneCopyOfTheWallpaper() throws {
+        let palette = (0..<16).map { String(format: "#%02x%02x%02x", $0, $0, $0) }
+        let shown = MobileHostAppearance(
+            background: "#1e1e2e", foreground: "#cdd6f4", palette: palette, selectionBackground: "#585b70",
+            accent: "magenta", backgroundOpacity: 0.9, wallpaper: URL(fileURLWithPath: "/tmp/phone-wallpaper/a.jpg"),
+            wallpaperTintOpacity: 0.62)
+        let line = MobileHostLaunch.appearanceLine(shown)
+        #expect(line.last == 0x0A)
+        let object = try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
+        #expect(object["type"] as? String == "appearance")
+        let theme = try #require(object["theme"] as? [String: Any])
+        #expect(theme["background"] as? String == "#1e1e2e")
+        #expect((theme["palette"] as? [String])?.count == 16)
+        #expect(theme["selection_background"] as? String == "#585b70")
+        #expect(theme["cursor"] == nil)
+        #expect(theme["accent"] as? String == "magenta")
+        #expect(theme["background_opacity"] as? Double == 0.9)
+        let wallpaper = try #require(object["wallpaper"] as? [String: Any])
+        #expect(wallpaper["path"] as? String == "/tmp/phone-wallpaper/a.jpg")
+        #expect(wallpaper["tint_opacity"] as? Double == 0.62)
+        // No picture: no wallpaper key, and the phone shows the theme's plain background.
+        var plain = shown
+        plain.wallpaper = nil
+        let bare = try #require(try JSONSerialization.jsonObject(with: MobileHostLaunch.appearanceLine(plain)) as? [String: Any])
+        #expect(bare["wallpaper"] == nil)
+        // No terminal theme lines: no terminal key (hostd keeps the phone on the chrome's colors).
+        #expect(bare["terminal"] == nil)
+        var withTerminal = shown
+        withTerminal.terminal = ["background = #2b0b3f", "foreground = #f9e79f", "palette = 0=#3d1458"]
+        let themed = try #require(try JSONSerialization.jsonObject(with: MobileHostLaunch.appearanceLine(withTerminal)) as? [String: Any])
+        #expect(themed["terminal"] as? [String] == withTerminal.terminal)
+    }
+
+    /// The rest of the Mac's look rides the same line as `look`, only the fields set, in the shape
+    /// `cmux-mobile-host` `appearance.rs` `sanitize_look` reads; none set sends no `look`.
+    @Test func appearanceLineCarriesTheLookFieldsThatAreSet() throws {
+        let palette = (0..<8).map { String(format: "#%02x%02x%02x", $0, $0, $0) }
+        var shown = MobileHostAppearance(background: "#000000", foreground: "#ffffff", palette: palette)
+        let bare = try #require(try JSONSerialization.jsonObject(with: MobileHostLaunch.appearanceLine(shown)) as? [String: Any])
+        #expect(bare["look"] == nil)
+        shown.look = MobileHostAppearance.Look()
+        let empty = try #require(try JSONSerialization.jsonObject(with: MobileHostLaunch.appearanceLine(shown)) as? [String: Any])
+        #expect(empty["look"] == nil)
+        shown.look = MobileHostAppearance.Look(
+            chromeStyle: "two-tone", hue: 0.25, saturation: 1.5, glassTransparency: 0.4, sidebarSurface: "separate",
+            terminalFontFamily: "JetBrains Mono", terminalFontSize: 13, chatColors: ["sent": "#0A84FF", "receivedText": "#FFFFFF"],
+            groupPalette: "gradient")
+        let object = try #require(try JSONSerialization.jsonObject(with: MobileHostLaunch.appearanceLine(shown)) as? [String: Any])
+        let look = try #require(object["look"] as? [String: Any])
+        #expect(look["chrome_style"] as? String == "two-tone")
+        #expect(look["hue"] as? Double == 0.25)
+        #expect(look["saturation"] as? Double == 1.5)
+        #expect(look["glass_transparency"] as? Double == 0.4)
+        #expect(look["sidebar_surface"] as? String == "separate")
+        let font = try #require(look["terminal_font"] as? [String: Any])
+        #expect(font["family"] as? String == "JetBrains Mono")
+        #expect(font["size"] as? Double == 13)
+        #expect(look["chat"] as? [String: String] == ["sent": "#0A84FF", "received_text": "#FFFFFF"])
+        #expect(look["groups"] as? [String: String] == ["palette": "gradient"])
+    }
+
     @Test func directoryListsAndRemovesWithTheBearerToken() async throws {
         let base = try #require(URL(string: "https://cmuxMobile.test"))
         let log = RequestLog()
-        let directory = MobileHostDeviceDirectory(baseURL: base) { request in
+        let directory = MobileHostDeviceDirectory(baseURL: base, buildSpace: .nightly) { request in
             await log.add(request)
             if request.httpMethod == "DELETE" {
                 return (Data(), request.url?.lastPathComponent == "b" ? 404 : 200)
@@ -361,7 +487,7 @@ import Testing
         let requests = await log.requests
         #expect(requests.map { "\($0.httpMethod ?? "GET") \($0.url?.path ?? "")" } == ["GET /v1/me/devices", "DELETE /v1/devices/a", "DELETE /v1/devices/b"])
         #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer tok" })
-        let failing = MobileHostDeviceDirectory(baseURL: base) { _ in (Data(), 502) }
+        let failing = MobileHostDeviceDirectory(baseURL: base, buildSpace: .nightly) { _ in (Data(), 502) }
         await #expect(throws: MobileHostDeviceDirectory.Failure.status(502)) { try await failing.phones(token: "tok") }
     }
 

@@ -55,14 +55,24 @@ public struct ChiefTurnFailure: Equatable, Sendable {
         }
     }
 
-    /// The bar over the conversation while this is Chief's newest message.
-    public var barTitle: String {
+    /// The app's top toast while this is Chief's newest message (``ChiefFailureToast``): this
+    /// title, ``toastDetail`` under it and Try Again.
+    public var toastTitle: String {
         switch kind {
-        case .modelUnreachable: String(localized: "Chief couldn't reach its model")
-        case .modelBusy: String(localized: "Chief's model was too busy")
-        case .modelSignIn: String(localized: "Chief's model sign-in failed")
-        case .other: String(localized: "Chief didn't finish")
+        case .modelUnreachable:
+            String(localized: "mobile.chief.failure.unreachableTitle", defaultValue: "Chief couldn't reach its model", bundle: .module)
+        case .modelBusy:
+            String(localized: "mobile.chief.failure.busyTitle", defaultValue: "Chief's model was too busy", bundle: .module)
+        case .modelSignIn:
+            String(localized: "mobile.chief.failure.signInTitle", defaultValue: "Chief's model sign-in failed", bundle: .module)
+        case .other:
+            String(localized: "mobile.chief.failure.otherTitle", defaultValue: "Chief didn't finish", bundle: .module)
         }
+    }
+
+    /// The toast's second line: what Try Again does.
+    public static var toastDetail: String {
+        String(localized: "mobile.chief.failure.detail", defaultValue: "Send your last message again.", bundle: .module)
     }
 
     /// The message as the phone shows it: the reply, then the plain sentence.
@@ -167,16 +177,17 @@ public struct ChiefTurnFailure: Equatable, Sendable {
                "529", "overloaded", "at capacity") {
             return .modelBusy
         }
-        if has("401", "403", "unauthorized", "forbidden", "authentication", "invalid api key", "invalid x-api-key",
-               "oauth", "not logged in", "please run /login", "credential") {
-            return .modelSignIn
-        }
         if has("api error: 5", "status 5", " 500", " 502", " 503", " 504", "server-side issue",
                "server error", "internal server", "bad gateway", "service unavailable", "gateway timeout",
                "inference gateway", "connection error", "connection refused", "econnrefused", "econnreset",
                "etimedout", "enotfound", "ehostunreach", "fetch failed", "socket hang up", "network", "timed out",
                "timeout", "could not connect", "couldn't connect", "unable to connect", "failed to connect") {
             return .modelUnreachable
+        }
+        if has("401", "403", "unauthorized", "forbidden", "authentication", "failed to authenticate",
+               "invalid api key", "invalid x-api-key", "oauth", "not logged in",
+               "please run /login", "credential") {
+            return .modelSignIn
         }
         return .other
     }
@@ -264,6 +275,12 @@ public enum ChiefEngineProblem: Equatable, Sendable {
     }
 }
 
+/// A backend that knows which of Chief's messages ended in a failed turn (``ChiefTurnFailure``):
+/// the Mac's Chief, and the DEBUG mock Chief when a launch asks it to fail a reply.
+public protocol ChiefFailureSource: AnyObject {
+    var failureLog: ChiefFailureLog { get }
+}
+
 /// The failed turns of the Chief conversation by message id, each with the
 /// brain's raw error text: the conversation shows the plain sentence, and
 /// this keeps the detail for the diagnostics view and Try Again.
@@ -283,12 +300,18 @@ public final class ChiefFailureLog: @unchecked Sendable {
     }
 }
 
-/// What the bar over the Chief conversation shows: Chief's open question,
-/// else Try Again for Chief's newest turn when it failed.
+/// Chief's newest message, a failed turn that Try Again can send again (``ChiefSession/failedTurnToRetry``).
+public struct ChiefFailedTurn: Equatable, Sendable {
+    /// The failed message's id.
+    public var id: String
+    public var failure: ChiefTurnFailure
+}
+
+/// What the bar over the Chief conversation shows: why Chief is unavailable, or the Mac away.
+/// Chief's open questions get no bar (Aziz 2026-11-10: "get rid of this
+/// toast"): Chief asks in its message, and a reply in the chat answers it.
+/// A failed turn is the app's top toast (``ChiefFailureToast``).
 public enum ChiefBarItem: Equatable, Sendable {
-    case question(AgentQuestion)
-    /// `id` is the failed message's id.
-    case failure(id: String, ChiefTurnFailure)
     /// The Mac's Chief can't be reached: why, and whether Try Again is running.
     case unavailable(reason: String, retrying: Bool)
     /// The Mac is away and Chief reads its cloud copy: messages wait for the

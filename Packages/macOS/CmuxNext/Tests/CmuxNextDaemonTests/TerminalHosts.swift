@@ -1,10 +1,21 @@
 import Darwin
 import Foundation
+@testable import CmuxNextDaemon
 
 /// Terminal host processes (one PTY each) that a daemon spawned: its
 /// children running `cmux-tui __terminal-host`. Teardown checks that none
 /// outlives the daemon, so test runs never leak PTYs (the Mac allows 511).
 enum TerminalHosts {
+    /// The daemon environment for suites that count host processes: every
+    /// terminal on a host process of its own (`CMUX_TUI_TERMINAL_HOST_MODEL=hosts`).
+    /// Since #54418 a macOS daemon runs new terminals on the one shared holder
+    /// by default, where no `__terminal-host` child exists, so every count here
+    /// read 0 (QuitSessionsTests, BranchTeardownTests, BranchTerminalLifetimeTests).
+    static func daemonEnvironment(base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        LoginEnvironment.shared.daemonEnvironment(login: nil, base: base,
+                                                  overrides: ["CMUX_TUI_TERMINAL_HOST_MODEL": "hosts"])
+    }
+
     static func of(daemon pid: Int32) -> Set<Int32> {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
@@ -20,11 +31,22 @@ enum TerminalHosts {
 
     /// The daemon's host children that serve a terminal: those with a
     /// published discovery record under `state`. This leaves out the spare
-    /// host (R81: one idle `__terminal-host` started ahead of the next new
-    /// tab, with no PTY and no record until a new tab adopts it). Leak
+    /// host (R81: one idle `__terminal-host` started ahead of the next
+    /// terminal, with no PTY and no record until a create adopts it). Leak
     /// checks use `of(daemon:)`, which includes the spare.
     static func terminals(daemon pid: Int32, state: URL) -> Set<Int32> {
-        of(daemon: pid).intersection(published(state: state))
+        census(daemon: pid, state: state).terminals
+    }
+
+    /// One read of the daemon's host children: `all` (the spare included,
+    /// for leak checks) and `terminals` (those that serve a terminal, for
+    /// counts). The daemon keeps the spare after its first terminal create
+    /// of any kind (a new tab, a split, a new screen or workspace), and
+    /// refills it in the background after each, so `all` is the terminals
+    /// plus zero or one spare; a count of `all` is not a count of terminals.
+    static func census(daemon pid: Int32, state: URL) -> (all: Set<Int32>, terminals: Set<Int32>) {
+        let all = of(daemon: pid)
+        return (all, all.intersection(published(state: state)))
     }
 
     /// Host pids named by the discovery records under `state`

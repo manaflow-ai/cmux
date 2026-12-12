@@ -15,6 +15,9 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
     /// the next launch's first window still opens there (#25568).
     public var lastFrame: WindowFrame?
     public var lastDisplay: String?
+    /// The instance of each space a separate window made (space id -> instance id, `SpaceInstances`); a space it does
+    /// not name is in the main instance. Frontend-local, as the windows are.
+    public var spaceInstances: [String: String] = [:]
 
     public init(windows: [WindowRecord] = [], collapsedGroups: [String: Bool] = [:],
                 legacyAgentTabs: [String: [AgentTabRecord]] = [:]) {
@@ -29,6 +32,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         case legacyAgentTabs = "agent_tabs"
         case lastFrame = "last_frame"
         case lastDisplay = "last_display"
+        case spaceInstances = "space_instances"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -38,6 +42,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         legacyAgentTabs = try c.decodeIfPresent([String: [AgentTabRecord]].self, forKey: .legacyAgentTabs) ?? [:]
         lastFrame = try c.decodeIfPresent(WindowFrame.self, forKey: .lastFrame)
         lastDisplay = try c.decodeIfPresent(String.self, forKey: .lastDisplay)
+        spaceInstances = try c.decodeIfPresent([String: String].self, forKey: .spaceInstances) ?? [:]
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -47,6 +52,7 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         if !legacyAgentTabs.isEmpty { try c.encode(legacyAgentTabs, forKey: .legacyAgentTabs) }
         try c.encodeIfPresent(lastFrame, forKey: .lastFrame)
         try c.encodeIfPresent(lastDisplay, forKey: .lastDisplay)
+        if !spaceInstances.isEmpty { try c.encode(spaceInstances, forKey: .spaceInstances) }
     }
 
     /// The machine each saved workspace was last seen on, when not this Mac (workspace key ->
@@ -66,10 +72,6 @@ public struct WindowStateDocument: Codable, Sendable, Hashable {
         if !windows.modifyFirst(where: { $0.id == window.id }, { $0 = window }) {
             windows.append(window)
         }
-    }
-
-    public mutating func removeWindow(id: String) {
-        windows.removeAll { $0.id == id }
     }
 
     /// Drops workspaces that no longer exist from every window, then every

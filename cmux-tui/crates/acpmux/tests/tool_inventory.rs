@@ -51,13 +51,14 @@ fn claude_init() -> Value {
     })
 }
 
-fn hub(control_log: &Path) -> Arc<Hub> {
+fn hub(control_log: &Path, claude_config_dir: &Path) -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {
             "fake": {"argv": ["python3", FAKE]},
             "fakeclaude": {"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio",
                            "env": {"FAKE_CLAUDE_INIT": claude_init().to_string(),
-                                   "FAKE_CLAUDE_CONTROL_LOG": control_log}},
+                                   "FAKE_CLAUDE_CONTROL_LOG": control_log,
+                                   "CLAUDE_CONFIG_DIR": claude_config_dir}},
         },
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
@@ -222,10 +223,15 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
         std::env::temp_dir().join(format!("acpmux-tool-inventory-it-{}", uuid::Uuid::now_v7()));
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    fake_bin(&bin, "cmux-cua");
     fake_bin(&bin, "cmux");
     let cmux_json = root.join("cmux-next.json");
-    std::fs::write(&cmux_json, r#"{"agents": {"chats": {"enabled": true}}}"#).unwrap();
+    // The forum server is listed only where the Forum page is on (forum_mcp::enabled, #59718):
+    // turn it on in this test's own settings, not from the machine's ambient forum state.
+    std::fs::write(
+        &cmux_json,
+        r#"{"agents": {"chats": {"enabled": true}}, "experiments": {"forum": true}}"#,
+    )
+    .unwrap();
     // SAFETY: the only test in this binary; set before any session starts.
     unsafe {
         std::env::set_var("CMUX_AGENT_TOOLS_BIN_DIR", &bin);
@@ -235,7 +241,10 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
         std::env::remove_var("ACPMUX_SECRET_TOOLS");
     }
     let control_log = root.join("claude-controls.log");
-    let hub = hub(&control_log);
+    // Claude's resume guard checks its transcript store before reusing an id.
+    // Keep that store hermetic so this test exercises a real resume rather than
+    // falling back to a fresh session because the host has no transcript.
+    let hub = hub(&control_log, &root.join("claude"));
     let mut local = client(&hub, Origin::Local);
     let mut watcher = client(&hub, Origin::Local);
     watcher.call("_acpmux/watch", json!({"enabled": true})).await.expect("watch");
@@ -257,13 +266,16 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
     let info = local.call("_acpmux/info", json!({"sessionId": acp})).await.unwrap();
     assert_eq!(info["toolsMutable"], json!(false), "{info}");
     let cmux_servers = vec![
-        row("mcp:cmux-cua", "cmux", "cmux", true, false),
+        row("mcp:cmux-computer-use", "cmux", "cmux", true, false),
+        row("mcp:cmux-sessions", "cmux", "cmux", true, false),
         row("mcp:cmux-subsessions", "cmux", "cmux", true, false),
         row("mcp:cmux-forum", "cmux", "cmux", true, false),
         row("mcp:acpmux", "cmux", "cmux", true, false),
+        // A gateway-served server now (tools_mcp::SERVERS), so it lists like the others.
+        row("mcp:cmux-hosted", "cmux", "cmux", true, false),
         row("mcp:cmux", "cmux", "cmux", true, false),
     ];
-    // cmux-cua needs no machine consent here, or control granted: the authority is the OS
+    // cmux-computer-use needs no machine consent here, or control granted: the authority is the OS
     // account's own `~/.acpmux/machine-consent` (passwd home, not the hermetic HOME), so state
     // another process left there removes it. Named in the failure (full-suite red of 2026-11-08).
     let consent = local.call("_acpmux/machine_consent_get", json!({})).await;
@@ -339,19 +351,24 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
     assert_eq!(
         rows(&info["tools"]),
         vec![
-            row("mcp:cmux-cua", "cmux", "cmux", true, true),
+            row("mcp:cmux-computer-use", "cmux", "cmux", true, true),
+            row("mcp:cmux-sessions", "cmux", "cmux", true, true),
             row("mcp:cmux-subsessions", "cmux", "cmux", true, true),
             row("mcp:cmux-forum", "cmux", "cmux", true, true),
             row("mcp:acpmux", "cmux", "cmux", true, true),
+            row("mcp:cmux-hosted", "cmux", "cmux", true, true),
             row("mcp:cmux", "cmux", "cmux", true, true),
             row("skill:cmux:cmux-browser", "cmux", "cmux", true, false),
-            row("skill:cmux:cmux-cua", "cmux", "cmux", true, false),
+            row("skill:cmux:cmux-computer-use", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-customization", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-live", "cmux", "cmux", true, false),
-            row("skill:cmux:acpmux", "cmux", "cmux", true, false),
+            row("skill:cmux:cmux-ui-preview", "cmux", "cmux", true, false),
+            row("skill:cmux:cmux-rich-output", "cmux", "cmux", true, false),
+            row("skill:cmux:agents", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-chat", "cmux", "cmux", true, false),
-            // When and how to ask for one root command (#37949).
-            row("skill:cmux:cmux-sudo", "cmux", "cmux", true, false),
+            row("skill:cmux:cmux-quota", "cmux", "cmux", true, false),
+            // No cmux-sudo: it is listed only with the cmux-secrets server
+            // (#39122), and this test runs without ACPMUX_SECRET_TOOLS.
             row("mcp:github", "mcp", "claude", true, true),
             row("mcp:linear", "mcp", "claude", false, false),
             row("mcp:claude.ai Foo  (Beta)", "mcp", "claude", true, true),
@@ -397,7 +414,7 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
 
     // cmux's computer use server runs behind the cmux server (code mode):
     // turned off, it leaves that server's CMUX_MCP_UPSTREAMS too, since
-    // `--disallowedTools mcp__cmux-cua` names no tool there. Then back on.
+    // `--disallowedTools mcp__cmux-computer-use` names no tool there. Then back on.
     let upstreams = |args: &[String]| -> Vec<String> {
         let at = args.iter().position(|a| a == "--mcp-config").expect("--mcp-config");
         let config: Value =
@@ -406,21 +423,24 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
         let list: Value = serde_json::from_str(list).unwrap();
         list.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_owned()).collect()
     };
-    assert!(upstreams(&args).contains(&"cmux-cua".to_owned()), "{args:?}");
+    assert!(upstreams(&args).contains(&"cmux-computer-use".to_owned()), "{args:?}");
     for enabled in [false, true] {
         let set = local
             .call(
                 "_acpmux/set_tools",
-                json!({"sessionId": claude, "id": "mcp:cmux-cua", "enabled": enabled}),
+                json!({"sessionId": claude, "id": "mcp:cmux-computer-use", "enabled": enabled}),
             )
             .await
             .expect("set_tools");
         assert_eq!(set["applied"], json!("now"), "{set}");
-        while tool(&watcher.changed(&claude, "tools").await["session"]["tools"], "mcp:cmux-cua").3
-            != enabled
+        while tool(
+            &watcher.changed(&claude, "tools").await["session"]["tools"],
+            "mcp:cmux-computer-use",
+        )
+        .3 != enabled
         {}
         let args = argv(&local.ask(&claude, "hi").await);
-        let has = upstreams(&args).contains(&"cmux-cua".to_owned());
+        let has = upstreams(&args).contains(&"cmux-computer-use".to_owned());
         assert_eq!(has, enabled, "{args:?}");
     }
 

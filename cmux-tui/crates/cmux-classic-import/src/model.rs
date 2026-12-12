@@ -5,6 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
+/// The longest workspace key or group id, in UTF-8 bytes, that
+/// `classic_import.record` takes (its `key` and `classic_group`): a classic
+/// id longer than this is never one a plan names, so every step the app
+/// records for a plan fits.
+pub const MAX_KEY_BYTES: usize = 256;
+
 /// A whole classic session file, window by window.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -32,8 +38,30 @@ impl Snapshot {
                     *workspace = workspace.opening_missing_folders(home, exists);
                 }
             }
+            if let Some(dock) = &mut window.dock {
+                *dock = dock.opening_missing_folders(home, exists);
+            }
         }
         opened
+    }
+
+    /// This snapshot with each terminal's scrollback as the text its new
+    /// shell prints ([`crate::replay::replay`]); none when nothing printable
+    /// is left.
+    pub fn replaying_scrollback(mut self) -> Snapshot {
+        for window in &mut self.windows {
+            for workspace in &mut window.workspaces {
+                workspace.layout.for_each_tab(&mut |tab| {
+                    tab.scrollback = tab.scrollback.as_deref().and_then(crate::replay::replay);
+                });
+            }
+            if let Some(dock) = &mut window.dock {
+                dock.layout.for_each_tab(&mut |tab| {
+                    tab.scrollback = tab.scrollback.as_deref().and_then(crate::replay::replay);
+                });
+            }
+        }
+        self
     }
 }
 
@@ -55,6 +83,10 @@ pub struct Window {
     /// The index into `workspaces` that was selected.
     pub selected_workspace: Option<i64>,
     pub workspaces: Vec<Workspace>,
+    /// Classic's per-window Dock (`window.dock`, a `SessionSplitContainerSnapshot`), when non-empty.
+    /// Restored as cmux NEXT's right dock, hidden by default until Option-Command-B opens it (cmux#74660).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dock: Option<Workspace>,
     /// Groups in sidebar order.
     pub groups: Vec<Group>,
 }
@@ -134,12 +166,52 @@ impl Remote {
     }
 }
 
-/// A Claude Code or Codex session classic recorded on a terminal, to resume as a chat.
+/// Classic's built-in ID-based resume dialects (CMUXAgentLaunch/AgentResumeArgv).
+/// Native uses NEXT's existing account/model-aware terminal restart path. Other
+/// CLIs get only fixed words and the validated ID, never a command from disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalResume {
+    Native,
+    Prefix(&'static str),
+}
+
+/// An unknown or command-only launcher still imports as a plain terminal.
+pub fn terminal_resume(kind: &str) -> Option<TerminalResume> {
+    use TerminalResume::{Native, Prefix};
+    Some(match kind {
+        "claude" | "codex" | "antigravity" | "muse" => Native,
+        "grok" => Prefix("grok -r"),
+        "pi" => Prefix("pi --session"),
+        "omp" => Prefix("omp --session"),
+        "campfire" => Prefix("campfire --session"),
+        "amp" => Prefix("amp threads continue"),
+        "cursor" => Prefix("cursor-agent --resume"),
+        "gemini" => Prefix("gemini --resume"),
+        "kiro" => Prefix("kiro-cli chat --resume-id"),
+        "opencode" => Prefix("opencode --session"),
+        "rovodev" => Prefix("acli rovodev run --restore"),
+        "hermes-agent" => Prefix("hermes --resume"),
+        "copilot" => Prefix("copilot --resume"),
+        "codebuddy" => Prefix("codebuddy --resume"),
+        "factory" => Prefix("droid --resume"),
+        "qoder" => Prefix("qodercli --resume"),
+        "kimi" => Prefix("kimi --resume"),
+        _ => return None,
+    })
+}
+
+/// An agent session classic recorded on a terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
-    /// The acpmux harness: `claude` or `codex`.
+    /// Classic’s provider identifier, which can differ from the executable name.
     pub harness: String,
     pub session_id: String,
+    /// A running local agent may resume automatically. A past session waits for Return.
+    #[serde(default)]
+    pub auto_resume: bool,
+    /// Only the provider's account directory, never the launch command or other environment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_directory: Option<String>,
     pub working_directory: Option<String>,
 }
 
@@ -237,6 +309,29 @@ impl Layout {
         }
     }
 
+    /// Tabs in pane order, first side first, to change in place.
+    pub fn tabs_mut(&mut self) -> Vec<&mut Tab> {
+        match self {
+            Layout::Pane(pane) => pane.tabs.iter_mut().collect(),
+            Layout::Split { first, second, .. } => {
+                let mut tabs = first.tabs_mut();
+                tabs.extend(second.tabs_mut());
+                tabs
+            }
+        }
+    }
+
+    /// Calls `change` on every tab, in pane order.
+    pub fn for_each_tab(&mut self, change: &mut dyn FnMut(&mut Tab)) {
+        match self {
+            Layout::Pane(pane) => pane.tabs.iter_mut().for_each(&mut *change),
+            Layout::Split { first, second, .. } => {
+                first.for_each_tab(change);
+                second.for_each_tab(change);
+            }
+        }
+    }
+
     /// Tabs in pane order, first side first.
     pub fn tabs(&self) -> Vec<&Tab> {
         match self {
@@ -251,42 +346,5 @@ impl Layout {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tab(dir: &str) -> Tab {
-        Tab {
-            working_directory: Some(dir.into()),
-            title: None,
-            url: None,
-            agent: None,
-            scrollback: None,
-        }
-    }
-
-    #[test]
-    fn an_ssh_destination_brackets_ipv6_and_leaves_out_port_22() {
-        let remote = |destination: &str, port| Remote { destination: destination.into(), port };
-        assert_eq!(remote("me@host", Some(22)).ssh_destination(), "me@host");
-        assert_eq!(remote("me@host", Some(2222)).ssh_destination(), "me@host:2222");
-        assert_eq!(remote("::1", None).ssh_destination(), "[::1]");
-        assert_eq!(remote("a@b@fe80::1", Some(23)).ssh_destination(), "a@b@[fe80::1]:23");
-    }
-
-    #[test]
-    fn a_side_with_no_tab_kept_closes_up_and_the_selection_follows_its_tab() {
-        let layout = Layout::Split {
-            orientation: Orientation::Vertical,
-            ratio: 0.3,
-            first: Box::new(Layout::Pane(Pane { tabs: vec![tab("/drop")], selected_tab: 0 })),
-            second: Box::new(Layout::Pane(Pane {
-                tabs: vec![tab("/drop"), tab("/a"), tab("/b")],
-                selected_tab: 2,
-            })),
-        };
-        let kept =
-            layout.keeping(&|tab| tab.working_directory.as_deref() != Some("/drop")).unwrap();
-        assert_eq!(kept, Layout::Pane(Pane { tabs: vec![tab("/a"), tab("/b")], selected_tab: 1 }));
-        assert_eq!(layout.keeping(&|_| false), None);
-    }
-}
+#[path = "model_tests.rs"]
+mod tests;

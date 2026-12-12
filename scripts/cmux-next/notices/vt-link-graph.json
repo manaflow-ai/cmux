@@ -1,5 +1,5 @@
 {
-  "commit": "8379ecc8a15003e9c267deb7856285a68a368412",
+  "commit": "75b1fa096ece582a98cc4e8b2dbc32beb3d8281b",
   "dwarfdump": "Ubuntu LLVM version 18.1.3",
   "flags": [
     "-Demit-lib-vt=true",
@@ -13,23 +13,23 @@
   "targets": {
     "aarch64-linux-musl": {
       "generated_files": 26,
-      "ghostty_files": 209,
+      "ghostty_files": 210,
       "names": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": "highway",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": "wuffs",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": "uucode"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": "uucode"
       },
       "package_files": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": 8,
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": 1,
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": 2
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": 2
       },
       "packages": [
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv"
       ],
-      "source_paths": 556,
+      "source_paths": 557,
       "unattributed": [],
       "vendored": {
         "pkg/highway": 4,
@@ -48,23 +48,23 @@
     },
     "aarch64-macos": {
       "generated_files": 23,
-      "ghostty_files": 210,
+      "ghostty_files": 211,
       "names": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": "highway",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": "wuffs",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": "uucode"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": "uucode"
       },
       "package_files": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": 7,
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": 1,
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": 2
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": 2
       },
       "packages": [
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv"
       ],
-      "source_paths": 643,
+      "source_paths": 644,
       "unattributed": [],
       "vendored": {
         "pkg/highway": 6,
@@ -83,23 +83,23 @@
     },
     "x86_64-linux-musl": {
       "generated_files": 26,
-      "ghostty_files": 209,
+      "ghostty_files": 210,
       "names": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": "highway",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": "wuffs",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": "uucode"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": "uucode"
       },
       "package_files": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": 7,
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": 1,
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": 2
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": 2
       },
       "packages": [
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv"
       ],
-      "source_paths": 575,
+      "source_paths": 579,
       "unattributed": [],
       "vendored": {
         "pkg/highway": 6,
@@ -109,32 +109,32 @@
       "zig_lib": {
         "compiler_rt": 70,
         "compiler_rt.zig": 1,
-        "include": 31,
+        "include": 33,
         "libc": 38,
-        "libcxx": 75,
+        "libcxx": 76,
         "std": 102,
         "ubsan_rt.zig": 1
       }
     },
     "x86_64-macos": {
       "generated_files": 26,
-      "ghostty_files": 210,
+      "ghostty_files": 211,
       "names": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": "highway",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": "wuffs",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": "uucode"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": "uucode"
       },
       "package_files": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": 7,
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": 1,
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg": 2
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv": 2
       },
       "packages": [
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI",
-        "uucode-0.2.0-ZZjBPoGFVgCiflJNFc6Io8xzC67B6PA5bUkk4LT0kCxg"
+        "uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv"
       ],
-      "source_paths": 669,
+      "source_paths": 673,
       "unattributed": [],
       "vendored": {
         "pkg/highway": 6,
@@ -144,16 +144,16 @@
       "zig_lib": {
         "compiler_rt": 70,
         "compiler_rt.zig": 1,
-        "include": 29,
+        "include": 31,
         "libc": 133,
-        "libcxx": 76,
+        "libcxx": 77,
         "std": 100,
         "ubsan_rt.zig": 1
       }
     },
     "x86_64-windows-gnu": {
       "generated_files": 7,
-      "ghostty_files": 177,
+      "ghostty_files": 179,
       "names": {
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE": "highway",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI": "wuffs"
@@ -166,7 +166,7 @@
         "N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE",
         "N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI"
       ],
-      "source_paths": 339,
+      "source_paths": 341,
       "unattributed": [],
       "vendored": {
         "pkg/highway": 5,

@@ -1,4 +1,5 @@
 import { userScrollIntent } from "./conversation/userScroll";
+import { holdMomentum } from "./threadMinimap/momentumHold";
 
 /// cmux:// links the page copies (the deep links contract). The host hands over this build's URL
 /// scheme in the handshake (`linkScheme`, with the other bootstrap values); the page never hardcodes
@@ -24,6 +25,35 @@ export function setLinkScheme(value: unknown, fallback?: string): void {
 /// The scheme links are written in, or undefined before the host sent one.
 export function linkScheme(): string | undefined {
   return scheme;
+}
+
+/// `<scheme>://settings/<path>` in this build's scheme (a tagged build answers only its own, so a hardcoded
+/// `cmux://` would open Settings in another installed cmux, or nothing), the Release scheme before the handshake.
+export function settingsLink(path = ""): string {
+  return `${scheme ?? FALLBACK_LINK_SCHEME}://settings${path ? `/${path}` : ""}`;
+}
+
+/// Opens a cmux app link (`settingsLink(...)` and the like) through the host's link path, as a click on a drawn link
+/// does. The anchor is in the document while it is clicked: a Chromium chat hears link clicks only on `window`
+/// (PageChromiumDocumentScripts `navigationScript`), and a detached anchor's click never reaches it, so the link
+/// opened nothing there (the environment picker's Cloud plan gate and the cloud-limit card's Settings buttons, 12-07). WebKit asks the host either way.
+export function openAppLink(href: string): void {
+  const link = document.createElement("a");
+  link.href = href;
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+  }
+}
+
+/// The model picker's Add account (the columns' account card and the list menu's Account rows): Settings >
+/// Models, where every account and provider is added (`<scheme>://settings/models`, DeepLink+AppLink
+/// `#/settings/models`). The chat draws no sign-in sheet of its own.
+export function openModelSettings(): void {
+  openAppLink(settingsLink("models"));
 }
 
 /// `<scheme>://session/<sessionId>[#turn-<turnId>]`, or undefined without a scheme or for an id a
@@ -52,6 +82,20 @@ export const MESSAGE_REVEAL = "message:";
 export const revealedMessage = (value: string) =>
   value.startsWith(MESSAGE_REVEAL) ? value.slice(MESSAGE_REVEAL.length) || undefined : undefined;
 
+/// The row a link scrolled to stays centered through the momentum of a fling under way
+/// (holdMomentum), read from where it draws, so rows that land above move the hold with it.
+function holdCentered(row: HTMLElement): void {
+  const scroller = row.closest<HTMLElement>(".acpmux-scroll");
+  if (!scroller) return;
+  holdMomentum(scroller, () => {
+    if (!row.isConnected) return scroller.scrollTop;
+    const box = row.getBoundingClientRect();
+    const view = scroller.getBoundingClientRect();
+    const by = box.top + box.height / 2 - (view.top + view.height / 2);
+    return Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, scroller.scrollTop + by));
+  });
+}
+
 /// Marks a row without moving the virtual transcript a second time.
 function markRow(row: HTMLElement): true {
   row.classList.add(REVEALED_TURN_CLASS);
@@ -65,6 +109,7 @@ export function scrollToTurn(turnId: string, root: ParentNode = document): boole
   for (const row of root.querySelectorAll<HTMLElement>("[data-turn-id]")) {
     if (row.dataset.turnId !== turnId) continue;
     row.scrollIntoView({ block: "center" });
+    holdCentered(row);
     return markRow(row);
   }
   return false;
@@ -77,6 +122,7 @@ export function scrollToRow(rowId: string, root: ParentNode = document): boolean
   for (const row of root.querySelectorAll<HTMLElement>("[data-row-id]")) {
     if (row.dataset.rowId !== rowId && row.dataset.rowId !== `${rowId}:fold`) continue;
     row.scrollIntoView({ block: "center" });
+    holdCentered(row);
     return markRow(row);
   }
   return false;

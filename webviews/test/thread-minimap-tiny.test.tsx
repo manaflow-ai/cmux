@@ -7,7 +7,8 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { teardownDom } from "./support/domTeardown";
+import { railFrame } from "./support/railFrame";
 (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "thread-minimap-layout": "compact" };
 setDefaultTimeout(120_000);
 
@@ -49,6 +50,8 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
+Object.defineProperty(dom.window, "innerHeight", { configurable: true, value: 900 });
 
 // jsdom has no layout: a 600 px viewport (the transcript's first height) over a long conversation,
 // and a scroll offset the test moves as the reader would.
@@ -95,12 +98,8 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
   delete (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments;
 });
 
@@ -114,6 +113,16 @@ const chat = (count: number) =>
 
 /// The 2.5rem fade the list draws at an edge, unless the rail sets a shorter one.
 const LIST_FADE = 40;
+
+/// The reader's clock: the test scrolls every offset in back-to-back frames, which the rail reads as a fling
+/// and holds its list still for (ThreadMinimap.tsx FLING_REST_MS). Each offset is a reader at rest, so each
+/// step moves this clock past that rest.
+const realNow = performance.now.bind(performance);
+let readerClock = 0;
+performance.now = () => realNow() + readerClock;
+afterAll(() => {
+  performance.now = realNow;
+});
 
 for (let height = 96; height <= 336; height += 16)
   test(`a ${height} px pane: every lit tick draws whole in the rail, at every offset`, async () => {
@@ -135,6 +144,7 @@ for (let height = 96; height <= 336; height += 16)
             />,
           ),
         );
+        await railFrame();
         const scroller = host.querySelector<HTMLElement>(".acpmux-scroll")!;
         const end = scroller.scrollTop;
         const stride = Math.max(7, Math.ceil(end / 120));
@@ -144,8 +154,15 @@ for (let height = 96; height <= 336; height += 16)
           end,
         ];
         for (const at of offsets.filter((at) => at >= 0)) {
+          readerClock += 200;
           scroller.scrollTop = at;
-          await act(async () => void scroller.dispatchEvent(new dom.window.Event("scroll")));
+          await act(async () => {
+            scroller.dispatchEvent(new dom.window.Event("scroll"));
+            // The rail places its band in the frame after a scroll event, and its list in the frame after
+            // that, as a browser runs them (ThreadMinimap.tsx `scrolled`, `place`).
+            for (let frames = 0; frames < 4; frames++)
+              await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+          });
           const rail = host.querySelector<HTMLElement>(".acpmux-minimap__rail");
           if (!rail) {
             clipped.push(`${count} prompts at ${at} px: no rail`);
@@ -163,8 +180,8 @@ for (let height = 96; height <= 336; height += 16)
           const from = list.hasAttribute("data-fade-top") ? fade : 0;
           const to = railHeight - (list.hasAttribute("data-fade-bottom") ? fade : 0);
           // The transcript's faded edges, where the pane has room for the rail clear of them.
-          const roomy = railHeight <= viewport - 18 - 18 - 8;
-          const maskFrom = scroller.hasAttribute("data-fade-top") ? 18 : 0;
+          const roomy = railHeight <= viewport - 24 - 18 - 8;
+          const maskFrom = scroller.hasAttribute("data-fade-top") ? 24 : 0;
           const maskTo = viewport - (scroller.hasAttribute("data-fade-bottom") ? 18 : 0);
           for (const index of lit) {
             const y = index * railPitch() - list.scrollTop;

@@ -44,11 +44,16 @@ pub(crate) mod closed_history_store;
 mod closed_history_tests;
 #[cfg(test)]
 mod closed_layout_tests;
+pub(crate) mod closed_pane_chain;
+#[cfg(test)]
+mod closed_pane_chain_tests;
 mod closed_pane_split;
 #[cfg(test)]
 mod closed_relaunch_tests;
 mod closed_screen_layout;
 mod closed_tab_groups;
+#[cfg(test)]
+mod command_clear_until_tests;
 pub(crate) mod command_history_store;
 pub(crate) mod commit;
 pub(crate) mod conductor_import_router;
@@ -80,17 +85,24 @@ pub(crate) mod home_store;
 mod home_tests;
 #[cfg(test)]
 mod incognito_terminal_tests;
+#[cfg(test)]
+mod journal_write_budget_tests;
 pub(crate) mod kept_tab_store;
 pub(crate) mod kept_tabs;
 #[cfg(test)]
 mod last_tab_closes_workspace_tests;
+#[cfg(test)]
+mod last_workspace_closes_space_tests;
 pub(crate) mod layout_bulk;
 #[cfg(test)]
 mod layout_bulk_tests;
+pub(crate) mod layout_sizing;
 #[cfg(test)]
 mod mixed_order_tests;
 #[cfg(test)]
 mod new_group_top_tests;
+#[cfg(test)]
+mod new_workspace_default_top_tests;
 #[cfg(test)]
 mod new_workspace_top_tests;
 pub(crate) mod palette_usage;
@@ -110,6 +122,8 @@ pub(crate) mod project_watch;
 pub(crate) mod projects;
 pub(crate) mod projects_ops;
 pub(crate) mod projects_store;
+#[cfg(test)]
+mod remote_adopt_top_tests;
 pub(crate) mod remote_terminal_tabs;
 pub(crate) mod remote_terminal_tabs_store;
 #[cfg(test)]
@@ -119,11 +133,13 @@ pub(crate) mod room_delete;
 mod room_delete_amendment_tests;
 #[cfg(test)]
 mod room_delete_tests;
+pub(crate) mod room_emptied;
 pub(crate) mod router;
 #[cfg(test)]
 mod screen_group_icon_tests;
 pub(crate) mod screen_state_store;
 pub(crate) mod screens;
+pub(crate) mod sidebar_doc_create;
 pub(crate) mod sidebar_doc_legacy;
 pub(crate) mod sidebar_doc_ops;
 pub(crate) mod sidebar_doc_order;
@@ -163,6 +179,17 @@ pub(crate) mod tabs;
 #[cfg(test)]
 mod tests;
 pub(crate) mod values;
+#[cfg(test)]
+mod window_record_damaged_tests;
+#[cfg(test)]
+mod window_record_limit_tests;
+pub(crate) mod window_record_parts;
+#[cfg(test)]
+mod window_record_parts_format_tests;
+pub(crate) mod window_record_patch;
+#[cfg(test)]
+mod window_record_patch_tests;
+pub(crate) mod window_record_route;
 pub(crate) mod window_record_store;
 pub(crate) mod window_records;
 pub(crate) mod workspace;
@@ -170,6 +197,14 @@ pub(crate) mod workspace_checklist;
 pub(crate) mod workspace_checklist_store;
 #[cfg(test)]
 mod workspace_checklist_tests;
+#[cfg(test)]
+mod workspace_close_values_tests;
+pub(crate) mod workspace_extras;
+#[cfg(test)]
+pub(crate) mod workspace_extras_tests;
+#[cfg(test)]
+mod workspace_pin_tests;
+pub(crate) mod workspace_sidebar;
 pub(crate) mod workspace_status_store;
 
 pub(crate) use home_store::error_code as home_error_code;

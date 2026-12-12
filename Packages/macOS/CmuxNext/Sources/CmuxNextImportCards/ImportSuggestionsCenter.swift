@@ -6,6 +6,7 @@ import CmuxNextDesign
 public import CmuxNextImportSuggestions
 import CmuxNextOnboarding
 public import CmuxNextSettings
+import CmuxNextWakeups
 import Observation
 
 /// The import suggestion cards for the whole app: it scans this Mac off the
@@ -59,7 +60,7 @@ public final class ImportSuggestionsCenter {
 
     /// `Application Support/cmux-next/<bundle id>/import-jobs.json`.
     public nonisolated static var defaultLedgerURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        NextSupport.applicationSupportDirectory()
             .appending(path: "cmux-next", directoryHint: .isDirectory)
             .appending(path: Bundle.main.bundleIdentifier ?? "com.cmuxterm.app.next", directoryHint: .isDirectory)
             .appending(path: "import-jobs.json")
@@ -94,7 +95,9 @@ public final class ImportSuggestionsCenter {
         state.expire(now: now())
         activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                             queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.rescanIfStale() }
+            Task { @MainActor in
+                self?.rescanIfStale()
+            }
         }
         scan { [weak self] in self?.resumeInterrupted() }
     }
@@ -151,8 +154,8 @@ public final class ImportSuggestionsCenter {
         let environment = ImportEnvironment.live { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
         let variables = ProcessInfo.processInfo.environment
         let imported = await host.importedProfiles()
-        // Classic's session file is up to 32 MB of JSON: read and planned off the main actor.
-        let classic = await Task.detached(priority: .utility) { await ClassicWorkspaceCount().count() }.value
+        // The daemon checks for Classic files without opening them.
+        let classic = await host.classicAvailability()
         // Browser import turned off meanwhile: no other browser's data is read. The scan itself
         // runs detached, so the cancel reaches it through `stop`, checked before each source.
         guard !Task.isCancelled else { return [] }
@@ -160,7 +163,7 @@ public final class ImportSuggestionsCenter {
         return await withTaskCancellationHandler {
             await Task.detached(priority: .utility) {
                 ImportScanner(home: environment.homeDirectory, environment: environment, variables: variables,
-                              importedProfiles: imported, classicWorkspaces: { classic }, shouldStop: { stop.isSet }).scan()
+                              importedProfiles: imported, classicAvailability: classic, shouldStop: { stop.isSet }).scan()
             }.value
         } onCancel: {
             stop.set()
@@ -180,7 +183,6 @@ public final class ImportSuggestionsCenter {
     static let agentApps = [
         "agents.claudeCode": "com.anthropic.claudefordesktop", "agents.codex": "com.openai.codex",
         "terminal.iterm2": "com.googlecode.iterm2", "terminal.ghostty": "com.mitchellh.ghostty", "cmux.classic": "com.cmuxterm.app",
-        "agents.conductor": "com.conductor.app",
     ]
 
     /// The cards Settings › Import lists now; empty while the cards are off.
@@ -228,10 +230,8 @@ public final class ImportSuggestionsCenter {
                 // Runs the import again; the migration ledger skips what already came over.
                 put(job)
                 runClassic(id)
-            case .conductor:
-                put(job)
-                runConductor(id)
             case .claudeCode, .codex, .ghostty: finish(job)
+            case .conductor: ledger.remove(id)
             }
         case .dismiss:
             if state.requests.contains(where: { $0.id == id }) {
@@ -284,7 +284,7 @@ public final class ImportSuggestionsCenter {
         }
         guard let card = deck.cards().first(where: { $0.id == id }), card.kind.startReadsAnotherApp else { return nil }
         let confirm = CmuxDialogButton(id: "confirm", title: ImportSuggestionStrings.confirmButton(action), role: .default)
-        return CmuxDialogSpec(title: ImportSuggestionStrings.confirmTitle(card.title), lines: [card.facts, card.benefit].filter { !$0.isEmpty },
+        return CmuxDialogSpec(usesTransientMaterial: true, title: ImportSuggestionStrings.confirmTitle(card.title), lines: [card.facts, card.benefit].filter { !$0.isEmpty },
                               buttons: [.cancel(), confirm], identifier: "cmux.dialog.importCard")
     }
 
@@ -359,13 +359,13 @@ public final class ImportSuggestionsCenter {
             // The action's own import, tracked: its preview asks before anything opens.
             put(ImportJob(finding: finding, now: now()))
             runClassic(id)
-        case .conductor:
-            put(ImportJob(finding: finding, now: now()))
-            runConductor(id)
         case .iterm2:
             run(id, writingTheme: ImportJob(finding: finding, now: now()))
         case .ghostty:
             open(id, caller: caller)
+        case .conductor:
+            ledger.remove(id)
+            saveLedger()
         }
     }
 

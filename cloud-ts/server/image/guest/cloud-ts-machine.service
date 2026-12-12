@@ -1,0 +1,20 @@
+[Unit]
+Description=cloud-ts machine agent
+# No network-online wait: the agent retries its dial from 50 ms, and on a machine made from the
+# image's memory snapshot this unit is already running when the VM wakes.
+After=local-fs.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu
+EnvironmentFile=/etc/cloud-ts/machine.env
+ExecStart=/opt/cloud-ts/bin/cloud-ts-machine
+Restart=always
+RestartSec=0.2
+StateDirectory=cloud-ts
+RuntimeDirectory=cloud-ts
+RuntimeDirectoryPreserve=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

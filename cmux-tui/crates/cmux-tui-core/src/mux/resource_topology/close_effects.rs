@@ -1,5 +1,6 @@
 //! Resource close effects: surface and terminal close effects, legacy terminal closes, terminal exit detach projection, and the close plan and commit.
 
+use super::emptied_workspace::forget_closed_workspace_indexes;
 use super::*;
 
 impl Mux {
@@ -23,13 +24,16 @@ impl Mux {
             .effect_slots(&path)?
             .workspace
             .context("topology close target has no workspace")?;
+        let close_sizing =
+            crate::CloseSizingPolicy::from_fields(intent.get("fields").and_then(Value::as_object));
         self.commit_resource_close_with(
             operation,
             Some(workspace),
             idempotency_key,
             operation_name,
             fingerprint,
-            move |state| self.effect_slots_in_state(state, &path),
+            close_sizing,
+            move |state, _| self.effect_slots_in_state(state, &path),
         )
     }
 
@@ -50,7 +54,8 @@ impl Mux {
             idempotency_key,
             operation_name,
             fingerprint,
-            move |state| {
+            None,
+            move |state, _| {
                 anyhow::ensure!(state.surfaces.contains_key(&surface), "content disappeared");
                 let pane = state.pane_of(surface).context("content has no pane")?;
                 let (workspace_index, screen_index) =
@@ -69,12 +74,18 @@ impl Mux {
         Ok(self.finish_resource_close(committed))
     }
 
+    /// `terminal.close`. With [`TerminalCloseGuard::UnplacedAndNotKept`]
+    /// (`if_unplaced`) a terminal that has a view or is marked `keep` fails
+    /// with [`TerminalCloseGuardFailed::PlacedOrKept`] and nothing changes;
+    /// the check runs under the commit's registry lock, so no placement can
+    /// land between the check and the close.
     pub(crate) fn commit_resource_terminal_close_effect(
         &self,
         terminal_id: &TerminalPublicId,
         idempotency_key: &str,
         operation_name: &str,
         fingerprint: &Value,
+        guard: TerminalCloseGuard,
     ) -> anyhow::Result<ResourcePatchCommit> {
         let _creation_handoff = self.resource_creation_handoff.write().unwrap();
         let _creation_fence = self.resource_creation_execution.lock().unwrap();
@@ -85,7 +96,21 @@ impl Mux {
             idempotency_key,
             operation_name,
             fingerprint,
-            move |_| {
+            None,
+            move |state, registry| {
+                if guard.requires_unplaced() {
+                    // A terminal with no durable host has no keep mark to
+                    // read, so the guarded close leaves it alone.
+                    let retained = match registry.terminal_host_id(&terminal_id)? {
+                        Some(host) => {
+                            terminal_placed_or_kept(state, registry, &terminal_id, &host)?
+                        }
+                        None => true,
+                    };
+                    if retained {
+                        return Err(TerminalCloseGuardFailed::PlacedOrKept.into());
+                    }
+                }
                 Ok(EffectSlots {
                     workspace: None,
                     screen: None,
@@ -136,18 +161,20 @@ impl Mux {
             return Ok(None);
         };
         let mut state = self.lock_state_pinned(&registry).unwrap();
-        if guard == TerminalCloseGuard::UnplacedAndNotKept {
-            // The registry lock serializes placement commits and the creation
-            // fence excludes a creation between runtime and placement, so
-            // this check cannot race a new view of the terminal.
-            let placed = !state
-                .placements_of_content(&ContentPublicId::Terminal(public_id.clone()))
-                .is_empty()
-                || state.terminal_catalog.get(&public_id).is_some_and(|runtime| {
-                    state.surfaces.values().any(|view| view.shares_terminal_runtime(runtime))
-                });
-            if placed || registry.terminal_keep(terminal_id)? {
-                return Err(TerminalCloseGuardFailed.into());
+        // The registry lock serializes placement commits and the creation
+        // fence excludes a creation between runtime and placement, so this
+        // check cannot race a new view of the terminal.
+        if guard.requires_unplaced() {
+            if terminal_placed_or_kept(&state, &registry, &public_id, terminal_id)? {
+                return Err(TerminalCloseGuardFailed::PlacedOrKept.into());
+            }
+            if guard.requires_detached()
+                && state
+                    .terminal_catalog
+                    .get(&public_id)
+                    .is_some_and(|runtime| self.terminal_view_attached(runtime.id))
+            {
+                return Err(TerminalCloseGuardFailed::Attached.into());
             }
         }
         let durable_host = registry.terminal_host_id(&public_id)?.ok_or_else(|| {
@@ -206,6 +233,7 @@ impl Mux {
                 &state,
                 &notifications,
                 mutation.origin != terminal_reap::END_TERMINALS_MUTATION_ORIGIN,
+                None,
             )?;
             (target, plan)
         } else {
@@ -239,6 +267,7 @@ impl Mux {
                     changes: json!([]),
                     result: json!({}),
                     restates_all: false,
+                    restated: Vec::new(),
                 }
             } else {
                 self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?
@@ -415,8 +444,24 @@ impl Mux {
             Some(emptied) => emptied.was_active && !projected.workspaces.is_empty(),
             None => selection_before != active_tree_selection(&projected),
         };
-        let mut projection =
-            self.resource_effect_projection_locked(registry, &mut projected, json!({}))?;
+        // Only the workspaces that the detach changed are projected (the ones that held a view
+        // of the terminal, and the ones whose focus moved), so the hold and the record of an
+        // exit follow their size. A detach that closed the workspace it emptied takes the walk
+        // of a workspace close: the rows of that workspace, and the position of the ones after
+        // it (`closed_workspace_projection_locked` names what stays with the full projection).
+        // Each exit took the full projection before: at 1,500 workspaces it read the whole
+        // stored topology and stated each live value of the session under both locks.
+        let closing = if workspace_close.is_some() {
+            self.closed_workspace_projection_locked(registry, state, &mut projected, json!({}))?
+        } else {
+            None
+        };
+        let mut projection = match closing {
+            Some(projection) => projection,
+            None => {
+                self.changed_state_projection_locked(registry, state, &mut projected, json!({}))?
+            }
+        };
 
         let mut preserved_terminal = false;
         projection.patch.changes.retain(|change| match change {
@@ -472,6 +517,8 @@ impl Mux {
             changed_screens,
             selection_resync,
             workspace_close: workspace_close.map(|emptied| emptied.close),
+            restates_all: projection.restates_all,
+            restated: projection.restated,
         }))
     }
 
@@ -506,14 +553,15 @@ impl Mux {
         idempotency_key: &str,
         operation_name: &str,
         fingerprint: &Value,
-        resolve_slots: impl FnOnce(&State) -> anyhow::Result<EffectSlots>,
+        close_sizing: Option<crate::CloseSizingPolicy>,
+        resolve_slots: impl FnOnce(&State, &WorkspaceRegistry) -> anyhow::Result<EffectSlots>,
     ) -> anyhow::Result<CommittedResourceClose> {
         let lifecycle = workspace.map(|workspace| self.workspace_lifecycle(workspace));
         let workspace_lifecycle = lifecycle.as_ref().map(|lifecycle| lifecycle.lock().unwrap());
         let notifications = self.tree_decorations();
         let mut registry = self.workspace_registry.lock().unwrap();
         let mut state = self.lock_state_pinned(&registry).unwrap();
-        let slots = resolve_slots(&state)?;
+        let slots = resolve_slots(&state, &registry)?;
         if let Some(workspace) = workspace {
             anyhow::ensure!(
                 slots.workspace == Some(workspace),
@@ -535,12 +583,17 @@ impl Mux {
             &state,
             &notifications,
             true,
+            close_sizing,
         )?;
         // A tab, pane or screen close that keeps its workspace changes that
         // workspace only: project it alone, as a create does, so the close's
         // registry and state hold follows the workspace, not the session
-        // (CLI-1: a CLI `tab close` took 1 s under load). A workspace close,
-        // a terminal close, a close that empties its workspace and a target
+        // (CLI-1: a CLI `tab close` took 1 s under load). One that empties
+        // its workspace closes it in the same plan and takes the walk of a
+        // workspace close: the rows of that workspace, the workspace that
+        // gets the focus, and the position of the ones after it
+        // (`closed_workspace_projection_locked` names what it leaves to the
+        // full projection). A workspace close, a terminal close and a target
         // that no longer lives in its stored workspace take the full
         // projection; a scoped walk that meets a change outside its scope
         // falls back to it.
@@ -549,16 +602,28 @@ impl Mux {
             ResourceOperation::TabClose
                 | ResourceOperation::PaneClose
                 | ResourceOperation::ScreenClose
-        ) && plan.workspace_close.is_none()
-            && registry.public_fold_seeded();
-        let mut projection = match target_workspace {
-            Some(workspace) if scoped => self.resource_effect_projection_scoped_locked(
+        );
+        let projection = match target_workspace {
+            Some(_) if scoped && plan.workspace_close.is_some() => self
+                .closed_workspace_projection_locked(
+                    &registry,
+                    &state,
+                    &mut plan.state,
+                    json!({}),
+                )?,
+            Some(workspace) if scoped => Some(self.resource_effect_projection_scoped_locked(
                 &registry,
                 &mut plan.state,
                 &[workspace],
                 json!({}),
-            )?,
-            _ => self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?,
+            )?),
+            _ => None,
+        };
+        let mut projection = match projection {
+            Some(projection) => projection,
+            None => {
+                self.resource_effect_projection_locked(&registry, &mut plan.state, json!({}))?
+            }
         };
         // Full projection derives terminal tombstones from detached tabs, but
         // an exited terminal receipt has zero tabs. Explicit close must still
@@ -583,6 +648,9 @@ impl Mux {
             plan.workspace_close.as_ref(),
             projection.restates_all,
         )?;
+        if !close.resource.replayed {
+            registry.mark_workspaces_whole(close.resource.revision, &projection.restated);
+        }
         #[cfg(test)]
         if let Some(hook) = self.resource_close_after_commit.lock().unwrap().clone() {
             hook();
@@ -643,6 +711,7 @@ impl Mux {
         committed.commit
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn resource_close_plan_locked(
         &self,
         operation: ResourceOperation,
@@ -651,6 +720,7 @@ impl Mux {
         state: &State,
         notifications: &TreeDecorations,
         close_emptied_workspaces: bool,
+        close_sizing: Option<crate::CloseSizingPolicy>,
     ) -> anyhow::Result<ResourceClosePlan> {
         let selection_before = active_tree_selection(state);
         let mut projected = state.clone();
@@ -816,6 +886,14 @@ impl Mux {
                 );
                 split_index_changed |= changed;
             }
+            if let Some(policy) = close_sizing {
+                crate::state::layout_sizing::apply_close_sizing(
+                    state,
+                    &mut projected,
+                    &changed_screens,
+                    policy,
+                );
+            }
         }
 
         let mut workspace_close = None;
@@ -829,7 +907,15 @@ impl Mux {
             )?;
             workspace_close =
                 Some(self.workspace_close_record(&projected, workspace, &workspace_key, index));
-            split_index_changed = true;
+            // Every index change of this close is inside the closed workspace: drop its entries
+            // and no other. The rebuild of every index walked the whole session for one close.
+            // An index that names no workspace takes the full rebuild below.
+            if let Some(closed) = state.workspaces.get(index) {
+                forget_closed_workspace_indexes(&mut projected, closed, index);
+                split_index_changed = false;
+            } else {
+                split_index_changed = true;
+            }
         } else if let Some(emptied) = self.close_emptied_workspaces_for_resource_close_locked(
             registry,
             state,
@@ -893,4 +979,21 @@ fn live_close_workspace(
         _ => return None,
     };
     state.workspaces.get(workspace_index).map(|workspace| workspace.id)
+}
+
+/// Whether terminal `public_id` (durable host `host_id`) has a view in
+/// `state` or is marked `keep`: the [`TerminalCloseGuard::UnplacedAndNotKept`]
+/// check. Callers hold the registry lock, which serializes placement commits.
+fn terminal_placed_or_kept(
+    state: &State,
+    registry: &WorkspaceRegistry,
+    public_id: &TerminalPublicId,
+    host_id: &str,
+) -> anyhow::Result<bool> {
+    let placed =
+        !state.placements_of_content(&ContentPublicId::Terminal(public_id.clone())).is_empty()
+            || state.terminal_catalog.get(public_id).is_some_and(|runtime| {
+                state.surfaces.values().any(|view| view.shares_terminal_runtime(runtime))
+            });
+    Ok(placed || registry.terminal_keep(host_id)?)
 }

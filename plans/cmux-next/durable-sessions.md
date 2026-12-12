@@ -189,7 +189,7 @@ replayed spool:
    their hosts got `Detach`.
 4. The new daemon adopts PTY hosts of any build (protocol negotiation); the new acpmux adopts agent
    hosts the same way and replays their spools.
-5. The UI reconnects: terminal views re-attach (one replay each), agent panes re-subscribe and page the
+5. The UI reconnects: terminal views re-attach and resume from their offsets, agent panes re-subscribe and page the
    event log from their last `seq`; a turn that ran through the update keeps streaming.
 6. Once the restart is done, the app records `daemon_build_adopted` (debug log + `debug.window_snapshot`
    field) so a tagged build can prove it.
@@ -201,9 +201,15 @@ by a `DemandTimer` deadline) before `server ensure`. An unknown build on either 
 daemon. `AgentPaneHost.findOrStart` reads `_acpmux/status`; it hands off a stale acpmux only when the
 status reports `agentHosts`, because without agent hosts the restart would end its agents.
 
-A daemon restart is ~seconds for normal state but data-dependent (journal replay; a 12 GB journal took
-~3 min, cloud-guest-upgrades.md); the app shows "Updating terminals…" over views during the restart and
-never times them out into "Process exited".
+A restart is a warm takeover (RFD 0082 path 4, `cmux-tui-core/src/server/takeover.rs`): `server
+restart` starts the new owner with `--take-over-from PID:GENERATION` beside the running one, which takes
+the fenced handoff, passes its listening socket over a side socket, forwards any connection it still
+accepts, and signals once it has released the session lease. The socket file never goes away, so views
+reconnect onto the same listener, wait there while the new owner opens the session, and resume from
+their offsets with no replay from row 0 and no "updating" overlay. An owner without
+`daemon-takeover-v1` (an older build) and `--force` keep the stop-then-ensure path, which restores the
+session from its journal (seconds, data-dependent; cloud-guest-upgrades.md); views never time out into
+"Process exited" during it.
 
 ## 4. PTY hosts: same adopt contract
 
@@ -269,14 +275,18 @@ tree pushes):
 - `dead`: true only for `exited`.
 - `host_record_version`: the unreadable record's version when `unadoptable`.
 - `end` (only when `exited`): `{kind: "exited", code}` | `{kind: "signaled", signal, core_dumped}` |
-  `{kind: "host_lost", reason, detail}` | `{kind: "launch_failed", detail}`. `reason` is one of
+  `{kind: "host_lost", reason, detail, launch_failure?}` | `{kind: "launch_failed", detail}`. `reason` is one of
   `missing_record, incarnation_mismatch, dead_before_adoption, died_during_adoption,
   died_without_exit_status, missing_exit_receipt, session_shutdown, unadoptable_host_ended,
   owner_gone, restart_exhausted, restart_failed, other`. `owner_gone` is a host that ended its
   shell after the orphan grace with no owner, or on a `SIGTERM` while orphaned (cx-3ryj). The last two come from the respawn supervisor
   (cx-6so.49): a placed terminal lost with its host respawns after a bounded backoff (0, 2, 10,
   30, 60 s; five attempts per 10 min), and ends as `restart_exhausted` once they are used, or
-  `restart_failed` when a respawn launch fails. The owner start respawns committed respawnable
+  `restart_failed` when a respawn launch fails. A failed launch is first tried again (at most 3
+  more tries, by the same backoff; the tab reads `adopting` meanwhile, `terminal_respawn/retry.rs`);
+  one that found no free PTY is not: its `restart_failed` end has the optional member
+  `launch_failure: "pty_capacity_exhausted"` (from a code word in the stored detail, so a later
+  owner gives it too; an end stored before that member has none). The owner start respawns committed respawnable
   losses an earlier owner never ran (also `session_shutdown` and `owner_gone`).
   Terminals with a runtime use its end; surfaceless ones use their durable receipt.
 - Swift: `TabSnapshot/TabModel.terminalState`, `.end` (`TerminalTabEnd`), `.hostRecordVersion`;

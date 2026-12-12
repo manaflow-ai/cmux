@@ -12,7 +12,7 @@ use crate::resource::{
     ScreenPublicId, SplitPublicId, TabPublicId, TabResourceIdentity, WorkspacePublicId,
 };
 use crate::resource_mutation::ResourceMutationPlan;
-use crate::server::MAX_CREATION_SELECTOR_FALLBACKS;
+use crate::server_protocol::MAX_CREATION_SELECTOR_FALLBACKS;
 use crate::terminal_end::DetachProof;
 use crate::workspace_registry::{
     RegistryPane, RegistryScreen, RegistryTab, RegistryViewportColumn, ResourceCreationPreparation,
@@ -28,6 +28,7 @@ mod effect_fields;
 #[cfg(unix)]
 pub(crate) use agent_cli_job::AgentCLIJobBusy;
 use effect_fields::created_identity_kind;
+use effect_fields::creation_effect_fields;
 use effect_fields::effect_cell_size;
 use effect_fields::effect_command;
 use effect_fields::effect_on_exit;
@@ -82,6 +83,7 @@ mod registry_layout;
 use registry_layout::apply_layout_snapshot;
 use registry_layout::overwrite_layout_snapshot;
 use registry_layout::registry_screen_from_layout;
+use registry_layout::set_layout_divider_hidden;
 use registry_layout::set_layout_split_ratio;
 use registry_layout::swap_layout_panes;
 mod batch_close;
@@ -96,17 +98,21 @@ mod effect_execution;
 mod effectful_operation;
 mod emptied_workspace;
 mod end_terminals_batch;
+pub(in crate::mux) mod floating_panes;
 mod layout_ops;
 pub(in crate::mux) use layout_ops::LayoutSizesUnchanged;
 mod layout_projection;
 mod pane_browser;
+mod pane_move;
 mod pane_tab_moves;
 mod published_screen;
+mod quick_terminal;
 mod rename_focus;
 mod reservations;
 mod screen_create;
 mod structural_move;
 mod tab_workspace_move;
+mod terminal_tab_attach;
 mod topology_operation;
 #[cfg(test)]
 mod topology_test_hooks;
@@ -126,6 +132,19 @@ pub(crate) use pane_browser::{PANE_BROWSER_URL_FIELD, TabSplit};
 /// it and focus the new pane.
 pub(crate) const PANE_SPLIT_FOCUS_FIELD: &str = "focus";
 
+/// `pane.split`'s `fit` field (`--fit` on the CLI): make the new pane a column
+/// that shares the window. On a screen whose columns fit the window, the new
+/// column takes an equal share and the others are scaled to fill the rest
+/// (`Screen::fit_strip_after_insert`), so nothing scrolls sideways; on a screen
+/// that already scrolls it opens at [`FIT_SCROLLING_COLUMN_WIDTH`]. Exclusive
+/// with `viewport_width`, which keeps meaning exactly that width.
+pub(crate) const PANE_SPLIT_FIT_FIELD: &str = "fit";
+
+/// The width a `fit` column opens at on a screen that already scrolls (its
+/// columns are wider than the window together): half the viewport, the width
+/// agents asked for before `fit` existed.
+pub(crate) const FIT_SCROLLING_COLUMN_WIDTH: f32 = 0.5;
+
 /// `workspace.create`'s `focus` field: whether the new workspace becomes the
 /// focused one. The resource router sends `false` when a caller omits it.
 pub(crate) const WORKSPACE_CREATE_FOCUS_FIELD: &str = "focus";
@@ -143,6 +162,7 @@ pub(super) use structural_move::structural_tab_move_plan;
 struct LayoutMutationContext<'a> {
     coalesce: Option<LayoutMutationKey>,
     expected_revision: Option<u64>,
+    expected_layout_revision: Option<u64>,
     mutation: &'a WorkspaceMutation,
     fingerprint: &'a Value,
 }
@@ -160,6 +180,8 @@ struct PaneAddOptions<'a> {
     size: Option<(u16, u16)>,
     ratio: Option<f32>,
     viewport_width: Option<f32>,
+    /// A new column that shares the window ([`PANE_SPLIT_FIT_FIELD`]).
+    fit: bool,
     /// `new-row` (`rows-v1`): the new row's height in permille.
     row_height: Option<u16>,
     /// Whether the new pane takes the screen's focus. The user's own splits
@@ -274,6 +296,12 @@ pub(super) struct TerminalExitDetachProjection {
     selection_resync: bool,
     /// The workspace the detach emptied, closed in the same commit.
     pub(super) workspace_close: Option<ResourceWorkspaceClose>,
+    /// Whether `changes` are those of the full projection (a detach whose change the scoped
+    /// walks could not hold).
+    pub(super) restates_all: bool,
+    /// The workspaces of which `changes` state each live value again: the commit marks them
+    /// whole (`WorkspaceRegistry::mark_workspaces_whole`).
+    pub(super) restated: Vec<WorkspacePublicId>,
 }
 
 pub(super) struct TerminalExitDetachEffects {

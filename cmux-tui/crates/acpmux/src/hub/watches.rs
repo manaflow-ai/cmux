@@ -13,8 +13,10 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use std::{future::Future, pin::Pin, sync::OnceLock};
 use tokio::sync::{Notify, broadcast};
+#[path = "watch_timers.rs"]
+pub(crate) mod timers;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
     pub id: String,
@@ -22,17 +24,41 @@ pub struct Watch {
     pub sessions: Vec<String>,
     pub until: Vec<String>,
     pub match_text: Option<String>,
+    /// Which text of a turn `match_text` is looked for in (`watch_events::MatchIn`). Older
+    /// files have none: the whole turn, as before.
+    #[serde(default, skip_serializing_if = "watch_events::MatchIn::is_turn")]
+    pub match_in: watch_events::MatchIn,
     pub once: bool,
     pub caller: Option<String>,
     pub active: bool,
     pub cursors: BTreeMap<String, watch_events::Cursor>,
     pub offline: BTreeSet<String>,
+    /// A time watch (`watch_timers.rs`): when it next falls due, in ms since the epoch. A state
+    /// watch has none. Every time field is optional so files of older daemons still open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_ms: Option<u64>,
+    /// `--every`: the period of a recurring time watch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_ms: Option<u64>,
+    /// `--until` of an `--every` watch: no fire is due after this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
+    /// The message a time watch sends when it falls due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
 }
 
 impl Watch {
     fn status(&self) -> Value {
-        json!({"id": self.id, "to": self.to, "sessions": self.sessions, "until": self.until,
-            "match": self.match_text, "once": self.once, "active": self.active, "offline": self.offline})
+        let mut v = json!({"id": self.id, "to": self.to, "sessions": self.sessions, "until": self.until,
+            "match": self.match_text, "matchIn": self.match_in, "once": self.once, "active": self.active, "offline": self.offline});
+        if self.prompt.is_some() {
+            v["nextDueMs"] = json!(self.due_ms);
+            v["everyMs"] = json!(self.every_ms);
+            v["endMs"] = json!(self.end_ms);
+            v["prompt"] = json!(self.prompt);
+        }
+        v
     }
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -50,13 +76,21 @@ const REMOTE_WORKERS: usize = 8;
 type ReadHook = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<bool, RpcError>> + Send>> + Send + Sync,
 >;
+// test-hook-allow: serialized by HOOK_TEST, which both tests that set it hold until they clear it
 #[cfg(test)]
 static READ_HOOK: OnceLock<Mutex<Option<ReadHook>>> = OnceLock::new();
+/// `READ_HOOK` is one per process: the tests that set it run one at a time. It lives beside the hook
+/// (the test-hook check reads one file), not in watches_tests.rs.
+#[cfg(test)]
+static HOOK_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 #[derive(Default)]
 struct Jobs {
     ready: VecDeque<String>,
     // Dirty while running, plus consecutive failures; one entry per peer/session.
     pending: BTreeMap<String, (bool, u8)>,
+    // A source that failed waits here until its deadline, not in a worker: a worker that slept
+    // out a failing source's backoff left healthy sources (other peers too) unread for as long.
+    retry: BTreeMap<String, tokio::time::Instant>,
 }
 impl Jobs {
     fn enqueue(&mut self, key: String) {
@@ -67,31 +101,71 @@ impl Jobs {
             self.ready.push_back(key);
         }
     }
-    fn take(&mut self) -> Option<String> {
-        let key = self.ready.pop_front()?;
+    /// The next source to read, or when the soonest waiting retry is due (None: none waits).
+    fn take(&mut self, now: tokio::time::Instant) -> Result<String, Option<tokio::time::Instant>> {
+        let due: Vec<String> =
+            self.retry.iter().filter(|(_, at)| **at <= now).map(|(k, _)| k.clone()).collect();
+        for key in due {
+            self.retry.remove(&key);
+            self.ready.push_back(key);
+        }
+        let Some(key) = self.ready.pop_front() else {
+            return Err(self.retry.values().min().copied());
+        };
         if let Some(pending) = self.pending.get_mut(&key) {
             pending.0 = false;
         }
-        Some(key)
+        Ok(key)
     }
 }
 #[derive(Default)]
 pub struct Watches {
     inner: Mutex<Inner>,
     wake: Notify,
+    /// Wakes the timer task to re-arm after an add or remove (`watch_timers.rs`).
+    timers: Notify,
     jobs: Mutex<Jobs>,
     available: Notify,
+    /// Tests: how often the loop of `start` came around, and a panic asked of its next pass.
+    #[cfg(test)]
+    passes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    panic_next: std::sync::atomic::AtomicBool,
 }
 impl Watches {
+    #[cfg(test)]
+    fn test_pass(&self) {
+        use std::sync::atomic::Ordering;
+        self.passes.fetch_add(1, Ordering::SeqCst);
+        assert!(!self.panic_next.swap(false, Ordering::SeqCst), "watch loop test panic");
+    }
     pub(super) fn peer_settled(&self) {
         self.wake.notify_one();
     }
     pub fn open(&self, path: &Path) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.saved = match std::fs::read(path)
-            .and_then(|b| serde_json::from_slice(&b).map_err(std::io::Error::other))
+            .and_then(|b| serde_json::from_slice::<Saved>(&b).map_err(std::io::Error::other))
         {
-            Ok(saved) => saved,
+            Ok(mut saved) => {
+                // A watch saved before `match` was capped keeps its wake, with the match cut.
+                for w in saved.watches.values_mut() {
+                    if crate::hub::cap_match(&mut w.match_text) {
+                        tracing::warn!(
+                            "watch {}: saved match past {} bytes, cut to that; its cursors start the turn's match over",
+                            w.id,
+                            crate::hub::MAX_MATCH_BYTES
+                        );
+                        // The tail and `matched` were kept for the old pattern: the cut one
+                        // searched across the old tail would wake on text already passed.
+                        for c in w.cursors.values_mut() {
+                            c.tail = String::new();
+                            c.matched = false;
+                        }
+                    }
+                }
+                saved
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Saved::default(),
             Err(e) => {
                 let bad = path.with_extension(format!("json.bad-{}", crate::store::now_ms()));
@@ -100,7 +174,7 @@ impl Watches {
                     path.display(),
                     bad.display()
                 );
-                if let Err(e) = std::fs::rename(path, bad) {
+                if let Err(e) = crate::home_fs::rename(path, bad) {
                     tracing::warn!("cannot preserve watch state: {e}");
                 }
                 Saved::default()
@@ -126,6 +200,7 @@ impl Watches {
         let result = watch.status();
         self.change(|s| s.watches.insert(watch.id.clone(), watch))?;
         self.wake.notify_one();
+        self.timers.notify_one();
         Ok(result)
     }
     pub fn list(&self, hub: &Hub) -> Value {
@@ -141,42 +216,98 @@ impl Watches {
     /// Remove a watch: it makes no new wake. Wakes it already owes stay pending and are still
     /// delivered (`drain`), since their events happened before the removal; returns how many.
     pub fn remove(&self, id: &str) -> Result<Option<usize>, RpcError> {
-        self.change(|s| {
+        let removed = self.change(|s| {
             s.watches.remove(id)?;
             Some(s.pending.values().filter(|d| watch_of(d) == Some(id)).count())
-        })
+        })?;
+        self.timers.notify_one();
+        Ok(removed)
     }
     pub fn start(hub: &Arc<Hub>) {
         for _ in 0..REMOTE_WORKERS {
             tokio::spawn(remote_worker(Arc::clone(hub)));
         }
-        let mut events = hub.subscribe(); // Subscribe before startup/reconciliation.
         let weak = Arc::downgrade(hub);
-        tokio::spawn(async move {
-            let Some(hub) = weak.upgrade() else { return };
-            hub.wait_logs().await;
-            hub.wait_startup().await;
-            let mut refresh = true;
-            loop {
-                if refresh && let Err(e) = reconcile(&hub).await {
-                    tracing::error!("watch: {e}");
-                }
-                refresh = tokio::select! {
-                    () = hub.shutdown.notified() => break,
-                    () = hub.watches.wake.notified() => true,
-                    () = hub.outbox.changed.notified() => { drain(&hub, false); false },
-                    e = events.recv() => match e {
-                        Ok(e) => concerns(&hub, &e),
-                        Err(broadcast::error::RecvError::Lagged(_)) => true,
-                        Err(broadcast::error::RecvError::Closed) => break,
-                    }
-                };
-                // Coalesce already queued changes; no timer and no periodic reads.
+        let timer_weak = weak.clone();
+        // One task sleeps until the earliest time watch is due; an add or remove re-arms it.
+        crate::supervise::restarting("watch-timer", &hub.fatal, move || {
+            let weak = timer_weak.clone();
+            async move {
+                let Some(hub) = weak.upgrade() else { return };
+                hub.wait_logs().await;
+                hub.wait_startup().await;
                 loop {
-                    match events.try_recv() {
-                        Ok(e) => refresh |= concerns(&hub, &e),
-                        Err(broadcast::error::TryRecvError::Lagged(_)) => refresh = true,
-                        Err(_) => break,
+                    let rearm = hub.watches.timers.notified();
+                    let now = crate::store::now_ms();
+                    let earliest = match hub.watches.fire_timers(now) {
+                        Ok((fired, earliest)) => {
+                            if !fired.is_empty() {
+                                tracing::info!(
+                                    "watch timer fired {}: {}",
+                                    fired.len(),
+                                    fired.join(" ")
+                                );
+                                drain(&hub, false);
+                            }
+                            earliest
+                        }
+                        Err(e) => {
+                            // Not saved: nothing fired. Try again soon rather than never.
+                            tracing::error!("watch timer: {e}");
+                            Some(now + timers::SLACK_MS)
+                        }
+                    };
+                    let sleep = async {
+                        match earliest {
+                            Some(due) => {
+                                let ms = due
+                                    .saturating_sub(crate::store::now_ms())
+                                    .min(timers::MAX_SLEEP_MS);
+                                tokio::time::sleep(std::time::Duration::from_millis(ms)).await
+                            }
+                            None => std::future::pending().await,
+                        }
+                    };
+                    tokio::select! {
+                        () = hub.shutdown.notified() => break,
+                        () = rearm => {}
+                        () = sleep => {}
+                    }
+                }
+            }
+        });
+        // After a panic the loop starts over: subscribed again, then a full reconcile.
+        crate::supervise::restarting("watch", &hub.fatal, move || {
+            let weak = weak.clone();
+            async move {
+                let Some(hub) = weak.upgrade() else { return };
+                let mut events = hub.subscribe(); // Subscribe before startup/reconciliation.
+                hub.wait_logs().await;
+                hub.wait_startup().await;
+                let mut refresh = true;
+                loop {
+                    #[cfg(test)]
+                    hub.watches.test_pass();
+                    if refresh && let Err(e) = reconcile(&hub).await {
+                        tracing::error!("watch: {e}");
+                    }
+                    refresh = tokio::select! {
+                        () = hub.shutdown.notified() => break,
+                        () = hub.watches.wake.notified() => true,
+                        () = hub.outbox.changed.notified() => { drain(&hub, false); false },
+                        e = events.recv() => match e {
+                            Ok(e) => concerns(&hub, &e),
+                            Err(broadcast::error::RecvError::Lagged(_)) => true,
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
+                    };
+                    // Coalesce already queued changes; no timer and no periodic reads.
+                    loop {
+                        match events.try_recv() {
+                            Ok(e) => refresh |= concerns(&hub, &e),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => refresh = true,
+                            Err(_) => break,
+                        }
                     }
                 }
             }
@@ -203,6 +334,14 @@ pub fn resolve(hub: &Hub, key: &str) -> Result<String, RpcError> {
     }
     hub.resolve_remote(key)
         .map(|(p, id, _)| format!("{}/{id}", p.name))
+        .or_else(|| {
+            let id = hub.mesh_book_resolve(key)?;
+            let host = key
+                .split_once('/')
+                .map(|(host, _)| host.to_owned())
+                .or_else(|| hub.mesh_book_host(&id))?;
+            Some(format!("{host}/{id}"))
+        })
         .ok_or_else(|| RpcError::not_found(format!("no session matches {key:?}; run acpmux ls")))
 }
 pub(super) fn summary(hub: &Hub, key: &str) -> Value {
@@ -212,10 +351,14 @@ pub(super) fn summary(hub: &Hub, key: &str) -> Value {
     if let Some((_, _, s)) = hub.resolve_remote(key) {
         return s;
     }
+    if let Some(row) = hub.mesh_book_row(key) {
+        return row.summary.value();
+    }
     if let Some((peer, _)) = key.split_once('/') {
         if hub.peer(peer).is_some_and(|p| {
             p.connected.load(std::sync::atomic::Ordering::SeqCst) && *p.settled().borrow() > 0
-        }) {
+        }) || hub.mesh_book_has_host(peer)
+        {
             return json!({"status": "closed", "missing": true});
         }
         json!({"status": "unreachable", "stale": true})
@@ -238,25 +381,33 @@ fn commit(
     }
     hub.watches.change(|saved| {
         let Some(w) = saved.watches.get_mut(&old.id) else { return };
-        if !w.active || w.cursors.get(key) != old.cursors.get(key) { return; }
-        if !resolved && key.split_once('/').is_some_and(|(p, _)| next.offline.contains(p) && w.offline.contains(p)) { return; }
+        if !w.active || w.cursors.get(key) != old.cursors.get(key) {
+            return;
+        }
+        if !resolved
+            && key
+                .split_once('/')
+                .is_some_and(|(p, _)| next.offline.contains(p) && w.offline.contains(p))
+        {
+            return;
+        }
         if let Some(cursor) = next.cursors.get(key) {
             w.cursors.insert(key.into(), cursor.clone());
         }
         if let Some((peer, _)) = key.split_once('/') {
-            if next.offline.contains(peer) { w.offline.insert(peer.into()); }
-            else { w.offline.remove(peer); }
+            if next.offline.contains(peer) {
+                w.offline.insert(peer.into());
+            } else {
+                w.offline.remove(peer);
+            }
         }
-        if resolved { w.active = false; }
+        if resolved {
+            w.active = false;
+        }
         if !lines.is_empty() {
             let id = uuid::Uuid::now_v7().to_string();
-            let now = crate::store::now_ms();
-            let request = json!({"sessionId": w.to, "prompt": [{"type": "text", "text": format!("acpmux watch {}:\n{}", w.id, lines.join("\n\n"))}],
-                "_meta": {"acpmux": {"promptId": id, "resend": true, "steer": true,
-                    "watchId": w.id, "watchDone": resolved}}});
-            saved.pending.insert(id.clone(), Delivery { id, target: w.to.clone(), request,
-                caller: w.caller.clone(), unproven_caller: None, state: State::Queued, attempts: 0, never_sent: false, relay_post: None, error: None,
-                accepted: None, created_at: now, updated_at: now });
+            let text = format!("acpmux watch {}:\n{}", w.id, lines.join("\n\n"));
+            saved.pending.insert(id.clone(), timers::delivery(w, id, text, resolved));
         }
     })
 }
@@ -277,8 +428,10 @@ async fn page(hub: &Hub, id: &str, key: &str) -> Result<bool, RpcError> {
     let s = summary(hub, key);
     if s["stale"] == true || s["status"] == "unreachable" {
         let peer = key.split('/').next().unwrap_or(key);
-        if hub.peer(peer).is_some_and(|p| p.link().down_since.is_some())
-            && next.offline.insert(peer.into())
+        let beat = hub.mesh_book_beat(peer);
+        if hub.peer(peer).is_some_and(|p| {
+            crate::peer_link::offline_verdict(&p.link(), beat, crate::store::now_ms())
+        }) && next.offline.insert(peer.into())
         {
             commit(
                 hub,
@@ -324,13 +477,34 @@ async fn reconcile(hub: &Arc<Hub>) -> Result<(), RpcError> {
     hub.watches.available.notify_one();
     Ok(())
 }
+/// How many times a failing watch source's retry wait doubles from 250 ms.
+pub const WATCH_RETRY_STEPS: u8 = 10;
+
 async fn remote_worker(hub: Arc<Hub>) {
     loop {
         let available = hub.watches.available.notified();
-        let key = hub.watches.jobs.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(key) = key else {
-            tokio::select! { () = hub.shutdown.notified() => return, () = available => {} }
-            continue;
+        let next = hub
+            .watches
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(tokio::time::Instant::now());
+        let key = match next {
+            Ok(key) => key,
+            Err(due) => {
+                let retry = async {
+                    match due {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = hub.shutdown.notified() => return,
+                    () = available => {}
+                    () = retry => {}
+                }
+                continue;
+            }
         };
         hub.watches.available.notify_one(); // Let another worker take the next source.
         let (mut more, mut failed) = (false, false);
@@ -348,20 +522,17 @@ async fn remote_worker(hub: Arc<Hub>) {
             }
         }
         drain(&hub, false);
-        let failures = {
-            let mut jobs = hub.watches.jobs.lock().unwrap_or_else(|e| e.into_inner());
-            let state = jobs.pending.entry(key.clone()).or_default();
-            state.1 = if failed { (state.1 + 1).min(6) } else { 0 };
-            state.1
-        };
-        if failed {
-            tokio::select! {
-                () = hub.shutdown.notified() => return,
-                () = tokio::time::sleep(std::time::Duration::from_millis(250 << (failures - 1))) => {}
-            }
-        }
         let mut jobs = hub.watches.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        if more || failed || jobs.pending.get(&key).is_some_and(|pending| pending.0) {
+        let state = jobs.pending.entry(key.clone()).or_default();
+        // A source that keeps failing is asked again at most every ~2 min (250 ms << 9), not
+        // every 8 s: each failed read is a whole page the peer still sent. It waits in the
+        // queue; this worker goes on to the next source at once.
+        state.1 = if failed { (state.1 + 1).min(WATCH_RETRY_STEPS) } else { 0 };
+        if failed {
+            let wait = std::time::Duration::from_millis(250 << (state.1 - 1));
+            jobs.retry.insert(key, tokio::time::Instant::now() + wait);
+            hub.watches.available.notify_one(); // An idle worker learns the new deadline.
+        } else if more || jobs.pending.get(&key).is_some_and(|pending| pending.0) {
             jobs.ready.push_back(key);
             hub.watches.available.notify_one();
         } else {
@@ -375,11 +546,20 @@ fn watch_of(d: &Delivery) -> Option<&str> {
 // Delivered is the recipient's acceptance (queued or steered into its turn), not that its agent
 // read the wake; Held hands the wake to the outbox, which runs it when the person resumes the
 // pair. Either way the outbox owns it from here, so the watch stops owing it.
+//
+// A wake that failed past its day (`Delivery::past_retry_window`) is settled too: the outbox
+// bounced it once, and sent again it fails at once. Queued again on every reconcile, four watch
+// wakes on huge-blue failed and bounced 6,333 times over 16 days (3,146 of the 3,703 failures
+// `acpmux ls` counted in 36 h), each "oldest waiting 1383760 s".
 fn drain(hub: &Arc<Hub>, retry: bool) {
     let pending = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner()).saved.pending.clone();
+    let now = crate::store::now_ms();
     for d in pending.into_values() {
         match hub.outbox.get(&d.id) {
-            Some(sent) if matches!(sent.state, State::Delivered | State::Held) => {
+            Some(sent)
+                if matches!(sent.state, State::Delivered | State::Held)
+                    || (sent.state == State::Failed && sent.past_retry_window(now)) =>
+            {
                 if let Err(e) = hub.watches.change(|s| {
                     s.pending.remove(&d.id);
                     if d.request.pointer("/_meta/acpmux/watchDone") == Some(&json!(true))
@@ -399,106 +579,15 @@ fn drain(hub: &Arc<Hub>, retry: bool) {
                 crate::server::outbox::resume(hub, vec![d]);
             }
             Some(_) => {}
-            None => {
-                hub.outbox.add(d.clone());
-                crate::server::outbox::resume(hub, vec![d]);
-            }
+            // Not saved: the watch still owes it and hands it over again on a later drain.
+            None => match hub.outbox.add(d.clone()) {
+                Ok(_) => crate::server::outbox::resume(hub, vec![d]),
+                Err(e) => tracing::warn!("watch: wake {} not queued: {e:#}", d.id),
+            },
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        config::{Config, StoreMode},
-        store,
-    };
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::time::{Duration, sleep};
-
-    #[tokio::test]
-    async fn reconcile_uses_a_real_eight_worker_pool_and_dirty_requeues_once() {
-        let dir = cmux_unix_socket::short_test_dir("watch-pool");
-        #[cfg(unix)]
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let mut config = Config::default();
-        config.store.mode = StoreMode::Local;
-        let hub = Hub::new(config.clone(), store::open(&config.store, dir.path()).unwrap());
-        let keys: Vec<_> = (0..100).map(|n| format!("peer/session-{n}")).collect();
-        let cursors = keys.iter().map(|k| (k.clone(), watch_events::Cursor::default())).collect();
-        hub.watches
-            .add(Watch {
-                id: "w".into(),
-                to: "sink".into(),
-                sessions: keys.clone(),
-                until: vec!["ready".into()],
-                match_text: None,
-                once: true,
-                caller: None,
-                active: true,
-                cursors,
-                offline: BTreeSet::new(),
-            })
-            .unwrap();
-        let before = tokio::runtime::Handle::current().metrics().num_alive_tasks();
-        reconcile(&hub).await.unwrap();
-        reconcile(&hub).await.unwrap();
-        assert_eq!(tokio::runtime::Handle::current().metrics().num_alive_tasks(), before);
-        assert_eq!(hub.watches.jobs.lock().unwrap().ready.len(), 100);
-        let active = Arc::new(AtomicUsize::new(0));
-        let maximum = Arc::new(AtomicUsize::new(0));
-        let reads = Arc::new(Mutex::new(Vec::new()));
-        let started = Arc::new(Notify::new());
-        let hook: ReadHook = {
-            let (active, maximum, reads, started) =
-                (active.clone(), maximum.clone(), reads.clone(), started.clone());
-            Arc::new(move |key| {
-                let (active, maximum, reads, started) =
-                    (active.clone(), maximum.clone(), reads.clone(), started.clone());
-                Box::pin(async move {
-                    let first = {
-                        let mut r = reads.lock().unwrap();
-                        r.push(key.clone());
-                        key.ends_with("session-0") && r.iter().filter(|k| *k == &key).count() == 1
-                    };
-                    if first {
-                        started.notify_one();
-                    }
-                    let n = active.fetch_add(1, Ordering::SeqCst) + 1;
-                    maximum.fetch_max(n, Ordering::SeqCst);
-                    sleep(Duration::from_millis(5)).await;
-                    active.fetch_sub(1, Ordering::SeqCst);
-                    Ok(false)
-                })
-            })
-        };
-        *READ_HOOK.get_or_init(Mutex::default).lock().unwrap() = Some(hook);
-        let workers: Vec<_> =
-            (0..REMOTE_WORKERS).map(|_| tokio::spawn(remote_worker(hub.clone()))).collect();
-        tokio::time::timeout(Duration::from_secs(5), started.notified()).await.unwrap();
-        hub.watches.jobs.lock().unwrap().enqueue("peer/session-0".into());
-        for _ in 0..5000 {
-            if hub.watches.jobs.lock().unwrap().pending.is_empty()
-                && active.load(Ordering::SeqCst) == 0
-            {
-                break;
-            }
-            sleep(Duration::from_millis(1)).await;
-        }
-        for worker in workers {
-            worker.abort();
-        }
-        let mut expected = keys;
-        expected.push("peer/session-0".into());
-        let mut actual = reads.lock().unwrap().clone();
-        actual.sort();
-        expected.sort();
-        assert_eq!(actual, expected);
-        assert!(maximum.load(Ordering::SeqCst) <= REMOTE_WORKERS);
-        *READ_HOOK.get_or_init(Mutex::default).lock().unwrap() = None;
-        hub.shutdown_all().await;
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "watches_tests.rs"]
+mod tests;

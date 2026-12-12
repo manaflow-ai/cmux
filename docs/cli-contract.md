@@ -86,6 +86,99 @@ names) with `tab`, `url`, `confirm` (the tab still asks for Connect),
 stream's state, mode and frame counts). It carries no credential and no
 screen content. Connect and Take over stay the person's clicks in the pane.
 
+`app mac-screens [--tab <tab>]` works with every build: it reads the app's
+`mac_screen.state`, one row per Mac Screen tab showing one of your devices
+(or the one `--tab` names) with `tab`, `device_id`, `device`, `phase`
+(`connecting`, `connected`, `failed`, `ended`, null with no session),
+`connected`, `has_frame`, `path`, `connect_started_at` (ISO 8601) and
+`first_frame_ms` (connect start to the first decoded frame on screen), `fps`,
+`target_fps`, `rtt_ms`, `frames_decoded`, `frames_dropped` (frames the other
+Mac numbered that never showed), `frame`, and `rtt_ms_window`,
+`frame_interval_ms` and `present_ms` (decoded to shown) as `{count, p50, p95,
+max}` over the last 60 round trips and 120 frames. It is read-only: it never
+connects, disconnects or sends input, and carries no credential or screen
+content.
+
+`app hangs [--limit <n>]` works with every build: it reads the app's
+`app.hangs`, the main-thread watchdog's stall counts since launch:
+`installed`, `threshold_ms` (50: every stall at or over it is recorded),
+`count`, `over_100ms`, `over_250ms`, `max_ms`, `total_ms`, the main thread's
+busy share since launch (`since_start_ms`, `main_thread_cpu_ms`,
+`main_thread_busy_share`; diff two reads for a window), and `records`, the
+newest stalls (default 20) with `duration_ms`, `cpu_ms`, `verdict` (`blocked`:
+our code, `starved`: the Mac, `waiting`: an idle wait), the scheduled task the stack sample caught
+(`task_owner`, `task_class`) and `frames`, the top 8 frames as symbol names
+(a frame with no name: its image file name and offset, for the dSYM). It is
+read-only and clears nothing, and carries no page, title, path or other text a
+person typed or opened.
+
+`app mac-screen-replay --path <movie> [--tab <tab>] [--frames <1-120>]
+[--loops <1-1000>] [--timeout <1-600>]` works with every build: the app's
+`mac_screen.replay` plays the movie (an MP4 the Screen Sharing toolbar's Record
+wrote, or any H.264 or HEVC movie; a relative path is the caller's) `--loops`
+times (default 20) through a Screen Sharing tab's own decoder and presenter,
+with no host peer: the tab `--tab` names, else one showing its home page (`tab
+new-mac-screen --json` opens one). That tab then lists in `app mac-screens`
+with `decode_ms`, `glass_ms` and `decode_present_ms`. The CLI reads
+`mac_screen.state` until the pane has presented `--frames` frames (default
+120, the whole window) and prints `{ok, tab, store_tab, frames_presented,
+decode_present_ms, decode_ms, glass_ms, present_ms, unpresented_frames, ...}`
+(exit 0); past `--timeout` seconds (default 60) it prints what it has with `ok:
+false` (exit 1). A tab off screen presents nothing. Home or closing the tab
+ends the replay; it never connects or sends input.
+
+`app chat memory [--empty-tab <tab>] [--empty-bytes <n>]` works with every build
+and reads on request only (no timer, no sampler, no cache between runs). The
+app's `agent.chat.memory` hands over pids only (the app, its local daemons, and
+per open chat the pid of its WebKit web content process or null); the CLI reads
+each distinct pid's memory once (macOS `phys_footprint`, the number Activity
+Monitor calls Memory, through `proc_pid_rusage`; `metric` names it) and returns
+`{metric, app, daemons, empty, chats, processes, summary}`. Chats that share one
+web content process are grouped by pid and the process is counted once in
+`processes` and `summary.web_total_bytes`; each such chat lists the others in
+`shared_with`. `empty` is the baseline page: `--empty-bytes`, else the chat in
+`--empty-tab`, else a New Tab page alone in its process (`source`
+`bytes`/`tab`/`new_tab`; `reason` when there is none and every ratio is null; a
+shared process is never a baseline). Each chat's `ratio` is its process's
+footprint over the baseline; `summary.ratio_median` and `ratio_max` run over
+processes that hold a chat with content, once each, never the baseline's own.
+
+`tab <tab> show --json` on a Mac Screen tab adds `mac_screen`, the same read
+shaped for an agent: `tab`, `device`, `device_id`, `route` (the daemon's: what
+the tab shows), `state`, `connect_stage`, `hub_phase`, `phase`, `connected`,
+`has_frame`, `first_frame_ms`, `fps`, `transport` (the stream's path, `Direct`
+or `Relayed`), `carrier` (the transport under it), `scope`, `error`, `failure`
+and `timed_out_at`. With no app, or a tab the app does not list, `mac_screen`
+is `{route, unavailable}` with the reason and the tab's record stands. `tab
+new-mac-screen --json` answers with the opened tab's id as `tab` and its
+`mac_screen`, when the app lists the tab once the open returns.
+
+`app chat perf --tab <tab> [--seconds <1-60>]` works with every build: the
+app's `agent.chat.perf` runs the chat page's own capture for that many
+seconds (default 5) and returns `{tab, seconds, duration_ms, measured,
+unmeasured_reason, visibility, frames, long_tasks, layout_shift, records}`:
+frame intervals (p50/p95/p99/max, frames over 33 and 50 ms), long animation
+frames (or long tasks) with their top scripts' invoker and URL, non-input
+layout shift, and for each record the selected chat receives, its time from
+arrival to the first painted frame and its apply time, by kind (`tool_call`,
+`tool_call_update`, `agent_message_chunk`, `other`, `all`). It never focuses,
+selects, shows or un-occludes the tab; a hidden or covered page draws no
+frames, so `measured` is false with `unmeasured_reason` `page_hidden` or
+`no_frames`. Nothing in the page measures outside a capture. A tab that is
+not an agent chat is `invalid_params`; a chat whose page this launch never
+made is `unavailable`.
+
+`app chat perf --page-source` (no `--tab`, no `--seconds`) works with every
+build and answers at once: `agent.chat.perf {"page_source": true}` returns
+`{page_source: {spare_adopted, spare_empty, spare_unready, spare_refused,
+kept, cold, cold_why, refused_why, empty_why, unready_why}}`, how each chat page made since launch got
+its page (the warm spare, a Reopen Closed chat's kept page, or a cold build,
+with why as `{reason: count}`; `empty_why` and `unready_why` say why the pool
+had no page parked, or none connected, for an open that asked), and `pages: {chat, new_tab, frozen,
+released}`: the chat and New Tab pages built now, how many chat pages are
+asleep, and how many were let go while hidden since launch. It reads no tab and runs nothing in a page, so
+an unloaded or asleep chat changes nothing, and it never resets the counts.
+
 `app machines [--no-refresh]` works with every build: it reads the app's
 `machine.list`, the right sidebar's Machines section as the person sees it,
 `{machines: [{id, name, kind, isLocal, linkState, online, serverState,
@@ -149,9 +242,10 @@ English only). Results go to stdout and diagnostics to stderr.
 | Exit | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | Operation failure (the request ran and failed, or `screen wait` or `agents wait` timed out). |
+| 1 | Operation failure (the request ran and failed). |
 | 2 | Usage error (`usage.invalid`). |
 | 3 | Transport failure (no session or app socket, unreachable, broken reply). |
+| 124 | A wait timed out: `screen wait`, `process wait`, `wait --until`, `send --wait`, `run`, `agents wait`, `status wait`. Its result says `timed_out: true`. On a Cloud machine, a timed-out `process wait` exits 124 only for a caller that sets `CMUX_CALLER_READS_WAIT_124=1` (the current guest adapter does); for any other it still exits 0 and says `timed_out: true`, so an older adapter keeps working. |
 
 `cmux acp` keeps acpmux's own exit codes (for example `acp wait` exits 2 when a
 permission is waiting and 3 on timeout).
@@ -180,7 +274,7 @@ daemon inject, so no flags are needed.
 | `CMUX_BUNDLE_ID` | App bundle id; derives the app socket and daemon session. |
 | `CMUX_TAG` | Tagged dev build; derives `~/.local/state/cmux/cmux-debug-<tag>.sock`, session `cmux-app-<tag>` and, with the bundle id, the acpmux home `~/.acpmux/builds/<build key>`. |
 | `CMUX_TUI_SOCKET` | Daemon session socket. |
-| `CMUX_TUI_TERMINAL_ID` | The caller's terminal (`term_…`). `cmux notify` and `agent hook emit` default to it. `current` selectors do not use it. |
+| `CMUX_TUI_TERMINAL_ID` | The caller's terminal (`term_…`). `cmux notify` and `agent hook emit` default to it, and `current` selectors resolve to its tab, pane, screen and workspace. |
 | `ACPMUX_HOME` | acpmux state directory. Wins over the tag rule. |
 
 App socket order: `--app-socket`, then `CMUX_SOCKET_PATH`/`CMUX_BUNDLE_ID`/`CMUX_TAG`,
@@ -209,14 +303,24 @@ Every instance selector accepts:
 1. a public id: `ws_…`, `screen_…`, `pane_…`, `tab_…`, `term_…`, `browser_…`,
    `split_…`, `notification_…`, `agent_…`. Ids are persisted and survive app and
    daemon restarts;
-2. `current`;
+2. `caller` or `current`, the caller's own object, or `focused`, the one the
+   person looks at;
 3. an exact name. `name:<value>` forces name interpretation and is required for
    names equal to `current`, names shaped like ids, and names containing `_`.
 
-For a `current` or name selector, missing structural ancestors default to
-`current`, so `cmux pane current split --right` means the session's active
-workspace, screen and pane (what the user sees), not the caller's. To act on
-the caller's own terminal, pass `$CMUX_TUI_TERMINAL_ID`. An id selector needs no ancestors. Nested forms name the chain
+For a `caller`, `current` or name selector, missing structural ancestors
+default to `current` (for `focused`, to `focused`). `caller` and `current` are
+the caller's own place: from a cmux terminal (`$CMUX_TUI_TERMINAL_ID`) the CLI
+reads the tab, pane, screen and workspace that hold it; from an agent chat
+(`$CMUX_AGENT_SESSION`) or a Chief turn it asks the app that owns the daemon
+where the chat is. So `cmux pane current split --right` splits the caller's
+own pane even while the person looks at another workspace, and
+`cmux tab create terminal` from a terminal with no `--workspace`, `--screen` or
+`--pane` opens in the caller's pane. `caller` fails without a caller; `current`
+is then the session's active object, as it is outside cmux and with
+`--socket`, `--session` or `--machine`. `focused` is the app's focused
+workspace, screen and pane, and the daemon's active ones without an app that
+owns the daemon. An id selector needs no ancestors. Nested forms name the chain
 explicitly: `cmux workspace api screen current pane current split --down`.
 
 A selector id, or an id given to `--workspace`, `--screen`, `--pane`, `--tab`,
@@ -428,9 +532,14 @@ modifiers `ctrl`, `alt` (or `option`), `shift`; keys `enter`, `tab`, `backtab`,
 `home`, `end`, `pageup`, `pagedown`, `space`, `f1` to `f24`, or one character.
 Example: `cmux terminal current keys ctrl+c enter`.
 
-`screen wait` prints its result either way and exits 1 when the timeout passes
-without a match. `cmux agents wait` does the same: it prints its receipt
-(`matched: false`) and exits 1 when its timeout passes.
+Every wait prints its result either way, and a wait whose timeout passed says
+`timed_out: true` and exits 124, as timeout(1) does; exit 0 means the wait
+ended for its own reason. `screen wait` answers `matched: false`, `timed_out:
+true` and `waited_ms` when the timeout passes without a match. `process wait`
+answers `outcome` once the process ends (exit 0, whatever the process's own
+code), and `state: "pending"`, `timed_out: true` and `waited_ms` when it still
+runs at the timeout. `cmux agents wait` prints its receipt (`matched: false`,
+`timed_out: true`) and exits 124 when its timeout passes.
 
 `wait --until prompt` returns when the shell sits at its prompt (`extra.prompt`,
 from OSC 133 shell integration); `--until idle` when no plain command runs, no
@@ -443,7 +552,11 @@ reattaches to a running terminal host, the prompt and command state come back
 only with the shell's next mark. `--until ready` waits until the terminal's
 agent can take a message, as `cmux agent start` does (spec/cli.md "Agent start
 and resume"): a startup dialog such as Claude's folder-trust question ends it
-as `blocked` with `dialog` and `reason` (exit 4).
+as `blocked` with `dialog` and `reason` (exit 4). Both `agent start` and
+`--until ready` also give the dialog's numbered `options` and, for folder
+trust, `accept_keys` and `accept_label` (the option those keys pick); the
+`reason` names the terminal and warns when that option also turns approvals
+off.
 
 `list --agents` lists the terminals that run a coding agent, from one
 `session.snapshot`: the harness (Claude Code, Codex, … from hook or plugin
@@ -454,9 +567,8 @@ turn finished and nobody has viewed the terminal yet, `working`, `idle`,
 Blocked agents sort first, then done, working, idle, unknown and ended.
 Listing never clears `done`; viewing the tab in a client does. `--json` prints
 `[{terminal, harness, status, state, title, workspace_id, workspace, cwd,
-updated_at_ms, age_ms, source}]`: `status` is the word above (`null` for an
-ended session) and `state` is a deprecated alias that has the same word
-(`ended` for an ended session).
+updated_at_ms, age_ms, source}]`: `status` is the word above (`ended` for an
+ended session) and `state` is a deprecated alias that has the same word.
 
 Each `list --agents` row also has `name` (the tab's name when it is an agent
 name, see `cmux agent start`), `tab_id`, `tab_name`, `pane_id` and
@@ -479,10 +591,15 @@ or OSC 9;4 progress runs, and the screen has not changed for `--settle`
 after the message's echo (reading history pages when the reply is longer than
 the screen), less the harness's input box and status footer; `--json` prints
 `{terminal, harness, bracketed_paste, status, state, timed_out, waited_ms,
-anchored, output}`. `status` is the word `list --agents` says for the same
+anchored, reply, reply_source, output}`. `reply` is the agent's own last
+message, whole, from its hooks when they reported it after the send and the
+wait ended idle (`reply_source: "hook"`); else it is `output`
+(`reply_source: "screen"`). `status` is the word `list --agents` says for the same
 turn: `idle`, `done` (the turn finished and the terminal has an unread
 notification), `blocked`, `working` (the wait timed out) or `ended` (the
-program exited); `state` is the wait's own word (`idle`, `blocked`, `working`,
+program exited), from a session read after the wait (tried twice; when both
+reads fail, a finished turn says `unknown`, never an older read's word); `state`
+is the wait's own word (`idle`, `blocked`, `working`,
 `exited`). `--timeout` (default 5m) exits 124 with the output so far. A
 terminal whose agent waits on a dialog is refused (`agent.waiting_for_input`)
 unless `--force`, because the text would answer the dialog. The MCP tools
@@ -538,17 +655,23 @@ cmux agent plugin use --builtin
 chats created in its workspaces (`--all-sessions` for every session and every
 chat on the machine). Each row's `status` is the word `terminal list --agents`
 uses: `blocked`, `done` (idle with an unread notification), `working`, `idle`,
-`unknown`, or null for an ended session; `state` is a deprecated alias with
-the same word (`ended` for an ended session), and an acpmux chat's own status
-is `acp_status`. The CLI does not list an ended agent of a terminal that
-closed; `--state ended` shows those rows too. `--state` takes those words and
+`unknown`, or `ended` for an ended session (as in the `send` receipt; it was
+null); `state` is a deprecated alias with the same word, and an acpmux chat's
+own status is `acp_status`. A terminal that closed has no agent: the daemon
+deletes the agent record with the terminal, so no output lists it, `--state
+ended` included (the ended chat stays in `cmux history list --kind agent`).
+The CLI still leaves out an ended agent whose terminal the snapshot does not
+have (a daemon of an older build kept the records of closed terminals);
+`--state ended` shows those rows too, and the text output ends with a line
+that says how many rows it left out. `--state` takes those words and
 `ended` (`--state done` selected ended sessions before; that is `--state ended`
 now). It puts blocked agents first, then done, working, idle, unknown and
 ended (`--sort recent|none` for recency or the daemon's order). `agent report --state ended` reports a session
 that ended (`--state done` is an old alias of it), and its record says
 `ended`. `--json` stays
 a bare array of agents; `--json --counts` adds the counts by status, `ended` and
-`total` (`{"agents": [...], "counts": {...}}`).
+`total`, and `hidden_ended`, the ended agents it left out
+(`{"agents": [...], "counts": {...}, "hidden_ended": 0}`).
 
 Hook providers are `codex`, `claude` (also `claude-code`), `gemini`, `opencode`
 and `pi`. `hook emit` reads the native payload from stdin when
@@ -629,6 +752,10 @@ cmux settings get [<path>]
 cmux settings set <path> <value> [--confirm]
 cmux settings reset <path> [--confirm]
 cmux settings unset <path> [--confirm]
+cmux settings history
+cmux settings undo
+cmux settings restore <revision>
+cmux settings reset --group <section>|<section.group>
 cmux events [--after <seq>] [--name <n>]... [--category <c>]... [--no-heartbeats]
             [--timeout <duration>] [--until <name>|<prefix>*] [--match <path>=<value>]...
 ```
@@ -639,6 +766,17 @@ cmux events [--after <seq>] [--name <n>]... [--category <c>]... [--no-heartbeats
 Mac on a native sheet and waits for the answer with no client deadline; a
 declined sheet prints "declined in cmux" and exits 1. `--` ends the options:
 `cmux settings set <path> -- --confirm` sets the string "--confirm".
+`settings history` lists the last 100 changes of the settings file, newest
+first, whoever made them (the Settings page, the palette, the CLI, MCP agents,
+a hand edit: origin `file`): revision, time, origin and changed keys.
+`settings undo` takes back the newest change not yet undone, so repeated undo
+walks back one change at a time; `settings restore <revision>` puts the file
+back to its text just before that change. Both are changes of their own, so an
+undo takes them back too. `settings reset --group <g>` resets every setting of
+a Settings section (`appearance`) or of one group in it (`appearance.sidebar`)
+in one change; an unknown group lists the groups. These go to the daemon; a
+change that touches a key only the person may change is refused for them
+(`settings.agent_refused`).
 `events` streams JSON lines until interrupted, or until `--timeout` (exit 124,
 with a last `{"type":"timeout","timed_out":true}` line in JSON modes); with
 `--until`/`--match` it prints the first matching event and exits 0.
@@ -684,31 +822,6 @@ Move to New Window is `cmux <noun> move-to-new-window --target <id>` for
 `workspace-group`; `cmux <noun> move-to-window --new --target <id>` is the
 same command. The new window opens beside the old one and takes the focus;
 terminals keep running and pages keep their state.
-
-## `cmux coderouter`
-
-```text
-cmux coderouter status [--team <id>]
-cmux coderouter machines [--team <id>]
-cmux coderouter claude list [--team <id>]
-cmux coderouter claude add oauth-token|api-key [--label <l>] [--stdin] [--team <id>]
-cmux coderouter claude add bedrock [--label <l>] [--region <r>] [--model <claude>=<bedrock>]... [--team <id>]
-cmux coderouter claude remove|disable|enable <account> [--team <id>]
-cmux coderouter claude clear [--team <id>]
-cmux coderouter <other verb> ...          # the bundled CodeRouter CLI
-cmux cr ...                               # the bundled CodeRouter CLI
-```
-
-The owned verbs go to the app (`auth.status`, `coderouter.claude_upstream.get|add|update|remove|clear`,
-`coderouter.machines`), which calls CodeRouter as the signed-in user and bounds
-each call at 20 s. `claude add` reads its secret from `CLAUDE_CODE_OAUTH_TOKEN` or
-`ANTHROPIC_API_KEY`, from stdin (`--stdin`, or any stdin that is not a
-terminal), or from a hidden prompt; a secret on the command line is refused.
-Bedrock reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`.
-`<account>` is the id, label or masked identifier. Every other `coderouter`
-verb and all of `cr` exec `Contents/Resources/bin/coderouter` of the app bundle
-that contains this `cmux`, with every `CMUX_*` variable removed; arguments and
-the exit code pass through.
 
 ## `cmux acp`
 

@@ -6,8 +6,8 @@
 // replaced by acpmux's answer and by the `bookmarks` record another pane's change logs.
 import { useEffect, useSyncExternalStore } from "react";
 
-/// The mux record acpmux logs when a session's marks change; the pane attaches with it.
-export const BOOKMARKS_KIND = "bookmarks";
+/// The mux record acpmux logs when a session's marks change; the pane attaches with it (attachParams.ts).
+export { BOOKMARKS_KIND } from "../attachParams";
 /// The key of the marks this pane kept in localStorage before acpmux kept them.
 export const STORAGE_KEY = "cmux.agentPane.threadBookmarks.v1";
 
@@ -47,6 +47,10 @@ function settle(sessionId: string, list: number[]): void {
     if (on) next.add(seq);
     else next.delete(seq);
   }
+  // The same marks as shown (a chat's first read finding none, most often): the set stays, so no
+  // rail or pin renders again for it, a chat switch's frame included.
+  const was = marks.get(sessionId) ?? NONE;
+  if (was.size === next.size && [...next].every((seq) => was.has(seq))) return;
   marks = new Map(marks).set(sessionId, next);
   emit();
 }

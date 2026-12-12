@@ -1,0 +1,308 @@
+# The Cloud machine channel's journey verdict and its rollback to the last proven build, called twice by
+# cmux-machine-channel.yml for each feat-cmux-next push whose run points the channel: phase baseline while the commit
+# builds (scripts/cmux-next/cloud-journey-ci.sh JOURNEY_PHASE=baseline on staging, the channel's previous build),
+# and phase after once point-x86_64 has moved the channel (JOURNEY_PHASE=after, its "Cloud journey
+# verdict": pass, red, regressed, not-run). Phase after then settles the channel with the signing key:
+#   pass      the channel's signed file is copied to cmux-tui/channels/cloud-machine-proven.json, the last proven
+#             build;
+#   regressed (a step green on the baseline is red now, and not capacity: cloud-journey.ts capacityOnly) the
+#             channel moves back to that proven build (scripts/ci/cmux-machine-channel.py rollback: its own commit
+#             and URLs, retold one second past this commit's commit time, so the forward-only channel and the
+#             machines' updaters take it); cmux-tui-artifacts.yml's later fat point (point-machine-channel) then finds the
+#             channel newer and keeps it, and the next push moves it forward again.
+# Any other verdict, or a channel that names another commit by then (a newer push judges itself), changes
+# nothing. A delivery step, not a gate: continue-on-error keeps every job out of the caller's result.
+name: Cloud machine channel journey
+
+on:
+  workflow_call:
+    inputs:
+      phase:
+        description: baseline (before the channel moves) or after (the verdict and the settle)
+        required: true
+        type: string
+    # Named, not inherited, so the CI cache's R2 write keys never reach these jobs
+    # (tests/test_ci_pull_request_caches_are_read_only.py). A secret of a job's own environment wins over these.
+    secrets:
+      CMUX_DOGFOOD_STACK_EMAIL:
+        required: false
+      CMUX_DOGFOOD_STACK_PASSWORD:
+        required: false
+      CF_R2_ACCESS_KEY_ID:
+        required: false
+      CF_R2_SECRET_ACCESS_KEY:
+        required: false
+      CF_R2_ACCOUNT_ID:
+        required: false
+      CMUX_WEB_OTA_SIGNING_KEY:
+        required: false
+      CMUX_WEB_OTA_PQ_SIGNING_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  machine-channel-journey-baseline:
+    name: Cloud machine channel journey (baseline)
+    if: inputs.phase == 'baseline'
+    continue-on-error: true
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
+    # The baseline is the channel's current build on staging, the same for every push until a point moves the channel.
+    # With cancel-in-progress each feat-cmux-next push cancelled the last push's baseline about 1 min in (~1.1k
+    # runner-min/day thrown away, NOW ci_minutes top_cancelled_after_start 11-29), so almost no run kept one and its
+    # verdict could only be red, never regressed. Now a started baseline finishes (GitHub keeps one running and
+    # replaces the pending one, which costs nothing), and a push whose channel build already has a baseline from this
+    # UTC hour reuses it from the cache instead of running the journey again. Leo, 2026-11-27: "de facto, im asking
+    # for 99% fewer minutes of ci time, period."
+    # NO_RUN_CANCEL (cmux-machine-channel.yml point-x86_64): no group per ref. This job is called by the channel run,
+    # and a pending job GitHub replaced for a newer push cancelled the caller's whole run, its builds mid-compile
+    # included. The hourly cache above is what keeps baselines few.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # The journey's deadline, from the job's own start: 13 of its 15 min. cloud-journey-ci.sh stops each run before
+      # it and retries only when another run fits, so a slow staging create ends red with its verdict for
+      # machine-channel-settle instead of a 15 min timeout kill with none (12 of these on 2026-11-28/29, e.g. run
+      # 46186513387: a staging retry started at minute 7 and was cancelled mid-journey).
+      - name: Set the journey's deadline
+        run: echo "JOURNEY_DEADLINE_EPOCH=$(( $(date +%s) + 13 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/cmux-next
+            scripts/ci
+            Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
+            Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
+            tests/fixtures/model-stub
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        continue-on-error: true
+        run: bash scripts/ci/ensure-openssl-pq.sh
+      # The build the baseline measures: the commit the channel names now. Unread, the key is empty and the journey
+      # runs as before, with nothing cached.
+      - name: The channel's build, the baseline's key
+        id: channel
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 60 -o "$RUNNER_TEMP/channel.json" "https://files.cmux.com/cmux-tui/channels/cloud-machine.json?journey=$GITHUB_RUN_ID"
+          commit="$(python3 scripts/cmux-next/web-ota-pointer.py verify --pointer "$RUNNER_TEMP/channel.json" \
+            --keys Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json \
+            --purpose cmux-cloud-machine-update --channel cloud-machine --allow-expired | python3 -c 'import json, sys; print(json.load(sys.stdin)["commit"])')"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          echo "key=machine-channel-journey-baseline-$commit-$(date -u +%Y%m%d%H)" >> "$GITHUB_OUTPUT"
+      - name: A baseline of this build from this hour
+        id: reuse
+        if: steps.channel.outputs.key != ''
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
+          key: ${{ steps.channel.outputs.key }}
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: steps.reuse.outputs.cache-hit != 'true'
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.reuse.outputs.cache-hit != 'true'
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Cloud journey (staging), the channel's previous build
+        if: steps.reuse.outputs.cache-hit != 'true'
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          JOURNEY_MODEL: stub
+          JOURNEY_PHASE: baseline
+          TARGET: staging
+        run: bash scripts/cmux-next/cloud-journey-ci.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: machine-channel-journey-baseline
+          path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
+          if-no-files-found: ignore
+          retention-days: 1  # retention-class: handoff
+      # Only a baseline with no failed step is kept: a red one (a staging capacity miss) would hide a regression,
+      # and so a rollback, from every push for the rest of the hour; the next push runs it again instead.
+      - name: Is this baseline green
+        id: green
+        if: steps.channel.outputs.key != '' && steps.reuse.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          f="$RUNNER_TEMP/cloud-journey/baseline-test-team/journey.json"
+          [[ -s "$f" ]] || exit 0
+          python3 -I -c 'import json, sys; s = json.load(open(sys.argv[1])).get("steps") or []; sys.exit(0 if s and all(x.get("status") != "fail" for x in s) else 1)' "$f" \
+            && echo "keep=true" >> "$GITHUB_OUTPUT" || true
+      - name: Keep this baseline for the hour's later pushes
+        # Only a feat-cmux-next push's baseline is read again (by that hour's later pushes); a lane ref's copy is not.
+        if: steps.green.outputs.keep == 'true' && github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ${{ runner.temp }}/cloud-journey/baseline-test-team/journey.json
+          key: ${{ steps.channel.outputs.key }}
+
+  machine-channel-journey:
+    name: Cloud machine channel journey (verdict)
+    if: inputs.phase == 'after'
+    continue-on-error: true
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    environment:
+      name: cmux-next-vm-image-dev
+      deployment: false
+    # No group per ref (NO_RUN_CANCEL, see the baseline): a run whose channel names another commit stops at the
+    # channel step, so only the run that moved the channel journeys.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.journey.outputs.verdict }}
+      commit: ${{ steps.channel.outputs.commit }}
+    steps:
+      # The journey's deadline, from the job's own start: 13 of its 15 min. cloud-journey-ci.sh stops each run before
+      # it and retries only when another run fits, so a slow staging create ends red with its verdict for
+      # machine-channel-settle instead of a 15 min timeout kill with none (12 of these on 2026-11-28/29, e.g. run
+      # 46186513387: a staging retry started at minute 7 and was cancelled mid-journey).
+      - name: Set the journey's deadline
+        run: echo "JOURNEY_DEADLINE_EPOCH=$(( $(date +%s) + 13 * 60 ))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/cmux-next
+            scripts/ci
+            Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
+            Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources
+            tests/fixtures/model-stub
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
+      - name: The commit the channel names
+        id: channel
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 60 -o "$RUNNER_TEMP/channel.json" "https://files.cmux.com/cmux-tui/channels/cloud-machine.json?journey=$GITHUB_RUN_ID"
+          commit="$(python3 scripts/cmux-next/web-ota-pointer.py verify --pointer "$RUNNER_TEMP/channel.json" \
+            --keys Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json \
+            --purpose cmux-cloud-machine-update --channel cloud-machine --allow-expired | python3 -c 'import json, sys; print(json.load(sys.stdin)["commit"])')"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          [[ "$commit" == "$GITHUB_SHA" ]] || echo "::notice title=Cloud machine journey::the channel names ${commit:0:12}, not this commit; its own run judges it"
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: steps.channel.outputs.commit == github.sha
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.channel.outputs.commit == github.sha
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.channel.outputs.commit == github.sha
+        continue-on-error: true  # no baseline: a red is red, never regressed, so no rollback (cloud-journey-ci.sh)
+        with:
+          name: machine-channel-journey-baseline
+          path: ${{ runner.temp }}/cloud-journey/baseline-test-team
+      - name: Cloud journey (staging), this commit's machine build
+        id: journey
+        if: steps.channel.outputs.commit == github.sha
+        env:
+          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
+          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          JOURNEY_MODEL: stub
+          JOURNEY_PHASE: after
+          TARGET: staging
+        # The verdict is the output; exit 3 (regressed) and 1 (red) are read by machine-channel-settle, not here.
+        run: bash scripts/cmux-next/cloud-journey-ci.sh || true
+
+  machine-channel-settle:
+    environment:
+      name: artifacts
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
+    name: settle the Cloud machine channel on its journey verdict
+    needs: [machine-channel-journey]
+    if: ${{ !cancelled() && inputs.phase == 'after' && needs.machine-channel-journey.outputs.commit == github.sha && (needs.machine-channel-journey.outputs.verdict == 'pass' || needs.machine-channel-journey.outputs.verdict == 'regressed') }}
+    continue-on-error: true
+    # No group per ref (NO_RUN_CANCEL, see the baseline): its one channel write, the rollback, goes through
+    # cmux-machine-channel-point.sh, whose compare-and-swap keeps it apart from every other writer.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 402
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: OpenSSL with ML-DSA-87 (signed update envelopes)
+        # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
+        run: bash scripts/ci/ensure-openssl-pq.sh
+      - name: Record the proven build, or roll the channel back to it
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_SIGNING_KEY }}
+          # ML-DSA-87 partner of the key above (web-ota-pointer.py sign); empty until it is minted.
+          CMUX_PQ_SIGNING_KEY: ${{ secrets.CMUX_WEB_OTA_PQ_SIGNING_KEY }}
+          VERDICT: ${{ needs.machine-channel-journey.outputs.verdict }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/machine-channel-settle"
+          mkdir -p "$dir" && chmod 700 "$dir"
+          keys=Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
+          files=https://files.cmux.com/cmux-tui/channels
+          curl -fsS --retry 3 --max-time 60 -o "$dir/over.json" "$files/cloud-machine.json?settle=$GITHUB_RUN_ID"
+          commit="$(python3 scripts/cmux-next/web-ota-pointer.py verify --pointer "$dir/over.json" --keys "$keys" \
+            --purpose cmux-cloud-machine-update --channel cloud-machine --allow-expired | python3 -c 'import json, sys; print(json.load(sys.stdin)["commit"])')"
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "The channel moved to ${commit:0:12} since the journey; that commit's run settles it."
+            exit 0
+          fi
+          if [[ "$VERDICT" == pass ]]; then
+            python3 scripts/ci/upload-r2-object.py --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+              --cache-control "public, max-age=60, must-revalidate" --file "$dir/over.json" \
+              --key cmux-tui/channels/cloud-machine-proven.json --content-type application/json
+            echo "Cloud machine channel proven at ${GITHUB_SHA:0:12}" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          code="$(curl -sS -o "$dir/proven.json" -w '%{http_code}' --max-time 60 "$files/cloud-machine-proven.json?settle=$GITHUB_RUN_ID" || true)"
+          if [[ "$code" != 200 ]]; then
+            echo "::warning title=Cloud machine channel regressed::no proven build to roll back to yet (HTTP $code); the channel stays on ${GITHUB_SHA:0:12}"
+            exit 0
+          fi
+          python3 scripts/ci/cmux-machine-channel.py rollback --proven "$dir/proven.json" --over "$dir/over.json" \
+            --keys "$keys" --out "$dir/payload.json"
+          scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir"
+          echo "::warning title=Cloud machine channel rolled back::the journey regressed on ${GITHUB_SHA:0:12}; the channel is back on the last proven build"

@@ -354,7 +354,8 @@ def inspector(j, label):
     pq.shot("inspector-after-list")
     j.sim.tap_el(rows[0])
     time.sleep(1.5)
-    out["json"] = (ident(j, "chat.inspector.json").label or "")[:1500]
+    el = ident(j, "chat.inspector.json")  # a UITextView: its text is the value
+    out["json"] = (getattr(el, "value", None) or el.label or "")[:1500]
     pq.shot("inspector-after-json")
     # The Mac's record of the same seq.
     seq = int(out["rows"][0].split("seq ")[-1].split(",")[0]) if "seq " in out["rows"][0] else None
@@ -522,11 +523,12 @@ def chief(j, label):
     # runs the same MessageChiefIntent.perform() from a DEBUG launch argument.
     text = f"Reply with exactly the word CHIEFX{int(time.time()) % 1000} and nothing else."
     j.sim.launch(pq.BUNDLE, args=("-cmux-mobile-run-intent", "message-chief"), env={"CMUX_MOBILE_INTENT_MESSAGE": text})
-    field = j.sim.wait(ident="chief.messageAbout.field", timeout=30)
-    check(field, f"no Message Chief sheet: {labels(j)[:20]}")
+    # No sheet (I37): the Chief opens with the text in its message box.
+    field = j.sim.wait(ident="conversation.composer.text", timeout=30)
+    check(field, f"no Chief message box: {labels(j)[:20]}")
     out["field"] = field.value
-    pq.shot("chief-after-sheet")
-    tap_ident(j, "chief.messageAbout.send", pause=8)
+    pq.shot("chief-after-composer")
+    tap_ident(j, "conversation.composer.send", pause=8)
     pq.shot("chief-after-sent")
     out["chief"] = c.chief_messages(6)
     return out

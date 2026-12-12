@@ -28,13 +28,27 @@ fn call_json(operation: &CStr, request: &Value) -> (i32, Value) {
 }
 
 #[test]
-fn close_toast_asks_an_idle_terminal() {
+fn close_key_closes_a_window_holding_only_its_chief() {
+    let (code, body) = call_json(c"window_close_key", &json!({"key": "tab", "shownIsHome": true}));
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"decision": "closeWindow"}));
+    let (code, body) = call_json(
+        c"window_close_key",
+        &json!({"key": "workspace", "shownIsHome": true, "otherWorkspaces": 1}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"decision": "run"}));
+    assert_eq!(call(c"window_close_key", b"not json").0, ERR_INVALID);
+}
+
+#[test]
+fn close_toast_skips_an_idle_terminal() {
     let (code, body) = call_json(
         c"window_close_toast",
         &json!({"tabs": [{"kind": "browser", "url": "about:blank"}, {"kind": "pty"}]}),
     );
     assert_eq!(code, OK);
-    assert_eq!(body, json!({"decision": "askTerminals", "terminals": [1]}));
+    assert_eq!(body, json!({"decision": "skip"}));
 }
 
 #[test]
@@ -121,6 +135,40 @@ fn tabs_small_rules_answer_over_the_channel() {
         body,
         json!({"chat": {"route": "adopt", "harness": "codex", "session": "s"}, "harness": "codex"})
     );
+    let (_, body) = call_json(
+        c"window_tabs_terminal_chat_toggle",
+        &json!({"chat": true, "agent": "claude", "session": "s", "running": true}),
+    );
+    assert_eq!(body, json!({"route": "toTerminal", "harness": "claude", "session": "s"}));
+    let (_, body) = call_json(
+        c"window_tabs_terminal_chat_toggle",
+        &json!({"chat": true, "agent": "claude", "session": "s"}),
+    );
+    assert_eq!(body, json!({"route": "resumeInTerminal", "harness": "claude", "session": "s"}));
+    // Where nothing can start a terminal, a chat no terminal runs offers no toggle.
+    let (_, body) = call_json(
+        c"window_tabs_terminal_chat_toggle",
+        &json!({"chat": true, "agent": "claude", "session": "s", "cannotStartTerminal": true}),
+    );
+    assert_eq!(body, json!({"route": "noTerminal"}));
+    let (_, body) = call_json(
+        c"window_tabs_terminal_chat_toggle",
+        &json!({"chat": true, "agent": "codex", "session": "s", "now": 1.0,
+                "handOff": {"deadline": 61.0, "tab": "t"}, "handOffOpen": true}),
+    );
+    assert_eq!(body, json!({"route": "handingOff", "tab": "t"}));
+    let (_, body) = call_json(
+        c"window_tabs_terminal_chat_toggle",
+        &json!({"chat": true, "agent": "codex", "session": "s", "busy": true}),
+    );
+    // Mid-turn the chat hands its session to a terminal too: the terminal waits for the turn.
+    assert_eq!(body, json!({"route": "resumeInTerminal", "harness": "codex", "session": "s"}));
+    let (_, body) = call_json(
+        c"window_tabs_terminal_chat_toggle",
+        &json!({"chat": true, "agent": "claude", "session": "s", "busy": true, "now": 999.0,
+                "handOff": {"deadline": 61.0, "tab": "t"}, "handOffOpen": true}),
+    );
+    assert_eq!(body, json!({"route": "handingOff", "tab": "t"}));
     let (_, body) = call_json(c"window_tabs_duplicate", &json!({"tabs": [{"localPage": true}]}));
     assert_eq!(body, json!({"actions": null}));
     let (_, body) = call_json(c"window_tabs_by_number", &json!({"number": 9, "count": 4}));
@@ -174,6 +222,10 @@ fn panes_terminal_tables_answer_over_the_channel() {
     assert_eq!(body, json!({"kind": "timed out"}));
     let (_, body) = call_json(c"window_panes_shell_quote", &json!({"text": "it's"}));
     assert_eq!(body, json!({"text": "'it'\\''s'"}));
+    let (_, body) = call_json(c"window_panes_go_to_directory", &json!({"text": "~/a b"}));
+    assert_eq!(body, json!({"text": "\u{15}cd -- ~/'a b'\r"}));
+    let (_, body) = call_json(c"window_panes_go_to_directory", &json!({"text": " "}));
+    assert_eq!(body, json!({"text": null}));
     assert_eq!(call(c"window_tabs_nope", b"{}").0, ERR_INVALID);
     assert_eq!(call(c"window_panes_split", b"[").0, ERR_INVALID);
 }
@@ -298,7 +350,7 @@ fn chat_column_reads_a_lone_chat_that_docks() {
 }
 
 #[test]
-fn chat_column_sends_the_docks_new_tab_to_the_strip_and_refuses_a_tool() {
+fn chat_column_sends_the_docks_new_tab_to_the_strip_and_takes_a_tool() {
     let (code, body) = call_json(
         c"window_chat_column",
         &json!({"pane": "chat", "columns": [{"panes": ["chat"], "dock": {"role": "agentChat"}}, {"panes": ["page"]}],
@@ -311,7 +363,7 @@ fn chat_column_sends_the_docks_new_tab_to_the_strip_and_refuses_a_tool() {
     assert_eq!(body["pagePick"], json!("page"));
     assert_eq!(body["chatDock"], json!(true));
     assert_eq!(body["splitsDown"], json!(true));
-    assert_eq!(body["refusesMove"], json!(true));
+    assert_eq!(body["refusesMove"], json!(false));
     assert_eq!(body["chatDockTop"], json!("chat"));
 }
 
@@ -597,6 +649,67 @@ fn notifications_last_prompt_mute_and_banners() {
 }
 
 #[test]
+fn notifications_decide_an_arrival() {
+    let (code, body) = call_json(
+        c"window_notifications_decide",
+        &json!({
+            "prefs": {"dismissal": "click", "sound": "Glass", "dockBounce": "once",
+                      "sounds": {"volume": 0.5, "workspaces": {"ws_1": {"sound": "Frog", "volume": 0.4}}}},
+            "arrival": {"source": "agent", "appActive": false, "soundEvent": "needsInput",
+                        "soundScope": {"workspace": "ws_1"}}
+        }),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(
+        body,
+        json!({"acknowledge": false, "attention": true, "alerts": true, "desktop": true,
+               "sound": "Frog", "soundVolume": 0.2, "soundEvent": "needsInput",
+               "soundLevel": "workspace:ws_1", "timeout": null, "bounce": "once"})
+    );
+    let (code, _) = call_json(c"window_notifications_decide", &json!({"prefs": {}}));
+    assert_ne!(code, OK, "an arrival is required");
+}
+
+#[test]
+fn notifications_clears_table_and_sound_cooldown() {
+    let (code, body) = call_json(c"window_notifications_clears_table", &json!({}));
+    assert_eq!(code, OK);
+    assert_eq!(body["focus"], json!(["focus", "click", "keystroke", "open"]));
+    assert_eq!(body["never"], json!([]));
+    let (_, body) = call_json(
+        c"window_notifications_sound_admit",
+        &json!({"event": "finished", "nowMs": 100, "cooldownMs": 1500}),
+    );
+    assert_eq!(body, json!({"admitted": true, "last": {"atMs": 100, "urgency": 1}}));
+    let (_, body) = call_json(
+        c"window_notifications_sound_admit",
+        &json!({"last": {"atMs": 100, "urgency": 1}, "event": "bell", "nowMs": 300, "cooldownMs": 1500}),
+    );
+    assert_eq!(body, json!({"admitted": false}));
+}
+
+#[test]
+fn notifications_sound_choice_and_event() {
+    let (code, body) = call_json(
+        c"window_notifications_sound_choice",
+        &json!({"sounds": {"volume": 0.5, "groups": {"Ops": {"sound": "Tink"}}}, "event": "finished",
+                "scope": {"groups": [{"id": "g1", "name": "Ops"}]}, "fallback": "Glass"}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"choice": {"name": "Tink", "volume": 0.5, "level": "group:Ops"}}));
+    let (_, body) = call_json(
+        c"window_notifications_sound_choice",
+        &json!({"event": "bell", "fallback": "none"}),
+    );
+    assert_eq!(body, json!({"choice": null}));
+    let (_, body) = call_json(
+        c"window_notifications_sound_event",
+        &json!({"source": "cli", "level": "warning"}),
+    );
+    assert_eq!(body, json!({"event": "needsInput"}));
+}
+
+#[test]
 fn history_actions_and_layout_undo() {
     let (code, body) = call_json(c"window_history_actions", &json!({}));
     assert_eq!(code, OK);
@@ -610,6 +723,41 @@ fn history_actions_and_layout_undo() {
         &json!({"confirmationRequired": true, "revision": 8}),
     );
     assert_eq!(body, json!({"pending": 8, "closesPanes": 1}));
+}
+
+#[test]
+fn screen_share_routes_only_the_explicit_machine_and_current_chat() {
+    let device = "550e8400-e29b-41d4-a716-446655440000";
+    let mut facts = json!({
+        "machineId": "studio", "kind": "remote", "authenticatedDeviceId": device,
+        "device": {"id": device, "platform": "macos", "online": true}
+    });
+    let (code, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(code, 0);
+    assert_eq!(body, json!({"decision": "viewDevice", "deviceId": device}));
+    facts["authenticatedDeviceId"] = json!("removed");
+    let (_, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(body, json!({"decision": "refuse", "reason": "noDevice"}));
+    facts["kind"] = json!("local");
+    facts["chat"] = json!({"expectedSessionId": "a", "sessionId": "a", "peer": "studio"});
+    let (_, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(body, json!({"decision": "refuse", "reason": "unresolvedChatHost"}));
+    facts["chat"] = json!({"expectedSessionId": "a", "sessionId": "b"});
+    let (_, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(body, json!({"decision": "refuse", "reason": "noMachine"}));
+    facts["chat"] = json!({"expectedSessionId": "a", "sessionId": "a", "hostKind": "local", "localSummaryCurrent": true});
+    let (_, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(body, json!({"decision": "shareLocal"}));
+    facts["kind"] = json!("cloud");
+    facts["chat"] = Value::Null;
+    let (_, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(body, json!({"decision": "cloudDesktop", "machineId": "studio"}));
+    facts["chat"] = json!({"expectedSessionId": "a", "sessionId": "a", "host": "registry:studio", "registryHost": "registry:studio"});
+    let (_, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(body, json!({"decision": "cloudDesktop", "machineId": "studio"}));
+    facts["chat"]["host"] = json!("registry:another-machine");
+    let (_, body) = call_json(c"window_remote_screen_share", &facts);
+    assert_eq!(body, json!({"decision": "refuse", "reason": "unresolvedChatHost"}));
 }
 
 #[test]
@@ -716,4 +864,505 @@ fn remote_connect_step_opens_recovery_for_the_current_attempt_only() {
         &json!({"failureAttempt": 1, "currentAttempt": 2, "hasWindow": true}),
     );
     assert_eq!(body["recovery"], json!(false));
+}
+
+#[test]
+fn toggle_terminal_and_chat_places_answer_over_the_channel() {
+    let screen = "> fix the bug\n\n⏺ Done.\n\n> add a test\n\n⏺ Added.\n> ";
+    let prompts = json!(["fix the bug", "add a test"]);
+    let (_, body) = call_json(
+        c"window_tabs_terminal_place",
+        &json!({"prompts": prompts, "at": 1, "screen": screen, "columns": 80}),
+    );
+    assert_eq!(body, json!({"place": "row", "row": 4}));
+    let (_, body) =
+        call_json(c"window_tabs_terminal_place", &json!({"prompts": prompts, "screen": screen}));
+    assert_eq!(body, json!({"place": "latest"}));
+    let (_, body) = call_json(
+        c"window_tabs_chat_place",
+        &json!({"prompts": prompts, "screen": screen, "columns": 80, "top": 2}),
+    );
+    assert_eq!(body, json!({"place": "turn", "index": 0}));
+    let (_, body) = call_json(
+        c"window_tabs_chat_place",
+        &json!({"prompts": prompts, "screen": screen, "top": 2, "atBottom": true}),
+    );
+    assert_eq!(body, json!({"place": "latest"}));
+}
+
+#[test]
+fn toggle_terminal_and_chat_drafts_answer_over_the_channel() {
+    let typed: Vec<u8> = b"sent\rship it".to_vec();
+    let (code, body) = call_json(
+        c"window_tabs_draft_to_chat",
+        &json!({"typed": typed, "screen": "│ > ship it │\n", "composerEmpty": true}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"draft": "carry", "text": "ship it", "erase": 7}));
+    let (_, body) = call_json(
+        c"window_tabs_draft_to_chat",
+        &json!({"typed": typed, "screen": "│ > ship it │"}),
+    );
+    assert_eq!(body, json!({"draft": "none"}));
+    let (code, body) = call_json(
+        c"window_tabs_draft_to_terminal",
+        &json!({"chat": "add a test", "typed": [], "screen": "│ >  │"}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"draft": "paste", "text": "add a test"}));
+    let (_, body) = call_json(
+        c"window_tabs_draft_to_terminal",
+        &json!({"chat": "add a test", "typed": b"mine".to_vec(), "screen": "│ > mine │"}),
+    );
+    assert_eq!(body, json!({"draft": "none"}));
+}
+
+#[test]
+fn toggle_terminal_and_chat_approval_answers_over_the_channel() {
+    let screen = " Bash command\n   touch /tmp/x\n Do you want to proceed?\n ❯ 1. Yes\n   2. No (esc)\n\n Esc to cancel";
+    let (code, body) = call_json(c"window_tabs_terminal_approval", &json!({"screen": screen}));
+    assert_eq!(code, OK);
+    assert_eq!(body["approval"]["question"], "Do you want to proceed?");
+    let id = body["approval"]["id"].as_str().expect("an id").to_owned();
+    assert_eq!(id.len(), 16);
+    assert_eq!(body["approval"]["command"], "touch /tmp/x");
+    assert_eq!(
+        body["approval"]["options"],
+        json!([
+            {"key": 1, "label": "Yes", "hint": null, "kind": "allow_once", "selected": true},
+            {"key": 2, "label": "No", "hint": "esc", "kind": "reject_once", "selected": false},
+        ])
+    );
+    let (_, body) = call_json(c"window_tabs_terminal_approval", &json!({"screen": "❯ "}));
+    assert_eq!(body, json!({"approval": null}));
+    let answer = json!({"screen": screen, "key": 2, "label": "No", "id": id});
+    let (_, body) = call_json(c"window_tabs_terminal_approval_keys", &answer);
+    assert_eq!(body, json!({"keys": ["down", "enter"]}));
+    let stale = json!({"screen": "❯ ", "key": 2, "label": "No", "id": id});
+    let (_, body) = call_json(c"window_tabs_terminal_approval_keys", &stale);
+    assert_eq!(body, json!({"keys": null}));
+}
+
+#[test]
+fn restore_order_makes_the_front_window_now_and_the_others_later() {
+    let (code, body) = call_json(
+        c"window_restore_order",
+        &json!({"windows": [
+            {"id": "front", "open": true, "made": true},
+            {"id": "closed", "open": false, "made": false},
+            {"id": "second", "open": true, "made": false},
+            {"id": "third", "open": true, "made": false}
+        ], "adopted": "front"}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"front": "front", "later": ["second", "third"]}));
+}
+
+/// cmuxterm-hq#12660: the app's facts after the live tree applied, the snapshot's standing back.
+#[test]
+fn launch_snapshot_verdict_names_another_sessions_snapshot_stale() {
+    let other = json!({"snapshotSession": "4cd043ac", "liveSession": "9e1f", "shown": "home-a",
+                       "listed": ["home-a"], "live": []});
+    assert_eq!(
+        call_json(c"window_launch_snapshot_verdict", &other),
+        (OK, json!({"verdict": "otherSession"}))
+    );
+    let gone = json!({"snapshotSession": "s1", "liveSession": "s1", "shown": "w1", "listed": ["w1"], "live": []});
+    assert_eq!(
+        call_json(c"window_launch_snapshot_verdict", &gone).1,
+        json!({"verdict": "unknownWorkspaces"})
+    );
+    let own = json!({"snapshotSession": "s1", "liveSession": "s1", "shown": "w1", "listed": ["w1"], "live": ["w1"]});
+    assert_eq!(call_json(c"window_launch_snapshot_verdict", &own).1, json!({"verdict": "current"}));
+    assert_eq!(call(c"window_launch_snapshot_verdict", b"[").0, ERR_INVALID);
+}
+
+/// cmuxterm-hq#12660: the registry id this home recorded, read through the one Rust reader.
+#[test]
+fn launch_current_registry_reads_this_homes_file() {
+    let root = std::env::temp_dir().join(format!("ffi-launch-registry-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("cmux-next")).expect("temporary folder");
+    std::fs::write(root.join("cmux-next/launch-snapshot-registry.cmux-app"), "9e1f\n")
+        .expect("write");
+    let request = json!({"appSupport": root.to_string_lossy(), "session": "cmux-app"});
+    assert_eq!(
+        call_json(c"window_launch_current_registry", &request),
+        (OK, json!({"registryId": "9e1f"}))
+    );
+    let other = json!({"appSupport": root.to_string_lossy(), "session": "cmux-app-other"});
+    assert_eq!(call_json(c"window_launch_current_registry", &other).1, json!({"registryId": null}));
+    assert_eq!(call(c"window_launch_current_registry", b"{}").0, ERR_INVALID);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Leo ask-b7aac8d3f9: a relaunch lands on the last workspace and tab, a first launch on Home.
+#[test]
+fn launch_landing_reopens_the_last_workspace_and_tab() {
+    let kept = json!({"last": {"kind": "workspace", "workspace": "w2", "pane": "p1", "tab": "t3"},
+                      "workspaceLive": true, "tab": "ended"});
+    assert_eq!(
+        call_json(c"window_launch_landing", &kept),
+        (OK, json!({"kind": "workspace", "workspace": "w2", "pane": "p1", "tab": "t3"}))
+    );
+    assert_eq!(
+        call_json(c"window_launch_landing", &json!({})).1,
+        json!({"kind": "home", "why": "firstLaunch"})
+    );
+    assert_eq!(
+        call_json(c"window_launch_landing", &json!({"last": {"kind": "home"}})).1,
+        json!({"kind": "home", "why": "lastWasHome"})
+    );
+    assert_eq!(call(c"window_launch_landing", b"[").0, ERR_INVALID);
+}
+
+/// A Home landing that waits for Home's workspace lands in the saved front window, not the active one.
+#[test]
+fn launch_pending_home_waits_then_lands_in_the_front_window() {
+    let waits =
+        json!({"window": "front", "active": "second", "windowOpen": true, "homeReady": false});
+    assert_eq!(call_json(c"window_launch_pending_home", &waits), (OK, json!({"step": "wait"})));
+    let ready =
+        json!({"window": "front", "active": "second", "windowOpen": true, "homeReady": true});
+    assert_eq!(
+        call_json(c"window_launch_pending_home", &ready).1,
+        json!({"step": "land", "window": "front"})
+    );
+    let moved = json!({"window": "front", "windowOpen": true, "homeReady": true, "moved": true});
+    assert_eq!(call_json(c"window_launch_pending_home", &moved).1, json!({"step": "stop"}));
+    assert_eq!(call(c"window_launch_pending_home", b"[").0, ERR_INVALID);
+}
+
+/// Open in Editor: the table the app reads, and the pick with the person's `editor.default`.
+#[test]
+fn editors_table_and_pick_answer_the_app() {
+    let (code, body) = call_json(c"window_editors_table", &json!({}));
+    assert_eq!(code, OK);
+    let first = &body["editors"][0];
+    assert_eq!(first["id"], "vscode");
+    assert_eq!(first["bundleIds"][0], "com.microsoft.VSCode");
+    assert_eq!(first["remoteScheme"], "vscode");
+    assert_eq!(
+        call_json(
+            c"window_editors_pick",
+            &json!({"installed": ["zed", "vscode"], "configured": "zed"})
+        ),
+        (OK, json!({"default": "zed", "ordered": ["zed", "vscode"]}))
+    );
+    assert_eq!(
+        call_json(
+            c"window_editors_pick",
+            &json!({"installed": ["zed", "vscode"], "configured": null})
+        ),
+        (OK, json!({"default": "vscode", "ordered": ["vscode", "zed"]}))
+    );
+    assert_eq!(
+        call_json(c"window_editors_pick", &json!({"installed": [], "configured": "nova"})),
+        (OK, json!({"default": null, "ordered": []}))
+    );
+}
+
+/// Leo ask-b7aac8d3f9: a fresh launch lands on Home, a New Tab workspace when no saved window is open, and waits
+/// while Home is not ensured yet. A Home the tree lists counts when `ensure_home` named none (dev build
+/// itp-setting-58).
+#[test]
+fn launch_fresh_landing_answers_home_new_tab_or_wait() {
+    let empty = json!({"emptyTree": true, "homeEnsured": true});
+    assert_eq!(call_json(c"window_launch_fresh_landing", &empty), (OK, json!({"kind": "home"})));
+    let listed = json!({"emptyTree": true, "homeListed": true});
+    assert_eq!(call_json(c"window_launch_fresh_landing", &listed), (OK, json!({"kind": "home"})));
+    let none_open = json!({"noSavedWindowOpen": true, "homeEnsured": true});
+    assert_eq!(call_json(c"window_launch_fresh_landing", &none_open).1, json!({"kind": "newTab"}));
+    let waiting = json!({"emptyTree": true, "homeNotEnsuredYet": true});
+    assert_eq!(
+        call_json(c"window_launch_fresh_landing", &waiting).1,
+        json!({"kind": "waitForHome"})
+    );
+    assert_eq!(call(c"window_launch_fresh_landing", b"[").0, ERR_INVALID);
+}
+
+/// Review F1 of #46087: once the person left the restored place, coming back before Home is listed lands nothing.
+#[test]
+fn launch_pending_home_stays_dropped_once_the_person_left() {
+    let back = json!({
+        "window": "front", "active": "front", "windowOpen": true, "homeReady": true,
+        "moved": false, "movedSinceRestore": true
+    });
+    assert_eq!(call_json(c"window_launch_pending_home", &back), (OK, json!({"step": "stop"})));
+}
+
+/// A banner names where it came from and says the message as plain text (`banner::content`).
+#[test]
+fn notifications_banner_names_the_tab_and_cleans_the_body() {
+    let (code, body) = call_json(
+        c"window_notifications_banner",
+        &json!({"headline": "Fix login needs input", "body": "Run the **tests**?",
+                "workspace": "api", "tab": "Fix login", "host": "cmux-mini-3"}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(
+        body,
+        json!({"title": "api › Fix login · cmux-mini-3", "subtitle": "Needs input", "body": "Run the tests?"})
+    );
+    let (_, kept) = call_json(
+        c"window_notifications_banner",
+        &json!({"headline": "Approve?", "body": "**rm**", "plain": false}),
+    );
+    assert_eq!(kept, json!({"title": "Approve?", "subtitle": null, "body": "**rm**"}));
+    assert_eq!(
+        call_json(c"window_notifications_plain_text", &json!({"markdown": "## Done\n\n- *one*"})),
+        (OK, json!({"text": "Done\n• one"}))
+    );
+    assert_eq!(call(c"window_notifications_plain_text", b"{}").0, ERR_INVALID);
+}
+
+/// An OSC 7501 alert finds its record, the newest of the matches (`status_alerts::alert`).
+#[test]
+fn notifications_program_alert_finds_the_record() {
+    let records = json!([
+        {"state": "working", "title": "terraform apply", "updatedSeq": 9},
+        {"state": "blocked", "kind": "permission", "title": "terraform apply", "msg": "Apply 3 changes?", "updatedSeq": 4}
+    ]);
+    let (code, body) = call_json(
+        c"window_notifications_program_alert",
+        &json!({"title": "terraform apply needs approval", "body": "Apply 3 changes?", "level": "warning", "records": records}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(
+        body,
+        json!({"alert": {"index": 1, "reason": "permission", "indicator": "waiting", "kind": "permission"}})
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_program_alert",
+            &json!({"title": "Build finished", "level": "info"})
+        ),
+        (OK, json!({"alert": null}))
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_looks_like_alert",
+            &json!({"title": "cargo failed", "level": "error"})
+        ),
+        (OK, json!({"looksLikeAlert": true}))
+    );
+    let visible =
+        json!({"tabSelected": true, "paneOnScreen": true, "windowShown": true, "appActive": true});
+    assert_eq!(
+        call_json(
+            c"window_notifications_alert_notifies",
+            &json!({"reason": "done", "visibility": visible})
+        ),
+        (OK, json!({"notifies": false}))
+    );
+    assert_eq!(
+        call(c"window_notifications_looks_like_alert", br#"{"title":"x","level":"loud"}"#).0,
+        ERR_INVALID
+    );
+}
+
+/// A status run counts once, only when it was seen busy, and notifies past the minimum when hidden.
+#[test]
+fn notifications_status_runs_finish_once_and_notify_when_long() {
+    let busy = json!({"statuses": [{"workspace": "ws_1", "entries": [{"key": "run:42", "state": "busy", "text": "Tests"}]}]});
+    let (code, body) = call_json(c"window_notifications_status_runs", &busy);
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"finished": [], "running": [{"workspace": "ws_1", "key": "run:42"}]}));
+    let done = json!({"running": body["running"], "statuses": [{"workspace": "ws_1", "entries": [
+        {"key": "run:42", "state": "error", "text": "Tests", "targetTerminal": "term_7", "exitCode": 2, "durationMs": 15000}
+    ]}]});
+    assert_eq!(
+        call_json(c"window_notifications_status_runs", &done).1,
+        json!({"finished": [{"workspace": "ws_1", "key": "run:42", "label": "Tests", "terminal": "term_7",
+                             "succeeded": false, "exitCode": 2, "durationMs": 15000}], "running": []})
+    );
+    assert_eq!(
+        call_json(c"window_notifications_run_notifies", &json!({"durationMs": 15000})),
+        (OK, json!({"notifies": true}))
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_run_notifies",
+            &json!({"durationMs": 9000, "behavior": {"runNotifyMinimumSeconds": 10, "runNotifyWhenVisible": false}})
+        ),
+        (OK, json!({"notifies": false}))
+    );
+}
+
+/// The panel's selection moves within the rows and survives a reload.
+#[test]
+fn notifications_panel_selection_moves_and_reconciles() {
+    assert_eq!(
+        call_json(
+            c"window_notifications_panel_move",
+            &json!({"selected": null, "offset": -1, "rows": ["a", "b"]})
+        ),
+        (OK, json!({"selected": "b"}))
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_panel_move",
+            &json!({"selected": "a", "offset": 1, "rows": []})
+        ),
+        (OK, json!({"selected": null}))
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_panel_reconcile",
+            &json!({"selected": "b", "old": ["a", "b", "c"], "new": ["a", "c"]})
+        ),
+        (OK, json!({"selected": "c"}))
+    );
+    // The ops misc answers still reach it.
+    assert_eq!(call_json(c"window_notifications_last_prompt", &json!({"prompts": []})).0, OK);
+}
+
+#[test]
+fn notification_settings_parse_into_preferences_and_diagnostics() {
+    let (status, body) = call_json(
+        c"window_notifications_settings_parse",
+        &json!({"root": {
+            "notifications": {
+                "dismissal": "click", "timeoutSeconds": 0, "dockBadge": "yes",
+                "quietHours": {"start": "22:00", "end": "07:30"},
+                "mutedWorkspaces": ["ws_1"],
+                "sources": {"cli": {"color": "#f80", "desktop": false}},
+                "sounds": {"volume": 0.5, "workspaces": {"ws_1": "none", "ws_2": 3}},
+            },
+            "feed": {"mirrorNotifications": {"terminal": "title"}},
+        }}),
+    );
+    assert_eq!(status, OK);
+    let prefs = &body["prefs"];
+    assert_eq!(prefs["dismissal"], "click");
+    assert_eq!(prefs["timeoutSeconds"], 1.0);
+    assert_eq!(prefs["dockBadge"], true);
+    assert_eq!(prefs["quietHours"], json!({"start": 1320, "end": 450}));
+    assert_eq!(prefs["mutedWorkspaces"], json!(["ws_1"]));
+    assert_eq!(
+        prefs["sources"]["cli"],
+        json!({"color": {"hex": 0xFF8800, "alpha": 1.0}, "desktop": false})
+    );
+    assert_eq!(prefs["sounds"]["volume"], 0.5);
+    assert_eq!(prefs["sounds"]["workspaces"], json!({"ws_1": {"sound": "none", "events": {}}}));
+    assert_eq!(
+        prefs["feedMirror"],
+        json!({"agents": true, "terminal": "title", "agentPermissionPrompts": false})
+    );
+    assert_eq!(
+        body["diagnostics"],
+        json!([
+            {"kind": "invalidValue", "path": "notifications.timeoutSeconds", "message": "clamped to 1.0...86400.0"},
+            {"kind": "invalidValue", "path": "notifications.dockBadge", "message": "expected true or false"},
+            {"kind": "invalidValue", "path": "notifications.sounds.workspaces.ws_2",
+             "message": "expected a sound name or {\"sound\", \"volume\", \"events\"}"},
+        ])
+    );
+    // No root: the defaults, no diagnostic.
+    let (status, body) = call_json(c"window_notifications_settings_parse", &json!({}));
+    assert_eq!(status, OK);
+    assert_eq!(body["prefs"]["toastStyle"], "standard");
+    assert_eq!(body["prefs"]["quietHours"], Value::Null);
+    assert_eq!(body["diagnostics"], json!([]));
+}
+
+#[test]
+fn a_sound_rule_parses_with_its_problems() {
+    assert_eq!(
+        call_json(c"window_notifications_sound_rule_parse", &json!({"value": "Glass"})),
+        (OK, json!({"rule": {"sound": "Glass", "events": {}}, "problems": [], "accepts": true}))
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_sound_rule_parse",
+            &json!({"value": {"volume": 2, "events": {"bell": "Tink"}}})
+        ),
+        (
+            OK,
+            json!({
+                "rule": {"volume": 1.0, "events": {"bell": "Tink"}},
+                "problems": ["volume: clamped to 0...1"],
+                "accepts": false,
+            })
+        )
+    );
+    assert_eq!(
+        call_json(c"window_notifications_sound_rule_parse", &json!({"value": 3})),
+        (
+            OK,
+            json!({
+                "rule": null,
+                "problems": ["expected a sound name or {\"sound\", \"volume\", \"events\"}"],
+                "accepts": false,
+            })
+        )
+    );
+    assert_eq!(
+        call_json(c"window_notifications_quiet_minutes", &json!({"text": "07:30"})),
+        (OK, json!({"minutes": 450}))
+    );
+    assert_eq!(
+        call_json(c"window_notifications_quiet_minutes", &json!({"text": "24:00"})),
+        (OK, json!({"minutes": null}))
+    );
+    assert_eq!(call_json(c"window_notifications_quiet_minutes", &json!({})).0, ERR_INVALID);
+}
+
+#[test]
+fn a_remote_workspace_reads_its_qualified_and_legacy_keys() {
+    let qualified = "machine:bGFi:workspace:d3NfbGFi";
+    assert_eq!(
+        call_json(
+            c"window_notifications_workspace_key",
+            &json!({"machine": "lab", "workspace": "ws_lab", "localMachine": "local",
+                    "keys": ["ws_lab"], "ruleKeys": ["ws_lab"]})
+        ),
+        (
+            OK,
+            json!({
+                "settingsKey": qualified,
+                "qualified": qualified,
+                "mutes": true,
+                "legacyRemoteKey": "ws_lab",
+                "ruleKey": "ws_lab",
+            })
+        )
+    );
+    // A workspace on this Mac holds the id: the bare key stays local.
+    assert_eq!(
+        call_json(
+            c"window_notifications_workspace_key",
+            &json!({"machine": "lab", "workspace": "ws_lab", "localMachine": "local",
+                    "keys": ["ws_lab"], "ruleKeys": ["ws_lab"], "localIds": ["ws_lab"]})
+        ),
+        (
+            OK,
+            json!({
+                "settingsKey": qualified,
+                "qualified": qualified,
+                "mutes": false,
+                "legacyRemoteKey": null,
+                "ruleKey": qualified,
+            })
+        )
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_workspace_ids",
+            &json!({"machine": "lab", "localMachine": "local",
+                    "keys": [qualified, "ws_bare", "ws_local", "machine:b3RoZXI=:workspace:d3M="],
+                    "localIds": ["ws_local"]})
+        ),
+        (OK, json!({"ids": ["ws_bare", "ws_lab"]}))
+    );
+    assert_eq!(
+        call_json(
+            c"window_notifications_workspace_ids",
+            &json!({"machine": "local", "localMachine": "local", "keys": ["ws_1"]})
+        ),
+        (OK, json!({"ids": ["ws_1"]}))
+    );
+    assert_eq!(
+        call_json(c"window_notifications_workspace_key", &json!({"machine": "lab"})).0,
+        ERR_INVALID
+    );
 }

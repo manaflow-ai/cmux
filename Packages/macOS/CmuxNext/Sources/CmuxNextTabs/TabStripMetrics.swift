@@ -46,6 +46,25 @@ public struct TabStripMetrics: Equatable, Sendable {
     public var badgeSize: CGFloat
     /// How a hovered tab's x takes its status's slot.
     public var hoverCloseSwap: TabHoverCloseSwap = .crossFade
+    /// The theme's close button colors (`appearance.tabClose.*`); unset is today's.
+    public var closeColors = ThemeFlourishes.TabClose()
+    /// How a busy tab with unread output draws; nil follows `TabTunables.busyUnreadMark`.
+    public var busyUnreadMark: TabBusyUnreadMark?
+    /// Where a titled tab's trailing status mark sits; nil follows `TabTunables.statusMarkPlacement`.
+    public var statusMarkPlacement: TabStatusMarkPlacement?
+    /// What gives way when a titled tab's trailing marks leave its title fewer than `titleMinCharacters` (Leo
+    /// 2026-11-27: "ok why dont your tabs have any names/letters showing up? that intentional?"). The default
+    /// moves the marks onto the icon, as an untitled tab draws them, so the title keeps the room.
+    public var crowdedMarks: TabCrowdedMarks = .onIcon
+    /// Characters of title a crowded tab must show, or it shows none (never a sliver beside the icon).
+    public var titleMinCharacters: CGFloat = 3
+    /// `experiments.agentBadges`: an agent chat tab's count pill and its reserved slot (TabCell+CountPill). Read
+    /// with the tokens, so a change relays the strip out (`startObservingTokens`).
+    public var agentBadges: AgentBadgesExperiment = .off
+    /// `experiments.terminalAgentMark` (off by default): a terminal agent's tab draws its mark on the soft rounded
+    /// square (`TabIcon.terminalAgentMark`); off, it draws the bare mark as a GUI agent chat does. Read with the tokens,
+    /// so flipping the switch redraws the strip live.
+    public var terminalAgentMarks = false
 
     public var stripHeight: CGFloat
     public var tabHeight: CGFloat
@@ -62,12 +81,19 @@ public struct TabStripMetrics: Equatable, Sendable {
     /// Every pill's corner radius (`Metrics.tabCornerRadius`): concentric with the card
     /// corner the strip sits in; the strip's + and a tab's hover card share it.
     public var cornerRadius: CGFloat
-    /// The radius of a fill (the close button's hover and pressed fill, a badge's
-    /// fill, a group chip) at `rect` inside a tab pill at `pill`: concentric with the
-    /// pill (``cornerRadius`` less the fill's inset from the pill's nearer top or bottom
-    /// edge, `ConcentricCorners`), at most half the fill's shorter side. A rounded rect,
-    /// not Chrome's circle; the default 16 pt close button in a 24 pt, 8 pt pill is
-    /// Helium's 4 pt (`TabCloseButton` `kCornerRadius`).
+    /// The x's hover and pressed plate's corner: the button's proportional continuous corner
+    /// (`Metrics.buttonCornerRadius(proportionalTo:)`, matching workspace row close buttons), unless tuned or set.
+    public var closeCornerRadius: CGFloat
+    /// The side of the x's hover plate: matches `closeButtonSize` (the workspace row control square).
+    public var closePlateSide: CGFloat
+
+    /// Where a click or hover counts as on the x drawn at `drawn`: the button square itself when at least
+    /// Apple's 20 x 20 pt target (matching `SidebarIconButton`), expanded symmetrically to 20 x 20 pt on
+    /// smaller densities.
+    public func closeHitRect(_ drawn: CGRect) -> CGRect {
+        drawn.insetBy(dx: -max(0, (20 - drawn.width) / 2), dy: -max(0, (20 - drawn.height) / 2))
+    }
+
     public func nestedCornerRadius(_ rect: CGRect, in pill: CGRect) -> CGFloat {
         let corners = Metrics.corners
         let inset = max(0, min(rect.minY - pill.minY, pill.maxY - rect.maxY))
@@ -81,7 +107,7 @@ public struct TabStripMetrics: Equatable, Sendable {
     /// Horizontal padding inside the pill.
     public var groupChipPadding: CGFloat
     public var groupChipHeight: CGFloat
-    /// Diameter of the chip of an unnamed, expanded group.
+    /// Side of the rounded square chip of an unnamed, expanded group.
     public var groupChipDotSize: CGFloat
     /// Longer names are faded out.
     public var groupChipMaxNameWidth: CGFloat
@@ -111,11 +137,28 @@ public struct TabStripMetrics: Equatable, Sendable {
 
     /// Title room a crowded tab keeps beyond ``faviconCloseWidth``: about four characters of its title,
     /// faded, at rest (Lawrence msg 19596: 26 tabs showed "…" alone, "not very helpful"). The default
-    /// minimum tab width is the sum (`MetricTunables.tabMinInactiveWidth`).
-    public static let crowdedTitleRoom: CGFloat = 24
+    /// minimum tab width is the sum (`MetricTunables.tabMinInactiveWidth`). 32 at Default, not 24 (Leo 2026-11-27, ask
+    /// ask-3729c9c563: "why dont your tabs have any names/letters showing up?"): the x (hover) and a status mark (a working
+    /// agent) each take the trailing slot, so the room left must pass ``titleFloor(fontSize:)``, which hides a sliver.
+    public static let crowdedTitleRoomAtDefault: CGFloat = 32
+
+    /// ``crowdedTitleRoomAtDefault`` at this density (Default's times its factor, as every size), and never less than the
+    /// icon-to-title gap and ``titleFloor(fontSize:)``: a flat 32 left Comfortable's hovered tab 24.5 pt beside the x,
+    /// under its 26 pt floor, so the title went blank on hover (Lucas 2026-12-03).
+    public var crowdedTitleRoom: CGFloat
+
+    /// The narrowest title a tab shows (`TabCell.layoutParts`): ``titleMinCharacters`` at `fontSize`, at least
+    /// ``titleMinVisibleWidth``. Less room hides the title: the icon alone, never a sliver.
+    public func titleFloor(fontSize: CGFloat) -> CGFloat {
+        Self.titleFloor(fontSize: fontSize, minVisibleWidth: titleMinVisibleWidth, characters: titleMinCharacters)
+    }
+
+    static func titleFloor(fontSize: CGFloat, minVisibleWidth: CGFloat, characters: CGFloat) -> CGFloat {
+        max(minVisibleWidth, ceil(fontSize * 0.55 * characters))
+    }
 
     /// The default narrowest inactive tab: the favicon, the close button and ``crowdedTitleRoom``.
-    public var crowdedMinimumWidth: CGFloat { faviconCloseWidth + Self.crowdedTitleRoom }
+    public var crowdedMinimumWidth: CGFloat { faviconCloseWidth + crowdedTitleRoom }
 
     /// Vertical inset of tabs inside the strip.
     public var stripVerticalPadding: CGFloat { max(0, (stripHeight - tabHeight) / 2) }
@@ -124,6 +167,13 @@ public struct TabStripMetrics: Equatable, Sendable {
     /// pane padding): tabs sit with equal gaps above (from the pane cell's
     /// top) and below (to the content border), `PaneChromeMetrics`.
     public var stripTopOutset: CGFloat = 0
+
+    /// The gap before the first pill and after the last one (``stripHorizontalPadding``) on `scale`'s pixel grid,
+    /// snapped down as the pill's top is (`tabTop`), so the two are the same to the pixel at 1x and at 2x.
+    public func endGap(scale: CGFloat) -> CGFloat {
+        let pixels = max(scale, 1)
+        return (stripHorizontalPadding * pixels + 0.0001).rounded(.down) / pixels
+    }
 
     /// The tabs' top in a strip `height` points tall, on `scale`'s pixel grid.
     public func tabTop(stripHeight height: CGFloat, scale: CGFloat) -> CGFloat {
@@ -148,7 +198,7 @@ public struct TabStripMetrics: Equatable, Sendable {
         pinnedGroupGap = TabTunables.pinnedGroupGap.value
         contentLeadingInset = Metrics.tabContentLeadingInset
         contentTrailingInset = TabTunables.contentTrailingInset.value
-        iconSize = Metrics.iconSize
+        iconSize = Metrics.tabIconSize
         closeButtonSize = TabTunables.closeButtonSize.value
         closeGlyphSize = TabTunables.closeGlyphSize.value
         iconTitleSpacing = TabTunables.iconTitleSpacing.value
@@ -160,11 +210,21 @@ public struct TabStripMetrics: Equatable, Sendable {
         // passes the active one.
         let activeFloor = 2 * Metrics.tabBackgroundInset + contentLeadingInset + iconSize + titleCloseSpacing + closeButtonSize
             + contentTrailingInset
+        titleMinVisibleWidth = TabTunables.titleMinVisibleWidth.value
+        let densityRoom = Self.crowdedTitleRoomAtDefault * (Metrics.densityToken("densityScale") ?? Metrics.scale(1))
+        // A point over the floor: the cell snaps the icon and the x to pixels, which can take up to a point from the title.
+        let floorRoom = iconTitleSpacing + Self.titleFloor(fontSize: Typography.tabTitle.pointSize, minVisibleWidth: titleMinVisibleWidth,
+                                                           characters: titleMinCharacters) + 1
+        crowdedTitleRoom = max(densityRoom, floorRoom).rounded(.up)
         overflow = DesignSettings.shared.tabOverflow
         switch overflow {
         case .shrink:
-            // A larger inactive minimum (a user's) raises the active one, never the other way round.
-            minInactiveTabWidth = min(Metrics.tabMinInactiveWidth, maxTabWidth)
+            // Unset, the inactive minimum is `crowdedMinimumWidth` at this density's parts, not the tunable's
+            // compact/comfortable pair: Default (level 0.5, #37274) draws Comfortable's 16 pt favicon, where the
+            // pair's 73 left 23 of the crowded title room's 24. A larger inactive minimum (a user's) raises the active
+            // one, never the other way round.
+            let inactiveMinimum = MetricTunables.tabMinInactiveWidth.explicitValue ?? activeFloor + crowdedTitleRoom
+            minInactiveTabWidth = min(inactiveMinimum, maxTabWidth)
             minActiveTabWidth = min(max(Metrics.tabMinActiveWidth, activeFloor, minInactiveTabWidth), maxTabWidth)
         case .scroll:
             // Scrolling tabs: every unpinned tab stays this wide, then the strip scrolls.
@@ -172,21 +232,33 @@ public struct TabStripMetrics: Equatable, Sendable {
             minInactiveTabWidth = minActiveTabWidth
         }
         closeMinContentsWidth = TabTunables.closeMinContentsWidth.value
-        titleMinVisibleWidth = TabTunables.titleMinVisibleWidth.value
         stripHeight = Metrics.tabStripHeight
         tabHeight = Metrics.tabHeight
-        // The first and last pills keep the gap above them to the strip's ends (the chrome line).
-        stripHorizontalPadding = Metrics.paneChromeInset
+        // The first and last pills keep one gap to the strip's ends at every density (`Metrics.tabStripEndGap`).
+        stripHorizontalPadding = Metrics.tabStripEndGap
         stripTopOutset = Metrics.stripTopOutset
-        newTabButtonWidth = Metrics.controlHeight
+        // The tab bar controls' one square, a tab tall (`Metrics.tabBarControlSide`), as the pane's ⋮ and tools beside it.
+        newTabButtonWidth = Metrics.tabBarControlSide
         scrollFadeWidth = TabTunables.scrollFadeWidth.value
         tabBackgroundInset = Metrics.tabBackgroundInset
         tearOffDistance = TabTunables.tearOffDistance.value
-        cornerRadius = Metrics.tabCornerRadius
+        // `appearance.tabShape` rounded: a capsule, half the tab's height (block keeps the tab's corner).
+        cornerRadius = DesignSettings.shared.tabShape.fillCornerRadius(Metrics.tabCornerRadius, height: Metrics.tabHeight,
+                                                                       tabHeight: Metrics.tabHeight)
+        // Match the sidebar workspace row's close button: the button square is the hover plate, with its proportional corner.
+        closePlateSide = closeButtonSize
+        if BrowserChromeTuning.override(.closeCorner) != nil || Metrics.densityToken("tabCloseCornerRadius") != nil {
+            closeCornerRadius = BrowserChromeTuning.value(.closeCorner)
+        } else {
+            closeCornerRadius = Metrics.buttonCornerRadius(proportionalTo: closePlateSide)
+        }
         groupChipOuterInset = Metrics.space1
         groupChipPadding = TabTunables.groupChipPadding.value
         groupChipHeight = max(Metrics.space6, Metrics.tabHeight - 2 * Metrics.space2)
-        groupChipDotSize = Metrics.space5 - Metrics.space1
+        // Even integer side (~60% of tab height across all densities: 14 / 16 / 18 / 20 / 22 pt) so the
+        // unnamed group chip reads as a clean rounded square with exact integer margins above and below.
+        let squareSide = min(groupChipHeight, Metrics.space6 + Metrics.space1)
+        groupChipDotSize = max(Metrics.space5, (squareSide / 2).rounded() * 2)
         groupChipMaxNameWidth = (Metrics.tabMaxWidth / 2).rounded()
         groupChipCountSpacing = Metrics.space2
         groupUnderlineHeight = TabTunables.groupUnderlineHeight.value
@@ -194,8 +266,42 @@ public struct TabStripMetrics: Equatable, Sendable {
         separatorHeight = TabTunables.separatorHeight.value
         separatorOpacity = TabTunables.separatorOpacity.value
         showsPinnedDivider = TabTunables.pinnedDivider.value
+        closeColors = DesignSettings.shared.flourishes.tabClose
+        agentBadges = DesignSettings.shared.agentBadges
+        terminalAgentMarks = DesignSettings.shared.terminalAgentMarks
     }
 
     /// Token-derived metrics for the current density.
     public static var standard: TabStripMetrics { TabStripMetrics() }
+
+    /// Corner radius of an unnamed expanded group chip (a rounded square, never a circle).
+    /// Follows Helium's 8-on-28 proportional square curve and respects smaller user corner radii.
+    public static func groupSquareCornerRadius(side: CGFloat) -> CGFloat {
+        let cap = ((side * 8 / 28) * 2).rounded() / 2
+        return min(Metrics.buttonCornerRadius(proportionalTo: side), cap)
+    }
+}
+
+extension TabStripMetrics {
+    /// Where a titled tab's status mark sits: ``statusMarkPlacement``, else the Debug tunable.
+    var resolvedStatusMarkPlacement: TabStatusMarkPlacement { statusMarkPlacement ?? TabTunables.statusMarkPlacement.value }
+
+    /// The status slot's center in a pill `pillWidth` wide (ask-a8b97f1201, "the spacing is off"): the x's own
+    /// center, or the icon's center mirrored at the trailing end, never nearer the end than the x's.
+    func statusSlotMidX(pillWidth: CGFloat, placement: TabStatusMarkPlacement) -> CGFloat {
+        let closeMidX = pillWidth - contentTrailingInset - closeButtonSize / 2
+        guard placement != .closeSlot else { return closeMidX }
+        return min(closeMidX, pillWidth - contentLeadingInset - iconSize / 2)
+    }
+}
+
+/// What gives way when a crowded titled tab's trailing marks (its status, machine, profile, presence, audio and count
+/// marks) leave its title less than ``TabStripMetrics/titleMinCharacters``.
+public enum TabCrowdedMarks: String, CaseIterable, Sendable {
+    /// The marks keep the trailing cluster and the title hides (the icon and its marks only).
+    case trailing
+    /// The marks draw on the icon, as an untitled tab's do, and the title takes their room.
+    case onIcon
+    /// The badges beside the status hide; the status keeps its trailing slot.
+    case dropBadges
 }

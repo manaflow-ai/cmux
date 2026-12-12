@@ -11,7 +11,7 @@ public import Foundation
 /// unchanged, so that the risk tier grades this trust decision on its own.
 ///
 /// The members of AcpmuxEnvironment.swift it uses are named `AcpmuxEnvironment.<member>`, so the
-/// defaults guard (scripts/ci/defaults_guard.py), which follows same-file names and `Type.member`
+/// defaults snapshot (scripts/ci/defaults_guard.py), which follows same-file names and `Type.member`
 /// references, still tracks them as dependencies of `resolve`.
 nonisolated extension AcpmuxEnvironment {
     /// Resolves the environment of `build` (nil: no build, the shared home),
@@ -60,37 +60,61 @@ nonisolated extension AcpmuxEnvironment {
             ?? executableCandidates(bundledBinDirectory: bundledBinDirectory, environment: environment, userHome: userHome)
             .first(where: { isExecutable($0.path) }) else { return nil }
         if let teamIdentifier, !isTrustedExecutable(executable, teamIdentifier) { return nil }
-        let root = AcpmuxEnvironment.testRoot(environment) ?? AcpmuxEnvironment.sharedRoot(userHome: userHome)
-        let ownHome = build?.acpmuxHome(root: root) ?? root
-        let home: URL
-        let customHome = environment["ACPMUX_HOME"].flatMap { $0.isEmpty ? nil : $0 }
-            .flatMap { AcpmuxEnvironment.inheritsAnotherBuildsHome($0, ownHome: ownHome, root: root) ? nil : $0 }
-        if let customHome {
-            home = URL(fileURLWithPath: customHome, isDirectory: true)
-        } else {
-            home = ownHome
-        }
+        let route = AcpmuxEnvironment.resolveRoute(build: build, environment: environment, userHome: userHome, uid: uid)
+        let (home, socket) = (route.home, route.socket)
         // A test process never reaches the person's own daemons (AcpmuxEnvironment+TestGuard.swift).
         if let personsHome, Self.isPersonsAcpmuxHome(home, personsHome: personsHome) {
             Self.refuseInTest()
             return nil
         }
-        let configured = customHome == nil ? nil : environment["ACPMUX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
-        let socket = AcpmuxEnvironment.socketPath(configured: configured, home: home, uid: uid)
-        var childEnvironment = ["ACPMUX_HOME": home.path, "ACPMUX_SOCKET": socket, "ACPMUX_LOCAL_ROUTER": "1",
+        var childEnvironment = ["ACPMUX_HOME": home.path, "ACPMUX_SOCKET": socket,
                                 "ACPMUX_SECRET_TOOLS": "1"]
         childEnvironment.merge(launchEnvironment) { _, new in new }
-        for key in AcpmuxEnvironment.agentLaunchKeys {
+        for key in AcpmuxEnvironment.agentLaunchKeys + AcpmuxEnvironment.traceKeys {
             if let value = environment[key], !value.isEmpty { childEnvironment[key] = value }
         }
-        if let cli = bundledBinDirectory?.appendingPathComponent("cmux").path, isExecutable(cli) {
+        // A DEV build's own settings file and host budget (BuildStatePaths): acpmux reads them, and a
+        // signed acpmux gets no other inherited variable.
+        childEnvironment.merge(BuildStatePaths.childEnvironment(from: environment)) { _, file in file }
+        if let cli = bundledBinDirectory?.appending(path: "cmux", directoryHint: .notDirectory).path, isExecutable(cli) {
             childEnvironment["CMUX_BUNDLED_CLI_PATH"] = cli
         }
         return AcpmuxEnvironment(
             executable: executable, home: home, socketPath: socket,
-            daemonArguments: ownHome == root ? [] : ["--listen", "127.0.0.1:0"], childEnvironment: childEnvironment,
+            daemonArguments: route.isolatedBuild ? ["--listen", "127.0.0.1:0"] : [], childEnvironment: childEnvironment,
             passesPersonKeyAtSpawn: teamIdentifier == nil
         )
+    }
+
+    /// Gives the terminal daemon the app's custom ACP route so its message pump reaches the chats the app starts.
+    /// With the usual build home, the daemon launcher already has the build identity and fixed-home fallback.
+    public static func daemonRouteEnvironment(
+        build: BuildIdentity,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        userHome: URL = FileManager.default.homeDirectoryForCurrentUser,
+        uid: UInt32 = getuid()
+    ) -> [String: String] {
+        let route = resolveRoute(build: build, environment: environment, userHome: userHome, uid: uid)
+        guard route.overridesDefault else { return [:] }
+        if let personsHome = AcpmuxEnvironment.testProcessPersonsHome, Self.isPersonsAcpmuxHome(route.home, personsHome: personsHome) {
+            Self.refuseInTest()
+            return [:]
+        }
+        return ["ACPMUX_HOME": route.home.path, "ACPMUX_SOCKET": route.socket]
+    }
+
+    private static func resolveRoute(
+        build: BuildIdentity?, environment: [String: String], userHome: URL, uid: UInt32
+    ) -> (home: URL, socket: String, isolatedBuild: Bool, overridesDefault: Bool) {
+        let testRoot = AcpmuxEnvironment.testRoot(environment)
+        let root = testRoot ?? AcpmuxEnvironment.sharedRoot(userHome: userHome)
+        let ownHome = build?.acpmuxHome(root: root) ?? root
+        let customHome = environment["ACPMUX_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+            .flatMap { AcpmuxEnvironment.inheritsAnotherBuildsHome($0, ownHome: ownHome, root: root) ? nil : $0 }
+        let home = customHome.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? ownHome
+        let configured = customHome == nil ? nil : environment["ACPMUX_SOCKET"].flatMap { $0.isEmpty ? nil : $0 }
+        let socket = AcpmuxEnvironment.socketPath(configured: configured, home: home, uid: uid)
+        return (home, socket, ownHome != root, customHome != nil || testRoot != nil)
     }
 
     /// The usual install directories, searched after `PATH`. The pane names
@@ -104,10 +128,12 @@ nonisolated extension AcpmuxEnvironment {
         if let bundled = bundledBinDirectory { directories.append(bundled.path) }
         directories += (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         directories += installDirectories.map { directory in
-            directory.hasPrefix("~/") ? userHome.appendingPathComponent(String(directory.dropFirst(2))).path : directory
+            directory.hasPrefix("~/")
+                ? userHome.appending(path: String(directory.dropFirst(2)), directoryHint: .isDirectory).path
+                : directory
         }
         var seen: Set<String> = []
         return directories.filter { !$0.isEmpty && seen.insert($0).inserted }
-            .map { URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("acpmux") }
+            .map { URL(fileURLWithPath: $0, isDirectory: true).appending(path: "acpmux", directoryHint: .notDirectory) }
     }
 }

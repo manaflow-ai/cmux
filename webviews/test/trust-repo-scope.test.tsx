@@ -5,6 +5,7 @@
 // forgets the answer where it was made.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -37,13 +38,9 @@ type TrustSource = import("../src/agent-session/acpmux/folderTrust").TrustSource
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
-afterAll(() => {
+afterAll(async () => {
   act(() => root.unmount());
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 const repoRoot = "/Users/you/Projects/atlas-web";
@@ -169,9 +166,9 @@ test("the question names the repo, says what trusting allows and what Not now me
   expect(detail).toContain("run commands and edit files");
   expect(detail).toContain("all its worktrees");
   expect(detail).toContain("hooks, MCP servers and settings");
-  expect(detail).toContain("Not now: Claude Code won't run here");
-  // The common case first and marked primary.
-  expect(buttons()).toEqual(["Trust repo", "Only this folder", "Not now"]);
+  expect(detail).not.toContain("Not now:");
+  // Negative action leads, positive actions trail with the common case primary (Surface.Actions).
+  expect(buttons()).toEqual(["Not now", "Only this folder", "Trust repo"]);
   expect(host.querySelector("button.acpmux-trust-ask-primary")!.textContent).toBe("Trust repo");
   await act(async () => (host.querySelector("button.acpmux-trust-ask-primary") as HTMLButtonElement).click());
   expect(trustedRepo).toBe(1);
@@ -179,10 +176,10 @@ test("the question names the repo, says what trusting allows and what Not now me
 
 test("the repository's own folder has no separate Only this folder; a plain folder has Trust folder", async () => {
   await render({ cwd: repoRoot, repo: { root: repoRoot, worktree: false }, state: "ask" });
-  expect(buttons()).toEqual(["Trust repo", "Not now"]);
+  expect(buttons()).toEqual(["Not now", "Trust repo"]);
   await render({ cwd: "/Users/you/Downloads/thing", state: "ask" });
   expect(host.querySelector(".acpmux-trust-ask-text")!.textContent).toBe("Trust thing?");
-  expect(buttons()).toEqual(["Trust folder", "Not now"]);
+  expect(buttons()).toEqual(["Not now", "Trust folder"]);
 });
 
 test("a worktree answered by its repository keeps Trust and Undo after Not now", async () => {
@@ -209,7 +206,7 @@ test("a worktree answered by its repository keeps Trust and Undo after Not now",
   expect(host.querySelector(".acpmux-trust-ask-text")!.textContent).toBe(
     "Not trusted: Claude Code won't run in the atlas-web repo",
   );
-  expect(buttons()).toEqual(["Trust repo", "Undo"]);
+  expect(buttons()).toEqual(["Undo", "Trust repo"]);
   await act(async () => (host.querySelector(".acpmux-trust-ask-primary") as HTMLButtonElement).click());
   expect(trustRepo).toBe(1);
 });
@@ -224,13 +221,13 @@ test("after Not now, Trust records where that answer lives: the repository only 
     { cwd: inWorktree, repo: { root: repoRoot, worktree: true }, via: worktree, state: "decided", level: "untrusted" },
     ...handlers,
   );
-  expect(buttons()).toEqual(["Trust folder", "Undo"]);
+  expect(buttons()).toEqual(["Undo", "Trust folder"]);
   await act(async () => (host.querySelector(".acpmux-trust-ask-primary") as HTMLButtonElement).click());
   await render(
     { cwd: worktree, repo: { root: repoRoot, worktree: true }, state: "decided", level: "untrusted" },
     ...handlers,
   );
-  expect(buttons()).toEqual(["Trust folder", "Undo"]);
+  expect(buttons()).toEqual(["Undo", "Trust folder"]);
   await act(async () => (host.querySelector(".acpmux-trust-ask-primary") as HTMLButtonElement).click());
   expect(counts).toEqual({ repo: 0, folder: 2 });
 });

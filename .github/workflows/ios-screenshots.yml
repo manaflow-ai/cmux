@@ -54,13 +54,13 @@ on:
         default: false
         type: boolean
       runner:
-        description: "macOS runner (auto follows MACOS_RUNNER_IOS; owned takes an owned Mac with an iOS simulator runtime, capture-only)"
+        description: "Legacy input for dispatch compatibility. The fleet controller places screenshot jobs automatically."
         required: false
         default: "auto"
         type: choice
         options:
           - auto
-          - blacksmith-6vcpu-macos-26
+          - cmux-mac
           - owned
 # Capture-only needs nothing beyond reading the repository: checkout runs with
 # persist-credentials disabled, and artifact uploads use the runner's artifact
@@ -76,8 +76,8 @@ permissions:
   contents: read
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh).
-  BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   resolve-ref:
@@ -85,97 +85,8 @@ jobs:
     with:
       ref: ${{ inputs.ref }}
 
-  runner:
-    # The macOS pool the capture runs on: MACOS_RUNNER_IOS, or on a direct
-    # capture-only dispatch with `runner: owned`, an owned Mac with an iOS
-    # 26.x simulator runtime (scripts/ci/ios_runner_pool.py). `auto` never
-    # reads the queue here: release.yml calls this workflow with only
-    # `contents: read`, and a job asking for `actions: read` would fail the
-    # release at parse time (#12149). A release call and an App Store upload
-    # always keep MACOS_RUNNER_IOS. A capture an owned Mac leaves queued or
-    # refuses is re-run by ci-owned-pool-rescue.yml on retry_runs_on.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux_4) }}
-    timeout-minutes: 5
-    outputs:
-      label: ${{ steps.pool.outputs.label }}
-      runs_on: ${{ steps.pool.outputs.runs_on }}
-      retry_runs_on: ${{ steps.pool.outputs.retry_runs_on }}
-    steps:
-      - name: Checkout pool helper
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          sparse-checkout: |
-            scripts/ci/ios_runner_pool.py
-            scripts/ci/e2e_runner_pool.py
-            scripts/ci/pr_runner_pool.py
-            scripts/ci/github_spend.py
-            scripts/ci/simple_pool_picker.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Pick the macOS pool
-        id: pool
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          REQUESTED_RUNNER: ${{ inputs.runner }}
-          RUNNER_VARIABLE: ${{ vars.MACOS_RUNNER_IOS }}
-          IOS_OWNED: ${{ vars.CI_IOS_OWNED }}
-          POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
-          OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          PR_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_PR }}
-          UPLOAD: ${{ inputs.upload }}
-          # A called workflow reports its caller's workflow_ref.
-          CALLED: ${{ !contains(github.workflow_ref, '/.github/workflows/ios-screenshots.yml@') }}
-        run: |
-          set -euo pipefail
-          route="$(python3 scripts/ci/ios_runner_pool.py \
-            --lane screenshots \
-            --requested "$REQUESTED_RUNNER" \
-            --variable "$RUNNER_VARIABLE" \
-            --ios-owned "$IOS_OWNED" \
-            --owned "$POOL_OWNED" \
-            --owned-slots "$OWNED_SLOTS" \
-            --pr-xcode-app "$PR_XCODE_APP" \
-            --upload "$UPLOAD" \
-            --called "$CALLED")"
-          echo "$route" >> "$GITHUB_OUTPUT"
-          echo "$route"
-
-      # ci-owned-pool-rescue.yml watches a run with this marker and re-runs a
-      # job an owned Mac leaves queued or refuses. Fail-safe: without it the
-      # run is only not watched.
-      - name: Mark a run on a persistent macOS pool
-        id: marker
-        if: ${{ steps.pool.outputs.persistent == 'true' && github.run_attempt == 1 }}
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          marker="$RUNNER_TEMP/macos-pool-persistent.json"
-          echo '{}' > "$marker"
-          echo "path=$marker" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the persistent pool marker
-        if: ${{ steps.marker.outputs.path != '' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.pool.outputs.jobs }}-${{ steps.pool.outputs.label }}
-          path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
-
-      # The simulator jobs the run will hold, for the janitor's glaeda-ios-sim
-      # count (queue_janitor.capability_marker), before those jobs exist.
-      - name: Upload the simulator capacity marker
-        if: ${{ steps.marker.outputs.path != '' && steps.pool.outputs.sim_jobs != '0' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.pool.outputs.sim_jobs }}-glaeda-ios-sim
-          path: ${{ steps.marker.outputs.path }}
-          retention-days: 1
-
   screenshots:
-    needs: [resolve-ref, runner]
+    needs: [resolve-ref]
     # Off by default: the capture ran the legacy app's snapshot UI test
     # (cmuxUITests/SnapshotUITests), which was deleted with that app. The
     # rewritten app (ios/CmuxiOS) has no snapshot test yet; see
@@ -185,7 +96,9 @@ jobs:
     # Same lane as the iOS simulator tests: screenshots run inside the Simulator,
     # not as a foregrounded Mac app, so the Blacksmith foreground limitation does
     # not apply.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on) }}
+    # CI v2 (RFD 0106 steps 8/9): the job names what it needs, one simulator, 6 cores and 16 GiB, and its own
+    # per-run label; the CI controller grants an owned Mac with that much free a one-job runner carrying it.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
     # Nine localized languages are captured serially on each required device
     # class. Keep enough budget for cold Xcode builds plus the frame lane on
     # shared macOS runners, where simulator resets can be slow.
@@ -194,13 +107,6 @@ jobs:
     # the release environment (main and v* tags). Capture-only runs, including
     # the call from release.yml, enter no environment and read no secret.
     environment: ${{ github.event_name == 'workflow_dispatch' && inputs.upload && 'release' || '' }}
-    env:
-      # An owned Mac's label (glaeda-<class>-xcode-<version>) names the
-      # pull-request lane's Xcode pin, so take that Xcode there, as
-      # compile admission does; a re-run on Blacksmith keeps it, so a product built
-      # on the mini still matches its consumer. Elsewhere select-ci-xcode.sh
-      # keeps its pool default.
-      CMUX_CI_XCODE_APP: ${{ startsWith(needs.runner.outputs.label, 'glaeda-') && vars.CMUX_CI_XCODE_APP_PR || '' }}
     steps:
       - name: Guard trusted upload ref
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload && (inputs.ref != '' || github.ref != 'refs/heads/main') }}
@@ -209,7 +115,7 @@ jobs:
           exit 1
 
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.resolve-ref.outputs.sha }}
           persist-credentials: false
@@ -295,13 +201,17 @@ jobs:
           # Use the Homebrew fastlane (ships its own Ruby) instead of bundler:
           # macOS system Ruby is 2.6 but fastlane needs >= 3.0, so `bundle install`
           # against system Ruby can't resolve. This matches the local dev setup.
+          # Homebrew only for a user who owns it: fleet Macs run CI as separate users, and a job's user may
+          # not own /opt/homebrew (tests/test_ci_workflow_fleet_mac_brew.py). Another user gets a named red.
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }  # this user owns Homebrew (GitHub-hosted: yes)
+          need() { echo "::error::no $1 on this host, and Homebrew did not install it for this runner user ($(id -un)): install $1 on the host [cmux-ci machine: tool-missing $1]"; exit 1; }
           if ! command -v fastlane >/dev/null 2>&1; then
-            brew install fastlane
+            brew_own && brew install fastlane || need fastlane
           fi
           # frameit AND the bezel-less iPad compositor (compose_ipad.py) use
           # imagemagick. No Pillow / other deps needed.
           if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
-            brew install imagemagick
+            brew_own && brew install imagemagick || need imagemagick
           fi
           fastlane --version
 
@@ -342,7 +252,7 @@ jobs:
           name: ios-appstore-raw-captures
           path: ios/fastlane/raw-screenshot-captures
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 3  # retention-class: report
 
       - name: Upload screenshots artifact
         if: ${{ always() }}
@@ -351,7 +261,7 @@ jobs:
           name: ios-appstore-screenshots
           path: ios/fastlane/screenshots
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 3  # retention-class: report
 
       - name: Materialize App Store Connect API key
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload }}

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 import WebKit
 
@@ -32,8 +33,8 @@ enum AgentWorld {
               (WKContentWorld.self as AnyObject).responds(to: make) else {
             return .world(name: name)
         }
-        config.setValue(true, forKey: "allowAccessToClosedShadowRoots")
-        config.setValue(name, forKey: "name")
+        CheckedKVC.set("allowAccessToClosedShadowRoots", to: true, on: config)
+        CheckedKVC.set("name", to: name, on: config)
         guard let world = (WKContentWorld.self as AnyObject).perform(make, with: config)?.takeUnretainedValue() as? WKContentWorld else {
             return .world(name: name)
         }

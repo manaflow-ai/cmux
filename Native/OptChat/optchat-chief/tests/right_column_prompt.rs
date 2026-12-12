@@ -1,12 +1,10 @@
 //! Every subagent shows what it opens in one column right of its chat
 //! (Lawrence 2026-10-18: "always default to a split column to the right (so
 //! it's left and right and easier to manage)"); the Chief opens it in a
-//! workspace and links it (2026-10-31), never makes or
-//! fills sidebar groups on its own (#27712: no topic groups; a subagent joins
-//! only the user's own "Chief agents" group) and pushes straight to
-//! the feature branch ("we don't want to really use [PRs] at all"), and work counts only once
-//! it is on that branch (2026-10-19: every subagent's work must really land
-//! on feat-cmux-next).
+//! workspace and links it (2026-10-31), keeps workspaces ungrouped unless the
+//! user asks for a group (2026-12-03), and lands work only the way the user's
+//! landing rule for the repository says;
+//! until there is one, nothing is pushed (2026-12-03).
 
 use optchat_chief::prompt::{Tools, chief_system_text, subagent_system_text};
 
@@ -37,7 +35,7 @@ fn every_subagent_prompt_keeps_one_column_right_of_the_chat() {
             "{name}: no right-column rule"
         );
         assert!(
-            flat.contains("split --right --viewport-width 0.5"),
+            flat.contains("split --right --fit"),
             "{name}: no way to make the column"
         );
         assert!(
@@ -102,7 +100,11 @@ fn every_chief_prompt_opens_things_in_workspaces_and_links_them() {
 }
 
 #[test]
-fn every_agent_prompt_makes_no_groups_and_pushes_without_pull_requests() {
+fn every_agent_prompt_keeps_workspaces_ungrouped_unless_the_user_asks() {
+    // Lawrence 2026-12-10: Chief does not create a project topic group by
+    // default. An explicit group request still uses the direct workspace-group
+    // tools. Landing is the user's choice, learned once per repository; until
+    // then nothing is pushed.
     for (name, text) in prompts() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
@@ -110,7 +112,6 @@ fn every_agent_prompt_makes_no_groups_and_pushes_without_pull_requests() {
             "{name}: no group rule"
         );
         for topic in [
-            "by its topic",
             "sorted by topic",
             "workspace group create",
             "Agents & routing",
@@ -124,32 +125,41 @@ fn every_agent_prompt_makes_no_groups_and_pushes_without_pull_requests() {
             flat.contains("Never close or rename the user's workspaces"),
             "{name}"
         );
+        assert!(flat.contains("landing rule"), "{name}: no landing rule");
         assert!(
-            flat.contains("no pull requests unless the user asks"),
-            "{name}: no push rule"
+            flat.contains("commit on a work branch and push nothing"),
+            "{name}: pushes before the user chose how work lands"
+        );
+        assert!(
+            !flat.contains("no pull requests unless the user asks"),
+            "{name}: still pushes straight to the branch"
         );
         assert!(flat.contains("never force"), "{name}");
     }
 }
 
-/// #27712: the Chief may ask only for the user's own "Chief agents" group, and the spawn tool
-/// says the host ignores any other `Group:` value and never makes a group.
+/// The default Chief makes no group for its own work (Lawrence 2026-12-05: "as default system
+/// prompt we dont want chief workspace group anymore"): every subagent gets a normal sidebar
+/// workspace, and neither the prompt nor the spawn tool offers the "Chief's workspaces" group or a
+/// `Group:` line. The group stays only for a user who asks (the spawn `sidebar` field says so).
 #[test]
-fn the_chief_asks_only_for_chief_agents() {
+fn the_default_chief_makes_no_group_for_its_own_work() {
     for (name, text) in prompts()
         .into_iter()
         .filter(|(n, _)| n.starts_with("chief"))
     {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(flat.contains("`Group: Chief agents`"), "{name}");
-        assert!(!flat.contains("`Group: <name>`"), "{name}");
+        assert!(!flat.contains("Chief's workspaces"), "{name}");
+        assert!(!flat.contains("`Group: "), "{name}");
+        assert!(flat.contains("Every subagent gets a normal sidebar workspace"), "{name}");
+        assert!(flat.contains("set `chief.subagentSidebar` to `never`"), "{name}");
     }
     let spawn = optchat_chief::prompt::SPAWN_DESCRIPTION;
-    assert!(
-        spawn.contains("any other `Group:` value is ignored"),
-        "{spawn}"
-    );
-    assert!(spawn.contains("none is made"), "{spawn}");
+    assert!(!spawn.contains("Chief's workspaces"), "{spawn}");
+    assert!(spawn.contains("a normal sidebar workspace"), "{spawn}");
+    let sidebar = optchat_chief::prompt::SPAWN_SIDEBAR_DESCRIPTION;
+    assert!(sidebar.starts_with("Leave it out"), "{sidebar}");
+    assert!(sidebar.contains("only when the user asked"), "{sidebar}");
 }
 
 #[test]
@@ -157,8 +167,8 @@ fn every_agent_prompt_counts_work_as_done_only_when_it_landed() {
     for (name, text) in prompts() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("a scratch or work branch is not landed")
-                || flat.contains("a scratch, work or red branch is not landed"),
+            flat.contains("a scratch branch is not landed")
+                || flat.contains("a red branch is not landed"),
             "{name}: no landing rule"
         );
         assert!(

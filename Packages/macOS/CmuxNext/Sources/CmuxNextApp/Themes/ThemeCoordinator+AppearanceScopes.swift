@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextTerminal
 import Foundation
 
 /// Appearance per window, workspace, pane and tab (plans/cmux-next/appearance-scopes-DESIGN.md).
@@ -29,8 +30,8 @@ extension ThemeCoordinator {
     /// The value `target` sets for `property` itself (nil: it inherits).
     func ownValue(_ property: AppearanceProperty, of target: AppearanceTarget) -> String? {
         switch (property, target) {
-        case (.theme, .window(let profile)): return roomTheme(profile)
-        case (.theme, .workspace(let id)): return workspaceTheme(id)
+        case (.theme, .window(let profile)): return theme(.room(profile))
+        case (.theme, .workspace(let id)): return theme(.workspace(id))
         case (.background, .workspace(let id)): return workspaceBackground(id)
         case (.opacity, .workspace(let id)): return workspaceOpacity(id).map { String($0) }
         default: return scopeKey(target).flatMap { appearanceScopes.background(for: "\($0)|\(property.rawValue)") }
@@ -77,8 +78,13 @@ extension ThemeCoordinator {
 
     // MARK: Apply
 
-    /// Gives `pane` its own background, theme, glass tint and the marker tint in effect for it.
-    func applyPaneBackground(_ pane: PaneController) {
+    /// Gives `pane` its own background, theme, glass and marker tint, and, while `waitsForTerminal`, its new terminal's ground (m81).
+    func applyPaneBackground(_ pane: PaneController, waitsForTerminal: Bool? = nil) {
+        let area = pane.view.contentHost, waits = waitsForTerminal ?? (area.waitingGround != nil)
+        defer { area.waitingGround = waits ? TerminalHostView.ground(theme: resolver.resolve(area.themeScope.effectiveSpec)?.config, in: area) : nil }
+        // Its place among its workspace's panes picks its picture of the theme's pane art (`appearance.paneArt.*`).
+        let index = pane.workspace?.workspace.screens.flatMap(\.panes).firstIndex { $0.handle == pane.pane.handle } ?? 0
+        if index != pane.view.backdropState.artIndex { pane.view.backdropState.artIndex = index; pane.view.paintPaneBackdrop() }
         // Nothing stored anywhere below the app: the common case does no work.
         guard !appearanceScopes.backgrounds.isEmpty || pane.view.backdropState.hasOwnValues else { return }
         let own = { (property: AppearanceProperty) in self.ownValue(property, of: .pane(pane)) }
@@ -91,12 +97,12 @@ extension ThemeCoordinator {
         setTheme(of: pane.view.paneScope, to: own(.theme))
     }
 
-    /// A window's own background and glass tint over its room scope (a workspace's own still wins
-    /// while it shows).
-    func applyWindowBackground(_ controller: WindowController) {
+    /// A window's own background and glass tint over its room scope (a workspace's own still wins while it shows);
+    /// `preview` (a picker's highlighted row, `.some(nil)`: Same as App) shows in place of the saved background.
+    func applyWindowBackground(_ controller: WindowController, preview: String?? = nil) {
         let window = AppearanceTarget.window(controller.state.profileID)
         guard let key = scopeKey(window) else { return }
-        let background = appearanceScopes.background(for: "\(key)|background")
+        let background = preview ?? appearanceScopes.background(for: "\(key)|background")
         controller.themeScope.pinBackdrop(WorkspaceBackgroundStore.pin(background, now: Date()))
         controller.themeScope.pinBackdropTint(appearanceScopes.background(for: "\(key)|opacity").flatMap(Double.init))
     }

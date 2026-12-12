@@ -27,7 +27,7 @@ pub(super) fn descriptor() -> Value {
     json!({
         "name": NAME,
         "title": "Show a page in the chat",
-        "description": "Show an HTML page live in the cmux chat, above your answer: a chart, a diagram, a three.js scene or a small interactive tool. Pass one complete, self-contained page in html, with a <title>. Scripts and styles go inline or load from cdn.jsdelivr.net, unpkg.com or cdnjs.cloudflare.com; the page cannot fetch, open frames or submit forms. A page with no CSS already matches the chat: cmux adds a base stylesheet in the chat's light or dark theme, and your own styles override it. Theme variables: colors --cmux-text, --cmux-muted, --cmux-bg, --cmux-card, --cmux-border, --cmux-accent, --cmux-control, --cmux-control-hover; fonts --cmux-font, --cmux-mono; sizes --cmux-size-caption, --cmux-size-detail, --cmux-size-body, --cmux-size-title, --cmux-size-heading; --cmux-radius; spacing --cmux-space-1, --cmux-space-2, --cmux-space-3, --cmux-space-4 (4, 8, 12, 16px). Rely on these instead of hardcoding colors, fonts or sizes. The card takes the page's height, and the user presses Run to start it. The result's id names the page: pass it as id to show a new page in that same card, with the earlier page kept as a previous version.",
+        "description": "Show an HTML page live in the cmux chat, above your answer: a chart, a diagram, a small interactive tool, or action buttons (such as opening a dev build or running a shell command). For a static diagram, chart or formula, a fence in your reply is lighter: the chat draws ```mermaid, ```vega-lite, ```chart (small JSON: type, data, x, y) and $...$ or $$...$$ KaTeX math itself. A deck goes to the slides tool, a document or plan to a .md file opened with open (cmux's Markdown page); the cmux-rich-output skill has the rest. Pass one complete, self-contained page in html, with a <title>. Interactive pages run offline in a sandboxed frame (inline scripts and styles; no remote fetches, frames, or forms). To add buttons that run a local shell command or open a URL/dev build (such as http://localhost:3000 or a local dev-build link), use declarative attributes <button data-cmux-run='...'> (optional data-cmux-cwd='...') or <button data-cmux-open='...'>, or call window.cmux.runCommand(cmd, { cwd }) / window.cmux.openUrl(url) inside a click handler; cmux always confirms the exact command or URL with the user natively before executing. Design like a quiet native macOS app: the chat card already frames the page and ships a complete light/dark base stylesheet, so never wrap the page in a second rounded box, never paint an opaque background on html/body, and never repeat the card title as an <h1>. For action cards, plain semantic HTML (<p class='muted'>...</p><div class='actions'><button class='primary' data-cmux-open='...'>...</button><button data-cmux-run='...'>...</button></div>) needs zero custom CSS. Never use gradients, glows, neon colors, emoji icons, hardcoded dark-navy/white hex backgrounds, or #fff text on --cmux-accent. Theme variables: colors --cmux-text, --cmux-muted, --cmux-bg, --cmux-card, --cmux-surface, --cmux-border, --cmux-accent, --cmux-primary, --cmux-primary-text, --cmux-control, --cmux-control-hover; fonts --cmux-font, --cmux-mono; sizes --cmux-size-caption, --cmux-size-detail, --cmux-size-body, --cmux-size-title, --cmux-size-heading; --cmux-radius; spacing --cmux-space-1, --cmux-space-2, --cmux-space-3, --cmux-space-4 (4, 8, 12, 16px). Rely on these instead of hardcoding colors, fonts or sizes. The card takes the page's height, and the user presses Run to start it. The result's id names the page: pass it as id to show a new page in that same card, with the earlier page kept as a previous version.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": false,
@@ -40,6 +40,30 @@ pub(super) fn descriptor() -> Value {
         },
         "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false},
     })
+}
+
+/// The page payload attached to a code-mode `cmux_exec` call log entry (`shown`) so the chat
+/// transcript can draw the render card above the turn's answer even when `render` ran inside
+/// `cmux_exec` rather than as a top-level MCP tool (matching `acpmux_wrap_up`'s `shown` box).
+pub(super) fn shown(arguments: &Map<String, Value>) -> Option<Value> {
+    let html = arguments
+        .get("html")
+        .and_then(Value::as_str)
+        .filter(|html| !html.trim().is_empty() && html.len() <= MAX_HTML_BYTES)?;
+    let mut map = Map::new();
+    map.insert("html".into(), json!(html));
+    if let Some(title) = arguments
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|title| !title.is_empty() && title.chars().count() <= MAX_TITLE_CHARS)
+    {
+        map.insert("title".into(), json!(title));
+    }
+    if let Some(id) = arguments.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+        map.insert("id".into(), json!(id));
+    }
+    Some(Value::Object(map))
 }
 
 /// The receipt for a page the chat can show, or why it cannot.

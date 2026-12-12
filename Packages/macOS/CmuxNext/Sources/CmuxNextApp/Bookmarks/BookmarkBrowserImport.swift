@@ -44,7 +44,7 @@ struct BookmarkBrowserImport {
     /// readable, blocked by Full Disk Access (Safari), or exported by the
     /// browser itself. Only browsers and enterprise browsers are listed.
     nonisolated static func sources(environment: ImportEnvironment) -> [BrowserSource] {
-        BrowserSourceDetector(environment: environment).detect(ImportBrowser.allCases.filter(\.listsForBookmarks)).compactMap { source in
+        BrowserSourceDetector(environment: environment).detect(ImportBrowser.offered.filter(\.listsForBookmarks)).compactMap { source in
             var source = source
             source.profiles = source.profiles.filter { $0.availability(of: .bookmarks) != .absent }
             return source.profiles.isEmpty ? nil : source
@@ -95,7 +95,7 @@ struct BookmarkBrowserImport {
         var buttons: [CmuxDialogButton] = [.cancel(), CmuxDialogButton(id: "file", title: BookmarkAppStrings.importChooseFile)]
         if !blocked.isEmpty { buttons.append(CmuxDialogButton(id: "privacy", title: BookmarkAppStrings.importOpenPrivacy)) }
         if !readable.isEmpty { buttons.append(CmuxDialogButton(id: "import", title: BookmarkAppStrings.importConfirm, role: .default)) }
-        let spec = CmuxDialogSpec(title: BookmarkAppStrings.importTitle, lines: lines, fields: fields, buttons: buttons,
+        let spec = CmuxDialogSpec(usesTransientMaterial: true, title: BookmarkAppStrings.importTitle, lines: lines, fields: fields, buttons: buttons,
                                   identifier: "cmux.dialog.bookmarks.importBrowser")
         CmuxDialogCenter.shared.present(spec, in: .window(window)) { answer in
             switch answer.button {
@@ -146,8 +146,9 @@ struct BookmarkBrowserImport {
     /// one undo step on `target`'s bookmarks.
     func run(_ profiles: [BrowserSourceProfile], target: String) async -> Outcome {
         var outcome = Outcome()
+        let reader = services.browserDataReader
         for profile in profiles {
-            let read = await Task.detached { () -> [ImportedBookmark]? in try? BrowserImporter.readBookmarks(profile) }.value
+            let read = try? await reader.bookmarks(profile)
             guard let bookmarks = read else {
                 outcome.failed.append(Self.pickerTitle(profile))
                 continue

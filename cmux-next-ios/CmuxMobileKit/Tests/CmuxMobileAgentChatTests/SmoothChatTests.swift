@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import Foundation
@@ -33,6 +34,9 @@ import Testing
         if finished { events.append(.turnResult(turnId: "t\(n)", status: .completed, errorText: nil, at: at)) }
         return events
     }
+
+    /// Every finished turn's "Worked for" open (the transcript's disclosure keys `worked-…`).
+    static let allOpen: (String) -> Bool? = { $0.hasPrefix("worked-") ? true : nil }
 
     // MARK: Coalescing
 
@@ -115,7 +119,7 @@ import Testing
         let changes = Changes()
         changes.watch {
             _ = (store.hasTurns, store.isRunning, store.pendingPermission, store.pendingQuestion, store.firstPrompt,
-                 store.hasAgentEdits, store.runningPlanEntries)
+                 store.hasAgentEdits)
         }
         store.apply(.update(.agentMessageChunk(text: "more", messageId: "m0")))
         await Task.yield()
@@ -145,7 +149,12 @@ import Testing
         let store = AgentChatStore(source: Silent())
         store.apply(.batch((0..<5).flatMap { Self.turn($0, edit: $0 == 4) }))
         let builder = ChatTranscriptBuilder(diffs: ChatDiffCache())
-        let ids = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false).flatMap { $0.rows.map(\.id) }
+        let closed = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false).flatMap { $0.rows.map(\.id) }
+        #expect(Set(closed).count == closed.count)
+        #expect(closed.contains("worked-u-t4") && !closed.contains("e-c4"), "the edit is under its turn's Worked for")
+        // Every Worked for open: the rows under them too.
+        let ids = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false,
+                                folds: Self.allOpen).flatMap { $0.rows.map(\.id) }
         #expect(Set(ids).count == ids.count)
         #expect(ids.first == "session-start")
         #expect(ids.contains("u-t0") && ids.contains("a-t4") && ids.contains("e-c4"))
@@ -191,15 +200,16 @@ import Testing
         store.apply(.batch((0..<3).flatMap { Self.turn($0, edit: $0 == 2) }))
         let cache = ChatDiffCache()
         let builder = ChatTranscriptBuilder(diffs: cache)
-        _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false)
-        // The snippet and the edited-files card: one diff each, still computing.
+        _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false, folds: Self.allOpen)
+        // The snippet (its turn's Worked for open) and the edited-files card: one diff each, still computing.
         #expect(cache.computations == 2)
         await cache.settle()
         for _ in 0..<20 {
-            _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false)
+            _ = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false, folds: Self.allOpen)
         }
         #expect(cache.computations == 2)
-        let rows = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false).last?.rows ?? []
+        let rows = builder.build(turns: store.turns, pendingPermission: nil, askOpen: false, permissionBarHidden: false,
+                                 folds: Self.allOpen).last?.rows ?? []
         let card = rows.first { $0.id == "f-t2" }
         let snippet = rows.first { $0.id == "e-c2" }
         guard case .editedFiles(let changes)? = card?.kind, case .edit(_, let files)? = snippet?.kind else {
@@ -346,6 +356,32 @@ import UIKit
     }
 }
 
+/// An older page landing above the rows shown, while its turns wait for their native rows'
+/// layout (held, #41982), takes the chat's `session-start` row with it: that row is the first
+/// turn's, so it was shown, changed and left out of the new snapshot together. Reconfiguring it
+/// trapped (`NSDiffableDataSourceSnapshot` refuses an id it does not hold); the list now
+/// reconfigures only rows in both snapshots. Found by `chat_scroll_fill_ui`.
+@MainActor
+@Suite struct HeldOlderPageTests {
+    @Test func anOlderPageHeldForLayoutTakesSessionStartWithoutATrap() {
+        let store = AgentChatStore(source: SmoothChatTests.Silent())
+        store.nextFrame = nil
+        store.apply(.earlierHistory(true))
+        store.apply(.batch((30..<40).flatMap { SmoothChatTests.turn($0) }))
+        let list = ChatTranscriptList(store: store, surface: AgentChatSurface())
+        list.collectionView.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        list.boundsMayHaveChanged()
+        list.collectionView.layoutIfNeeded()
+        #expect(list.layout.items.first?.id == "session-start")
+        // The page's rows have no off-main layout yet: its turns are held, `session-start` with them.
+        store.apply(.earlierPage((0..<30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: true))
+        list.reload()
+        list.collectionView.layoutIfNeeded()
+        #expect(store.turns.first?.id == "t0")
+        #expect(!list.layout.items.isEmpty)
+    }
+}
+
 /// A closed chat's transcript lets go of its store and surface: the list's pending
 /// observation (registered with both) holds them only weakly.
 @MainActor
@@ -373,7 +409,7 @@ import UIKit
 }
 
 /// Native answer rows keep what the SwiftUI blocks offered: a heading is a heading to
-/// VoiceOver, and a block's long-press menu can select text, not only copy the whole message.
+/// VoiceOver, and a hold selects text in place, with no long-press menu (Aziz, 2026-12-03).
 @MainActor
 @Suite struct NativeBlockParityTests {
     static let environment = ChatNativeEnvironment(width: 350, category: .large, wrapCode: false)
@@ -397,10 +433,56 @@ import UIKit
         #expect(!Self.traits(try Self.cell(.paragraph("Ship it."))).contains { $0.contains(.header) })
     }
 
-    @Test func aBlocksMenuOffersSelectText() throws {
-        let titles = ChatNativeRowCell.messageMenu { "Ship it." }.compactMap { ($0 as? UIAction)?.title }
-        #expect(titles.contains("Select Text"))
-        #expect(titles.contains("Copy"))
+    /// No transcript row lifts into a menu on a hold: the hold is `InPlaceTextSelection`'s, which
+    /// selects the text under the finger (a paragraph, a code card's code, a prompt).
+    @Test func aHoldSelectsTextAndNoRowHasALongPressMenu() throws {
+        let kinds: [MarkdownBlock.Kind] = [.paragraph("Ship it."), .code(language: "swift", code: "let x = 1", isClosed: true)]
+        for kind in kinds {
+            let cell = try Self.cell(kind)
+            let views: [UIView] = [cell, cell.contentView] + cell.contentView.subviews
+            #expect(!views.contains { $0.interactions.contains { $0 is UIContextMenuInteraction } }, "\(kind) has no long-press menu")
+            let holds = (cell.contentView.gestureRecognizers ?? []).compactMap { $0 as? UILongPressGestureRecognizer }
+            #expect(holds.contains { $0.minimumPressDuration == InPlaceTextSelection.pressDuration }, "\(kind) selects text on a hold")
+        }
+    }
+
+    /// The copy glyph morphs to a checkmark and back to the glyph it showed; a reused view cancels
+    /// the morph, which then leaves the view alone.
+    @Test func copyMorphsToACheckmarkAndBack() async throws {
+        let original = try #require(UIImage(systemName: "doc.on.doc"))
+        let view = UIImageView(image: original)
+        let task = CopyMorph.copied(view, restoring: original)
+        #expect(view.image !== original, "the checkmark shows")
+        await task.value
+        #expect(view.image === original, "the copy glyph comes back")
+
+        let cancelled = CopyMorph.copied(view, restoring: original)
+        cancelled.cancel()
+        await cancelled.value
+        #expect(view.image !== original, "a cancelled morph does not come back over the reused view")
+    }
+
+    // Leo, 2026-11-09: "feel like this should have a copy link button". A hold on a link in an answer
+    // finds that link, and its selection's edit menu adds Open Link, then Copy Link, which copies the address.
+    @Test func aLinksMenuOffersOpenLinkAndCopyLink() throws {
+        let href = "https://github.com/manaflow-ai/cmux/commit/50a4e17d"
+        let cell = try Self.cell(.paragraph("See [50a4e17d](\(href)) here."))
+        cell.layoutIfNeeded()
+        let points = stride(from: 0.0, to: cell.bounds.height, by: 2).flatMap { y in
+            stride(from: 0.0, to: cell.bounds.width, by: 2).map { CGPoint(x: $0, y: y) }
+        }
+        #expect(points.contains { cell.link(at: $0)?.absoluteString == href }, "the link is found under a press")
+        #expect(cell.link(at: CGPoint(x: cell.bounds.maxX - 1, y: cell.bounds.maxY - 1)) == nil)
+
+        let url = try #require(URL(string: href))
+        var opened: [URL] = []
+        let titles = ChatNativeRowCell.linkMenu(url) { opened.append($0) }.compactMap { ($0 as? UIAction)?.title }
+        #expect(titles == ["Open Link", "Copy Link"])
+        let pasteboard = try #require(UIPasteboard(name: UIPasteboard.Name("cmux.test.copyLink.\(UUID().uuidString)"), create: true))
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        ChatNativeRowCell.copyLink(url, to: pasteboard)
+        #expect(pasteboard.string == href)
+        #expect(pasteboard.url == url)
     }
 }
 #endif

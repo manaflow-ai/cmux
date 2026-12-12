@@ -7,7 +7,7 @@
 //! step. Each mutant breaks one rule and must be caught.
 //! `CMUX_MODELCHECK_DEPTH` and `CMUX_MODELCHECK_PANES` deepen a run.
 
-use cmux_focus_core::close_focus::{neighbor, pane, tab, workspace};
+use cmux_focus_core::close_focus::{TabRelations, neighbor, pane, tab, workspace};
 use cmux_focus_core::state::CloseFocusPolicy;
 use std::collections::{HashMap, HashSet};
 
@@ -261,31 +261,31 @@ fn check(
     let Some(focus) = after.focused else { return bad };
     // R: the configured rule; "in column i" means in column i now (aligned by
     // identity), not merely alive.
-    if policy == CloseFocusPolicy::MostRecent
-        && let Some(recent) = history.first()
-    {
-        if focus != *recent {
-            bad.push(format!("RM expected most recent {recent}, got {focus}"));
-        }
-        return bad;
-    }
     let Some(c) = before.columns.iter().position(|col| col.contains(&old)) else { return bad };
     let column = &before.columns[c];
     let stay: HashSet<Id> = aligned[c].iter().copied().collect();
     if !stay.is_empty() {
-        // R1: the nearest previous pane still in the column, else the nearest
-        // next one, else a pane that joined the column.
+        // R1: under MostRecent, the newest pane of `history` still in column c first;
+        // then the nearest previous pane still in the column, else the nearest next one,
+        // else a pane that joined the column.
         let i = column.iter().position(|p| *p == old).unwrap_or(0);
-        let expected = column[..i]
-            .iter()
-            .rev()
-            .find(|p| stay.contains(p))
+        let in_column_recent = (policy == CloseFocusPolicy::MostRecent)
+            .then(|| history.iter().find(|p| stay.contains(p)))
+            .flatten();
+        let expected = in_column_recent
+            .or_else(|| column[..i].iter().rev().find(|p| stay.contains(p)))
             .or_else(|| column[i + 1..].iter().find(|p| stay.contains(p)))
             .or_else(|| history.iter().find(|p| stay.contains(p)))
             .or_else(|| aligned[c].first())
             .copied();
         if Some(focus) != expected {
             bad.push(format!("R1 expected {expected:?} in column, got {focus}"));
+        }
+    } else if policy == CloseFocusPolicy::MostRecent
+        && let Some(recent) = history.first()
+    {
+        if focus != *recent {
+            bad.push(format!("RM expected most recent {recent}, got {focus}"));
         }
     } else {
         // R2: the nearest non-empty column to the left, else the right; inside
@@ -557,12 +557,12 @@ fn explore_tabs(rule: TabRule) -> (usize, Vec<String>) {
                 && let Some(i) = tabs.iter().position(|t| *t == closed)
                 && !shown.is_empty()
             {
-                // The shown tab before it, else the shown tab after it.
-                let expected = tabs[..i]
+                // Chrome with no relations: the shown tab after it, else
+                // the shown tab before it.
+                let expected = tabs[i + 1..]
                     .iter()
-                    .rev()
                     .find(|t| shown.contains(t))
-                    .or_else(|| tabs[i + 1..].iter().find(|t| shown.contains(t)))
+                    .or_else(|| tabs[..i].iter().rev().find(|t| shown.contains(t)))
                     .copied();
                 if picked != expected {
                     bad.push(format!("TR expected {expected:?} got {picked:?}"));
@@ -592,31 +592,33 @@ fn explore_tabs(rule: TabRule) -> (usize, Vec<String>) {
 }
 
 #[test]
-fn tab_close_selects_before_for_every_close_sequence() {
+fn tab_close_like_chrome_for_every_close_sequence() {
+    let none = TabRelations::<Id>::default();
     let (sequences, violations) = explore_tabs(&|selected, old, surviving, shown| {
-        tab(selected.as_ref(), old, surviving, shown)
+        tab(selected.as_ref(), old, surviving, shown, &none)
     });
     assert!(violations.is_empty(), "{violations:?}");
     println!("close_focus::tab: {sequences} close sequences");
 }
 
 #[test]
-fn tab_close_selects_before_mutants_are_caught() {
-    // The old rule ignored hidden tabs; another picks the right neighbor
-    // first (the rule before 2026-11-08).
+fn tab_close_like_chrome_mutants_are_caught() {
+    // An old rule ignored hidden tabs; another picked the left neighbor
+    // first (2026-11-08's "the tab before it").
+    let none = TabRelations::<Id>::default();
     let (_, ignores_hidden) = explore_tabs(&|selected, old, surviving, _| {
         let all: HashSet<Id> = surviving.iter().copied().collect();
-        tab(selected.as_ref(), old, surviving, &all)
+        tab(selected.as_ref(), old, surviving, &all, &none)
     });
     assert!(!ignores_hidden.is_empty());
-    let (_, right_first) = explore_tabs(&|selected, old, surviving, shown| {
+    let (_, left_first) = explore_tabs(&|selected, old, surviving, shown| {
         let selected = selected?;
         if surviving.contains(&selected) {
             return Some(selected);
         }
-        neighbor(&selected, old, true, |t| shown.contains(t)).or(surviving.first()).copied()
+        neighbor(&selected, old, false, |t| shown.contains(t)).or(surviving.first()).copied()
     });
-    assert!(!right_first.is_empty());
+    assert!(!left_first.is_empty());
 }
 
 #[test]

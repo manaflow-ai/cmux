@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { useChatDisplay, useChatMinimap } from "../chatDisplay";
-import { MINIMAP_EDGE, minimapWidth } from "../chatMinimap/paint";
+import { MINIMAP_EDGE, minimapReserve, minimapWidth } from "../chatMinimap/paint";
 import { CHAT_LAYOUT_EVENT, chatColumnOf, useChatSizing } from "../chatWidth";
 import { transcriptColumn } from "../model";
 import { experimentArm } from "../../../experiments/experiment";
 import { threadMinimapGutter } from "./gutter.experiment";
+import { threadMinimapRestTick } from "./restTick.experiment";
 import { railPlacement } from "./model";
 import type { RailSide } from "./railSide";
+import { readAtFirstLayout } from "../firstLayout";
 
 /// What the pane edge holds outside the rail: on the right, the VS Code minimap (ChatMinimap.tsx) when it
 /// is on and has its room, so the right rail sits on its inner side instead of under it. The same gutter
@@ -15,6 +17,13 @@ export function railEdgeReserve(side: RailSide, chatMinimap: boolean, textInset:
   const width = side === "right" && chatMinimap ? minimapWidth(textInset) : 0;
   return width ? width + MINIMAP_EDGE : 0;
 }
+
+/// The rail's spacing steps, in px: the 4, 8, 12 and 16 of the `--cmux-space-1` to `--cmux-space-4` scale
+/// (conversation/renderBase.ts). They were read computed off the scroller, but no rule or inline write
+/// declares those names in the chat page (only a rendered page's frame, renderBase.ts), so the read always
+/// gave these fallbacks; it also restyled whatever was dirty first, at a chat page's start every element
+/// of its drawn copy (chatSnapshot/paint.ts) too.
+const RAIL_SPACE = { 1: 4, 2: 8, 3: 12, 4: 16 } as const;
 
 /// The pane edge owns x; the actual remaining text gutter only controls compression and occlusion.
 /// Reuses VirtualTranscript's resize measurements and Session Info's layout event. No observer or
@@ -33,7 +42,34 @@ export function useRailPlacement(
   /// How the rail fits a narrow gutter (gutter.experiment.ts), read once per pane: `tight` lets its
   /// inset shrink to the smallest spacing step before it overlaps any text.
   const [gutterArm] = useState(() => experimentArm(threadMinimapGutter));
-  const [placement, setPlacement] = useState(() => ({ ...railPlacement(paneWidth), reserve: 0, gutterArm }));
+  /// Whether a short gutter shortens the resting ticks or only the room beside them
+  /// (restTick.experiment.ts), read once per pane.
+  const [restTickArm] = useState(() => experimentArm(threadMinimapRestTick));
+  const [placement, setPlacement] = useState(() => {
+    const column = chatColumnOf(display, scale);
+    const own = transcriptColumn(columnWidth, column);
+    const inset =
+      side === "right" && chatMinimap
+        ? transcriptColumn(columnWidth, column, minimapReserve(columnWidth)).insetEnd
+        : own.inset;
+    const reserve = railEdgeReserve(side, chatMinimap, inset);
+    return {
+      ...railPlacement(
+        paneWidth,
+        inset - reserve,
+        {
+          min: gutterArm === "tight" ? RAIL_SPACE[1] : RAIL_SPACE[2],
+          max: RAIL_SPACE[4],
+          compact: RAIL_SPACE[3],
+          ...(gutterArm === "tight" ? { narrowest: RAIL_SPACE[3] } : {}),
+        },
+        restTickArm === "inset-first",
+      ),
+      reserve,
+      gutterArm,
+      restTickArm,
+    };
+  });
   // The layout effect places the rail before paint when the scroller is already attached. On a mount
   // the child effect runs before the ancestor scroller's ref is set, so the passive effect, which
   // runs after every ref is attached, measures again and subscribes to the shell's layout event.
@@ -42,16 +78,18 @@ export function useRailPlacement(
     if (!node) return undefined;
     const shell = node.closest<HTMLElement>(".acpmux-shell");
     const update = () => {
-      const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-      const token = (name: string, fallback: number) =>
-        Number.parseFloat(style?.getPropertyValue(name) ?? "") || fallback;
       // The column's own inset, unless Session Info pushes: the chat keeps its width and the column,
       // pinned at its whole-pane width, centers in what the panel leaves (session-info/sessionInfo.css
       // --acpmux-session-info-room and --acpmux-session-info-column, set on the shell before its
       // CHAT_LAYOUT_EVENT), so the gutter on the rail's side is that centered column's.
       const column = chatColumnOf(display, scale);
       const own = transcriptColumn(columnWidth, column);
-      let inset = own.inset;
+      // On the right, the column's end, which keeps the VS Code minimap's room while it is on (App.tsx
+      // data-vscode-minimap, chatMinimap.css).
+      let inset =
+        side === "right" && node.closest(".acpmux-main")?.hasAttribute("data-vscode-minimap")
+          ? transcriptColumn(columnWidth, column, minimapReserve(columnWidth)).insetEnd
+          : own.inset;
       if (shell?.dataset.sessionInfoChatPlacement === "push") {
         const room = Number.parseFloat(shell.style.getPropertyValue("--acpmux-session-info-room")) || 0;
         const pinned = Number.parseFloat(shell.style.getPropertyValue("--acpmux-session-info-column")) || own.width;
@@ -60,14 +98,20 @@ export function useRailPlacement(
       }
       const reserve = railEdgeReserve(side, chatMinimap, inset);
       const next = {
-        ...railPlacement(paneWidth, inset - reserve, {
-          min: gutterArm === "tight" ? token("--cmux-space-1", 4) : token("--cmux-space-2", 8),
-          max: token("--cmux-space-4", 16),
-          compact: token("--cmux-space-3", 12),
-          ...(gutterArm === "tight" ? { narrowest: token("--cmux-space-3", 12) } : {}),
-        }),
+        ...railPlacement(
+          paneWidth,
+          inset - reserve,
+          {
+            min: gutterArm === "tight" ? RAIL_SPACE[1] : RAIL_SPACE[2],
+            max: RAIL_SPACE[4],
+            compact: RAIL_SPACE[3],
+            ...(gutterArm === "tight" ? { narrowest: RAIL_SPACE[3] } : {}),
+          },
+          restTickArm === "inset-first",
+        ),
         reserve,
         gutterArm,
+        restTickArm,
       };
       setPlacement((was) =>
         was.left === next.left &&
@@ -81,10 +125,13 @@ export function useRailPlacement(
     };
     update();
     return { shell, update };
-  }, [scroller, paneWidth, columnWidth, display, scale, side, chatMinimap, gutterArm]);
+  }, [scroller, paneWidth, columnWidth, display, scale, side, chatMinimap, gutterArm, restTickArm]);
+  // At the frame's own layout, before it paints (firstLayout.ts): no style pass of its own.
   useLayoutEffect(() => {
-    measure();
-  }, [measure]);
+    const node = scroller.current;
+    if (!node) return;
+    return readAtFirstLayout(node, () => void measure());
+  }, [scroller, measure]);
   useEffect(() => {
     const placed = measure();
     if (!placed?.shell) return;

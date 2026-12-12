@@ -1,3 +1,4 @@
+public import CmuxNextCloud
 import CmuxNextDictation
 public import CmuxNextDesign
 public import CmuxNextSettings
@@ -21,11 +22,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// with an owner): that daemon stops, keeping its sessions, and the page's next handshake
     /// starts this app's own. Only with a real gesture; answers `{stopped}`.
     case restartAcpmux
-    /// `acpmux.restartStuck {}`: the waiting line's "Restart agent service", while the page's
-    /// handshake waits for this app's own acpmux (``AgentPaneHostProviding/restartStuckAcpmux(sessionId:)``):
-    /// that daemon stops, keeping its sessions, and the page's next handshake starts a new one.
-    /// Only with a real gesture; answers `{stopped}`.
-    case restartStuckAcpmux
     /// The page switched to or created `sessionId`; the host keeps it so a
     /// reload or relaunch of the pane shows the same session.
     case persistSession(String)
@@ -60,9 +56,15 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `command` in `cwd` (``AgentPaneShell``); answers `{id}`. Only with a
     /// real gesture in the pane.
     case shellRun(command: String, cwd: String?)
+    /// An action requested by an isolated offline generative UI frame (`renderAction.runCommand`,
+    /// `renderAction.openUrl`), gated by provenance, strict validation, and a native confirmation sheet.
+    case renderAction(AgentPaneRenderActionRequest)
     /// `harness.update {id}`: the chat card's Update (cx-1mbnu): this Mac's acpmux runs that agent
-    /// CLI's own update now and answers `{ok, version?, error?}`. Only with a real gesture.
-    case harnessUpdate(id: String)
+    /// CLI's own update now and answers `{ok, version?, error?}`. `harness.update {ids}`: the model
+    /// menus' Update all (Harness updates available): one click runs every listed agent's update in
+    /// one acpmux call, answering `{results: [{id, ok, version?, error?}]}` (`each`). Only with a
+    /// real gesture, which the one call spends once.
+    case harnessUpdate(ids: [String], each: Bool)
     /// `harness.restart {}`: the card's Restart Chat: this chat's agent restarts on the installed
     /// version and resumes (after its turn); answers `{restarted, after_turn}`. Only with a gesture.
     case harnessRestart
@@ -79,20 +81,22 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// The agent picked on the new tab screen, to remember for the next
     /// new tab (`newTab.remember`).
     case rememberNewTab(AgentPaneRememberedPick)
-    /// The new tab page's style switch (`newTab.setTemplate`) or edit mode (`newTab.editWidgets`):
-    /// ``AgentPaneNewTabEdit``.
+    /// The new tab page's style switch (`newTab.setTemplate`): ``AgentPaneNewTabEdit``.
     case editNewTab(AgentPaneNewTabEdit)
     /// The New Tab page player's control (`nowPlaying.command {command, seconds}`).
     case nowPlaying(AgentPaneNowPlaying.Command)
     /// `readAloud.speak` / `readAloud.stop`: the speaker under a message (``AgentPaneReadAloud``).
     case readAloud(AgentPaneReadAloud.Command)
-    /// The new tab page got its first user input (`newTab.touched`); a
-    /// touched page is never recycled into the prewarm pool.
+    /// The new tab page got its first user input (`newTab.touched`); a touched page is never recycled into the prewarm pool.
     case touched
-    /// The page's New Tab context at once (`newTab.context`), before the
-    /// handshake that waits for acpmux: a cold New Tab page draws its frame
-    /// (layout, field, empty list) at first render (cx-0rpl.10).
+    /// `newTab.viewShown {shown}`: the page left its New Tab view with no chat yet (a start), or came back to it (the start failed).
+    case newTabViewShown(Bool)
+    /// The page's New Tab context at once (`newTab.context`), before the handshake that waits for acpmux: a cold New Tab
+    /// page draws its frame (layout, field, empty list) at first render (cx-0rpl.10).
     case newTabContext
+    /// The app's Cloud pick (`newTab.cloudPick`): a chat page has no New Tab context, and its storage is not a New Tab
+    /// page's, so its composer asks for Cloud's last pick here (cmux#53226).
+    case newTabCloudPick
     /// The identified New Tab field mounted and took DOM focus.
     case newTabInputReady(String)
     /// A local page's newest chats as JSON text (`newTab.warm {warm}`): the next New Tab page's
@@ -105,8 +109,17 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// The new tab page asked the app to run a user facing action. `session`, when the page names
     /// one (the title menu's Bring Back Local), binds it to that chat: the app runs it only while the
     /// tab still shows it. `environment`: New Cloud Machine's Cloud environment (`env_…`), from the
-    /// composer's Environment chip; its setup dialog starts on that environment.
-    case runAction(String, session: String? = nil, environment: String? = nil)
+    /// composer's Environment chip; its setup dialog starts on that environment. `handoff`: New Cloud
+    /// Chat's one-time token from the page (`/side --on cloud`), handed to the tab it opens. `app`: the editor id
+    /// a folder action (``AgentPaneModel/folderActions``) opens in, from the page's Open In ▸. `repo` and
+    /// `returnTo`: Connect GitHub's (`accounts.githubConnect`) from a chat's card, the failed call's
+    /// `OWNER/REPO` and the chat's own link, each dropped when malformed.
+    case runAction(String, session: String? = nil, environment: String? = nil, handoff: String? = nil, app: String? = nil,
+                   repo: String? = nil, returnTo: String? = nil, org: String? = nil, mode: String? = nil,
+                   queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
+                   section: String? = nil)
+    /// `editors.list`: the code editors installed on this Mac, the default first (the page's Open In ▸ submenus).
+    case editorsList
     /// The new-tab project picker asked for the explicit Browse… fallback.
     case browseProject
     /// "Choose Folder…" (`workspace.chooseFolder`): the native folder sheet that sets the
@@ -127,19 +140,25 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// The summary panel's Attach files or folders (`chat.attach.choose`): the native open panel,
     /// after a real gesture, for a chat on this Mac.
     case chooseAttachments
-    /// `chat.attach.dropped {kind, names}`: where on this Mac the files of the person's last native
-    /// drop or paste are, for a chat on this Mac (``AgentPaneDroppedPaths``). The names are the
-    /// person's files: never logged.
-    case attachDropped(AgentPaneDroppedPaths.Kind, names: [String])
+    /// `chat.attach.dropped {kind, names, gestureAt}`: where on this Mac the files of the person's
+    /// native drop or paste taken at `gestureAt` are, for a chat on this Mac (``AgentPaneDroppedPaths``).
+    /// The names are the person's files: never logged.
+    case attachDropped(AgentPaneDroppedPaths.Kind, names: [String], gestureAt: TimeInterval? = nil)
     /// `chat.attach.source {kind, names}`: which app each file of the person's drop or paste came
     /// from (``AttachmentSource``), for its chip's corner icon. The names are never logged.
     case attachSource(AgentPaneDroppedPaths.Kind, names: [String], gestureAt: TimeInterval? = nil)
+    /// `chat.attach.external`: the files another app sent to this chat, which the page adds as a
+    /// drop's (``AgentPaneDroppedPaths/hold(external:claimed:)``).
+    case attachExternal
     /// `attachment.sourceIcon {bundleId}`: an attachment source's app icon, as a small data URL.
     case attachmentSourceIcon(String)
     /// Returns bounded recent project paths for the new-tab picker.
     case listProjects(String?)
     /// `project.icon {cwd}`: the project's own favicon for its picker badge, as a small data URL.
     case projectIcon(String)
+    /// `folder.complete {path}`: an absolute folder's subfolders, for the New Tab omnibar's
+    /// "Start an agent in a folder" rows (``AgentPaneFolderCompletion``).
+    case completeFolder(String)
     /// `agent.avatar {sessionId}`: the person's own avatar for agent session `sessionId`, as a small
     /// data URL, for its cards and sender chip; none answers nothing.
     case agentAvatar(String)
@@ -147,12 +166,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case setAgentAvatar(String)
     /// `agent.avatar.remove {sessionId}`: Remove Avatar: the session's harness mark again.
     case removeAgentAvatar(String)
-    /// `agent.mini {}`: the agent session the floating mini (the Chief pet) stands for, as
-    /// `sessionId`; null while it is the Chief's. The chat menu's Show in Mini row reads it.
-    case miniSubject
-    /// `agent.mini.show {sessionId}`: Show in Mini for agent session `sessionId`; null gives the
-    /// mini back to the Chief.
-    case showInMini(String?)
     /// `chief.face {chief}`: the name and avatar Chief `chief` (a participant id, `agent_mux` or
     /// `agent_…`) shows in the sidebar and Home, for a message it sent this chat (acpmux
     /// `fromChief`, manaflow-ai/cmux#27914): `name`, and `src` (a small data URL) or `text`.
@@ -178,36 +191,38 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// throwaway Cloud VM, answered with its receipt (``AgentPaneModel/onSandboxRun``). `key` names
     /// the page's send, so its retry after an unclear failure finds the same Run.
     case sandboxRun(task: String, agent: String?, key: String)
-    /// `cloud.startChat {task, cwd, harness?, model?, key}`: a new chat's first send in Cloud (``AgentPaneCloudStart``).
-    case cloudStartChat(AgentPaneCloudStart)
-    /// `cloud.signIn {task, ...}`: signs in, keeping the click for this exact Cloud start; the page
-    /// sends it again as `cloud.startChat {..., signedIn: true}` while it still waits for it.
-    case cloudSignIn(AgentPaneCloudStart)
-    /// `cloud.signInCancel`: the page left Cloud (another mode, chat or tab) while a `cloud.signIn`
-    /// waited on the browser; that sign-in still finishes, but its preserved prompt is not sent.
-    case cloudSignInCancel
-    case cloudReservation(AgentPaneCloudReservationRequest)
-    /// `cloud.repickChat {machine?, name?}`: another machine picked for a Cloud chat whose first send
-    /// has not run (``AgentPaneCloudRepick``, ``AgentPaneModel/onCloudRepickChat``).
-    case cloudRepickChat(AgentPaneCloudRepick)
-    /// `cloud.answerStart {key, id, answer}`: the button the person clicked on a question a Cloud
-    /// start asks in its card (``AgentPaneCloudAsks``).
-    case cloudAnswerStart(AgentPaneCloudAnswer)
+    /// `cloud.signIn {key}`: signs the app's Cloud account in on the card's click.
+    case cloudSignIn(key: String)
+    /// `cloud.setUp {key?, action, family, machine?, environment?}`: opens Settings > Cloud > Cloud models
+    /// or runs one-click sign-in and waits for a connection serving `family`.
+    case cloudSetUp(key: String?, action: String, family: String, machine: String?, environment: String?)
+    /// `cloud.setup.state`: per family a Cloud chat runs, whether a connection serves it now (`CloudSetup.served()`).
+    case cloudSetupState(machine: String?, environment: String?)
+    /// `cloud.connect {family, machine?, environment?}`: opens Settings > Cloud > Cloud models for `family`.
+    case cloudConnect(family: String, machine: String?, environment: String?)
+    /// `cloud.signInCancel {expired?}`: withdraws an in-flight `cloud.signIn` or `cloud.setUp` wait.
+    case cloudSignInCancel(expired: Bool)
+    /// `cloud.plan.subscribe {plan}`: the pricing card's Subscribe (`pro` or `max`), on its click
+    /// (``AgentPaneModel/subscribeToCloudPlan(_:)``).
+    case cloudPlanSubscribe(plan: String)
+    /// `cloud.inference.consent {title, lines, agree, decline, value}`: the shared-data consent, asked in the
+    /// app's own dialog (``AgentPaneInferenceConsent``, ``AgentPaneModel/onInferenceConsent``).
+    case cloudInferenceConsent(AgentPaneInferenceConsent)
+    /// `cloud.limit.ask {title, lines, upgrade?, credits?, later}`: a Cloud plan limit, asked in the app's own
+    /// dialog with the ways to pay past it (``AgentPaneCloudLimitAsk``, ``AgentPaneModel/onCloudLimitAsk``).
+    case cloudLimitAsk(AgentPaneCloudLimitAsk)
     /// `sandbox.state {wait?}`: this pane's Sandboxed send, for a page that reloaded while it ran
     /// (``AgentPaneSandboxRuns/state(wait:)``).
     case sandboxState(wait: Bool)
-    /// `cloud.handoffTurn {sessionId}`: before a prompt that starts a turn of this pane's chat on a
-    /// Cloud machine, the hand-off turn it names (``AgentPaneModel/onCloudHandoffTurn``, ``AgentPaneHandoffPrompt``).
-    case cloudHandoffTurn(sessionId: String)
-    /// `cloudMachine.list|open|resume`: the account's Cloud machines in the environment picker (``AgentPaneCloudMachineRequest``).
+    /// `cloudMachine.list|mcpServers`: the account's Cloud state/plan/team/MCP servers (``AgentPaneCloudMachineRequest``).
     case cloudMachine(AgentPaneCloudMachineRequest)
-    /// Cloud repository discovery and attachment, forwarded to the authenticated daemon.
+    /// `cloud.repo.*`: Cloud repository actions forwarded over the owning daemon connection (``AgentPaneCloudRepositoryRequest``).
     case cloudRepository(AgentPaneCloudRepositoryRequest)
+    /// The new chat folder picker's GitHub section (``AgentPaneGitHubRequest``, ``AgentPaneModel/gitHub``).
+    case gitHub(AgentPaneGitHubRequest)
     case cloudEnvironment(AgentPaneCloudEnvironmentRequest)
-    /// A user-confirmed provider credential transfer for one Cloud chat.
-    case cloudCredentialTransfer(AgentPaneCloudCredentialTransferRequest)
-    /// Fork a Cloud machine as it is now and its latest completed transcript turn into one sibling.
-    case tryAnotherApproach(AgentPaneTryAnotherApproach)
+    /// `cloud.folderEnv.read`: the names the chat's folder `.env` files set, for the Cloud options' variables (``AgentPaneCloudFolderEnvRequest``).
+    case cloudFolderEnv(AgentPaneCloudFolderEnvRequest)
     /// The new-tab omnibar invoked a host-owned action id.
     case appAction(String)
     /// The chat header's tools and "..." menu: run app action `id` (one of
@@ -238,27 +253,44 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case setQuickActions([AgentPaneQuickAction])
     /// The chat tab's state the header's menu labels read: `{pinned}`; `refresh` (a turn ended)
     /// asks for the chat folder's pull request again.
-    case tabState(refresh: Bool)
-    /// `pane.tabRowTools {width}`: the chat header's tools take `width` CSS pixels at the trailing
-    /// end of the pane's tab row (``AgentPaneTabRow``), 0 when the page draws none there.
-    case tabRowTools(width: Double)
+    /// `terminalSwitch`: also answer whether the chat is half of a terminal and chat pair (its "..." asks as it
+    /// opens, and once as the chat loads; never on a hover, since that answer walks every machine's agents).
+    case tabState(refresh: Bool, terminalSwitch: Bool = false)
+    /// `pane.tabRowTools {width, need?}`: the chat header's tools take `width` CSS pixels at the trailing
+    /// end of the pane's tab row (``AgentPaneTabRow``), 0 when the page draws none there; `need` is that width less
+    /// what takes only the row's leftover room, what decides whether the pane offers the row.
+    case tabRowTools(width: Double, need: Double? = nil)
     /// The current page-owned Session Info model, or its withdrawal.
     case sessionInfo(AgentPaneSessionInfoModel?)
     /// `pane.sessionInfo.overlays {rects}`: the page's open popups (viewport CSS pixels), which the
     /// natively drawn Session Info steps behind; empty when none shows.
     case sessionInfoOverlays([AgentPaneSessionInfoOverlay])
+    /// `pane.sessionInfo.pinch {scale, left, top}`: the page's trackpad pinch, which the natively
+    /// drawn Session Info zooms and pans with (``AgentPaneSessionInfoPinch``).
+    case sessionInfoPinch(AgentPaneSessionInfoPinch)
     /// `pane.toastAvoidance {rects}`: the page's bottom stack (viewport CSS pixels), which the
     /// window's toasts rest above; nil when the page has none (AgentPaneView+ToastAvoidance.swift).
-    case toastAvoidance(CGRect?)
-    /// `pane.glass {surfaces}`: the page's floating glass the App draws under the page
-    /// (``AgentPaneHostGlass``); empty when none shows.
+    case toastAvoidance(AgentPaneSessionInfoOverlay?)
+    /// `pane.toast {message, tone, group}`: feedback the page shows as the app's native toast, so it
+    /// takes the picked toast style (Lawrence 2026-11-13); `group` is its kind (Don't Show Again hides it).
+    case toast(message: String, isError: Bool, group: String?)
+    /// `pane.glass {surfaces, zoom}`: the page's floating glass the App draws under the page
+    /// (``AgentPaneHostGlass``), measured at the page zoom `zoom`; empty when none shows.
     case hostGlass([AgentPaneHostGlassSurface])
     /// Copies a native Session Info menu item through the platform clipboard.
     case copyText(String)
     /// `pane.tabRowTools.set {tools}`: declarative native controls for the shared tab row.
     case tabRowToolsSet([PaneTabRowTool])
+    /// `customizations.menu {point}`: the chat's Customize button under the composer
+    /// (experiments.composerCustomizer) pops the app's Customizations menu at `point`, CSS px.
+    case customizationsMenu(x: Double, y: Double)
+    /// `newTab.toolbarMenu {button, x, y, width, height}`: trailing New Tab omnibar menu buttons
+    /// (Extensions, Browser Profile, More) open their native menus anchored to the clicked button's CSS rect.
+    case newTabToolbarMenu(button: AgentPaneNewTabToolbarButton, x: Double, y: Double, width: Double, height: Double)
     /// `pane.tabRowTools.openMenu {id, menuItemId?}`: opens a native page menu for palette expansion.
     case tabRowToolsOpenMenu(id: String, menuItemID: String?)
+    /// `pane.tabRowTools.popupClosed {id, reason}`: the page closed what a native button opened (AgentPaneTabRowPopups).
+    case tabRowToolsPopupClosed(id: String, reason: String)
     /// `/btw <question>` asks acpmux for one bounded inline side answer.
     case btwInline(question: String, sessionId: String)
     /// New side chat: open the fork `sessionId` the page just made beside this chat.
@@ -271,39 +303,64 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// sub-session its agent started, the session that started it, with `sender` the chat that sent
     /// it a message): its tab, else one beside this chat, focused (``AgentPaneOfferOpen``).
     case offerOpen(String, sender: Bool)
-    /// `chat.asks.open {sessionId, where?}`: Needs you went to another chat's ask: on this chat's
-    /// right by default, else the workspace whose tab shows it or a new workspace, as the person
-    /// picked; never this chat replaced in place (``AgentPaneAskOpen``).
-    case asksOpen(String, AgentPaneAskPlace)
+    /// `chat.asks.open {sessionId, where?, turnId?, ask?}`: Needs you went to another chat's ask: on
+    /// this chat's right by default, else the workspace whose tab shows it or a new workspace, as the
+    /// person picked; never this chat replaced in place. The pane that shows it scrolls to `turnId`
+    /// and starts Ask about this with `ask` (``AgentPaneAskThere``, ``AgentPaneAskOpen``).
+    case asksOpen(String, AgentPaneAskPlace, AgentPaneAskThere)
     /// `chat.attention.open {tabId}`: Needs you went to a marked tab.
     case attentionOpen(String)
     /// `chat.asks.answer {sessionId, permissionId, optionId}`: the home's inbox answered another
     /// chat's ask in place, with that ask's allow once or deny once (``AgentPaneAskAnswer``).
     case asksAnswer(AgentPaneAskAnswer)
     /// `chat.subagentPane {subagent, focus}`: this chat's subagent in an agent pane of its own,
-    /// right of the chat (``AgentSubagentPanes``); `focus` moves keyboard focus to it.
-    case subagentPane(String, focus: Bool, title: String? = nil, tone: Int? = nil)
+    /// right of the chat (``AgentSubagentPanes``); `focus` moves keyboard focus to it. `mark`: the
+    /// harness whose mark its row draws, nil for the subagent mark (``SubagentTabTitles/icon(ofTab:)``).
+    case subagentPane(String, focus: Bool, title: String? = nil, tone: Int? = nil, mark: String? = nil)
     /// `chat.subagentShown {subagent?, title?, state?, sinceMs?, model?}`: a pane opened on a subagent
     /// now shows that subagent (named `title`, in state `facts`), or its chat again (no subagent): its
     /// tab's name and hover card follow (``SubagentTabTitles``).
-    case subagentShown(String?, title: String?, tone: Int? = nil, facts: SubagentTabFacts? = nil)
+    case subagentShown(String?, title: String?, tone: Int? = nil, facts: SubagentTabFacts? = nil, mark: String? = nil)
+    /// `chat.subagentBack`: a pane opened on a subagent goes back to the chat: the chat tab that
+    /// opened it takes focus and this tab closes (``AgentSubagentPanes/opener(ofTab:resolve:)``).
+    case subagentBack
     /// `chat.processTerminal {toolCallId}`: the background process this chat's tool call started,
     /// in a read-only terminal tab beside the chat (``AgentPaneProcessViewer``).
     case processTerminal(toolCall: String)
     /// A started chat's New Chat Here: a new chat in that folder, in a tab of its own.
     case newChatHere(String)
-    /// The page reports whether repository checkpoint actions are available so
-    /// native palette actions can stay capability-gated with the pane.
+    /// The page reports whether repository checkpoint actions are available so native palette actions can stay capability-gated with the pane.
     case checkpointAvailability(Bool)
-    /// `pane.commandAvailability`: the page commands the native palette may run in this chat now
-    /// (``AgentPageCommand``); the palette greys out the others.
+    /// `pane.composerFilled {filled}`: the composer came to hold something, or nothing (text or
+    /// chips). Toggle Terminal and Chat reads it without a page call (``AgentPaneView/toggleDraftFilled``).
+    case composerFilled(Bool)
+    /// `pane.commandAvailability`: the page commands the native palette may run in this chat now (``AgentPageCommand``); the palette greys out the others.
     case commandAvailability([String])
     /// `pane.painted`: the document drew its first frame after the handshake
     /// (once per document). `fromKeptTail` is the page's own account of what it
     /// drew there: a chat it took from a kept tail (tailCache.ts), which is
     /// already on screen in that frame, or a chat read cold, which the pane's
     /// loading state fades in. An older page says nothing, which means cold.
-    case painted(fromKeptTail: Bool)
+    /// `settled` (`pane.painted {settled: true}`, hq#9655 stage 1): that frame is
+    /// the chat's settled view (the daemon's `_acpmux/attach {settled: true}`
+    /// snapshot), the chat as it stands, so the pane's hold ends on it at once.
+    /// Absent (an older page, or a page's fallback paths) means as before.
+    /// `copy` (`pane.painted {copy: true}`, chatSnapshot/live.ts): the frame is the inert saved copy of the
+    /// chat, drawn before the page's own app ran; the page's own paint reports again, without it.
+    /// `newTabDrawn`: false while the lazy New Tab screen still draws null. Absent on older pages.
+    case painted(fromKeptTail: Bool, settled: Bool, copy: Bool = false, live: Bool = false, newTabDrawn: Bool? = nil, boot: Bool = false)
+    /// `pane.renderFailed` (webviews PaneBoundary.tsx): the page's last error boundary caught a render error, so
+    /// the document now draws nothing until its own retry reloads it. The pane covers it with its last frame at once
+    /// (``AgentPaneView/pageRenderFailed()``) instead of showing the empty document through that wait.
+    case renderFailed
+    /// `pane.launchSettle {settledEpochMs, maxMovePx, element, shifts}` (webviews launchSettle.ts): once per chat
+    /// document, what moved after its first paint. Forwarded as launch marks only
+    /// (``AgentPaneLaunchTimings/layoutSettle(at:maxMovePx:element:shifts:)``).
+    case launchSettle(settledAt: Date, maxMovePx: Double, element: String, shifts: Int)
+    /// `pane.inputEchoed {echoedEpochMs}` (webviews launchInputEcho.ts): once per chat document while a launch
+    /// harness reads the marks, the frame where the composer first drew a key the person typed. Forwarded as the
+    /// launch mark `agent_pane.input_echoed` only (``AgentPaneLaunchTimings/inputEchoed(at:)``).
+    case inputEchoed(at: Date)
     /// `pane.clientReady {ready}`: the page's acpmux client finished connecting (its handshake,
     /// machines and first chat list are in, and its page actions answer), or lost its connection.
     /// A prewarmed page serves a tab opening an existing chat only while it is ready
@@ -317,9 +374,6 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case dictationHandoff
     /// `dictation.sources`: the dictation apps this Mac has, for the mic's menu.
     case dictationSources
-    /// `dictation.watchMicrophone {on}`: a composer of the page has the keyboard (or none has any
-    /// more); while one has, the host says when another app holds the microphone (`micActivity`).
-    case watchMicrophone(Bool)
     /// `externalAccess.openSettings {kind}`: open the local Privacy & Security destination after a real click.
     case externalAccessOpenSettings(AgentPaneExternalAccessKind)
     /// `dictation.recording.upload {path}`: send a long recording the host gave the page to the
@@ -393,10 +447,14 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     case transportSend(connection: Int, frames: [String])
     /// `transport.close` with `{connection}`.
     case transportClose(connection: Int)
+    /// `transport.ack` with `{connection, seq, inputPending}`: the page applied push `seq`
+    /// (``AgentPaneTransport/acked(connection:seq:inputPending:)``); the host sends the next one.
+    case transportAck(connection: Int, seq: Int, inputPending: Bool)
     /// `transport.gesture {intent}`: reserve the user's current gesture for one pick sent later (a
     /// pick held behind a harness switch); answers `{ticket}`. Nil intent: the params break the
-    /// contract (``AgentPaneGestureIntent``).
-    case transportGesture(AgentPaneGestureIntent?)
+    /// contract (``AgentPaneGestureIntent``); then `method` is the intent's, if any, and `refusal`
+    /// why, for the app log (``AgentPaneRefusalLog``).
+    case transportGesture(AgentPaneGestureIntent?, method: String? = nil, refusal: String? = nil)
     /// `transport.gesture.release`: drop every ticket (the page's harness switch ended or failed).
     case transportGestureRelease
     /// What a reply links to: chips, images, the preview card's browsers (``AgentPaneReplyRequest``).
@@ -404,6 +462,9 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// `pane.saveLog` (the ACP inspector's export) and `pane.saveFile` (a side panel document):
     /// text to save where the user picks (``AgentPaneSave``).
     case saveFile(AgentPaneSave)
+    /// `pane.finishSound {kind}`: a short system sound for a finish the page marks (a turn, CI, a merge),
+    /// fire and forget (``AgentPaneFinishSound``). The page sends it only when the person turned it on.
+    case finishSound(AgentPaneFinishSound.Kind)
     /// `pane.showContextUsage`, `pane.showDictation` or `pane.setScrollToBottomOnSend` with
     /// `{show}`: a composer setting which the host writes to cmux.json at `path`.
     case composerSetting(path: [String], show: Bool)
@@ -464,7 +525,7 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// A transport request: frequent and carrying chat content, so never logged with its values.
     public var isTransport: Bool {
         switch self {
-        case .transportOpen, .transportSend, .transportClose, .transportGesture, .transportGestureRelease: true
+        case .transportOpen, .transportSend, .transportClose, .transportAck, .transportGesture, .transportGestureRelease: true
         default: false
         }
     }
@@ -485,4 +546,11 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
         guard let id = params?["id"] as? String, !id.isEmpty, id.utf8.count <= 64 else { return nil }
         return id
     }
+}
+
+/// Trailing omnibar buttons on the New Tab page that open native App menus.
+public nonisolated enum AgentPaneNewTabToolbarButton: String, Equatable, Sendable {
+    case extensions
+    case profile
+    case more
 }

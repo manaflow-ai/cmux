@@ -53,10 +53,6 @@ pub struct PaneCloseAim {
     /// The pane the last press emptied while the focus has not been seen
     /// elsewhere yet.
     emptied: Option<String>,
-    /// The held key's press was aimed at `emptied` (the key that emptied it,
-    /// or a later press aimed at it): its repeats are aimed there too. A
-    /// fresh key-down decides again.
-    held: bool,
     serial: u64,
 }
 
@@ -100,27 +96,20 @@ impl PaneCloseAim {
         }
     }
 
-    /// `press` closed the last tab of `pane` (a held key's repeats are aimed
-    /// at the pane).
-    pub fn pane_emptied(&mut self, pane: &str, press: Press) {
+    /// `press` closed the last tab of `pane`.
+    pub fn pane_emptied(&mut self, pane: &str, _press: Press) {
         self.emptied = Some(pane.to_owned());
-        self.held = press.is_key;
     }
 
     /// Whether `press` is aimed at the emptied pane (it closes nothing, and
     /// the caller shows why) rather than at `focused`, the pane the focus
-    /// model has now.
+    /// model has now. Held auto-repeats are allowed once the frame showing
+    /// `focused` has been presented (`press.time >= shown`).
     pub fn aims_at_emptied_pane(&mut self, press: Press, focused: Option<&str>) -> bool {
         let Some(pane) = self.emptied.clone() else { return false };
-        if press.is_repeat {
-            if self.held {
-                return true;
-            }
-        } else if press.is_key {
-            self.held = false;
-        }
-        // The focus has not left the emptied pane yet: the press acts on it
-        // as on any pane.
+        // The focus has not left the emptied pane yet (its close was refused
+        // or asks first): the press, or a held key's repeat, acts on it as on
+        // any pane.
         if focused == Some(pane.as_str()) {
             return false;
         }
@@ -139,12 +128,7 @@ impl PaneCloseAim {
                 self.emptied = None;
                 false
             }
-            _ => {
-                // Held, this key's repeats are the same press, aimed at the
-                // emptied pane too.
-                self.held = press.is_key;
-                true
-            }
+            _ => true,
         }
     }
 }

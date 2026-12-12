@@ -16,8 +16,9 @@ enum TabContent {
     case page(InternalPageView)
     /// A remote-terminal tab whose session is not attached (data-model.md 1.4).
     case placeholder(RemoteTerminalPlaceholderView)
-    /// An agent chat tab whose session another Mac's acpmux runs ("This chat runs on <machine>").
-    case notice(AgentTabElsewhereView)
+    /// An agent chat tab whose session another Mac's acpmux runs ("This chat runs on <machine>"), or a tab whose one
+    /// view another window shows (`TabShownElsewhereView`).
+    case notice(NSView)
     /// A conversation tab (`conversation-tabs-v1`): the native Home view
     /// of one conversation (plans/cmux-next/home.md 7).
     case conversation(HomeHostView)
@@ -44,16 +45,19 @@ enum TabContent {
         }
     }
 
-    /// The kind a timed tab switch reports (`debug.tab_switch`).
-    @MainActor var switchKind: String {
+    /// Every kind of pane content; each follows its pane in every frame of a resize (`PaneContentFollowsPaneAllKindsTests`).
+    enum Kind: String, CaseIterable { case terminal, chromium, webkit, agent, page, placeholder, notice, conversation }
+
+    /// This content's kind (a timed tab switch reports its name, `debug.tab_switch`).
+    @MainActor var kind: Kind {
         switch self {
-        case .terminal: "terminal"
-        case .browser(let entry): entry.tab.engineKind == .cef ? "chromium" : "webkit"
-        case .agent: "agent"
-        case .page: "page"
-        case .placeholder: "placeholder"
-        case .notice: "notice"
-        case .conversation: "conversation"
+        case .terminal: .terminal
+        case .browser(let entry): entry.tab.engineKind == .cef ? .chromium : .webkit
+        case .agent: .agent
+        case .page: .page
+        case .placeholder: .placeholder
+        case .notice: .notice
+        case .conversation: .conversation
         }
     }
 
@@ -84,10 +88,8 @@ final class TerminalEntry {
     let session: TerminalSession
     let io: DaemonTerminalIO
     /// Set while the terminal is a provisional split's (S3): the view attaches once the
-    /// daemon's tab replaces the provisional one (``confirm(validity:target:themeKey:store:)``).
+    /// daemon's tab replaces the provisional one (``confirm(validity:target:store:)``).
     private(set) var gate: TerminalTargetGate?
-    /// The key of this terminal's own theme; a provisional split's moves to its daemon terminal at the confirm.
-    private(set) var themeKey: TerminalThemeKey
     /// A provisional view waits for its tab's daemon surface (``TabContentCache/awaitConfirm(_:of:daemon:)``).
     var confirmation: Task<Void, Never>?
     weak var confirming: TabModel? // the tab record that task watches
@@ -103,13 +105,12 @@ final class TerminalEntry {
     // action runs; a main-actor deinit's hop traps there (cx-t7hu).
     nonisolated deinit {}
 
-    init(validity: String, session: TerminalSession, io: DaemonTerminalIO, themeKey: TerminalThemeKey, store: DaemonStore,
+    init(validity: String, session: TerminalSession, io: DaemonTerminalIO, store: DaemonStore,
          surface: SurfaceID, gate: TerminalTargetGate? = nil) {
         self.validity = validity
         self.session = session
         self.io = io
         self.gate = gate
-        self.themeKey = themeKey
         themeBinding = TerminalThemeBinding(scope: themeScope, session: session)
         themeScope.root(session.view)
         watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session)
@@ -117,22 +118,23 @@ final class TerminalEntry {
 
     /// The daemon's tab replaced the provisional one: the same view and session attach to it,
     /// and keys typed meanwhile reach it in order.
-    func confirm(validity: String, target: TerminalAttachment.Target, themeKey: TerminalThemeKey, store: DaemonStore) {
+    func confirm(validity: String, target: TerminalAttachment.Target, store: DaemonStore) {
         guard let gate else { return }
         self.validity = validity
-        self.themeKey = themeKey
         self.gate = nil
         watch.stop()
         watch = TerminalLinkWatch(store: store, surface: target.surface, io: io, session: session)
         gate.resolve(target)
     }
 
-    func close() {
+    /// `handingOffInput`: returns the keys queued before the view went live, for its replacement (`TabContentCache`).
+    @discardableResult func close(handingOffInput: Bool = false) -> [Data] {
         gate?.cancel()
         confirmation?.cancel()
         watch.stop()
         session.close()
-        io.close()
+        let held = io.close(handingOffInput: handingOffInput)
         session.view.removeFromSuperview() // parked hidden in a pane until now
+        return held
     }
 }

@@ -99,8 +99,18 @@ final class HomeChiefPictureCropView: NSView {
     }
 
     @objc func saved() {
-        onDone(try? canvas.crop.render(canvas.image))
+        guard !saving else { return }
+        saving = true
+        // The 512 px PNG encodes off the main thread (hang-watch 3cbda935f7: a main-thread PNG encode hung NIGHTLY 2.1 s).
+        let crop = canvas.crop, image = canvas.image
+        Task { [weak self] in
+            let picture = await Task.detached(priority: .userInitiated) { try? crop.render(image) }.value
+            self?.onDone(picture)
+        }
     }
+
+    /// Save was pressed and its picture is encoding: a second press waits for it.
+    private var saving = false
 }
 
 /// The picture under the circle: what is outside the circle is dimmed; a drag moves the

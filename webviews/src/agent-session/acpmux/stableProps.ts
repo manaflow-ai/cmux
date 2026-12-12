@@ -16,7 +16,7 @@
 // The functions are for what runs after a render (events, effects, a menu opening): a function the
 // part calls while it renders reads what its parent had then, so the part must not take one whose
 // result can change without the rest of its props changing (`eager` below).
-import { createElement, isValidElement, useRef, type ReactElement } from "react";
+import { createElement, isValidElement, useRef, useState, type ReactElement } from "react";
 
 type Fn = (...args: unknown[]) => unknown;
 type Path = readonly (string | number)[];
@@ -41,65 +41,100 @@ function valueAt(root: unknown, path: Path): unknown {
   return at;
 }
 
+/// One place in the props: a prop's path, held as a tree of places by step (a field's name, an array
+/// row's `rowPlace`), so reading a place on each parent render is a lookup per step: a string key of
+/// the whole path, stringified and hashed at every place, was most of a header render's time.
+type Place = {
+  readonly parent: Place | undefined;
+  readonly step: string | number | undefined;
+  /// The places one step in, by step.
+  kids?: Map<string | number, Place>;
+  /// Whether it holds what it was handed last time (`raw`) and what it gave for it (`held`).
+  holds: boolean;
+  raw?: unknown;
+  held?: unknown;
+  /// Its caller, when it was handed a function.
+  call?: { fn: Fn; call: Fn };
+  /// The places inside it last time it was read through, so a place that goes (a keyed row that
+  /// left its list, a field no longer handed) takes what it and everything inside it held with it
+  /// (review of #37907: 1,000 completed asks stayed held after the list emptied).
+  inside?: Set<Place>;
+};
+
+const newPlace = (parent: Place | undefined, step: string | number | undefined): Place => ({
+  parent,
+  step,
+  holds: false,
+});
+
 export class Stabilizer {
   latest: unknown;
-  /// One caller per function's place.
-  private calls = new Map<string, { fn: Fn; call: Fn }>();
-  /// What each place was handed last time, and what it gave for it. A place is a prop's path; the
-  /// places are as many as the largest props seen.
-  private raw = new Map<string, unknown>();
-  private held = new Map<string, unknown>();
-  /// The places each place held inside it last time it was read through, so a place that goes (a
-  /// keyed row that left its list, a field no longer handed) takes what it and everything inside it
-  /// held with it (review of #37907: 1,000 completed asks stayed held after the list emptied).
-  private children = new Map<string, Set<string>>();
+  /// The places as many as the largest props seen.
+  private root = newPlace(undefined, undefined);
 
   /// How many places hold something (tests).
   get size(): number {
-    return new Set([...this.raw.keys(), ...this.held.keys(), ...this.calls.keys(), ...this.children.keys()]).size;
+    let count = 0;
+    const visit = (place: Place) => {
+      if (place.holds || place.call || place.inside) count += 1;
+      if (place.kids) for (const kid of place.kids.values()) visit(kid);
+    };
+    visit(this.root);
+    return count;
   }
 
   run(root: Record<string, unknown>): Record<string, unknown> {
     this.latest = root;
-    return this.value(root, [], 0) as Record<string, unknown>;
+    return this.value(root, this.root, 0) as Record<string, unknown>;
   }
 
   /// `next` as the place at `path` gives it (`value`), read outside `run`.
   stabilize(next: unknown, path: Path): unknown {
-    return this.value(next, path, path.length);
+    let place = this.root;
+    for (const step of path) place = this.kid(place, step);
+    return this.value(next, place, path.length);
   }
 
-  /// The caller for the function `fn` at `path`: it runs `fn`, and the newest function handed for
+  /// The place one step into `place`, made the first time it is read.
+  private kid(place: Place, step: string | number): Place {
+    let kid = place.kids?.get(step);
+    if (!kid) {
+      kid = newPlace(place, step);
+      (place.kids ??= new Map()).set(step, kid);
+    }
+    return kid;
+  }
+
+  /// The caller for the function `fn` at `place`: it runs `fn`, and the newest function handed for
   /// the same place after it. A place names its array rows by their `key` (or `id`) too, so a row
   /// kept from an earlier render (an open menu's) runs its own row's action, never the one that took
   /// its spot; and a caller is never handed to another stabilizer (another chat, `useStableProps`).
-  private caller(key: string, fn: Fn): Fn {
-    let entry = this.calls.get(key);
+  private caller(place: Place, fn: Fn): Fn {
+    let entry = place.call;
     if (!entry) {
       const made: { fn: Fn; call: Fn } = { fn, call: (...args: unknown[]) => made.fn(...args) };
       entry = made;
-      this.calls.set(key, entry);
+      place.call = entry;
     }
     entry.fn = fn;
     return entry.call;
   }
 
   /// `seen`: the places of the parent's read, which this place joins.
-  private value(next: unknown, path: Path, depth: number, seen?: Set<string>): unknown {
-    const key = JSON.stringify(path);
-    seen?.add(key);
-    if (typeof next === "function") return this.caller(key, next as Fn);
+  private value(next: unknown, place: Place, depth: number, seen?: Set<Place>): unknown {
+    seen?.add(place);
+    if (typeof next === "function") return this.caller(place, next as Fn);
     if (depth >= MAX_DEPTH) return next;
     const element = isValidElement(next);
     if (!element && !Array.isArray(next) && !isPlainObject(next)) return next;
     // The same object as last time holds the same parts: what it gave then stands.
-    if (this.raw.get(key) === next && this.held.has(key)) return this.held.get(key);
-    const before = this.held.get(key);
-    const inside = new Set<string>();
+    if (place.holds && place.raw === next) return place.held;
+    const before = place.held;
+    const inside = new Set<Place>();
     let made: unknown;
     if (element) {
       const el = next as ReactElement<Record<string, unknown>>;
-      const props = this.fields(el.props, path, depth, inside);
+      const props = this.fields(el.props, place, depth, inside);
       const prior = isValidElement(before) ? (before as ReactElement<Record<string, unknown>>) : undefined;
       made =
         prior && prior.type === el.type && prior.key === el.key && sameFields(prior.props, props)
@@ -108,45 +143,50 @@ export class Stabilizer {
             ? el
             : createElement(el.type, el.key === null ? props : { ...props, key: el.key });
     } else if (Array.isArray(next)) {
-      const items = next.map((item, index) => this.value(item, [...path, rowPlace(item, index)], depth + 1, inside));
+      const items = next.map((item, index) => this.read(item, place, rowPlace(item, index), depth + 1, inside));
       const sameAs = (list: readonly unknown[]) =>
         list.length === items.length && items.every((item, index) => Object.is(item, list[index]));
       made = Array.isArray(before) && sameAs(before) ? before : sameAs(next) ? next : items;
     } else {
       const source = next as Record<string, unknown>;
-      const fields = this.fields(source, path, depth, inside);
+      const fields = this.fields(source, place, depth, inside);
       made = isPlainObject(before) && sameFields(before, fields) ? before : sameFields(source, fields) ? next : fields;
     }
     // What was inside this place before and is not now goes: O(its parts), as reading them was.
-    const was = this.children.get(key);
-    if (was) for (const child of was) if (!inside.has(child)) this.drop(child);
-    if (inside.size) this.children.set(key, inside);
-    else this.children.delete(key);
-    this.raw.set(key, next);
-    this.held.set(key, made);
+    const was = place.inside;
+    if (was) for (const kid of was) if (!inside.has(kid)) this.drop(kid);
+    place.inside = inside.size ? inside : undefined;
+    place.raw = next;
+    place.held = made;
+    place.holds = true;
     return made;
+  }
+
+  /// `next` at the place `step` into `place`. A value with no parts makes no place: it holds nothing,
+  /// and a place it had before (held when it was an object) stays, as it is still read.
+  private read(next: unknown, place: Place, step: string | number, depth: number, inside: Set<Place>): unknown {
+    if (typeof next !== "function" && (next === null || typeof next !== "object")) {
+      const kid = place.kids?.get(step);
+      if (kid) inside.add(kid);
+      return next;
+    }
+    return this.value(next, this.kid(place, step), depth, inside);
   }
 
   private fields(
     source: Record<string, unknown>,
-    path: Path,
+    place: Place,
     depth: number,
-    inside: Set<string>,
+    inside: Set<Place>,
   ): Record<string, unknown> {
     const out: Record<string, unknown> = {};
-    for (const [field, value] of Object.entries(source))
-      out[field] = this.value(value, [...path, field], depth + 1, inside);
+    for (const [field, value] of Object.entries(source)) out[field] = this.read(value, place, field, depth + 1, inside);
     return out;
   }
 
-  /// Place `key` is gone: what it and the places inside it held goes with it.
-  private drop(key: string): void {
-    this.raw.delete(key);
-    this.held.delete(key);
-    this.calls.delete(key);
-    const inside = this.children.get(key);
-    this.children.delete(key);
-    if (inside) for (const child of inside) this.drop(child);
+  /// `place` is gone: what it and the places inside it held goes with it.
+  private drop(place: Place): void {
+    if (place.parent?.kids?.get(place.step!) === place) place.parent.kids.delete(place.step!);
   }
 }
 
@@ -211,4 +251,42 @@ function eagerCall(stabilizer: Stabilizer, name: string, calls: unknown[][], res
     eagerCalls.set(results, call);
   }
   return call;
+}
+
+/// `rows` as given last time while each row says the same: a row is the same object, or a plain
+/// object with the same own fields, each the same value or an array of the same values. A row field
+/// that is a getter is never read here (the model picker's catalog reads its `models` lazily, only
+/// once a menu opens: test/model-picker-idle.test.tsx), so a row with one counts as the same only
+/// when it is the same object.
+/// The kept rows live in state, not a ref, so the React Compiler still compiles this hook (a ref read
+/// during render makes it skip the hook: scripts/check-compiler-bails.mjs); a real change stores the
+/// new rows with React's "information from previous renders" update, one extra render per change.
+export function useSameRows<R extends object>(rows: readonly R[]): readonly R[] {
+  const [held, setHeld] = useState(rows);
+  if (held === rows || sameRows(held, rows)) return held;
+  setHeld(rows);
+  return rows;
+}
+
+function sameRows<R extends object>(before: readonly R[], next: readonly R[]): boolean {
+  if (before.length !== next.length) return false;
+  for (let at = 0; at < next.length; at += 1) if (!sameRow(before[at]!, next[at]!)) return false;
+  return true;
+}
+
+function sameRow(before: object, next: object): boolean {
+  if (before === next) return true;
+  if (!isPlainObject(before) || !isPlainObject(next)) return false;
+  const keys = Object.keys(next);
+  if (keys.length !== Object.keys(before).length) return false;
+  for (const key of keys) {
+    const a = Object.getOwnPropertyDescriptor(before, key);
+    const b = Object.getOwnPropertyDescriptor(next, key);
+    if (!a || !b || a.get || b.get || a.set || b.set) return false;
+    if (Object.is(a.value, b.value)) continue;
+    if (!Array.isArray(a.value) || !Array.isArray(b.value) || a.value.length !== b.value.length) return false;
+    for (let index = 0; index < b.value.length; index += 1)
+      if (!Object.is(a.value[index], b.value[index])) return false;
+  }
+  return true;
 }

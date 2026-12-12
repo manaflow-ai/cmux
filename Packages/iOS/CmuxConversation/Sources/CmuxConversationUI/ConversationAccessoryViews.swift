@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import CmuxConversationCore
 import CmuxConversationGeometry
+import CmuxSpinner
 import CoreImage
 import UIKit
 
@@ -131,14 +132,6 @@ enum TapbackGlyph {
         }
     }
 
-    nonisolated private static let chatKit: Bundle? = {
-        var path = "/System/Library/PrivateFrameworks/ChatKit.framework"
-        #if targetEnvironment(simulator)
-        if let root = ProcessInfo.processInfo.environment["IPHONE_SIMULATOR_ROOT"] { path = root + path }
-        #endif
-        return Bundle(path: path)
-    }()
-
     /// ChatKit's HA HA comes per script; Japanese gets its own, others English.
     nonisolated private static var hahaVariant: String {
         let language = Locale.preferredLanguages.first.map { Locale(identifier: $0).language.languageCode?.identifier ?? "" } ?? ""
@@ -170,7 +163,7 @@ enum TapbackGlyph {
     }
 
     nonisolated static func chatKitImage(for reaction: ConversationReaction) -> UIImage? {
-        guard let chatKit, let name = chatKitImageName(for: reaction) else { return nil }
+        guard let chatKit = ConversationSystemArt.bundle, let name = chatKitImageName(for: reaction) else { return nil }
         return UIImage(named: name, in: chatKit, compatibleWith: nil)
     }
 
@@ -445,6 +438,10 @@ final class TypingIndicatorView: UIView {
     private let dotsContainer = CALayer()
     private let replicator = CAReplicatorLayer()
     private let dot = CALayer()
+    /// The agent-thinking role's style when its DEV switch (`ui.spinner.thinking`) picks another than
+    /// the dots: drawn in the bubble in their place. Nil for the dots, Messages' own.
+    private let spinner: CmuxSpinnerView? = CmuxSpinnerStyle.current(for: .thinking) == .dots
+        ? nil : CmuxSpinnerView(side: 20, role: .thinking)
 
     static let bubbleSize = CGSize(width: 57.5, height: 35)
     // Circle frames relative to the bubble's origin (CKTypingIndicatorPunchOutLayer).
@@ -478,6 +475,11 @@ final class TypingIndicatorView: UIView {
         replicator.addSublayer(dot)
         dotsContainer.addSublayer(replicator)
         bubble.layer.addSublayer(dotsContainer)
+        if let spinner {
+            replicator.isHidden = true
+            spinner.hidesWhenStopped = false
+            bubble.addSubview(spinner)
+        }
         updateColors()
     }
 
@@ -504,6 +506,7 @@ final class TypingIndicatorView: UIView {
         let dotsWidth = Self.dotDiameter + 2 * Self.dotSpacing
         replicator.frame = CGRect(x: (Self.bubbleSize.width - dotsWidth) / 2, y: (Self.bubbleSize.height - Self.dotDiameter) / 2, width: dotsWidth, height: Self.dotDiameter)
         CATransaction.commit()
+        spinner?.frame = CGRect(x: (Self.bubbleSize.width - 20) / 2, y: (Self.bubbleSize.height - 20) / 2, width: 20, height: 20)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -513,6 +516,7 @@ final class TypingIndicatorView: UIView {
 
     private func updateColors() {
         dot.backgroundColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
+        spinner?.color = .secondaryLabel
     }
 
     override func didMoveToWindow() {
@@ -536,11 +540,15 @@ final class TypingIndicatorView: UIView {
     /// Starts the dots and the breathing pulse; idempotent (cells call it on
     /// every configure, and batch updates strip layer animations).
     func startAnimating() {
+        spinner?.startAnimating()
         if dot.animation(forKey: "dot") == nil {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             dot.opacity = 0.2
             CATransaction.commit()
+            // The dots' gentle opacity change says "typing" and stays under
+            // Reduce Motion; the breathing pulse below does not.
+            // motion: allow crossfade, the Reduce Motion form
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0.2
             fade.toValue = 0.45
@@ -556,7 +564,9 @@ final class TypingIndicatorView: UIView {
 
     /// ChatKit's pulse (`kCKAnimationKeyPulse`): each part breathes from its
     /// own start, `delay` after now.
+    /// None under Reduce Motion (a decorative scale loop): the circles hold still.
     private func addPulses(after delay: CFTimeInterval) {
+        guard !UIView.reducesMotion else { return }
         let now = CACurrentMediaTime()
         for part in parts where part.view.layer.animation(forKey: "pulse") == nil {
             let pulse = CAKeyframeAnimation(keyPath: "transform.scale.xy")
@@ -581,7 +591,12 @@ final class TypingIndicatorView: UIView {
     /// 0.25 s `hidden` animation from the start, so the first visible frame
     /// already shows the grow under way. Each part's pulse begins as its
     /// scale-up ends (0.25 / 0.315 / 0.37 s).
+    /// Under Reduce Motion the parts appear at rest at once, with no scale-up or swing.
     func grow() {
+        guard !UIView.reducesMotion else {
+            for part in parts { part.view.layer.removeAnimation(forKey: "pulse") }
+            return
+        }
         let now = CACurrentMediaTime()
         let ease = CAMediaTimingFunction(controlPoints: 0.25, 0.1, 0.25, 1)
         for part in parts {
@@ -622,6 +637,7 @@ final class TypingIndicatorView: UIView {
     }
 
     func stopAnimating() {
+        spinner?.stopAnimating()
         dot.removeAllAnimations()
         for part in parts { part.view.layer.removeAllAnimations() }
     }

@@ -8,18 +8,24 @@ final class TabGroupEditorController {
     var onCommand: ((TabGroupCommand) -> Void)?
     /// The editor's More row: the group's full menu (the strip shows it under the chip).
     var onMore: ((TabGroupID) -> Void)?
+    var onClose: (() -> Void)?
     private var panel: TabGroupEditorPanel?
     private(set) var shownGroupID: TabGroupID?
+    private var pendingGroupID: TabGroupID?
 
     var isVisible: Bool { shownGroupID != nil }
 
     /// `themeAnchor` is the tab strip; the editor draws in its theme scope.
     func show(group: TabGroupItem, anchor: CGRect, parent: NSWindow, themeAnchor: NSView) {
+        pendingGroupID = nil
         let panel = panel ?? TabGroupEditorPanel()
         self.panel = panel
         panel.onCommand = { [weak self] command in self?.onCommand?(command) }
         panel.onMore = { [weak self] id in self?.onMore?(id) }
-        panel.onClose = { [weak self] in self?.shownGroupID = nil }
+        panel.onClose = { [weak self] in
+            self?.shownGroupID = nil
+            self?.onClose?()
+        }
         shownGroupID = group.id
         panel.configure(group)
         panel.adoptThemeScope(of: themeAnchor)
@@ -33,13 +39,100 @@ final class TabGroupEditorController {
     }
 
     func hide() {
-        guard shownGroupID != nil else { return }
-        panel?.dismiss()
+        pendingGroupID = nil
+        guard shownGroupID != nil else {
+            if let panel, !panel.isVisible { panel.closeNow() }
+            return
+        }
+        if let panel, !panel.isVisible || panel.parent?.isVisible != true {
+            panel.closeNow()
+        } else {
+            panel?.dismiss()
+        }
+    }
+
+    /// Closes the underlying panel synchronously without animating (teardown / tests).
+    func closePanel() {
+        pendingGroupID = nil
+        shownGroupID = nil
+        guard let panel else { return }
+        self.panel = nil
+        panel.onClose = nil
+        panel.closeNow()
+    }
+
+    /// Opens the editor under `group`'s chip in `strip` now, or on the next sync that renders it.
+    func requestOpen(_ group: TabGroupID, in strip: TabStripView) {
+        guard strip.isShownInWindow else { pendingGroupID = nil; return }
+        pendingGroupID = group
+        openPending(in: strip)
+    }
+
+    /// Refreshes an open editor and opens a queued post-create editor once `strip` lays out its chip.
+    func sync(in strip: TabStripView) {
+        if let shown = shownGroupID {
+            if let group = strip.groups.byID[shown] { update(group: group) } else { hide() }
+        }
+        openPending(in: strip)
+    }
+
+    private func openPending(in strip: TabStripView) {
+        guard let pending = pendingGroupID, strip.isShownInWindow,
+              strip.groups.byID[pending] != nil, strip.groups.chips[pending] != nil else { return }
+        pendingGroupID = nil
+        strip.reveal(.groupChip(pending), animated: false)
+        strip.showGroupEditor(for: pending)
+    }
+
+    /// Opens the editor under `group`'s header in `list` now, or on the next layout that renders it.
+    func requestOpen(_ group: TabGroupID, in list: VerticalTabListView) {
+        guard list.window != nil, !list.isHiddenOrHasHiddenAncestor else { pendingGroupID = nil; return }
+        pendingGroupID = group
+        openPending(in: list)
+    }
+
+    /// Refreshes an open editor and opens a queued post-create editor once `list` lays out its header.
+    func sync(in list: VerticalTabListView) {
+        if let shown = shownGroupID {
+            if let group = list.model.group(shown) { update(group: group) } else { hide() }
+        }
+        openPending(in: list)
+    }
+
+    private func openPending(in list: VerticalTabListView) {
+        guard let pending = pendingGroupID, let window = list.window, !list.isHiddenOrHasHiddenAncestor,
+              let group = list.model.group(pending),
+              let row = list.listLayout.rows.first(where: { $0.kind == .groupHeader(pending) }) else { return }
+        pendingGroupID = nil
+        var scrolled = false
+        if row.frame.minY < list.scrollOffset {
+            list.scrollOffset = max(0, row.frame.minY - list.metrics.verticalPadding)
+            scrolled = true
+        } else if row.frame.maxY > list.scrollOffset + list.bounds.height {
+            list.scrollOffset = row.frame.maxY + list.metrics.verticalPadding - list.bounds.height
+            scrolled = true
+        }
+        if scrolled {
+            list.clampScroll()
+            list.updateAccessibilityRows()
+            list.needsDisplay = true
+        }
+        onCommand = { [weak list] command in list?.model.send(.group(command)) }
+        onClose = { [weak list] in list?.collapseIfPointerLeft() }
+        onMore = { [weak list] id in
+            guard let list, let menu = list.contextMenuProvider?(.group(id)), !menu.items.isEmpty,
+                  let current = list.listLayout.rows.first(where: { $0.kind == .groupHeader(id) }) else { return }
+            list.trackMenu(menu)
+            let frame = list.viewRect(current.frame)
+            menu.popUp(positioning: nil, at: CGPoint(x: frame.minX, y: frame.maxY + 2), in: list)
+        }
+        let anchor = window.convertToScreen(list.convert(list.viewRect(row.frame), to: nil))
+        show(group: group, anchor: anchor, parent: window, themeAnchor: list)
     }
 }
 
 /// Liquid Glass bubble: name field, color swatches, and group actions.
-final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
+final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate, FullScreenFollowingChild {
     var onCommand: ((TabGroupCommand) -> Void)?
     var onMore: ((TabGroupID) -> Void)?
     var onClose: (() -> Void)?
@@ -48,6 +141,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
     private let field = NSView()
     /// The bubble's material: glass, or opaque under Reduce Transparency.
     private(set) var glass: OverlaySurfaceView?
+    private weak var popupHost: PopupHostView?
     private var swatches: [TabGroupSwatchView] = []
     /// After the palette dots: a custom color from the system color panel (cx-wqn5).
     private let customSwatch = GroupCustomSwatchView(label: Strings.editorCustomColor)
@@ -68,8 +162,11 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         animationBehavior = .none
         collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         let content = ThemeHookView()
-        let glass = Glass.makeOverlayPanel(content: content, cornerRadius: PopupStyle.standard.cornerRadius)
-        adoptPopupStyle(card: glass)
+        let glass = Glass.makeMenuPanel(content: content)
+        let host = adoptPopupStyle(card: glass)
+        let container = Metrics.buttonContainer(padding: Metrics.space5)
+        host.cornerRadius = container.outerRadius
+        popupHost = host
         self.glass = glass
         // Adopting a scope and every theme change of it repaint the content.
         content.onThemeChange = { [weak self] in self?.applyColors() }
@@ -90,7 +187,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         nameField.delegate = self
         nameField.lineBreakMode = .byTruncatingTail
         field.wantsLayer = true
-        field.layer?.cornerRadius = Metrics.itemCornerRadius
+        field.layer?.cornerRadius = Metrics.buttonContainer(padding: Metrics.space5).childRadius
         field.layer?.cornerCurve = .continuous
         nameField.translatesAutoresizingMaskIntoConstraints = false
         field.addSubview(nameField)
@@ -213,6 +310,9 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
             self.parent?.removeChildWindow(self)
             parent.addChildWindow(self, ordered: .above)
         }
+        let container = Metrics.buttonContainer(padding: Metrics.space5)
+        popupHost?.cornerRadius = container.outerRadius
+        field.layer?.cornerRadius = container.childRadius
         glass?.layoutSubtreeIfNeeded()
         let size = glass?.fittingSize ?? .zero
         // Under the chip, on its leading edge (the one popup placement, `PopupAnchor`).
@@ -233,13 +333,27 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
         }
     }
 
+    func closeNow() {
+        dismissing = true
+        generation += 1
+        ignoresMouseEvents = true
+        onClose?()
+        resetPopupScale()
+        parent?.removeChildWindow(self)
+        close()
+    }
+
     func dismiss() {
         guard !dismissing, isVisible else { return }
-        dismissing = true
         commitName()
-        ignoresMouseEvents = true
         // The keys go back to the window under it now, not when the fade ends.
         makeFirstResponder(nil)
+        if parent?.isVisible != true {
+            closeNow()
+            return
+        }
+        dismissing = true
+        ignoresMouseEvents = true
         if isKeyWindow, let parent, parent.isVisible { parent.makeKey() }
         onClose?()
         generation += 1
@@ -248,7 +362,7 @@ final class TabGroupEditorPanel: ActiveAppKeyPanel, NSTextFieldDelegate {
             // A reopen during the close keeps the panel.
             guard let self, self.dismissing, self.generation == closing else { return }
             self.parent?.removeChildWindow(self)
-            self.orderOut(nil)
+            self.close()
             self.resetPopupScale()
         }
     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import CmuxNextCompat
 
 /// Draws pack layers with the view's foreground style; clear layers punch
 /// out of earlier layers inside one canvas layer. Strokes land on whole
@@ -9,6 +10,7 @@ struct IconCanvas: View {
     let accentColor: Color
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Canvas { context, size in
             guard grid > 0 else { return }
             context.scaleBy(x: size.width / grid, y: size.height / grid)

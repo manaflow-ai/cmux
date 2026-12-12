@@ -4,18 +4,27 @@ use std::sync::{Mutex, PoisonError};
 
 use cmux_remote_protocol::Lane;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 const MAX_TRACKED_REQUESTS: usize = 4096;
 
 #[derive(Default)]
 pub(crate) struct MuxLaneTracker {
     state: Mutex<MuxLaneState>,
+    /// RFD 0164 A6 (no dead view), on by default ([`crate::client::SNAPSHOT_RESUME_ENV`]):
+    /// a snapshot viewer's READY rides the control lane, so the screen the
+    /// daemon has now reaches the phone before the bulk lane's replay of the
+    /// output missed during a drop. The receiving side
+    /// ([`crate::mux_resume_order::SnapshotResumeOrder`]) restores the order
+    /// the bulk lane gave: it drops replayed output the READY already holds
+    /// and holds history pages until their READY arrives.
+    snapshot_resume: bool,
 }
 
 #[derive(Default)]
 struct MuxLaneState {
-    requests: HashMap<u64, TrackedResponse>,
-    order: VecDeque<(u64, u64)>,
+    requests: HashMap<MuxId, TrackedResponse>,
+    order: VecDeque<(MuxId, u64)>,
     next_token: u64,
 }
 
@@ -29,6 +38,50 @@ struct TrackedResponse {
 enum ResponseDisposition {
     Forward(Lane),
     Suppress,
+}
+
+// Keep the reply table bounded in bytes as well as entries: a peer's string
+// id can be as large as its request line. Hash the decoded string, so escaped
+// and literal spellings match, while numbers keep their allocation-free path.
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum MuxId {
+    Number(u64),
+    Negative(i64),
+    Text([u8; 32]),
+}
+
+impl<'de> Deserialize<'de> for MuxId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct IdVisitor;
+
+        impl serde::de::Visitor<'_> for IdVisitor {
+            type Value = MuxId;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an integer or string mux request id")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<MuxId, E> {
+                Ok(MuxId::Number(value))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<MuxId, E> {
+                Ok(match u64::try_from(value) {
+                    Ok(value) => MuxId::Number(value),
+                    Err(_) => MuxId::Negative(value),
+                })
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<MuxId, E> {
+                Ok(MuxId::Text(Sha256::digest(value.as_bytes()).into()))
+            }
+        }
+
+        deserializer.deserialize_any(IdVisitor)
+    }
 }
 
 struct MuxName<'a>(Cow<'a, str>);
@@ -81,33 +134,360 @@ impl<'de: 'a, 'a> Deserialize<'de> for MuxName<'a> {
 
 #[derive(Deserialize)]
 struct MuxEnvelope<'a> {
-    id: Option<u64>,
-    #[serde(borrow)]
-    cmd: Option<MuxName<'a>>,
+    id: Option<MuxId>,
     #[serde(borrow)]
     event: Option<MuxName<'a>>,
     #[serde(borrow)]
     scope: Option<MuxName<'a>>,
     #[serde(borrow)]
-    mode: Option<MuxName<'a>>,
-    #[serde(borrow)]
-    op: Option<MuxName<'a>>,
+    phase: Option<MuxName<'a>>,
 }
 
 fn parse_envelope(line: &[u8]) -> Result<MuxEnvelope<'_>, serde_json::Error> {
     serde_json::from_slice(line)
 }
 
+struct LenientId(Option<MuxId>);
+
+impl<'de> Deserialize<'de> for LenientId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct LenientIdVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for LenientIdVisitor {
+            type Value = LenientId;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value for an optional mux request id")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<LenientId, E> {
+                Ok(LenientId(Some(MuxId::Number(value))))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<LenientId, E> {
+                Ok(LenientId(Some(match u64::try_from(value) {
+                    Ok(value) => MuxId::Number(value),
+                    Err(_) => MuxId::Negative(value),
+                })))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<LenientId, E> {
+                Ok(LenientId(Some(MuxId::Text(Sha256::digest(value.as_bytes()).into()))))
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<LenientId, E> {
+                Ok(LenientId(None))
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<LenientId, E> {
+                Ok(LenientId(None))
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> Result<LenientId, E> {
+                Ok(LenientId(None))
+            }
+
+            fn visit_none<E: serde::de::Error>(self) -> Result<LenientId, E> {
+                Ok(LenientId(None))
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<LenientId, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(LenientId(None))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<LenientId, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(LenientId(None))
+            }
+        }
+
+        deserializer.deserialize_any(LenientIdVisitor)
+    }
+}
+
+struct LenientName<'a>(Option<MuxName<'a>>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for LenientName<'a> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct LenientNameVisitor<'a>(std::marker::PhantomData<&'a ()>);
+
+        impl<'de: 'a, 'a> serde::de::Visitor<'de> for LenientNameVisitor<'a> {
+            type Value = LenientName<'a>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("any JSON value for an optional mux field name")
+            }
+
+            fn visit_borrowed_str<E: serde::de::Error>(
+                self,
+                value: &'de str,
+            ) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(Some(MuxName(Cow::Borrowed(value)))))
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(Some(MuxName(Cow::Owned(value.to_owned())))))
+            }
+
+            fn visit_string<E: serde::de::Error>(
+                self,
+                value: String,
+            ) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(Some(MuxName(Cow::Owned(value)))))
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(None))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(None))
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(None))
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(None))
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(None))
+            }
+
+            fn visit_none<E: serde::de::Error>(self) -> Result<LenientName<'a>, E> {
+                Ok(LenientName(None))
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<LenientName<'a>, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(LenientName(None))
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<LenientName<'a>, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(LenientName(None))
+            }
+        }
+
+        deserializer.deserialize_any(LenientNameVisitor(std::marker::PhantomData))
+    }
+}
+
+/// Single-pass tolerant scan of a client JSON line for lane routing, reply
+/// tracking, and capability stripping. Ignores unrelated/non-string fields and
+/// tolerates duplicate keys so parser differences with v1 `Request` or v2
+/// `RequestEnvelope` cannot bypass stripping.
+#[derive(Default)]
+struct ClientLineScan<'a> {
+    id: Option<MuxId>,
+    cmd: Option<MuxName<'a>>,
+    mode: Option<MuxName<'a>>,
+    op: Option<MuxName<'a>>,
+    saw_set_client_info: bool,
+    saw_client_metadata_update: bool,
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for ClientLineScan<'a> {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct ClientLineVisitor<'a>(std::marker::PhantomData<&'a ()>);
+
+        impl<'de: 'a, 'a> serde::de::Visitor<'de> for ClientLineVisitor<'a> {
+            type Value = ClientLineScan<'a>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a mux client JSON object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<ClientLineScan<'a>, A::Error> {
+                let mut scan = ClientLineScan::default();
+                while let Some(key) = map.next_key::<MuxName<'de>>()? {
+                    match key.as_str() {
+                        "id" => scan.id = map.next_value::<LenientId>()?.0,
+                        "cmd" => {
+                            let value = map.next_value::<LenientName<'de>>()?.0;
+                            if value.as_ref().map(MuxName::as_str) == Some("set-client-info") {
+                                scan.saw_set_client_info = true;
+                            }
+                            scan.cmd = value;
+                        }
+                        "operation" => {
+                            let value = map.next_value::<LenientName<'de>>()?.0;
+                            if value.as_ref().map(MuxName::as_str) == Some("client.metadata.update")
+                            {
+                                scan.saw_client_metadata_update = true;
+                            }
+                        }
+                        "mode" => scan.mode = map.next_value::<LenientName<'de>>()?.0,
+                        "op" => scan.op = map.next_value::<LenientName<'de>>()?.0,
+                        _ => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(scan)
+            }
+        }
+
+        deserializer.deserialize_map(ClientLineVisitor(std::marker::PhantomData))
+    }
+}
+
+fn scan_client_line(line: &[u8]) -> Result<ClientLineScan<'_>, serde_json::Error> {
+    serde_json::from_slice(line)
+}
+
+/// Capabilities that switch the daemon's Unix socket away from `\n`-delimited
+/// JSON lines. `Service::MuxControl` reads both ends with `read_until(b'\n')`
+/// (`mux_codec.rs`), so any binary frame without `\n` (such as `attach-frames-v1`
+/// `0xFF` OUTPUT frames, cmux#64680) stalls in the bridge until a later line
+/// flushes it.
+const NON_LINE_FRAMED_CAPABILITIES: &[&str] = &["attach-frames-v1"];
+
+fn strip_capabilities_array(capabilities: &mut Vec<serde_json::Value>) -> bool {
+    let before = capabilities.len();
+    capabilities.retain(|cap| {
+        !cap.as_str().is_some_and(|name| NON_LINE_FRAMED_CAPABILITIES.contains(&name))
+    });
+    capabilities.len() != before
+}
+
+/// Strips capabilities that cannot traverse `\n`-delimited `Service::MuxControl`
+/// from v1 `set-client-info` (`capabilities`) and v2 `client.metadata.update`
+/// (`params.capabilities`). Lines without any stripped capability are returned
+/// borrowed without re-encoding.
+fn strip_non_line_capabilities_for(
+    line: &[u8],
+    strip_top: bool,
+    strip_params: bool,
+) -> Cow<'_, [u8]> {
+    if !strip_top && !strip_params {
+        return Cow::Borrowed(line);
+    }
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(line) else {
+        return Cow::Borrowed(line);
+    };
+    let Some(object) = value.as_object_mut() else {
+        return Cow::Borrowed(line);
+    };
+    let mut changed = false;
+    if strip_top
+        && let Some(capabilities) =
+            object.get_mut("capabilities").and_then(serde_json::Value::as_array_mut)
+    {
+        changed |= strip_capabilities_array(capabilities);
+    }
+    if strip_params
+        && let Some(capabilities) = object
+            .get_mut("params")
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|params| params.get_mut("capabilities"))
+            .and_then(serde_json::Value::as_array_mut)
+    {
+        changed |= strip_capabilities_array(capabilities);
+    }
+    if !changed {
+        return Cow::Borrowed(line);
+    }
+    let Ok(mut encoded) = serde_json::to_vec(&value) else {
+        return Cow::Borrowed(line);
+    };
+    if line.ends_with(b"\n") {
+        encoded.push(b'\n');
+    }
+    Cow::Owned(encoded)
+}
+
 impl MuxLaneTracker {
+    pub(crate) fn with_snapshot_resume(snapshot_resume: bool) -> Self {
+        Self { snapshot_resume, ..Self::default() }
+    }
+
+    #[cfg(test)]
     pub(crate) fn observe_request(&self, line: &[u8], lane: Lane) {
-        let Ok(envelope) = parse_envelope(line) else { return };
-        if let Some(id) = envelope.id {
+        let Ok(scan) = scan_client_line(line) else { return };
+        if let Some(id) = scan.id {
             self.track(id, ResponseDisposition::Forward(lane));
         }
     }
 
+    /// Scans, tracks reply routing, and strips non-line-framed capabilities in
+    /// one pass on the `Service::MuxControl` server path. Handles embedded `\n`
+    /// segments if a peer packs multiple JSONL lines into one `CMXL` payload.
+    pub(crate) fn prepare_and_observe_request<'a>(
+        &self,
+        payload: &'a [u8],
+        lane: Lane,
+    ) -> Cow<'a, [u8]> {
+        let has_embedded_newline = payload.strip_suffix(b"\n").unwrap_or(payload).contains(&b'\n');
+        if !has_embedded_newline {
+            return self.prepare_and_observe_single_line(payload, lane);
+        }
+        let mut rewritten: Option<Vec<u8>> = None;
+        let mut offset = 0_usize;
+        for segment in payload.split_inclusive(|&byte| byte == b'\n') {
+            let prepared = self.prepare_and_observe_single_line(segment, lane);
+            if let Cow::Owned(owned) = prepared {
+                let buffer = rewritten.get_or_insert_with(|| {
+                    let mut buf = Vec::with_capacity(payload.len());
+                    // offset sums the segments already passed, so it never runs past the payload.
+                    buf.extend_from_slice(payload.get(..offset).unwrap_or(payload));
+                    buf
+                });
+                buffer.extend_from_slice(&owned);
+            } else if let Some(buffer) = rewritten.as_mut() {
+                buffer.extend_from_slice(segment);
+            }
+            offset += segment.len();
+        }
+        match rewritten {
+            Some(buffer) => Cow::Owned(buffer),
+            None => Cow::Borrowed(payload),
+        }
+    }
+
+    fn prepare_and_observe_single_line<'a>(&self, line: &'a [u8], lane: Lane) -> Cow<'a, [u8]> {
+        let Ok(scan) = scan_client_line(line) else {
+            return Cow::Borrowed(line);
+        };
+        if let Some(id) = scan.id {
+            self.track(id, ResponseDisposition::Forward(lane));
+        }
+        strip_non_line_capabilities_for(
+            line,
+            scan.saw_set_client_info,
+            scan.saw_client_metadata_update,
+        )
+    }
+
     pub(crate) fn suppress_response(&self, id: u64) {
-        self.track(id, ResponseDisposition::Suppress);
+        self.track(MuxId::Number(id), ResponseDisposition::Suppress);
     }
 
     pub(crate) fn classify_server_line(&self, line: &[u8]) -> Option<Lane> {
@@ -116,6 +496,27 @@ impl MuxLaneTracker {
         };
         if let Some(event) = envelope.event.as_ref().map(MuxName::as_str) {
             return Some(match event {
+                // A snapshot viewer's READY and history pages (`snapshot`) and
+                // its idle drift check (`digest`) are cut at one generation
+                // and offset of the same byte stream as `output`. On another
+                // lane, output tagged with the new generation can overtake its
+                // READY, pass the app's generation check, and then be wiped
+                // when the READY lands: bytes printed just after a reconnect
+                // vanish. One ordered lane keeps the cut and the bytes after
+                // it in host order.
+                "snapshot"
+                    if self.snapshot_resume
+                        && envelope.phase.as_ref().map(MuxName::as_str) == Some("ready") =>
+                {
+                    Lane::Control
+                }
+                "snapshot" | "digest" => Lane::Bulk,
+                // `resized` is not a bare ack: it carries the screen replay
+                // and pending sequence cut at the new grid, so it is a cut of
+                // the same byte stream as `output` and must stay in its lane
+                // (the `resize-surface` reply itself follows its request on
+                // Interactive). `detached` ends that stream: on another lane
+                // it could overtake the surface's last output.
                 "output" | "vt-state" | "render-state" | "render-delta" | "frame"
                 | "browser-state" | "resized" | "colors-changed" | "scroll-changed"
                 | "detached" => Lane::Bulk,
@@ -144,7 +545,7 @@ impl MuxLaneTracker {
         }
     }
 
-    fn track(&self, id: u64, disposition: ResponseDisposition) {
+    fn track(&self, id: MuxId, disposition: ResponseDisposition) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if state.next_token == u64::MAX {
             state.requests.clear();
@@ -165,10 +566,30 @@ impl MuxLaneTracker {
     }
 }
 
+/// Scans one client line once to strip non-line-framed capabilities and pick
+/// its `Service::MuxControl` lane.
+pub(crate) fn prepare_client_line(line: &[u8]) -> (Cow<'_, [u8]>, Lane) {
+    let Ok(scan) = scan_client_line(line) else {
+        return (Cow::Borrowed(line), Lane::Control);
+    };
+    let lane = lane_for_scan(&scan);
+    let sanitized = strip_non_line_capabilities_for(
+        line,
+        scan.saw_set_client_info,
+        scan.saw_client_metadata_update,
+    );
+    (sanitized, lane)
+}
+
+#[cfg(test)]
 pub(crate) fn classify_client_line(line: &[u8]) -> Lane {
-    let Ok(envelope) = parse_envelope(line) else { return Lane::Control };
-    match envelope.cmd.as_ref().map(MuxName::as_str) {
-        Some("paste-image") if envelope.op.as_ref().map(MuxName::as_str) == Some("commit") => {
+    let Ok(scan) = scan_client_line(line) else { return Lane::Control };
+    lane_for_scan(&scan)
+}
+
+fn lane_for_scan(scan: &ClientLineScan<'_>) -> Lane {
+    match scan.cmd.as_ref().map(MuxName::as_str) {
+        Some("paste-image") if scan.op.as_ref().map(MuxName::as_str) == Some("commit") => {
             Lane::Interactive
         }
         // Image transactions acknowledge every chunk before commit, so they can
@@ -176,9 +597,7 @@ pub(crate) fn classify_client_line(line: &[u8]) -> Lane {
         Some("attach-surface" | "read-screen" | "read-scrollback" | "vt-state" | "paste-image") => {
             Lane::Bulk
         }
-        Some("copy") if envelope.mode.as_ref().map(MuxName::as_str) == Some("scrollback") => {
-            Lane::Bulk
-        }
+        Some("copy") if scan.mode.as_ref().map(MuxName::as_str) == Some("scrollback") => Lane::Bulk,
         // `loopback-forward-v1`: open, data, credit and close of one stream
         // must stay ordered, and forwarded bytes must never queue ahead of
         // PTY input, so every loopback command uses the bulk lane.
@@ -198,139 +617,76 @@ pub(crate) fn classify_client_line(line: &[u8]) -> Lane {
             | "ids" | "list-agents" | "pane-neighbor" | "process-info" | "terminal-ports"
             | "terminal-resources" | "subscribe" | "resolve-terminal",
         ) => Lane::Control,
-        // Mutations default to one ordered lane with compact PTY input. This
-        // keeps a later close, move, focus, resize, or configuration change
-        // from overtaking input already accepted from the local mux client.
-        Some(_) => Lane::Interactive,
+        // A projection's dial (`projection-v1`): its line, then its manifest and the Mac's
+        // answers as non-JSON lines, which go on the control lane; the line goes with them so
+        // the manifest never overtakes it.
+        Some("projection.serve") => Lane::Control,
+        Some(name) if is_interactive_command(name) => Lane::Interactive,
+        // Everything else, including any command added later, waits behind
+        // keystrokes: a large or unknown command never queues ahead of PTY input.
+        Some(_) => Lane::Control,
         None => Lane::Control,
     }
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn loopback_forward_lines_use_the_bulk_lane_in_both_directions() {
-        for line in [
-            &br#"{"id":1,"cmd":"loopback-open","stream":1,"host":"localhost","port":3000}"#[..],
-            br#"{"cmd":"loopback-data","stream":1,"data":"eA=="}"#,
-            br#"{"cmd":"loopback-credit","stream":1,"bytes":65536}"#,
-            br#"{"cmd":"loopback-shutdown","stream":1}"#,
-            br#"{"cmd":"loopback-close","stream":1}"#,
-        ] {
-            assert_eq!(classify_client_line(line), Lane::Bulk);
-        }
-        let tracker = MuxLaneTracker::default();
-        for line in [
-            &br#"{"event":"loopback-data","stream":1,"data":"eA=="}"#[..],
-            br#"{"event":"loopback-credit","stream":1,"bytes":65536}"#,
-            br#"{"event":"loopback-eof","stream":1}"#,
-            br#"{"event":"loopback-closed","stream":1}"#,
-        ] {
-            assert_eq!(tracker.classify_server_line(line), Some(Lane::Bulk));
-        }
-        tracker.observe_request(br#"{"id":7,"cmd":"loopback-open"}"#, Lane::Bulk);
-        assert_eq!(tracker.classify_server_line(br#"{"id":7,"ok":true}"#), Some(Lane::Bulk));
-    }
-
-    #[test]
-    fn agent_transfer_pages_use_the_bulk_lane() {
-        for line in [
-            &br#"{"id":1,"cmd":"agent-transfer-write","receive_id":"r","path":"a","offset":0,"data":""}"#[..],
-            br#"{"id":2,"cmd":"agent-transfer-read","transfer_id":"t","path":"a","offset":0}"#,
-        ] {
-            assert_eq!(classify_client_line(line), Lane::Bulk);
-        }
-    }
-
-    #[test]
-    fn agent_session_attach_lines_use_the_bulk_lane_in_both_directions() {
-        for line in [
-            &br#"{"id":1,"cmd":"agent-session-attach","surface":3}"#[..],
-            br#"{"id":2,"cmd":"agent-session-events","surface":3,"after_seq":9}"#,
-            br#"{"id":3,"cmd":"agent-session-prompt","surface":3,"prompt_id":"p","text":"hi"}"#,
-            br#"{"id":4,"cmd":"agent-session-detach","surface":3}"#,
-        ] {
-            assert_eq!(classify_client_line(line), Lane::Bulk);
-        }
-        let tracker = MuxLaneTracker::default();
-        for line in [
-            &br#"{"event":"agent-session-record","surface":3,"record":{"seq":2}}"#[..],
-            br#"{"event":"agent-session-permission","surface":3,"request":{}}"#,
-            br#"{"event":"agent-session-closed","surface":3,"reason":"lagged"}"#,
-        ] {
-            assert_eq!(tracker.classify_server_line(line), Some(Lane::Bulk));
-        }
-        tracker.observe_request(br#"{"id":1,"cmd":"agent-session-attach"}"#, Lane::Bulk);
-        assert_eq!(tracker.classify_server_line(br#"{"id":1,"ok":true}"#), Some(Lane::Bulk));
-    }
-
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::cell::Cell;
-
-    use super::*;
-
-    struct CountingAllocator;
-
-    std::thread_local! {
-        static COUNT_ALLOCATIONS: Cell<bool> = const { Cell::new(false) };
-        static ALLOCATION_COUNT: Cell<usize> = const { Cell::new(0) };
-    }
-
-    // Rust installs this allocator for the whole cmux-remote unit-test binary;
-    // thread-local counting keeps unrelated test threads out of each sample.
-    #[global_allocator]
-    static TEST_ALLOCATOR: CountingAllocator = CountingAllocator;
-
-    unsafe impl GlobalAlloc for CountingAllocator {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            COUNT_ALLOCATIONS
-                .try_with(|enabled| {
-                    if enabled.get() {
-                        ALLOCATION_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-                    }
-                })
-                .ok();
-            unsafe { System.alloc(layout) }
-        }
-
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            COUNT_ALLOCATIONS
-                .try_with(|enabled| {
-                    if enabled.get() {
-                        ALLOCATION_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-                    }
-                })
-                .ok();
-            unsafe { System.alloc_zeroed(layout) }
-        }
-
-        unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-            unsafe { System.dealloc(pointer, layout) };
-        }
-
-        unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            COUNT_ALLOCATIONS
-                .try_with(|enabled| {
-                    if enabled.get() {
-                        ALLOCATION_COUNT.with(|count| count.set(count.get().saturating_add(1)));
-                    }
-                })
-                .ok();
-            unsafe { System.realloc(pointer, layout, new_size) }
-        }
-    }
-
-    #[test]
-    fn keystrokes_and_terminal_output_use_distinct_lanes() {
-        let tracker = MuxLaneTracker::default();
-        let request = br#"{"id":7,"cmd":"send","surface":1,"bytes":"YQ=="}"#;
-        let lane = classify_client_line(request);
-        assert_eq!(lane, Lane::Interactive);
-        tracker.observe_request(request, lane);
-        assert_eq!(tracker.classify_server_line(br#"{"id":7,"ok":true}"#), Some(Lane::Interactive));
-        assert_eq!(
-            tracker.classify_server_line(br#"{"event":"output","surface":1,"data":"Yg=="}"#),
-            Some(Lane::Bulk)
-        );
-    }
+/// Commands that carry what a person is doing right now: keys and pointer
+/// input, the resize and focus that follow them, and the layout and close
+/// changes that must not overtake input already sent to the same surface.
+/// Exact names, so a new command lands on Control until someone puts it here.
+fn is_interactive_command(name: &str) -> bool {
+    matches!(
+        name,
+        // Keystrokes, pasted text and replies the terminal is waiting on.
+        "send"
+            | "send-key"
+            | "terminal-clipboard-reply"
+            // Browser pane input.
+            | "browser-key"
+            | "browser-key-press"
+            | "browser-insert-text"
+            | "browser-mouse"
+            | "browser-mouse-guarded"
+            | "browser-wheel"
+            | "browser-wheel-guarded"
+            // Size and scroll.
+            | "resize-surface"
+            | "resize-attached-view"
+            | "release-attached-view-size"
+            | "release-surface-size"
+            | "set-client-sizing"
+            | "set-size-policy"
+            | "set-size-counts"
+            | "note-size-activity"
+            | "set-viewport-pane-width"
+            | "scroll-surface"
+            // Focus and selection.
+            | "client-focus"
+            | "report-focus"
+            | "focus-pane"
+            | "focus-direction"
+            | "select-tab"
+            | "select-screen"
+            | "select-workspace"
+            | "zoom-pane"
+            // Layout and close: a close or split never overtakes keys sent
+            // to the surface it changes.
+            | "split"
+            | "new-pane"
+            | "new-pane-right"
+            | "swap-pane"
+            | "float-pane"
+            | "set-split-ratio"
+            | "set-ratio"
+            | "set-layout-sizes"
+            | "set-row-heights"
+            | "undo-layout"
+            | "close-surface"
+            | "close-pane"
+            | "close-terminal"
+            | "close-tabs"
+    )
 }
+
+#[cfg(test)]
+#[path = "mux_lanes_tests.rs"]
+mod tests;

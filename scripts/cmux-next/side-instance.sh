@@ -3,22 +3,94 @@
 # that app with its own data, socket, daemon, settings and web overlay, never touching the original's.
 # try-pr.sh opens pull requests in one by default (docs/cmux-next/hot-reload.md, "Try a pull request").
 #
-#   side-instance.sh make NAME [--from APP] [--label TEXT] [--live-code]
-#                                   copy APP (default /Applications/cmux NEXT.app) as NAME; remade
+#   side-instance.sh make NAME [--from APP] [--label TEXT] [--live-code] [--neutral-shell] [--swap BUILD]
+#                         [--customize] [--keep-icon] [--fresh] [--bundle-env KEY=VALUE]
+#                                   copy APP (default /Applications/cmux NEXT.app, refused when built
+#                                   over 7 days ago; --from takes any build) as NAME; remade
 #                                   from another app, it clears the state of the identity it replaces.
+#                                   --customize: its customize folder is NAME/customize (CMUX_CUSTOMIZE_DIR
+#                                   in its LSEnvironment), not the account's ~/.config/cmux-next/customize, so a
+#                                   measurement's extension saves never reach the Mac's own cmux
 #                                   --live-code: a live code build's copy watches live-code/ for
 #                                   Swift patches (docs/cmux-next/live-code.md)
-#   side-instance.sh launch NAME [--front] [-- ARGS...]
-#                                   open it (behind the front app unless --front); records its pid
+#                                   --neutral-shell: its terminals show a `$ ` prompt, never the
+#                                   account's `user@host` (hot-verify.py's looks, whose shots and
+#                                   video a privacy check reads)
+#                                   --swap BUILD: the copy runs BUILD's executable and resource bundles
+#                                   (swap-binary.sh build REF BUILD: a commit's Swift built as the
+#                                   nightly builds it), sealed like any copy, so it launches cold
+#                                   Every copy shows the SIM icon (side-icon/AppIcon-Side.icns: a dark tile
+#                                   with an amber SIM band) so it is never taken for the real app in the Dock or
+#                                   the app switcher; --keep-icon keeps the original's icon (a look of the icon)
+#                                   --bundle-env KEY=VALUE: set an app launch environment value in the copy's
+#                                   LSEnvironment before its ad hoc seal (the bundle value wins over `open --env`)
+#                                   --fresh: a from-zero Mac for the copy, so onboarding shows what a new person
+#                                   sees (Leo, 2026-12-07: "my things are already configured / how do we get a
+#                                   from-zero state of stuff"). Each make is a new bundle id (no TCC grant, no
+#                                   defaults, no sign-in carried, nothing kept by remove --keep-sign-in); the copy
+#                                   carries its own Screen Sharing helper under a new id too, so Accessibility and
+#                                   Screen Recording read the copy's grants, never the installed NIGHTLY helper's;
+#                                   and it runs with HOME=NAME/home (an empty home with its own login keychain),
+#                                   so no ~/.claude, ~/.codex or settings of the account is read or touched: a Sign
+#                                   In in the copy lands in NAME/home. The agent CLIs installed on this Mac stay
+#                                   found: PATH is the account's login-shell PATH (fresh_path), as the model picker
+#                                   and Settings find them (Leo, 2026-12-08, of a from-zero copy: "i saw "install"
+#                                   for claude and codex and it was a bit weird since they were already installed"). Its app data, TCC rows and helper go with remove. Opened from
+#                                   Finder or the Dock it keeps that HOME too (its LSEnvironment; measured with
+#                                   `env -i open`); only `launch` makes its keychain anew after a restart.
+#   side-instance.sh launch NAME [--parked|--shown|--front] [--env KEY=VALUE] [-- ARGS...]
+#                                   open it and record its pid. Where its windows go (CMUX_SIDE_PLACEMENT
+#                                   parked|shown|front sets the default; parked when unset):
+#                                   --parked  on a virtual display no person looks at (park-display.m, held
+#                                             until the copy stops), never activating the app or taking focus
+#                                             (CMUX_NEXT_NO_ACTIVATE=1, CMUX_NEXT_TEST_WINDOW_SCREEN=its index).
+#                                             Window shots and window recordings still see them. Falls back to
+#                                             --shown, and says so, when the display cannot be made (no clang,
+#                                             no console session, a headless Mac whose virtual display
+#                                             AppKit never lists: tried once per boot, CMUX_SIDE_PARK_RETRY=1)
+#                                   --shown   on the person's screens, behind their app (`open -g`, as every
+#                                             launch was before parked: measurements and fleet display
+#                                             recordings keep it with CMUX_SIDE_PLACEMENT=shown)
+#                                   --front   in front, active: for a person who asked to look at it
+#                                   Leo, 2026-11-22: "when you guys are testing stuff on [a test Mac], if you're
+#                                   trying to capture or whatever, ideally you guys are in some sort of
+#                                   background"
+#                                   Where `mac-budget` is on PATH (Leo's laptop), an agent's launch first waits for
+#                                   room in the Mac's memory budget (SIDE_INSTANCE_BUDGET_WAIT_S, default 1800)
+#                                   and is recorded with its owner and a deadline for the budget's reaper
 #   side-instance.sh stop NAME      quit it: the pid launch recorded, then what still runs from the copy
 #                                   (its terminal daemon and helpers outlive the app otherwise)
-#   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)")
+#   side-instance.sh env NAME       the exports that point web-overlay.sh at it (eval "$(... env NAME)"), and
+#                                   the copy's bundled CLI at the copy: CMUX_SOCKET_PATH (its control socket) and
+#                                   CMUX_BUNDLE_ID and CMUX_TAG (its build key, so the CLI derives the copy's
+#                                   ~/.acpmux/builds home), with the caller's acpmux names unset (FOREIGN_CLI_KEYS). Eval it
+#                                   before driving the copy's `cmux`, from bash or a Python child
+#   side-instance.sh cli-env NAME   only those CLI exports and unsets (eval "$(... cli-env NAME)")
+#   side-instance.sh cli NAME -- ARGS...
+#                                   run the copy's bundled `cmux` with that environment
+#   side-instance.sh agents-ready NAME [--timeout S]
+#                                   fail fast unless the copy's bundled CLI, under cli-env, reaches the copy's acpmux: the
+#                                   app answers `agent.acpmux` and that daemon lists models (`app health`), and the
+#                                   daemon the CLI itself dials answers (`acp daemon status`). Waits up to S seconds
+#                                   (default 120) for a just-launched copy's daemon. Exit 1: the copy's app or its
+#                                   acpmux failed (the product's); exit 2: the app's acpmux answers but the CLI dials
+#                                   another daemon (the caller's environment); each names the failed check
 #   side-instance.sh path NAME      the copy's .app
+#   side-instance.sh socket NAME    the copy's control socket (CMUX_NEXT_SOCKET_PATH in its LSEnvironment), for
+#                                   `cmux --app-socket` and hot-verify.py: NAME/control.sock, or
+#                                   cmux-side-<hash>.sock in the per-user TMPDIR when that is too long for a Unix socket
+#   side-instance.sh logs NAME      the files launch sends the copy's stdout and stderr to (one per line):
+#                                   hot-verify.py reads their ends when the copy's socket never answers
 #   side-instance.sh list           the side instances and whether each runs
-#   side-instance.sh remove NAME    stop it, then delete the folder make wrote and the state the copy
+#   side-instance.sh remove NAME [--keep-sign-in]
+#                                   stop it, then delete the folder make wrote and the state the copy
 #                                   kept under its build key (App Support, ~/.acpmux, ~/.cmux/chief:
 #                                   the bundle id plus --<CMUX_TAG>, BuildIdentity.key) and its bundle
-#                                   id (its preferences, caches and web data)
+#                                   id (its preferences, caches and web data). --keep-sign-in sets the
+#                                   copy's own Cloud session aside (its credentials.json token stores),
+#                                   and the next make of NAME puts it back when it makes the same
+#                                   identity (the same bundle id): `cmux app try .` remakes its copy each
+#                                   try, and the person signs a copy in once, not every try
 #
 # NAME is lower case letters, digits and dashes (try-pr.sh uses pr-N). The copy is
 # $CMUX_SIDE_ROOT/NAME (default ~/Library/Application Support/cmux-side/NAME) and holds:
@@ -27,19 +99,32 @@
 #                   off (no feed, no key), no document types or login items, one URL scheme of its
 #                   own for sign-in callbacks (cmux links stay with the original), re-sealed ad hoc
 #                   with its unrestricted entitlements (no Keychain group)
-#   config/         its cmux-next.json and web-dev.json (CMUX_NEXT_CONFIG_FILE in its LSEnvironment), and
+#   config/         its cmux-next.json and web-dev.json (CMUX_NEXT_CONFIG_FILE in its LSEnvironment), its
+#                   customize/ folder (CMUX_CUSTOMIZE_DIR: local/customize, the folder its daemon watches), and
 #                   its debug-tunables.json (CMUX_NEXT_DEBUG_TUNABLES_FILE) with Live web reload on, so it
-#                   loads its web overlay. A copy of cmux NEXT DEV cannot: the app reads web-dev.json
-#                   only under DEV's own bundle id (WebDevOverride.isAvailable); a nightly's copy can.
+#                   loads its web overlay (every build reads web-dev.json, under any bundle id).
 #   web-overlay/    its web overlay (CMUX_WEB_OVERLAY_DIR), web-slot/ its dev server state
 #   live-code/      with --live-code, the folder its live code watcher reads (CMUX_LIVE_CODE_DIR)
-# A side instance starts signed out with fresh settings. Like every cmux build on the Mac, it shares
+# A side instance starts signed out with fresh settings; its own sign-in survives a remake through
+# remove --keep-sign-in (as `cmux app try .` remakes it), never another build's. Like every cmux build on the Mac, it shares
 # two folders with the others: ~/Library/Application Support/cmux/agent-home (the folder a chat
 # with no folder runs in) and its Chat Uploads; everything else it keeps under its own bundle id.
 set -euo pipefail
+if [[ $OSTYPE == darwin* ]] && ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 501)); then BASH_COMPAT=50; fi  # macOS heredoc pipe hang: tests/test_bash_heredoc_pipe_guard.py
 
 usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit "${1:-0}"; }
 die() { echo "side-instance: $*" >&2; exit 1; }
+# PATH as the app names it: Swift's standardizedFileURL drops the leading /private of a path that exists
+# (/private/tmp/x is /tmp/x), and the app sends its settings file to the daemon in that form. A copy whose
+# CMUX_NEXT_CONFIG_FILE kept /private started its daemon's settings owner on /private/tmp/... while the app
+# named /tmp/...: every write was refused as another file, so settings.set answered "settings are not
+# available" with the daemon connected and a ui-proof look under /private/tmp took no themed shot. The root
+# itself stays physical (the pid checks compare executable paths); only the paths the app reads take this form.
+app_path() {
+  local p=$1
+  if [[ "$p" == /private/* && -e "${p#/private}" && "${p#/private}" -ef "$p" ]]; then printf '%s' "${p#/private}"
+  else printf '%s' "$p"; fi
+}
 
 root="${CMUX_SIDE_ROOT:-$HOME/Library/Application Support/cmux-side}"
 # Not under a folder macOS guards with a privacy prompt (Documents, Desktop, Downloads): the copy reads
@@ -56,6 +141,8 @@ done
 mkdir -p "$root"; root="$(cd "$root" && pwd -P)"
 # SIDE_INSTANCE_PLISTBUDDY: a stand-in for tests (tests/test_side_instance_remake_clears_old_identity.py).
 buddy="${SIDE_INSTANCE_PLISTBUDDY:-/usr/libexec/PlistBuddy}"
+# shellcheck source=lib/adhoc-seal.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/adhoc-seal.sh"
 
 cmd="${1:-}"; [[ -n "$cmd" ]] || usage 1; shift
 [[ "$cmd" == -h || "$cmd" == --help ]] && usage
@@ -68,16 +155,117 @@ dir="$root/$name"
 marker="$dir/.side-instance"
 
 # The copy's .app, from the marker make wrote.
-app_of() { [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"; sed -n 's/^app=//p' "$marker"; }
+app_of() {
+  [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+  half_made && die "$name is half made (a make that did not finish); side-instance.sh make $name again"
+  sed -n 's/^app=//p' "$marker"
+}
+# make writes the marker with state=making before its first step can fail, and the whole marker as its last step: a make
+# that died or was killed in between (a re-seal that did not verify, a look's timeout) is remade over, not refused.
+half_made() { grep -qx 'state=making' "$marker" 2>/dev/null; }
+# What a make creates before its marker is whole. A folder holding only these, and no marker, is a make from before the
+# state=making marker that died part way: hv-fleet on a fleet Mac refused every look in 1 s for hours that way
+# (cmux#46348's look, 2026-11-29: "hv-fleet exists and is not a side instance"). `capture` is a look's capture home
+# (hot-verify's, under the instance folder), which a look can make before make writes the marker: a fleet Mac's hv-fleet
+# held only capture/home from 2026-12-02 and refused every look there (cmux#77492's, 2026-12-08).
+only_make_layout() {
+  local entry
+  for entry in "$dir"/* "$dir"/.[!.]*; do
+    [[ -e "$entry" ]] || continue
+    case "$(basename "$entry")" in
+      config|web-overlay|web-slot|live-code|customize|shell-home|home|capture|*.app) ;;
+      *) return 1 ;;
+    esac
+  done
+}
 pid_of() { [[ -f "$dir/pid" ]] && cat "$dir/pid" || true; }
+# The caller's acpmux and sign-in names, never the copy's: with the runner's ACPMUX_SOCKET and no CMUX_SOCKET_PATH,
+# the copy's CLI asked a daemon nobody started (chat-move readback runs 46212427562 and 46217165940: "cannot start the
+# chat: no acpmux daemon at /tmp/acpmux-501/<hash>.sock"). cmux#66509 fixed that one script; every copy needs it.
+FOREIGN_CLI_KEYS=(ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID CMUX_CI_SIGNIN_FILE)
+socket_of() { sed -n 's/^socket=//p' "$marker"; }
+# The app's acpmux home when this shell's HOME is not the account's and the copy is not --fresh (a fleet step: its HOME
+# is its work folder, which `open` hands the app). Swift keeps the app's acpmux under the account's home, while the
+# copy's session daemon and its CLI derive theirs from HOME, so their agent-message pump and `cmux agent inbox` looked
+# for an acpmux socket nobody listens on and every `chat send` stayed queued (cloud-move-matrix run 48451245315: "no
+# acpmux daemon at /tmp/acpmux-502/...sock", the reply to a send never came). Empty otherwise.
+step_acpmux_home() {
+  local bundle="$1" account home
+  [[ -n "$bundle" ]] || return 0
+  if grep -qx 'fresh=1' "$marker" 2>/dev/null; then return 0; fi
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || return 0
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 0
+  if [[ -z "$account" || "$home" == "$(cd "$account" 2>/dev/null && pwd -P)" ]]; then return 0; fi
+  printf '%s\n' "$account/.acpmux/builds/$bundle"
+}
+cli_env() {
+  local copy sock bundle step_home
+  copy="$(app_of)"; sock="$(socket_of)"
+  bundle="$("$buddy" -c "Print :CFBundleIdentifier" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  printf 'unset %s\n' "${FOREIGN_CLI_KEYS[*]}"
+  step_home="$(step_acpmux_home "$bundle")"
+  if [[ -n "$step_home" ]]; then printf 'export ACPMUX_HOME=%q\n' "$step_home"; fi
+  [[ -n "$bundle" ]] && printf 'export CMUX_BUNDLE_ID=%q\n' "$bundle"
+  [[ -n "$sock" ]] && printf 'export CMUX_SOCKET_PATH=%q\n' "$sock"
+  # The copy's build key, so its CLI derives the copy's ~/.acpmux/builds home.
+  local tag
+  tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$copy/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ -n "$tag" ]]; then printf 'export CMUX_TAG=%q\n' "$tag"; else echo "unset CMUX_TAG"; fi
+  # --fresh: the copy's daemons run with HOME=NAME/home (their sockets are scoped by it), while the app keeps its
+  # acpmux home under the account's (Swift reads the account's home, never HOME): the CLI gets both.
+  if grep -qx 'fresh=1' "$marker"; then
+    local account key
+    account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+    key="$(sed -n 's/^key=//p' "$marker")"
+    printf 'export HOME=%q ACPMUX_HOME=%q\n' "$dir/home" "$account/.acpmux/builds/$key"
+  fi
+  return 0
+}
 # True when the recorded pid is still that copy's process.
+# A fleet step's own keychain. A step runs with its own empty HOME (build-fleet buildEnv: HOME=<job>/home), where the
+# Security framework finds no keychain preferences and no login keychain, so the copy's first login-Keychain write
+# (the Cloud install key's Secure Enclave blob, MacInstallStore.enclave) asks SecurityAgent to create one, a dialog
+# nobody answers, and LoginKeychain's no-UI call answers -25308 instead: the copy never mints its install token and
+# every Cloud call fails "credential.mint_failed" (cloud-mvp readback run 46230376495, 2026-11-29). Pair e2e met the
+# same gap and fixed it in its own rig only (cmux_next_pair_e2e.py RigKeychain); here every side copy's launch gets
+# one. Only in a fleet step (CMUX_CI_STEP_KEY) whose HOME is not the account's, and only when that HOME has no
+# default keychain: a person's keychains, and a step HOME that has one, are never touched. The keychain is
+# HOME/Library/Keychains/login.keychain-db, unlocked with no lock timeout, its random password only in argv; it goes
+# with the step HOME. SIDE_INSTANCE_STEP_KEYCHAIN=0 turns it off; SIDE_INSTANCE_SECURITY stands in for tests.
+step_keychain() {
+  [[ "${SIDE_INSTANCE_STEP_KEYCHAIN:-1}" != 0 && -n "${CMUX_CI_STEP_KEY:-}" ]] || return 0
+  local sec="${SIDE_INSTANCE_SECURITY:-/usr/bin/security}" account home kc pw out
+  [[ -x "$sec" ]] || return 0
+  account="$(python3 -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))')" || return 0
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 0
+  [[ "$home" != "$account" ]] || return 0
+  # The default it names, when it names one that exists (`security` prints it quoted and indented).
+  out="$("$sec" default-keychain -d user 2>/dev/null | tr -d '"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" || out=""
+  [[ -n "$out" && -f "$out" ]] && return 0
+  mkdir -p "$HOME/Library/Preferences" "$HOME/Library/Keychains" && chmod 700 "$HOME/Library/Preferences" "$HOME/Library/Keychains"
+  kc="$HOME/Library/Keychains/login.keychain-db"
+  pw="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+  [[ -f "$kc" ]] || "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
+    || { echo "side-instance: $name: the step's keychain could not be made; Keychain writes of the copy will fail" >&2; return 0; }
+  # A keychain left by an earlier launch of this step keeps its own password: unlock fails, and it is made anew.
+  if ! "$sec" unlock-keychain -p "$pw" "$kc" >/dev/null 2>&1; then
+    "$sec" delete-keychain "$kc" >/dev/null 2>&1 || true
+    "$sec" create-keychain -p "$pw" "$kc" >/dev/null 2>&1 && "$sec" unlock-keychain -p "$pw" "$kc" >/dev/null 2>&1 \
+      || { echo "side-instance: $name: the step's keychain could not be unlocked" >&2; return 0; }
+  fi
+  "$sec" set-keychain-settings "$kc" >/dev/null 2>&1 || true
+  "$sec" list-keychains -d user -s "$kc" >/dev/null 2>&1 && "$sec" default-keychain -d user -s "$kc" >/dev/null 2>&1 \
+    || { echo "side-instance: $name: the step's keychain could not be made the default" >&2; return 0; }
+  echo "$name: the step's own login keychain (its HOME had none): $kc"
+}
 running() {
   local pid; pid="$(pid_of)"; [[ -n "$pid" ]] || return 1
   local exe; exe="$(ps -o comm= -p "$pid" 2>/dev/null || true)"
   [[ -n "$exe" && "$exe" == "$(app_of)/Contents/MacOS/"* ]]
 }
 # Every process running from the copy: the app, its terminal daemon and its helpers.
-copy_pids() { local app; app="$(app_of)"; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
+# Reads app= itself: app_of refuses a half-made copy, and an empty path would match every process.
+copy_pids() { local app; app="$(sed -n 's/^app=//p' "$marker" 2>/dev/null)"; [[ -n "$app" ]] || return 0; ps -axo pid=,comm= | awk -v p="$app/" 'index($0, p) { print $1 }'; }
 # PlistBuddy takes the rest of a Set or Add command as the value, spaces and # included (checked
 # with "cmux PR #35" and an Application Support path), so VALUE needs no quoting.
 plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
@@ -87,46 +275,340 @@ plist_set() { # FILE KEY VALUE: set a string key, adding it when missing
 # BUNDLE KEY: delete the state one identity of the copy kept. The app's own roots go by its build key
 # (an older marker has none, so the bare id is tried too), the system's by the bundle id.
 clear_state() {
-  local bundle="$1" key="${2:-$1}" path
+  local bundle="$1" key="${2:-$1}" helper="${3:-}" path
   [[ "$bundle" == *.side-"$name"-* && "$key" == "$bundle"* ]] || die "unexpected bundle id $bundle or key $key"
   defaults delete "$bundle" >/dev/null 2>&1 || true
-  for path in "$HOME/Library/Application Support/cmux/builds/$key" "$HOME/.acpmux/builds/$key" \
-    "$HOME/.cmux/chief/$key" "$HOME/.cmux/chief/$key@"* \
-    "$HOME/Library/Application Support/cmux/builds/$bundle" "$HOME/.acpmux/builds/$bundle" \
+  # The copy's own privacy rows (TCC: Full Disk Access, Automation, Screen Recording...), and those of its own
+  # Screen Sharing helper (--fresh): ids only this copy ever had, so no other app's grant is touched.
+  tcc_reset "$bundle"
+  if [[ -n "$helper" ]]; then
+    [[ "$helper" == com.cmuxterm.app.side-"$name"-*.screen-sharing ]] || die "unexpected helper id $helper"
+    tcc_reset "$helper"
+    path="$HOME/Library/Application Support/cmux-next/helper/$helper"
+    if [[ -e "$path" ]]; then rm -rf "${path:?}"; fi
+  fi
+  # cmux/builds: the same roots of a build from before NEXT's own folder (cmux-next/builds).
+  for path in "$HOME/Library/Application Support/cmux-next/builds/$key" "$HOME/.acpmux/builds/$key" \
+    "$HOME/Library/Application Support/cmux/builds/$key" "$HOME/.cmux/chief/$key" "$HOME/.cmux/chief/$key@"* \
+    "$HOME/Library/Application Support/cmux-next/builds/$bundle" "$HOME/.acpmux/builds/$bundle" \
+    "$HOME/Library/Application Support/cmux/builds/$bundle" \
     "$HOME/.cmux/chief/$bundle" "$HOME/.cmux/chief/$bundle@"* "$HOME/Library/Preferences/$bundle.plist" \
     "$HOME/Library/Caches/$bundle" "$HOME/Library/HTTPStorages/$bundle" "$HOME/Library/WebKit/$bundle" \
     "$HOME/Library/Saved Application State/$bundle.savedState" "$HOME/Library/Application Support/$bundle" \
-    "$HOME/Library/Application Support/cmux-next/$bundle"; do
+    "$HOME/Library/Application Support/cmux-next/$bundle" "$HOME/Library/Application Support/cmux/$bundle"; do
     if [[ -e "$path" ]]; then rm -rf "$path"; fi
   done
 }
 
+# BUNDLE: drop every privacy row of BUNDLE (`tccutil reset All`, no admin needed; a no-op for an id macOS never saw).
+# SIDE_INSTANCE_TCCUTIL: a stand-in for tests.
+tcc_reset() {
+  local tcc="${SIDE_INSTANCE_TCCUTIL:-/usr/bin/tccutil}"
+  [[ -n "$1" && -x "$tcc" ]] || return 0
+  "$tcc" reset All "$1" >/dev/null 2>&1 || true
+}
+
+# --fresh: the account's login-shell PATH (its ~/.local/bin, Homebrew, the npm global bin), so a from-zero copy
+# resets config and sign-ins but never hides the agent CLIs this Mac has: the copy's acpmux finds them as the
+# model picker does. Read from the account's own login shell with the account's HOME; the usual install folders
+# follow it, then the system's. SIDE_INSTANCE_FRESH_PATH stands in (tests).
+fresh_path() {
+  if [[ -n "${SIDE_INSTANCE_FRESH_PATH:-}" ]]; then printf '%s' "$SIDE_INSTANCE_FRESH_PATH"; return 0; fi
+  local account shell login=""
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+  shell="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_shell)')"
+  [[ -x "$shell" ]] || shell=/bin/zsh
+  login="$(HOME="$account" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 10 "$shell" -ilc 'printf "\n__CMUX_PATH__%s\n" "$PATH"' </dev/null 2>/dev/null \
+    | sed -n 's/^__CMUX_PATH__//p' | tail -1)" || login=""
+  printf '%s' "${login:+$login:}$account/.local/bin:$account/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+}
+
+# --fresh: HOME's own login keychain (HOME/Library/Keychains/login.keychain-db, the default the Security framework
+# takes for a HOME with no keychain preferences), so the copy's Keychain writes (its Cloud install key, an agent
+# CLI's sign-in) land there, never in the account's. Made unlocked with no lock timeout; a keychain from an earlier
+# boot is locked and its password is not kept, so it is made anew: the copy's Keychain items last one boot.
+# Nothing is written to the account's keychain list or preferences. SIDE_INSTANCE_SECURITY: a stand-in for tests.
+fresh_keychain() {
+  local home="$1" sec="${SIDE_INSTANCE_SECURITY:-/usr/bin/security}" kc boot stamp
+  [[ -n "$home" && -x "$sec" ]] || return 0
+  kc="$home/Library/Keychains/login.keychain-db" stamp="$home/Library/Keychains/.side-boot"
+  boot="$(park_boot_id)"
+  if [[ -f "$kc" && -n "$boot" && "$(cat "$stamp" 2>/dev/null)" == "$boot" ]]; then return 0; fi
+  mkdir -p "$home/Library/Keychains" && chmod 700 "$home/Library" "$home/Library/Keychains"
+  if [[ -e "$kc" ]]; then rm -f "${kc:?}"; fi
+  HOME="$home" "$sec" create-keychain -p "$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" "$kc" >/dev/null 2>&1 \
+    || { echo "side-instance: $name: its own keychain could not be made; the copy's Keychain writes will fail" >&2; return 0; }
+  HOME="$home" "$sec" set-keychain-settings "$kc" >/dev/null 2>&1 || true
+  printf '%s\n' "$boot" >"$stamp"
+}
+
+# --fresh: the copy's own Screen Sharing helper, the app that holds Computer Use's Accessibility and Screen Recording
+# grants (MacScreenHelper.computerUse, computer_use_host/macos.rs find_helper). A build that carries none runs
+# Computer Use in /Applications/cmux NIGHTLY.app's helper (MacScreenHelper.installedApps), and a NIGHTLY copy carries
+# NIGHTLY's own (same id, same signature): either way the copy showed the NIGHTLY helper's grants as Done. APP's
+# helper (else the installed one the app would use) goes in as "LABEL Helper.app" under HELPER_ID, sealed ad hoc.
+# With none anywhere, CMUX_NEXT_SCREEN_HELPER_APP names a missing helper: the copy then says it has no Computer Use
+# rather than reading another app's grants.
+fresh_helper() {
+  local app="$1" from="$2" label="$3" helper_id="$4" lib="$1/Contents/Library" src="" cand dest ent
+  for cand in "$lib"/*" Helper.app" "$lib"/*" Screen Sharing.app" \
+    "/Applications/cmux NIGHTLY.app/Contents/Library/"*" Helper.app" "/Applications/cmux.app/Contents/Library/"*" Helper.app"; do
+    if [[ -x "$cand/Contents/MacOS/cmux-screen-sharing" ]]; then src="$cand"; break; fi
+  done
+  if [[ -z "$src" ]]; then
+    echo "$name: no Screen Sharing helper in $from or the installed apps: the copy has no Computer Use" >&2
+    plist_set "$app/Contents/Info.plist" LSEnvironment:CMUX_NEXT_SCREEN_HELPER_APP "$lib/none.app"
+    return 0
+  fi
+  mkdir -p "$lib"
+  dest="$lib/$label Helper.app"
+  cp -cR "$src" "$dest.tmp" 2>/dev/null || { rm -rf "${dest:?}.tmp"; cp -R "$src" "$dest.tmp"; }
+  # Every helper bundle the original carried: the app takes the first by name.
+  for cand in "$lib"/*" Helper.app" "$lib"/*" Screen Sharing.app"; do
+    if [[ -x "$cand/Contents/MacOS/cmux-screen-sharing" ]]; then rm -rf "${cand:?}"; fi
+  done
+  mv "$dest.tmp" "$dest"
+  plist_set "$dest/Contents/Info.plist" CFBundleIdentifier "$helper_id"
+  plist_set "$dest/Contents/Info.plist" CFBundleName "$label Helper"
+  plist_set "$dest/Contents/Info.plist" CFBundleDisplayName "$label Helper"
+  xattr -cr "$dest" 2>/dev/null || true
+  ent="$(mktemp "${TMPDIR:-/tmp}/cmux-side-helper-ent.XXXXXX")"
+  cmux_adhoc_unrestricted_entitlements "$dest" >"$ent"
+  codesign --force --sign - --timestamp=none --entitlements "$ent" "$dest" >/dev/null 2>&1 || true
+  rm -f "${ent:?}"
+  codesign --verify --strict "$dest" >/dev/null 2>&1 || die "$name: its own Screen Sharing helper does not verify after its ad hoc seal"
+  if [[ -d "$lib/cmux Remote.app" || -d "$lib/cmux Remote (dev).app" ]]; then
+    echo "$name: this build embeds cmux Remote, whose Computer Use grants stay its own fixed id's, not the copy's" >&2
+  fi
+  echo "$name: its own Screen Sharing helper: $dest ($helper_id, from $src)"
+}
+
+# A copy's own Cloud session set aside by `remove NAME --keep-sign-in` until the next make of NAME: outside
+# $dir, which remove deletes. Only the copy's own file token stores (an ad hoc copy has no Keychain group,
+# so the app keeps its session there: CmuxAuthRuntime FallbackTokenStore), never another build's: a copy
+# never reuses the NIGHTLY's session (skills/cmux-dev-workflow/references/dev-build-spaces.md).
+kept="$root/.kept-sign-in/$name"
+# BUNDLE: set the identity's credentials.json files (and the copy's config/cmux-next.json, e.g. Cloud
+# toggle and AutoCloud settings) aside in $kept, with the bundle id they belong to.
+keep_sign_in() {
+  local bundle="$1" base rel file kept_any=""
+  [[ "$bundle" == *.side-"$name"-* ]] || die "unexpected bundle id $bundle"
+  rm -rf "$kept"
+  for base in "$HOME/Library/Application Support/cmux-next/$bundle" "$HOME/Library/Application Support/cmux/$bundle"; do
+    [[ -d "$base" ]] || continue
+    while IFS= read -r -d '' file; do
+      rel="${file#"$HOME/"}"
+      (umask 077; mkdir -p "$kept/files/$(dirname "$rel")")
+      cp -p "$file" "$kept/files/$rel"
+      kept_any=1
+    done < <(find "$base" -name credentials.json -type f -print0)
+  done
+  if [[ -f "$dir/config/cmux-next.json" ]]; then
+    (umask 077; mkdir -p "$kept/config")
+    cp -p "$dir/config/cmux-next.json" "$kept/config/cmux-next.json"
+    kept_any=1
+  fi
+  if [[ -n "$kept_any" ]]; then
+    chmod 700 "$root/.kept-sign-in" "$kept"
+    printf '%s\n' "$bundle" >"$kept/bundle"
+    if [[ -d "$kept/files" ]]; then
+      echo "$name: kept its sign-in for its next make"
+    else
+      echo "$name: kept its settings for its next make"
+    fi
+  fi
+}
+# BUNDLE: put a kept session (and config/cmux-next.json) back when it belongs to BUNDLE; never to another identity.
+restore_sign_in() {
+  local bundle="$1" file rel
+  [[ -f "$kept/bundle" ]] || { rm -rf "$kept"; return 0; }
+  if [[ "$(cat "$kept/bundle")" == "$bundle" ]]; then
+    if [[ -d "$kept/files" ]]; then
+      while IFS= read -r -d '' file; do
+        rel="${file#"$kept/files/"}"
+        (umask 077; mkdir -p "$HOME/$(dirname "$rel")")
+        cp -p "$file" "$HOME/$rel"
+      done < <(find "$kept/files" -type f -print0)
+      echo "$name: signed in as before (its own session, kept from its last copy)"
+    fi
+    if [[ -f "$kept/config/cmux-next.json" ]]; then
+      mkdir -p "$dir/config"
+      cp -p "$kept/config/cmux-next.json" "$dir/config/cmux-next.json"
+      echo "$name: kept its settings from its last copy"
+    fi
+  fi
+  rm -rf "$kept"
+}
+
+# The park display (park-display.m): a virtual display no person looks at, which a parked copy's windows open on.
+# Built once per source into the root (an ad hoc signed .app, so `open` starts it in the console session even
+# from ssh), held until the copy's pid file goes or its pid ends. SIDE_INSTANCE_PARK_APP: a stand-in for tests.
+park_app() {
+  if [[ -n "${SIDE_INSTANCE_PARK_APP:-}" ]]; then echo "$SIDE_INSTANCE_PARK_APP"; return 0; fi
+  local src key out
+  src="$(dirname "${BASH_SOURCE[0]}")/park-display.m"
+  [[ -f "$src" ]] || { echo "side-instance: $src is missing" >&2; return 1; }
+  key="$(shasum "$src" | cut -c1-12)"
+  out="$root/.park-display/$key/park-display.app"
+  if [[ ! -x "$out/Contents/MacOS/park-display" ]]; then
+    command -v clang >/dev/null 2>&1 || { echo "side-instance: no clang to build the park display" >&2; return 1; }
+    rm -rf "$root/.park-display"
+    mkdir -p "$out/Contents/MacOS"
+    clang -fobjc-arc -O2 -framework AppKit -framework CoreGraphics "$src" -o "$out/Contents/MacOS/park-display" 2>"$root/.park-display/build.log" \
+      || { echo "side-instance: building the park display failed ($root/.park-display/build.log)" >&2; return 1; }
+    cat >"$out/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>park-display</string>
+<key>CFBundleIdentifier</key><string>com.cmuxterm.side-instance.park-display</string>
+<key>CFBundleName</key><string>cmux park display</string>
+<key>LSBackgroundOnly</key><true/>
+</dict></plist>
+PLIST
+    codesign -s - -f "$out" >/dev/null 2>&1 || true
+  fi
+  echo "$out"
+}
+# This boot's id: a park display that failed is not tried again until the Mac restarts. SIDE_INSTANCE_BOOT_ID: tests.
+park_boot_id() {
+  [[ -n "${SIDE_INSTANCE_BOOT_ID:-}" ]] && { echo "$SIDE_INSTANCE_BOOT_ID"; return; }
+  sysctl -n kern.boottime 2>/dev/null | sed -n 's/.*sec = \([0-9]*\).*/\1/p' || true
+}
+# Starts the park display for $name; prints its NSScreen index. Its pid goes to $dir/park.pid.
+# A park display that cannot be made on this Mac (a headless CI Mac whose virtual display AppKit never lists) costs one
+# try per boot and park-display.m source, not every launch: the failure is remembered in $root/.park-display/failed,
+# and a launch waits only while the helper still runs. Before, each launch on such a Mac waited the full 15 s and
+# a measured `cmux app try` side phase went from 8 s to 25.9 s (retry 0.8 s to 17.3 s; cmuxterm-hq
+# goals/team-dev-build-is-swap.md). CMUX_SIDE_PARK_RETRY=1 tries again (a display plugged in since).
+park_start() {
+  local park ready="$dir/park.ready" pid="" memo="$root/.park-display/failed" boot tries
+  park="$(park_app)" || return 1
+  boot="$(park_boot_id)"
+  if [[ -z "${CMUX_SIDE_PARK_RETRY:-}" && -n "$boot" && -f "$memo" && "$(cat "$memo")" == "$park $boot" ]]; then
+    echo "side-instance: the park display failed on this Mac since it started (CMUX_SIDE_PARK_RETRY=1 tries again)" >&2
+    return 1
+  fi
+  rm -f "$ready" "$dir/park.log"
+  open -g -n --stderr "$dir/park.log" "$park" --args --pid-file "$dir/pid" --ready-file "$ready" \
+    || { echo "side-instance: open $park failed" >&2; return 1; }
+  # Up to 15 s for the ready line; after the first second, an exited helper ends the wait (park-display.m gives up
+  # after 10 s and says why in its log).
+  for tries in $(seq 1 150); do
+    [[ -s "$ready" ]] && break
+    if (( tries > 10 )) && ! pgrep -f "$park/Contents/MacOS/park-display --pid-file $dir/pid" >/dev/null 2>&1; then
+      [[ -s "$ready" ]] && break
+      echo "side-instance: the park display exited without a screen after $((tries / 10)) s" >&2
+      break
+    fi
+    /bin/sleep 0.1
+  done
+  if [[ ! -s "$ready" ]]; then
+    echo "side-instance: the park display was not ready: $(tail -c 300 "$dir/park.log" 2>/dev/null)" >&2
+    # No kill by name: park-display ends itself when it cannot get a screen (10 s, park-display.m), and the
+    # memo below stops later starts from opening another until the Mac restarts.
+    [[ -n "$boot" ]] && { mkdir -p "$root/.park-display"; echo "$park $boot" >"$memo"; }
+    return 1
+  fi
+  rm -f "$memo"
+  pid="$(pgrep -n -f "$park/Contents/MacOS/park-display --pid-file $dir/pid" || true)"
+  [[ -n "$pid" ]] && echo "$pid" >"$dir/park.pid"
+  sed -n 's/^ready .*screen=\([0-9][0-9]*\).*/\1/p' "$ready"
+}
+# side_log EVENT [KEY=VALUE...]: one JSON line in ROOT/instances.jsonl (append-only), so how many copies ran at once
+# is measured from what happened: launch (with its pid and placement) and stop.
+side_log() {
+  python3 -I - "$root/instances.jsonl" "$1" "$name" "${@:2}" <<'PY' 2>/dev/null || true
+import json, os, sys, time
+path, event, name = sys.argv[1:4]
+rec = {"ts": int(time.time()), "instance": name, "event": event, "owner": next((os.environ[k] for k in ("CMUX_AGENT_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "USER") if os.environ.get(k)), "")}
+for kv in sys.argv[4:]:
+    k, _, v = kv.partition("=")
+    rec[k] = v
+fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+try: os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
+finally: os.close(fd)
+PY
+}
+
+# Ends this copy's park display: the pid park_start recorded, only while it is still a park display.
+park_stop() {
+  local pid
+  [[ -f "$dir/park.pid" ]] || return 0
+  pid="$(cat "$dir/park.pid")"
+  if [[ -n "$pid" ]] && ps -o command= -p "$pid" 2>/dev/null | grep -q 'park-display --pid-file'; then
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
+  rm -f "$dir/park.pid" "$dir/park.ready"
+}
+
 case "$cmd" in
   make)
-    from="/Applications/cmux NEXT.app" label="cmux $name" live=""
+    # SIDE_INSTANCE_DEFAULT_APP: a stand-in for tests (tests/test_side_instance_stale_default.py).
+    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" bundle_env=()
+    chosen=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
-        --from) [[ $# -ge 2 ]] || usage 1; from="${2%/}"; shift 2 ;;
+        --from) [[ $# -ge 2 ]] || usage 1; from="${2%/}"; chosen=1; shift 2 ;;
         --label) [[ $# -ge 2 ]] || usage 1; label="$2"; shift 2 ;;
         --live-code) live=1; shift ;;
+        --neutral-shell) neutral=1; shift ;;
+        --customize) own_customize=1; shift ;;
+        --keep-icon) keep_icon=1; shift ;;
+        --fresh) fresh=1; shift ;;
+        --swap) [[ $# -ge 2 ]] || usage 1; swap="$2"; shift 2 ;;
+        --bundle-env)
+          [[ $# -ge 2 && "$2" =~ ^[A-Z_][A-Z_0-9]*= ]] || die "--bundle-env needs KEY=VALUE"
+          bundle_env+=("$2"); shift 2 ;;
         *) usage 1 ;;
       esac
     done
+    # --from HOST:/path/App.app: a build on another Mac (a warm slot's, a fleet Mac's), copied here first. Only the
+    # files this Mac lacks cross when cmux-infra's app_delta.py is here (content-addressed against the NIGHTLY and
+    # other copies, zstd, the office LAN: a 1.6 GB debug app went from 207 s with tar over ssh to 9-30 s); else rsync.
+    if [[ "$from" =~ ^[A-Za-z0-9._-]+:/ ]]; then
+      fetched="$root/builds/remote-$(printf '%s' "$from" | shasum | cut -c1-12)"
+      delta="${CMUX_APP_DELTA:-$HOME/.local/share/ws-sync/deploy/tools/app_delta.py}"
+      mkdir -p "$fetched"
+      if [[ -f "$delta" ]] && python3 "$delta" pull "$from" "$fetched/${from##*/}" >&2; then :
+      else rsync -a --delete -e "ssh -o BatchMode=yes" "$from" "$fetched/" || die "could not copy $from here"
+      fi
+      from="$fetched/${from##*/}"
+      chosen=1
+    fi
     [[ -f "$from/Contents/Info.plist" ]] || die "no app at $from"
+    # The default app is whatever someone once installed: a fleet Mac's /Applications/cmux NEXT.app was a Safari
+    # download of a 2026-10-28 build that nothing updates, and each copy of it read inside ~/Downloads at launch
+    # (before the LAUNCH-NO-TCC-PROMPTS fixes of 2026-10-30, #28820), so every new side instance put macOS's
+    # Downloads prompt on an unattended screen (cmux20, 2026-11-18). Named with --from, any build is copied (an
+    # older one is how a before look is taken).
+    if [[ -z "$chosen" && -n "$(find "$from/Contents/Info.plist" -mtime +7 2>/dev/null)" ]]; then
+      die "$from was built over 7 days ago, and a copy runs that old code; install a current build there, or name the app with --from (/Applications/cmux NIGHTLY.app, or an older one on purpose)"
+    fi
     [[ "$label" =~ ^[A-Za-z0-9\ \#._-]+$ ]] || die "the label takes letters, digits, spaces and # . _ -"
-    old_bundle="" old_key=""
+    old_bundle="" old_key="" old_helper=""
     if [[ -f "$marker" ]]; then
       # Its daemon and helpers outlive the app and use the state a new identity clears.
       if running || [[ -n "$(copy_pids)" ]]; then die "$name is running; side-instance.sh stop $name first"; fi
       # The identity this make replaces: a copy remade from another app (a nightly, then a rebuild's
       # DEV build) gets another bundle id or key, and the old one's state would be left behind.
-      old_bundle="$(sed -n 's/^bundle=//p' "$marker")" old_key="$(sed -n 's/^key=//p' "$marker")"
-      old="$(app_of)"; if [[ -n "$old" && -d "$old" ]]; then rm -rf "$old"; fi
+      old_bundle="$(sed -n 's/^bundle=//p' "$marker")" old_key="$(sed -n 's/^key=//p' "$marker")" old_helper="$(sed -n 's/^helper=//p' "$marker")"
+      old="$(sed -n 's/^app=//p' "$marker")"; if [[ -n "$old" && -d "$old" ]]; then rm -rf "$old"; fi
+    elif [[ -e "$dir" ]] && only_make_layout; then
+      for old in "$dir"/*.app; do [[ -d "$old" ]] && rm -rf "$old"; done
+      echo "$name: remaking a make that did not finish (no marker, only make's own folders)"
     elif [[ -e "$dir" ]]; then
-      die "$dir exists and is not a side instance"
+      # Not make's: moved aside whole, never deleted and never a refusal, so a leftover of another tool costs a look
+      # nothing and loses nothing (side-instance.sh list does not read it; delete it once it is not wanted).
+      aside="$dir.stale-$(date +%Y%m%dT%H%M%S)-$$"
+      mv "$dir" "$aside" || die "$dir exists and is not a side instance, and moving it aside to $aside failed"
+      echo "$name: $dir was not a side instance; moved aside to $aside"
     fi
     mkdir -p "$dir/config" "$dir/web-overlay" "$dir/web-slot"
     app="$dir/$label.app"
+    # bundle= and key= name the identity whose state is on disk until this make finishes: the one it replaces, which a
+    # make over this half-made one still clears.
+    printf 'app=%s\nstate=making\nbundle=%s\nkey=%s\nhelper=%s\n' "$app" "$old_bundle" "$old_key" "$old_helper" >"$dir/.side-instance"
     # A clone on APFS: no extra space until a file changes.
     cp -cR "$from" "$app" 2>/dev/null || { rm -rf "$app"; cp -R "$from" "$app"; }
     plist="$app/Contents/Info.plist"
@@ -134,8 +616,17 @@ case "$cmd" in
     # The root's hash keeps two roots' NAMEs (a measurement's and yours) apart: their data roots
     # follow the bundle id.
     bundle="$original.side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
+    helper_id=""
+    if [[ -n "$fresh" ]]; then
+      # A new id per make: macOS keys TCC grants and defaults by it, and the app its data roots, so nothing an
+      # earlier make was granted or saved reaches this one.
+      nonce="$(python3 -c 'import secrets; print(secrets.token_hex(3))')"
+      bundle="$bundle-f$nonce"
+      helper_id="com.cmuxterm.app.side-$name-$(printf %s "$root" | shasum | cut -c1-6)-f$nonce.screen-sharing"
+    fi
     scheme="cmux-side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
     plist_set "$plist" CFBundleIdentifier "$bundle"
+    plist_set "$plist" CrProductDirName "$bundle/Chromium"
     plist_set "$plist" CFBundleName "$label"
     plist_set "$plist" CFBundleDisplayName "$label"
     # No updates: the updater stays off without a feed key, so the copy never turns back into the
@@ -151,8 +642,29 @@ case "$cmd" in
     # Its login items would carry the original's labels.
     rm -rf "$app/Contents/Library/LaunchAgents" "$app/Contents/Library/LaunchDaemons"
     "$buddy" -c "Print :LSEnvironment" "$plist" >/dev/null 2>&1 || "$buddy" -c "Add :LSEnvironment dict" "$plist"
-    plist_set "$plist" LSEnvironment:CMUX_NEXT_CONFIG_FILE "$dir/config/cmux-next.json"
+    plist_set "$plist" LSEnvironment:CMUX_NEXT_CONFIG_FILE "$(app_path "$dir")/config/cmux-next.json"
+    # Its own customize folder (local/customize: the folder its daemon watches, where `cmux customize`
+    # and `cmux ext` write): without it every copy on the Mac shares ~/.config/cmux-next/customize, so one
+    # copy's extension shows in another's sidebar and a save reloads both.
+    mkdir -p "$dir/config/customize"
+    plist_set "$plist" LSEnvironment:CMUX_CUSTOMIZE_DIR "$dir/config/customize"
     plist_set "$plist" LSEnvironment:CMUX_AUTH_CALLBACK_SCHEME "$scheme"
+    # A control socket at a path this script names (LaunchIdentity reads CMUX_NEXT_SOCKET_PATH), so a driver
+    # (hot-verify.py, `cmux --app-socket`) finds the copy without reading its process's open files.
+    # A Unix socket path is at most 104 bytes on macOS (LC_ALL=C: ${#} counts bytes). Past that, the user's own
+    # temp folder (launchd's per-user TMPDIR, mode 0700), never shared /tmp where another user could plant it.
+    sock="$dir/control.sock"
+    if (( $(LC_ALL=C; printf %s "$sock" | wc -c) > 100 )); then
+      private="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)}"
+      [[ -n "$private" && -d "$private" ]] || die "no per-user temp folder (TMPDIR) for $name's control socket"
+      sock="${private%/}/cmux-side-$(printf %s "$dir" | shasum | cut -c1-12).sock"
+      (( $(printf %s "$sock" | wc -c) <= 103 )) || die "$name's control socket path is too long: $sock"
+    fi
+    plist_set "$plist" LSEnvironment:CMUX_NEXT_SOCKET_PATH "$sock"
+    # Chromium's mock keychain (CEFSwitches): the copy has no Keychain group, so the real one only asks for the
+    # login keychain's password ("cmux NAME wants to use the ... keychain") on a host where it is locked, a fleet
+    # mini's, and the dialog covers every shot.
+    plist_set "$plist" LSEnvironment:CMUX_MOCK_KEYCHAIN 1
     # Live web reload (Debug Settings, webDev.override) on in its own tunables file, kept with any
     # other tunable set there; without it the app ignores web-dev.json and shows the bundled pages.
     python3 - "$dir/config/debug-tunables.json" <<'PY'
@@ -171,21 +683,61 @@ PY
       mkdir -p "$dir/live-code"
       plist_set "$plist" LSEnvironment:CMUX_LIVE_CODE_DIR "$dir/live-code"
     fi
-    # The seal covers Info.plist: re-sign the outer bundle ad hoc (nested code keeps its own
-    # signatures), and check it. An ad hoc signature may carry only unrestricted entitlements: one
-    # that needs the team's provisioning profile (the Keychain group, application-identifier, any
-    # com.apple.developer key) gets the copy killed at launch, so those go, with the profile. The
-    # copy then has no Keychain items of the original's group: it starts signed out.
-    xattr -cr "$app" 2>/dev/null || true
-    rm -f "$app/Contents/embedded.provisionprofile"
+    # Its own customize folder (the daemon reads CMUX_CUSTOMIZE_DIR, cmux-tui-core apps/catalog.rs).
+    if [[ -n "$own_customize" ]]; then
+      mkdir -p "$dir/customize"
+      plist_set "$plist" LSEnvironment:CMUX_CUSTOMIZE_DIR "$dir/customize"
+    fi
+    # A neutral shell: zsh's default prompt `%n@%m %1~ %#` reads "cmux@cmux23 ~ %" on a fleet mini, and a
+    # look's privacy check withholds every shot and the video that shows it. The app points its terminals'
+    # zsh at the folder CMUX_CAPTURE_SHELL_HOME names (ZDOTDIR, AppEnvironment.terminalEnvironment), the same
+    # hook PR capture slots use (cmuxterm-hq build-fleet/capture-host); the files read no other file.
+    rm -rf "$dir/shell-home"
+    if [[ -n "$neutral" ]]; then
+      mkdir -p "$dir/shell-home"
+      printf '%s\n' "# side-instance.sh --neutral-shell: present so zsh never reads the account's ~/.zshenv." \
+        >"$dir/shell-home/.zshenv"
+      printf '%s\n' "# side-instance.sh --neutral-shell: a prompt with no account or host name." \
+        "PROMPT='\$ '" "PS1='\$ '" "RPROMPT=''" "RPS1=''" >"$dir/shell-home/.zshrc"
+      plist_set "$plist" LSEnvironment:CMUX_CAPTURE_SHELL_HOME "$dir/shell-home"
+    fi
+    if [[ -n "$fresh" ]]; then
+      rm -rf "${dir:?}/home"
+      mkdir -p "$dir/home" && chmod 700 "$dir/home"
+      plist_set "$plist" LSEnvironment:HOME "$dir/home"
+      plist_set "$plist" LSEnvironment:PATH "$(fresh_path)"
+      fresh_keychain "$dir/home"
+      fresh_helper "$app" "$from" "$label" "$helper_id"
+    fi
+    # Its own icon (Leo, 2026-11-22: "for our 'fake shell offline simulator of the app' type things, maybe we ought
+    # to give them different icons?"): the original's icon lives in Assets.car under CFBundleIconName, which macOS
+    # prefers, so that key goes and CFBundleIconFile names the SIM icns copied into Resources. The seal below covers it.
+    if [[ -z "$keep_icon" ]]; then
+      icon="$(dirname "${BASH_SOURCE[0]}")/side-icon/AppIcon-Side.icns"
+      if [[ -f "$icon" ]]; then
+        mkdir -p "$app/Contents/Resources"
+        cp "$icon" "$app/Contents/Resources/AppIcon-Side.icns"
+        "$buddy" -c "Delete :CFBundleIconName" "$plist" 2>/dev/null || true
+        plist_set "$plist" CFBundleIconFile AppIcon-Side
+      else
+        echo "side-instance: no SIM icon at $icon, so $name keeps the original's icon" >&2
+      fi
+    fi
+    # --swap: another build's executable and resource bundles in place of the copy's (swap-binary.sh place), before
+    # the seal, which covers them too.
+    if [[ -n "$swap" ]]; then
+      "$(dirname "${BASH_SOURCE[0]}")/swap-binary.sh" place "$app" "$swap" || die "the swap into $name failed"
+    fi
+    if [[ "${#bundle_env[@]}" -gt 0 ]]; then
+      for entry in "${bundle_env[@]}"; do
+        key="${entry%%=*}"; value="${entry#*=}"
+        plist_set "$plist" "LSEnvironment:$key" "$value"
+      done
+    fi
+    # The seal covers Info.plist (and a swapped binary): re-signed ad hoc, as every copy that has to launch is
+    # (lib/adhoc-seal.sh), with the original's unrestricted entitlements only: the copy starts signed out.
     entitlements="$dir/entitlements.plist"
-    codesign -d --entitlements :- "$from" 2>/dev/null | python3 -c '
-import plistlib, sys
-data = sys.stdin.buffer.read()
-kept = {k: v for k, v in (plistlib.loads(data) if data.strip() else {}).items() if k.startswith("com.apple.security.")}
-sys.stdout.buffer.write(plistlib.dumps(kept))' >"$entitlements"
-    codesign --force --sign - --timestamp=none --entitlements "$entitlements" "$app" 2>&1 | grep -v 'replacing existing signature' >&2 || true
-    codesign --verify --strict "$app" || die "the re-sealed copy does not verify"
+    cmux_adhoc_seal "$app" "$from" "$entitlements" || die "the re-sealed copy does not verify"
     # Launch Services learns the new bundle id now, so the first open finds it.
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null || true
     version="$("$buddy" -c "Print :CFBundleVersion" "$from/Contents/Info.plist" 2>/dev/null || true)"
@@ -207,29 +759,88 @@ tag, own = slug(shipped), suffix and slug(suffix)
 print(bundle + ("--" + tag if tag and tag != own else ""))
 PY
 )"
-    printf 'app=%s\nbundle=%s\nkey=%s\nfrom=%s\nversion=%s\nlive=%s\n' "$app" "$bundle" "$key" "$from" "$version" "$live" >"$marker"
+    printf 'app=%s\nbundle=%s\nkey=%s\nfrom=%s\nversion=%s\nlive=%s\nsocket=%s\nfresh=%s\nhelper=%s\n' "$app" "$bundle" "$key" "$from" "$version" "$live" "$sock" "$fresh" "$helper_id" >"$marker"
     # The replaced identity's state goes once the new copy is in place (none of its processes run:
     # make refuses while the copy runs, and stop ends what ran from it).
     if [[ -n "$old_bundle" && ( "$old_bundle" != "$bundle" || "${old_key:-$old_bundle}" != "$key" ) ]]; then
-      clear_state "$old_bundle" "$old_key"
+      clear_state "$old_bundle" "$old_key" "$old_helper"
       echo "$name: cleared the state of its earlier identity $old_bundle"
+    fi
+    if [[ -n "$fresh" ]]; then
+      # From zero: no kept session, and no privacy row under either new id.
+      rm -rf "${kept:?}"
+      tcc_reset "$bundle"; tcc_reset "$helper_id"
+      echo "$name: from zero (signed out, no grants, HOME $dir/home)"
+    else
+      restore_sign_in "$bundle"
     fi
     echo "$name: $app ($bundle)"
     ;;
   launch)
-    front="" args=()
+    placement="${CMUX_SIDE_PLACEMENT:-parked}" args=() launch_env=()
     while [[ $# -gt 0 ]]; do
       case "$1" in
-        --front) front=1; shift ;;
+        --front) placement=front; shift ;;
+        --shown) placement=shown; shift ;;
+        --parked) placement=parked; shift ;;
+        --env)
+          [[ $# -ge 2 && "$2" =~ ^[A-Z_][A-Z_0-9]*= ]] || die "--env needs KEY=VALUE"
+          launch_env+=(--env "$2"); shift 2 ;;
         --) shift; args=("$@"); break ;;
         *) usage 1 ;;
       esac
     done
+    case "$placement" in parked|shown|front) ;; *) die "CMUX_SIDE_PLACEMENT is parked, shown or front, not $placement" ;; esac
     app="$(app_of)"
     if running; then echo "$name already runs (pid $(pid_of))"; exit 0; fi
+    # On a Mac with a memory budget for agents' apps (leo-workspace tools/mac_budget.py, linked as mac-budget on
+    # Leo's laptop), an agent's copy waits its turn while agents already hold the budget or the Mac is short of
+    # memory, and is recorded with its owner and a deadline so the budget's reaper quits it once its owner ends.
+    # A Mac without it, and a person's own shell, launch at once. Leo, 2026-11-22, after three agent copies ran his
+    # laptop out of memory: "you guys simply need to be less stupid about [his laptop]".
+    budget="$(command -v mac-budget 2>/dev/null || true)"
+    if [[ -n "$budget" ]]; then
+      "$budget" admit --kind side --name "$name" --wait "${SIDE_INSTANCE_BUDGET_WAIT_S:-1800}" --holder-pid $$ \
+        || die "$name did not start: the Mac's memory budget for agent apps stayed full (mac-budget status names who holds it)"
+    fi
+    # A pid left by a copy that died would end a new park display at once (it exits when that pid is gone).
+    rm -f "$dir/pid"
+    park_stop
     # -n: a new process even when Launch Services still maps the id elsewhere; -g: behind the front app.
-    open_args=(-n); [[ -z "$front" ]] && open_args+=(-g)
-    open "${open_args[@]}" "$app" ${args[@]+--args "${args[@]}"}
+    # --stdout/--stderr: the copy's own output, which `open` otherwise drops, so a copy that dies or hangs before
+    # its socket answers says why (hot-verify.py launch_failure; a look on 2026-11-28 said only "nothing within
+    # 120 s").
+    step_keychain
+    rm -f "$dir/app.stdout.log" "$dir/app.stderr.log"
+    open_args=(-n --stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log")
+    if grep -qx 'fresh=1' "$marker"; then
+      fresh_keychain "$dir/home"
+      # `open` hands the app this shell's environment, whose HOME and PATH win over the copy's LSEnvironment
+      # (measured: the copy ran with the account's HOME and this shell's PATH); --env wins over both.
+      open_args+=(--env HOME="$dir/home" --env PATH="$(fresh_path)")
+    fi
+    # The app's acpmux home for its session daemon, which derives it from HOME (step_acpmux_home).
+    launch_acpmux_home="$(step_acpmux_home "$("$buddy" -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" 2>/dev/null || true)")"
+    if [[ -n "$launch_acpmux_home" ]]; then open_args+=(--env ACPMUX_HOME="$launch_acpmux_home"); fi
+    [[ "$placement" == front ]] || open_args+=(-g)
+    if [[ "$placement" == parked ]]; then
+      # The app never activates and no window of it becomes key; every window opens on the park display's screen
+      # (TestWindowPlacement, WindowPlacement). A build older than those knobs opens behind, as --shown.
+      if screen="$(park_start)"; then
+        open_args+=(--env CMUX_NEXT_NO_ACTIVATE=1 --env CMUX_NEXT_TEST_WINDOW_SCREEN="$screen")
+      else
+        placement=shown
+        echo "$name: no park display (see above); its windows open behind your app instead (--shown)" >&2
+      fi
+    fi
+    # A driver's downloads folder (DownloadsFolder: Debug and bench builds read it; Release ignores it): a
+    # copy under test never writes the account's ~/Downloads, whose first write waits on macOS's access
+    # prompt, a prompt nobody answers on a fleet Mac (browser-auth-webkit.sh, as kit_downloads.py).
+    [[ -n "${CMUX_NEXT_DOWNLOADS_DIR:-}" ]] && open_args+=(--env CMUX_NEXT_DOWNLOADS_DIR="$CMUX_NEXT_DOWNLOADS_DIR")
+    # A driver that reads the copy's web pages through the accessibility tree (CuaDriver holds no grant that makes
+    # CEF build one): CMUX_NEXT_ACCESSIBILITY=1 in the driver's environment goes to the copy (AssistiveClientRequests).
+    [[ "${CMUX_NEXT_ACCESSIBILITY:-}" == 1 ]] && open_args+=(--env CMUX_NEXT_ACCESSIBILITY=1)
+    if ! open "${open_args[@]}" ${launch_env[@]+"${launch_env[@]}"} "$app" ${args[@]+--args "${args[@]}"}; then park_stop; die "open $app failed"; fi
     exe="$app/Contents/MacOS/$("$buddy" -c "Print :CFBundleExecutable" "$app/Contents/Info.plist")"
     launched=""
     # The newest process whose executable is exactly the copy's (a plain comparison: the path holds
@@ -240,50 +851,205 @@ PY
       [[ -n "$launched" ]] && break
       /bin/sleep 0.1
     done
-    [[ -n "$launched" ]] || die "$name did not start"
+    [[ -n "$launched" ]] || { park_stop; die "$name did not start"; }
     echo "$launched" >"$dir/pid"
-    echo "$name: pid $launched"
+    side_log launch "pid=$launched" "placement=$placement"
+    if [[ -n "$budget" ]]; then
+      "$budget" record --name "$name" --kind side --app "$app" --pid "$launched" \
+        --stop-argv "[\"$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")\", \"stop\", \"$name\"]" \
+        --stop-env "{\"CMUX_SIDE_ROOT\": \"$root\"}" || true
+    fi
+    echo "$name: pid $launched ($placement$([[ -f "$dir/park.pid" ]] && echo ", on park display screen $(sed -n 's/.*screen=\([0-9]*\).*/\1/p' "$dir/park.ready")"))"
+    # Fail fast when the copy's own CLI cannot reach the copy's app: every later `cmux` step would read as a
+    # product failure (or ask the runner's daemon). Up to SIDE_INSTANCE_CLI_WAIT_S (default 90); 0 skips it.
+    cli_wait="${SIDE_INSTANCE_CLI_WAIT_S:-90}"
+    if [[ "$cli_wait" != 0 && -x "$app/Contents/Resources/bin/cmux" && -n "$(socket_of)" ]]; then
+      health="" rc=3
+      cli_deadline=$((SECONDS + cli_wait))
+      while (( SECONDS < cli_deadline )); do
+        # perl's alarm bounds one call (macOS has no timeout(1)): a socket that accepts and never answers.
+        # Exit 3 is the CLI's "no app answered" (cmux#66509's app_health); 142 is the alarm. Any other exit is an
+        # answer, a build without `app health` included.
+        rc=0
+        health="$( (eval "$(cli_env)"; exec perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
+        [[ "$rc" != 3 && "$rc" != 142 ]] && break
+        kill -0 "$launched" 2>/dev/null || break
+        /bin/sleep 1
+      done
+      printf '%s\n' "$health" >"$dir/app-health.json"
+      if [[ "$rc" == 3 || "$rc" == 142 ]]; then
+        die "$name: its own CLI got no answer from its app at $(socket_of) within ${cli_wait} s (exit $rc: ${health: -300}); every \`cmux\` step would fail. Its logs: $dir/app.stderr.log"
+      fi
+      bad="$(python3 - "$dir/app-health.json" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+except Exception:
+    sys.exit()
+d = d.get("result", d) if isinstance(d, dict) else {}
+checks = d.get("checks") if isinstance(d.get("checks"), list) else []
+print("; ".join("%s: %s" % (c.get("name"), c.get("reason")) for c in checks if isinstance(c, dict) and not c.get("ok")))
+PY
+)"
+      if [[ -n "$bad" ]]; then echo "$name: app health: $bad (in $dir/app-health.json)" >&2; fi
+    fi
     ;;
   stop)
     [[ -f "$marker" ]] || { echo "$name is not running"; exit 0; }
     if running; then
       recorded="$(pid_of)"
+      side_log stop "pid=$recorded"
       kill -TERM "$recorded" 2>/dev/null || true
       for _ in $(seq 1 150); do kill -0 "$recorded" 2>/dev/null || break; /bin/sleep 0.2; done
       kill -0 "$recorded" 2>/dev/null && die "$name (pid $recorded) is still running after 30 s"
     fi
     rm -f "$dir/pid"
+    park_stop
     # The daemon and helpers the copy started run from its bundle and outlive it.
     left="$(copy_pids)"
     if [[ -n "$left" ]]; then
       # shellcheck disable=SC2086 # one pid per word
       kill -TERM $left 2>/dev/null || true
       for _ in $(seq 1 75); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
-      if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run: $(copy_pids | tr '\n' ' ')"; fi
+      # A helper that ignores TERM for 15 s gets KILL: copy_pids matches only executables inside this
+      # copy's own bundle, so nothing else can be hit. Before, stop died here and hot-verify marked a
+      # look whose every step passed as failed (cmux#38805, 2 helpers left after TERM).
+      left="$(copy_pids)"
+      if [[ -n "$left" ]]; then
+        ( trap '' PIPE; echo "side-instance: $name: $(echo $left | wc -w | tr -d ' ') process(es) ignored TERM for 15 s, sending KILL: $(echo $left)" >&2 ) || true
+        # shellcheck disable=SC2086 # one pid per word
+        kill -KILL $left 2>/dev/null || true
+        for _ in $(seq 1 25); do [[ -z "$(copy_pids)" ]] && break; /bin/sleep 0.2; done
+      fi
+      if [[ -n "$(copy_pids)" ]]; then die "processes of $name still run after KILL: $(copy_pids | tr '\n' ' ')"; fi
     fi
+    if command -v mac-budget >/dev/null 2>&1; then mac-budget release --name "$name" || true; fi
     echo "$name stopped"
     ;;
   env)
+    copy="$(app_of)"
+    # CMUX_WEB_OVERLAY_APP: web-overlay.sh checks the overlay's web ABI against this copy, not the
+    # installed NIGHTLY. Without it, hot-verify's look of cmux#62321 (2026-11-27) was refused: the
+    # worker's stale installed NIGHTLY had ABI 7, while the copy, from NIGHTLY 4605751670101, had the
+    # head's ABI 9.
+    printf 'export CMUX_NEXT_CONFIG_FILE=%q CMUX_CUSTOMIZE_DIR=%q CMUX_WEB_OVERLAY_DIR=%q CMUX_WEB_SLOT_STATE_DIR=%q CMUX_WEB_OVERLAY_APP=%q\n' \
+      "$(app_path "$dir")/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot" "$copy"
+    cli_env
+    ;;
+  cli-env)
+    cli_env
+    ;;
+  cli)
+    [[ "${1:-}" == -- ]] && shift
+    copy="$(app_of)"
+    # Someone drives the copy: loop's idle bound reads this mark (IDLE_RELEASE_S); loop's own ping sets
+    # CMUX_SIDE_NO_TOUCH, so a status sweep is not use.
+    [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
+    eval "$(cli_env)"
+    exec "$copy/Contents/Resources/bin/cmux" "$@"
+    ;;
+  agents-ready)
+    timeout=120
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --timeout) [[ "${2:-}" =~ ^[0-9]+$ ]] || die "--timeout needs seconds"; timeout="$2"; shift 2 ;;
+        *) usage 1 ;;
+      esac
+    done
+    copy="$(app_of)"
+    cli="$copy/Contents/Resources/bin/cmux"
+    [[ -x "$cli" ]] || die "$name: no bundled CLI at $cli"
+    exports="$("$0" cli-env "$name")" || exit 1
+    eval "$exports"
+    deadline=$(( SECONDS + timeout ))
+    why="" code=1
+    while :; do
+      # app + models: the app names its acpmux and that daemon answers. The other checks (relay, terminal)
+      # are not this question.
+      health="$("$cli" app health --json 2>&1)" || true
+      why="$(printf '%s' "$health" | python3 -c '
+import json, sys
+text = sys.stdin.read()
+try:
+    body = json.loads(text)
+except ValueError:
+    print("app health: " + (text.strip()[-300:] or "no answer")); sys.exit()
+for key in ("result", "data"):
+    if isinstance(body, dict) and "checks" not in body and isinstance(body.get(key), dict):
+        body = body[key]
+checks = {c.get("name"): c for c in (body.get("checks") or []) if isinstance(c, dict)} if isinstance(body, dict) else {}
+bad = []
+for n in ("app", "models"):
+    c = checks.get(n)
+    if c is None:
+        bad.append(n + ": not reported")
+    elif not c.get("ok"):
+        bad.append("{}: {} {}".format(n, c.get("reason"), str(c.get("detail") or "")[:200]).strip())
+print("; ".join(bad))
+')"
+      code=1
+      if [[ -z "$why" ]]; then
+        code=2
+        status="$("$cli" acp --json daemon status 2>&1)" && { echo "$name: agents ready (the app's acpmux lists models; the CLI's daemon answers)"; exit 0; }
+        why="acp daemon status (the daemon this CLI dials): $(printf %s "$status" | tail -c 300)"
+      fi
+      (( SECONDS < deadline )) || break
+      /bin/sleep 3
+    done
+    echo "side-instance: $name: agents not ready after ${timeout} s: $why (CMUX_SOCKET_PATH=$CMUX_SOCKET_PATH CMUX_BUNDLE_ID=$CMUX_BUNDLE_ID; side-instance.sh logs $name names its logs)" >&2
+    exit "$code"
+    ;;
+  socket)
     app_of >/dev/null
-    printf 'export CMUX_NEXT_CONFIG_FILE=%q CMUX_WEB_OVERLAY_DIR=%q CMUX_WEB_SLOT_STATE_DIR=%q\n' \
-      "$dir/config/cmux-next.json" "$dir/web-overlay" "$dir/web-slot"
+    sock="$(socket_of)"
+    [[ -n "$sock" ]] || die "$name was made before side instances named their socket: side-instance.sh make $name again"
+    echo "$sock"
     ;;
   path)
     app_of
+    ;;
+  logs)
+    app_of >/dev/null
+    printf '%s\n%s\n' "$dir/app.stdout.log" "$dir/app.stderr.log"
+    # The copy's agent daemon log too. The app keeps its acpmux home under the account's home (Swift reads the
+    # account's home, never HOME), so a caller's own "$HOME"/.acpmux glob finds nothing under a --fresh HOME
+    # (cloud-move-matrix runs 48264688618 and 48289103416 kept no daemon log). The account's first, then HOME's.
+    key="$(sed -n 's/^key=//p' "$marker")"
+    if [[ -n "$key" ]]; then
+      account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)' 2>/dev/null || true)"
+      homes=("${account:-$HOME}")
+      if [[ -n "$account" && "$account" != "$HOME" ]]; then homes+=("$HOME"); fi
+      for h in "${homes[@]}"; do
+        for b in ${key:+"$key"} ${bundle:+"$bundle"}; do
+          for f in "$h/.acpmux/builds/$b/daemon.log.1" "$h/.acpmux/builds/$b/daemon.log"; do
+            if [[ -f "$f" ]]; then echo "$f"; fi
+          done
+        done
+      done
+    fi
     ;;
   list)
     [[ -d "$root" ]] || exit 0
     for m in "$root"/*/.side-instance; do
       [[ -f "$m" ]] || continue
       name="$(basename "$(dirname "$m")")" dir="$root/$name" marker="$m"
+      if half_made; then echo "$name  (half made: side-instance.sh make $name again)"; continue; fi
       state=stopped; running && state="running, pid $(pid_of)"
       echo "$name  $(app_of)  ($state)"
     done
     ;;
   remove)
+    keep=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --keep-sign-in) keep=1; shift ;;
+        *) usage 1 ;;
+      esac
+    done
     app_of >/dev/null
     "$0" stop "$name"
-    clear_state "$(sed -n 's/^bundle=//p' "$marker")" "$(sed -n 's/^key=//p' "$marker")"
+    if [[ -n "$keep" ]]; then keep_sign_in "$(sed -n 's/^bundle=//p' "$marker")"; else rm -rf "$kept"; fi
+    clear_state "$(sed -n 's/^bundle=//p' "$marker")" "$(sed -n 's/^key=//p' "$marker")" "$(sed -n 's/^helper=//p' "$marker")"
     rm -rf "$dir"
     echo "$name removed"
     ;;

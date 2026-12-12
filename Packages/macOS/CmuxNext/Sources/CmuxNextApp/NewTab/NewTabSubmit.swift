@@ -56,7 +56,7 @@ extension NewTabSubmit {
     /// searches and typo fixes. Explicit Terminal picks keep their Run intent.
     static func nativeRequest(text: String, kind: AgentPaneTabKind, search: Bool, cwd: String?, resolver: OmniboxResolver) -> AgentPaneOpenTab? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var request = AgentPaneOpenTab(kind: kind, text: trimmed, cwd: cwd, search: search, run: kind == .terminal)
+        var request = AgentPaneOpenTab(kind: kind, text: trimmed, cwd: cwd, search: search, run: kind == .terminal, picked: true)
         guard kind == .browser, !trimmed.isEmpty else { return request }
         switch plan(text: trimmed, search: search, agent: nil, resolver: resolver, fixesHostTypos: true) {
         case .terminal(let command): request.kind = .terminal; request.text = command
@@ -86,10 +86,8 @@ extension NewTabSubmit {
     /// Chromium's own pages, CLI/MCP/script tabs are agent-driven) covers
     /// this action too.
     static func browserInvocation(_ url: URL, from invocation: ActionInvocation) -> ActionInvocation? {
-        var open = ActionInvocation(target: invocation.target, arguments: ["url": .string(url.absoluteString)],
-                                    origin: invocation.origin, focusRequested: invocation.focusRequested)
-        open.keyContext = invocation.keyContext
-        return open
+        ActionInvocation(target: invocation.target, arguments: ["url": .string(url.absoluteString)],
+                         origin: invocation.origin, focusRequested: invocation.focusRequested, keyContext: invocation.keyContext)
     }
 
     /// Runs the action in the invocation's pane.
@@ -109,7 +107,7 @@ extension NewTabSubmit {
             services.registry.refuse(reason)
         case .terminal(let command):
             // From the chat dock, the main pane, the terminal opens in the strip beside it (Leo 2026-10-30: "not to
-            // fucking open it up in the main fucking pane"); a browser does through openBrowser's own route. Review
+            // open it up in the main pane"); a browser does through openBrowser's own route. Review
             // of #28544 at 39fa77d8: `!ls` typed on the native page as a prompt made its terminal in the dock.
             // Only a person's submission moves: a script's (CLI, MCP) aimed at the dock opens where it asked, as in
             // TabLifecycle (delta review of #28544 at 54e3d1bf).
@@ -118,7 +116,7 @@ extension NewTabSubmit {
                 pane.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command)
                 return
             }
-            services.linkOpener.open(from: pane, kind: .terminal) { target, placed in
+            services.linkOpener.open(from: pane, kind: .terminal, opening: .tool) { target, placed in
                 target.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command, placementOwner: placed != nil) { surface in placed?(surface) }
                 return true
             }

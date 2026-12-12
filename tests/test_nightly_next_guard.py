@@ -34,7 +34,7 @@ ENV = {**os.environ, **workflow_env()}
 
 def guard(*args, env=None):
     return subprocess.run([sys.executable, str(GUARD), *args], env=env or ENV,
-                          capture_output=True, text=True).returncode
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL).returncode
 
 
 def appcast(*urls, channel="cmux-next"):
@@ -100,10 +100,11 @@ expect(1, "appcast", appcast(f"{NEXT}cmux-nightly-next-macos-arm64-123.dmg",
 
 # The guard, the ring script and the app name the same tags.
 guard_tags = re.search(r"^NEXT_SPARKLE_CHANNELS = \(([^)]*)\)$", GUARD.read_text(), re.MULTILINE)
-ring_spec = importlib.util.spec_from_file_location("nightly_next_ring", ROOT / "scripts" / "ci" / "nightly_next_ring.py")
-ring_module = importlib.util.module_from_spec(ring_spec)
-ring_spec.loader.exec_module(ring_module)
-swift = (ROOT / "Packages" / "macOS" / "CmuxUpdater" / "Sources" / "CmuxUpdater" / "UpdateRing.swift")
+# Imported by name, never loaded by path: one module object per file (tests/test_script_module_loads.py).
+if str(ROOT / "scripts/ci") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
+import nightly_next_ring as ring_module  # noqa: E402
+swift = (ROOT / "Packages" / "macOS" / "CmuxUpdater" / "Sources" / "CmuxUpdaterCore" / "UpdateRing.swift")
 app_tags = set(re.findall(r'case \.\w+: "(cmux-next[^"]*)"', swift.read_text()))
 resolver = (swift.parent / "UpdateFeedResolver.swift").read_text()
 app_tags |= set(re.findall(r'nightlyNextSparkleChannel = "([^"]+)"', resolver))
@@ -135,7 +136,8 @@ expect(1, "r2-key", bucket, "nightly-next/drill/appcast-arm64.xml", env={**ENV, 
 expect(0, "r2-key", bucket, "nightly-next/appcast-arm64.xml", env={**ENV, "GITHUB_WORKFLOW_REF":
        "manaflow-ai/cmux/.github/workflows/nightly-next-rollback.yml@refs/heads/nightly-next"})
 
-if failures:
-    print("FAIL: nightly-next guard\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next guard")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next guard\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next guard")

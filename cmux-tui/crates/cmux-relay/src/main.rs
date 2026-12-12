@@ -16,8 +16,18 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, anyhow};
-use cmux_relay::{Relay, RelayCommand, TicketAuthority, version_string};
+use cmux_relay::{Relay, RelayCommand, TicketAuthority};
 use cmux_remote_protocol::{RelayPermission, RelayRole, RelayTicketClaims};
+
+/// `cmux-relay <version> (<commit>)`. The commit changes every commit, so only this binary reads it:
+/// in the library it recompiled the relay and every crate above it (acpmux, cmux-remote, cmux-tui)
+/// on each new stamp (hq handbook per-commit-stamp-rebuilds-the-library.md).
+fn version_string() -> String {
+    let commit = option_env!("CMUX_TUI_BUILD_COMMIT")
+        .filter(|commit| !commit.is_empty())
+        .unwrap_or("unstamped");
+    format!("{} ({commit})", env!("CARGO_PKG_VERSION"))
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -55,6 +65,8 @@ async fn main() -> anyhow::Result<()> {
                 generation,
                 issued_at_unix: now,
                 expires_at_unix,
+                grant: None,
+                region: None,
             };
             println!("{}", authority.issue(&claims)?);
             Ok(())
@@ -70,7 +82,7 @@ async fn main() -> anyhow::Result<()> {
                      or connect to any slot; development only"
                 );
             }
-            let relay = Relay::new(config)?;
+            let relay = Relay::new(*config)?;
             let cleanup = relay.spawn_cleanup();
             let (listener, router) = relay.server_parts(listener);
             eprintln!("cmux-relay listening on {address}");

@@ -80,8 +80,8 @@ final class AgentHarnessCenter {
 
     /// Moves a user profile aside (`_acpmux/harness/remove`); the answer's `backup` restores it.
     @discardableResult
-    func remove(id: String) async throws -> JSONValue {
-        let answer = try await manage(.remove, ["id": id])
+    func remove(id: String, endpointRevision: String? = nil) async throws -> JSONValue {
+        let answer = try await manage(.remove, ["id": id, "endpointRevision": endpointRevision].compactMapValues { $0 })
         removed = ["id": .string(id), "backup": answer["backup"] ?? .null]
         doctors[id] = nil
         await refresh()
@@ -109,13 +109,13 @@ final class AgentHarnessCenter {
 
     /// Starts the harness and runs the ACP handshake (`_acpmux/harness/doctor`); Settings shows
     /// the steps. `noPrompt` stops after session/new (no model call); otherwise the check sends one
-    /// real hello turn (`prompt: true`), what the Chief editor needs before it saves a backend.
+    /// real hello turn (`prompt: true`), what the Chief editor needs before it saves a backend (`extra`: `chief`, `chiefId`).
     @discardableResult
-    func doctor(id: String, noPrompt: Bool = false) async throws -> JSONValue {
+    func doctor(id: String, noPrompt: Bool = false, extra: [String: any Sendable] = [:]) async throws -> JSONValue {
         doctors[id] = ["running": true]
         publish()
         do {
-            let answer = try await manage(.doctor, noPrompt ? ["id": id, "noPrompt": true] : ["id": id, "prompt": true])
+            let answer = try await manage(.doctor, extra.merging(noPrompt ? ["id": id, "noPrompt": true] : ["id": id, "prompt": true]) { $1 })
             doctors[id] = answer
             publish()
             return answer
@@ -126,24 +126,14 @@ final class AgentHarnessCenter {
         }
     }
 
-    /// Stores `value` in the Keychain for harness `id` under `key` (`_acpmux/harness/secret/set`)
-    /// and answers the item name the profile reads (`keychain:NAME`). The value goes only into
-    /// this one request: never a log, a state Settings draws, or a profile.
-    func setSecret(id: String, key: String, value: String) async throws -> String {
-        let answer: JSONValue
-        do {
-            answer = try await call(.secretSet, ["id": id, "key": key, "value": value])
-        } catch let error as AcpmuxRPCError where error.isMethodMissing {
-            // An acpmux without the Keychain write: the endpoint cannot be added from the app. The
-            // other harness buttons in Settings still work, so this does not switch them off.
-            throw AgentHarnessFailure.unsupported
-        }
-        return answer["item"]?.stringValue ?? "cmux-harness/\(id)/\(key)"
-    }
-
     /// `_acpmux/models`: every harness's probed models, with their efforts.
     func models() async throws -> JSONValue {
         try await call(.models)
+    }
+
+    /// `_acpmux/connections` as the daemon answers it (Settings > Models' connections).
+    func connections() async throws -> JSONValue {
+        try await call(.connections)
     }
 
     /// `_acpmux/harnesses` as the daemon answers it (the Chief editor's backend list).
@@ -204,7 +194,7 @@ final class AgentHarnessCenter {
         var state: [String: JSONValue] = [
             "status": .string(status),
             "manages": .bool(manages),
-            "harnesses": .array(AgentHarnessRows.rows(list)),
+            "harnesses": .array(AgentHarnessRows(list).rows),
             "doctor": .object(doctors),
         ]
         if let message { state["message"] = .string(message) }
@@ -216,5 +206,19 @@ final class AgentHarnessCenter {
     static func text(_ error: any Error) -> String {
         (error as? AgentHarnessFailure)?.message ?? (error as? AcpmuxRPCError)?.message
             ?? (error as? ActionFailure)?.message ?? error.localizedDescription
+    }
+}
+
+nonisolated enum AgentHarnessFailure: Error, Equatable {
+    /// No local acpmux (a mock agent host, or no binary).
+    case noDaemon
+    /// The daemon predates the harness operations.
+    case unsupported
+
+    var message: String {
+        switch self {
+        case .noDaemon: AgentHarnessStrings.noDaemon
+        case .unsupported: AgentHarnessStrings.unsupported
+        }
     }
 }

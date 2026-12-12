@@ -2,8 +2,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# An inherited `BUN_OPTIONS=--preload PATH` would fail every bun install here; this joins it to --preload=PATH.
+. "$ROOT/scripts/lib/bun-options.sh"
 SRC_DIR="$ROOT/webviews"
 OUT_DIR="$ROOT/Resources/markdown-viewer/webviews-app"
+REPORT_DIR="${CMUX_BUNDLE_REPORT_DIR:-}"
 MARKED_JS="$ROOT/Resources/markdown-viewer/marked.min.js"
 
 MODE=build
@@ -38,6 +41,9 @@ fi
 "$ROOT/scripts/check-webviews-bun-version.sh"
 
 build_app() {
+  # githubRefsStore.ts's wasm (gitignored build output) is made here too: a builder run alone (the dev build)
+  # never runs postinstall. A current file costs one hash (tests/test_web_build_generators.py).
+  bun scripts/gen-github-refs-wasm.mjs
   if [ "$SKIP_TYPECHECK" = 1 ]; then
     bun run verify:tanstack-router
     bun run vp build
@@ -82,12 +88,20 @@ normalize_webviews_output() {
   strip_trailing_line_whitespace "$out_dir/main.mjs" "$out_dir/agent-session.html" "$out_dir/diff-page.html" "$out_dir/markdown-page.html" "$out_dir/editor-page.html"
 }
 
+# webviews_install: a reinstall when the lockfile changed (lib/webviews-install.sh); a scratch tree
+# holding only this script (the bundle tests) installs as before.
+if [ -f "$ROOT/scripts/cmux-next/lib/webviews-install.sh" ]; then
+  . "$ROOT/scripts/cmux-next/lib/webviews-install.sh"
+else
+  webviews_install() { (cd "${1:-.}" && bun install --frozen-lockfile); }
+fi
+
 if [ "$MODE" = "--check" ]; then
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' EXIT
   (
     cd "$SRC_DIR"
-    bun install --frozen-lockfile
+    webviews_install
     CMUX_WEBVIEWS_OUT_DIR="$tmp_dir" build_app
     write_agent_session_html "$tmp_dir"
     normalize_webviews_output "$tmp_dir"
@@ -101,8 +115,16 @@ fi
 mkdir -p "$OUT_DIR"
 (
   cd "$SRC_DIR"
-  bun install --frozen-lockfile
-  CMUX_WEBVIEWS_OUT_DIR="$OUT_DIR" build_app
+  # build-web-bundles.sh installed already (CMUX_WEB_BUNDLES_PREPARED) and runs other builders from this
+  # node_modules beside this one.
+  [ "${CMUX_WEB_BUNDLES_PREPARED:-0}" = 1 ] || webviews_install
+  if [ -n "$REPORT_DIR" ]; then
+    mkdir -p "$REPORT_DIR"
+    CMUX_WEBVIEWS_OUT_DIR="$OUT_DIR" CMUX_WEBVIEWS_METAFILE="$REPORT_DIR/webviews-app.json" \
+      CMUX_ARTIFACT_RUNTIME_METAFILE="$REPORT_DIR/webviews-artifact-runtime.json" build_app
+  else
+    CMUX_WEBVIEWS_OUT_DIR="$OUT_DIR" build_app
+  fi
 )
 write_agent_session_html "$OUT_DIR"
 normalize_webviews_output "$OUT_DIR"

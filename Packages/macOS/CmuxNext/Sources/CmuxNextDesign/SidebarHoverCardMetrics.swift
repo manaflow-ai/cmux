@@ -3,7 +3,7 @@ public import CoreGraphics
 /// The workspace hover card's sizes at one sidebar density and text size (``SidebarRowTokens/hoverCard``), in
 /// points. A pinned row and a list row open the same card, so it follows the rows it opens from (Lawrence
 /// 2026-11-03: "make sure size of the pinned summary thing reflect size of ui compactness i chose").
-public nonisolated struct SidebarHoverCardMetrics: Equatable, Sendable {
+public nonisolated struct SidebarHoverCardMetrics: Equatable, Sendable, Decodable {
     /// Around the card's content.
     public var padding: CGFloat
     /// The card's one icon column: the kind icon, the status mark, each fact's and each tab's icon.
@@ -50,16 +50,20 @@ public nonisolated struct SidebarHoverCardMetrics: Equatable, Sendable {
         self.disclosureHeight = disclosureHeight
     }
 
-    /// The card's text column, in titles: 22 at a 12 pt title is the shipped 264 pt (280 pt with the padding).
-    public static let textColumnInTitles: CGFloat = 22
-    /// The widest card's text column, in titles: room for a tab's whole detail line.
-    public static let maxTextColumnInTitles: CGFloat = 26
-    public static let minTextColumnInTitles: CGFloat = 14
+    /// The card's text column, in titles: 18 at a 12 pt title is 216 pt (232 pt with the padding; Leo 2026-11-12, of
+    /// 22 titles: "the hover previews for the sidebar are still just too big").
+    public static let textColumnInTitles: CGFloat = 18
+    /// The widest card's text column, in titles: room for a tab's whole detail line (WorkspaceHoverCardGridTests),
+    /// 288 pt (304 pt with the padding); 22 clipped a detail line.
+    public static let maxTextColumnInTitles: CGFloat = 24
+    /// The narrowest card's text column, in titles: a short tab list draws a narrow card (Leo 2026-11-07: "the min
+    /// can be a bit smaller"), 10 at a 12 pt title is 120 pt (136 pt with the padding).
+    public static let minTextColumnInTitles: CGFloat = 10
     /// The full history's text column, in titles: a prompt reads in longer lines.
     public static let logTextColumnInTitles: CGFloat = 27
     /// How far past a narrow sidebar the card may reach, in titles.
     public static let sidebarReachInTitles: CGFloat = 10
     /// How many rows of history show before it scrolls: the default card, and the full history.
-    public static let timelineRows: CGFloat = 9
+    public static let timelineRows: CGFloat = 6
     public static let logRows: CGFloat = 15
 }

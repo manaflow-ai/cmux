@@ -1,85 +1,20 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { inlineToken, promptBlocks, type ComposerAttachment } from "./attachments";
-import type { AcpmuxHostConfig } from "./direct";
 import {
-  cloudFolderGrants,
+  cloudPageFolderBack,
   cloudPageRefusal,
-  cloudRunsHere,
+  pageOnOtherMachine,
+  cloudSendAfterCheck,
+  heldPromptShown,
+  composerAgentLocal,
   cloudStartFolder,
   cloudStartKeys,
-  cloudStartSaid,
-  grantedCloudStart,
+  pickOnlyNewChat,
   makeCloudSignInRetry,
   newTabProjectPick,
-  oneCloudStart,
-  resumeSignedIn,
-  startCloudChat,
-  type CloudStartAnswer,
+  composerCloudStartFolder,
 } from "./cloudRun";
-
-test("sign-in recovery preserves the prompt and resumes it once", async () => {
-  const prompt = { task: "Fix the failing Cloud build", home: true, harness: "codex", model: "gpt-6.1-sol" };
-  let resolveSignIn!: (signedIn: boolean) => void;
-  const sends: [string, Record<string, unknown>][] = [];
-  let delivered = 0;
-  const send = oneCloudStart(async (method, params) => {
-    sends.push([method, params]);
-    if (method === "cloud.startChat" && params.signedIn) return void (delivered += 1);
-    if (method !== "cloud.signIn") throw { code: "not_signed_in" };
-    const signedIn = await new Promise<boolean>((resolve) => {
-      resolveSignIn = resolve;
-    });
-    // The host starts nothing on sign-in: it keeps the click for the page's send again.
-    throw { code: signedIn ? "cloud_signed_in" : "not_signed_in" };
-  });
-  expect(await send(prompt, "first-send")).toEqual({ ok: false, code: "not_signed_in" });
-  const signingIn = () =>
-    send(prompt, "first-send", true)?.then((answer) =>
-      resumeSignedIn(
-        answer,
-        () => true,
-        () => send({ ...prompt, signedIn: true }, "first-send"),
-      ),
-    );
-  const retry = makeCloudSignInRetry(signingIn);
-  const first = retry();
-  const second = retry();
-  expect(first).toBe(second);
-  expect(delivered).toBe(0);
-  resolveSignIn(true);
-  await expect(first).resolves.toBe(true);
-  expect(delivered).toBe(1);
-  expect(sends).toEqual([
-    ["cloud.startChat", { ...prompt, key: "first-send" }],
-    ["cloud.signIn", { ...prompt, key: "first-send" }],
-    ["cloud.startChat", { ...prompt, key: "first-send", signedIn: true }],
-  ]);
-  await expect(retry()).resolves.toBe(false);
-  expect(sends).toHaveLength(3);
-});
-
-test("a page that left Cloud after the browser signed in sends nothing again", async () => {
-  // The race: the host answered signed in, and the page withdrew before reading that answer.
-  let waiting = true;
-  const sends: string[] = [];
-  const again = () => (sends.push("again"), Promise.resolve<CloudStartAnswer>({ ok: true }));
-  const signedIn = Promise.resolve<CloudStartAnswer>({ ok: false, code: "cloud_signed_in" });
-  waiting = false;
-  const answer = await signedIn.then((reply) => resumeSignedIn(reply, () => waiting, again));
-  expect(answer).toEqual({ ok: false, code: "cloud_sign_in_cancelled" });
-  expect(sends).toEqual([]);
-  // Still waiting: the start goes again once; any other answer passes through untouched.
-  await expect(resumeSignedIn({ ok: false, code: "cloud_signed_in" }, () => true, again)).resolves.toEqual({
-    ok: true,
-  });
-  await expect(resumeSignedIn({ ok: false, code: "not_signed_in" }, () => true, again)).resolves.toEqual({
-    ok: false,
-    code: "not_signed_in",
-  });
-  expect(sends).toEqual(["again"]);
-});
 
 test("sign-in recovery can be reused after its card resets", async () => {
   let starts = 0;
@@ -115,180 +50,69 @@ test("a reset while a sign-in is out leaves the next card its own retry", async 
   await expect(fresh).resolves.toBe(true);
 });
 
-test("a Cloud start sends the prompt, folder, agent and model with a key, and answers ok", async () => {
-  const calls: [string, Record<string, unknown>][] = [];
-  const answer = await startCloudChat(
-    async (method, params) => (calls.push([method, params]), { machine: "cloud-1" }),
-    { task: "fix it", cwd: "/Users/me/paint", harness: "codex", model: "gpt-6-astra" },
-    "00000000-0000-4000-8000-000000000001",
+test("Cloud picked while a chat starts in this tab refuses the send with that reason, never sending it as a chat here", () => {
+  expect(cloudPageRefusal({ offerable: false, checked: true })).toBe("cloud_chat_starting");
+  expect(cloudPageRefusal({ offerable: false, checked: false })).toBe("cloud_chat_starting");
+});
+
+// Leo 2026-11-10: "then i picked bypass permissions and personal and then it said this". The tab's
+// check (sandbox.state) hadn't answered on a busy Mac, so the first Return was refused with
+// "Cloud isn't available for this chat" for every folder and team, and the next one started.
+test("a Cloud send before the tab's check answers waits for it and then goes once, never refused", () => {
+  expect(cloudPageRefusal({ offerable: true, checked: false })).toBe("cloud_checking");
+  const after = cloudSendAfterCheck();
+  const sent: string[] = [];
+  after.hold(() => sent.push("first"));
+  after.hold(() => sent.push("hey"));
+  expect(after.waiting()).toBe(true);
+  expect(sent).toEqual([]);
+  expect(after.offered()).toBe(true);
+  expect(sent).toEqual(["hey"]);
+  expect(after.offered()).toBe(false);
+  expect(sent).toEqual(["hey"]);
+});
+
+// Review of #40915: a held send that went left its prompt in the chat composer, so a second
+// Return could send it again; and a check that answered "a chat is starting here" left
+// "Checking this tab" up with nothing to do.
+test("a held send's start takes its prompt out of the composer only while the composer still shows it", () => {
+  const chip = { id: "a" };
+  expect(heldPromptShown({ text: "hey", attachments: [chip] }, { text: "hey", attachments: [chip] })).toBe(true);
+  expect(heldPromptShown({ text: "hey there", attachments: [chip] }, { text: "hey", attachments: [chip] })).toBe(false);
+  expect(heldPromptShown({ text: "hey", attachments: [] }, { text: "hey", attachments: [chip] })).toBe(false);
+  expect(heldPromptShown({ text: "hey", attachments: [{ id: "b" }] }, { text: "hey", attachments: [chip] })).toBe(
+    false,
   );
-  expect(answer).toEqual({ ok: true });
-  expect(calls).toEqual([
-    [
-      "cloud.startChat",
-      {
-        task: "fix it",
-        cwd: "/Users/me/paint",
-        harness: "codex",
-        model: "gpt-6-astra",
-        key: "00000000-0000-4000-8000-000000000001",
-      },
-    ],
-  ]);
+  expect(heldPromptShown(undefined, { text: "hey", attachments: [] })).toBe(false);
+  expect(heldPromptShown({ text: "hey", attachments: [] }, undefined)).toBe(false);
 });
 
-test("a refusal keeps its code and the host's words; only a start the host ran was toasted", async () => {
-  const failed = await startCloudChat(
-    async () => Promise.reject({ code: "cloud_start_failed", userMessage: "Could not copy the folder." }),
-    { task: "t" },
-  );
-  expect(failed).toEqual({ ok: false, code: "cloud_start_failed", message: "Could not copy the folder." });
-  expect(cloudStartSaid(failed)).toBe(true);
-  expect(cloudStartSaid({ ok: false, code: "cloud_plan_required" })).toBe(true);
-  const off = await startCloudChat(async () => Promise.reject({ code: "not_signed_in" }), { task: "t" });
-  expect(cloudStartSaid(off)).toBe(false);
-  const lost = await startCloudChat(async () => Promise.reject(new Error("bridge gone")), { task: "t" });
-  expect(lost.ok).toBe(false);
+test("a held send compares the composer with its own text as held, not the send's trimmed text", () => {
+  // Codex #40942 F2: an untouched "hey " failed against the sent "hey" and stayed for a second send.
+  const held = { text: "hey ", attachments: [] };
+  expect(heldPromptShown({ text: "hey ", attachments: [] }, held)).toBe(true);
+  expect(heldPromptShown({ text: "hey there", attachments: [] }, held)).toBe(false);
 });
 
-test("Run on This Mac from the cap card is no toasted failure: the page sends the prompt here", async () => {
-  const here = await startCloudChat(async () => Promise.reject({ code: "run_on_this_mac" }), { task: "t" });
-  expect(here).toMatchObject({ ok: false, code: "run_on_this_mac" });
-  expect(cloudRunsHere(here)).toBe(true);
-  expect(cloudStartSaid(here)).toBe(false);
-  const failed = await startCloudChat(async () => Promise.reject({ code: "cloud_start_failed" }), { task: "t" });
-  expect(cloudRunsHere(failed)).toBe(false);
-  expect(cloudRunsHere({ ok: true })).toBe(false);
+test("a held send the check refuses is dropped and gives back its prompt and folder for New Cloud chat", () => {
+  const after = cloudSendAfterCheck();
+  const sent: string[] = [];
+  after.hold(() => sent.push("hey"), { prompt: "hey", cwd: "/Users/leo/hey" });
+  expect(after.take()).toEqual({ prompt: "hey", cwd: "/Users/leo/hey" });
+  expect(after.waiting()).toBe(false);
+  expect(after.offered()).toBe(false);
+  expect(after.take()).toBeUndefined();
+  expect(sent).toEqual([]);
 });
 
-test("a Cloud first send carries attachment contents and inline ids for the destination's ordinary send", async () => {
-  const attachments: ComposerAttachment[] = [
-    {
-      id: "image",
-      kind: "image",
-      name: "reference.png",
-      mimeType: "image/png",
-      size: 3,
-      data: "AQID",
-      inline: true,
-      originalPath: "/Users/me/reference.png",
-      originalName: "reference.png",
-      source: { name: "Screenshot", bundleId: "com.apple.screencaptureui" },
-    },
-    {
-      id: "paste",
-      kind: "pasted",
-      name: "notes.txt",
-      mimeType: "text/plain",
-      size: 5,
-      text: "notes",
-      inline: true,
-    },
-    { id: "pdf", kind: "document", name: "plan.pdf", mimeType: "application/pdf", size: 3, data: "BAUG", pageCount: 2 },
-    { id: "audio", kind: "audio", name: "voice.wav", mimeType: "audio/wav", size: 3, data: "BwgJ" },
-    { id: "text", kind: "text", name: "task.txt", mimeType: "text/plain", size: 4, text: "task" },
-  ];
-  const task = `before${inlineToken("image")}middle${inlineToken("paste")}after`;
-  let sent!: { task: string; attachments: ComposerAttachment[] };
-  await startCloudChat(
-    async (_method, params) => {
-      sent = JSON.parse(JSON.stringify(params));
-      return {};
-    },
-    { task, attachments, home: true, harness: "claude" },
-  );
-  expect(sent.task).toBe(task);
-  expect(sent.attachments).toEqual(attachments);
-
-  // The native upload remaps file references before the destination receives its ready seed.
-  const remoteImage = "/home/cmux/chat/attachments/reference.png";
-  const host: AcpmuxHostConfig = {
-    protocolVersion: 2,
-    transport: "acpmux-bridge",
-    prompt: sent.task,
-    promptAttachments: sent.attachments.map((chip) =>
-      chip.id === "image" ? { ...chip, originalPath: remoteImage } : chip,
-    ),
-  };
-  const blocks = promptBlocks(host.prompt ?? "", host.promptAttachments ?? []);
-  expect(blocks.map((block) => block.type)).toEqual([
-    "text",
-    "image",
-    "resource_link",
-    "text",
-    "text",
-    "text",
-    "document",
-    "audio",
-    "text",
-  ]);
-  expect(blocks.slice(0, 6)).toEqual([
-    { type: "text", text: "before" },
-    { type: "image", mimeType: "image/png", data: "AQID", name: "reference.png" },
-    { type: "resource_link", uri: `file://${remoteImage}`, name: "reference.png" },
-    { type: "text", text: "middle" },
-    { type: "text", text: "notes", _meta: { cmux: { pasted: true } } },
-    { type: "text", text: "after" },
-  ]);
-  expect(blocks[6]).toEqual({ type: "document", mimeType: "application/pdf", data: "BAUG", name: "plan.pdf" });
-  expect(blocks[7]).toEqual({ type: "audio", mimeType: "audio/wav", data: "BwgJ" });
-  expect(blocks[8]).toMatchObject({ type: "text", text: expect.stringContaining("task.txt") });
-});
-
-test("an attachment-only Cloud send preserves its empty task and image bytes", async () => {
-  const attachments: ComposerAttachment[] = [
-    { id: "image", kind: "image", name: "image.png", mimeType: "image/png", size: 3, data: "AQID" },
-  ];
-  const calls: Record<string, unknown>[] = [];
-  expect(
-    await startCloudChat(async (_method, params) => (calls.push(params), {}), { task: "", attachments, home: true }),
-  ).toEqual({ ok: true });
-  expect(calls[0]).toMatchObject({ task: "", attachments });
-  expect(promptBlocks("", attachments)).toEqual([
-    { type: "image", mimeType: "image/png", data: "AQID", name: "image.png" },
-  ]);
-  expect(cloudPageRefusal(true)).toBeUndefined();
-});
-
-test("Cloud picked but no longer offered refuses the send, never sending it as a chat here", () => {
-  expect(cloudPageRefusal(false)).toBe("cloud_not_now");
-});
-
-test("a second Return while a start waits on the host starts nothing; after the answer one may start again", async () => {
-  const calls: string[] = [];
-  let answer!: () => void;
-  const start = oneCloudStart((_, params) => {
-    calls.push(params.task as string);
-    return new Promise<void>((resolve) => (answer = resolve));
-  });
-  const first = start({ task: "one" });
-  expect(first).toBeDefined();
-  expect(start({ task: "two" })).toBeUndefined();
-  answer();
-  expect(await first).toEqual({ ok: true });
-  expect(start({ task: "three" })).toBeDefined();
-  expect(calls).toEqual(["one", "three"]);
-});
-
-test("the first message crosses the Cloud handoff exactly once while the shell waits", async () => {
-  const calls: Record<string, unknown>[] = [];
-  let finish!: (answer: { machine: string }) => void;
-  const start = oneCloudStart(async (_method, params) => {
-    calls.push(params);
-    return new Promise<{ machine: string }>((resolve) => {
-      finish = resolve;
-    });
-  });
-  const request = { task: "fix the build", cwd: "/Users/me/paint", harness: "codex" };
-  const first = start(request, "handoff-key");
-  expect(first).toBeDefined();
-  // A second Return while the origin shell is visible is held by the same serialized start;
-  // it cannot issue a second seed/send to the remote chat.
-  expect(start(request, "handoff-key")).toBeUndefined();
-  finish({ machine: "paint-dev" });
-  await expect(first).resolves.toEqual({ ok: true });
-  expect(calls).toHaveLength(1);
-  expect(calls[0]).toMatchObject({ task: request.task, key: "handoff-key" });
+test("a held Cloud send is dropped when the person leaves Cloud before the check answers", () => {
+  const after = cloudSendAfterCheck();
+  const sent: string[] = [];
+  after.hold(() => sent.push("hey"));
+  after.drop();
+  expect(after.waiting()).toBe(false);
+  expect(after.offered()).toBe(false);
+  expect(sent).toEqual([]);
 });
 
 test("a Cloud chat copies its project; with none (or home) it starts in the machine's own folder", () => {
@@ -298,16 +122,11 @@ test("a Cloud chat copies its project; with none (or home) it starts in the mach
     expect(cloudStartFolder(none)).toEqual({ home: true });
   // A no-project chat's private agent-home folder is never copied.
   expect(cloudStartFolder("/Users/me/Library/Application Support/cmux/agent-home/abc123")).toEqual({ home: true });
-});
-
-test("a start with no project tells the host home, and never names a folder", async () => {
-  const calls: Record<string, unknown>[] = [];
-  await startCloudChat(
-    async (_method, params) => (calls.push(params), {}),
-    { task: "hi", home: true, harness: "claude" },
-    "00000000-0000-4000-8000-000000000002",
-  );
-  expect(calls).toEqual([{ task: "hi", home: true, harness: "claude", key: "00000000-0000-4000-8000-000000000002" }]);
+  // Nor is Chief's own home, the folder a "No folder" tab reports.
+  expect(cloudStartFolder("/Users/me/.cmux/chief/default")).toEqual({ home: true });
+  expect(cloudStartFolder("/Users/me/.cmux/chief/com.cmuxterm.app.debug.tag/")).toEqual({ home: true });
+  // A project whose name only looks like it still copies.
+  expect(cloudStartFolder("/Users/me/src/.cmux-chief")).toEqual({ cwd: "/Users/me/src/.cmux-chief" });
 });
 
 test("a New Tab project picked before the host's sandbox check still reaches workspace.useFolder", async () => {
@@ -330,18 +149,6 @@ test("a New Tab project picked before the host's sandbox check still reaches wor
   expect(newTabProjectPick(native, false)).toEqual({});
 });
 
-test("the chosen Cloud environment travels with the start; an absent choice preserves the platform Default", async () => {
-  const calls: Record<string, unknown>[] = [];
-  const call = async (_method: string, params: Record<string, unknown>) => {
-    calls.push(params);
-    return {};
-  };
-  await startCloudChat(call, { task: "hello", home: true, environment: "env_selected" }, "selected-start");
-  await startCloudChat(call, { task: "hello", home: true }, "default-start");
-  expect(calls[0]?.environment).toBe("env_selected");
-  expect(calls[1]).not.toHaveProperty("environment");
-});
-
 /// A `localStorage` stand-in that outlives one page's `cloudStartKeys` (a page reload makes a new one).
 function memoryStore() {
   const items = new Map<string, string>();
@@ -355,26 +162,6 @@ function counter() {
   let count = 0;
   return () => `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`;
 }
-
-test("a retry of a start whose answer was lost sends the first key again, so the host makes no second machine (#33493)", async () => {
-  const sent: unknown[] = [];
-  const call = async (_method: string, params: Record<string, unknown>) => {
-    sent.push(params.key);
-    // The create answer is lost: the host's start ended without a chat.
-    return Promise.reject({ code: "unavailable" });
-  };
-  const keys = cloudStartKeys(memoryStore(), () => 1_000, counter());
-  const start = { task: "fix it", cwd: "/Users/me/paint", harness: "codex" };
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const key = keys.keyFor(start);
-    keys.ended(start, await startCloudChat(call, start, key));
-  }
-  expect(sent).toEqual([
-    "00000000-0000-4000-8000-000000000001",
-    "00000000-0000-4000-8000-000000000001",
-    "00000000-0000-4000-8000-000000000001",
-  ]);
-});
 
 test("a start's key outlives a page reload while its answer is out, and is new once it opened a chat", () => {
   const store = memoryStore();
@@ -467,78 +254,76 @@ test("a New Tab project pick hands its grant over, so a Cloud send can wait for 
   expect(grants).toHaveLength(1);
 });
 
-/// A host whose workspace.useFolder answers only when released, and which records cloud.startChat.
-function grantingHost() {
-  const releases: (() => void)[] = [];
-  const calls: string[] = [];
-  const native = (method: string, params?: Record<string, unknown>): Promise<unknown> => {
-    calls.push(params?.cwd ? `${method} ${String(params.cwd)}` : method);
-    if (method === "workspace.useFolder")
-      return new Promise((resolve) => releases.push(() => resolve({ status: "ok", cwd: params?.cwd })));
-    return Promise.resolve({});
-  };
-  return { native, calls, releases };
-}
-
-const turns = async (count = 5) => {
-  for (let index = 0; index < count; index++) await Promise.resolve();
-};
-
-// The pane's wiring (App.tsx): the New Tab pick hands its grant to cloudFolderGrants, and the Cloud
-// start (grantedCloudStart) holds cloud.startChat until that folder's grant settles.
-test("a Cloud start holds cloud.startChat until the sent folder's grant settles", async () => {
-  const host = grantingHost();
-  const grants = cloudFolderGrants(60_000);
-  const start = grantedCloudStart(host.native, grants);
-  newTabProjectPick(host.native, true, grants.granting).onProjectPicked!("/Users/me/src/paint");
-  const answer = start({ task: "fix it", cwd: "/Users/me/src/paint" }, "key-1");
-  await turns();
-  expect(host.calls).toEqual(["workspace.useFolder /Users/me/src/paint"]);
-  host.releases[0]!();
-  expect(await answer).toEqual({ ok: true });
-  expect(host.calls).toEqual(["workspace.useFolder /Users/me/src/paint", "cloud.startChat /Users/me/src/paint"]);
+test("a new chat with Cloud picked reads no sign-in of this Mac's agent; every other local chat does", () => {
+  // Run 42953585969: the runner's composer named UniiChat, signed out, and every Cloud send was kept.
+  expect(composerAgentLocal(true, "cloud", undefined)).toBe(false);
+  expect(composerAgentLocal(true, "persistent", undefined)).toBe(true);
+  expect(composerAgentLocal(true, "sandboxed", undefined)).toBe(true);
+  expect(composerAgentLocal(true, undefined, undefined)).toBe(true);
+  // A chat that started is wherever it runs: Cloud picked for it no longer moves its agent.
+  expect(composerAgentLocal(true, "cloud", "s1")).toBe(true);
+  expect(composerAgentLocal(false, "persistent", undefined)).toBe(false);
 });
 
-test("a grant that never answers holds the Cloud start only until the time limit", async () => {
-  const host = grantingHost();
-  const grants = cloudFolderGrants(20);
-  const start = grantedCloudStart(host.native, grants);
-  newTabProjectPick(host.native, true, grants.granting).onProjectPicked!("/Users/me/src/paint");
-  const answer = start({ task: "fix it", cwd: "/Users/me/src/paint" }, "key-1");
-  await turns();
-  expect(host.calls).toEqual(["workspace.useFolder /Users/me/src/paint"]);
-  // Never released: the start goes anyway once the wait runs out, and the host's own refusal covers it.
-  expect(await answer).toEqual({ ok: true });
-  expect(host.calls.at(-1)).toBe("cloud.startChat /Users/me/src/paint");
+test("a composer's Cloud start copies only the folder its chip names, never one the host only offered", () => {
+  const local = { sessionId: "", host: "This Mac", hostKind: "local" as const };
+  // No folder on the chip: home, nothing copied, whatever folder the app or its New Tab page inherited.
+  expect(composerCloudStartFolder(local)).toEqual({ home: true });
+  expect(composerCloudStartFolder(undefined)).toEqual({ home: true });
+  expect(
+    composerCloudStartFolder({ ...local, cwd: "/Users/me/Library/Application Support/cmux/agent-home/abc" }),
+  ).toEqual({ home: true });
+  // The chat's own project (a pick folds into the summary, newtab/draftFolder.ts) is copied.
+  expect(composerCloudStartFolder({ ...local, cwd: "/Users/me/src/paint/" })).toEqual({ cwd: "/Users/me/src/paint" });
+  // A folder on another machine is not this Mac's to copy.
+  expect(composerCloudStartFolder({ ...local, peer: "build-box", cwd: "/home/me/api" })).toEqual({ home: true });
 });
 
-test("a Cloud start waits only for the grant of the folder it sends", async () => {
-  const host = grantingHost();
-  const grants = cloudFolderGrants(60_000);
-  const start = grantedCloudStart(host.native, grants);
-  const pick = newTabProjectPick(host.native, true, grants.granting).onProjectPicked!;
-  pick("/Users/me/src/paint");
-  pick("/Users/me/src/other");
-  // The last pick's grant (other) is still out, but this send names paint: it waits for paint only.
-  const answer = start({ task: "fix it", cwd: "/Users/me/src/paint" }, "key-1");
-  await turns();
-  expect(host.calls.some((call) => call.startsWith("cloud.startChat"))).toBe(false);
-  host.releases[0]!();
-  expect(await answer).toEqual({ ok: true });
-  expect(host.calls.at(-1)).toBe("cloud.startChat /Users/me/src/paint");
-  // A send with no folder of its own (home) waits for nothing.
-  await turns();
-  expect(await start({ task: "hi", home: true }, "key-2")).toEqual({ ok: true });
-  expect(host.calls.at(-1)).toBe("cloud.startChat");
+// cmux#45946: GPT-6.1 Sol picked on a new chat (a harness switch, no chat yet) with Cloud picked. The pick is
+// no chat starting here: Cloud stays offered, and the start names the pick's local session as the one it replaces.
+test("a new chat that holds only an agent or model pick still offers Cloud", () => {
+  const page = { fresh: true, switching: true, selectionPending: false, quick: false };
+  expect(pickOnlyNewChat(page)).toBe(true);
+  expect(pickOnlyNewChat({ ...page, summarySessionId: "" })).toBe(true);
+  // A chat that opened, a chat being opened, a page with no pick, or the floating chat: not this case.
+  expect(pickOnlyNewChat({ ...page, sessionId: "s1" })).toBe(false);
+  expect(pickOnlyNewChat({ ...page, summarySessionId: "s1" })).toBe(false);
+  expect(pickOnlyNewChat({ ...page, selectionPending: true })).toBe(false);
+  expect(pickOnlyNewChat({ ...page, switching: false })).toBe(false);
+  expect(pickOnlyNewChat({ ...page, fresh: false })).toBe(false);
+  expect(pickOnlyNewChat({ ...page, quick: true })).toBe(false);
 });
 
-test("the pane builds its Cloud start from grantedCloudStart and hands every Cloud pick's grant to it", () => {
+// cmux#47679: a second Cloud chat in a Cloud chat's workspace (a new tab or split there opens on the Cloud
+// machine) offered Cloud, and Enter sent `cloud.startChat`, which the host refuses from a page on another
+// machine: "Cloud isn't available for this chat", stalled at Clone repository. The new chat runs on that
+// machine already, so Enter starts it in this pane and Cloud is never offered or picked there.
+test("a page whose chat runs on another machine never offers or picks Cloud", () => {
+  expect(pageOnOtherMachine({ cloudMachineID: "m-1" })).toBe(true);
+  expect(pageOnOtherMachine({ origin: "remote" })).toBe(true);
+  expect(pageOnOtherMachine({ origin: "peer" })).toBe(true);
+  expect(pageOnOtherMachine({ summary: { peer: "devbox" } })).toBe(true);
+  expect(pageOnOtherMachine({ summary: { hostKind: "cloud" } })).toBe(true);
+  // This Mac's page: a new chat there may start on Cloud.
+  expect(pageOnOtherMachine({})).toBe(false);
+  expect(pageOnOtherMachine({ origin: "local", summary: { hostKind: "local" } })).toBe(false);
+  expect(pageOnOtherMachine({ origin: "unknown", summary: { peer: "" } })).toBe(false);
+
   const source = readFileSync(join(import.meta.dir, "App.tsx"), "utf8");
-  expect(source).toMatch(/const \[cloudFolderGrant\] = useState\(\(\) => cloudFolderGrants\(\)\);/);
   expect(source).toMatch(
-    /const \[startCloud\] = useState\(\(\) =>\s*grantedCloudStart\(reservedCloudCall\(callNative, cloudReservation\), cloudFolderGrant\),?\s*\);/,
+    /const onOtherMachinePage = pageOnOtherMachine\(\{ cloudMachineID, origin: snapshot\.origin, summary: snapshot\.summary \}\);/,
   );
-  expect(source).toMatch(/cloudFolderGrant\.granting\(\s*folder\.cwd,\s*pickFolder\(callNative, folder\.cwd/);
-  expect(source).toMatch(/newTabProjectPick\(callNative, sandboxOfferable, cloudFolderGrant\.granting\)/);
-  expect(source).not.toMatch(/oneCloudStart\(/);
+  expect(source).toMatch(
+    /const cloudOfferable = !onOtherMachinePage && \(sandboxOfferable \|\| emptyLocalChat \|\| pickOnlyChat\);/,
+  );
+  expect(source).toMatch(/const cloudPicked = sandbox\.mode === "cloud" && !onOtherMachinePage && /);
+});
+
+test("a page's Cloud send that ended here puts its folder back on the composer's chip (cmux#63348)", () => {
+  // The card read "cmuxterm-hq" while the chip the prompt came back to read "No folder".
+  expect(cloudPageFolderBack({ cwd: "/Users/me/cmuxterm-hq" })).toBe("/Users/me/cmuxterm-hq");
+  // The machine's home: No folder on the chip too.
+  expect(cloudPageFolderBack({ home: true })).toBe("");
+  // A start that named neither leaves the chip as it is.
+  expect(cloudPageFolderBack({})).toBeUndefined();
 });

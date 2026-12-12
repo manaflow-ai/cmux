@@ -60,13 +60,24 @@ public final class MacFilterMemo {
     public init() {}
 
     private var rosterKey: [MacDevice]?
+    private var rosterPick: String?
     private var cachedRoster = MacRoster([])
 
-    /// ``MacRoster`` of `macs`, recomputed only when a Mac changed.
-    public func roster(_ macs: [MacDevice]) -> MacRoster {
-        if rosterKey == macs { return cachedRoster }
+    /// ``MacRoster`` of `team`'s Macs, its picked build listed for its computer (``Team/pickedMacID``),
+    /// as the coordinator focuses it; recomputed only when a Mac, its link or the pick changed.
+    /// `connection` (``AppStore/macConnection``): a Mac this phone holds a live link to is listed
+    /// online (``MacDevice/following(link:)``).
+    public func roster(_ team: Team?, connection: [String: MacConnection] = [:]) -> MacRoster {
+        var macs = team?.macs ?? []
+        let pick = team?.pickedMacID
+        // Most passes change nothing: only a Mac presence calls offline while its link is up is rewritten.
+        for index in macs.indices where !macs[index].isOnline && connection[macs[index].id] == .connected {
+            macs[index] = macs[index].following(link: .connected)
+        }
+        if rosterKey == macs, rosterPick == pick { return cachedRoster }
         rosterKey = macs
-        cachedRoster = MacRoster(macs)
+        rosterPick = pick
+        cachedRoster = MacRoster(macs, preferring: pick)
         return cachedRoster
     }
 
@@ -88,7 +99,7 @@ public final class MacFilterMemo {
         let names = names(input.accountMacs)
         let stamp = RelativeStamp(now: input.now)
         cachedEntries = MacScope.menuOrder(input.macs).map { mac in
-            let presence = stamp.presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt)
+            let presence = stamp.presence(isOnline: mac.isOnline, lastSeenAt: mac.lastSeenAt, reason: mac.offlineReason)
             let status = MacStatusLine.make(mac: mac, connection: input.connection[mac.id], live: input.live, presence: presence).text
             let detail = input.linkStatus[mac.id] ?? status
             return Entry(id: mac.id, title: names.displayName(mac), detail: detail)

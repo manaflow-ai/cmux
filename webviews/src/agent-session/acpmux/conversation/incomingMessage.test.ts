@@ -158,6 +158,8 @@ test("Claude Code's line before an envelope is no part of the message", () => {
   for (const preface of [
     "Another Claude session sent a message:\n",
     "Another Claude session sent a message while you were working:\n",
+    "A peer session sent a message:\n",
+    "A peer session sent a message while you were working:\n",
   ]) {
     const raw = `${preface}<cross-session-message from="uds:/tmp/a.sock" from-name="leoli-fb" from-mode="bypass">\nhi\n</cross-session-message>${NOTE}`;
     expect(incomingPrompt(raw, adopted)).toEqual({ kind: "message", message: { name: "leoli-fb", text: "hi", raw } });
@@ -1018,6 +1020,76 @@ test("a prompt acpmux could not attribute is an unverified sender's card, never 
   });
 });
 
+test("a program acpmux saw send it names the card over the text's claim, still unverified", () => {
+  const program = { name: "next-autoland", path: "/Users/cmux/Projects/leo-workspace/tools/next-autoland" };
+  const provenance = { kind: "unverified", to: "s-1", transport: "unix", verified: false, program };
+  const text = "Merged #23727";
+  expect(incomingPrompt(text, { _meta: { provenance } })).toEqual({
+    kind: "message",
+    message: { name: "next-autoland", program, unverified: true, text, raw: text },
+  });
+  // The text's own name for its sender is only a claim: the program names the card, and the claim
+  // stays in the text. A signature naming the program itself only repeats it.
+  const claimed = "[coord-deputy] Merged #23727";
+  const read = incomingPrompt(claimed, { _meta: { provenance } });
+  expect(read?.kind === "message" && [read.message.name, read.message.text]).toEqual(["next-autoland", claimed]);
+  const signed = incomingPrompt("[next-autoland] Merged #23727", { _meta: { provenance } });
+  expect(signed?.kind === "message" && signed.message.text).toBe("Merged #23727");
+});
+
+test("a malformed program is ignored: the card is an unverified sender's", () => {
+  const text = "Merged the fix";
+  for (const program of [
+    {},
+    { name: "" },
+    { name: "  " },
+    { name: 42 },
+    { name: "two\nlines" },
+    { name: "x".repeat(65) },
+    "next-autoland",
+    ["next-autoland"],
+  ]) {
+    const provenance = { kind: "unverified", to: "s-1", transport: "unix", verified: false, program };
+    expect(incomingPrompt(text, { _meta: { provenance } })).toEqual({
+      kind: "message",
+      message: { name: "", unverified: true, text, raw: text },
+    });
+  }
+  // A bad path alone drops the path, never the checked name.
+  const long = {
+    kind: "unverified",
+    to: "s-1",
+    transport: "unix",
+    verified: false,
+    program: { name: "tool", path: `/${"p".repeat(256)}` },
+  };
+  const read = incomingPrompt(text, { _meta: { provenance: long } });
+  expect(read?.kind === "message" && read.message.program).toEqual({ name: "tool" });
+});
+
+test("a program a peer daemon checked names the machine that daemon read it on, never the claimed one", () => {
+  const provenance = {
+    kind: "unverified",
+    to: "s-1",
+    transport: "peer",
+    verified: false,
+    claimed: { cliHost: "claimed-box" },
+    forwardedBy: { host: "build-box" },
+    program: { name: "stall-reconciler", host: "build-box" },
+  };
+  const read = incomingPrompt("lane-a idle 40m", { _meta: { provenance }, client: "acpmux-peer#01a16e@build-box" });
+  expect(read?.kind === "message" && read.message).toMatchObject({
+    name: "stall-reconciler",
+    program: { name: "stall-reconciler", host: "build-box" },
+    remote: true,
+    unverified: true,
+  });
+  // A host that does not read as one is no host.
+  const odd = { ...provenance, program: { name: "stall-reconciler", host: "two words" } };
+  const plain = incomingPrompt("lane-a idle 40m", { _meta: { provenance: odd } });
+  expect(plain?.kind === "message" && plain.message.program).toEqual({ name: "stall-reconciler" });
+});
+
 test("an edited agent's message stays the agent's and says it was edited", () => {
   const sent = {
     kind: "agent_message",
@@ -1094,4 +1166,105 @@ test("a relayed sender's chat is asked for by its whole relay address, not the c
   };
   const prompt = incomingPrompt("Merged the fix.", { _meta: { provenance: forged } });
   expect(prompt?.kind === "message" && prompt.message.lookup).toBeFalsy();
+});
+
+// acpmux's own prompts (hub/inbox.rs `persons_prompt`) name no sender and are never the person's
+// (Leo, 2026-11-12: "i didnt send it myself"): the turn cap's notice and an inbox digest draw as
+// acpmux's message, with their words; the person's own prompt, even the same words, stays theirs.
+test("acpmux's turn cap notice and inbox digest draw as acpmux's message, never the person's", () => {
+  for (const [kind, text] of [
+    ["turn_cap", "This turn has run 30 minutes. Wrap up and end the turn."],
+    ["inbox_digest", "3 messages waited: 1 block, 2 FYIs"],
+  ] as const) {
+    const prompt = incomingPrompt(text, { _meta: { provenance: { kind } } });
+    expect(prompt).toEqual({ kind: "message", message: { name: "acpmux", text, raw: text, tooling: true } });
+    expect(incomingPrompt(text, {})).toBeUndefined();
+  }
+});
+
+// acpmux marks a line Claude Code wrote into a turn with its `origin.kind` (adopt_replay.rs
+// `LineOrigin`, `_meta.lineOrigin`): the mark decides, never the text. Leo, 2026-11-24: "we can
+// indeed treat them as tool calls, even though they're bursted at the end/start of turns".
+test("a line marked a task notification is its summary, by the mark, whatever its client", () => {
+  const marked = (client: string) => ({ client, _meta: { lineOrigin: "task-notification" } });
+  const note =
+    "<task-notification><task-id>a1</task-id><status>completed</status><summary>Agent done</summary></task-notification>";
+  for (const client of ["adopt", "watch", "acpmux"])
+    expect(incomingPrompt(note, marked(client))).toEqual({
+      kind: "notice",
+      text: "Agent done",
+      lineOrigin: "task-notification",
+    });
+  // Text after the envelope does not make it the person's prompt: the mark says whose it is.
+  expect(incomingPrompt(`${note}\nNow ship it`, marked("adopt"))).toEqual({
+    kind: "notice",
+    text: "Agent done",
+    lineOrigin: "task-notification",
+  });
+  // Words in no envelope still read as the notification's line.
+  expect(incomingPrompt("Background command finished", marked("adopt"))).toEqual({
+    kind: "notice",
+    text: "Background command finished",
+    lineOrigin: "task-notification",
+  });
+  expect(incomingPrompt("<system-reminder>r</system-reminder>", marked("adopt"))).toEqual({ kind: "hidden" });
+});
+
+test("a line marked a peer's is that session's message, by the mark", () => {
+  const peer = { client: "adopt", _meta: { lineOrigin: "peer" } };
+  const text =
+    'Another Claude session sent a message:\n<cross-session-message from="s2" name="coord">Merged #1</cross-session-message>';
+  expect(incomingPrompt(text, peer)).toEqual({
+    kind: "message",
+    message: { name: "coord", text: "Merged #1", lineOrigin: "peer", raw: text },
+  });
+  expect(incomingPrompt("plain words", peer)).toMatchObject({
+    kind: "message",
+    message: { text: "plain words", lineOrigin: "peer" },
+  });
+});
+
+test("an unmarked or person-marked line keeps the text rules; an unknown mark is ignored", () => {
+  const note = "<task-notification><summary>Build finished</summary></task-notification>";
+  expect(incomingPrompt(note, { client: "adopt" })).toEqual({ kind: "notice", text: "Build finished" });
+  expect(incomingPrompt("Fix the grid", { client: "adopt", _meta: { lineOrigin: "person" } })).toBeUndefined();
+  expect(incomingPrompt("Fix the grid", { client: "adopt", _meta: { lineOrigin: "channel" } })).toBeUndefined();
+});
+
+// Leo, 2026-11-29: "people can label other messages as under hte tool call paradigm aka not looking
+// like a user message". A prompt tooling labeled `tooling: true`, naming no sender, is
+// tooling's line; an unlabeled prompt keeps the person's bubble, and a kind behind a switch stays its own.
+test("a prompt tooling labeled with a kind of its own draws as a tooling line, not the person's bubble", () => {
+  const text = "Nightly build 4910f9a0 is green.";
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "build_watch", tooling: true } } })).toEqual({
+    kind: "message",
+    message: { name: "acpmux", text, raw: text, tooling: true },
+  });
+  const surge = "Held during a message surge: 3 message(s) in 2 thread(s) need you.";
+  expect(incomingPrompt(surge, { _meta: { provenance: { kind: "surge_digest", digestId: "d" } } })).toEqual({
+    kind: "message",
+    message: { name: "acpmux", text: surge, raw: surge, tooling: true },
+  });
+  // No label, no sender: the person's prompt, as before; a kind behind its switch keeps its reading.
+  expect(incomingPrompt(text, {})).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { origin: { actor: "person" } } })).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "build_watch" } } })).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "user" } } })).toBeUndefined();
+  expect(incomingPrompt(text, { _meta: { provenance: { kind: "subagent_resume" } } })?.kind).not.toBe("message");
+});
+
+test("a sender whose harness has no mark draws its model's maker's logo, never a guess from its name", async () => {
+  const { modelMark, senderMarkHarness } = await import("./incomingMessageCardModel");
+  // Leo, 2026-11-30, on received lines with the generic sparkle: "we might want to just show the model logo icon instead".
+  expect(modelMark("claude-opus-5-5")).toBe("claude");
+  expect(modelMark("Opus 5.5")).toBe("claude");
+  expect(modelMark("gpt-6.1-sol")).toBe("openai");
+  expect(modelMark("gemini-3-pro")).toBe("gemini");
+  expect(modelMark("openrouter/x-ai/grok-5")).toBe("grok");
+  expect(modelMark("mystery-model")).toBeUndefined();
+  expect(modelMark(undefined)).toBeUndefined();
+  expect(senderMarkHarness("codex", "claude-opus-5-5")).toBe("codex");
+  expect(senderMarkHarness(undefined, "claude-opus-5-5")).toBe("claude");
+  expect(senderMarkHarness("some-custom", "gpt-6")).toBe("openai");
+  expect(senderMarkHarness(undefined, undefined)).toBeUndefined();
 });

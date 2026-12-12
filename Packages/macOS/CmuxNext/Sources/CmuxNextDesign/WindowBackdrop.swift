@@ -33,10 +33,13 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// hides, so over art the material blurs the picture instead.
     public var artBlurRadius: Int = 0
     /// The art's own opacity: 1, or ``windowGlassArtOpacity`` under Window Glass (the Clear Glass
-    /// material over art, cx-t2x.6), so the desktop and the windows behind read through it.
+    /// material over art, cx-t2x.6), so the desktop and the windows behind read through it a little.
     public var artOpacity: Double = 1
-    /// How much of the art covers what is behind a Window Glass window.
-    public static let windowGlassArtOpacity = 0.55
+    /// How much of the art covers what is behind a Window Glass window: most of it, so the art leads
+    /// and the desktop shows only a little. At 0.55 the desktop was nearly half the picture (Leo,
+    /// 2026-11-07: "the point is to have the art show through and be shown nicely / the desktop ehhh i
+    /// guess a little / but former is the biggest one").
+    public static let windowGlassArtOpacity = 0.85
     /// Live experimental adjustments applied to the tint.
     public var tuning: AppearanceTuning = .identity
     /// The one-time texture pass applied when artwork is loaded.
@@ -46,15 +49,40 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
 
     /// Whether the window is opaque (no material).
     public var isOpaque: Bool { material == .opaque }
-    /// Whether a picture covers everything behind the window: see-through to the picture and its
-    /// veil only, never to the desktop or other windows (Window Glass's picture is itself
-    /// see-through). A reading page can then be clear (`--cmux-reading-background`).
-    public var hidesWhatIsBehind: Bool { selection != nil && !isOpaque && artOpacity >= 1 }
+    /// Whether a picture covers what is behind the window: see-through to the picture and its veil,
+    /// and at most a little of the desktop (Window Glass draws its art at
+    /// ``windowGlassArtOpacity``, so the art leads). A reading page can then be clear
+    /// (`--cmux-reading-background`), as the terminals over the same picture are (user 2026-11-19:
+    /// under Window Glass "markdown viewer bg is not transparent anymore").
+    public var hidesWhatIsBehind: Bool { selection != nil && !isOpaque && artOpacity >= Self.windowGlassArtOpacity }
     /// Panes (and the views behind a surface) paint the background only in
     /// an opaque window. Over a material the root's tint is the one
     /// translucent sheet and every layer above it stays clear, so the
     /// terminal shows the background at the configured opacity once.
     public var panesPaintBackground: Bool { isOpaque }
+    /// The fill of a card on this window (Settings groups): ``ThemeTokens/cardFill``, a faint tint,
+    /// except over a picture in a light theme, where the card lifts by the theme background at
+    /// ``lightCardLift`` so it separates from the art under it. A light tint lets the picture's
+    /// colors through as mid tones, and a 3.5% film left the cards barely apart from it (Leo,
+    /// 2026-12-11: "the tinting on the background is a bit uncomfy and too intense"). Dark keeps its own.
+    public func cardFill(_ tokens: ThemeTokens) -> ThemeRGB {
+        let lift = cardLift(tokens)
+        return lift > 0 ? tokens.surfaceBackground.withAlpha(lift) : tokens.cardFill
+    }
+
+    /// How much of the theme background a card lays under its content on this window: ``lightCardLift`` over a
+    /// picture in a light theme, else 0 (the card keeps its faint film). Pages read it as
+    /// `--cmux-picture-card-lift` (``WebTheme``), so the Settings page's cards lift with the native ones.
+    public func cardLift(_ tokens: ThemeTokens) -> Double {
+        guard selection != nil, !isOpaque, !tokens.isDark else { return 0 }
+        return Self.lightCardLift
+    }
+
+    /// How much of the theme background a card lays over a picture in a light theme
+    /// (``cardFill(_:)``): with the window's 0.76 tint it keeps secondary text at 4.5:1 over the
+    /// darkest pixel, and 9.6% of the picture still reads through the card.
+    public static let lightCardLift = 0.6
+
     /// The behind-window blur radius the window takes for this backdrop
     /// (``NSWindow/setBackgroundBlurRadius(_:)``): frosted's own `background-blur` radius, and
     /// 0 for every other material, which clears an earlier frost (glass

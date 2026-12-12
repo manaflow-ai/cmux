@@ -111,12 +111,15 @@ public final class AgentPaneStartFolders {
     /// (`confirm`, reason `home`): an agent there can read all of it, and macOS asks for Photos,
     /// Documents and more. The answer (`confirm`) spends its click's gesture and makes the home
     /// folder a root, so the chat starts there at once. `/` and the folders above the home folder are refused (reason `root`).
-    func use(_ path: String, confirm: Bool, transport: AgentPaneTransport) async -> [String: Any] {
+    /// `gestureSpent`: the caller already spent the person's click on this pick (a GitHub checkout's clone, New
+    /// Worktree), so the folder is granted on that click: a clone can outlast the gesture's lifetime, and asking for a
+    /// second gesture left the checkout outside the pane's roots (cmux#76281). Never covers the home folder's answer.
+    func use(_ path: String, confirm: Bool, transport: AgentPaneTransport, gestureSpent: Bool = false) async -> [String: Any] {
         let homeFolder = transport.homeFolder
         // The store's rules when the daemon has them (cx-9aps): it names the folder or why not.
         if let resolve, let answer = await resolve(path) {
             if answer.kind == .seed, let cwd = answer.cwd {
-                await Self.grantPicked(cwd, transport: transport)
+                await Self.grantPicked(cwd, transport: transport, gestureSpent: gestureSpent)
                 return AgentPaneReply.success(["status": "ok", "cwd": cwd])
             }
             // An agent-home folder picked itself (cx-djoj7): the store names it as the chat's.
@@ -132,9 +135,17 @@ public final class AgentPaneStartFolders {
                 }.value
                 guard let home, picked == home else { return AgentPaneModel.transportFailure(.pathInvalid) }
                 return await Self.answerHome(home, confirm: confirm, transport: transport)
-            case .aboveHome: return AgentPaneReply.success(["status": "refused", "reason": "root", "cwd": path])
+            case .aboveHome:
+                let (folder, home) = await Task.detached(priority: .userInitiated) {
+                    (AcpmuxPathPolicy.canonical(path).flatMap { AcpmuxPathPolicy.isDirectory($0) ? $0 : nil },
+                     homeFolder.flatMap(AcpmuxPathPolicy.canonical))
+                }.value
+                guard let folder, AgentHome.isHomeOrAbove(folder, home: home) else {
+                    return AgentPaneModel.transportFailure(.pathInvalid)
+                }
+                return Self.answerRoot(folder, confirm: confirm, transport: transport)
             case .agentHome: return AgentPaneReply.success(["status": "ok", "cwd": answer.agentHome ?? path])
-            case .missing, nil: return AgentPaneModel.transportFailure(.pathInvalid)
+            case .missing, nil: return AgentPaneModel.folderMissing(path)
             }
         }
         // Compatibility only (a daemon without workspace-agent-start-v1). Remove with cx-6bf9.
@@ -144,10 +155,10 @@ public final class AgentPaneStartFolders {
         }.value
         guard let folder = canonical else { return AgentPaneModel.transportFailure(.pathInvalid) }
         guard AgentHome.isHomeOrAbove(folder, home: home) else {
-            await Self.grantPicked(folder, transport: transport)
+            await Self.grantPicked(folder, transport: transport, gestureSpent: gestureSpent)
             return AgentPaneReply.success(["status": "ok", "cwd": folder])
         }
-        guard let home, folder == home else { return AgentPaneReply.success(["status": "refused", "reason": "root", "cwd": folder]) }
+        guard let home, folder == home else { return Self.answerRoot(folder, confirm: confirm, transport: transport) }
         return await Self.answerHome(home, confirm: confirm, transport: transport)
     }
 
@@ -174,8 +185,11 @@ public final class AgentPaneStartFolders {
             guard transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
             transport.remoteHomeChosen.insert(home)
             return AgentPaneReply.success(["status": "ok", "cwd": home])
-        case .aboveHome: return AgentPaneReply.success(["status": "refused", "reason": "root", "cwd": path])
-        case .missing: return AgentPaneModel.transportFailure(.pathInvalid)
+        case .aboveHome:
+            // Remote daemons unconditionally reject `agent_session.above_home`, so refuse up front instead of
+            // offering a confirmation that will fail on session start.
+            return AgentPaneReply.success(["status": "refused", "reason": "root", "cwd": answer.skipped?.cwd ?? path])
+        case .missing: return AgentPaneModel.folderMissing(path)
         case .agentHome, nil: return AgentPaneReply.success(["status": "ok", "cwd": answer.kind == .seed ? answer.cwd ?? path : path])
         }
     }
@@ -184,11 +198,11 @@ public final class AgentPaneStartFolders {
     /// this pane, so the chat's start there passes the relay. The gesture it spends (often the
     /// Send's own) goes on to the chat's first prompt (``AgentPaneTransport/grantPicked(_:)``). A
     /// pick with no gesture behind it (page script) grants nothing, and a folder that is already a
-    /// root spends nothing.
-    private static func grantPicked(_ path: String, transport: AgentPaneTransport) async {
+    /// root spends nothing. `gestureSpent`: the caller's own check already spent this pick's click.
+    private static func grantPicked(_ path: String, transport: AgentPaneTransport, gestureSpent: Bool = false) async {
         // The store's spelling is not always the canonical one the relay compares (a symlink).
         guard let folder = await Task.detached(operation: { AcpmuxPathPolicy.canonical(path) }).value,
-              transport.gestures.consume() else { return }
+              gestureSpent || transport.gestures.consume() else { return }
         await transport.grantPicked(folder)
     }
 
@@ -200,5 +214,16 @@ public final class AgentPaneStartFolders {
         guard transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         await transport.grantPicked(home, trust: false)
         return AgentPaneReply.success(["status": "ok", "cwd": home])
+    }
+
+    /// A broad folder above `~` (such as `/` or `/Users`) the user picked: asked about first
+    /// ("Trust /?"); confirming with a real click records it in ``AgentPaneTransport/confirmedStartFolders``
+    /// so the chat can start there without widening `addedRoots` for file-open/preview across the disk.
+    private static func answerRoot(_ folder: String, confirm: Bool, transport: AgentPaneTransport) -> [String: Any] {
+        if transport.confirmedStartFolders.contains(folder) { return AgentPaneReply.success(["status": "ok", "cwd": folder]) }
+        guard confirm else { return AgentPaneReply.success(["status": "confirm", "reason": "root", "cwd": folder]) }
+        guard transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
+        transport.grantConfirmedStartFolder(folder)
+        return AgentPaneReply.success(["status": "ok", "cwd": folder])
     }
 }

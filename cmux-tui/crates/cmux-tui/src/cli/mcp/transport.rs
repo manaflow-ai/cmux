@@ -165,8 +165,9 @@ pub(super) fn resource(
     ) {
         return opened.map_err(|failure| app_open_failure(failure, key.as_deref()));
     }
-    // `agents workspace create` from a cmux terminal against an older
-    // daemon: sent without `created_by`, as `cmux workspace create` is.
+    // A create from an agent session names it (`created_by_stamp.rs`); against an older
+    // daemon, only the `created_by` it takes, as `cmux workspace create` sends.
+    wire::stamp_created_by(&mut request);
     wire::drop_unsupported_created_by(&mut reader, &socket, &mut request);
     super::super::launch_credential::attach(&mut reader, &socket, &mut request);
     let encoded = resolve::encode_request_bytes(&request)
@@ -373,8 +374,16 @@ pub(super) fn app_method(
 ) -> Result<Value, CallFailure> {
     let socket = app::socket_path(global)
         .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.not_found", error))?;
-    let mut stream = app::connect(&socket)
-        .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.unreachable", error))?;
+    let uid = cmux_tui_core::platform::effective_uid();
+    let mut stream = app::connect_for_uid(&socket, uid).map_err(|error| {
+        let mut failure = CallFailure::local(
+            FailureKind::NotRun,
+            "app.unreachable",
+            app::connect_message(&socket, &error),
+        );
+        failure.error.set("retryable", json!(app::socket_gone(&error)));
+        failure
+    })?;
     let key = if method == "action.run" {
         let key = app::insert_run_key(&mut params, idempotency_key)
             .map_err(|error| CallFailure::local(FailureKind::NotRun, "app.transport", error))?;
@@ -383,7 +392,8 @@ pub(super) fn app_method(
         None
     };
     let failure = |kind, error| CallFailure { kind, error, idempotency_key: key.clone() };
-    match app::request_with_retry(&mut stream, method, &params, timeout) {
+    // The tool call's own budget, not the 30 s a person's command waits: the MCP client times the call out.
+    match app::request_with_retry_within(&mut stream, method, &params, timeout) {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(error)) => Err(failure(FailureKind::Rejected, error)),
         // Once sent, a change's outcome is unknown; a read changed nothing.
@@ -425,30 +435,108 @@ pub(super) fn watch_app_events(
     Ok(())
 }
 
-/// The browser host's listener (`cmux-browser-host`'s `default_socket_path`):
-/// `CMUX_BROWSER_HOST_SOCKET`, else `$XDG_RUNTIME_DIR/cmux/browser-host.sock`,
-/// else `$TMPDIR/cmux-<uid>/browser-host.sock`.
+/// The browser host this server's calls go to: one rule with every client
+/// (`cmux_tui_platform::browser_host_socket`): the host of the daemon this
+/// server belongs to (`CMUX_TUI_SOCKET`, a Chief's link followed), which the
+/// app's provider dials, so `engine: "cef"` sessions reach the app's tabs.
+/// A Chief's daemon link that is gone while its app runs (the app
+/// republishes it later) falls back to the host of this build's own app
+/// daemon, never to a host no app is connected to.
+///
+/// With no daemon named, an agent chat's environment carries only acpmux's
+/// per-user pin (`$TMPDIR/cmux-<uid>/browser-host.sock`), or nothing: that
+/// host is one no app dials (an old DEV build's, or none), so `tabs.list({all:
+/// true})` was empty, `tabs.use(<a tab the person linked>)` said "No open tab
+/// with id" and `engine: "cef"` said "the cmux app is not connected"
+/// (2026-12-12, the Slack app-settings session). When this `cmux` belongs to
+/// an app whose app host runs, that host wins over such a pin.
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
-    let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(path) = env("CMUX_BROWSER_HOST_SOCKET") {
-        return path.into();
-    }
-    let base = match env("XDG_RUNTIME_DIR") {
-        Some(dir) => std::path::PathBuf::from(dir).join("cmux"),
-        // SAFETY: getuid(2) has no failure modes or memory effects.
-        None => std::env::temp_dir().join(format!("cmux-{}", unsafe { libc::getuid() })),
-    };
-    base.join("browser-host.sock")
+    use cmux_tui_platform::browser_host_socket as host;
+    let (socket, source) = host::resolve_current();
+    // A crashed app leaves its socket file: only a host that answers wins.
+    let listening =
+        || own_app_host().filter(|own| std::os::unix::net::UnixStream::connect(own).is_ok());
+    choose_browser_host(socket, &source, listening, |path| path.exists())
 }
 
-/// `params` with the server's own terminal (`CMUX_TUI_TERMINAL_ID`) on the
-/// operations that can open a session, so the app draws the session's lease
-/// in that agent's presence colour. Display only; the agent cannot name it.
+/// [`browser_host_socket`]'s choice: `resolved` from the platform rule, else
+/// this build's own app host (`own`, when `exists`) where `resolved` is a
+/// host no app dials: a Chief link that is gone, a per-user default pin, or
+/// the per-user default itself.
+pub(super) fn choose_browser_host(
+    resolved: std::path::PathBuf,
+    source: &cmux_tui_platform::browser_host_socket::Source,
+    own: impl FnOnce() -> Option<std::path::PathBuf>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> std::path::PathBuf {
+    use cmux_tui_platform::browser_host_socket as host;
+    let stand_in = match source {
+        // Only a link (a Chief's): a plain daemon socket that is gone is that
+        // daemon's end, not an app to stand in for.
+        host::Source::Daemon(daemon) => {
+            std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
+                && !exists(&host::daemon_target(daemon))
+        }
+        // A per-user default pin (acpmux's), never a harness's app host.
+        host::Source::Named => host::is_default_shaped_current(&resolved),
+        host::Source::Default => true,
+    };
+    if stand_in && let Some(own) = own().filter(|own| exists(own)) {
+        return own;
+    }
+    resolved
+}
+
+/// The browser host of the app daemon of the build this `cmux` belongs to.
+fn own_app_host() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let exe = std::env::current_exe().ok();
+        let identity = crate::app_identity::AppIdentity::detect(
+            |key| std::env::var(key).ok(),
+            exe.as_deref(),
+        )?;
+        let daemon = crate::app_identity::app_daemon_socket(&identity)?;
+        Some(cmux_tui_platform::browser_host_socket::for_daemon(&daemon))
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// The host's `engine_unavailable` refusal, with where this call went and the
+/// background routes that do work. An agent that read only "the cmux app is
+/// not connected" switched the person's window to its workspace and drove it
+/// with Computer Use (2026-12-04, the Slack-zip session).
+pub(super) fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Value {
+    let Some(message) = error.get("message").and_then(Value::as_str) else { return error };
+    if !message.starts_with("engine_unavailable") {
+        return error;
+    }
+    let hint = format!(
+        "{message}. This call reached the browser host at {}. The app's own tabs are driven in the \
+         background: `cmux browser <tab_id> snapshot|click|type|upload ...`, or this tool once the \
+         app's host answers. Never switch the person's window or use Computer Use on cmux to reach a \
+         cmux tab; report the error instead.",
+        socket.display()
+    );
+    if let Some(fields) = error.as_object_mut() {
+        fields.insert("message".to_owned(), Value::String(hint));
+    }
+    error
+}
+
+/// `params` with the server's own terminal (`CMUX_TUI_TERMINAL_ID`) and
+/// workspace (`CMUX_WORKSPACE_ID`) on the operations that can open a
+/// session, so the app draws the session's lease in that agent's presence
+/// colour and opens its tabs in the agent's own workspace, never the focused
+/// one. The agent cannot name either.
 fn with_caller_terminal(method: &str, mut params: Value) -> Value {
     let opens = matches!(method, "browser.repl.open" | "browser.repl.eval" | "browser.repl.reset");
-    let terminal = std::env::var("CMUX_TUI_TERMINAL_ID").ok().filter(|id| !id.is_empty());
-    if let (true, Some(terminal), Some(fields)) = (opens, terminal, params.as_object_mut()) {
-        fields.insert("terminal".into(), Value::String(terminal));
+    let Some(fields) = params.as_object_mut().filter(|_| opens) else { return params };
+    for (key, name) in [("terminal", "CMUX_TUI_TERMINAL_ID"), ("workspace", "CMUX_WORKSPACE_ID")] {
+        if let Some(value) = std::env::var(name).ok().filter(|id| !id.is_empty()) {
+            fields.insert(key.into(), Value::String(value));
+        }
     }
     params
 }
@@ -499,7 +587,7 @@ pub(super) fn browser_host(
         if let Some(error) = reply.get("error").filter(|error| !error.is_null()) {
             return Err(CallFailure {
                 kind: FailureKind::Rejected,
-                error: error.clone(),
+                error: with_route_hint(error.clone(), &socket),
                 idempotency_key: None,
             });
         }
@@ -545,35 +633,8 @@ fn unique_prefix(field: &str, prefix: &str, records: &Value) -> Result<String, V
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_id_prefix_resolves_only_when_unique() {
-        let records = json!([
-            {"id": "ws_1a2b0000000000000000000000000000"},
-            {"id": "ws_1a2c0000000000000000000000000000"},
-            {"id": "ws_9f000000000000000000000000000000"},
-        ]);
-        assert_eq!(
-            unique_prefix("workspace", "ws_9", &records).ok().as_deref(),
-            Some("ws_9f000000000000000000000000000000")
-        );
-        let ambiguous = unique_prefix("workspace", "ws_1a", &records).unwrap_err();
-        assert_eq!(ambiguous["code"], "selector.ambiguous");
-        assert_eq!(ambiguous["details"]["candidates"].as_array().map(Vec::len), Some(2));
-        let missing = unique_prefix("workspace", "ws_77", &records).unwrap_err();
-        assert_eq!(missing["code"], "selector.not_found");
-    }
-
-    #[test]
-    fn a_partial_id_has_fewer_than_32_hex_digits() {
-        assert!(is_partial_id("ws_1a", "ws"));
-        assert!(!is_partial_id("ws_0123456789abcdef0123456789abcdef", "ws"));
-        assert!(!is_partial_id("ws_", "ws"));
-        assert!(!is_partial_id("ws_XY", "ws"));
-    }
-}
+#[path = "transport_tests.rs"]
+mod tests;
 
 #[cfg(all(test, unix))]
 #[path = "transport_capabilities_tests.rs"]

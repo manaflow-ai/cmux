@@ -19,9 +19,10 @@ final class WhichKeyOverlay {
     private weak var parentWindowRef: NSWindow?
     private var handle: OverlayHandle?
     private var isDismissing = false
+    private var generation = 0
 
     init() {
-        glass = Glass.makeOverlayPanel(cornerRadius: Metrics.panelCornerRadius, interactive: false)
+        glass = Glass.makeOverlayPanel(cornerRadius: Metrics.panelCornerRadius, interactive: false, tone: .neutralGlass(.transient))
         glass.translatesAutoresizingMaskIntoConstraints = true
         body.frame = glass.contentView.bounds
         body.autoresizingMask = [.width, .height]
@@ -33,6 +34,7 @@ final class WhichKeyOverlay {
     func present(prefix: [String], rows: [WhichKeyRow], on parent: NSWindow) {
         let wasDismissing = isDismissing
         isDismissing = false
+        generation += 1
         body.update(prefix: prefix, rows: rows)
         if parentWindowRef !== parent {
             handle?.dismiss()
@@ -50,7 +52,9 @@ final class WhichKeyOverlay {
             handle.update(anchor: bottom)
         } else {
             glass.alphaValue = 0
-            handle = WindowOverlayHost.host(for: parent).present(glass, options: OverlayOptions(kind: .toast, anchor: bottom, passesThroughClicks: true))
+            var options = OverlayOptions(kind: .toast, anchor: bottom, passesThroughClicks: true)
+            options.keepsContentAlpha = true
+            handle = WindowOverlayHost.host(for: parent).present(glass, options: options)
         }
         if glass.alphaValue < 1 || wasDismissing {
             Motion.overlays.animateTimed(.fadeIn, in: glass) { glass.animator().alphaValue = 1 }
@@ -60,8 +64,10 @@ final class WhichKeyOverlay {
     func dismiss() {
         guard let handle, !handle.isDismissed, !isDismissing else { return }
         isDismissing = true
+        generation += 1
+        let gen = generation
         Motion.overlays.animateTimed(.fadeOut, in: glass, { glass.animator().alphaValue = 0 }, completion: { [weak self] in
-            guard let self, self.isDismissing else { return }
+            guard let self, self.generation == gen, self.isDismissing else { return }
             self.isDismissing = false
             self.handle?.dismiss()
             self.handle = nil

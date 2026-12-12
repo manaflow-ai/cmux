@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextPages
 import Foundation
 import UniformTypeIdentifiers
@@ -31,8 +32,9 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
         WebProjection.shared.served(webView, isDocument: task.request.mainDocumentURL == task.request.url) // a projection window's pane loads from its server
         if task.request.httpMethod.map({ $0 == "GET" }) ?? true,
            let url = task.request.url, AgentPaneRenderFrame.isFrame(url) {
-            let data = AgentPaneRenderFrame.document
-            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: AgentPaneRenderFrame.isArtifact(url))
+            let artifact = AgentPaneRenderFrame.isArtifact(url)
+            let data = AgentPaneRenderFrame.body(artifact: artifact)
+            let headers = AgentPaneRenderFrame.headers(length: data.count, artifact: artifact)
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
             task.didReceive(response ?? URLResponse(url: url, mimeType: "text/html", expectedContentLength: data.count, textEncodingName: "utf-8"))
             task.didReceive(data)
@@ -49,7 +51,7 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
             task.didFinish()
             return
         }
-        if task.request.httpMethod.map({ $0 == "GET" }) ?? true, let url = task.request.url, let media = Self.mediaFile(for: url) {
+        if task.request.httpMethod.map({ $0 == "GET" }) ?? true, let url = task.request.url, let media = Self.mediaSource(for: url) {
             return serveMedia(media, url: url, task: task)
         }
         if task.request.httpMethod.map({ $0 == "GET" }) ?? true, let url = task.request.url, Self.isLibrary(url) {
@@ -99,7 +101,9 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
     /// Reads `file` off the main thread.
     @concurrent nonisolated static func read(_ file: URL) async -> Data? {
         // concurrency-allow: @concurrent, so this read never runs on the main actor
-        try? Data(contentsOf: file, options: .mappedIfSafe)
+        if let data = try? Data(contentsOf: file, options: .mappedIfSafe) { return data }
+        // The app stores the pane's lazy chunks packed (pack-webviews-chunks.py, CMUX-570).
+        return PagePackedFile.read(file)
     }
 
     /// The file `url` names inside `root`, or nil for another scheme or
@@ -113,7 +117,9 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(base.path + "/") else { return nil }
-        return file
+        // A NIGHTLY ships the pane's string table in English only; the person's language comes in
+        // the downloaded language pack (CMUX-570).
+        return Bundle.languagePackFile(for: file) ?? file
     }
 
     nonisolated static func mimeType(forExtension pathExtension: String) -> String {

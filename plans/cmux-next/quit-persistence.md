@@ -21,7 +21,7 @@ until #29984, an interactive quit asked nothing and kept the sessions. Lawrence 
 Sessions Running (default) / End Sessions, Keep Layout / End Everything / Cancel in one cmux dialog (the four buttons
 stack when they do not fit on one line); "Don't ask again" writes the choice. Scripts, signals and power off never ask.
 
-Update 2026-11-05: the quit alert is gone. Leo, on its screenshot: "This is, one, unnecessary. Two, ugly as f***. Like
+Update 2026-11-05: the quit alert is gone. Leo, on its screenshot: "This is, one, unnecessary. Two, really ugly. Like
 you still haven't fixed the styling ... don't show these kinds of things." No quit asks how to quit: Cmd-Q, the menu
 and the Dock keep the sessions running (or apply `app.quitBehavior`, whose "ask" value is gone and reads as "keep"; a
 remembered "end-everything" ends the sessions and keeps the workspaces). Quit and End Sessions, Keep Layout and Quit
@@ -328,6 +328,8 @@ from this run remain. Screenshots: `cmux-lawrence-2:~/hq48qp/{pre-1,prompt,post-
 - cmux-tui: `terminal_reap` never reaps a placed terminal while no client is attached (Testbox).
 
 ### 5.2 Fleet live test: `scripts/fleet-quit-persistence.sh` (owner: durable-sessions)
+
+The script now lives in the private repo.
 
 It runs on cmux-lawrence-2 against a tagged fleet build (`cmux-ci build cmux --ref <sha> --tag
 <tag>`). It drives the app only through its own sockets and records every PID it starts. It never

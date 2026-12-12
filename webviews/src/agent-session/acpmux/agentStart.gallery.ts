@@ -3,7 +3,7 @@
 // shows at once as sent, the line under it already runs, and the composer is usable with Stop,
 // which takes the prompt back. No "Starting Claude Code… Cancel" row and no layout shift when the
 // turn opens (Leo, 2026-11-01: "i hate the "Starting Claude Code... cancel" thing that it starts
-// with" / "then the stupid ass layout shift" / "surely we can have a better load/faster load/intro
+// with" / "then the stupid bad layout shift" / "surely we can have a better load/faster load/intro
 // than that"). The pane runs its real client against the in-page mock daemon, whose `session/new`
 // answers late or refuses (`mockStart`). Compare arms shows the `agent-start-look` experiment.
 import { agentPaneEntry } from "../../gallery/format";

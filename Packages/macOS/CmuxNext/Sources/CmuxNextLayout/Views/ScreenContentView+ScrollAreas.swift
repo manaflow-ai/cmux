@@ -13,6 +13,11 @@ extension ScreenContentView {
         baseGeometry.scrollAreaOfPane[pane].flatMap { areaScrolls[$0]?.state.spring.value } ?? 0
     }
 
+    func restAreaOffset(of pane: PaneID) -> CGFloat {
+        guard let area = baseGeometry.scrollAreaOfPane[pane], let state = areaScrolls[area]?.state else { return 0 }
+        return state.isGestureActive ? state.spring.value : state.spring.target
+    }
+
     func areaOffset(of kind: DividerHandleView.Kind) -> CGFloat {
         guard case let .split(id) = kind else { return 0 }
         return baseGeometry.scrollAreaOfSplit[id].flatMap { areaScrolls[$0]?.state.spring.value } ?? 0
@@ -42,9 +47,9 @@ extension ScreenContentView {
         var needsFrames = false
         for id in areaScrolls.keys where baseGeometry.scrollAreas[id] == nil { areaScrolls[id] = nil }
         for (id, area) in baseGeometry.scrollAreas {
-            var scroll = areaScrolls[id] ?? ScrollAreaScroll()
-            let effects = scroll.state.reduce(.sync(scroll.strip(area), focused: focused, source: source, animated: animated, reveals: reveals))
+            let scroll = areaScrolls[id] ?? ScrollAreaScroll()
             areaScrolls[id] = scroll
+            let effects = scroll.state.reduce(.sync(scroll.strip(area), focused: focused, source: source, animated: animated, reveals: reveals))
             if effects.needsFrames { needsFrames = true }
         }
         refreshRowShift()
@@ -91,18 +96,16 @@ extension ScreenContentView {
 
     @discardableResult
     func endAreaScroll(_ id: SplitID, timestamp: TimeInterval) -> Bool {
-        guard var scroll = areaScrolls[id] else { return false }
+        guard let scroll = areaScrolls[id] else { return false }
         let effects = scroll.state.reduce(.gestureEnded(time: timestamp, animated: !context.reduceMotion))
-        areaScrolls[id] = scroll
         return applyArea(effects)
     }
 
     /// One mouse wheel notch (Shift-wheel) on an area.
     @discardableResult
     func discreteAreaScroll(_ id: SplitID, direction: Int) -> Bool {
-        guard var scroll = areaScrolls[id] else { return false }
+        guard let scroll = areaScrolls[id] else { return false }
         let effects = scroll.state.reduce(.wheel(direction: direction, animated: !context.reduceMotion))
-        areaScrolls[id] = scroll
         return applyArea(effects)
     }
 

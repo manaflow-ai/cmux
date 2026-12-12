@@ -29,7 +29,7 @@ on waitpid for the app, and on kqueue NOTE_EXIT for the tag's daemon.
 each run (a first launch on a new Mac; cold mode only). --profile realistic
 seeds one priming launch with REALISTIC_WORKSPACES workspaces of three
 terminal tabs and a split, then splits the selected pane and opens an agent
-chat in it, so the measured launch restores a full sidebar, a terminal and
+chat in it (a session on the acpmux test agent with an answered turn), so the measured launch restores a full sidebar, a terminal and
 an agent pane. Its runs wait for the agent chat's first frame (agent_pane.painted,
 which both agent page hosts send) as well as the first terminal frame.
 --profile stress seeds one priming launch with the standard
@@ -40,6 +40,14 @@ terminal frame. Its pages' local server is closed once the session is built, so
 every run restores the same pages with no server (like for like across runs). Per-pane launch marks (launch.visible_terminals_drawn, the LAST
 visible terminal's saved frame) are reported when the build has them: a run that
 showed a saved frame waits up to VISIBLE_GRACE_S more for it.
+
+--fresh-copy (cold mode, --app only) deletes the staged bundle before each measured
+launch and copies it again (ditto) from a copy kept at the start: every measured launch is
+the first exec of new files at the same path with the same signature, as an update in place
+or a first launch after a build leaves it, so the system's check of a new copy before main
+is in every run (launch-ready.sh copy=fresh). --ready-mark MARK also waits, within the
+launch's --timeout, for MARK after the first content (reveal.home: Home on screen, the mark
+the 600 ms launch goal reads), so a mark that lands after the first content is in the run.
 
 --time-profile records each measured launch with Instruments' Time Profiler
 (launch_time_profile.py) and prints, per run and as the median over runs, the
@@ -103,11 +111,12 @@ MARKS = [
     ("services.windows", "services: window manager"),
     ("services.palette_updater", "services: palette, update sheet"),
     ("dfl.services", "dfl: services"),
+    ("dfl.app_actions", "dfl: AppActions.bind"),
     ("dfl.bind", "dfl: actions bound"),
     ("dfl.settings", "dfl: settings and control"),
     ("dfl.menu", "dfl: main menu"),
     ("daemon.binary_resolved", "daemon binary resolved"),
-    ("launch_snapshot_applied", "cached layout read (launch snapshot)"),
+    ("launch_snapshot_applied", "cached layout applied (launch snapshot)"),
     ("dfl.daemon_cloud_updater", "dfl: daemon, cloud, updater"),
     ("dfl.first_window_hooks", "dfl: first window hooks"),
     ("dfl.home_history", "dfl: home, bookmarks, history"),
@@ -118,7 +127,10 @@ MARKS = [
     ("first_window_frame_committed", "first window frame committed"),
     ("launch.non_paint_services", "non-paint services started (updater, ssh, reach)"),
     ("launch.post_frame_feeds", "acpmux-backed feeds started"),
-    ("launch.post_window_warmups", "warm-ups started (Chromium, spares, page hosts)"),
+    ("launch.post_window_warmups", "warm-ups started (Chromium, agent tab import)"),
+    ("launch.background_released", "background work released: the open workspace is live"),
+    ("launch.background_released_by_backstop", "background work released by its backstop"),
+    ("launch.background_released_by_input", "background work released by a key or click"),
     ("launch.agent_page_warmup", "agent page WebKit warm-up started"),
     ("daemon.connect_start", "first connect attempt"),
     ("daemon.status_start", "server status spawn"),
@@ -175,6 +187,17 @@ LAUNCH_ORDER = [
 
 # Apps given with --app, by tag; other tags are DerivedData builds.
 APPS = {}
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def app_tag(path):
@@ -555,7 +578,7 @@ class Launch:
                 return False
             # An active launch's FIFO has the bench's own writer: no end of file at a crash, so its pid is checked.
             watching = getattr(self, "hold_fd", None) is not None  # a Launch built without __init__ (tests) has none
-            ready, _, _ = select.select([self.read_fd], [], [], min(remaining, 0.5) if watching else remaining)
+            ready = _readable([self.read_fd], min(remaining, 0.5) if watching else remaining)
             if not ready:
                 if watching and time.monotonic() < deadline and self.alive():
                     continue
@@ -620,6 +643,14 @@ STEP_STARTED_WALL = {}
 SEED_FOCUS = "agent"
 # --chat-pane: with --focus terminal, the chat's pane (first or last).
 SEED_CHAT_PANE = "last"
+# The realistic profile's chat: a session on the acpmux test agent (idle_cost_agent.py, as bench_memory's FakeChats
+# make one) with its first turn answered, opened as a tab of the focused pane. A New Agent Chat chat has no session
+# until a person sends in it: it is a New Tab page, which marks agent_pane.newtab_painted, so the seeding launch
+# waited for AGENT_MARK in vain, wrote "terminals" and every measured relaunch had no chat row (launch-chat, 10 of 10
+# runs on the measure Macs, 2026-11-19). SEED_CHAT_KIND goes in the seeded marker: a tag seeded the old way seeds again.
+SEED_CHAT_ACTION = "agent.openSessionTab"
+SEED_CHAT_KIND = "session"
+SEED_CHAT_TEXT = "launch bench chat: what restores after a relaunch"
 # --hidden-screens: the realistic profile's shown workspace gets this many more screens, each a split of two
 # terminals, that are hidden at quit (its first screen shows). 0, the default, seeds the profile as before.
 HIDDEN_SCREENS = 0
@@ -632,6 +663,11 @@ TIME_PROFILE = False
 WINDOW_PLACEMENT = "test"
 # --new-session-each-run: STRESS builds a new session before every measured launch (the first relaunch after it).
 NEW_SESSION_EACH_RUN = False
+# --fresh-copy: before each measured cold launch, the --app bundle is deleted and copied again from PRISTINE[tag].
+FRESH_COPY = False
+PRISTINE = {}
+# --ready-mark: marks waited for (up to the launch's timeout) after the first content mark.
+READY_MARKS = []
 # --activation: "active" launches the measured app through LaunchServices, frontmost and active as a person's launch;
 # "inactive" spawns it with no activation (behind, not key).
 ACTIVATION = "inactive"
@@ -641,9 +677,20 @@ def app_support_tag(tag):
     """The tag's folder under Application Support, where the app keeps its saved session and its daemon's state
     (BuildIdentity: CMUX_TUI_STATE_DIR = <this>/tui). The app resolves it from the password database's home
     (FileManager.homeDirectoryForCurrentUser), not from $HOME, which a fleet step points at its own folder; the same
-    root as bench_launch.BenchApp.state_root (BENCH_LAUNCH_STATE_BASE overrides both)."""
-    base = os.environ.get("BENCH_LAUNCH_STATE_BASE") or os.path.join(account_home(), "Library/Application Support/cmux")
-    return os.path.join(base, "tags", tag)
+    root as bench_launch.BenchApp.state_root (BENCH_LAUNCH_STATE_BASE overrides both): NEXT's own cmux-next/tags/<tag>,
+    or cmux/tags/<tag> while only a build from before that folder has run."""
+    roots = app_support_tags(tag)
+    return next((root for root in roots if os.path.lexists(root)), roots[0])
+
+
+def app_support_tags(tag):
+    """Both places of the tag's folder, NEXT's own first (bench_launch.tag_state_roots, from this module's
+    account_home)."""
+    base = os.environ.get("BENCH_LAUNCH_STATE_BASE")
+    if base:
+        return [os.path.join(base, "tags", tag)]
+    support = os.path.join(account_home(), "Library/Application Support")
+    return [os.path.join(support, "cmux-next/tags", tag), os.path.join(support, "cmux/tags", tag)]
 
 
 def state_directories(tag):
@@ -850,8 +897,8 @@ def acpmux_build(pid):
 
 
 def read_hosts(tag):
-    """The tag's terminal hosts and holders (tag_teardown's own matching: --owner <bundle id>:<tag>@<daemon pid>, the
-    tag's host roots) and its acpmux agent hosts (`acpmux __agent-host` run from any copy of this tag's app: acpmux gives
+    """The tag's terminal hosts and holders (tag_teardown's own matching: a host's --owner <bundle id>:<tag>@<daemon
+    pid>, the tag's host roots and their holder sockets) and its acpmux agent hosts (`acpmux __agent-host` run from any copy of this tag's app: acpmux gives
     them an allowlisted environment with no ACPMUX_HOME). Hosts keep their binary until their terminal or agent ends
     (DAEMON SKEW 2703), so each is judged by its binary."""
     out = []
@@ -892,8 +939,13 @@ def reset_state(tag):
     """A first launch: no daemon, no host, no saved workspaces, sidebar or agent sessions."""
     stop(tag_daemon_pids(tag))
     end_tag_hosts(tag)  # before the state roots go: the hosts are found through them
-    for directory in state_directories(tag):
-        shutil.rmtree(directory, ignore_errors=True)
+    # Both the tag's folders (NEXT's own and an older build's in cmux/tags, or its link to NEXT's): a new build adopts
+    # the old one at launch.
+    for directory in app_support_tags(tag) + state_directories(tag)[1:]:
+        if os.path.islink(directory):
+            os.remove(directory)
+        else:
+            shutil.rmtree(directory, ignore_errors=True)
 
 
 def user_temp_dir():
@@ -1024,16 +1076,28 @@ def seed_realistic(tag, scratch, timeout):
             # one, which a launch that ignores the saved focus would pick.
             index = 0 if SEED_CHAT_PANE == "first" else -1
             steps.append(("palette.goToTab", lambda: {"kind": "tab", "id": project_panes(app)[index]["tabs"][0]["id"]}))
-        steps.append(("palette.newAgentChat", None))
+        # A chat with a session and an answered turn (SEED_CHAT_ACTION): New Agent Chat's empty chat restores as a New
+        # Tab page, which marks agent_pane.newtab_painted and never AGENT_MARK.
+        session = seed_chat_session(tag)
+        if session:
+            steps.append((SEED_CHAT_ACTION, {"session": session}))
         agent = True
         for action, target in steps:
             target = target() if callable(target) else target
-            reply = app.call("action.run", {"action": action, **({"target": target} if target else {})})
+            if action == SEED_CHAT_ACTION:
+                # Shown in the focused pane, as a person's open does (focus): a script's run opens it unshown.
+                params = {"action": action, "args": target, "focus": True, "wait": True}
+            else:
+                params = {"action": action, **({"target": target} if target else {})}
+            reply = app.call("action.run", params)
             if not reply.get("ok"):
                 print(f"  {tag}: seeding without an agent chat ({action}: {reply.get('error')})", file=sys.stderr)
                 agent = False
                 break
         app.close()
+        if agent and not session:
+            print(f"  {tag}: seeding without an agent chat (no session on the test agent)", file=sys.stderr)
+            agent = False
         if agent and not prime.wait_for(AGENT_MARK, timeout):
             print(f"  {tag}: the seeded agent chat never loaded", file=sys.stderr)
             agent = False
@@ -1063,6 +1127,25 @@ def seed_realistic(tag, scratch, timeout):
         prime.quit()
     with open(seeded_marker(tag), "w") as out:
         out.write(f"agent focus={seed_layout()}\n" if agent else f"terminals focus={seed_layout()}\n")
+
+
+def seed_chat_session(tag):
+    """The realistic profile's chat (SEED_CHAT_ACTION): a session on the acpmux test agent in the tag's own acpmux,
+    its first turn answered; its id, or None (said on stderr)."""
+    import bench_memory as bm  # noqa: E402  (App, FakeChats: the test agent as a harness of the app)
+    import idle_cost_load as load  # noqa: E402  (new_session)
+    sock = next((path for path in socket_candidates(tag) if os.path.exists(path)), None)
+    if not sock:
+        print(f"  {tag}: no app socket for the seeded chat", file=sys.stderr)
+        return None
+    bundle = os.path.dirname(os.path.dirname(os.path.dirname(app_binary(tag))))
+    app = bm.App(bundle, sock)
+    try:
+        chats = bm.FakeChats(app, bundle, os.path.join(os.path.dirname(os.path.abspath(__file__)), "idle_cost_agent.py"))
+    except SystemExit as error:  # FakeChats says what failed (no harness, no acpmux socket)
+        print(f"  {tag}: no test agent for the seeded chat ({error})", file=sys.stderr)
+        return None
+    return load.new_session(app.cli_path, chats.env, SEED_CHAT_TEXT)
 
 
 def seed_hidden_screens(tag, timeout):
@@ -1141,7 +1224,8 @@ def seeded_agent(tag):
 
 def seed_layout():
     layout = SEED_FOCUS if SEED_FOCUS == "agent" or SEED_CHAT_PANE == "last" else f"{SEED_FOCUS}-chat-{SEED_CHAT_PANE}"
-    return f"{layout}-hidden{HIDDEN_SCREENS}" if HIDDEN_SCREENS else layout
+    layout = f"{layout}-hidden{HIDDEN_SCREENS}" if HIDDEN_SCREENS else layout
+    return f"{layout}+{SEED_CHAT_KIND}"
 
 
 def seeded_focus(tag):
@@ -1188,6 +1272,8 @@ def one_run(tag, mode, timeout, profile=None):
             stop_for_arm(other)
         if tag_daemon_pids(tag):
             raise SystemExit(f"tag {tag}: daemon processes did not exit")
+        if FRESH_COPY:
+            fresh_copy(tag)
     elif mode == "restart":
         if not owner_pids(app_session(tag)):
             prime = Launch(tag, scratch)
@@ -1211,6 +1297,10 @@ def one_run(tag, mode, timeout, profile=None):
         reached = launch.wait_for(final, timeout, any_of=any_of)
         if recorder is not None:
             recorder.interrupt()  # the window ends at the first window frame, long before this mark
+        if reached and READY_MARKS:
+            # Kept whatever else lands meanwhile: the rows read only their own marks. A ready mark that never comes is
+            # missing from the run (the cron's missing_runs row), not a failed run.
+            launch.wait_for(READY_MARKS, timeout)
         if reached and "terminal.launch_frame_shown" in launch.marks:
             # The last visible terminal's saved frame can land after the first live frame: wait briefly for it, so a
             # run never drops the reopen number (a build without the per-pane mark waits this long and has none).
@@ -1268,6 +1358,20 @@ def one_run(tag, mode, timeout, profile=None):
     print("BENCH-CLOCK " + json.dumps({"mode": mode, **marks["bench_clock"],
                                        "app_main_start_ms": launch.marks.get("main_start")}), flush=True)
     return marks
+
+
+def fresh_copy(tag):
+    """--fresh-copy: the tag's bundle deleted and copied again (ditto) from the copy kept at the first run, so the
+    launch is the first exec of new files at the same path, with the same signature (launch-ready.sh copy=fresh). The
+    kept copy is made once, before any launch of this step, from the bundle as staged."""
+    app = APPS[tag]
+    if tag not in PRISTINE:
+        PRISTINE[tag] = os.path.join(tempfile.mkdtemp(prefix=f"bench-startup-pristine-{tag}-"), "pristine.app")
+        subprocess.run(["ditto", app, PRISTINE[tag]], check=True)
+    started = time.monotonic()
+    shutil.rmtree(app)
+    subprocess.run(["ditto", PRISTINE[tag], app], check=True)
+    print(f"  {tag}: fresh copy in {time.monotonic() - started:.1f} s", flush=True)
 
 
 def time_profile(recorder, pid, marks, scratch):
@@ -1453,6 +1557,11 @@ def main():
                              "frontmost, active app as after a Dock click, checked with lsappinfo front at the measured "
                              "point (front_at_measure); inactive: spawned with no activation, behind and not key "
                              "(default: active for --profile stress with restore placement, else inactive)")
+    parser.add_argument("--fresh-copy", action="store_true",
+                        help="cold mode with --app: before each measured launch, delete the bundle and copy it again "
+                             "from a copy kept at the start (the first exec of new files, as after an update or a build)")
+    parser.add_argument("--ready-mark", action="append", default=[], metavar="MARK",
+                        help="after the first content mark, also wait (within --timeout) for MARK, e.g. reveal.home")
     parser.add_argument("--hangs", type=int, metavar="MS",
                         help="record main-thread stalls over MS during each launch (debug.hangs) and print the worst")
     parser.add_argument("--time-profile", action="store_true",
@@ -1486,6 +1595,11 @@ def main():
         parser.error("give at least one --tag or --app")
     RUN_TAGS.extend(args.tag)
     modes = args.mode or ["cold", "warm"]
+    global FRESH_COPY
+    FRESH_COPY = args.fresh_copy
+    READY_MARKS.extend(args.ready_mark)
+    if FRESH_COPY and (modes != ["cold"] or len(args.app) != len(args.tag)):
+        parser.error("--fresh-copy takes --mode cold alone and only --app bundles (it replaces the bundle it launches)")
     if "daemon" in modes:
         modes.remove("daemon")
         for tag in args.tag:
@@ -1511,6 +1625,8 @@ def main():
     finally:
         for tag in args.tag:
             stop(tag_pids(tag))
+        for kept in PRISTINE.values():
+            shutil.rmtree(os.path.dirname(kept), ignore_errors=True)
     print(f"load average: {' '.join(f'{x:.0f}' for x in os.getloadavg())}")
     counted = {tag: {mode: [r for r in runs if counts(r)] for mode, runs in modes_.items()}
                for tag, modes_ in results.items()}

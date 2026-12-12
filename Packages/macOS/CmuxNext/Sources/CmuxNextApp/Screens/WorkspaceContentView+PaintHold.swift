@@ -1,21 +1,24 @@
 import AppKit
 import CmuxNextAgentPane
+import CmuxNextDesign
 
-/// A parked workspace shown again at another size than it was parked at: the window or the sidebar
-/// changed meanwhile. Its chats showed their last frames at the old size, then jumped to the new one
-/// (Leo 2026-10-20: "we shouldn't be having these wild-ass layout shifts"). The window keeps the
-/// outgoing workspace until they drew at the new size (`WindowRootView.show`, `PanePaintHold`).
-/// Shown again at the size it was parked at, it shows at once.
+/// The window keeps the outgoing workspace (`WindowRootView.show`, `PanePaintHold`) until this one's first frame is its
+/// content (`WorkspaceFirstFrame`): its shown pages that never painted (a cold or new workspace's chat or New Tab page),
+/// and any child surface whose committed size/scale mismatches the target reveal rect or whose volatile frame was purged
+/// (including views deferred via `WindowEntryHandoff`). Shown again at its committed size/scale with live frames, it shows at once.
 extension WorkspaceContentView: PaneFirstPaintGated {
     var awaitsFirstPaint: Bool {
-        guard isHidden, let host = superview, frame.size != host.bounds.size else { return false }
-        return !DrawnPages(in: self).pages.isEmpty
+        let targetSize = pendingRevealTarget?.size ?? superview?.bounds.size
+        let sizeChanged = targetSize.map { $0.width >= 1 && $0.height >= 1 && (abs(frame.width - $0.width) > 0.5 || abs(frame.height - $0.height) > 0.5) } ?? false
+        let scaleChanged = pendingRevealTarget.flatMap { target in explicitBackingScale.map { abs($0 - target.scale) > 0.01 } } ?? false
+        let firstFrame = WorkspaceFirstFrame(of: self)
+        let childNeedsRedraw = firstFrame.hasChildMismatchOrPendingReveal(targetSize: targetSize)
+        return firstFrame.awaits(resized: sizeChanged || scaleChanged || childNeedsRedraw, prerendered: !isHidden && isParkedOffScreen && !sizeChanged && !scaleChanged && !childNeedsRedraw)
     }
 
     func whenFirstPainted(_ body: @escaping () -> Void) {
-        DrawnPages(in: self).whenRedrawn { [weak self] in
+        WorkspaceFirstFrame(of: self).whenReady { [weak self] in
             if let window = self?.window as? ShellWindow { window.afterLayoutPass(body) } else { body() }
         }
-        layoutSubtreeIfNeeded()
     }
 }

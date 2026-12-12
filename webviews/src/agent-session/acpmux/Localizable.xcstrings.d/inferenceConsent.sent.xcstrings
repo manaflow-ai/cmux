@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "inferenceConsent.sent" : {
+      "comment" : "Agent pane",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送信されるもの：{models} を使うチャットのプロンプト、ファイル、ツールの結果。ほかのモデルのチャットは共有されません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "What is sent: the prompts, files and tool results of chats that use {models}. Chats on other models are not shared."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

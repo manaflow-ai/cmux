@@ -111,7 +111,7 @@ import Testing
         controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
         for _ in 0..<200 where !controller.phase.isConnected { await Task.yield() }
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
-        await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m")
+        await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let hub = AcpmuxHub()
         await hub.bind(try await Self.acpmux(seen).openChannel(service: "acpmux", args: [:]))
         hold.hub = hub
@@ -225,6 +225,8 @@ import Testing
         let seen = Seen()
         let (backend, _) = try await connected(seen)
         #expect(try await backend.markAllNotificationsRead(on: "m") == 1)
+        // The reads go in the background (StickyRead), so a silent Mac never holds another's.
+        for _ in 0..<500 where !seen.mutations.contains(where: { $0["cmd"] as? String == "ack-tab-notifications" }) { await Task.yield() }
         let acks = seen.mutations.filter { $0["cmd"] as? String == "ack-tab-notifications" }
         #expect(acks.map { $0["surface"] as? Int } == [12])
     }

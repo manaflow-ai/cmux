@@ -1,13 +1,30 @@
 //! Part of `Hub`; see `hub/mod.rs`. The model catalog of each harness: the ids a profile can
-//! run, the lists agents report (`known_models`), and the probe that asks every ACP harness for
+//! run, the lists agents report (`model_lists`), and the probe that asks every ACP harness for
 //! its models without creating a session.
 
+use super::model_lists::{AcpFingerprint, AcpListUpdate, Freshness, ListTag};
 use super::*;
+use crate::live_models::{AcpCache, AcpCachedEntry, AcpModelList};
+use std::sync::PoisonError;
+
+#[derive(Default)]
+struct ModelReport {
+    reported: usize,
+    update: Option<AcpListUpdate>,
+}
+
+impl ModelReport {
+    fn changed(&self) -> bool {
+        self.update.as_ref().is_some_and(|update| update.changed)
+    }
+}
 
 impl Hub {
     /// Every model id a profile can run: declared in config, then reported
     /// (Claude's static list for the stdio backend).
     pub async fn catalog_ids(&self, profile: &str) -> Vec<String> {
+        // A chat's start reads the list: deferred probes may start (`wait_kept_list_probe`).
+        self.open_kept_list_probes();
         let cfg = self.config.read().await;
         let Some(p) = cfg.harnesses.get(profile) else { return vec![] };
         let mut ids: Vec<String> = p.models.iter().map(|m| m.id().to_owned()).collect();
@@ -15,15 +32,9 @@ impl Hub {
             crate::config::HarnessKind::ClaudeStdio => {
                 ids.extend(crate::claude_stdio::models().iter().map(|(id, _)| id.to_string()))
             }
-            crate::config::HarnessKind::Acp => ids.extend(
-                self.known_models
-                    .lock()
-                    .unwrap()
-                    .get(profile)
-                    .into_iter()
-                    .flatten()
-                    .map(|(id, _)| id.clone()),
-            ),
+            crate::config::HarnessKind::Acp => {
+                ids.extend(self.model_lists.acp(profile).into_iter().flatten().map(|(id, _)| id))
+            }
             crate::config::HarnessKind::Terminal => {}
         }
         ids.extend(super::models_view::curated_ids(&self.catalog, profile, p));
@@ -32,37 +43,241 @@ impl Hub {
     }
 
     /// Remember the models an agent lists so the picker can show them for
-    /// harnesses without a live session.
+    /// harnesses without a live session. When a live session reports a changed
+    /// list or effort set (e.g. after a harness upgrade or account sign-in),
+    /// persists the update to disk and announces `_acpmux/harnesses_changed`.
     pub(super) fn remember_models(&self, agent: &str, meta: &SessionMeta) {
-        self.remember_models_from(agent, meta.config_options.as_deref(), meta.models.as_ref());
+        let now = self.model_lists.stamp();
+        // The binary this chat's agent runs: a report from an updated harness is that binary's,
+        // never the kept list's, so its models and levels replace the old ones at once and the
+        // fallback guard compares real identities (it read every report as the kept binary's).
+        let fingerprint = self.report_fingerprint(agent, &meta.harness_argv);
+        let report = self.remember_models_from_with(
+            agent,
+            meta.config_options.as_deref(),
+            meta.models.as_ref(),
+            fingerprint,
+            now,
+        );
+        if report.update.as_ref().is_some_and(|update| update.changed || update.upgraded)
+            && let (Some(hub), Ok(runtime)) = (
+                self.hub_ref.get().and_then(std::sync::Weak::upgrade),
+                tokio::runtime::Handle::try_current(),
+            )
+        {
+            let changed = report.changed();
+            let name = agent.to_owned();
+            runtime.spawn(async move {
+                let profile = { hub.config.read().await.harnesses.get(&name).cloned() };
+                if let Some(profile) = profile
+                    && profile.kind == crate::config::HarnessKind::Acp
+                {
+                    hub.keep_probed_models(&name, &profile, changed).await;
+                }
+            });
+        }
     }
 
+    /// The fingerprint a chat's report of `agent` is kept under: the binary its `argv` runs now,
+    /// with the kept list's sign-in fingerprint (a chat's report says nothing new of the sign-in).
+    /// None, so the kept fingerprint stays, when the program cannot be read or is the kept one.
+    fn report_fingerprint(&self, agent: &str, argv: &[String]) -> Option<AcpFingerprint> {
+        let resolved = self.resolved_launcher_argv(argv.to_vec());
+        let binary = crate::live_models::CacheKey::of(std::path::Path::new(resolved.first()?))?;
+        let (kept_binary, kept_auth) = self.model_lists.acp_fingerprint(agent)?;
+        (kept_binary.as_ref() != Some(&binary)).then_some((Some(binary), kept_auth))
+    }
+
+    /// Whether the list `agent` reported is not the one served before (none, the disk copy, or
+    /// an earlier report): only then do watchers hear of it (`keep_probed_models`). `written`:
+    /// the cache clock (`model_lists`) when the report was asked for, so a refresh or a profile
+    /// change since leaves the list stale.
+    #[cfg(all(test, acpmux_tests_hub))]
     fn remember_models_from(
         &self,
         agent: &str,
         config_options: Option<&Value>,
         models: Option<&Value>,
-    ) {
-        let mut list: Vec<(String, String)> = Vec::new();
-        if let Some(opts) = config_options.and_then(Value::as_array)
-            && let Some(o) =
+        written: cmux_tag_cache::Stamp,
+    ) -> bool {
+        self.remember_models_from_with(agent, config_options, models, Some((None, None)), written)
+            .changed()
+    }
+
+    fn remember_models_from_with(
+        &self,
+        agent: &str,
+        config_options: Option<&Value>,
+        models: Option<&Value>,
+        fingerprint: Option<AcpFingerprint>,
+        written: cmux_tag_cache::Stamp,
+    ) -> ModelReport {
+        let options = config_options.and_then(Value::as_array);
+        let mut list = options
+            .and_then(|opts| {
                 opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some("model"))
-        {
-            list.extend(crate::model_catalog::choices(o));
-        }
-        if list.is_empty()
-            && let Some(models) =
-                models.and_then(|m| m.get("availableModels")).and_then(Value::as_array)
-        {
-            for m in models {
+            })
+            .map(crate::model_catalog::choices)
+            .unwrap_or_default();
+        let from_model_option = !list.is_empty();
+        let available = models.and_then(|m| m.get("availableModels")).and_then(Value::as_array);
+        if !from_model_option && let Some(available) = available {
+            for m in available {
                 let v = m.get("modelId").and_then(Value::as_str).unwrap_or("").to_owned();
                 let n = m.get("name").and_then(Value::as_str).unwrap_or(&v).to_owned();
                 list.push((v, n));
             }
         }
-        if !list.is_empty() {
-            self.recheck_live_models(agent, &list);
-            self.known_models.lock().unwrap().insert(agent.to_owned(), list);
+        if list.is_empty() {
+            return ModelReport::default();
+        }
+        self.recheck_live_models(agent, &list);
+        let reported = list.len();
+        // Fallback ids stay as the agent listed them: each is selectable as it is.
+        let mut efforts = if from_model_option {
+            crate::model_catalog::variant_efforts(&list, models)
+        } else {
+            Default::default()
+        };
+        if let Some((model, levels)) =
+            options.and_then(|opts| crate::model_catalog::option_efforts(opts))
+        {
+            efforts.entry(model).or_insert(levels);
+        }
+        // A resumed chat can omit availableModels. Keep the levels it did not report.
+        let update = self.model_lists.put_acp_with(
+            agent,
+            AcpModelList { models: list, efforts, from_model_option, ..Default::default() },
+            fingerprint,
+            reported,
+            available.is_some(),
+            written,
+        );
+        ModelReport { reported, update }
+    }
+
+    /// Startup's model lists from disk: the live lists, then the ACP probes'. A models read
+    /// waits for them (`wait_model_caches`): answered first it named only "default", and the
+    /// list served after it announced nothing, so a pane with no copy of its own stayed empty.
+    pub(super) async fn load_model_caches(&self) {
+        self.load_live_cache().await;
+        self.load_acp_cache().await;
+        self.model_caches_ready.send_replace(true);
+    }
+
+    #[cfg(test)]
+    pub(super) async fn load_model_caches_from(&self, dir: std::path::PathBuf) {
+        self.load_acp_cache_from(dir).await;
+        self.model_caches_ready.send_replace(true);
+    }
+
+    /// Until startup has served the disk lists (`load_model_caches`), a few file reads at most.
+    pub(crate) async fn wait_model_caches(&self) {
+        let _ = self.model_caches_ready.subscribe().wait_for(|ready| *ready).await;
+    }
+
+    /// Reads the ACP lists earlier probes kept (`live_models::AcpCache`) and serves each whose
+    /// profile is unchanged. Daemon start, before the login environment and the probes, so the
+    /// first `_acpmux/models` names OpenCode's or Gemini's models, not only "default"; the
+    /// probe still runs and replaces the list.
+    pub(super) async fn load_acp_cache(&self) {
+        self.load_acp_cache_from(AcpCache::default_dir()).await;
+    }
+
+    pub(super) async fn load_acp_cache_from(&self, dir: std::path::PathBuf) {
+        // A capture fixture's harnesses show no list of this host's (`harness_fixture.rs`).
+        if crate::harness_fixture::active().is_some() {
+            return;
+        }
+        let cached = tokio::task::spawn_blocking(move || AcpCache::new(dir).load_all())
+            .await
+            .unwrap_or_default();
+        // Disk entries carry no effort option, so keep their model ids as saved.
+        *self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner) =
+            cached.into_iter().collect();
+        let cfg = self.config.read().await;
+        self.serve_acp_cache(&cfg.harnesses);
+    }
+
+    /// Serves the disk copy (`model_lists`, stale) for each ACP profile that has no list yet and
+    /// was probed under the same profile. Also after a catalog reload: a profile found on the
+    /// login PATH appears only then. Restores cached reasoning efforts so the picker never shows
+    /// "None" before the background probe finishes.
+    pub(super) fn serve_acp_cache(
+        &self,
+        harnesses: &std::collections::BTreeMap<String, HarnessProfile>,
+    ) {
+        let cached = self.acp_cached.lock().unwrap_or_else(PoisonError::into_inner);
+        if cached.is_empty() {
+            return;
+        }
+        let lists: Vec<_> = harnesses
+            .iter()
+            .filter_map(|(name, profile)| {
+                if profile.kind != crate::config::HarnessKind::Acp {
+                    return None;
+                }
+                let entry = cached.get(name)?;
+                if entry.profile != AcpCache::profile_key(profile) {
+                    return None;
+                }
+                Some((name.clone(), entry.list.clone()))
+            })
+            .collect();
+        drop(cached);
+        self.model_lists.serve_acp_from_disk_with(lists);
+    }
+
+    /// A probe of `name` under `profile` answered: its list goes to disk when the disk copy is
+    /// not the same, and watchers hear `_acpmux/harnesses_changed` only when the served list
+    /// `changed`, so a probe that confirms the cached list, or a repeat probe, announces nothing.
+    async fn keep_probed_models(
+        self: &Arc<Self>,
+        name: &str,
+        profile: &HarnessProfile,
+        changed: bool,
+    ) {
+        let dir = AcpCache::default_dir();
+        self.keep_probed_models_in(dir, name, profile, changed).await;
+    }
+
+    pub(super) async fn keep_probed_models_in(
+        self: &Arc<Self>,
+        dir: std::path::PathBuf,
+        name: &str,
+        profile: &HarnessProfile,
+        changed: bool,
+    ) {
+        let hub = self.clone();
+        let (harness, profile) = (name.to_owned(), profile.clone());
+        let stored = tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            let _write = hub.acp_cache_write.lock().unwrap_or_else(PoisonError::into_inner);
+            let list = {
+                let cfg = hub.config.blocking_read();
+                if cfg.harnesses.get(&harness) != Some(&profile) {
+                    return Ok(());
+                }
+                hub.model_lists.acp_list(&harness)
+            };
+            let Some(list) = list else { return Ok(()) };
+            let entry = AcpCachedEntry { profile: AcpCache::profile_key(&profile), list };
+            if hub.acp_cached.lock().unwrap_or_else(PoisonError::into_inner).get(&harness)
+                != Some(&entry)
+            {
+                AcpCache::new(dir).store_entry(&harness, &entry)?;
+                hub.acp_cached
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(harness, entry);
+            }
+            Ok(())
+        })
+        .await;
+        if let Ok(Err(e)) = stored {
+            tracing::warn!(agent = %name, error = %e, "model list not kept");
+        }
+        if changed {
+            self.announce_harnesses().await;
         }
     }
 
@@ -75,10 +290,12 @@ impl Hub {
         self.probe_models_with(false, false, None).await;
     }
 
-    /// `daemon models --refresh`: forget every reported catalog, probe every
-    /// ACP harness again, and wait for the answers (bounded).
+    /// `daemon models --refresh` (the picker's Refresh models): every list turns stale (one
+    /// invalidation, `model_lists`), every harness is probed again, and this caller waits for the
+    /// answers (bounded). Nothing is forgotten: every other read meanwhile (a picker open, a start
+    /// default, a model hint) is served the lists it had until each probe answers.
     pub async fn refresh_models(self: &Arc<Self>) {
-        self.known_models.lock().unwrap().clear();
+        self.model_lists.invalidate(ListTag::Every);
         self.probe_models_with(true, true, None).await;
     }
 
@@ -98,12 +315,13 @@ impl Hub {
         let picked = |n: &str| only.as_ref().is_none_or(|o| o.contains(n));
         let agents: Vec<(String, HarnessProfile)> = {
             let cfg = self.config.read().await;
-            let known = self.known_models.lock().unwrap();
+            // A stale list (served from disk, its profile changed) is probed again all the same
+            // (stale while revalidating); a fresh one only when forced.
             cfg.harnesses
                 .iter()
                 .filter(|(n, p)| {
                     p.kind == crate::config::HarnessKind::Acp
-                        && (force || !known.contains_key(*n))
+                        && (force || self.model_lists.acp_freshness(n) != Freshness::Fresh)
                         && self.probes(n)
                         && picked(n)
                 })
@@ -122,29 +340,37 @@ impl Hub {
             handles.push(tokio::spawn(async move {
                 // Probes spawn agents: wait for the login environment.
                 hub.wait_startup().await;
+                // Waits for the lists' first read, or the startup bound (`wait_kept_list_probe`).
+                hub.wait_kept_list_probe(wait).await;
+                // Nobody waits on it: one of the daemon's background CLI slots, shared with the
+                // live lists, the harness check and auto-update (`background_cli`); its 60 s
+                // bound starts then. A refresh someone waits on takes none.
+                let _slot = crate::background_cli::GATE.slot(asker(wait)).await;
                 // Resolved here, once, so neither this probe nor a later
                 // session spawn launches through npx.
                 hub.resolve_launcher(&profile.argv).await;
                 match tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    hub.probe_one(&name, &profile),
+                    hub.probe_one_at(&name, &profile, !wait),
                 )
                 .await
                 {
-                    Ok(Ok(n)) => {
-                        tracing::info!(agent = %name, models = n, "model probe done");
-                        hub.probe_errors.lock().unwrap().remove(&name);
+                    Ok(Ok((reported_models, kept_models))) => {
+                        tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
+                        hub.clear_probe_error(&name).await;
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
-                        hub.probe_errors.lock().unwrap().insert(name, format!("{e:#}"));
+                        let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
+                        hub.record_probe_error(&name, reason).await;
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
-                        hub.probe_errors
-                            .lock()
-                            .unwrap()
-                            .insert(name, "the model probe timed out after 60 s".into());
+                        let reason = hub.explain_probe_failure(
+                            &name,
+                            "the model probe timed out after 60 s".into(),
+                        );
+                        hub.record_probe_error(&name, reason).await;
                     }
                 }
             }));
@@ -156,15 +382,117 @@ impl Hub {
         }
     }
 
+    /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
+    /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
+    pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
+        let changed = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(harness.to_owned(), error.clone())
+            .as_deref()
+            != Some(error.as_str());
+        if changed {
+            self.announce_harnesses().await;
+        }
+    }
+
+    /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
+    /// present. A successful probe also proves that the configured launcher can start, so clear
+    /// a stale launcher refusal left by an earlier startup PATH check. This matters when a CLI is
+    /// installed or becomes visible after the daemon starts (for example `agy` in ~/.local/bin).
+    pub(super) async fn clear_probe_error(&self, harness: &str) {
+        let probe_removed = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(harness)
+            .is_some();
+        let launcher_removed = self.config.write().await.unavailable.remove(harness).is_some();
+        if probe_removed || launcher_removed {
+            self.announce_harnesses().await;
+        }
+    }
+
+    /// A background probe waits until the model list is first read (`models_catalog`: a picker,
+    /// a completion; `catalog_ids`: a chat's start) or `KEPT_LIST_PROBE_DEFER` after startup,
+    /// whichever is first, whether its list is kept (on disk from an earlier run, or probed
+    /// already) or missing. A fresh Cloud VM's daemon started two `opencode acp` probes at once in
+    /// its first 25 s, at 75 to 88% of a core each, while the machine's first commands ran; the
+    /// kept lists were served all along. A new 2-CPU VM has no kept list: its `gemini` probe ran
+    /// at once and held a whole core 19 s into the machine's life, while its first network
+    /// answers waited on the guest. A missing list shows "default" until the probe answers, as
+    /// for a failed probe; the read that wants it is the event that starts the probe, so a read
+    /// never waits behind this. A probe someone waits on (`refresh_models`) starts at once.
+    pub(super) async fn wait_kept_list_probe(&self, wait: bool) {
+        if wait {
+            return;
+        }
+        let mut open = self.kept_list_probes.subscribe();
+        loop {
+            if *open.borrow_and_update() {
+                return;
+            }
+            let bound = *self.kept_list_probe_bound.lock().unwrap_or_else(|e| e.into_inner());
+            match bound {
+                Some(at) => tokio::select! {
+                    changed = open.changed() => if changed.is_err() { return },
+                    () = tokio::time::sleep_until(at) => {
+                        self.open_kept_list_probes();
+                        return;
+                    }
+                },
+                None => {
+                    if open.changed().await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The model list was read, or the startup bound passed: kept lists' probes may start.
+    pub(super) fn open_kept_list_probes(&self) {
+        self.kept_list_probes.send_if_modified(|open| !std::mem::replace(open, true));
+    }
+
+    /// Startup is done: open kept lists' probes after `after` at the latest. A deadline that only
+    /// waiting probes sleep to: a task that slept it out woke an idle daemon with no kept list
+    /// (daemon_idle, 2026-11-29). Probes waiting already are woken to take it.
+    pub(super) fn open_kept_list_probes_after(self: &Arc<Self>, after: std::time::Duration) {
+        *self.kept_list_probe_bound.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(tokio::time::Instant::now() + after);
+        self.kept_list_probes.send_modify(|_| {});
+    }
+
+    #[cfg(test)]
     pub(super) async fn probe_one(
         self: &Arc<Self>,
         name: &str,
         profile: &HarnessProfile,
-    ) -> anyhow::Result<usize> {
+    ) -> anyhow::Result<(usize, usize)> {
+        self.probe_one_at(name, profile, false).await
+    }
+
+    /// `quiet`: nobody waits on this probe, so its agent runs in the background class
+    /// (`CpuClass::Background`: Linux's agent nice, macOS's background class) from its spawn.
+    async fn probe_one_at(
+        self: &Arc<Self>,
+        name: &str,
+        profile: &HarnessProfile,
+        quiet: bool,
+    ) -> anyhow::Result<(usize, usize)> {
+        self.acp_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .started(name, std::time::Instant::now());
         // MDM's off as the probe starts: its one read, taken first (review 120). An off that holds
         // or begins while it runs ends it once its harness reported full access, an unset after it
         // too (reviews 71 and 73 of #23322).
         let latch = self.off_latch();
+        // The cache clock before the agent is asked: a refresh or a profile change while it runs
+        // leaves what it read stale (`model_lists`).
+        let written = self.model_lists.stamp();
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         // What the harness reports while its session starts (`StartReports`, reviews 41 and 46 of
         // #23322). The tap sees each line before its answer is handed back, so none sent before
@@ -196,7 +524,35 @@ impl Hub {
             self.probe_bound(&latch, &profile.argv).map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         let mut resolved = profile.clone();
         resolved.argv = self.resolved_launcher_argv(resolved.argv);
+        // Snapshot the binary and auth-file identities before spawning: an upgrade or sign-in
+        // after this point will be detected on the next `_acpmux/models` read.
+        let program = resolved.argv.first().map(std::path::PathBuf::from);
+        let family = crate::config::derive_family(name, profile);
+        let env = profile.env.clone();
+        let (binary, auth) = tokio::task::spawn_blocking(move || {
+            let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
+            let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
+            (binary, auth)
+        })
+        .await
+        .unwrap_or((None, None));
+        // Kept whether or not this probe lists anything: a probe that fails records no list, and
+        // so no fingerprint to compare an update against (`changed_acp_fingerprints`).
+        if let Some(b) = &binary {
+            self.probed_binaries
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(name.to_owned(), b.clone());
+        }
         let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
+        if quiet && let Some(pid) = child.pid {
+            crate::cpu_class::CpuClass::Background.enter(pid);
+        }
+        // A probe dropped before its end below (the 60 s bound in `probe_models`, a stopping
+        // daemon's runtime) would leave its agent running for good: the agent's exit watcher
+        // holds it, so its child's `kill_on_drop` never fires. The group ends on that drop.
+        #[cfg(unix)]
+        let mut group = EndGroupOnDrop(child.pid.and_then(|p| i32::try_from(p).ok()));
         // Drain anything the agent sends so its writer never blocks.
         let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
         let listed = tokio::time::timeout(std::time::Duration::from_secs(50), async {
@@ -217,15 +573,39 @@ impl Hub {
             if latch.off() && super::full_access_bound::runs_full_access(&view).is_some() {
                 anyhow::bail!("{name}: its session came up in full access, which MDM forces off");
             }
-            let cfg = self.config.read().await;
-            if cfg.harnesses.get(name) == Some(profile) {
-                self.remember_models_from(
-                    name,
-                    res.get("configOptions").filter(|v| !v.is_null()),
-                    res.get("models").filter(|v| !v.is_null()),
-                );
+            // The config read ends before the announcement, which reads it again.
+            let remembered = {
+                let cfg = self.config.read().await;
+                (cfg.harnesses.get(name) == Some(profile)).then(|| {
+                    self.remember_models_from_with(
+                        name,
+                        res.get("configOptions").filter(|v| !v.is_null()),
+                        res.get("models").filter(|v| !v.is_null()),
+                        Some((binary, auth)),
+                        written,
+                    )
+                })
+            };
+            // The answer's modes and option definitions: a new chat's choices before any chat of
+            // the harness reports them (`reported_options`). Only for the profile it probed.
+            let choices = remembered.is_some().then(|| {
+                let field = |key: &str| res.get(key).filter(|v| !v.is_null()).cloned();
+                let mut modes = field("modes");
+                if let Some(m) = modes.as_mut() {
+                    let family = crate::config::derive_family(name, profile);
+                    super::start_mode::augment_standin_modes(&family, m);
+                }
+                let choices = (modes, field("configOptions"));
+                let mut kept = self.probed_choices.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.insert(name.to_owned(), choices.clone()) != Some(choices)
+            });
+            if let Some(report) = &remembered {
+                self.keep_probed_models(name, profile, report.changed() || choices == Some(true))
+                    .await;
             }
-            Ok(self.known_models.lock().unwrap().get(name).map(|l| l.len()).unwrap_or(0))
+            let reported_models = remembered.map_or(0, |report| report.reported);
+            let kept_models = self.model_lists.acp(name).map_or(0, |list| list.len());
+            Ok((reported_models, kept_models))
         });
         let result = tokio::select! {
             listed = listed => listed,
@@ -239,6 +619,8 @@ impl Hub {
             }
         };
         child.kill().await;
+        #[cfg(unix)]
+        group.disarm();
         drain.abort();
         // The probe's session leaves no transcript behind (it listed as an empty chat).
         let folder = cwd.clone();
@@ -248,4 +630,233 @@ impl Hub {
         .await;
         result.map_err(|_| anyhow::anyhow!("model probe timed out"))?
     }
+
+    /// ACP harnesses (not already covered by `live_models`) whose last probe started
+    /// `LIVE_MAX_AGE` or more before `now`, claimed so concurrent reads start one probe each.
+    pub(super) async fn stale_acp_probes(
+        &self,
+        now: std::time::Instant,
+    ) -> std::collections::BTreeSet<String> {
+        let names: Vec<String> = {
+            let cfg = self.config.read().await;
+            cfg.harnesses
+                .iter()
+                .filter(|(name, p)| {
+                    p.kind == crate::config::HarnessKind::Acp
+                        && super::live_models::live_cli(name, p).is_none()
+                })
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
+        let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
+        self.acp_ages.lock().unwrap_or_else(PoisonError::into_inner).claim_due(names, now)
+    }
+
+    /// ACP harnesses whose executable binary or auth files changed on disk since their model list
+    /// was probed, each list marked stale while still served and claimed once per new state.
+    pub(super) async fn changed_acp_fingerprints(&self) -> std::collections::BTreeSet<String> {
+        let recorded: Vec<_> = {
+            let cfg = self.config.read().await;
+            cfg.harnesses
+                .iter()
+                .filter(|(name, p)| {
+                    p.kind == crate::config::HarnessKind::Acp
+                        && super::live_models::live_cli(name, p).is_none()
+                        && self.probes(name)
+                })
+                .filter_map(|(name, profile)| {
+                    let (read_binary, read_auth) = match self.model_lists.acp_fingerprint(name) {
+                        Some(read) => read,
+                        // No list: its last probe failed or listed nothing (an `agy` older than
+                        // 1.5.0 has no `agy acp`; a signed-out one lists no models). The binary
+                        // that probe ran is the one an update replaces.
+                        None => (Some(self.probed_binary(name)?), None),
+                    };
+                    if read_binary.is_none() && read_auth.is_none() {
+                        return None;
+                    }
+                    let resolved_argv = self.resolved_launcher_argv(profile.argv.clone());
+                    let program = resolved_argv.first().map(std::path::PathBuf::from);
+                    let family = crate::config::derive_family(name, profile);
+                    Some((
+                        name.clone(),
+                        read_binary,
+                        read_auth,
+                        program,
+                        family,
+                        profile.env.clone(),
+                    ))
+                })
+                .collect()
+        };
+        if recorded.is_empty() {
+            return Default::default();
+        }
+        let now = tokio::task::spawn_blocking(move || {
+            recorded
+                .into_iter()
+                .map(|(harness, read_binary, read_auth, program, family, env)| {
+                    let current_binary =
+                        program.as_deref().and_then(crate::live_models::CacheKey::of);
+                    let current_auth =
+                        crate::harness_health::agent_files::auth_fingerprint(&family, &env);
+                    (harness, read_binary, current_binary, read_auth, current_auth)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await
+        .unwrap_or_default();
+        let mut changed = std::collections::BTreeSet::new();
+        for (harness, read_binary, current_binary, read_auth, current_auth) in now {
+            if self.model_lists.acp_fingerprint(&harness).is_none() {
+                // No list to mark stale: claim the new binary here, once per update.
+                if current_binary.is_some() && current_binary != read_binary {
+                    let mut probed =
+                        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner);
+                    if probed.get(&harness) == read_binary.as_ref() {
+                        if let Some(current) = current_binary {
+                            probed.insert(harness.clone(), current);
+                        }
+                        changed.insert(harness);
+                    }
+                }
+                continue;
+            }
+            if self.model_lists.claim_acp_change(
+                &harness,
+                read_binary.as_ref(),
+                current_binary,
+                read_auth.as_ref(),
+                current_auth,
+            ) {
+                changed.insert(harness);
+            }
+        }
+        changed
+    }
+
+    /// The binary the last probe of `name` ran (`probed_binaries`).
+    fn probed_binary(&self, name: &str) -> Option<crate::live_models::CacheKey> {
+        self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
+    }
+
+    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
+    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
+    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
+    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
+    /// saying why (#74400).
+    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
+        let row = self.health.rows().into_iter().find(|row| row.id == name);
+        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
+            Some(hint) => format!("{hint} ({error})"),
+            None => error,
+        }
+    }
+
+    /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,
+    /// etc.), mirroring `revalidate_live_models`:
+    /// - by age (`LIVE_MAX_AGE`): catches server-side model rollouts and keychain sign-ins;
+    /// - by binary & auth-file metadata: immediately detects harness upgrades and on-disk
+    ///   sign-ins/account switches without waiting for `LIVE_MAX_AGE` or a daemon restart.
+    ///
+    /// Never blocks the `_acpmux/models` reply.
+    pub(crate) async fn revalidate_acp_models(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering;
+        let due = self.stale_acp_probes(std::time::Instant::now()).await;
+        let check = self
+            .acp_fingerprint_check
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok();
+        if due.is_empty() && !check {
+            return;
+        }
+        if !due.is_empty() {
+            tracing::info!(agents = ?due, "ACP model lists are old; probing again");
+        }
+        let hub = self.clone();
+        // Owned by the hub's scope: its close ends a revalidation still running (check-spawn-owner).
+        self.scope.spawn_named("acp-model-revalidate", async move {
+            let mut due = due;
+            if check {
+                let changed = hub.changed_acp_fingerprints().await;
+                hub.acp_fingerprint_check.store(false, Ordering::Release);
+                if !changed.is_empty() {
+                    tracing::info!(
+                        agents = ?changed,
+                        "an ACP harness binary or sign-in changed; probing again"
+                    );
+                    // Spare pooled sessions may still run the previous binary or account.
+                    hub.drain_pool();
+                }
+                due.extend(changed);
+            }
+            if !due.is_empty() {
+                hub.probe_models_with(true, false, Some(due)).await;
+            }
+        });
+    }
 }
+
+/// SIGKILL to a probe's process group (its agent leads one, `agent/command.rs`) when the probe
+/// is dropped before it ended its agent itself.
+#[cfg(unix)]
+pub(super) struct EndGroupOnDrop(pub(super) Option<i32>);
+
+#[cfg(unix)]
+impl EndGroupOnDrop {
+    /// The probe ended its agent: nothing is left to signal, and the group id may be reused.
+    pub(super) fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for EndGroupOnDrop {
+    fn drop(&mut self) {
+        // Never group 0 or 1: those name this daemon's own group and every process.
+        if let Some(group) = self.0.filter(|g| *g > 1) {
+            // SAFETY: killpg takes a process group id and a signal; the group is the probe's
+            // agent's, which the probe has not ended (or this was disarmed).
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// Who a probe is for: `wait` (a refresh someone waits on) is a person's.
+pub(super) fn asker(wait: bool) -> crate::background_cli::Asker {
+    if wait {
+        crate::background_cli::Asker::Person
+    } else {
+        crate::background_cli::Asker::Background
+    }
+}
+
+/// The first Antigravity CLI with `agy acp`, the ACP server acpmux runs (its changelog, 1.5.0:
+/// "Added `acp` to `agy --help`"). An older `agy` cannot list models or start a chat.
+pub(super) const AGY_ACP_SINCE: &str = "1.5.0";
+
+/// The hint for an Antigravity harness (`antigravity`) whose installed `agy` (`version`, as its
+/// `--version` printed it) predates [`AGY_ACP_SINCE`].
+pub(super) fn agy_too_old(harness: &str, version: Option<&str>) -> Option<String> {
+    if harness != "antigravity" {
+        return None;
+    }
+    let version = version?.split_whitespace().next()?;
+    (crate::harness_health::probe::compare_versions(version, AGY_ACP_SINCE)
+        == Some(std::cmp::Ordering::Less))
+    .then(|| {
+        format!(
+            "Antigravity CLI {version} is too old for cmux: `agy acp` needs {AGY_ACP_SINCE} or newer. Update it with `agy update`"
+        )
+    })
+}
+
+/// The longest a kept list's background probe waits after startup for the list's first read
+/// (`wait_kept_list_probe`).
+pub(super) const KEPT_LIST_PROBE_DEFER: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "model_probe_tests.rs"]
+mod tests;

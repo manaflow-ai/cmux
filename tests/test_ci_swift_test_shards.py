@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -24,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "Packages" / "macOS" / "CmuxNext"
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next.yml"
 SCRIPT = ROOT / "scripts" / "cmux-next" / "swift-test-shards.py"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cmux_next_step_text import step_run  # noqa: E402
 
 def load(name: str, path: Path):
     """A script as a module, registered in sys.modules first: a @dataclass reads its module from there
@@ -82,9 +87,20 @@ class Plan(unittest.TestCase):
         # A `nonisolated struct` suite went uncounted: CmuxNextAgentPaneTests read as 737 tests of its 803.
         for target in shards.test_targets(PACKAGE / "Package.swift"):
             sources = (PACKAGE / "Tests" / target).rglob("*.swift")
-            raw = sum(len(shards.TEST.findall(p.read_text(encoding="utf-8", errors="replace"))) for p in sources)
+            raw = sum(len(shards.TEST.findall(shards.source_code(p))) for p in sources)
             with self.subTest(target=target):
                 self.assertEqual(sum(shards.suite_counts(PACKAGE / "Tests" / target).values()), raw)
+
+    def test_a_test_named_in_a_comment_is_not_a_test(self) -> None:
+        # SessionFixtureSize.swift (#40488) has no test and a doc comment that says `@Test(arguments:)`: the raw
+        # count read it as a test in no suite (10633 != 10634), and a comment line inside a suite added to its size.
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "SomeTests"
+            target.mkdir()
+            (target / "Size.swift").write_text("/// A `@Test(arguments:)` list reads it.\nenum Size { case large }\n")
+            (target / "A.swift").write_text("struct ASuite {\n    // @Test func old() {}\n    @Test func a() {}\n}\n")
+            self.assertEqual(shards.suite_counts(target), {"ASuite": 1})
+            self.assertEqual(shards.TEST.findall(shards.source_code(target / "Size.swift")), [])
 
     def test_a_free_test_function_runs_in_exactly_one_shard(self) -> None:
         # AgentPageOpsBtwTests.swift declares its @Test at file scope: Swift Testing names it Target.function().
@@ -144,6 +160,9 @@ if { [ -n "${FAKE_LOCK_ONCE:-}" ] && [ ! -e "$dir/locked-$name" ]; } || ! mkdir 
   echo "error: unable to attach DB: database is locked"; exit 1
 fi
 sleep 1; rmdir "$dir/db"
+if [ -n "${FAKE_NO_TESTS:-}" ]; then
+  echo "◇ Test run started."; echo "Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds"; exit 0
+fi
 echo "◇ Test run started."
 echo "$name" >> "$dir/ran"
 sleep 1
@@ -153,7 +172,7 @@ echo "✔ Test run with 1 test in 1 suite passed after 1 seconds."
 
 class Run(unittest.TestCase):
     def run_shards(self, count: int, at_once: int, lock_once: bool = False, left: float = 600,
-                   spill: bool = False) -> tuple[int, list[str], Path]:
+                   spill: bool = False, no_tests: bool = False) -> tuple[int, list[str], Path]:
         tmp = Path(tempfile.mkdtemp())
         wrapper = tmp / "fake.sh"
         wrapper.write_text(FAKE_SWIFT_TEST)
@@ -162,6 +181,8 @@ class Run(unittest.TestCase):
         env = {"FAKE_DIR": str(tmp), "GITHUB_STEP_SUMMARY": ""}
         if lock_once:
             env["FAKE_LOCK_ONCE"] = "1"
+        if no_tests:
+            env["FAKE_NO_TESTS"] = "1"
         with mock.patch.dict("os.environ", env), mock.patch("sys.stdout"):
             status = shards.run(plan, at_once, str(wrapper), [], time.time() + left,
                                 tmp / "spilled.json" if spill else None)
@@ -173,6 +194,14 @@ class Run(unittest.TestCase):
         status, ran, _ = self.run_shards(3, 3)
         self.assertEqual(status, 0)
         self.assertEqual(len(ran), 3)
+
+    def test_a_shard_that_exits_0_having_run_no_test_fails_loudly(self) -> None:
+        # A shard whose filter matched nothing (its bundle gone or misnamed) prints "◇ Test run started." and
+        # "Executed 0 tests", then exits 0: that is no pass.
+        with mock.patch("builtins.print") as printed:
+            status, ran, _ = self.run_shards(1, 1, no_tests=True)
+        self.assertEqual((status, ran), (1, []))
+        self.assertTrue(any("shard ran no test" in str(c) for c in printed.call_args_list))
 
     def test_a_shard_that_lost_the_database_before_any_test_runs_again_once(self) -> None:
         status, ran, _ = self.run_shards(2, 2, lock_once=True)
@@ -200,6 +229,77 @@ class Run(unittest.TestCase):
             self.assertEqual(shards.run_spilled(tmp / "missing.json", str(tmp / "fake.sh"), time.time() + 60), 1)
 
 
+OVERRUN_SWIFT_TEST = """#!/usr/bin/env bash
+# A stand-in for a shard that runs past its hang limit and ignores TERM: a wrapper still sampling and reporting,
+# or a test helper that never exits.
+trap '' TERM
+echo "◇ Test run started."
+echo "$$" >> "$FAKE_DIR/pids"
+sleep "${FAKE_SLEEP:-30}"
+"""
+
+
+class Overrun(unittest.TestCase):
+    """Run 48967827800, job 150616195132: the broad pass ran 40 m 32 s into its step's 40-minute timeout. The 2,280 s
+    deadline was only read between shards, so one slow shard held the step until GitHub killed it, the spill file
+    was never written, and the spilled step reran nothing (0 s)."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.wrapper = self.tmp / "overrun.sh"
+        self.wrapper.write_text(OVERRUN_SWIFT_TEST)
+        self.wrapper.chmod(0o755)
+        self.plan = [{"name": "shard 1", "filter": "^(T1\\.)", "tests": 1, "skip": []}]
+        self.env = {"FAKE_DIR": str(self.tmp), "GITHUB_STEP_SUMMARY": ""}
+
+    def gone(self) -> None:
+        for pid in (self.tmp / "pids").read_text().split():
+            with self.subTest(pid=pid), self.assertRaises(ProcessLookupError):
+                os.kill(int(pid), 0)
+
+    def run_until(self, left: float, spill: Path | None) -> tuple[int, float]:
+        began = time.time()
+        with mock.patch.dict("os.environ", self.env), mock.patch("sys.stdout"), \
+                mock.patch.object(shards, "SHARD_FLOOR_SECONDS", 0), \
+                mock.patch.object(shards, "KILL_GRACE_SECONDS", 1, create=True):
+            status = shards.run(self.plan, 1, str(self.wrapper), [], began + left, spill)
+        return status, time.time() - began
+
+    def test_a_shard_still_running_past_the_deadline_is_ended_and_spilled_in_time(self) -> None:
+        status, seconds = self.run_until(3, self.tmp / "spilled.json")
+        self.assertLess(seconds, 20)
+        self.assertEqual(status, 0)
+        self.assertEqual([s["name"] for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
+                         ["shard 1"])
+        self.gone()
+
+    def test_the_spilled_step_ends_a_shard_past_its_deadline_and_fails_it(self) -> None:
+        status, seconds = self.run_until(3, None)
+        self.assertLess(seconds, 20)
+        self.assertEqual(status, 1)
+        self.gone()
+
+    def test_a_pass_the_step_ends_still_writes_its_spill_file(self) -> None:
+        # The step's own timeout signals the pass: the shards still running or not started go to the spill file.
+        code = ("import importlib.util, sys, time; from pathlib import Path\n"
+                f"spec = importlib.util.spec_from_file_location('s', {str(SCRIPT)!r})\n"
+                "m = importlib.util.module_from_spec(spec); sys.modules['s'] = m; spec.loader.exec_module(m)\n"
+                "plan = [{'name': f'shard {i}', 'filter': '^(T1)', 'tests': 1, 'skip': []} for i in (1, 2)]\n"
+                f"sys.exit(m.run(plan, 1, {str(self.wrapper)!r}, [], time.time() + 900, Path({str(self.tmp / 'spilled.json')!r})))\n")
+        proc = subprocess.Popen([sys.executable, "-c", code], env=dict(os.environ, **self.env, FAKE_SLEEP="600"),
+                                stdout=subprocess.DEVNULL)
+        deadline = time.time() + 15
+        while not (self.tmp / "pids").exists() and time.time() < deadline:
+            time.sleep(0.2)
+        began = time.time()
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=20)
+        self.assertLess(time.time() - began, 15)
+        self.assertEqual([s["name"] for s in json.loads((self.tmp / "spilled.json").read_text())["shards"]],
+                         ["shard 1", "shard 2"])
+        self.gone()
+
+
 class Width(unittest.TestCase):
     def test_width_comes_from_the_runners_cores_and_memory(self) -> None:
         self.assertEqual(shards.width(14, 64), 3)  # cores bound it: a quarter, not half (run 40874507839)
@@ -220,10 +320,10 @@ class Workflow(unittest.TestCase):
     def test_the_broad_pass_runs_the_shards(self) -> None:
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
         broad = next(s for s in steps if s.get("name", "").startswith("Run package tests (changed suites first"))
-        self.assertIn("swift-test-shards.py run", broad["run"])
-        self.assertIn('--targets "$SWIFT_TARGETS"', broad["run"])
-        self.assertIn("--exclude CmuxNextControlTests", broad["run"])
-        self.assertNotIn("swift-test-with-hang-sampler.sh --skip-build ${filter", broad["run"])
+        self.assertIn("swift-test-shards.py run", step_run(broad))
+        self.assertIn('--targets "$SWIFT_TARGETS"', step_run(broad))
+        self.assertIn("--exclude CmuxNextControlTests", step_run(broad))
+        self.assertNotIn("swift-test-with-hang-sampler.sh --skip-build ${filter", step_run(broad))
 
     def test_the_spilled_shards_run_in_the_next_step_after_a_red_broad_pass_too(self) -> None:
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
@@ -231,7 +331,7 @@ class Workflow(unittest.TestCase):
         broad = next(i for i, n in enumerate(names) if n.startswith("Run package tests (changed suites first"))
         spill = steps[broad + 1]
         self.assertEqual(steps[broad]["id"], "broad-tests")
-        self.assertIn('--spill "$RUNNER_TEMP/cmux-next-spilled-shards.json"', steps[broad]["run"])
+        self.assertIn('--spill "$RUNNER_TEMP/cmux-next-spilled-shards.json"', step_run(steps[broad]))
         self.assertIn('spilled --from "$RUNNER_TEMP/cmux-next-spilled-shards.json"', spill["run"])
         self.assertIn("steps.broad-tests.outcome == 'failure'", spill["if"])
 
@@ -242,14 +342,14 @@ class Workflow(unittest.TestCase):
         steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["swift-test"]["steps"]
         broad = next(s for s in steps if s.get("name", "").startswith("Run package tests (changed suites first"))
         self.assertNotIn("CMUX_NEXT_TUI_TREE_PATH", broad.get("env", {}))
-        run = broad["run"]
+        run = step_run(broad)
         resolve = run.index('tree_path="$(../../../scripts/cmux-next/pin-cmux-tui.sh path')
         self.assertLess(run.index("SWIFT_PRIORITY_FILTER\" ]]; then"), resolve)
         self.assertLess(resolve, run.index('CMUX_NEXT_TUI_TREE_PATH="$tree_path" python3 ../../../scripts/cmux-next/swift-test-shards.py run'))
         self.assertIn("tree_path=/dev/null/no-same-tree-here", run)
         # Every live-daemon helper reads a set path that is no binary as none, without looking again.
         tests = ROOT / "Packages" / "macOS" / "CmuxNext" / "Tests"
-        for helper in ("CmuxNextAppTests/FirstLaunchTests.swift", "CmuxNextMobileTests/LiveDaemonTests.swift",
+        for helper in ("CmuxNextAppTests/FirstLaunchTests.swift",
                        "CmuxNextDaemonTests/IntegrationTests.swift"):
             with self.subTest(helper=helper):
                 self.assertRegex((tests / helper).read_text(),

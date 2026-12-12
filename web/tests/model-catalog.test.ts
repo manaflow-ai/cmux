@@ -43,6 +43,8 @@ describe("projectCatalog", () => {
       ["cursor", "Cursor", "cursor", "probe"],
       ["hermes", "Hermes Agent", "hermes", "probe"],
       ["deepseek", "DeepSeek", "deepseek", "probe"],
+      ["openclaw", "OpenClaw", "openclaw", "probe"],
+      ["kiro", "Kiro", "kiro", "probe"],
     ]);
     expect(catalog).toMatchObject({ schemaVersion: 1, generatedAt: NOW.toISOString(), source: "live" });
   });
@@ -77,15 +79,19 @@ describe("projectCatalog", () => {
 
   test("Codex drops API-only efforts, applies its default effort and filters chat and pro variants", () => {
     const codex = harness(catalog, "codex");
-    expect(codex.models.map((model) => model.id)).toEqual(["gpt-6.1-sol", "gpt-5.5"]);
-    expect(codex.models[1]).toMatchObject({
+    expect(codex.models.map((model) => model.id)).toEqual(["gpt-6.2-sol", "gpt-6.1-sol", "gpt-5.5"]);
+    // New Codex chats start on GPT-6.2 Sol at high, as `codex` in a terminal does (cmux#48354);
+    // the other models keep the harness's medium.
+    expect(codex.models[0]?.defaultEffort).toBe("high");
+    expect(codex.models[1]?.defaultEffort).toBe("medium");
+    expect(codex.models[2]).toMatchObject({
       name: "GPT-5.5",
       shortName: "GPT-5.5",
       efforts: ["low", "medium", "high", "xhigh"],
       defaultEffort: "medium",
       fast: true,
     });
-    expect(codex.defaultModel).toBe("gpt-6.1-sol");
+    expect(codex.defaultModel).toBe("gpt-6.2-sol");
   });
 
   test("probe harnesses carry no list; their models are described by ref", () => {
@@ -123,6 +129,30 @@ describe("projectCatalog", () => {
     expect(ids).toEqual(["claude-opus-5-5", "claude-sonnet-5", "claude-haiku-4-5"]);
   });
 
+  // acpmux builds before 2026-12-06 read the public feed themselves and add what these rules select;
+  // the catalog keeps sending the rules for them.
+  test("a catalog harness carries the feed rules older clients apply themselves", () => {
+    const gemini = harness(catalog, "gemini");
+    expect(gemini.runsAnyModel).toBe(true);
+    expect(gemini.feed?.sources).toEqual([expect.objectContaining({ provider: "google", include: ["gemini-"] })]);
+    expect(gemini.feed?.shortNamePrefix).toBe("Gemini ");
+    expect(gemini.feed?.familyNames?.gemini).toBe("Gemini");
+    expect(harness(catalog, "claude").feed?.defaultEffort).toBe("medium");
+    expect(harness(catalog, "claude").runsAnyModel).toBeUndefined();
+    expect(harness(catalog, "vercel-ai-gateway").feed?.groupByProvider).toBe(true);
+    expect(harness(catalog, "opencode").feed).toBeUndefined();
+    expect(validateCatalog(JSON.parse(JSON.stringify(catalog)))).toBeTruthy();
+  });
+
+  test("a malformed feed rule is refused", () => {
+    const broken = JSON.parse(JSON.stringify(catalog));
+    harness(broken, "gemini").feed = { sources: [] };
+    expect(() => validateCatalog(broken)).toThrow();
+    harness(broken, "gemini").feed = undefined;
+    (harness(broken, "gemini") as { runsAnyModel?: unknown }).runsAnyModel = "yes";
+    expect(() => validateCatalog(broken)).toThrow();
+  });
+
   test("a feed with no Claude or Codex models is refused", () => {
     expect(() => projectCatalog({ anthropic: { id: "anthropic", name: "Anthropic", models: {} } }, NOW)).toThrow();
     expect(() => projectCatalog("nope", NOW)).toThrow();
@@ -157,6 +187,14 @@ describe("overrides", () => {
     expect(projected.models["anthropic/claude-opus-5-5"]?.contextWindow).toBeUndefined();
   });
 
+  test("a model the live catalog's kill switch turned off is valid as disabled, with its reason", () => {
+    const projected = JSON.parse(JSON.stringify(projectCatalog(feed, NOW))) as ModelCatalog;
+    Object.assign(projected.harnesses[0]!.models[0]!, { status: "disabled", statusReason: "provider outage" });
+    expect(() => validateCatalog(projected)).not.toThrow();
+    Object.assign(projected.harnesses[0]!.models[0]!, { status: "off" });
+    expect(() => validateCatalog(projected)).toThrow();
+  });
+
   test("every harness docs URL is on the allowlist", () => {
     for (const entry of catalog.harnesses) {
       if (entry.docsUrl) expect(allowedDocsUrl(entry.docsUrl)).toBe(true);
@@ -179,6 +217,10 @@ describe("validateCatalog", () => {
       (c) => void (c.harnesses[0]!.docsUrl = "https://evil.example/install.sh"),
       (c) => void c.harnesses[0]!.models.push(c.harnesses[0]!.models[0]!),
       (c) => void ((c.models as Record<string, unknown>)["anthropic/x"] = { name: 5 }),
+      // The app's search words: known tables of single lowercase words only.
+      (c) => void (c.searchWords = { efforts: { high: ["two words"] } }),
+      (c) => void (c.searchWords = { efforts: { high: ["HI"] } }),
+      (c) => void (c.searchWords = { guesses: {} } as never),
     ];
     for (const breakIt of cases) {
       const catalog = good();
@@ -205,6 +247,8 @@ describe("the checked-in catalog", () => {
       "cursor",
       "hermes",
       "deepseek",
+      "openclaw",
+      "kiro",
     ]);
     expect(harness(catalog, "claude").models.length).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(catalog))).toBeLessThan(MAX_CATALOG_BYTES);
@@ -225,6 +269,13 @@ describe("the checked-in catalog", () => {
     expect(gemini.models.every((model) => model.efforts === undefined && model.ref === `google/${model.id}`)).toBe(true);
   });
 
+  test("Gemini CLI lists Gemini 4 Neon, runs any Gemini API id, and carries its feed rules", () => {
+    const gemini = harness(bundledSnapshot(), "gemini");
+    expect(gemini.models.map((model) => model.id)).toContain("gemini-4-neon");
+    expect(gemini.runsAnyModel).toBe(true);
+    expect(gemini.feed?.sources[0]?.provider).toBe("google");
+  });
+
   // cx-jqkx: each aliased Claude family's newest model carries the alias Claude Code resolves to it
   // (Claude Code 2.1.295: opus, sonnet, haiku -> 5.5 and fable -> Fable 5.1, each checked with
   // `claude -p --model`; fable added by cx-uxeb).
@@ -233,8 +284,9 @@ describe("the checked-in catalog", () => {
     const aliased = Object.fromEntries(
       claude.models.flatMap((model) => (model.aliases ?? []).map((alias) => [alias, model.id])),
     );
+    // Fable 5.2 (feed 2026-11-19) leads Claude Code's own live list, so `fable` follows it.
     expect(aliased).toEqual({
-      fable: "claude-fable-5-1",
+      fable: "claude-fable-5-2",
       opus: "claude-opus-5-5",
       sonnet: "claude-sonnet-5-5",
       haiku: "claude-haiku-5-5",
@@ -273,6 +325,31 @@ describe("catalog pipeline", () => {
     expect(repo.versions).toHaveLength(1);
     // The seed is overrides.ts: the first version equals the projection of the repo file.
     expect(repo.versions[0]!.catalog).toEqual(JSON.parse(JSON.stringify(projectCatalog(feed, at("2026-10-07T00:00:00Z")))));
+  });
+
+  // acpmux reads no model feed itself (user 2026-12-06: "ensure we don't talk directly to models.dev but
+  // we talk to cmux.com which should wrap models.dev"), so a model the harness rules select reaches the
+  // pickers only through a publish: the next models.dev snapshot's publish must list it.
+  test("a model models.dev adds after a publish leads its family in the next publish", async () => {
+    const repo = seeded();
+    await ingestFeed(repo, feed, at("2026-10-07T00:00:00Z"));
+    await publishCatalog(repo, "cron");
+    const next = structuredClone(feed) as Record<string, { models: Record<string, Record<string, unknown>> }>;
+    next.anthropic!.models["claude-opus-9"] = {
+      id: "claude-opus-9", name: "Claude Opus 9", family: "claude-opus", release_date: "2026-10-07", tool_call: true,
+    };
+    expect((await ingestFeed(repo, next, at("2026-10-07T01:00:00Z"))).inserted).toBe(true);
+    expect(await publishCatalog(repo, "cron")).toMatchObject({ ok: true, published: true });
+    const claude = harness(repo.versions.at(-1)!.catalog as ModelCatalog, "claude");
+    expect(claude.models.map((model) => model.id)).toEqual([
+      "claude-opus-9",
+      "claude-opus-5-5",
+      "claude-opus-4-8",
+      "claude-sonnet-5",
+      "claude-haiku-4-5",
+    ]);
+    expect(claude.models[0]).toMatchObject({ ref: "anthropic/claude-opus-9", shortName: "Opus 9", family: "Opus", aliases: ["opus"] });
+    expect(claude.defaultModel).toBe("claude-opus-5-5");
   });
 
   test("an override row hides a model, another renames one, and a publish serves both", async () => {

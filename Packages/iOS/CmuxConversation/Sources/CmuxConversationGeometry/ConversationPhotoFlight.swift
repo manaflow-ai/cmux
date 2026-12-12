@@ -96,22 +96,37 @@ public enum ConversationPhotoViewerLayout {
     public static let buttonSize: CGFloat = 44
     public static let sideInset: CGFloat = 16
 
-    public static func closeFrame(_ style: Style, width: CGFloat, safeTop: CGFloat) -> CGRect {
+    /// `sides` is the viewer's own side safe-area insets (a Duo's vertical
+    /// system bar on one side, zero on a regular iPhone in portrait): the
+    /// chrome keeps its distances from the safe band's edges; the photo
+    /// itself stays full screen.
+    public static func closeFrame(_ style: Style, width: CGFloat, safeTop: CGFloat, sides: ConversationSideInsets = .zero) -> CGRect {
         switch style {
         case .quickLook26:
-            return CGRect(x: width - sideInset - buttonSize, y: safeTop, width: buttonSize, height: buttonSize)
+            return CGRect(x: width - sides.right - sideInset - buttonSize, y: safeTop, width: buttonSize, height: buttonSize)
         case .zoom27:
-            return CGRect(x: sideInset, y: safeTop + 4, width: buttonSize, height: buttonSize)
+            return CGRect(x: sides.left + sideInset, y: safeTop + 4, width: buttonSize, height: buttonSize)
         }
     }
 
-    public static func shareFrame(_ style: Style, width: CGFloat, safeTop: CGFloat, bottom: CGFloat) -> CGRect {
+    public static func shareFrame(_ style: Style, width: CGFloat, safeTop: CGFloat, bottom: CGFloat, sides: ConversationSideInsets = .zero) -> CGRect {
         switch style {
         case .quickLook26:
             // 48 pt, centered 52 pt above the bottom edge, 28 pt in.
-            return CGRect(x: width - 28 - 48, y: bottom - 52 - 24, width: 48, height: 48)
+            return CGRect(x: width - sides.right - 28 - 48, y: bottom - 52 - 24, width: 48, height: 48)
         case .zoom27:
-            return CGRect(x: width - sideInset - buttonSize, y: safeTop + 4, width: buttonSize, height: buttonSize)
+            return CGRect(x: width - sides.right - sideInset - buttonSize, y: safeTop + 4, width: buttonSize, height: buttonSize)
         }
+    }
+
+    /// iOS 26's centred "Photo" title, 76 pt clear of each side of the band.
+    public static func titleFrame(width: CGFloat, safeTop: CGFloat, sides: ConversationSideInsets = .zero) -> CGRect {
+        CGRect(x: sides.left + 76, y: safeTop, width: width - sides.left - sides.right - 152, height: 44)
+    }
+
+    /// iOS 26's Tapback/Reply capsule: 111 x 48 pt, 28 pt in from the band's
+    /// left edge, its centre 52 pt above the bottom.
+    public static func actionsFrame(bottom: CGFloat, sides: ConversationSideInsets = .zero) -> CGRect {
+        CGRect(x: sides.left + 28, y: bottom - 52 - 24, width: 111, height: 48)
     }
 }

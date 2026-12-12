@@ -1,13 +1,14 @@
 import AppKit
 @testable import CmuxNextDesign
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 import CmuxNextDesignTokens
 
 /// The glass mode pages draw and the theme that carries it (plans/cmux-next/glass-lens-DESIGN.md):
 /// the Debug choice `glass.lens` unless Reduce Transparency or Low Power Mode make it plain, sent as `glass`
 /// in the theme payload and set as `data-glass` by the bootstrap, which also defines the backdrop push.
-@MainActor @Suite struct GlassLensTests {
+@MainActor @Suite(.designSettingsHeld) struct GlassLensTests {
     /// Leo 2026-10-21: the lens is a toggle to see and feel; the palette flips it on and off.
     @Test func theToggleTurnsTheLensOnFromPlainAndOffFromEitherRefractingMode() {
         #expect(GlassLensMode.plain.lensToggled == .lens)
@@ -22,7 +23,8 @@ import CmuxNextDesignTokens
             #expect(mode.effective(reduceTransparency: true, lowPowerMode: false) == .plain)
             #expect(mode.effective(reduceTransparency: false, lowPowerMode: true) == .plain)
         }
-        #expect(GlassLensMode.lens.refracts && GlassLensMode.spectrum.refracts && !GlassLensMode.plain.refracts)
+        #expect(GlassLensMode.lens.refracts && GlassLensMode.spectrum.refracts && GlassLensMode.engine.refracts && !GlassLensMode.plain.refracts)
+        #expect(GlassLensMode.engine.lensToggled == .plain)
     }
 
     @Test func theCurrentModeReadsTheDebugChoiceAndBothSystemSwitches() {
@@ -54,6 +56,11 @@ import CmuxNextDesignTokens
     }
 
     @Test func thePayloadCarriesTheGlassMode() throws {
+        // The glass mode reaches pages only while Liquid Glass is on (off by default).
+        let design = DesignSettings.shared
+        let before = design.liquidGlass
+        defer { design.liquidGlass = before }
+        design.liquidGlass = true
         for mode in GlassLensMode.allCases {
             let json = WebTheme(.unresolved, glass: mode).payloadJSON
             let payload = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
@@ -64,7 +71,8 @@ import CmuxNextDesignTokens
 
     @Test func theBootstrapSetsDataGlassAndDefinesTheBackdropPush() {
         let script = WebTheme.bootstrapScript
-        #expect(script.contains("root.setAttribute('data-glass', payload.glass)"))
+        #expect(script.contains("root.setAttribute('data-glass', payload.glass === 'engine' ? 'lens' : payload.glass)"))
+        #expect(script.contains("root.setAttribute('data-glass-engine', '')"))
         #expect(script.contains("backdrop: function (partial)"))
         #expect(script.contains("window.cmuxBackdropState = next"))
         #expect(script.contains("Object.assign({}, window.cmuxBackdropState || {})"))

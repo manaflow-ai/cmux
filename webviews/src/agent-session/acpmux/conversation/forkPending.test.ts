@@ -1,6 +1,8 @@
 // l10n-allow-file: synthetic relay fixtures, not shipped UI.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { settleReact } from "../../../../test/support/domTeardown";
+import type { ModelSwitch } from "../model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -9,7 +11,8 @@ beforeAll(() => {
   scope.window = dom.window;
   scope.document = dom.window.document;
 });
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   for (const [key, previous] of saved) {
     if (previous.had) scope[key] = previous.value;
     else delete scope[key];
@@ -17,7 +20,7 @@ afterAll(() => {
   dom.window.close();
 });
 
-type Row = { id: string; kind: string; text?: string };
+type Row = { id: string; kind: string; text?: string; modelSwitch?: ModelSwitch };
 type Shown = { rows: Row[]; forkPending?: { since: number } };
 
 /// A client whose fork waits for `answer`, and every request it sent besides.
@@ -168,6 +171,196 @@ test("a fork's transcript names the chat its history above came from", async () 
       "Forked from release-fix. Everything above is from that chat.",
       "Forked from another chat. Everything above is from that chat.",
     ]);
+  } finally {
+    client.close();
+  }
+});
+
+// The model menu's switch onto another harness read "Forked from <chat>. This fork starts from the
+// chat's transcript." The person's switch (acpmux marks it `switch`) is one Switched models line with
+// each side's harness and model; an agent's fork onto another harness keeps Forked from.
+test("the person's model switch reads as one switched-models line, an agent's fork as forked from", async () => {
+  const { client, shown } = await forkingClient();
+  const internals = client as unknown as {
+    sessions: Record<string, unknown>[];
+    reduce(event: Record<string, unknown>): void;
+    snapshot(): void;
+  };
+  try {
+    internals.sessions = [{ sessionId: "chat-0", name: "release-fix", title: "Release asset step", harness: "claude" }];
+    const onto = (seq: number, extra: Record<string, unknown>) => ({
+      seq,
+      at: seq,
+      dir: "mux",
+      kind: "forked",
+      msg: {
+        parentId: "chat-0",
+        forkSeq: seq - 1,
+        from: "transcript",
+        fromHarness: "claude",
+        harness: "codex",
+        ...extra,
+      },
+    });
+    internals.reduce(onto(50, { switch: true, fromModel: "claude-opus-5-5" }));
+    internals.reduce(onto(51, {}));
+    internals.snapshot();
+    const switched = shown.rows.find((row) => row.id === "forked-from-50");
+    expect(switched?.modelSwitch).toEqual({
+      from: { harness: "claude", model: "claude-opus-5-5" },
+      to: { harness: "codex" },
+    });
+    expect(shown.rows.find((row) => row.id === "forked-from-51")?.modelSwitch).toBeUndefined();
+    expect(shown.rows.find((row) => row.id === "forked-from-51")?.text).toBe(
+      "Forked from release-fix. Everything above is from that chat.",
+    );
+  } finally {
+    client.close();
+  }
+});
+
+// A fork acpmux refuses is feedback on the click: a toast in the pane (toastSink), never a
+// transcript row (review of #37629, F1).
+test("a failed fork says so in a toast, not a transcript row", async () => {
+  const { client, shown, answers } = await forkingClient();
+  const toasts: [string, string | undefined][] = [];
+  client.toastSink = (text, kind) => toasts.push([text, kind]);
+  const warn = console.warn;
+  console.warn = () => undefined;
+  try {
+    const forked = client.fork("live", undefined, true);
+    await Promise.resolve();
+    answers[0]!.reject(new Error("the chat has no finished turn"));
+    expect(await forked).toBeUndefined();
+    expect(shown.rows.some((row) => row.kind === "notice")).toBe(false);
+    // Plain words, drawn as an error; acpmux's own text goes to the log (audit 2026-11-12).
+    const { translate } = await import("../i18n");
+    expect(toasts).toEqual([[translate("notice.forkFailed"), "error"]]);
+  } finally {
+    console.warn = warn;
+    client.close();
+  }
+});
+
+// A model switch in a started chat (Leo 2026-11-11: "if i switch to a different model in a chat, it
+// should just be able to seamlesly within the same pane do stuff and stop asking so much
+// nonsense"): the client forks the whole chat onto the picked harness and model, shows the pending
+// line while acpmux starts the target harness, and opens the fork in this pane; a refusal or Cancel
+// rejects, so the composer keeps the message.
+test("forkTo forks the chat live onto the picked harness and model, shows pending, and opens it here", async () => {
+  const { client, shown, answers, sent } = await forkingClient();
+  const opened: string[] = [];
+  (client as unknown as { select(id: string): Promise<string> }).select = async (id) => {
+    opened.push(id);
+    (client as unknown as { selectedSessionId: string }).selectedSessionId = id;
+    return id;
+  };
+  try {
+    const forked = client.forkTo({ harness: "codex", model: "gpt-6" });
+    await Promise.resolve();
+    expect(shown.forkPending?.since).toBeNumber();
+    expect(sent[0]).toEqual({
+      method: "acp.session.fork",
+      params: { sessionId: "chat-1", live: true, harness: "codex", model: "gpt-6", cancelToken: expect.any(String) },
+    });
+    answers[0]!.resolve({ sessionId: "fork-1" });
+    expect(await forked).toBe("fork-1");
+    expect(shown.forkPending).toBeUndefined();
+    expect(opened).toEqual(["fork-1"]);
+
+    const refused = client.forkTo({ harness: "claude" });
+    await Promise.resolve();
+    expect(shown.forkPending?.since).toBeNumber();
+    answers[1]!.reject(new Error("no ACP harness runs claude here"));
+    await expect(refused).rejects.toThrow("no ACP harness runs claude here");
+    expect(shown.forkPending).toBeUndefined();
+  } finally {
+    client.close();
+  }
+});
+
+test("Cancel on a pending model-switch fork rejects and takes the fork back", async () => {
+  const { client, shown, answers, sent } = await forkingClient();
+  try {
+    const forked = client.forkTo({ harness: "codex", model: "gpt-6" });
+    await Promise.resolve();
+    expect(shown.forkPending?.since).toBeNumber();
+    const token = sent[0]!.params.cancelToken;
+    expect(token).toBeString();
+    client.cancelFork();
+    expect(shown.forkPending).toBeUndefined();
+    const stop = sent.filter((call) => call.method === "_acpmux/kill");
+    expect(stop.map((call) => call.params)).toEqual([{ sessionId: "chat-1", cancelFork: true, cancelToken: token }]);
+    answers[0]!.resolve({ sessionId: "fork-1" });
+    await expect(forked).rejects.toThrow("fork cancelled");
+    const kill = sent.filter((call) => call.method === "_acpmux/kill").at(-1);
+    expect(kill?.params).toEqual({ sessionId: "fork-1", purge: true, cancelFork: true });
+  } finally {
+    client.close();
+  }
+});
+
+test("forkTo hands the fork's history tail to this page before selecting it", async () => {
+  const { client, answers } = await forkingClient();
+  const { keptTail } = await import("../tailCache");
+  const internals = client as unknown as {
+    events: { seq: number; at: number; dir: string; kind: string; msg: Record<string, unknown> }[];
+    historyExhausted: boolean;
+    attachedGeneration: number;
+    selectionGeneration: number;
+    selectedSessionId?: string;
+    select(id: string): Promise<string>;
+  };
+  internals.events = [
+    { seq: 1, at: 1000, dir: "in", kind: "user_message", msg: { text: "hello" } },
+    { seq: 2, at: 1001, dir: "mux", kind: "turn_result", msg: { status: "completed" } },
+  ];
+  internals.historyExhausted = true;
+  internals.attachedGeneration = internals.selectionGeneration;
+  let tailAtSelect: ReturnType<typeof keptTail>;
+  internals.select = async (id) => {
+    tailAtSelect = keptTail(id);
+    internals.selectedSessionId = id;
+    return id;
+  };
+  try {
+    const forked = client.forkTo({ harness: "codex", model: "gpt-6" });
+    await Promise.resolve();
+    answers[0]!.resolve({
+      sessionId: "fork-tail-1",
+      _meta: { acpmux: { forkSeq: 2, lastSeq: 3, createdAt: 2000, harness: "codex", model: "gpt-6" } },
+    });
+    expect(await forked).toBe("fork-tail-1");
+    expect(tailAtSelect?.events.map((e) => e.seq)).toEqual([1, 2]);
+    expect(tailAtSelect?.forkedThrough).toBe(2);
+    expect(tailAtSelect?.summary?.harness).toBe("codex");
+  } finally {
+    client.close();
+  }
+});
+
+// A fork acpmux made is never dropped (fork-hammer, air-blue NIGHTLY 2026-11-22: Fork Conversation
+// to New Tab made `fh-claude-gui-img-fork` and opened no tab): a fork for its own tab opens even when
+// the page reselected meanwhile, and one that would open in this pane after another chat was opened
+// is taken back, never left as a chat nobody sees.
+test("a fork answered after the page reselected opens its own tab, or is taken back", async () => {
+  const { client, answers, sent } = await forkingClient();
+  const internals = client as unknown as { selectionGeneration: number };
+  try {
+    const own = client.fork("live", undefined, true);
+    await Promise.resolve();
+    internals.selectionGeneration += 1;
+    answers[0]!.resolve({ sessionId: "fork-1" });
+    expect(await own).toBe("fork-1");
+    expect(sent.some((call) => call.method === "_acpmux/kill")).toBe(false);
+
+    const here = client.fork(7);
+    await Promise.resolve();
+    internals.selectionGeneration += 1;
+    answers[1]!.resolve({ sessionId: "fork-2" });
+    expect(await here).toBeUndefined();
+    const kill = sent.filter((call) => call.method === "_acpmux/kill").at(-1);
+    expect(kill?.params).toEqual({ sessionId: "fork-2", purge: true, cancelFork: true });
   } finally {
     client.close();
   }

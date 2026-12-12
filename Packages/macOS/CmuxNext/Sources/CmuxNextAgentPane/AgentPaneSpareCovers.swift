@@ -11,24 +11,29 @@ public final class AgentPaneSpareCovers {
     public init() {}
 
     /// Captures `view`'s cover once it painted, while `parked(view)` holds; a late capture of the page replaces it.
-    public func capture(_ view: AgentPaneView, parked: @escaping @MainActor (AgentPaneView) -> Bool) {
+    /// `stale`: the page's content may have changed since its cover (a chat list answer while it is parked, a capture
+    /// of it that ended): its owner takes the cover again when it sees fit (the pool: in a turn at rest, at most
+    /// once per content settle, however often chats stream). Nil: taken again at once, here.
+    public func capture(_ view: AgentPaneView, parked: @escaping @MainActor (AgentPaneView) -> Bool,
+                        stale: (@MainActor (AgentPaneView) -> Void)? = nil, completion: @escaping @MainActor () -> Void = {}) {
         let id = ObjectIdentifier(view)
         guard parked(view) else { return }
         view.redraw.newTabFrameCaptureChanged = { [weak self, weak view] capturing in
             guard let self, let view, parked(view) else { return }
             // A late chats.page answer invalidates the first cover: the replacement capture follows.
-            if capturing { generations[id, default: 0] &+= 1 } else { capture(view, parked: parked) }
+            if capturing { generations[id, default: 0] &+= 1 } else if let stale { stale(view) } else { capture(view, parked: parked, completion: completion) }
         }
         guard !view.redraw.givesNewTabFrame else { return }
         generations[id, default: 0] &+= 1
         let generation = generations[id]
-        // The offscreen parking view keeps the page out of sight while it renders: it stays visible, so its renderer
-        // stays warm (hidden, the next handout would be cold again).
+        // The offscreen parking view keeps the page out of sight while it renders: not hidden, it draws there until
+        // it painted at its parked size and while its cover is taken (`PageWebView+AwayDrawing`), so the next
+        // handout shows a page already drawn; between those it reports hidden to Chromium, as a background tab.
         view.isHidden = false
         let appearance = view.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         view.model.whenPainted { [weak self, weak view] in
             guard let self, let view, generations[id] == generation, parked(view) else { return }
-            view.redraw.rememberFrame(of: view, appearance: appearance) {}
+            view.redraw.rememberFrame(of: view, appearance: appearance, completion: completion)
         }
     }
 

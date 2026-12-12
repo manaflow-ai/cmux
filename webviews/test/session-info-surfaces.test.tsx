@@ -11,34 +11,33 @@ import { readFileSync } from "node:fs";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { setChatDisplay } from "../src/agent-session/acpmux/chatDisplay";
-import { transcriptColumn } from "../src/agent-session/acpmux/model";
-import { ChatHeaderTools } from "../src/agent-session/acpmux/header/ChatHeaderTools";
-import { setHeaderState } from "../src/agent-session/acpmux/header/headerState";
-import { SessionInfoPanel } from "../src/agent-session/acpmux/session-info/SessionInfo";
-import {
-  FLOAT_MARGIN,
-  pushedWidth,
-  pushedRoom,
-  sessionInfoFits,
-  sessionInfoShown,
-  sessionInfoStage,
-  paneRoom,
-} from "../src/agent-session/acpmux/session-info/sessionInfoModel";
-import { useSessionInfo } from "../src/agent-session/acpmux/session-info/useSessionInfo";
-import { setNativeHost } from "../src/agent-session/acpmux/native";
-import { setNativeSessionInfoHost } from "../src/agent-session/acpmux/session-info/native/host";
-import {
-  sessionInfoState,
-  resetSessionInfoState,
-  setSessionInfoOpen,
-} from "../src/agent-session/acpmux/session-info/sessionInfoState";
-import { openPicker } from "../src/agent-session/acpmux/pickerOpeners";
-import {
-  ARTIFACT_COVERS_PANE,
-  useArtifactCoversPane,
-} from "../src/agent-session/acpmux/conversation/artifactPanelModel";
-import { chat } from "../src/gallery/fixtures/acpmux";
+import { loadNativeSessionInfo } from "../src/agent-session/acpmux/session-info/native/nativeSessionInfoLoader";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { setChatDisplay } = await importWithDom(() => import("../src/agent-session/acpmux/chatDisplay"));
+const { transcriptColumn } = await importWithDom(() => import("../src/agent-session/acpmux/model"));
+const { ChatHeaderTools } = await importWithDom(() => import("../src/agent-session/acpmux/header/ChatHeaderTools"));
+const { setHeaderState } = await importWithDom(() => import("../src/agent-session/acpmux/header/headerState"));
+const { SessionInfoPanel } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/SessionInfo"));
+const { FLOAT_MARGIN, pushedWidth, pushedRoom, sessionInfoFits, sessionInfoShown, sessionInfoStage, paneRoom } =
+  await importWithDom(() => import("../src/agent-session/acpmux/session-info/sessionInfoModel"));
+const { useSessionInfo } = await importWithDom(() => import("../src/agent-session/acpmux/session-info/useSessionInfo"));
+const { setNativeHost } = await importWithDom(() => import("../src/agent-session/acpmux/native"));
+const { setNativeSessionInfoHost } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/native/host"),
+);
+const { sessionInfoState, resetSessionInfoState, setSessionInfoOpen } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoState"),
+);
+const { openPicker } = await importWithDom(() => import("../src/agent-session/acpmux/pickerOpeners"));
+const { ARTIFACT_COVERS_PANE, useArtifactCoversPane } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/artifactPanelModel"),
+);
+const { chat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { SESSION_INFO, SESSION_INFO_TOGGLE } = await importWithDom(
+  () => import("../src/agent-session/acpmux/session-info/sessionInfoSelectors"),
+);
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -81,6 +80,7 @@ afterEach(async () => {
   root = undefined;
   resetSessionInfoState();
   setHeaderState({ inspector: false });
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -133,9 +133,8 @@ function Pane({ initiallyCovered }: { initiallyCovered: boolean }) {
   );
 }
 
-const panel = (container: HTMLElement) => container.querySelector("aside.acpmux-session-info");
-const toggle = (container: HTMLElement) =>
-  container.querySelector<HTMLButtonElement>("button.acpmux-session-info-toggle")!;
+const panel = (container: HTMLElement) => container.querySelector(SESSION_INFO);
+const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>(SESSION_INFO_TOGGLE)!;
 
 async function mount(covered: boolean) {
   uncovered = 0;
@@ -249,7 +248,7 @@ test("floating beside a side panel, the card's right edge is the chat's", async 
       </SessionInfoPanel>,
     );
   });
-  const aside = container.querySelector<HTMLElement>("aside.acpmux-session-info")!;
+  const aside = container.querySelector<HTMLElement>(SESSION_INFO)!;
   expect(aside.style.getPropertyValue("--acpmux-session-info-side")).toBe("736px");
   const css = readFileSync(
     new URL("../src/agent-session/acpmux/session-info/sessionInfo.css", import.meta.url),
@@ -384,7 +383,9 @@ async function mountFolderPane(width: number, opened: string[], height = 0) {
 }
 
 const projectRow = (container: HTMLElement) =>
-  container.querySelector<HTMLButtonElement>('ul[data-section="environment"] button.acpmux-session-info-row')!;
+  container.querySelector<HTMLButtonElement>(
+    `ul[data-section="environment"] button.acpmux-session-info-row[title="${snapshot.summary!.cwd!}"]`,
+  )!;
 
 test("over the chat, a project click opens its Files tab and the panel steps aside, still open", async () => {
   const opened: string[] = [];
@@ -509,6 +510,8 @@ for (const width of [370, 528, 740, 1100, 1200, 1420]) {
       return {};
     });
     setNativeSessionInfoHost(true);
+    // The App-drawn panel is its own chunk (LazyNativeSessionInfo.tsx): in before the pane mounts, as the host event makes it.
+    await loadNativeSessionInfo();
     try {
       const opened: string[] = [];
       const container = await mountFolderPane(width, opened, 960);

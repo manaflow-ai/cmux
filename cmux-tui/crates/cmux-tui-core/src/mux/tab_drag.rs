@@ -16,7 +16,9 @@ use super::*;
 use crate::layout::DEFAULT_VIEWPORT_PANE_WIDTH;
 use crate::model::{ColumnDock, DockEdge, LayoutColumn, LayoutUndoTabRestore};
 use cmux_json::JsonSet as _;
-use cmux_layout_reducer::{Edge, LayoutOpKind, NewTab, TabContent};
+use cmux_layout_reducer::{Edge, LayoutOpKind};
+
+mod sizing;
 
 /// The fresh tab a split of a pane's only tab leaves there (`respawn`,
 /// `tab-split-respawn-v1`): the moved tab's kind, never a copy of its state.
@@ -98,7 +100,7 @@ impl TabDropEdge {
     }
 
     /// Split direction, and whether the new pane goes before the target.
-    fn split(self) -> (SplitDir, bool) {
+    pub(crate) fn split(self) -> (SplitDir, bool) {
         match self {
             Self::Left => (SplitDir::Right, true),
             Self::Right => (SplitDir::Right, false),
@@ -123,6 +125,7 @@ pub enum TabDragDestination {
         ratio: Option<f32>,
         keep_focus: bool,
         around: Option<SplitId>,
+        sizing: Option<crate::SplitSizingPolicy>,
     },
     /// A new strip column on `pane`'s screen after `after_column` (default:
     /// last), `width` a viewport fraction, pinned to an edge with `dock` (a
@@ -188,7 +191,7 @@ impl TabDragDestination {
 
     fn fingerprint(self) -> Value {
         match self {
-            Self::Split { pane, edge, ratio, keep_focus, around } => {
+            Self::Split { pane, edge, ratio, keep_focus, around, sizing } => {
                 let mut fingerprint = serde_json::json!({
                     "kind": "split",
                     "pane": pane,
@@ -201,6 +204,12 @@ impl TabDragDestination {
                 }
                 if let Some(around) = around {
                     fingerprint.set("around", serde_json::json!(around));
+                }
+                if let Some(sizing) = sizing {
+                    fingerprint.set(
+                        crate::state::layout_sizing::SPLIT_SIZING_FIELD,
+                        serde_json::json!(sizing),
+                    );
                 }
                 fingerprint
             }
@@ -263,164 +272,6 @@ impl TabDragIds {
 }
 
 impl Mux {
-    /// Move a tab into a new split beside `pane`: one atomic, undoable (on
-    /// the same screen) command for a drop on a pane edge. `keep_focus`
-    /// leaves the focused pane focused (`tab-split-keep-focus-v1`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn move_tab_to_split_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: TabDropEdge,
-        ratio: Option<f32>,
-        keep_focus: bool,
-        transaction: Option<String>,
-    ) -> anyhow::Result<TabDragOutcome> {
-        validate_split_ratio(ratio)?;
-        self.commit_tab_drag(
-            actor,
-            surface,
-            TabDragDestination::Split { pane, edge, ratio, keep_focus, around: None },
-            transaction,
-        )
-    }
-
-    /// [`Self::move_tab_to_split_as`] around the whole split `around` whose
-    /// edge leaf beside the new pane is `pane` (a closed pane reopened beside
-    /// the sibling split it left); off `pane` alone when `around` is None or
-    /// no longer such a split.
-    pub(crate) fn move_tab_to_split_around_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: TabDropEdge,
-        ratio: Option<f32>,
-        around: Option<SplitId>,
-    ) -> anyhow::Result<TabDragOutcome> {
-        validate_split_ratio(ratio)?;
-        self.commit_tab_drag(
-            actor,
-            surface,
-            TabDragDestination::Split { pane, edge, ratio, keep_focus: false, around },
-            None,
-        )
-    }
-
-    /// `move-tab-to-split` with `respawn`: split the tab's own pane, which
-    /// holds only that tab, and leave a fresh tab of the given kind in it.
-    ///
-    /// The layout reducer validates the whole op first (moved plus created
-    /// tab, I1-I3). The fresh tab is created first, so the pane never
-    /// empties; the split then commits with the client transaction only while
-    /// the pane holds exactly the dragged and the fresh tab. A failed split
-    /// closes the fresh tab again; a daemon that dies between the two commits
-    /// keeps both tabs, so no tab is lost.
-    #[allow(clippy::too_many_arguments)]
-    pub fn move_tab_to_split_respawning_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: TabDropEdge,
-        ratio: Option<f32>,
-        respawn: SplitRespawn,
-        transaction: Option<String>,
-    ) -> anyhow::Result<TabDragOutcome> {
-        validate_split_ratio(ratio)?;
-        let model = {
-            let state = self.state.lock().unwrap();
-            anyhow::ensure!(
-                state.panes.get(&pane).is_some_and(|candidate| candidate.tabs == [surface]),
-                "bad request: respawn applies only to a split of the pane's only tab"
-            );
-            layout_invariants::project(&state)
-        };
-        // Ids the model has never used stand in for the pane and tab the
-        // live commits create.
-        let kind = LayoutOpKind::MoveTabToSplit {
-            tab: surface,
-            pane,
-            edge: edge.into(),
-            new_pane: u64::MAX,
-            respawn: Some(NewTab {
-                tab: u64::MAX - 1,
-                content: TabContent { runtime: u64::MAX, terminal: None, dead: false },
-            }),
-        };
-        layout_invariants::model_result("tab.drag", &model, &kind)?;
-        let destination =
-            TabDragDestination::Split { pane, edge, ratio, keep_focus: false, around: None };
-        self.commit_tab_drag_respawning(
-            actor,
-            surface,
-            pane,
-            destination,
-            respawn,
-            None,
-            transaction,
-        )
-    }
-
-    /// `move-tab-to-column` with `respawn` (`tab-column-respawn-v1`): move a
-    /// pane's only tab into a new (optionally docked) column and leave a fresh
-    /// tab in its pane, guarded like [`Self::move_tab_to_split_respawning_as`].
-    /// Docking a screen's only tab uses it, so the strip keeps a column.
-    pub fn move_tab_to_column_respawning_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        surface: SurfaceId,
-        destination: ColumnMove,
-        respawn: SplitRespawn,
-        transaction: Option<String>,
-    ) -> anyhow::Result<TabDragOutcome> {
-        self.move_tab_to_column_respawning_keyed_as(
-            actor,
-            surface,
-            destination,
-            respawn,
-            None,
-            transaction,
-        )
-    }
-
-    /// [`Self::move_tab_to_column_respawning_as`] whose new column's pane takes the caller-minted
-    /// public id `pane_id` (`tab-column-client-pane-v1`), so a client showing the dock before the
-    /// reply sees the daemon's pane replace its provisional one by id.
-    pub fn move_tab_to_column_respawning_keyed_as(
-        self: &Arc<Self>,
-        actor: &Actor,
-        surface: SurfaceId,
-        destination: ColumnMove,
-        respawn: SplitRespawn,
-        pane_id: Option<PanePublicId>,
-        transaction: Option<String>,
-    ) -> anyhow::Result<TabDragOutcome> {
-        let ColumnMove { pane, after_column, width, dock } = destination;
-        let width = validated_column_width(width)?;
-        let source = self.with_state(|state| state.pane_of(surface));
-        let source = source.context("tab has no pane")?;
-        self.with_state(|state| {
-            anyhow::ensure!(
-                state.panes.get(&source).is_some_and(|candidate| candidate.tabs == [surface]),
-                "bad request: respawn applies only to a pane's only tab"
-            );
-            Ok(())
-        })?;
-        let destination =
-            TabDragDestination::Column { pane, after_column, width, dock, keep_focus: false };
-        self.commit_tab_drag_respawning(
-            actor,
-            surface,
-            source,
-            destination,
-            respawn,
-            pane_id,
-            transaction,
-        )
-    }
-
     /// Creates the fresh tab in `source` first (the pane never empties), then
     /// commits while `source` holds exactly the fresh and the dragged tab. A
     /// failed drag closes the fresh tab again.
@@ -459,6 +310,7 @@ impl Mux {
             transaction,
             Some(guard),
             pane_id,
+            None,
         ) {
             Ok(outcome) => Ok(outcome),
             Err(error) => {
@@ -516,21 +368,13 @@ impl Mux {
             transaction,
             None,
             pane_id,
+            None,
         )
     }
 
-    fn commit_tab_drag(
-        self: &Arc<Self>,
-        actor: &Actor,
-        surface: SurfaceId,
-        destination: TabDragDestination,
-        transaction: Option<String>,
-    ) -> anyhow::Result<TabDragOutcome> {
-        self.commit_tab_drag_guarded(actor, surface, destination, transaction, None)
-    }
-
-    /// [`Self::commit_tab_drag`], refused (before anything changes) unless
-    /// `guard`'s pane holds exactly its tabs when the commit runs.
+    /// [`Self::commit_tab_drag_keyed`] under a daemon-minted pane id, refused (before anything
+    /// changes) unless `guard`'s pane holds exactly its tabs when the commit runs.
+    #[cfg(test)]
     fn commit_tab_drag_guarded(
         self: &Arc<Self>,
         actor: &Actor,
@@ -539,11 +383,12 @@ impl Mux {
         transaction: Option<String>,
         guard: Option<SourceGuard>,
     ) -> anyhow::Result<TabDragOutcome> {
-        self.commit_tab_drag_keyed(actor, surface, destination, transaction, guard, None)
+        self.commit_tab_drag_keyed(actor, surface, destination, transaction, guard, None, None)
     }
 
     /// [`Self::commit_tab_drag_guarded`] whose new pane takes the caller-minted public id
     /// `pane_id`, refused with `pane_id_exists` when a live or deleted resource has it.
+    #[allow(clippy::too_many_arguments)]
     fn commit_tab_drag_keyed(
         self: &Arc<Self>,
         actor: &Actor,
@@ -552,6 +397,7 @@ impl Mux {
         transaction: Option<String>,
         guard: Option<SourceGuard>,
         pane_id: Option<PanePublicId>,
+        reopen_chain: Option<crate::state::closed_pane_chain::ReopenChainPlan>,
     ) -> anyhow::Result<TabDragOutcome> {
         let keyed = pane_id.is_some();
         let ids = TabDragIds::reserve_keyed(self, pane_id)?;
@@ -581,8 +427,15 @@ impl Mux {
                     )?;
                 }
                 let mut projected = state.clone();
-                let outcome =
-                    apply_tab_drag(&mux, &mut projected, surface, destination, &ids, true)?;
+                let outcome = apply_tab_drag(
+                    &mux,
+                    &mut projected,
+                    surface,
+                    destination,
+                    &ids,
+                    true,
+                    reopen_chain.as_ref(),
+                )?;
                 let source_key = state
                     .pane_of(surface)
                     .and_then(|pane| state.screen_of(pane))
@@ -597,12 +450,14 @@ impl Mux {
                     .get(&surface)
                     .cloned()
                     .context("dragged tab has no public identity")?;
-                let mut projection = mux.resource_effect_projection_locked(
+                let mut projection = mux.changed_state_projection_locked(
                     registry,
+                    state,
                     &mut projected,
                     serde_json::json!({"tab": tab_id, "pane": ids.pane_public}),
                 )?;
-                if source_key.as_deref() != Some(target_key.as_str())
+                let moved_between_workspaces = source_key.as_deref() != Some(target_key.as_str());
+                if moved_between_workspaces
                     && let Some(terminal) = projected
                         .surfaces
                         .get(&surface)
@@ -610,13 +465,8 @@ impl Mux {
                 {
                     retarget_terminal_workspace(&mut projection.patch, terminal, &target_key);
                 }
-                committed = Some((outcome, target_key));
-                let plan = ResourceMutationPlan::replacing(
-                    projection.patch,
-                    projection.result,
-                    projection.changes,
-                    projected,
-                );
+                committed = Some((outcome, target_key, moved_between_workspaces));
+                let plan = resource_effects::replacing_projection_plan(projection, projected);
                 // The reducer models no pins, so it has no op for a pane's only tab
                 // becoming a lone pinned column (`pinned-dock-alone-v1`); the I1-I3
                 // checks of the live result still run.
@@ -627,7 +477,11 @@ impl Mux {
                 })
             },
         )?;
-        let (outcome, target_key) = committed.context("tab drag committed no outcome")?;
+        let (outcome, target_key, moved_between_workspaces) =
+            committed.context("tab drag committed no outcome")?;
+        if moved_between_workspaces {
+            self.refresh_terminal_size_policy(surface);
+        }
         if commit.replayed {
             return Ok(outcome);
         }
@@ -695,7 +549,7 @@ impl Mux {
         surface: SurfaceId,
         transaction: Option<Arc<str>>,
     ) {
-        let mut decorations = self.tree_decorations();
+        let mut decorations = self.tab_tree_decorations(&[surface]);
         #[cfg(test)]
         if let Some(hook) =
             self.tab_changed_after_decorations.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -766,7 +620,7 @@ impl KeptFocus {
         {
             target.active_screen = index;
         }
-        target.screens[screen].active_pane = self.pane;
+        target.screens[screen].set_active_pane(self.pane);
         if let Some(active) = active {
             state.active_workspace = active;
         }
@@ -791,6 +645,7 @@ pub(crate) fn apply_tab_drag(
     destination: TabDragDestination,
     ids: &TabDragIds,
     record_undo: bool,
+    reopen_chain: Option<&crate::state::closed_pane_chain::ReopenChainPlan>,
 ) -> anyhow::Result<TabDragOutcome> {
     let target_pane = destination.pane();
     let source_pane =
@@ -824,48 +679,25 @@ pub(crate) fn apply_tab_drag(
     .then(|| KeptFocus::read(state, target_wi, target_si));
     let before = state.workspaces[target_wi].screens[target_si].layout_snapshot();
     {
+        let pane_ids = &state.resource_indexes.pane_ids;
         let screen = &mut state.workspaces[target_wi].screens[target_si];
         match destination {
-            TabDragDestination::Split { edge, ratio, around, .. } => {
+            TabDragDestination::Split { edge, ratio, around, sizing, .. } => {
                 let (dir, before_target) = edge.split();
-                let in_column = screen.layout_columns_active();
-                let (root, around) = if in_column {
-                    let column = screen
-                        .layout_column_for_pane_mut(target_pane)
-                        .context("target pane has no viewport column")?;
-                    column.creation_order_auto_layout = None;
-                    // A row's chain split is no subtree to wrap (rows-v1).
-                    let around = around.filter(|split| !column.is_row_split(*split));
-                    (&mut column.root, around)
-                } else {
-                    (&mut screen.root, around)
-                };
-                // Around a whole split, the new pane is already on its side.
-                let wrapped = around.is_some_and(|split| {
-                    root.split_around(split, target_pane, ids.split, dir, ids.pane, before_target)
-                });
-                anyhow::ensure!(
-                    wrapped || root.split_leaf(target_pane, ids.split, dir, ids.pane),
-                    "target pane disappeared from its layout"
-                );
-                if before_target && !wrapped {
-                    anyhow::ensure!(
-                        root.swap_leaves(target_pane, ids.pane),
-                        "new split leaves could not be ordered"
-                    );
-                }
-                if let Some(ratio) = ratio {
-                    let split_ratio = if before_target { ratio } else { 1.0 - ratio };
-                    anyhow::ensure!(
-                        root.set_split_ratio(ids.split, split_ratio),
-                        "new split ratio could not be applied"
-                    );
-                }
-                if in_column {
-                    screen.sync_layout_column_projection();
-                } else {
-                    screen.creation_order_auto_layout = None;
-                }
+                crate::state::closed_pane_chain::apply_split_in_screen(
+                    screen,
+                    target_pane,
+                    around,
+                    ids.split,
+                    ids.pane,
+                    dir,
+                    before_target,
+                    ratio,
+                    false,
+                    reopen_chain,
+                    sizing,
+                    pane_ids,
+                )?;
             }
             TabDragDestination::Column { after_column, width, dock, .. } => {
                 let anchor = match after_column {
@@ -911,10 +743,34 @@ pub(crate) fn apply_tab_drag(
         active_at: if kept_focus.is_some() { 0 } else { mux.next_active_at() },
         focused_at: 0,
     });
+    let before_source_screen = (source_tabs == 1)
+        .then(|| {
+            state
+                .workspaces
+                .get(source_location.0)
+                .and_then(|w| w.screens.get(source_location.1))
+                .cloned()
+        })
+        .flatten();
     let (moved, _) = move_tab_in_state(mux, state, surface, ids.pane, 0);
     anyhow::ensure!(moved, "tab could not be moved into its new pane");
     let (target_wi, target_si) =
         screen_location(state, target_screen).context("drag destination screen disappeared")?;
+    if let TabDragDestination::Split {
+        edge,
+        ratio: None,
+        sizing: Some(crate::SplitSizingPolicy::Even),
+        ..
+    } = destination
+    {
+        crate::state::layout_sizing::re_equalize_after_tab_drag_collapse(
+            state,
+            before_source_screen.as_ref(),
+            target_screen,
+            ids.pane,
+            edge.split().0,
+        );
+    }
     match kept_focus {
         Some(kept) if kept.restore(state, target_wi, target_si) => {}
         _ => stamp_pane_focus(mux, state, ids.pane),

@@ -13,20 +13,25 @@ name: cmux NEXT Stable
 #
 # Gates, all on the candidate's exact nightly-next commit or on the signed stable DMG itself:
 #   crash-class   the cmux-next-crash-class.yml rules on the whole tree (Linux)
-#   perf-budgets  scripts/cmux-next/perf-budgets.py --gate (split-spring.sh --suite=budgets) on an
+#   perf-budgets-fleet (named perf-budgets: its check run, Slack lane and summary)
+#                 scripts/cmux-next/perf-budgets.py --gate (split-spring.sh --suite=budgets) on an
 #                 exclusive macOS 27 M4 Pro measure worker, against apple-m4-pro-macos27's baseline.
-#                 A measured regression blocks; no verdict (no idle worker in 3 h, a host fault) warns.
+#                 A measured regression blocks, and so does no verdict (no idle worker in 3 h, three
+#                 host faults): stable ships only a measured build. The next run re-attaches to the step.
 # Not a gate: CmuxNext's unit suites. Stable gates on the behavior people use (the UI journey on the
 # signed app, crash classes, perf, soak), not on every unit test of the commit (Aziz 2026-11-03).
 #   smoke-27      UI tests of the signed stable app on an owned M4 Pro mini, macOS 27: fresh-home
-#                 launch, then a first session (terminal echo, split, Chromium and WebKit pages,
-#                 palette, Settings, sidebar, close, Home, quit), scripts/ci/stable_next_ui_journey.py
+#                 launch, then a first session (terminal echo, split, Chromium and WebKit pages, a
+#                 Markdown file and the diff viewer rendering content, palette, Settings, sidebar,
+#                 close, Home, quit), scripts/ci/stable_next_ui_journey.py
 #   smoke-26      the same UI tests on Blacksmith macOS 26 (the basic sanity on 26)
 #   soak          the build is still on the cmux NEXT feed, was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
 # Runners (no M6 mini; every owned macOS job also refuses an M6 chip at its first step):
-#   perf-budgets  attempt 1: glaeda-gui-std (owned M4 Pro, a fleet client) submits the exclusive
-#                 measurement; a re-run lands on Blacksmith, where cmux-ci is missing, and fails closed.
+#   perf-budgets-fleet
+#                 mac-gateway (the controller-reaching submitter, as every `cmux-ci run` caller) submits
+#                 the exclusive measurement; the measuring host is the step's labels' M4 Pro, never this runner,
+#                 so this runner's chip does not matter (mac-gui, which #61222 gave it, also takes M6 minis).
 #   smoke-27      attempt 1: glaeda-gui-std (the owned M4 Pro GUI pool with a console session that
 #                 cmux-next's own UI suites use); a re-run takes Blacksmith, where its macOS 27 check
 #                 fails it. ci-owned-pool-rescue does not watch this workflow (main lists it unrescued):
@@ -37,10 +42,16 @@ name: cmux NEXT Stable
 #   smoke-26      Blacksmith macOS 26
 # The std side lane (CI_SIDE_LANE_RUNNER) is not used: PR side lanes fill it (54 queued on 2026-10-31).
 #
-# This workflow adds no job to any push, pull request or nightly run (repo rule: no new gates there).
+# This workflow adds no job to any push, pull request or nightly run. The 2026-10-23 no-new-CI rule, since
+# lifted, kept it off them; Lawrence's perf decision (no perf run blocks or slows a push, a pull request merge
+# or a nightly; perf-lead.md F9), which still stands, keeps its perf-budgets --gate step off them.
 # It runs only on its schedule, a dispatch, or a push to the stable-next-dry-run branch. A dry run
 # (mode dry-run, or that branch) plans, runs every gate, re-signs ad hoc and smokes the result, and
 # publishes nothing; it needs no secret.
+#
+# Updates: Slack, never a GitHub issue. A publish run posts one message to vars.STABLE_NEXT_SLACK_CHANNEL,
+# answers in its thread as each gate ends (why it failed), and edits it to shipped or blocked
+# (scripts/ci/stable_next_slack.py; secret STABLE_NEXT_SLACK_BOT_TOKEN in release-next).
 #
 # Undo: stable-next-rollback.yml (bad_build / to_build), on nightly-next.
 # A schedule and a dispatch register only from the default branch, so this file is on main too;
@@ -76,7 +87,15 @@ permissions: {}
 # publish run at a time, and every feed write (publish, rollback) is a compare-and-swap on R2.
 
 env:
-  NEXT_FEED_BASE: https://files-next.cmux.com/nightly-next/next
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # The nightly-next track's one feed (nightly.yml NIGHTLY_NEXT_FEED_BASE): since 2026-11-05 every
+  # build ships as cmux NIGHTLY there (hq#7156), with its notes in notes/. The retired cmux NEXT
+  # feed in next/ gets no builds; reading it re-tested its last build every night (11-06 to 11-10).
+  NEXT_FEED_BASE: https://files-next.cmux.com/nightly-next
+  # The canary verdicts and pulled.json stay in the retired feed's folder (nightly.yml
+  # NIGHTLY_NEXT_VERDICTS_BASE), where the app reads them.
+  NEXT_VERDICTS_BASE: https://files-next.cmux.com/nightly-next/next
   # The path keeps /nightly-next/: UpdateFeedResolver classifies the feed by it.
   STABLE_FEED_BASE: https://files-next.cmux.com/nightly-next/stable
   STABLE_APPCAST: appcast-arm64.xml
@@ -87,26 +106,43 @@ env:
   # The same pinned key as nightly.yml: stable ships the nightly's bits with their SUPublicEDKey.
   NIGHTLY_NEXT_SPARKLE_PUBLIC_KEY: IOPItMLjtc4NsROTNZ6a/jsUW+C4fcicl6SNjVVvzRM=
   MODE: ${{ github.event_name == 'push' && 'dry-run' || inputs.mode || 'publish' }}
-  STABLE_XCODE_APP: /Applications/Xcode_26.6.app
+  STABLE_XCODE_APP: /Applications/Xcode_27.2.app
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: stable-next
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # main's copy, every hour of the night: dispatch one publish run on nightly-next.
   tick:
     if: github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_2 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       actions: write
       contents: read
+    needs: ci-infra-overlay
     steps:
       # The tooling comes from nightly-next, where the publish run runs.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: nightly-next
           persist-credentials: false
-          sparse-checkout: scripts/ci/stable_next.py
+          sparse-checkout: |
+            scripts/ci/stable_next.py
+            scripts/ci/deadline_http.py
+            .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Is this the night window
         id: window
         run: |
@@ -154,7 +190,7 @@ jobs:
           echo "tonight's runs since $NIGHT_START: $runs"
           if [ "$active" -gt 0 ]; then echo "a stable run is already queued or running"; exit 0; fi
           if [ "$failed" -ge 3 ]; then
-            echo "::warning title=cmux NEXT Stable::$failed runs failed tonight; no more attempts until tomorrow night (see the 'cmux NEXT Stable blocked' issue)"
+            echo "::warning title=cmux NEXT Stable::$failed runs failed tonight; no more attempts until tomorrow night (see tonight's runs in the Slack channel)"
             exit 0
           fi
           gh workflow run stable-next.yml -R "$GITHUB_REPOSITORY" --ref nightly-next -f mode=publish
@@ -162,7 +198,7 @@ jobs:
 
   plan:
     if: github.event_name != 'schedule' && github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/nightly-next' || github.event_name == 'push' || inputs.mode == 'dry-run')
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_2 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       actions: read
@@ -175,8 +211,9 @@ jobs:
       minimum_system_version: ${{ steps.pick.outputs.minimum_system_version }}
       commit: ${{ steps.commit.outputs.commit }}
       go: ${{ steps.go.outputs.go }}
+    needs: ci-infra-overlay
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           fetch-depth: 1
@@ -185,13 +222,19 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/next.xml" "$NEXT_FEED_BASE/appcast-arm64.xml"
-          curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_FEED_BASE/pulled.json" \
+          curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_VERDICTS_BASE/pulled.json" \
             || echo '[]' > "$RUNNER_TEMP/pulled.json"
           curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/stable.xml" "$STABLE_FEED_BASE/$STABLE_APPCAST" \
             || : > "$RUNNER_TEMP/stable.xml"
           curl -fsS --retry 3 -A cmux-stable-next/1 -o "$RUNNER_TEMP/stable-pulled.json" "$STABLE_FEED_BASE/pulled.json" \
             || echo '[]' > "$RUNNER_TEMP/stable-pulled.json"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Pick the candidate build
         id: pick
         env:
@@ -202,7 +245,7 @@ jobs:
           [ -z "$BUILD" ] || args=(--build "$BUILD")
           python3 -I scripts/ci/stable_next.py pick --feed "$RUNNER_TEMP/next.xml" --stable "$RUNNER_TEMP/stable.xml" \
             --pulled "$RUNNER_TEMP/pulled.json" --stable-pulled "$RUNNER_TEMP/stable-pulled.json" \
-            --verdicts "$NEXT_FEED_BASE/verdicts" ${args[@]+"${args[@]}"}
+            --verdicts "$NEXT_VERDICTS_BASE/verdicts" --notes "$NEXT_FEED_BASE/notes" ${args[@]+"${args[@]}"}
 
       # The commit the build was compiled from: nightly.yml's build_sha (the resolved cmux-tui tree,
       # which can trail the run's head, or a recovered run's source), as its release notes record it
@@ -212,16 +255,31 @@ jobs:
         id: commit
         env:
           BUILD: ${{ steps.pick.outputs.build }}
+          SOURCE_COMMIT: ${{ steps.pick.outputs.source_commit }}
         run: |
           set -euo pipefail
-          # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
-          # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
-          curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
-            -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
-            || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
-          sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
-            "$RUNNER_TEMP/notes.json" "$BUILD")"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$BUILD.json names no commit" >&2; exit 1; }
+          sha=""
+          if [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            # One-Mac nightly builds stamp <cmux:sourceCommit> directly on the appcast item without a
+            # GitHub Actions sign-release-notes tail; prefer notes/$BUILD.json if present, else fall back
+            # to the appcast sourceCommit (still verified against the signed bundle's CMUXCommit).
+            if curl -fsS --max-time 15 -A cmux-stable-next/1 -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json"; then
+              sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+                "$RUNNER_TEMP/notes.json" "$BUILD")"
+            else
+              sha="$SOURCE_COMMIT"
+              echo "::notice title=cmux NEXT Stable::notes/$BUILD.json not published; using appcast cmux:sourceCommit $sha"
+            fi
+          else
+            # nightly.yml publishes the notes a few minutes after the feed names the build (publish-release-notes
+            # follows publish-nightly), so a build picked right after it went live waits for them (run 41153970072).
+            curl -fsS --retry 20 --retry-delay 30 --retry-all-errors -A cmux-stable-next/1 \
+              -o "$RUNNER_TEMP/notes.json" "$NEXT_FEED_BASE/notes/$BUILD.json" \
+              || { echo "::error title=cmux NEXT Stable::notes/$BUILD.json is not published after 10 minutes"; exit 1; }
+            sha="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["build"] == sys.argv[2]; print(d["head"])' \
+              "$RUNNER_TEMP/notes.json" "$BUILD")"
+          fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "build $BUILD resolved no commit" >&2; exit 1; }
           echo "commit=$sha" >> "$GITHUB_OUTPUT"
           echo "build $BUILD was compiled from $sha"
 
@@ -231,10 +289,21 @@ jobs:
           SKIP: ${{ steps.pick.outputs.skip }}
           SKIP_REASON: ${{ steps.pick.outputs.skip_reason }}
           FORCE: ${{ inputs.force || false }}
+          PUBLISHED_AT: ${{ steps.pick.outputs.published_at }}
         run: |
           go=true
           if [ "$SKIP" = true ] && [ "$FORCE" != true ] && [ "$MODE" = publish ]; then go=false; fi
           echo "go=$go" >> "$GITHUB_OUTPUT"
+          # The newest nightly is normally hours old. Days old means the track stopped publishing, or
+          # moved its feed again (NEXT_FEED_BASE), and every night re-tests the same build.
+          age_h=""
+          if [ -n "$PUBLISHED_AT" ]; then
+            published_s="$(date -u -d "$PUBLISHED_AT" +%s 2>/dev/null || true)"
+            [ -z "$published_s" ] || age_h=$(( ($(date -u +%s) - published_s) / 3600 ))
+            if [ -n "$age_h" ] && [ "$age_h" -ge 48 ]; then
+              echo "::warning title=cmux NEXT Stable::the newest nightly on $NEXT_FEED_BASE is ${age_h} h old (published $PUBLISHED_AT); check that nightly-next still publishes there"
+            fi
+          fi
           {
             echo "### cmux NEXT Stable ($MODE)"
             echo
@@ -242,30 +311,42 @@ jobs:
             echo "| --- | --- |"
             echo "| build | ${{ steps.pick.outputs.build }} (${{ steps.pick.outputs.short_version }}) |"
             echo "| commit | ${{ steps.commit.outputs.commit }} |"
+            echo "| published | ${PUBLISHED_AT:-unknown}${age_h:+ (${age_h} h ago)} |"
             echo "| canary verdict | ${{ steps.pick.outputs.verdict }} |"
+            echo "| newer builds without release notes yet | ${{ steps.pick.outputs.passed_without_notes || 'none' }} |"
+            echo "| newer builds passed over (pulled or canary fail) | ${{ steps.pick.outputs.refused_newer || 'none' }} |"
             echo "| runs | $go${SKIP_REASON:+ ($SKIP_REASON)} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   crash-class:
     needs: plan
     if: needs.plan.outputs.go == 'true'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_2 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       # This workflow's own copy of the delta tool: the candidate commit may predate it.
       - name: Checkout the stable tooling
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           path: .stable-tooling
-          sparse-checkout: scripts/ci/stable_next.py
+          sparse-checkout: |
+            scripts/ci/stable_next.py
+            scripts/ci/deadline_http.py
+            .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .stable-tooling/scripts/ci
       - name: Crash-class concurrency rules
         run: scripts/ci/crash-class-gate.sh
       - name: Crash-class rule tests
@@ -273,6 +354,13 @@ jobs:
         run: |
           python3 -I tests/test_check_concurrency_generic_deinit.py
           python3 -I tests/test_check_concurrency_pipe_reads.py
+          python3 -I tests/test_check_concurrency_caller_isolated.py
+          # The candidate commit can predate the app-open rule (cmux#73052), so run its tests only where they exist.
+          if [ -f tests/test_check_concurrency_app_opens.py ]; then
+            python3 -I tests/test_check_concurrency_app_opens.py
+          else
+            echo "tests/test_check_concurrency_app_opens.py: not in candidate $(git rev-parse --short HEAD); skipped"
+          fi
       - name: Unrecognized-selector rule (super calls)
         if: ${{ !cancelled() }}
         run: python3 -I scripts/cmux-next/check-objc-selectors.py
@@ -296,34 +384,54 @@ jobs:
             echo "::notice title=cmux NEXT Stable::no stable build yet; the crash-class delta has no base"
             exit 0
           fi
-          base="$(curl -fsS --retry 3 -A cmux-stable-next/1 "$NEXT_FEED_BASE/notes/$served.json" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["head"])')"
-          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "notes/$served.json names no commit" >&2; exit 1; }
-          git fetch --no-tags --depth=1 origin "$base" "$COMMIT"
+          # Notes of builds from before the feed move (2026-11-05) may sit only in the retired folder;
+          # one-Mac nightly builds promoted to stable carry <cmux:sourceCommit> on the stable appcast item.
+          notes="$RUNNER_TEMP/served-notes.json"
+          base=""
+          if curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_FEED_BASE/notes/$served.json" \
+             || curl -fsS --retry 3 -A cmux-stable-next/1 -o "$notes" "$NEXT_VERDICTS_BASE/notes/$served.json"; then
+            base="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["head"])' "$notes")"
+          else
+            base="$(python3 -c 'import re,sys; xml=open(sys.argv[1]).read(); ver=sys.argv[2]; items=re.findall(r"<item\b[^>]*>.*?</item>", xml, re.S); m=[re.search(r"<cmux:sourceCommit\b[^>]*>\s*([0-9a-f]{40})\s*</cmux:sourceCommit>", it) for it in items if f"<sparkle:version>{ver}</sparkle:version>" in it]; print(m[0].group(1) if m and m[0] else "")' "$RUNNER_TEMP/stable.xml" "$served")"
+          fi
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=cmux NEXT Stable::no notes/$served.json or cmux:sourceCommit for $served"; exit 1; }
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$base" "$COMMIT"
           mkdir -p "$RUNNER_TEMP/base-tree" "$RUNNER_TEMP/head-tree"
           git archive "$base" | tar -x -C "$RUNNER_TEMP/base-tree"
           git archive "$COMMIT" | tar -x -C "$RUNNER_TEMP/head-tree"
           echo "stable serves $served ($base); candidate $COMMIT"
           python3 -I .stable-tooling/scripts/ci/stable_next.py crash-delta --base-tree "$RUNNER_TEMP/base-tree" --head-tree "$RUNNER_TEMP/head-tree"
 
+  # --profile, as the baseline was recorded (apple-m4-pro-macos27.json "source": perf-budgets.py --profile):
+  # the gated row sidebar.400.ticking.main_ms_per_s comes only from its Time Profiler trace, so without it
+  # that row is always missing, and since #24877 a missing row fails the gate whatever was measured.
   # scripts/cmux-next/perf-budgets.py --gate through split-spring.sh, as a build-fleet measurement: an
   # exclusive step on an idle macOS 27 M4 Pro measure worker (measure + macos-27 + ram48 + cmux: ram48 rules
   # out every M6, and cmux the two 16 GB M4 lent minis, which have no perf baseline for their chip),
   # the same host class and quiet the apple-m4-pro-macos27 baseline was taken in. Fails when a row's p95
   # is over 10 % above that baseline. Measured on a busy GUI runner instead (run 41613684939), 9 benches
   # gave no numbers and the rest regressed against an idle baseline, so the numbers judged nothing.
-  perf-budgets:
+  # The job id ends in -fleet: the gateway runner's hook takes a job on mac-gateway only as a thin cmux-ci client
+  # named so, and refused `perf-budgets` at Set up runner on every run since #73290 (run 47613286283, 2026-12-06),
+  # so publish never ran (tests/test_ci_gateway_jobs_on_linux.py). The hook reads the job id; the job keeps the
+  # name perf-budgets, which its check run shows and the Slack lane below reads its reasons by
+  # (stable_next_slack.py job_reasons matches a run's jobs by name).
+  perf-budgets-fleet:
+    name: perf-budgets
     needs: plan
     if: needs.plan.outputs.go == 'true'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # Only submits and waits: the measurement runs on the M4 Pro its cmux-ci labels pick (measure + macos-27
+    # + ram48 + cmux), never here. mac-gui (#61222) also takes M6 minis, which the old M6 refusal then failed
+    # (run 46870053777); a re-run's Blacksmith route had no cmux-ci and failed closed.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     timeout-minutes: 600
-    permissions: {}
+    permissions:
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     steps:
-      - name: This runner is not an M6 mini
+      - name: Name the submitting runner (the measuring host is the step's M4 Pro)
         run: |
-          chip="$(sysctl -n machdep.cpu.brand_string)"
-          echo "runner $RUNNER_NAME: $chip, macOS $(sw_vers -productVersion)"
-          case "$chip" in *M6*) echo "::error::stable-next never uses an M6 mini ($RUNNER_NAME)"; exit 1 ;; esac
+          echo "runner $RUNNER_NAME: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)"
       - name: Perf budgets gate (exclusive macOS 27 M4 Pro measure worker)
         env:
           COMMIT: ${{ needs.plan.outputs.commit }}
@@ -340,39 +448,99 @@ jobs:
             exit 1
           fi
           log="$RUNNER_TEMP/perf-step.log"
+          why="$RUNNER_TEMP/perf-why.txt"
+          # The verdict's rows as one error annotation: the reason the Slack thread shows.
+          annotate() {
+            [ -s "$why" ] || return 0
+            echo "::error title=cmux NEXT Stable: slower than the baseline::$(head -24 "$why" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"
+          }
+          # Build at light class first, so the M4 Pro's exclusive hold covers only the measuring
+          # (split-spring.sh CMUX_MEASURE_PHASE). Only a client that knows the flag sends it.
+          build_first=()
+          usage="$("$client" run --help 2>/dev/null || true)"
+          [[ "$usage" == *--build-first* ]] && build_first=(--build-first)
+          # The Stable candidate's own gate asks the build fleet's base-verdict class (cmuxterm-hq
+          # build-fleet/cmd/controller/base_verdict.go), as fleet-compile-check.yml does. At the default
+          # agent rank, its build-first light phase sat queued for the whole 3 h with no worker taking it
+          # (run 48504241149, step cf45ea6c1f4d8be299d42a3c, 2026-12-10), so perf-budgets went red.
+          priority=()
+          [[ "$usage" == *base-verdict* && "$COMMIT" =~ ^[0-9a-f]{40}$ ]] && priority=(--priority base-verdict)
+          echo "request class: ${priority[1]:-agent}"
           # Attempt 1 may wait 3 h for an idle M4 Pro; a retry after a fault gets 1 h (fits the job's 600 min).
           for n in 1 2 3; do
             status=0
             queue=$([ "$n" = 1 ] && echo 10800 || echo 3600)
             "$client" run --class exclusive --measurement --script scripts/measure/split-spring.sh --ref "$COMMIT" \
               --label measure --label macos-27 --label ram48 --label cmux --key "$KEY-$n" \
-              --artifact artifacts/split-spring/report.json \
-              --arg=--suite=budgets --arg=--gate --arg=--vdisplay=120 \
+              ${build_first[@]+"${build_first[@]}"} ${priority[@]+"${priority[@]}"} --artifact artifacts/split-spring/report.json \
+              --arg=--suite=budgets --arg=--gate --arg=--profile --arg=--vdisplay=120 \
               --timeout 7200 --queue-timeout "$queue" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+            if [ "$status" != 0 ] && [ "${#priority[@]}" -gt 0 ] && grep -q 'request_class base-verdict' "$log"; then
+              echo "::warning title=stable perf::controller refused --priority base-verdict; retrying at --priority pr"
+              priority=(--priority pr)
+              status=0
+              "$client" run --class exclusive --measurement --script scripts/measure/split-spring.sh --ref "$COMMIT" \
+                --label measure --label macos-27 --label ram48 --label cmux --key "$KEY-$n" \
+                ${build_first[@]+"${build_first[@]}"} ${priority[@]+"${priority[@]}"} --artifact artifacts/split-spring/report.json \
+                --arg=--suite=budgets --arg=--gate --arg=--profile --arg=--vdisplay=120 \
+                --timeout 7200 --queue-timeout "$queue" 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
+            fi
             case "$status" in
               0) exit 0 ;;
-              # Still queued: no idle M4 Pro measured this build. No verdict is not a regression: warn and
-              # let the behavior gates decide; the step keeps its place and is never resubmitted.
-              75) echo "::warning title=stable perf::step $KEY-$n still queued after $((queue / 3600)) h (kept); no perf verdict for this build"; exit 0 ;;
+              # Still queued: no idle M4 Pro measured this build yet. Stable ships only measured builds
+              # (Aziz 2026-11-11: perf keeps blocking stable), so no verdict blocks this run. The step keeps
+              # its place and is never resubmitted: the next hourly tick's run walks the same key, re-attaches
+              # and reads its verdict. Build 4295007228301 shipped on this branch's old warning, and its step,
+              # measured 3 h later, had regressed (c5b6e981dc1c).
+              75) echo "::error title=cmux NEXT Stable: no perf verdict yet::step $KEY-$n still queued after $((queue / 3600)) h (kept; the next run re-attaches to it). Stable ships only a measured build."; exit 1 ;;
               124) echo "::warning title=stable perf::step $KEY-$n ran past its time limit; measuring again" ;;
               *)
-                # A gate verdict printed its PERF-BUDGETS lines; a step that never measured did not.
-                if grep -q -E 'cmux-ci: step [0-9a-f]+ (cancelled|failed)' "$log" && ! grep -q 'PERF-BUDGETS rows=' "$log"; then
-                  echo "::warning title=stable perf::step $KEY-$n ended without a verdict; measuring again"
-                else
+                # The verdict is the step's report: rows over the baseline are a regression and final. A
+                # step with no report or no regressed row (cancelled, a host fault) measured nothing. The
+                # report, not the log: a step re-attached after the controller dropped its log prints only
+                # "controller HTTP 404" (run 42832167718).
+                if grep -q 'PERF-BUDGETS rows=' "$log"; then  # the gate printed its verdict
+                  grep -E '^PERF-BUDGETS-(REGRESSION|INCOMPLETE) ' "$log" | sed 's/^PERF-BUDGETS-//' > "$why" || true
+                  annotate
                   exit "$status"
-                fi ;;
+                fi
+                id="$(grep -o -E 'cmux-ci: step [0-9a-f]{24}' "$log" | head -1 | awk '{print $3}' || true)"
+                report="$RUNNER_TEMP/perf-report-$n.json"
+                regressed=0
+                if [ -n "$id" ] && { "$client" artifact "$id" "$report" --failed || "$client" artifact "$id" "$report"; } >/dev/null 2>&1; then
+                  regressed="$(python3 -I - "$report" "${GITHUB_STEP_SUMMARY:-/dev/null}" "$why" <<'PY'
+          import json, sys
+          try:
+              rows = json.load(open(sys.argv[1])).get("regressed") or []
+          except (OSError, ValueError, AttributeError):
+              rows = []
+          with open(sys.argv[2], "a") as summary, open(sys.argv[3], "w") as why:
+              if rows:
+                  summary.write("### Perf budgets: rows over the baseline p95\n\n| row | p95 | baseline | worse |\n| --- | --- | --- | --- |\n")
+              for row in rows:
+                  summary.write(f"| {row.get('name')} | {row.get('p95')} | {row.get('baseline')} | {row.get('worse_pct')}% |\n")
+                  why.write(f"REGRESSION {row.get('name')} p95 {row.get('p95')} vs baseline {row.get('baseline')} (+{row.get('worse_pct')} %)\n")
+          print(len(rows))
+          PY
+                  )"
+                fi
+                if [ "${regressed:-0}" -gt 0 ]; then
+                  annotate
+                  exit 1
+                fi
+                echo "::warning title=stable perf::step $KEY-$n (${id:-no step}) ended without a perf verdict; measuring again" ;;
             esac
           done
-          echo "::warning title=stable perf::three perf steps for this build ended without a verdict; no perf verdict"
-          exit 0
+          echo "::error title=cmux NEXT Stable: no perf verdict::three perf steps for this build ended without measuring; stable ships only a measured build"
+          exit 1
 
   sign:
     needs: plan
     if: needs.plan.outputs.go == 'true'
     # Publish runs sign with the release-next secrets; a dry run signs ad hoc with none.
+    # A publish takes the ephemeral macOS pool, never an owned Mac: it holds no whole-mini claim (keychain guard rule 7b).
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'blacksmith-6vcpu-macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && fromJSON(vars.RUNNER_POOLS).macos_26 || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || 'cmux-mac' }}
     timeout-minutes: 180
     permissions:
       contents: read
@@ -384,12 +552,18 @@ jobs:
       COMMIT: ${{ needs.plan.outputs.commit }}
       SIGN: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'developer-id' || 'ad-hoc' }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Parse signing and notarize scripts with /bin/bash 3.2
         run: ./scripts/ci/check-bash32-parse.sh .github/workflows/stable-next.yml
 
@@ -411,7 +585,7 @@ jobs:
         if: env.SIGN == 'developer-id'
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$COMMIT"
+          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$COMMIT"
           # An owned Mac keeps its workspace between jobs while RUNNER_TEMP is emptied:
           # drop an earlier job's build-src registration whose folder is gone.
           git worktree prune
@@ -420,11 +594,19 @@ jobs:
           bash scripts/ci/init-submodule.sh ghostty-next
           echo "CMUX_VERIFY_LICENSES_TOOL=$RUNNER_TEMP/build-src/scripts/verify-app-bundle-licenses.sh" >> "$GITHUB_ENV"
 
+      - name: Restore pinned Node from the CI cache bucket
+        if: env.SIGN == 'developer-id'
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version-22)" || true
+
       - name: Set up Node
         if: env.SIGN == 'developer-id'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version-22
 
       - name: Install create-dmg
         if: env.SIGN == 'developer-id'
@@ -471,12 +653,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p stable-out
-          : > "$RUNNER_TEMP/unused-helper-state"
           # Overnight there is time to wait for Apple; a run still waiting fails and the next tick retries.
           CMUX_CHANNEL=next-stable \
           CMUX_NOTARY_WAIT_TIMEOUT=90m \
-          CMUX_NOTARIZE_COMPUTER_USE_HELPER_TOOL="$PWD/scripts/ci/keep-stapled-computer-use-helper.sh" \
-          CMUX_COMPUTER_USE_NOTARY_SUBMISSION_FILE="$RUNNER_TEMP/unused-helper-state" \
           CMUX_NOTARY_SUBMISSION_FILE="$RUNNER_TEMP/stable.notarization.state" \
           CMUX_NOTARY_OUTPUT_FILE="$RUNNER_TEMP/stable.notarization.log" \
             ./scripts/ci/notarize-nightly-dmg.sh "stable-app/cmux NEXT Stable.app" \
@@ -527,20 +706,20 @@ jobs:
           path: stable-signed/
           compression-level: 0
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
       - name: Cleanup keychain
         if: always() && env.SIGN == 'developer-id'
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   # The signed stable app from a fresh home, the way a first install launches it. macOS 27 on an
   # owned M4 Pro mini; smoke-26 below is the same check on Blacksmith macOS 26.
   smoke-27:
     needs: [plan, sign]
     if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'glaeda-gui-std-xcode-26.6' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -553,23 +732,39 @@ jobs:
           echo "runner $RUNNER_NAME: $chip, macOS $os"
           case "$chip" in *M6*) echo "::error::stable-next never uses an M6 mini ($RUNNER_NAME)"; exit 1 ;; esac
           [ "${os%%.*}" = 27 ] || { echo "::error::smoke-27 needs macOS 27, $RUNNER_NAME has $os"; exit 1; }
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # An owned runner keeps one clone for every job of the repository. A sparse checkout there
+      # failed on another job's modified files ("not uptodate; will not remove", run 42832167718) and
+      # leaves the clone sparse for the next job, so these scripts get a clone of their own.
+      - name: Start a clean clone of the smoke scripts
+        run: rm -rf "$GITHUB_WORKSPACE/.stable-next-smoke"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/ci/stable-next-smoke.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: stable-next-signed
-          path: stable-signed
+          path: .stable-next-smoke/stable-signed
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .stable-next-smoke/scripts/ci
       - name: UI tests of cmux NEXT Stable (macOS 27)
         id: smoke
+        working-directory: .stable-next-smoke
         env:
           DMG: stable-signed/${{ needs.sign.outputs.dmg_name }}
           EXPECT_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
@@ -582,12 +777,14 @@ jobs:
           name: stable-next-smoke-macos27
           path: ${{ runner.temp }}/launch-smoke
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   smoke-26:
     needs: [plan, sign]
     if: needs.plan.outputs.go == 'true' && needs.sign.result == 'success'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # Never vars.CI_SIDE_LANE_RUNNER: the side lane is the glaeda Xcode 27.2 pool on macOS 27, and
+    # the first step below refuses anything but macOS 26 (run 48235870162 landed on 27.2.1).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -598,23 +795,37 @@ jobs:
         run: |
           os="$(sw_vers -productVersion)"; echo "runner $RUNNER_NAME: $(sysctl -n machdep.cpu.brand_string), macOS $os"
           [ "${os%%.*}" = 26 ] || { echo "::error::smoke-26 needs macOS 26, $RUNNER_NAME has $os"; exit 1; }
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # MACOS_RUNNER_26 can name an owned runner: a clone of its own, as smoke-27.
+      - name: Start a clean clone of the smoke scripts
+        run: rm -rf "$GITHUB_WORKSPACE/.stable-next-smoke"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          path: .stable-next-smoke
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/stable_next_ui_journey.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
             scripts/ci/stable-next-smoke.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: stable-next-signed
-          path: stable-signed
+          path: .stable-next-smoke/stable-signed
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .stable-next-smoke/scripts/ci
       - name: UI tests of cmux NEXT Stable (macOS 26)
         id: smoke
+        working-directory: .stable-next-smoke
         env:
           DMG: stable-signed/${{ needs.sign.outputs.dmg_name }}
           EXPECT_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
@@ -627,23 +838,32 @@ jobs:
           name: stable-next-smoke-macos26
           path: ${{ runner.temp }}/launch-smoke
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   # Still on the feed, never pulled, no fail verdict, and no new crash in Sentry for its release.
   soak:
     needs: [plan, sign]
     if: needs.plan.outputs.go == 'true'
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: scripts/ci/stable_next.py
+          sparse-checkout: |
+            scripts/ci/stable_next.py
+            scripts/ci/deadline_http.py
+            .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Not "still on the feed": the feed keeps 2 builds, so newer nightlies drop the picked one long
       # before the gates finish (run 41419773317: build 4141347814401 refused for that alone).
       - name: The build was never pulled and has no fail verdict
@@ -652,9 +872,9 @@ jobs:
         run: |
           set -euo pipefail
           # Fail closed: with the feed check gone, an unreadable pulled.json must never read as "nothing pulled".
-          curl -fsS --retry 5 --retry-all-errors -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_FEED_BASE/pulled.json"
+          curl -fsS --retry 5 --retry-all-errors -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_VERDICTS_BASE/pulled.json"
           python3 -I scripts/ci/stable_next.py soak --build "$BUILD" --pulled "$RUNNER_TEMP/pulled.json" \
-            --verdicts "$NEXT_FEED_BASE/verdicts"
+            --verdicts "$NEXT_VERDICTS_BASE/verdicts"
       - name: No new unhandled Sentry issue first seen in this release
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -669,7 +889,7 @@ jobs:
           { echo "### Sentry: $RELEASE"; echo; cat "$RUNNER_TEMP/sentry.md"; } >> "$GITHUB_STEP_SUMMARY"
           case "$status" in
             0) exit 0 ;;
-            1) echo "::error title=cmux NEXT Stable::new unhandled Sentry issues in $RELEASE"; exit 1 ;;
+            1) echo "::error title=cmux NEXT Stable: new crashes in crash reports::$RELEASE%0A$(grep '^- ' "$RUNNER_TEMP/sentry.md" | head -10 | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"}1')"; exit 1 ;;
             *) if [ "$MODE" = dry-run ] || [ "$SENTRY_GATE" = warn ]; then
                  echo "::warning title=cmux NEXT Stable::Sentry could not be read for $RELEASE (gate: ${SENTRY_GATE}, mode: $MODE)"
                  exit 0
@@ -678,13 +898,13 @@ jobs:
           esac
 
   publish:
-    needs: [plan, crash-class, perf-budgets, sign, smoke-27, smoke-26, soak]
+    needs: [plan, crash-class, perf-budgets-fleet, sign, smoke-27, smoke-26, soak]
     concurrency:
       group: stable-next-publish-${{ github.ref_name }}
       cancel-in-progress: false
-    if: needs.plan.outputs.go == 'true' && !cancelled() && needs.crash-class.result == 'success' && needs.perf-budgets.result == 'success' && needs.sign.result == 'success' && needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success' && needs.soak.result == 'success'
+    if: needs.plan.outputs.go == 'true' && !cancelled() && needs.crash-class.result == 'success' && needs.perf-budgets-fleet.result == 'success' && needs.sign.result == 'success' && needs.smoke-27.result == 'success' && needs.smoke-26.result == 'success' && needs.soak.result == 'success'
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 20
     permissions:
       contents: read
@@ -692,12 +912,14 @@ jobs:
       BUILD: ${{ needs.plan.outputs.build }}
       DMG_NAME: ${{ needs.sign.outputs.dmg_name }}
       DMG_SHA256: ${{ needs.sign.outputs.dmg_sha256 }}
+      # The new item's cmux:sourceCommit: every commit reader (install-static.sh, hot-verify, bisect) reads it.
+      SOURCE_COMMIT: ${{ needs.plan.outputs.commit }}
       PUBLISH: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'true' || 'false' }}
       NIGHTLY_NEXT_R2_BUCKET: cmux-nightly-next
       NIGHTLY_NEXT_R2_PREFIX: nightly-next/stable/
       NIGHTLY_NEXT_FEED_BASE: https://files-next.cmux.com/nightly-next/stable
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -715,13 +937,19 @@ jobs:
             [ "$tested" = "$actual" ] || { echo "smoked $tested, publishing $actual: refused" >&2; exit 1; }
           done
           [ "$actual" = "$DMG_SHA256" ] || { echo "the DMG is not the one the sign job made" >&2; exit 1; }
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Again right before the feed write: a rollback may have pulled the build while the gates ran.
       - name: The build is still not pulled and has no fail verdict
         run: |
           set -euo pipefail
-          curl -fsS --retry 5 --retry-all-errors -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_FEED_BASE/pulled.json"
+          curl -fsS --retry 5 --retry-all-errors -A cmux-stable-next/1 -o "$RUNNER_TEMP/pulled.json" "$NEXT_VERDICTS_BASE/pulled.json"
           python3 -I scripts/ci/stable_next.py soak --build "$BUILD" --pulled "$RUNNER_TEMP/pulled.json" \
-            --verdicts "$NEXT_FEED_BASE/verdicts"
+            --verdicts "$NEXT_VERDICTS_BASE/verdicts"
       - name: Dry run - compose the feed the publish would write
         if: env.PUBLISH != 'true'
         run: |
@@ -742,9 +970,9 @@ jobs:
           </rss>
           EOF
           curl -fsS -A cmux-stable-next/1 -o "$RUNNER_TEMP/live.xml" "$NIGHTLY_NEXT_FEED_BASE/$STABLE_APPCAST" || : > "$RUNNER_TEMP/live.xml"
-          python3 -I scripts/ci/stable_next.py merge-feed --new "$RUNNER_TEMP/new.xml" --live "$RUNNER_TEMP/live.xml" --out "$RUNNER_TEMP/$STABLE_APPCAST" \
+          python3 -I scripts/ci/stable_next.py merge-feed --new "$RUNNER_TEMP/new.xml" --live "$RUNNER_TEMP/live.xml" --out "$RUNNER_TEMP/$STABLE_APPCAST" --source-sha "$SOURCE_COMMIT" \
             || { echo "::notice::the live stable feed already serves build $BUILD or newer; composing against an empty feed"
-                 python3 -I scripts/ci/stable_next.py merge-feed --new "$RUNNER_TEMP/new.xml" --out "$RUNNER_TEMP/$STABLE_APPCAST"; }
+                 python3 -I scripts/ci/stable_next.py merge-feed --new "$RUNNER_TEMP/new.xml" --out "$RUNNER_TEMP/$STABLE_APPCAST" --source-sha "$SOURCE_COMMIT"; }
           python3 -I scripts/ci/nightly-next-guard.py appcast "$RUNNER_TEMP/$STABLE_APPCAST"
           { echo "### Dry run: the stable feed it would publish (nothing written)"; echo; echo '```xml'; cat "$RUNNER_TEMP/$STABLE_APPCAST"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the DMG and write the stable feed
@@ -766,56 +994,242 @@ jobs:
             echo "- commit: ${{ needs.plan.outputs.commit }}"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # One rolling issue: opened or updated when a publish run fails, closed by the next publish.
-  report:
-    needs: [plan, crash-class, perf-budgets, sign, smoke-27, smoke-26, soak, publish]
-    if: always() && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && needs.plan.outputs.go != 'false'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_2 }}
-    timeout-minutes: 10
+  # Slack (scripts/ci/stable_next_slack.py), publish runs only: one message per run in the channel
+  # vars.STABLE_NEXT_SLACK_CHANNEL, posted when the gates start, answered in its thread as each gate
+  # ends (with the gate's error annotations: why it failed), and edited by report when the run ends.
+  # The bot token (secret STABLE_NEXT_SLACK_BOT_TOKEN in release-next) needs chat:write and the bot
+  # must be in the channel; without either the jobs warn and post nothing. Slack never fails a run.
+  slack-start:
+    needs: plan
+    if: needs.plan.outputs.go == 'true' && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
     permissions:
-      issues: write
+      contents: read
+    outputs:
+      ts: ${{ steps.post.outputs.ts }}
+      channel: ${{ steps.post.outputs.channel }}
     steps:
-      - name: Open, update or close the "cmux NEXT Stable blocked" issue
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/stable_next_slack.py
+            scripts/ci/deadline_http.py
+            .gitmodules
+            scripts/ci/github_refusal.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Post the run's Slack message
+        id: post
         env:
-          GH_TOKEN: ${{ github.token }}
-          RESULTS: >-
-            plan=${{ needs.plan.result }} crash-class=${{ needs.crash-class.result }}
-            perf-budgets=${{ needs.perf-budgets.result }} sign=${{ needs.sign.result }} smoke-27=${{ needs.smoke-27.result }}
-            smoke-26=${{ needs.smoke-26.result }} soak=${{ needs.soak.result }} publish=${{ needs.publish.result }}
+          SLACK_BOT_TOKEN: ${{ secrets.STABLE_NEXT_SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ vars.STABLE_NEXT_SLACK_CHANNEL }}
           BUILD: ${{ needs.plan.outputs.build }}
           SHORT_VERSION: ${{ needs.plan.outputs.short_version }}
           COMMIT: ${{ needs.plan.outputs.commit }}
-          PUBLISHED: ${{ needs.publish.result == 'success' }}
-          ASSIGNEE: ${{ vars.STABLE_NEXT_OWNER || 'azooz2003-bit' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I scripts/ci/stable_next_slack.py start
+
+  # One job per gate, so each answers as soon as its gate ends (perf can take hours).
+  slack-crash-class:
+    needs: [slack-start, crash-class]
+    if: always() && needs.slack-start.outputs.ts != '' && needs.crash-class.result != 'skipped'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      LANE: crash-class
+      RESULT: ${{ needs.crash-class.result }}
+    steps: &slack-lane-steps
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/stable_next_slack.py
+            scripts/ci/deadline_http.py
+            .gitmodules
+            scripts/ci/github_refusal.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Answer in the run's Slack thread
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.STABLE_NEXT_SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ vars.STABLE_NEXT_SLACK_CHANNEL }}
+          TS: ${{ needs.slack-start.outputs.ts }}
+          CHANNEL_ID: ${{ needs.slack-start.outputs.channel }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/stable_next_slack.py lane --lane "$LANE" --result "$RESULT"
+
+  slack-perf-budgets:
+    needs: [slack-start, perf-budgets-fleet]
+    if: always() && needs.slack-start.outputs.ts != '' && needs.perf-budgets-fleet.result != 'skipped'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      LANE: perf-budgets
+      RESULT: ${{ needs.perf-budgets-fleet.result }}
+    steps: *slack-lane-steps
+
+  slack-sign:
+    needs: [slack-start, sign]
+    if: always() && needs.slack-start.outputs.ts != '' && needs.sign.result != 'skipped'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      LANE: sign
+      RESULT: ${{ needs.sign.result }}
+    steps: *slack-lane-steps
+
+  slack-smoke-27:
+    needs: [slack-start, smoke-27]
+    if: always() && needs.slack-start.outputs.ts != '' && needs.smoke-27.result != 'skipped'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      LANE: smoke-27
+      RESULT: ${{ needs.smoke-27.result }}
+    steps: *slack-lane-steps
+
+  slack-smoke-26:
+    needs: [slack-start, smoke-26]
+    if: always() && needs.slack-start.outputs.ts != '' && needs.smoke-26.result != 'skipped'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      LANE: smoke-26
+      RESULT: ${{ needs.smoke-26.result }}
+    steps: *slack-lane-steps
+
+  slack-soak:
+    needs: [slack-start, soak]
+    if: always() && needs.slack-start.outputs.ts != '' && needs.soak.result != 'skipped'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    env:
+      LANE: soak
+      RESULT: ${{ needs.soak.result }}
+    steps: *slack-lane-steps
+
+  report:
+    needs: [plan, slack-start, crash-class, perf-budgets-fleet, sign, smoke-27, smoke-26, soak, publish]
+    if: always() && github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && needs.plan.outputs.go != 'false'
+    environment: release-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/stable_next_slack.py
+            scripts/ci/deadline_http.py
+            .gitmodules
+            scripts/ci/github_refusal.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # Shipped or blocked, in the run's Slack message (a new one when plan failed before it was
+      # posted). No GitHub issue: the team follows stable in Slack.
+      - name: Edit the run's Slack message with the result
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.STABLE_NEXT_SLACK_BOT_TOKEN }}
+          SLACK_CHANNEL: ${{ vars.STABLE_NEXT_SLACK_CHANNEL }}
+          MENTION: ${{ vars.STABLE_NEXT_SLACK_MENTION }}
+          TS: ${{ needs.slack-start.outputs.ts }}
+          CHANNEL_ID: ${{ needs.slack-start.outputs.channel }}
+          GITHUB_TOKEN: ${{ github.token }}
+          BUILD: ${{ needs.plan.outputs.build }}
+          SHORT_VERSION: ${{ needs.plan.outputs.short_version }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RESULTS: >-
+            plan=${{ needs.plan.result }},crash-class=${{ needs.crash-class.result }},perf-budgets=${{ needs.perf-budgets-fleet.result }},sign=${{ needs.sign.result }},smoke-27=${{ needs.smoke-27.result }},smoke-26=${{ needs.smoke-26.result }},soak=${{ needs.soak.result }},publish=${{ needs.publish.result }}
         run: |
           set -euo pipefail
-          title="cmux NEXT Stable blocked"
-          number="$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title \
-            --jq "map(select(.title == \"$title\")) | .[0].number // empty")"
-          if [ "$PUBLISHED" = true ]; then
-            [ -z "$number" ] || gh issue close "$number" -R "$GITHUB_REPOSITORY" --comment "Published build $BUILD: $RUN_URL"
-            # Every published stable build is announced on one open issue; the owner is mentioned, so the
-            # first stable release (and every later one) reaches them as a GitHub notification.
-            log="cmux NEXT Stable releases"
-            releases="$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$log\" in:title" --json number,title \
-              --jq "map(select(.title == \"$log\")) | .[0].number // empty")"
-            note="$(printf '@%s cmux NEXT Stable %s (build %s, commit %s) is live: https://files-next.cmux.com/nightly-next/stable/appcast-arm64.xml\n\nRun: %s' \
-              "$ASSIGNEE" "$SHORT_VERSION" "$BUILD" "$COMMIT" "$RUN_URL")"
-            if [ -z "$releases" ]; then
-              gh issue create -R "$GITHUB_REPOSITORY" --title "$log" --assignee "$ASSIGNEE" --body "$note"
-            else
-              gh issue comment "$releases" -R "$GITHUB_REPOSITORY" --body "$note"
-            fi
-            exit 0
-          fi
-          failed="$(tr ' ' '\n' <<<"$RESULTS" | grep -v -E '=(success|skipped)$' | grep . | paste -sd ' ' -)"
-          body="Build $BUILD (commit $COMMIT) did not ship: ${failed:-cancelled}. Run: $RUN_URL"
-          if [ -z "$number" ]; then
-            gh label create stable-next-blocked -R "$GITHUB_REPOSITORY" --color B60205 \
-              --description "cmux NEXT Stable could not publish" --force >/dev/null
-            gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --label stable-next-blocked --assignee "$ASSIGNEE" \
-              --body "$(printf '%s\n\nThe nightly stable tick retries hourly until 07:00 Pacific, at most 3 failed runs a night. Undo a bad stable build with stable-next-rollback.yml.\n' "$body")"
-          else
-            gh issue comment "$number" -R "$GITHUB_REPOSITORY" --body "$body"
-          fi
+          python3 -I scripts/ci/stable_next_slack.py final --results "$RESULTS"
+          {
+            echo "### cmux NEXT Stable: build ${BUILD:-none}"
+            echo
+            tr ',' '\n' <<<"$RESULTS" | sed 's/^/- /'
+            echo
+            echo "Shipped: ${{ needs.publish.result == 'success' }}"
+          } >> "$GITHUB_STEP_SUMMARY"

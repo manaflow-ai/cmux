@@ -33,40 +33,14 @@ use cmux_json::JsonSet as _;
 mod claude_turn;
 mod program;
 pub(crate) mod wire;
+pub use crate::harness_examples::{EXAMPLES, example};
 use wire::{TempFolder, Wire};
-
-/// Example profiles shipped with acpmux, by id (`harness add --example`).
-pub const EXAMPLES: &[(&str, &str)] = &[
-    ("claude", include_str!("../../harnesses/claude.toml")),
-    ("codex", include_str!("../../harnesses/codex.toml")),
-    ("opencode", include_str!("../../harnesses/opencode.toml")),
-    ("pi", include_str!("../../harnesses/pi.toml")),
-    ("gemini", include_str!("../../harnesses/gemini.toml")),
-    ("aider", include_str!("../../harnesses/aider.toml")),
-    ("muse", include_str!("../../harnesses/muse.toml")),
-    ("muse-terminal", include_str!("../../harnesses/muse-terminal.toml")),
-    ("unii", include_str!("../../harnesses/unii.toml")),
-    ("hermes", include_str!("../../harnesses/hermes.toml")),
-];
 
 /// The guide an agent follows to integrate a harness (`cmux harness guide`).
 pub const GUIDE: &str = include_str!("../../skills/integrate-harness/SKILL.md");
 
 /// The prompt doctor sends.
 pub const DOCTOR_PROMPT: &str = "Reply with the single word OK.";
-
-/// An example by id or by its longer name (`claude-code`, `gemini-cli`).
-pub fn example(name: &str) -> Option<&'static str> {
-    let id = match name {
-        "claude-code" => "claude",
-        "gemini-cli" => "gemini",
-        "muse-code" => "muse",
-        "hermes-agent" => "hermes",
-        "aider-terminal" | "terminal" => "aider",
-        other => other,
-    };
-    EXAMPLES.iter().find(|(e, _)| *e == id).map(|(_, text)| *text)
-}
 
 pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
     match cmd {
@@ -100,6 +74,10 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&value)?);
             Ok(())
         }
+        HarnessCmd::Route { id } => {
+            println!("{}", crate::joined_model_plane::route_word(&id));
+            Ok(())
+        }
         HarnessCmd::List { folder: None } => list(json_out),
         HarnessCmd::List { folder: Some(dir) } => super::harness_folder::list(&dir, json_out),
         HarnessCmd::Enable { id, folder, yes } => {
@@ -121,7 +99,10 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
         HarnessCmd::Registry { refresh } => {
             super::harness_registry::list_cmd(refresh, json_out).await
         }
-        HarnessCmd::Add { id: Some(id), registry: true, force, icon, .. } => {
+        HarnessCmd::Add { id: Some(id), registry: true, force, icon, args, env, home, .. } => {
+            if !args.is_empty() || !env.is_empty() || home.is_some() {
+                bail!("--arg, --env and --home go with --command or --example, not --registry");
+            }
             check_icon_arg(icon.as_deref())?;
             super::harness_registry::add_cmd(&id, force, json_out).await?;
             if let Some(icon) = icon {
@@ -147,14 +128,25 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
             base_url,
             model,
             keychain_item,
+            key,
             name,
             icon,
+            args,
+            env,
+            home,
         } if example.as_deref().is_some_and(|e| byo_endpoint::Kind::from_example(e).is_some())
             || base_url.is_some()
-            || model.is_some()
+            || !model.is_empty()
             || keychain_item.is_some()
+            || key
             || name.is_some() =>
         {
+            if !args.is_empty() || !env.is_empty() || home.is_some() {
+                bail!(
+                    "--arg, --env and --home go with --command or an agent --example; an endpoint \
+                     profile sets its own env"
+                );
+            }
             let p = crate::harness_admin::AddParams {
                 id,
                 display_name: name,
@@ -162,20 +154,31 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
                 protocol: (protocol != "acp").then_some(protocol),
                 example,
                 base_url,
-                model,
+                models: model,
                 keychain_item,
                 replace: force,
                 ..Default::default()
             };
             check_icon_arg(icon.as_deref())?;
-            add_endpoint_cmd(&p, icon.as_deref(), json_out).await
+            add_endpoint_cmd(&p, key, icon.as_deref(), json_out).await
         }
         HarnessCmd::Add {
-            id, command, protocol, example, force, registry: false, icon, ..
+            id,
+            command,
+            protocol,
+            example,
+            force,
+            registry: false,
+            icon,
+            args,
+            env,
+            home,
+            ..
         } => {
             check_icon_arg(icon.as_deref())?;
             let sources = ProfileSources::current();
-            let req = AddRequest { id, command, protocol, example, force };
+            let launch = LaunchEdits { args, env: parse_env_args(&env)?, home };
+            let req = AddRequest { id, command, protocol, example, force, launch };
             let added = add(&req, &sources)?;
             if let Some(icon) = &icon {
                 set_icon_quiet(&added.id, icon)?;
@@ -205,6 +208,7 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
                 timeout: Duration::from_secs(timeout.max(5)),
                 lookup_env: Box::new(|var| std::env::var(var).ok()),
                 lookup_keychain: Box::new(profiles::keychain_lookup),
+                extra_env: BTreeMap::new(),
             };
             let report = doctor(&cfg, &id, &opts).await;
             if json_out {
@@ -222,22 +226,31 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
             print!("{GUIDE}");
             Ok(())
         }
-        HarnessCmd::Remove { id } => {
+        HarnessCmd::Remove { id, forget_key } => {
             let cfg = Config::load()?;
+            let forget: &dyn Fn(&_) -> _ = &super::harness_secret::run_delete;
             let removed = crate::harness_admin::remove(
                 &id,
                 &cfg,
                 &ProfileSources::current(),
                 &crate::config::home(),
+                forget_key.then_some(forget),
             )?;
             let reloaded = reload_daemon().await;
             if json_out {
-                println!(
-                    "{}",
-                    json!({"id": removed.id, "backup": removed.backup, "daemonReloaded": reloaded})
-                );
-            } else {
+                let answer = json!({
+                    "id": removed.id,
+                    "backup": removed.backup,
+                    "daemonReloaded": reloaded,
+                    "keyError": removed.key_error,
+                });
+                println!("{answer}");
+            } else if removed.key_error.is_none() {
                 println!("removed {id}; undo with `cmux harness restore {}`", removed.backup);
+            }
+            // The profile is gone but its key is not: say so and fail, never claim success.
+            if let Some(warning) = removed.key_warning() {
+                bail!("{warning}; undo with `cmux harness restore {}`", removed.backup);
             }
             Ok(())
         }
@@ -276,16 +289,62 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
 /// the daemon's own add (`harness_admin`), then the next steps.
 async fn add_endpoint_cmd(
     p: &crate::harness_admin::AddParams,
+    with_key: bool,
     icon: Option<&str>,
     json_out: bool,
 ) -> Result<()> {
-    if p.example.as_deref().and_then(byo_endpoint::Kind::from_example).is_none() {
+    let Some(kind) = p.example.as_deref().and_then(byo_endpoint::Kind::from_example) else {
         bail!(
-            "--base-url, --model, --keychain-item and --name go with --example anthropic-endpoint or openai-endpoint"
+            "--base-url, --model, --keychain-item, --key and --name go with --example anthropic-endpoint or openai-endpoint"
         );
-    }
-    let added = crate::harness_admin::add(p, &ProfileSources::current(), None, &|_| None)
-        .map_err(|e| anyhow!("{e}"))?;
+    };
+    // `--key`: read before anything else (the models read uses it), never from argv. It goes to
+    // the daemon's one locked add path, which stores it in an item of this profile only.
+    let value =
+        if with_key { Some(crate::harness_secret::read_value(kind.secret_key())?) } else { None };
+    let mut p = p.clone();
+    let sources = ProfileSources::current();
+    crate::harness_admin::resolve_cmux_models(
+        &mut p,
+        value.is_some(),
+        crate::agent_tools::cmux_cli(),
+        |cmux| async move { crate::hosted_mcp::signed_in_platform(cmux.as_os_str()).await },
+    )
+    .await
+    .map_err(|e| anyhow!("{e}"))?;
+    crate::harness_admin::fetch_endpoint_models(
+        &mut p,
+        value.as_ref().map(|v| v.as_str()),
+        &sources,
+        profiles::keychain_lookup,
+    )
+    .await
+    .map_err(|e| anyhow!("{e}"))?;
+    let p = &p;
+    // Without `--key` or `--keychain-item` the profile names no item, so a keyless endpoint never
+    // fails on one. An id another source has (a built-in, managed or cmux.json harness) is
+    // refused, as the daemon does.
+    let cfg = Config::load()?;
+    let taken = crate::harness_admin::taken_elsewhere(&cfg, &sources);
+    let added = crate::harness_admin::add_endpoint_keyed(
+        p,
+        &sources,
+        &crate::harness_admin::EndpointKey {
+            taken: &taken,
+            // Stores the key (`--key`); deletes a new item whose publish failed, and the item of
+            // the profile a replace no longer names.
+            store: &|cmd| {
+                if cmd.stdin.is_empty() {
+                    crate::harness_secret::run_delete(cmd)
+                } else {
+                    crate::harness_secret::run_store(cmd)
+                }
+            },
+            value: value.as_ref().map(|v| v.as_str()),
+        },
+    )
+    .map_err(|e| anyhow!("{e}"))?;
+    drop(value);
     if let Some(icon) = icon {
         set_icon_quiet(&added.id, icon)?;
     }
@@ -305,12 +364,17 @@ async fn add_endpoint_cmd(
     if let Some(slot) = &added.secret {
         let id = &added.id;
         if p.keychain_item.is_some() {
+            println!("the key is read from your Keychain item {}", slot.keychain_item);
+        } else if with_key {
             println!(
-                "the key is read from the Keychain item {}; to store it there with cmux instead: `cmux harness secret set {id} {}`",
-                slot.keychain_item, slot.key
+                "stored the key in the Keychain item {}, for this endpoint only",
+                slot.keychain_item
             );
         } else {
-            println!("next: store the key: `cmux harness secret set {id} {}`", slot.key);
+            println!(
+                "no key: if {id} needs one ({}), add it again with --key --force (the key is read hidden, or from stdin)",
+                slot.key
+            );
         }
     }
     println!("then check it with one real turn: `cmux harness doctor {}`", added.id);
@@ -330,30 +394,37 @@ pub fn add_help() -> &'static str {
 const ADD_HELP_EN: &str = "\
 Your own model endpoint:
   cmux harness add acme --example anthropic-endpoint --base-url https://llm.example.com \\
-      --model acme-large [--keychain-item ITEM] [--name \"Acme\"]
+      --model acme-large [--key | --keychain-item ITEM] [--name \"Acme\"]
       Claude Code (acpmux's own adapter) on an Anthropic Messages API endpoint:
       ANTHROPIC_BASE_URL, ANTHROPIC_MODEL, and ANTHROPIC_AUTH_TOKEN from the Keychain.
   cmux harness add local --example openai-endpoint --base-url http://127.0.0.1:11434/v1 \\
-      --model qwen3 [--keychain-item ITEM]
+      --model my-model,my-coder [--key | --keychain-item ITEM]
       OpenCode (`opencode acp`) on an OpenAI Chat Completions endpoint (provider byo).
+  Several models: repeat --model or separate ids with commas; the first is the default (and
+  Claude Code's Opus slot; the second its Sonnet slot, the third its Haiku slot). --model '*'
+  adds every model the endpoint lists at <base URL>/models.
   The base URL is https (plain http only to localhost or 127.0.0.1). The key never goes on the
-  command line or into the profile: store it with `cmux harness secret set ID KEY` (KEY is
-  ANTHROPIC_AUTH_TOKEN or CMUX_BYO_API_KEY), or name the Keychain item that holds it with
-  --keychain-item. Then `cmux harness doctor ID` sends one real prompt and names the fix:
+  command line or into the profile: pass --key (it is read hidden, or from stdin, and stored in
+  the Keychain for this endpoint only; a new key: add again with --key --force), or name a
+  Keychain item of your own that holds it with --keychain-item. Then `cmux harness doctor ID` sends one real prompt and names the fix:
   the key, the base URL or the model.";
 
 const ADD_HELP_JA: &str = "\
 自分のモデルエンドポイント:
   cmux harness add acme --example anthropic-endpoint --base-url https://llm.example.com \\
-      --model acme-large [--keychain-item ITEM] [--name \"Acme\"]
+      --model acme-large [--key | --keychain-item ITEM] [--name \"Acme\"]
       Anthropic Messages API 互換のエンドポイントで Claude Code (acpmux のアダプター) を使います:
       ANTHROPIC_BASE_URL、ANTHROPIC_MODEL、キーチェーンから ANTHROPIC_AUTH_TOKEN。
   cmux harness add local --example openai-endpoint --base-url http://127.0.0.1:11434/v1 \\
-      --model qwen3 [--keychain-item ITEM]
+      --model my-model,my-coder [--key | --keychain-item ITEM]
       OpenAI Chat Completions 互換のエンドポイントで OpenCode (`opencode acp`、プロバイダー byo) を使います。
+  複数のモデル: --model を繰り返すか、カンマで区切ります。最初のものが既定です (Claude Code の
+  Opus 枠。2 番目は Sonnet 枠、3 番目は Haiku 枠)。--model '*' はエンドポイントの
+  <ベース URL>/models にあるすべてのモデルを加えます。
   ベース URL は https です (http は localhost と 127.0.0.1 だけ)。キーはコマンドラインにも
-  プロファイルにも書きません: `cmux harness secret set ID KEY` (KEY は ANTHROPIC_AUTH_TOKEN
-  または CMUX_BYO_API_KEY) で保存するか、--keychain-item でキーのあるキーチェーン項目を指定します。
+  プロファイルにも書きません: --key を付けると (非表示の入力か標準入力から読み) このエンドポイント
+  専用にキーチェーンへ保存します (新しいキーは --key --force で追加し直します)。または
+  --keychain-item で自分のキーチェーン項目を指定します。
   そのあと `cmux harness doctor ID` が実際のプロンプトを 1 回送り、直す点 (キー、ベース URL、
   モデル) を示します。";
 
@@ -500,6 +571,9 @@ pub struct ListRow {
     /// managed, user-file, cmux-json, acpmux-config or discovered.
     pub source: String,
     pub path: Option<String>,
+    /// Its chats call no model (`Config::runs_no_model`): they spend nothing. Always written, so a
+    /// reader tells a daemon that knows the field (the key is there) from one that does not.
+    pub no_model: bool,
 }
 
 pub fn list_rows(cfg: &Config) -> Vec<ListRow> {
@@ -522,6 +596,7 @@ pub fn list_rows(cfg: &Config) -> Vec<ListRow> {
                 kind: kind_name(p.kind).into(),
                 source: source.into(),
                 path: meta.map(|m| m.source_path.clone()),
+                no_model: cfg.runs_no_model(id),
             }
         })
         .collect()
@@ -554,6 +629,97 @@ pub struct AddRequest {
     pub protocol: String,
     pub example: Option<String>,
     pub force: bool,
+    /// Args, env and home written into the profile (`--arg`, `--env`, `--home`).
+    pub launch: LaunchEdits,
+}
+
+/// What `cmux harness add --arg/--env/--home` adds to the profile it writes.
+#[derive(Default)]
+pub struct LaunchEdits {
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub home: Option<String>,
+}
+
+impl LaunchEdits {
+    fn is_empty(&self) -> bool {
+        self.args.is_empty() && self.env.is_empty() && self.home.is_none()
+    }
+}
+
+/// `--env KEY=VALUE` values, checked: a valid name, and never a literal under a secret-looking
+/// one (that goes in the Keychain: `cmux harness secret set`).
+pub fn parse_env_args(values: &[String]) -> Result<Vec<(String, String)>> {
+    values
+        .iter()
+        .map(|item| {
+            let (key, value) =
+                item.split_once('=').ok_or_else(|| anyhow!("--env {item:?}: write KEY=VALUE"))?;
+            let key = key.trim();
+            if !profiles::valid_env_key(key) {
+                bail!("--env {key:?} is not a valid variable name");
+            }
+            if profiles::secret_looking(key) && !value.is_empty() {
+                bail!(
+                    "--env {key}: a secret never goes on the command line; add the profile, then \
+                     `cmux harness secret set ID {key}` stores it in the Keychain"
+                );
+            }
+            Ok((key.to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// `text` (a profile) with `command` (when given) as its program and `launch` added: args
+/// after its own, env entries over its own, and the home folder as the agent's own variable.
+/// Comments and order stay (`toml_edit`).
+fn with_launch(text: &str, command: Option<&str>, launch: &LaunchEdits) -> Result<String> {
+    if command.is_none() && launch.is_empty() {
+        return Ok(text.to_owned());
+    }
+    let mut doc: toml_edit::DocumentMut =
+        text.parse().map_err(|e| anyhow!("the profile does not parse: {e}"))?;
+    if let Some(command) = command {
+        doc.insert("command", toml_edit::value(command));
+    }
+    if !launch.args.is_empty() {
+        let mut args =
+            doc.get("args").and_then(toml_edit::Item::as_array).cloned().unwrap_or_default();
+        for a in &launch.args {
+            args.push(a.as_str());
+        }
+        doc.insert("args", toml_edit::value(args));
+    }
+    let mut env = launch.env.clone();
+    if let Some(home) = &launch.home {
+        let program = doc.get("command").and_then(toml_edit::Item::as_str).unwrap_or("");
+        let protocol = doc.get("protocol").and_then(toml_edit::Item::as_str).unwrap_or("acp");
+        let stem = Path::new(program).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let provider = if protocol == "claude-stdio" || stem == "claude" {
+            crate::provider_settings::Provider::Claude
+        } else if stem.contains("codex") {
+            crate::provider_settings::Provider::Codex
+        } else {
+            bail!(
+                "--home knows Claude Code (CLAUDE_CONFIG_DIR) and Codex (CODEX_HOME); for \
+                 {program:?} name its own variable: --env ITS_HOME_VAR={home}"
+            );
+        };
+        env.push((provider.home_env().to_owned(), home.clone()));
+    }
+    if !env.is_empty() {
+        if !doc.contains_table("env") {
+            doc.insert("env", toml_edit::table());
+        }
+        let table = doc
+            .get_mut("env")
+            .and_then(toml_edit::Item::as_table_mut)
+            .ok_or_else(|| anyhow!("env is not a table"))?;
+        for (k, v) in env {
+            table.insert(&k, toml_edit::value(v));
+        }
+    }
+    Ok(doc.to_string())
 }
 
 pub struct Added {
@@ -591,14 +757,15 @@ pub fn add(req: &AddRequest, sources: &ProfileSources) -> Result<Added> {
         bail!("id {id:?} must be 1-40 lowercase letters, digits or '-'");
     }
     let text = match example {
-        Some(text) => with_id(text, &id),
+        // An example with --command runs that program (a Claude Code at another path).
+        Some(text) => with_launch(&with_id(text, &id), req.command.as_deref(), &req.launch)?,
         None => {
             let command = req.command.clone().ok_or_else(|| {
                 anyhow!(
                     "give the program: `cmux harness add {id} --command <program>`, or --example"
                 )
             })?;
-            scaffold(&id, &command, &req.protocol)
+            with_launch(&scaffold(&id, &command, &req.protocol), None, &req.launch)?
         }
     };
     let path = dir.join(format!("{id}.toml"));
@@ -610,8 +777,7 @@ pub fn add(req: &AddRequest, sources: &ProfileSources) -> Result<Added> {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        crate::home_fs::create_dir_all(&dir, 0o700)?;
     }
     #[cfg(windows)]
     crate::owner_only::create_dir_all(&dir)?;
@@ -697,6 +863,9 @@ pub struct DoctorOptions {
     pub timeout: Duration,
     pub lookup_env: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
     pub lookup_keychain: Box<dyn Fn(&str, Option<&str>) -> Result<String, String> + Send + Sync>,
+    /// Env the check's harness gets on top of its profile's, after the references resolve:
+    /// a Chief brain check's own brain home (`chief_builtins::brain_check_env`).
+    pub extra_env: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -872,6 +1041,21 @@ pub async fn doctor(cfg: &Config, id: &str, opts: &DoctorOptions) -> DoctorRepor
         })
         .collect();
     let resolved = profiles::resolve_env_refs(&mut env, &*opts.lookup_env, &*opts.lookup_keychain);
+    env.extend(opts.extra_env.clone());
+    #[cfg(unix)]
+    if crate::config::derive_family(id, profile) == "github-copilot"
+        && !env.contains_key(crate::agent_credentials::COPILOT_TOKEN)
+        && let Err(code) = crate::subscriptions::standalone_copilot_env(cfg, &mut env).await
+    {
+        let text = if code == "keychain_locked" {
+            "Unlock your Mac's keychain to use GitHub Copilot."
+        } else {
+            // retry-prompt-ok: only the person can sign in to GitHub Copilot again
+            "Reconnect GitHub Copilot in Settings > Models."
+        };
+        r.push("auth", StepStatus::Fail, text, None);
+        return r.done();
+    }
     r.masks = env.values().filter(|v| v.len() >= 6).cloned().collect();
     r.masks.sort_by_key(|m| std::cmp::Reverse(m.len()));
     match resolved {
@@ -879,23 +1063,28 @@ pub async fn doctor(cfg: &Config, id: &str, opts: &DoctorOptions) -> DoctorRepor
         Ok(()) => r.push("env", StepStatus::Pass, &kinds.join(", "), None),
         Err(e) => {
             let key = e.split(':').next().unwrap_or("").trim_start_matches("env ").to_owned();
-            r.push(
-                "env",
-                StepStatus::Fail,
-                &e,
-                Some(format!(
+            // An endpoint's key comes only with its add (`secret set` refuses an endpoint).
+            let fix = match byo_endpoint::Kind::of_env(&profile.env) {
+                Some(_) => format!(
+                    "add {id} again with its key: `cmux harness add {id} ... --key --force`"
+                ),
+                None => format!(
                     "cmux harness secret set {id} {key}  (or export it in your login shell)"
-                )),
-            );
+                ),
+            };
+            r.push("env", StepStatus::Fail, &e, Some(fix));
             return r.done();
         }
     }
+    // Never pass the Copilot grant to a profile's external login check.
+    let mut auth_env = env.clone();
+    auth_env.remove(crate::agent_credentials::COPILOT_TOKEN);
     // 4. The login check, when the profile has one.
     let meta = cfg.profile_meta.get(id);
     if let Some(check) =
         meta.and_then(|m| m.auth.as_ref()).map(|a| a.check.clone()).filter(|c| !c.is_empty())
     {
-        match run_short(&check, &env, Duration::from_secs(30)).await {
+        match run_short(&check, &auth_env, Duration::from_secs(30)).await {
             Ok(_) => r.push("auth", StepStatus::Pass, &check.join(" "), None),
             Err(e) => {
                 let fix = meta.and_then(|m| m.auth.as_ref()).and_then(|a| a.login.clone());
@@ -1013,13 +1202,27 @@ async fn acp_steps(
     for a in spawn.argv.iter_mut() {
         *a = crate::hub::expand_env_value(a, folder, &home, &model);
     }
-    let mut cmd = match crate::agent::harness_command(id, &spawn, folder, None, None) {
-        Ok(cmd) => cmd,
-        Err(e) => {
-            r.push("launch", StepStatus::Fail, &e.to_string(), None);
-            return;
-        }
-    };
+    // As the hub's launch does (`hub/spawn.rs`): Antigravity gets a key saved in ~/.gemini/.env.
+    crate::acp_key_auth::fill_key_from_gemini_dotenv(
+        &mut spawn.env,
+        &crate::config::derive_family(id, profile),
+        |k| std::env::var(k).ok(),
+    );
+    if let Some(key) = spawn.env.get(crate::acp_key_auth::GEMINI_API_KEY_ENV)
+        && !key.is_empty()
+        && !r.masks.contains(key)
+    {
+        r.masks.push(key.clone());
+        r.masks.sort_by_key(|m| std::cmp::Reverse(m.len()));
+    }
+    let (mut cmd, _scratch) =
+        match crate::agent::harness_command_ready(id, &spawn, folder, None, None).await {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                r.push("launch", StepStatus::Fail, &e.to_string(), None);
+                return;
+            }
+        };
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -1059,12 +1262,26 @@ async fn acp_steps(
         &format!("pid {} in {}", pid.unwrap_or(0), folder.display()),
         None,
     );
-    let mut wire = Wire {
-        stdin,
-        lines: BufReader::new(stdout).lines(),
-        next: 1,
-        reply: String::new(),
-        noise: 0,
+    // A `codex app-server` profile runs under the hub's bridge, as a real start does
+    // (`agent.rs`): the doctor speaks ACP to the bridge, never to the app-server.
+    let codex_bridge = matches!(spawn.kind, HarnessKind::Acp)
+        && crate::codex_app_server::is_profile_launch(&profile.argv);
+    let bridge = codex_bridge.then(|| crate::codex_app_server::translator_for_person(false));
+    let mut wire = match Wire::new(stdin, stdout, bridge).await {
+        Ok(wire) => wire,
+        Err(e) => {
+            r.push("initialize", StepStatus::Fail, &e, None);
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                unsafe {
+                    libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+                }
+            }
+            // timeout: reap after SIGKILL to the group; a killed child exits at once, 5 s only bounds a stuck reap.
+            let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+            drain.abort();
+            return;
+        }
     };
     let endpoint = crate::byo_endpoint::Kind::of_env(&profile.env);
     // An endpoint's first turn may install its provider package first.
@@ -1080,6 +1297,8 @@ async fn acp_steps(
         prompt_limit,
         crate::config::derive_family(id, profile) == "codex",
         id,
+        &spawn.env,
+        &crate::config::derive_family(id, profile),
     )
     .await;
     // Stop the harness and everything it started (its own process group),
@@ -1137,7 +1356,11 @@ fn endpoint_prompt_verdict(
     let problem = crate::byo_endpoint::classify(&format!("{detail}\n{stderr}"));
     let fix = r.mask(&crate::byo_endpoint::fix(problem, kind, id));
     // No prompt step: the handshake stopped before it, and that step has the fix.
-    if let Some(i) = at {
+    if let Some(i) = at.or_else(|| {
+        (problem == crate::byo_endpoint::Problem::UpdateOpenCode)
+            .then(|| r.steps.iter().rposition(|step| step.status == StepStatus::Fail))
+            .flatten()
+    }) {
         r.steps[i].status = StepStatus::Fail;
         r.steps[i].fix = Some(fix);
     }
@@ -1152,6 +1375,8 @@ async fn handshake(
     prompt_limit: Duration,
     codex: bool,
     harness_id: &str,
+    env: &std::collections::BTreeMap<String, String>,
+    env_family: &str,
 ) -> bool {
     let init = json!({
         "protocolVersion": 1,
@@ -1185,6 +1410,33 @@ async fn handshake(
             &format!("protocolVersion {version}{agent}; cmux speaks ACP protocol 1"),
             None,
         );
+    }
+    // An agent signed in by its key says so before its session, as the hub's start does
+    // (`acp_key_auth.rs`).
+    let family = env_family;
+    if let Some(params) = crate::acp_key_auth::authenticate_params(family, &result, |k| {
+        crate::acp_key_auth::launch_var(env, family, k)
+    }) {
+        match wire.call("authenticate", params, opts.timeout).await {
+            Ok(_) => r.push(
+                "authenticate",
+                StepStatus::Pass,
+                crate::acp_key_auth::GEMINI_API_KEY_METHOD,
+                None,
+            ),
+            Err(e) => {
+                r.push(
+                    "authenticate",
+                    StepStatus::Fail,
+                    &e,
+                    Some(format!(
+                        "check {}, or sign in with `acpmux harness login {harness_id}`",
+                        crate::acp_key_auth::GEMINI_API_KEY_ENV
+                    )),
+                );
+                return false;
+            }
+        }
     }
     let new = json!({"cwd": folder.to_string_lossy(), "mcpServers": []});
     let session = match wire.call("session/new", new, opts.timeout).await {
@@ -1264,7 +1516,7 @@ async fn handshake(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "harness_tests.rs"]
 mod tests;
 
@@ -1349,67 +1601,6 @@ impl StderrTail {
     }
 }
 
-#[cfg(test)]
-mod stderr_tail_tests {
-    use super::StderrTail;
-
-    #[test]
-    fn a_payload_whose_opener_was_cut_off_stays_hidden() {
-        let mut tail = StderrTail::default();
-        tail.push(b"\x1bP");
-        for _ in 0..20 {
-            tail.push(&[b'A'; 4096]);
-        }
-        tail.push(b"secret\x1b\\error: request timed out\n");
-        assert_eq!(tail.text(), "error: request timed out");
-    }
-
-    #[test]
-    fn a_cut_between_esc_and_its_next_byte_reads_the_sequence_whole() {
-        let mut tail = StderrTail::default();
-        let mut long = vec![b'x'; StderrTail::CAP];
-        long.push(0x1b);
-        tail.push(&long);
-        tail.push(b"]8;;https://x\x07after\nerror: boom\n");
-        let text = tail.text();
-        assert!(text.ends_with("after\nerror: boom"), "{text:?}");
-        assert!(!text.contains("https"), "{text:?}");
-    }
-
-    #[test]
-    fn an_unfinished_line_keeps_the_text_under_the_cap() {
-        let mut tail = StderrTail::default();
-        for _ in 0..40 {
-            tail.push(&[b'x'; 4095]);
-            tail.push(b"\n");
-        }
-        tail.push(&[b'y'; StderrTail::CAP - 100]);
-        let text = tail.text();
-        assert!(text.len() <= StderrTail::CAP, "{}", text.len());
-        assert!(text.ends_with('y'));
-    }
-
-    #[test]
-    fn an_endless_line_that_starts_a_control_stays_bounded() {
-        let mut tail = StderrTail::default();
-        tail.push(b"\x1bP");
-        for _ in 0..40 {
-            tail.push(&[b'A'; 4096]);
-            assert!(tail.pending.len() <= StderrTail::CAP + 4096, "{}", tail.pending.len());
-        }
-        tail.push(b"\x1b\\error: request timed out\n");
-        assert_eq!(tail.text(), "error: request timed out");
-    }
-
-    #[test]
-    fn the_kept_text_stays_under_the_cap() {
-        let mut tail = StderrTail::default();
-        for _ in 0..40 {
-            tail.push(&[b'x'; 4095]);
-            tail.push(b"\n");
-        }
-        tail.push(b"error: boom\n");
-        assert!(tail.text().len() <= StderrTail::CAP);
-        assert!(tail.text().ends_with("error: boom"));
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "harness_stderr_tail_tests.rs"]
+mod stderr_tail_tests;

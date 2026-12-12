@@ -1,5 +1,6 @@
 public import Foundation
 public import Observation
+import CmuxNextWakeups
 
 /// Every device that can reach this computer, for Settings > Devices and the Add Device card
 /// (plans/cmux-next/add-device-DESIGN.md 2.4-2.6): `cmux device list` (acpmux peers and pairings,
@@ -26,18 +27,32 @@ public final class DeviceDirectory {
     /// Remove takes the computer out of the sidebar as well (HQ #4877 break 8). Nil: nothing more.
     @ObservationIgnored private let peerRemoved: ((String) async -> Void)?
     @ObservationIgnored private var reading = false
+    /// The last read a peer link change started (``refreshForPeerChange()``); tests wait on it.
+    @ObservationIgnored private(set) var peerRead: Task<Void, Never>?
+    /// Pending from a peer-change read's start for ``peerReadEvery``: changes then wait for one trailing read.
+    @ObservationIgnored private let peerReadWindow: DemandTimer
+    /// A peer changed after the window's read started, so the window's end reads again.
+    @ObservationIgnored private var peerChangedInWindow = false
+    /// The least time between two reads that peer link changes start. One read costs `cmux-tui device list`
+    /// (which runs `tailscale status`, and on a Mac with Tailscale's app that runs `lsof`) and `device audit`.
+    /// On a busy Mac (2026-11-26), with a dozen cloud machines' links coming and going, the NIGHTLY
+    /// started 38 `device list` and 18 `lsof -c IPNExtension` a minute this way.
+    public var peerReadEvery: Duration = .seconds(15)
 
     /// - Parameters:
     ///   - run: The app's own `cmux-tui` run (tests pass fixture JSON).
     ///   - removePhone: The Mac's phone pairing's remove.
     ///   - setFullAccess: acpmux's `pair_set` over a connection proven as the person.
     ///   - peerRemoved: Called with a removed peer's ssh `[user@]host` after its remove succeeded.
+    ///   - peerReadClock: The clock of ``peerReadEvery`` (tests pass a manual one).
     public init(run: @escaping ([String]) async -> Data?, removePhone: @escaping (String) async -> Void,
-                setFullAccess: ((String, Bool) async -> Bool)? = nil, peerRemoved: ((String) async -> Void)? = nil) {
+                setFullAccess: ((String, Bool) async -> Bool)? = nil, peerRemoved: ((String) async -> Void)? = nil,
+                peerReadClock: any Clock<Duration> = ContinuousClock()) {
         self.run = run
         self.removePhone = removePhone
         pairSet = setFullAccess
         self.peerRemoved = peerRemoved
+        peerReadWindow = DemandTimer(owner: "devices.peer-read", clock: peerReadClock)
     }
 
     /// The id prefix of a phone row (its pairing lives in the Mac app, not in the CLI's stores).
@@ -71,6 +86,35 @@ public final class DeviceDirectory {
         if let data = await run(["device", "audit", "--json", "--limit", "8"]), let entries = try? DeviceActivity.parse(data) {
             activity = entries
         }
+    }
+
+    /// The read a peer that connects, drops or is added asks for: at most one per ``peerReadEvery``, and
+    /// changes inside that window share one trailing read, so the list still ends on the last state. A
+    /// person's own asks (Settings opening, an add or a remove) read at once through ``refresh()``.
+    public func refreshForPeerChange() {
+        guard !peerReadWindow.isScheduled else {
+            peerChangedInWindow = true
+            return
+        }
+        // task-owner: one peer-change read, held in `peerRead`; it ends when the read returns.
+        peerRead = Task { [weak self] in
+            // A change made before this read starts is in it.
+            self?.peerChangedInWindow = false
+            await self?.refresh()
+        }
+        peerReadWindow.schedule(after: peerReadEvery, reason: "peer-change window") { @MainActor [weak self] in
+            guard let self, peerChangedInWindow else { return }
+            refreshForPeerChange()
+        }
+    }
+
+    /// Reads `cmux device list` alone and returns the listing (the last one when this read fails): Screen
+    /// Sharing's refusal of a machine it does not list reads why that machine offers no screen.
+    public func readDevices() async -> DeviceListing? {
+        if let data = await run(["device", "list", "--json"]), let listing = try? DeviceListing.parse(data) {
+            self.listing = listing
+        }
+        return listing
     }
 
     /// Reads again and returns the listing (the Add Device card's network way).
@@ -167,7 +211,7 @@ public final class DeviceDirectory {
             return DeviceListRow(id: Self.phonePrefix + phone.id, title: phone.name,
                       subtitle: [AddDeviceStrings.phoneRole, AddDeviceStrings.state(phone.connected ? "connected" : "offline")].joined(separator: " · "),
                       detail: nil, state: phone.connected ? "connected" : "offline", removable: true,
-                      fullAccess: fullAccess, fullAccessHelp: fullAccess == nil ? nil : AddDeviceStrings.fullAccessHelp)
+                      fullAccess: fullAccess, fullAccessHelp: fullAccess == nil ? nil : AddDeviceStrings.phoneFullAccessHelp)
         }
         return rows
     }

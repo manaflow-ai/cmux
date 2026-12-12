@@ -30,10 +30,20 @@ import Testing
         #expect(WorkspaceFreeingPlanner().plan([Self.idle("t1")], policy: off, now: Self.now) == .init())
     }
 
-    @Test func theDefaultIsOffAndOneDay() {
+    @Test func theDefaultFreesOnlyAfterOneDay() {
         let settings = WorkspaceHibernationSettings()
-        #expect(settings.freeingEnabled == false)
+        #expect(settings.freeingEnabled)
         #expect(settings.freeingIdleMinutes == 1440)
+        let terminals = [Self.idle("old", hoursAgo: 24), Self.idle("recent", hoursAgo: 23)]
+        #expect(WorkspaceFreeingPlanner().plan(terminals, policy: .init(settings), now: Self.now).due == ["old"])
+    }
+
+    @Test func anExplicitOptOutKeepsOldShellsRunning() throws {
+        let json = #"{"workspaces":{"freeing":{"enabled":false}}}"#
+        let snapshot = CmuxConfigSnapshot.parse(try JSONValue.parse(Data(json.utf8)), validDensities: [], validMetrics: [])
+        let policy = WorkspaceFreeingPlanner.Policy(snapshot.workspaceHibernation)
+        #expect(!policy.enabled)
+        #expect(WorkspaceFreeingPlanner().plan([Self.idle("old", hoursAgo: 90)], policy: policy, now: Self.now).due.isEmpty)
     }
 
     @Test(arguments: ["running", "noPrompt", "program", "attached", "remote", "kept", "awake", "ended"])
@@ -117,6 +127,17 @@ import Testing
         relaunch.runningCommands = .relaunch
         let plan = WorkspaceFreeingPlanner().plan([Self.running("dev"), Self.idle("shell")], policy: relaunch, now: Self.now)
         #expect(Set(plan.due) == ["dev", "shell"])
+    }
+
+    /// An idle vim, htop or ssh session is a running command (it keeps its workspace's shells under `never`), but
+    /// `relaunch` never frees it: starting it again would lose its buffer or its remote session.
+    @Test func relaunchKeepsAnInteractiveCommand() {
+        var vim = Self.running("vim")
+        vim.interactive = true
+        var relaunch = Self.on
+        relaunch.runningCommands = .relaunch
+        #expect(WorkspaceFreeingPlanner().plan([vim, Self.idle("shell")], policy: relaunch, now: Self.now).due == ["shell"])
+        #expect(WorkspaceFreeingPlanner().plan([vim, Self.idle("shell")], policy: Self.on, now: Self.now).due.isEmpty)
     }
 
     @Test func settingsParseTheAgentAndRunningCommandKeys() throws {

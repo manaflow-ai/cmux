@@ -9,6 +9,8 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import zipfile
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
@@ -30,7 +32,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/repos/o/r/actions/artifacts?"):
-            body = json.dumps({"artifacts": [{"id": 4, "workflow_run": {"id": 7},
+            body = json.dumps({"artifacts": [{"id": 4, "workflow_run": {"id": 7, "repository_id": 1, "head_repository_id": 1},
                 "archive_download_url": self.server.url + "/marker.zip"}]}).encode()
         elif self.path == "/marker.zip":
             body = archive.getvalue()

@@ -31,7 +31,7 @@ import UIKit
 
     /// The pushed chat's transcript and dock as `AgentChatTranscript` builds them, on an
     /// iPhone SE sized screen, with "/" typed and twenty commands available.
-    private func pushedChat(_ dynamicType: DynamicTypeSize) -> Chat {
+    private func pushedChat(_ dynamicType: DynamicTypeSize, size: CGSize = CGSize(width: 375, height: 667)) -> Chat {
         let store = AgentChatStore(source: Silent())
         store.apply(.update(.availableCommands(Self.commands)))
         let surface = AgentChatSurface()
@@ -40,7 +40,7 @@ import UIKit
         let controller = ChatTranscriptController(placement: .owned, surface: surface, store: store,
                                                   empty: AnyView(EmptyView()), dock: dock, jump: nil)
         controller.isEmpty = true
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = controller
         window.makeKeyAndVisible()
         drain()
@@ -88,6 +88,34 @@ import UIKit
         drain()
         let lastRow = CGRect(x: 0, y: list.contentSize.height - Self.rowHeight, width: list.bounds.width, height: Self.rowHeight)
         #expect(list.bounds.contains(lastRow), "after scrolling the viewport is \(list.bounds), the last row \(lastRow)")
+    }
+
+    /// The I35 and I52 hangs: on an iPhone 16e at the largest text size with the keyboard
+    /// up, the composer card and one command row are taller than the room under the header.
+    /// The list's cap was read back from where the stack was drawn (the list's window y, then
+    /// the composer's offset in the stack), where the stack was drawn moved with its height,
+    /// and SwiftUI re-laid it out forever on "/". Here the window is short instead of the
+    /// keyboard tall: the stack settles, the list keeps one row (it scrolls), and the room it
+    /// was sized from is the dock's, not the list's.
+    @Test func aCardThatFillsTheRoomSettlesWithOneRow() throws {
+        let chat = pushedChat(.accessibility5, size: CGSize(width: 390, height: 460))
+        defer { chat.window.isHidden = true }
+        let room = try #require(chat.surface.stackRoom, "the dock sets the stack's room")
+        let list = try #require(suggestionList(in: chat.window), "no scroll view holds all \(Self.commands.count) commands")
+        let stackHeight = try #require(chat.surface.stackHeight)
+        // The list takes what the card leaves, down to its one-row floor: the stack fits
+        // the room unless the list is at that floor.
+        let atFloor = abs(list.bounds.height - SlashSuggestionsBound.minRowHeight) < 0.5
+        #expect(list.bounds.height >= SlashSuggestionsBound.minRowHeight - 0.5)
+        #expect(atFloor || stackHeight <= room + 0.5,
+                "the list is \(list.bounds.height) pt in \(room) pt of room, the stack \(stackHeight) pt")
+        #expect(list.bounds.height < list.contentSize.height)
+        // Settled: more passes change nothing.
+        let top = chat.surface.bottomStackTop
+        drain()
+        #expect(chat.surface.stackHeight == stackHeight)
+        #expect(chat.surface.bottomStackTop == top)
+        #expect(chat.surface.stackRoom == room)
     }
 
     @Test func rowsGrowWithDynamicType() throws {

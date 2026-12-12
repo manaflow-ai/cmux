@@ -2,7 +2,7 @@
 // The settled tray (SubagentTray.tsx): nothing runs, four subagents ended, the tray opened. Leo's
 // screenshot (2026-11-01) showed it on the chat's own glass with a 3/4 ring before "Subagents" and a
 // "View all 4" row under three lines: "why did you guys not remove the 3/4 and why did you still not
-// fix the stupid gap and you fucking glassed way too hard now there's no difference at all but ok but
+// fix the stupid gap and you glassed way too hard now there's no difference at all but ok but
 // why is there even a view all 5 button it's useless just let it be scroll-downable". Here the header
 // has no mark, every line is in the list (it scrolls past five), and the tray keeps a surface of its
 // own: compare the arms of traySurface.experiment.ts (view Compare arms); `tint` ships.
@@ -12,6 +12,7 @@ import { recentRun } from "../../../gallery/clock";
 import type { PlayContext } from "../../../gallery/play";
 import { SUBAGENTS, type Subagent } from "./subagentFold";
 import { traySurfaceLook } from "./traySurface.experiment";
+import { RUNNING_TRAY_LIST_LINE } from "./subagentSelectors";
 
 const ended = (name: string, minutes: number, ran: number): Subagent => ({
   id: `agent-${name.toLowerCase().replaceAll(" ", "-")}`,
@@ -47,7 +48,7 @@ const open = async (ctx: PlayContext) => {
   const head = () => ctx.document.querySelector<HTMLElement>(".acpmux-running-tray__head");
   await ctx.waitFor(head);
   if (head()!.getAttribute("aria-expanded") !== "true") await ctx.click({ selector: ".acpmux-running-tray__head" });
-  await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-running-tray__list .acpmux-agent-line").length >= 4);
+  await ctx.waitFor(() => ctx.document.querySelectorAll(RUNNING_TRAY_LIST_LINE).length >= 4);
   if (ctx.document.querySelector(".acpmux-running-tray__finished")) throw new Error("the tray has no View all");
   const mark = ctx.document.querySelector<HTMLElement>(".acpmux-running-tray__head .acpmux-lineage__icon");
   if (mark && getComputedStyle(mark).visibility !== "hidden") throw new Error("the header shows no mark");

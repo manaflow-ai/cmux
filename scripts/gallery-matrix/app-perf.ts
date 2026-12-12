@@ -1,14 +1,14 @@
 // The gallery's open-and-idle cost in Chrome: how long a URL takes to show its first frame and be
 // ready, the main-thread long tasks after that, the CPU it burns while nobody touches it, its
-// memory, and the layout shift after first paint. Leo, 2026-11-04: "it doesn't lag the f***
-// out of my computer/browser when I open it". Each scenario is one URL of a built gallery
+// memory, and the layout shift after first paint. Leo, 2026-11-04: "it doesn't lag
+// my computer/browser when I open it". Each scenario is one URL of a built gallery
 // (`bun run gallery:build`); app-perf-budgets.json lists them and their budgets.
 //
 //   bun app-perf.ts --gallery-dir ../../webviews/dist/gallery --out /tmp/perf [--cpu 4] [--only id,id]
 //
 // It writes results.json and table.md (a Markdown table for a PR body) and prints a GitHub
 // `::warning::` for each budget a scenario exceeds. It exits 0 unless --strict. It is a lane-run
-// budget, not a CI gate (CLAUDE.md: no new CI gates or budgets): run it yourself before and after a
+// budget, not a CI gate (the 2026-10-23 no-new-CI rule, since lifted): run it yourself before and after a
 // change, on the fleet (`cmux-ci test ...`, see ENTRIES.md), never on a laptop.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";

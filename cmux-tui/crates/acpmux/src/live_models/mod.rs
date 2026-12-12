@@ -9,7 +9,9 @@
 //!   adapter, which reports bare ids without efforts or speed tiers.
 //!
 //! Each probe is one short-lived child, killed as soon as the list arrives,
-//! under its own deadline ([`PROBE_TIMEOUT`]). The hub runs every probe at
+//! under its own deadline ([`PROBE_TIMEOUT`]), which this daemon keeps. The
+//! child runs in a process group of its own that dies with this daemon
+//! however the daemon ends ([`Probe`]). The hub runs every probe at
 //! once beside the ACP probes (`hub/live_models.rs`). The last good list per
 //! harness is kept under `$ACPMUX_HOME/live-models/` ([`Cache`]), keyed by the
 //! program's real path, size and modification time, so a restarted daemon
@@ -25,6 +27,7 @@
 pub mod claude;
 pub mod codex;
 
+use crate::harness_health::agent_files::AuthFingerprint;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -82,7 +85,20 @@ pub async fn probe(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Vec<LiveModel>> {
-    let mut child = Probe::spawn(cli, argv, env, cwd)?;
+    probe_as(cli, argv, env, cwd, timeout, crate::background_cli::Asker::Person).await
+}
+
+/// `probe` for `asker`: a `Background` one's CLI starts at background priority
+/// (`background_cli::lower_at_exec_tokio`).
+pub async fn probe_as(
+    cli: Cli,
+    argv: &[String],
+    env: &BTreeMap<String, String>,
+    cwd: &Path,
+    timeout: Duration,
+    asker: crate::background_cli::Asker,
+) -> Result<Vec<LiveModel>> {
+    let mut child = Probe::spawn(cli, argv, env, cwd, asker).await?;
     let listed = tokio::time::timeout(timeout, async {
         match cli {
             Cli::Claude => claude::list(&mut child).await,
@@ -103,58 +119,107 @@ pub async fn codex_rate_limits(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<Value> {
-    let mut child = Probe::spawn(Cli::Codex, argv, env, cwd)?;
+    let mut child =
+        Probe::spawn(Cli::Codex, argv, env, cwd, crate::background_cli::Asker::Person).await?;
     let read = tokio::time::timeout(timeout, codex::rate_limits(&mut child)).await;
     child.kill().await;
     read.map_err(|_| anyhow!("the usage limits did not arrive within {} s", timeout.as_secs()))?
 }
 
 /// A probe child: line-oriented JSON on stdin and stdout, stderr dropped.
+///
+/// Unix: the child and whatever it starts run in a process group of their own
+/// (`cmux_process::ChildGroup`). Its watchdog kills the group when this daemon
+/// ends by any path: its `process::exit` after "stopped", a panic, a crash or
+/// SIGKILL, none of which drops the probe, so `kill_on_drop` never fires. Its
+/// deadline lives in this daemon (`probe_as`), so nothing else ended an orphan:
+/// on 2026-12-01 a daemon in a restart loop left ~97 `claude` probes (~12 GB)
+/// running. The kill takes the whole group too: a wrapper's `claude` (a
+/// launcher that runs it as a child) outlived a kill of the direct child.
 pub(crate) struct Probe {
     child: Child,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
+    #[cfg(unix)]
+    group: cmux_process::ChildGroup,
 }
 
 impl Probe {
-    fn spawn(
+    async fn spawn(
         cli: Cli,
         argv: &[String],
         env: &BTreeMap<String, String>,
         cwd: &Path,
+        asker: crate::background_cli::Asker,
     ) -> Result<Self> {
         let (program, rest) = argv.split_first().ok_or_else(|| anyhow!("no program to run"))?;
-        let mut cmd = Command::new(program);
         let family = match cli {
             Cli::Claude => "claude",
             Cli::Codex => "codex",
         };
-        // The daemon starter's turn values are not this command's (config::TURN_SCOPED_ENV).
-        for k in crate::config::inherited_caller_scoped_keys() {
-            cmd.env_remove(k);
-        }
-        crate::login_env::apply_tokio_for(&mut cmd, Some(family), Some(env));
-        crate::config::scrub_nested_claude_env_tokio_for(&mut cmd, Some(family));
-        // Never another harness's login (`agent/foreign_login.rs`).
-        let runs = crate::agent::foreign_login::Runs::Agent(family.to_owned());
-        crate::agent::foreign_login::remove_foreign(&runs, |key| {
-            cmd.env_remove(key);
-        });
-        cmd.args(rest)
-            .args(match cli {
-                Cli::Claude => claude::args(),
-                Cli::Codex => codex::args(),
-            })
-            .envs(env)
-            .current_dir(cwd)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
+        let build = || {
+            let mut cmd = Command::new(program);
+            // The daemon starter's turn values are not this command's (config::TURN_SCOPED_ENV).
+            for k in crate::config::inherited_caller_scoped_keys() {
+                cmd.env_remove(k);
+            }
+            crate::login_env::apply_tokio_for(&mut cmd, Some(family), Some(env));
+            crate::config::scrub_nested_claude_env_tokio_for(&mut cmd, Some(family));
+            // Never another harness's login (`agent/foreign_login.rs`).
+            let runs = crate::agent::foreign_login::Runs::Agent(family.to_owned());
+            crate::agent::foreign_login::remove_foreign(&runs, Some(env), |key| {
+                cmd.env_remove(key);
+            });
+            // A probe Claude Code joins no peer list, as an agent's does not (`agent/command.rs`,
+            // `hub/native_messaging.rs`); the profile's own value, set below, wins.
+            if matches!(cli, Cli::Claude) {
+                cmd.env(crate::claude_stdio::native_messaging::SWITCH_ENV, "0");
+            }
+            cmd.args(rest)
+                .args(match cli {
+                    Cli::Claude => claude::args(),
+                    Cli::Codex => codex::args(),
+                })
+                .envs(env)
+                .current_dir(cwd)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true);
+            if asker == crate::background_cli::Asker::Background {
+                crate::background_cli::lower_at_exec_tokio(&mut cmd);
+            }
+            cmd
+        };
+        // As an agent spawn: the login values this probe's env plan takes (`login_env::ChildEnv`).
+        let mut plan = crate::login_env::ChildEnv {
+            family,
+            profile: Some(env),
+            remote: false,
+            explicit: None,
+        };
+        let mut cmd = crate::login_env::build_ready(
+            &mut plan,
+            || Ok(build()),
+            |cmd| crate::agent::explicit_env(cmd.as_std()),
+            |e| anyhow!(e),
+        )
+        .await?;
+        // Its watchdog starts first, so the child never runs without one.
+        #[cfg(unix)]
+        let group = cmux_process::ChildGroup::new().context("a process group for the probe")?;
+        #[cfg(unix)]
+        cmd.process_group(group.id());
         let mut child = cmd.spawn().with_context(|| format!("cannot start {program}"))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("{program} has no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("{program} has no stdout"))?;
-        Ok(Self { child, stdin, lines: BufReader::new(stdout).lines() })
+        Ok(Self {
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            #[cfg(unix)]
+            group,
+        })
     }
 
     /// Writes one JSON line.
@@ -176,7 +241,11 @@ impl Probe {
         }
     }
 
+    /// Ends the child and, on Unix, every process left in its group; the drop
+    /// reaps the group's watchdog.
     async fn kill(mut self) {
+        #[cfg(unix)]
+        let _ = self.group.signal(libc::SIGKILL);
         let _ = self.child.kill().await;
     }
 }
@@ -188,7 +257,7 @@ pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 /// The program's identity for the cache: its real path, size and
 /// modification time. Unset when the program cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CacheKey {
     pub program: PathBuf,
     pub len: u64,
@@ -197,11 +266,19 @@ pub struct CacheKey {
 
 impl CacheKey {
     pub fn of(program: &Path) -> Option<Self> {
-        let program = std::fs::canonicalize(program).ok()?;
-        let meta = std::fs::metadata(&program).ok()?;
+        let resolved = if let Ok(p) = std::fs::canonicalize(program) {
+            p
+        } else if program.components().count() == 1 {
+            let name = program.to_str()?;
+            let on_path = crate::config::which(name)?;
+            std::fs::canonicalize(on_path).ok()?
+        } else {
+            return None;
+        };
+        let meta = std::fs::metadata(&resolved).ok()?;
         let since = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
         let modified_ns = u64::try_from(since.as_nanos()).ok()?;
-        Some(Self { program, len: meta.len(), modified_ns })
+        Some(Self { program: resolved, len: meta.len(), modified_ns })
     }
 }
 
@@ -209,7 +286,14 @@ impl CacheKey {
 struct CacheFile<M> {
     key: CacheKey,
     models: M,
+    /// The list's format ([`CACHE_FORMAT`]); an older file is probed again.
+    #[serde(default)]
+    format: u32,
 }
+
+/// The live list format: 1 marks Claude Code's default model (`is_default`), which a
+/// list cached before it does not, so that list is probed again.
+const CACHE_FORMAT: u32 = 1;
 
 /// The last good live list per harness, one file each.
 pub struct Cache {
@@ -227,16 +311,11 @@ impl Cache {
     }
 
     fn path(&self, harness: &str) -> PathBuf {
-        // Profile ids are `[a-z0-9-]`; anything else is kept out of the path.
-        let safe: String = harness
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
-            .collect();
-        self.dir.join(format!("{safe}.json"))
+        cache_path(&self.dir, harness)
     }
 
-    /// Every cached list whose program is unchanged, by harness.
-    pub fn load_all(&self) -> BTreeMap<String, Vec<LiveModel>> {
+    /// Every cached list whose program is unchanged, by harness, with that program's identity.
+    pub fn load_all(&self) -> BTreeMap<String, (Vec<LiveModel>, CacheKey)> {
         let mut out = BTreeMap::new();
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return out };
         for entry in entries.flatten() {
@@ -248,20 +327,27 @@ impl Cache {
             else {
                 continue;
             };
-            if let Some(models) = self.load(harness, None) {
-                out.insert(harness.to_owned(), models);
+            if let Some(listed) = self.load(harness, None) {
+                out.insert(harness.to_owned(), listed);
             }
         }
         out
     }
 
     /// The cached list for `harness` when its program is unchanged (and is
-    /// `program`, when given).
-    pub fn load(&self, harness: &str, program: Option<&Path>) -> Option<Vec<LiveModel>> {
+    /// `program`, when given), with the identity it was read under.
+    pub fn load(
+        &self,
+        harness: &str,
+        program: Option<&Path>,
+    ) -> Option<(Vec<LiveModel>, CacheKey)> {
         let file: CacheFile<Vec<LiveModel>> =
             serde_json::from_slice(&std::fs::read(self.path(harness)).ok()?).ok()?;
         let current = CacheKey::of(program.unwrap_or(&file.key.program))?;
-        (current == file.key && !file.models.is_empty()).then_some(file.models)
+        // An older list that marks no default (Claude Code's, before CACHE_FORMAT 1) is
+        // probed again; Codex lists always marked theirs.
+        let marked = file.format >= CACHE_FORMAT || file.models.iter().any(|m| m.is_default);
+        (current == file.key && marked && !file.models.is_empty()).then_some((file.models, current))
     }
 
     /// Keeps `models` for `harness` (write to a temporary file, then rename).
@@ -272,13 +358,177 @@ impl Cache {
         models: &[LiveModel],
     ) -> std::io::Result<()> {
         // A probe that ends after the home was lost never makes it again (`config::mark_home_lost`).
+        // Through the folder this daemon holds (`home_fs`): a home replaced after the check never
+        // gets the list.
         crate::config::refuse_lost_home(&self.dir).map_err(std::io::Error::other)?;
-        std::fs::create_dir_all(&self.dir)?;
+        crate::home_fs::create_dir_all(&self.dir, 0o777)?;
         let path = self.path(harness);
         let tmp = path.with_extension("json.tmp");
-        let body = serde_json::to_vec(&CacheFile { key: key.clone(), models })?;
-        std::fs::write(&tmp, body)?;
-        std::fs::rename(&tmp, &path)
+        let body =
+            serde_json::to_vec(&CacheFile { key: key.clone(), models, format: CACHE_FORMAT })?;
+        crate::home_fs::write_synced(&tmp, &body)?;
+        crate::home_fs::rename(&tmp, &path)
+    }
+}
+
+/// `<dir>/<harness>.json`. Profile ids are `[a-z0-9-]`; anything else is kept out of the path.
+fn cache_path(dir: &Path, harness: &str) -> PathBuf {
+    let safe: String = harness
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' })
+        .collect();
+    dir.join(format!("{safe}.json"))
+}
+
+/// A cached ACP list's file: the profile it was probed under, its `(id, name)` pairs,
+/// its reasoning effort levels (when any), and the binary and sign-in fingerprints.
+#[derive(Serialize, Deserialize)]
+struct AcpCacheFile {
+    profile: String,
+    models: Vec<AcpModel>,
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    efforts: std::collections::HashMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binary: Option<CacheKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth: Option<AuthFingerprint>,
+    // Older files never recorded the source. A fresh model option can upgrade them.
+    #[serde(default)]
+    from_model_option: bool,
+}
+
+/// One loaded entry from [`AcpCache`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcpCachedEntry {
+    pub profile: String,
+    pub list: AcpModelList,
+}
+
+/// A list from an ACP answer, kept together with its reasoning levels and source.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpModelList {
+    pub models: Vec<(String, String)>,
+    pub efforts: std::collections::HashMap<String, Vec<String>>,
+    pub binary: Option<CacheKey>,
+    pub(crate) auth: Option<AuthFingerprint>,
+    pub from_model_option: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct AcpModel {
+    id: String,
+    name: String,
+}
+
+/// The last list each ACP harness's model probe reported (OpenCode, Gemini, any ACP agent;
+/// `hub/model_probe.rs`), one file per harness under `$ACPMUX_HOME/acp-models/`. Those agents
+/// name their models only in a live `session/new`, which waits for the login environment, so
+/// until it answered the picker showed only "default" (Leo, 2026-11-08: "we know what the
+/// models are"). A list is keyed by its profile ([`AcpCache::profile_key`]): one probed under
+/// another argv, env or family is never served. A stale list (the agent updated under the same
+/// profile) lasts only until the fresh probe replaces it.
+pub struct AcpCache {
+    dir: PathBuf,
+}
+
+impl AcpCache {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// `$ACPMUX_HOME/acp-models`.
+    pub fn default_dir() -> PathBuf {
+        crate::config::home().join("acp-models")
+    }
+
+    /// The profile's identity in a cache file: the SHA-256 of its JSON, so the file names no
+    /// env value (an API key) of the profile's.
+    pub fn profile_key(profile: &crate::config::HarnessProfile) -> String {
+        crate::sha256::sha256_hex(&serde_json::to_vec(profile).unwrap_or_default())
+    }
+
+    /// Every cached list, by harness. Matched to the profiles later
+    /// ([`AcpCache::profile_key`]), since a profile may appear only after the login environment.
+    pub fn load_all(&self) -> BTreeMap<String, AcpCachedEntry> {
+        let mut out = BTreeMap::new();
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return out };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(harness) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|_| path.extension().is_some_and(|e| e == "json"))
+            else {
+                continue;
+            };
+            let Some(file) = std::fs::read(&path)
+                .ok()
+                .and_then(|body| serde_json::from_slice::<AcpCacheFile>(&body).ok())
+            else {
+                continue;
+            };
+            if file.models.is_empty() {
+                continue;
+            }
+            let models = file.models.into_iter().map(|m| (m.id, m.name)).collect();
+            out.insert(
+                harness.to_owned(),
+                AcpCachedEntry {
+                    profile: file.profile,
+                    list: AcpModelList {
+                        models,
+                        efforts: file.efforts,
+                        binary: file.binary,
+                        auth: file.auth,
+                        from_model_option: file.from_model_option,
+                    },
+                },
+            );
+        }
+        out
+    }
+
+    /// Keeps `models` for `harness`, probed under the profile `profile_key` (write to a
+    /// temporary file, then rename).
+    pub fn store(
+        &self,
+        harness: &str,
+        profile_key: &str,
+        models: &[(String, String)],
+    ) -> std::io::Result<()> {
+        self.store_entry(
+            harness,
+            &AcpCachedEntry {
+                profile: profile_key.to_owned(),
+                list: AcpModelList { models: models.to_vec(), ..Default::default() },
+            },
+        )
+    }
+
+    /// Keeps `entry` for `harness` (models, efforts, and fingerprints; write to a temporary
+    /// file, then rename).
+    pub fn store_entry(&self, harness: &str, entry: &AcpCachedEntry) -> std::io::Result<()> {
+        // A probe that ends after the home was lost never makes it again (`config::mark_home_lost`).
+        // Through the folder this daemon holds (`home_fs`), as `Cache::store`.
+        crate::config::refuse_lost_home(&self.dir).map_err(std::io::Error::other)?;
+        crate::home_fs::create_dir_all(&self.dir, 0o777)?;
+        let path = cache_path(&self.dir, harness);
+        let tmp = path.with_extension("json.tmp");
+        let file = AcpCacheFile {
+            profile: entry.profile.clone(),
+            models: entry
+                .list
+                .models
+                .iter()
+                .map(|(id, name)| AcpModel { id: id.clone(), name: name.clone() })
+                .collect(),
+            efforts: entry.list.efforts.clone(),
+            binary: entry.list.binary.clone(),
+            auth: entry.list.auth.clone(),
+            from_model_option: entry.list.from_model_option,
+        };
+        crate::home_fs::write_synced(&tmp, &serde_json::to_vec(&file)?)?;
+        crate::home_fs::rename(&tmp, &path)
     }
 }
 
@@ -305,9 +555,19 @@ pub fn overlay(models: &mut [Value], live: &[LiveModel]) {
         if let Some(fast) = model.fast {
             entry["fast"] = json!(fast);
         }
-        if !model.service_tiers.is_empty() {
+        if !model.service_tiers.is_empty()
+            || (model.fast == Some(false) && entry.get("serviceTiers").is_some())
+        {
             entry["serviceTiers"] = json!(model.service_tiers);
         }
+    }
+    // Claude Code's own "default" choice names the release it runs, so a picker
+    // can show that release ("Opus 5.5") where it would say "Default".
+    if let Some(default) = live.iter().find(|m| m.is_default)
+        && let Some(choice) = models.iter_mut().find(|m| m["id"] == "default")
+        && choice.get("resolvedModel").and_then(Value::as_str).is_none_or(str::is_empty)
+    {
+        choice["resolvedModel"] = json!(default.id);
     }
     if let Some(default) = live.iter().find(|m| m.is_default)
         && let Some(at) = models.iter().position(|m| m["id"] == default.id.as_str())

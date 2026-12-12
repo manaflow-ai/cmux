@@ -34,6 +34,21 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
     /// `ghostty_surface_local_history_result_e`; read after ``drained()``).
     private let localHistoryResult = Atomic<Int32>(Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_ERROR.rawValue))
     var lastLocalHistoryResult: Int32 { localHistoryResult.load(ordering: .acquiring) }
+    /// Ghostty's alternate screen was active after the last parsed chunk that could change it (``noteScreen(_:after:)``).
+    private let alternateScreen = Atomic<Bool>(false)
+    /// Which parsed chunks need the alternate-screen read (``noteScreen(_:after:)``). Touched only on `queue`.
+    private var screenWatch = TerminalScreenSwitchWatch()
+    /// Whether a full-screen program draws the screen (Ghostty's alternate screen is active), as of the last parsed
+    /// output. Lock-free, any thread: a read on main never waits for the renderer-state mutex, as Ghostty's own read
+    /// (`ghostty_surface_grid_metrics`) would. No resize reads it: a new size waits for no program (``TerminalFramePresenter``).
+    var showsAlternateScreen: Bool { alternateScreen.load(ordering: .acquiring) }
+    /// When the newest grid went to the program (ns of uptime; 0: none yet). Written on the main thread
+    /// (``gridWent(at:)``).
+    private let gridWentAt = Atomic<UInt64>(0)
+    /// The ``gridWentAt`` that the program answered by clearing its primary screen. Written on `queue`.
+    private let clearedGridAt = Atomic<UInt64>(0)
+    /// Reads the output after a new grid for that clear (``noteClear(in:)``). Touched only on `queue`.
+    private var clearAfterGrid = TerminalClearAfterGrid()
 
     private struct Backlog {
         var bytes = 0
@@ -43,10 +58,15 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
     private let backlog = Mutex(Backlog())
     /// The layer whose frames show this lane's output (the typing probe's ``TypingLatencyProbe/Mark/contents``).
     let frameLayer: ObjectIdentifier?
+    /// The terminal's predictive echo engine (nil: it does not predict). It sees each chunk right after Ghostty
+    /// parsed it, in stream order, so the overlay never reads a cursor that has not moved for bytes the engine saw.
+    let prediction: TerminalEchoPrediction?
 
-    init(surface: ghostty_surface_t, label: String, highWater: Int = 2 << 20, frameLayer: ObjectIdentifier? = nil) {
+    init(surface: ghostty_surface_t, label: String, highWater: Int = 2 << 20, frameLayer: ObjectIdentifier? = nil,
+         prediction: TerminalEchoPrediction? = nil) {
         self.surface = surface
         self.frameLayer = frameLayer
+        self.prediction = prediction
         self.highWater = highWater
         self.queue = DispatchQueue(label: label, qos: .userInteractive)
     }
@@ -54,17 +74,30 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
     /// Bytes queued but not parsed yet.
     var pendingBytes: Int { backlog.withLock { $0.bytes } }
 
-    func processOutput(_ data: Data) {
-        guard !data.isEmpty else { return }
+    /// `replacesScreen`: a VT replay of the whole screen, not output the remote sent after the keys typed (the echo
+    /// engine starts over once it is parsed). An empty replay still replaces the screen (an empty terminal's, or a
+    /// swapped-in surface's), so the engine starts over for it too; only plain output with no bytes is dropped.
+    func processOutput(_ data: Data, replacesScreen: Bool = false) {
+        guard !data.isEmpty || replacesScreen else { return }
         backlog.withLock { $0.bytes += data.count }
         queue.async { [self] in
             defer { parsed(data.count) }
             guard let surface, !closing.load(ordering: .relaxed) else { return }
-            data.withUnsafeBytes { buffer in
-                guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
-                ghostty_surface_process_output(surface, base, UInt(buffer.count))
+            if !data.isEmpty {
+                data.withUnsafeBytes { buffer in
+                    guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                    ghostty_surface_process_output(surface, base, UInt(buffer.count))
+                }
+            }
+            if let prediction {
+                // A replay starts the engine over, then its bytes set the modes they leave on (conceal, say).
+                if replacesScreen { prediction.missedOutput(alternateScreen: Self.readsAlternateScreen(surface)) }
+                prediction.output(data)
             }
             TypingLatencyProbe.shared.mark(.outputParsed, source: .object(ObjectIdentifier(self)), next: frameLayer.map(TypingLatencyProbe.Source.object))
+            noteScreen(surface, after: data)
+            // A replay is the PTY owner's own picture of the screen, never the program's answer to a grid.
+            if !replacesScreen { noteClear(in: data) }
             #if DEBUG || CMUX_BENCH_HOOKS
             if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.parsed(lane: ObjectIdentifier(self), data) }
             #endif
@@ -88,6 +121,10 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
                 return ghostty_surface_restore_snapshot(surface, base, buffer.count, phase)
             }
             if ready { readyRestored.store(restored, ordering: .releasing) }
+            if restored {
+                noteScreen(surface, after: nil)
+                prediction?.restoredSnapshot(alternateScreen: ready ? Self.readsAlternateScreen(surface) : nil)
+            }
             #if DEBUG || CMUX_BENCH_HOOKS
             if NewTerminalTrace.shared.isArmed, restored { NewTerminalTrace.shared.parsed(lane: ObjectIdentifier(self), nil) }
             #endif
@@ -122,6 +159,8 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
             }
             // A local READY replaces the old one: no history chunk may follow it.
             readyRestored.store(false, ordering: .releasing)
+            noteScreen(surface, after: nil)
+            prediction?.restoredSnapshot(alternateScreen: Self.readsAlternateScreen(surface))
             if result != Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_RESTORED.rawValue) {
                 Self.logger.error("local-history restore result \(result) (\(data.count) bytes)")
             }
@@ -147,6 +186,31 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
         queue.async { [self] in
             guard let surface, !closing.load(ordering: .relaxed) else { return }
             body(surface)
+        }
+    }
+
+    /// Feeds a local in-terminal message (e.g. Ghostty-style PTY/launch failure text) directly
+    /// into Ghostty's VT parser on the lane without touching echo prediction or latency probes.
+    func renderInTerminalMessage(_ data: Data) {
+        guard !data.isEmpty else { return }
+        queue.async { [self] in
+            guard let surface, !closing.load(ordering: .relaxed) else { return }
+            data.withUnsafeBytes { buffer in
+                guard let base = buffer.baseAddress?.assumingMemoryBound(to: CChar.self) else { return }
+                ghostty_surface_process_output(surface, base, UInt(buffer.count))
+            }
+        }
+    }
+
+    /// Runs `body` on the lane with the live surface, in stream order behind every chunk queued so far, and
+    /// returns its value; nil after ``close(then:)`` (always resumes). For an output function that reads the
+    /// parsed state (`ghostty_surface_screen_digest`).
+    func read<Value: Sendable>(_ body: @escaping @Sendable (ghostty_surface_t) -> Value?) async -> Value? {
+        await withCheckedContinuation { (done: CheckedContinuation<Value?, Never>) in
+            queue.async { [self] in
+                guard let surface, !closing.load(ordering: .relaxed) else { return done.resume(returning: nil) }
+                done.resume(returning: body(surface))
+            }
         }
     }
 
@@ -180,6 +244,45 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
             surface = nil
             MainDelivery().run { teardown.run() }
         }
+    }
+
+    /// Whether a full-screen program owns the parsed screen (read on the lane, after the parse).
+    private static func readsAlternateScreen(_ surface: ghostty_surface_t) -> Bool {
+        var metrics = ghostty_surface_grid_metrics_s()
+        return ghostty_surface_grid_metrics(surface, &metrics) && metrics.alternate_screen
+    }
+
+    /// On `queue`, after `surface` parsed `data` (nil: a snapshot restore, which can change anything): reads whether
+    /// Ghostty's alternate screen is active when the chunk could have changed it (``TerminalScreenSwitchWatch``), so a
+    /// chunk that cannot switch the screen (typed echo, plain output) costs one byte scan and no lock.
+    private func noteScreen(_ surface: ghostty_surface_t, after data: Data?) {
+        guard screenWatch.needsRead(after: data) else { return }
+        var metrics = ghostty_surface_grid_metrics_s()
+        // False while an unlocked grid's resize is in flight: the screen did not change then.
+        let read = ghostty_surface_grid_metrics(surface, &metrics)
+        screenWatch.readFinished(read)
+        guard read else { return }
+        alternateScreen.store(metrics.alternate_screen, ordering: .releasing)
+    }
+
+    /// A new grid goes to the program now (main thread, lock-free). Returns whether the program answered the grid
+    /// before this one by clearing its primary screen (ED 2, or ED 0 from home) within
+    /// ``TerminalClearAfterGrid/length`` of it: such a program draws its own picture at each grid, and a zoom keeps the
+    /// terminal's last picture for its repaint (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``).
+    func gridWent(at now: UInt64 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) -> Bool {
+        let before = gridWentAt.exchange(max(1, now), ordering: .acquiringAndReleasing)
+        return before != 0 && clearedGridAt.load(ordering: .acquiring) == before
+    }
+
+    /// On `queue`, after `data` was parsed and the screen noted: notes the program's full clear of the primary screen
+    /// in answer to the newest grid. With no grid in the last second, or its clear already found, one comparison.
+    private func noteClear(in data: Data) {
+        let went = gridWentAt.load(ordering: .acquiring)
+        guard went != 0 else { return }
+        let answers = clearAfterGrid.answers(data, gridWentAt: went, alternateScreen: alternateScreen.load(ordering: .relaxed)) {
+            clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        }
+        if answers { clearedGridAt.store(went, ordering: .releasing) }
     }
 
     private func parsed(_ count: Int) {

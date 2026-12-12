@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+"""The "cmux-next checks" job's whole-tree guards, on a pull request's merge, before it lands.
+
+Why: the checks job (cmux-next.yml, job `checks`) runs on a feat-cmux-next pull request only with the full-ci label,
+and the fast gates job skips a same-repository head for the land tier, so these guards first ran after the merge. On
+2026-11-29 base tier run 46286537254 had 15 of them red at once (default cursor, concurrency, string
+tables, concentric containers, reduce motion, connection notices, retry prompts, layout grid, instrument tokens, ...),
+each landed by a pull request no check had judged; the checks job was red on 5 of 5 base tier runs that day.
+
+What: each guard below whose inputs the merge changes runs on the merge (HEAD). A red there is the pull request's when
+the same guard passes on the base (HEAD^1, exported to a scratch tree), or when it is red on both and the merge prints
+a finding line the base does not (added_findings): a red the base already has is base debt, named as a warning, only
+for the findings the base has too. Why: excusing a guard whole while the base was red let every pull request add to
+it unseen, so a red guard never turned green again (2026-12-01: the checks job 0/9 on base tier runs, 15 checks red;
+Leo, 2026-11-25, ask-b2be76fec0: find "the most genuinely compile/build break catching"). The guards run together; the slowest (concurrency, crash safety)
+take about 2 minutes on the base tier's runner. The checks job itself is unchanged and still judges every tier.
+Crash safety is not here: its step in the checks job is a batch cadence ratchet that skips ordinary PRs on purpose.
+
+Usage: fast_gate_static_checks.py [--repo DIR] [--base REV] [--head REV] [--changed FILE] [--list | --route]
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+PKG = "Packages/macOS/CmuxNext/"
+S = "scripts/cmux-next/"
+Guard = tuple[str, list[str], tuple[str, ...]]
+
+# (the checks job's step name, argv with {root} for the tree, the path prefixes that are its inputs). The step names
+# are cmux-next.yml's, so a red here names the same check a base tier run would.
+GUARDS: list[Guard] = [
+    ("Default cursor (no pointing hand in app UI)",
+     ["python3", "-I", S + "check-default-cursor.py", "{root}"], (PKG, "webviews/", S + "check-default-cursor.py")),
+    ("Main-thread concurrency",
+     ["bash", S + "check-concurrency.sh", "{root}/" + PKG.rstrip("/")], (PKG, "Packages/Shared/", S + "check-concurrency")),
+    ("String tables (21 languages)",
+     ["bash", S + "check-l10n.sh", "{root}"], (PKG, S + "check-l10n")),
+    ("Containers concentric with their buttons",
+     ["python3", "-I", S + "check-concentric-containers.py", "{root}"], (PKG, "webviews/src/", S + "check-concentric")),
+    ("Reduce Motion audit",
+     ["python3", "-I", S + "reduce-motion-audit.py", "--root", "{root}", "--check"],
+     (PKG, "webviews/", "cmux-next-ios/", S + "reduce-motion")),
+    ("Connection notices",
+     ["bash", S + "check-connection-notices.sh", "{root}"],
+     (PKG, "webviews/", "cmux-next-ios/", "web/", S + "check-connection-notices")),
+    ("Retry prompts",
+     ["python3", "-I", S + "check-retry-prompts.py", "--root", "{root}"],
+     (PKG, "webviews/", "cmux-next-ios/", S + "check-retry-prompts")),
+    ("Layout grid",
+     ["python3", "-I", S + "gen-layout-grid.py", "--check"], (PKG, "webviews/", "schemas/", S + "gen-layout-grid")),
+    ("Instrument tokens",
+     ["python3", "-I", S + "gen-instrument-tokens.py", "--check"],
+     (PKG, "webviews/", "schemas/", S + "gen-instrument-tokens")),
+    # The nightly's static capability check, in seconds and with no app build: a capability identify_capabilities adds
+    # at runtime that the app lists and RUNTIME_ONLY misses fails every nightly at "Bundle the cmux-tui client". #70486
+    # added agent-session-fork-live-v1 that way (capabilities.rs, agent_session_attach.rs, daemon-capabilities.json);
+    # its pull request never ran this test (the step-table copy did not start for it), and nightly runs 46544406204,
+    # 46548440788 and 46555108368 failed until #70744. Inputs: any crate source (the consts live outside
+    # capabilities.rs), the app's list, the RUNTIME_ONLY script, the static check and the test. Its name is
+    # cmux-next-guards.yml's step.
+    ("Every runtime-added app capability is skipped by the static check",
+     ["python3", "-I", "tests/test_cmux_next_static_capability_runtime_only.py"],
+     ("cmux-tui/crates/", "plans/cmux-next/daemon-capabilities.json", S + "daemon_capability_needs.py",
+      S + "check-daemon-capabilities.sh", "tests/test_cmux_next_static_capability_runtime_only.py")),
+    # 2026-12-01: red on base tier run 46553278668, each landed by a pull request no check judged (#68375 added a
+    # SwiftUI import). 7 to 27 s each on the tip; check-no-process-scan.py is not here (over 140 s on a checkout).
+    ("UI text says only what you can act on",
+     ["python3", "-I", S + "check-ui-text-budget.py", "{root}"],
+     (PKG, "webviews/", "cmux-next-ios/", S + "check-ui-text-budget")),
+    ("No new SwiftUI (macOS UI is AppKit)",
+     ["python3", "-I", S + "check-no-swiftui.py", "{root}"], ("Packages/", S + "check-no-swiftui")),
+    ("No new unbounded calls in acpmux",
+     ["python3", "-I", S + "check-unbounded-calls.py", "--root", "{root}", "--ratchet",
+      "{root}/" + S + "unbounded-calls-ratchet.json", "{root}/cmux-tui/crates/acpmux/src"],
+     ("cmux-tui/crates/acpmux/src/", S + "check-unbounded-calls", S + "unbounded-calls-ratchet")),
+    ("No literal state roots (per-build isolation S7, cx-is1kf.8)",
+     ["bash", S + "check-state-roots.sh", "{root}", "--strict-rows"],
+     ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
+    ("Main-thread concurrency (main-actor work)",
+     ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
+    # ci.yml's Fast static checks (scripts/verify-local.py) skips every pull request into feat-cmux-next, so these
+    # three of its checks first ran after the merge: on 2026-11-27 cmux#55708 dropped a catalog's "version" key and
+    # turned Fast static checks red on the base. Names and inputs are verify-local.py's CHECKS and CHECK_INPUTS.
+    ("XCStrings structure",
+     ["python3", "-I", "scripts/lint-xcstrings.py"], ("*.xcstrings", "scripts/lint-xcstrings.py")),
+    ("Localization parity",
+     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}"],
+     ("*.xcstrings", "scripts/localization_catalog.py", "scripts/localization-allowed-omissions.json",
+      "scripts/localization-plurals.json")),
+    ("Workspace Swift package groups",
+     ["python3", "-I", "scripts/check-workspace-package-groups.py", "--check"],
+     ("Packages/", "cmux.xcworkspace/contents.xcworkspacedata", "scripts/check-workspace-package-groups.py")),
+    # 2026-12-03: #73635 added agents.desktopSessions.enabled to the settings schema without a published-keys.txt row;
+    # no check on the pull request read the registry (ci/steps.toml's persisted-formats is land-tier), so the base's
+    # cmux_next_persisted_settings_keys_published_or_retired went red (fixed by #73951). Same checker as that step;
+    # seconds, no cargo. A finding the base already has is base debt, a new one fails the pull request.
+    ("Persisted formats ship their migration (settings keys published or retired)",
+     ["python3", "-I", "scripts/ci/persisted_formats.py", "--root", "{root}"],
+     ("schemas/settings/", "persisted-formats/", "cmux-tui/persisted-formats/", "cmux-tui/crates/",
+      "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py",
+      "scripts/ci/fast_gate_static_checks.py")),
+    # 2026-12-09: cmux#78738 fixed a red short-timeout ratchet on feat-cmux-next. Its one run was a step of `pr pipeline
+    # / linux`, which the router starts for some changes only, and that step was red on the base, so each pull request
+    # that added a hit in webviews/src/agent-session/, acpmux or the CmuxNext app merged with its new red excused.
+    # Here it runs on every change to a file it scans, and only finding lines the base does not print fail. The name
+    # is ci-guards.yml's step; the script and allowlist are each tree's own, as for every guard here.
+    ("Validate short timeout ratchet",
+     ["python3", "-I", "scripts/ci/check_short_timeouts.py", "--root", "{root}",
+      "--allowlist", "{root}/tests/short-timeout-allowlist.json"],
+     ("Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/", "Packages/macOS/CmuxNext/Sources/CmuxNextApp/",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextApps/", "cmux-tui/crates/acpmux/src/",
+      "cmux-tui/crates/cmux-tui/src/cli/", "webviews/src/agent-session/", "scripts/ci/check_short_timeouts",
+      "tests/short-timeout-allowlist.json", "tests/test_short_timeout_guard.py",
+      "scripts/ci/fast_gate_static_checks.py")),
+]
+
+# The CI copy guard (ci/steps.d/ci-copy-of-cmux-infra.toml: a new file under scripts/ci/ or a hand edit of a file
+# .github/ci-infra.manifest lists is refused). Its step is a land_gate step of pr-pipeline.yml's linux job, and that
+# job runs only on the full tier, so a head that never reached it merged unjudged: cmux#77612 added
+# scripts/ci/overflow_memory_floor.py with no pr pipeline run on its cheap-tier run (the pipeline it got later turned
+# red at the second the lander merged it), and cmux#77627 hand-edited scripts/ci/one_linux_label.py. Here it runs on
+# every pull request whose change touches the step's own inputs, read from the step file so the two cannot drift.
+COPY_STEP_FILE = "ci/steps.d/ci-copy-of-cmux-infra.toml"
+COPY_STEP = "ci-copy-of-cmux-infra"
+COPY_GUARD = "scripts/ci and the CI guard tests are cmux-infra's copy"
+# The step's inputs as path prefixes, for a tree without the step file (cmux-infra's own checkout).
+COPY_INPUTS_FALLBACK = ("scripts/ci/", "tests/test_", ".github/ci-infra.manifest", ".github/ci-infra.pin")
+
+
+def glob_prefix(pattern: str) -> str:
+    """A step input glob as the path prefix every path it matches starts with ("scripts/ci/**" -> "scripts/ci/"):
+    the prefix matches a superset, so the guard runs on at least every change the step would."""
+    return re.split(r"[*?\[]", pattern, maxsplit=1)[0]
+
+
+def copy_step_inputs(root: Path) -> tuple[str, ...]:
+    try:
+        import tomllib
+        step = tomllib.loads((root / COPY_STEP_FILE).read_text(encoding="utf-8"))["step"][COPY_STEP]
+        return tuple(glob_prefix(str(p)) for p in step["inputs"]) or COPY_INPUTS_FALLBACK
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return COPY_INPUTS_FALLBACK
+
+
+# Each tree is judged on its own change: the base export's HEAD^1 is the base's parent (see give_history), and the
+# merge tree's base is --base (copy_base), so the merge's red names the pull request's files, which the base's output
+# does not (added_findings).
+COPY_BASE_ENV = "CMUX_CI_COPY_BASE=HEAD^1"
+GUARDS.append((COPY_GUARD,
+               ["env", COPY_BASE_ENV, "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
+               copy_step_inputs(Path(__file__).resolve().parents[2])))
+
+
+def copy_base(repo: Path, base: str, head: str) -> str:
+    """The copy guard's base on the merge tree: where HEAD left --base, not HEAD^1.
+
+    HEAD^1 is the base only on GitHub's merge ref. A controller placement or overflow ci-step checks out the pull
+    request's head, and a head that merged the base in ("Merge feat-cmux-next into lane/x") has the lane as HEAD^1: the
+    guard then judged everything the base brought in as the pull request's change. 2026-12-11 02:05Z, cmux#78989,
+    #79859 and #79742: the base's pin bump came in with the merge, the guard checked the whole copy, found the base's own
+    drift (cmux#79422 edited scripts/ci/affected-jobs.json by hand) and said "this pull request turns it red" on three
+    pull requests that never touched scripts/ci. A tree without the history for merge-base gets --base itself, which
+    the guard fetches when it is missing."""
+    try:
+        if git(repo, "rev-parse", "--verify", "-q", f"{head}^1^{{commit}}").strip() == \
+                git(repo, "rev-parse", "--verify", "-q", f"{base}^{{commit}}").strip():
+            return "HEAD^1"
+    except subprocess.CalledProcessError:
+        pass
+    try:
+        return git(repo, "merge-base", base, head).strip() or base
+    except subprocess.CalledProcessError:
+        return base
+
+
+def on_merge(cmd: list[str], base: str) -> list[str]:
+    """CMD with the copy guard's base set to BASE for the merge tree (the base tree keeps HEAD^1)."""
+    return [f"CMUX_CI_COPY_BASE={base}" if a == COPY_BASE_ENV else a for a in cmd]
+
+TIMEOUT_S = 600
+
+# These guards read files in the two trees and do not query Git history. The
+# routing prefixes in GUARDS are not their full read set.
+CONCURRENCY_GUARDS = {
+    "Main-thread concurrency": ("check-concurrency: ok", r"check-concurrency: \d+ violation\(s\)\."),
+    "Main-thread concurrency (main-actor work)": (
+        "check-main-actor-work: ok", r"check-main-actor-work: \d+ violation\(s\):",
+    ),
+}
+CONCURRENCY_INPUTS = (
+    "Packages/macOS/CmuxNext", "Packages/Shared", "scripts/cmux-next",
+    "scripts/ci/api_call_log",
+    "scripts/ci/fast_gate_static_checks.py", "scripts/ci/tree_result.py",
+    "scripts/ci/cache_restore_receipt.py", ".github/workflows/cmux-next-fast-gates.yml",
+    ".github/actions/tree-result", ".github/actions/cache-restore", ".github/actions/cache-save",
+    ".gitattributes", ".github/.gitattributes", ".github/actions/.gitattributes",
+    ".github/workflows/.gitattributes", "Packages/.gitattributes", "Packages/macOS/.gitattributes",
+    "scripts/.gitattributes", "scripts/ci/.gitattributes",
+)
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
+
+
+def changed_files(repo: Path, base: str, head: str) -> list[str]:
+    return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
+
+
+def matches(path: str, pattern: str) -> bool:
+    """A path prefix, or "*.EXT": any file with that suffix anywhere in the tree."""
+    return path.endswith(pattern[1:]) if pattern.startswith("*") else path.startswith(pattern)
+
+
+def selected(changed: list[str]) -> list[Guard]:
+    return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
+
+
+def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> str:
+    commands = [(name, argv) for name, argv, _ in guards if name in CONCURRENCY_GUARDS]
+    overrides = ("ENV", "CDPATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONUSERBASE",
+                 "CHECK_CONCURRENCY_ONLY", "CHECK_CONCURRENCY_CALLER_PENDING")
+    if not commands or any(os.environ.get(name) for name in overrides):
+        return ""
+    bootstrap = concurrency_bootstrap(repo)
+    image = runner_image()
+    if not image or bootstrap is None:
+        return ""
+    if git(repo, "rev-parse", "HEAD") != git(repo, "rev-parse", head):
+        return ""
+    if git(repo, "status", "--porcelain", "--untracked-files=all", "--ignored=matching",
+           "--", *CONCURRENCY_INPUTS):
+        return ""
+    index = git(repo, "ls-files", "-v", "-z", "--", *CONCURRENCY_INPUTS)
+    if any(not row.startswith("H ") for row in index.split("\0") if row):
+        return ""
+    attributes = [git(repo, "rev-parse", "--git-path", "info/attributes").strip()]
+    for var in ("GIT_ATTR_GLOBAL", "GIT_ATTR_SYSTEM"):
+        attributes.extend(git(repo, "var", var).splitlines())
+    if any((repo / path).exists() for path in attributes):
+        return ""
+    trees = []
+    for rev in (base, head):
+        entries = git(repo, "ls-tree", "-r", "-z", rev, "--", *CONCURRENCY_INPUTS)
+        if any(not row.startswith(("100644 blob ", "100755 blob ")) for row in entries.split("\0") if row):
+            return ""  # A symlink or gitlink could read objects outside the declared inputs.
+        # Export substitution can make archived bytes depend on the commit SHA
+        # even with identical blobs. Checkout filters can read outside the tree.
+        check = subprocess.run(
+            ["git", "-C", str(repo), "grep", "-q", "-e", "export-subst",
+             "-e", "working-tree-encoding", "-e", "filter=", rev, "--",
+             ".gitattributes", ":(glob)**/.gitattributes"],
+            timeout=10,
+        )
+        if check.returncode != 1:  # Only Git's definite no-match is reusable.
+            return ""
+        trees.append(entries)
+    runtime = [
+        subprocess.check_output([exe, "--version"], cwd=repo, text=True, timeout=5)
+        for exe in ("python3", "bash", "git", "tar")
+    ]
+    payload = (image, platform.machine(), runtime, bootstrap, commands, trees)
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+def concurrency_bootstrap(repo: Path) -> str | None:
+    bash_env = os.environ.get("BASH_ENV")
+    python_path = os.environ.get("PYTHONPATH")
+    if not bash_env and not python_path:
+        return "default"
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if not runner_temp:
+        return None
+    # Actions loads this tracked bootstrap in each bash step and copies it to
+    # a runner-local directory. Check the copies, and key on the Git inputs
+    # rather than paths that differ between runners.
+    bootstrap = Path(runner_temp) / "api-call-log"
+    if (bash_env, python_path, os.environ.get("API_CALL_LOG_DIR")) != (
+        str(bootstrap / "env.sh"), str(bootstrap / "py"), str(bootstrap),
+    ):
+        return None
+    source = repo / "scripts/ci/api_call_log"
+    try:
+        files = ("env.sh", "py/sitecustomize.py", "py/isolated.py")
+        if all((bootstrap / name).read_bytes() == (source / Path(name).name).read_bytes() for name in files):
+            return "api-call-log"
+    except OSError:
+        pass
+    return None
+
+
+def runner_image() -> list[str]:
+    os_name, version = os.environ.get("ImageOS"), os.environ.get("ImageVersion")
+    if os_name or version:
+        return [os_name, version] if os_name and version else []
+    # The owned Actions workers are provisioned Linux hosts and don't supply
+    # the hosted image variables. Key on their installed runtime inventory.
+    manifest = Path("/var/lib/dpkg/status")
+    if os.environ.get("RUNNER_ENVIRONMENT") != "self-hosted" or not manifest.is_file():
+        return []
+    files = [manifest, Path("/etc/os-release")]
+    for tool in ("python3", "bash", "git", "tar"):
+        executable = shutil.which(tool)
+        if not executable:
+            return []
+        files.append(Path(executable))
+    return ["installed", platform.release(), *(hashlib.sha256(file.read_bytes()).hexdigest() for file in files)]
+
+
+def concurrency_completed(name: str, result: tuple[int, str, float]) -> bool:
+    rc, output, _ = result
+    passed, findings = CONCURRENCY_GUARDS[name]
+    last = output.rstrip().rsplit("\n", 1)[-1]
+    return (rc == 0 and last.startswith(passed)) or (rc == 1 and re.match(findings, last) is not None)
+
+
+def run(argv: list[str], root: Path) -> tuple[int, str, float]:
+    start = time.monotonic()
+    try:
+        p = subprocess.run([a.replace("{root}", str(root)) for a in argv], cwd=root, capture_output=True, text=True,
+                           timeout=TIMEOUT_S, env={**os.environ, "GITHUB_WORKSPACE": str(root)})
+        return p.returncode, p.stdout + p.stderr, time.monotonic() - start
+    except subprocess.TimeoutExpired as e:
+        return 124, f"timed out after {TIMEOUT_S} s\n{e.stdout or ''}{e.stderr or ''}", time.monotonic() - start
+
+
+def export(repo: Path, rev: str, into: Path) -> None:
+    """REV's tree into INTO, streamed from git archive into tar (the tree is about 1.6 GB: holding it in memory first
+    cost a runner that much RAM and the copy's time)."""
+    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE)
+    try:
+        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
+    finally:
+        archive.stdout.close()
+        if archive.wait() != 0:
+            raise subprocess.CalledProcessError(archive.returncode, "git archive")
+    give_history(repo, rev, into)
+
+
+def give_history(repo: Path, rev: str, into: Path) -> None:
+    """Make the export a git tree whose HEAD is REV and whose HEAD^1 resolves, reading REPO's objects (no copy).
+    Why: a guard that ratchets against HEAD^1 (check-connection-notices.sh) exits 2 "cannot judge" in a tree with no
+    git and prints no finding, so every finding the base has was counted as added by the pull request (run
+    46573239182: 3 "added" in Swift files a gallery change never touched). Where REPO is too shallow to hold REV's
+    parent, HEAD is a stand-in commit of REV's tree on a parent with the same tree: the base judged against itself."""
+    tip = git(repo, "rev-parse", f"{rev}^{{commit}}").strip()
+    if subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{tip}^1^{{commit}}"],
+                      capture_output=True).returncode != 0:
+        who = ["-c", "user.name=static-checks", "-c", "user.email=static-checks@invalid"]
+        tree = git(repo, "rev-parse", f"{tip}^{{tree}}").strip()
+        parent = git(repo, *who, "commit-tree", tree, "-m", "stand-in for the base's parent").strip()
+        tip = git(repo, *who, "commit-tree", tree, "-p", parent, "-m", "stand-in for the base").strip()
+    objects = (repo / git(repo, "rev-parse", "--git-common-dir").strip() / "objects").resolve()
+    git(into, "init", "-q")
+    (into / ".git/objects/info/alternates").write_text(f"{objects}\n")
+    git(into, "update-ref", "--no-deref", "HEAD", tip)
+    git(into, "read-tree", "HEAD")  # the index lists the tree, so a guard's `git ls-files` sees what it sees on the merge
+
+
+# What varies between two runs of one guard and is no finding: the tree's root (the merge is the checkout, the base a
+# scratch export), a scratch path, a line number (an edit above a finding moves it), a duration.
+_ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Packages|scripts|webviews|cmux-tui|web|"
+                      r"cmux-next-ios|schemas|tests|docs|plans|\.github)/)")
+_LINE_NO = re.compile(r"(:|\bline |#L)\d+")
+_DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
+_NUMBER = re.compile(r"\d+")
+# Lines a guard prints that are not findings: summaries and backlogs. An inventory tally ("N tables, M keys",
+# "N catalogs, M locales: K parity errors") grows with every table a pull request adds while the finding lines above it
+# stay the same; each finding is its own line. The prepush gate's INFO, kept equal to it
+# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on check-l10n's tally, then
+# on localization_catalog.py's. localization_catalog.py's "more strings await review" note is growth it reports and
+# never fails (its DEBT_ENFORCED), so no pull request adding translated-by-machine strings to a catalog fails on it:
+# cmux#73193 did, and the debt ratchet forbids raising the baseline to quiet it.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
+
+
+def _finding(line: str, roots: tuple[str, ...]) -> str:
+    for root in roots:
+        if root:
+            line = line.replace(root.rstrip("/") + "/", "{root}/").replace(root.rstrip("/"), "{root}")
+    line = _ROOTISH.sub("{root}/", line)
+    return _DURATION.sub("{t}", _LINE_NO.sub(r"\1N", line)).strip()
+
+
+def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -> list[str]:
+    """The finding lines MERGE_OUT prints that BASE_OUT does not, once each (a line the merge prints more often than the
+    base counts again): roots, scratch paths, line numbers and durations masked (_finding). A line that differs from a
+    base line only in its numbers, each no higher than the base's (a count the change lowered, "2 failure(s)" against
+    "3"), adds nothing; one that is higher ("13 process-scan line(s), baseline 10" against 12) is the change's."""
+    base: dict[str, int] = {}
+    base_numbers: dict[str, list[list[int]]] = {}
+    for raw in base_out.splitlines():
+        line = _finding(raw, roots)
+        if line:
+            base[line] = base.get(line, 0) + 1
+            base_numbers.setdefault(_NUMBER.sub("#", line), []).append([int(n) for n in _NUMBER.findall(line)])
+    added = []
+    for raw in merge_out.splitlines():
+        line = _finding(raw, roots)
+        if not line or _INFO.match(line):
+            continue
+        if base.get(line, 0) > 0:
+            base[line] -= 1
+            continue
+        numbers = [int(n) for n in _NUMBER.findall(line)]
+        if any(len(b) == len(numbers) and all(m <= n for m, n in zip(numbers, b))
+               for b in base_numbers.get(_NUMBER.sub("#", line), ())):
+            continue
+        added.append(raw.rstrip())
+    return added
+
+
+def judge(results: dict[str, tuple[int, str, float]], base_results: dict[str, tuple[int, str, float]],
+          roots: tuple[str, ...] = ()) -> list[str]:
+    """The guards the pull request turned red: red on the merge, and green on the base or red there without a finding
+    line the merge prints (added_findings). A base that gave no result counts as green: the red is the merge's."""
+    new = []
+    for name, (rc, out, _) in results.items():
+        if rc == 0:
+            continue
+        base = base_results.get(name)
+        if base is None or base[0] == 0 or added_findings(out, base[1], roots):
+            new.append(name)
+    return new
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--base", default="HEAD^1")
+    ap.add_argument("--head", default="HEAD")
+    ap.add_argument("--changed", help="a file of changed paths, one a line (default: git diff BASE HEAD)")
+    output = ap.add_mutually_exclusive_group()
+    output.add_argument("--list", action="store_true", help="print the guards the change selects and exit")
+    output.add_argument("--route", action="store_true", help="print true if the change selects any guards, else false")
+    ap.add_argument("--summary", help="append a markdown table here (GITHUB_STEP_SUMMARY)")
+    reuse = ap.add_mutually_exclusive_group()
+    reuse.add_argument("--concurrency-key", action="store_true", help="print a key for the two concurrency guards")
+    reuse.add_argument("--concurrency-hit", action="store_true", help="reuse the validated concurrency guard verdict")
+    reuse.add_argument("--concurrency-receipt", type=Path, help="write a result output after a cacheable comparison")
+    args = ap.parse_args(argv)
+    repo = Path(args.repo).resolve()
+    changed = (Path(args.changed).read_text().splitlines() if args.changed
+               else changed_files(repo, args.base, args.head))
+    guards = selected(changed)
+    if args.route:
+        print("true" if guards else "false")
+        return 0
+    if args.concurrency_key:
+        if not args.changed:
+            print(concurrency_key(repo, args.base, args.head, guards))
+        return 0
+    if args.concurrency_hit:
+        remaining = [guard for guard in guards if guard[0] not in CONCURRENCY_GUARDS]
+        if len(remaining) != len(guards):
+            print("static checks: reusing the prior concurrency comparison")
+            if not remaining:
+                return 0
+        guards = remaining
+    if args.list or not guards:
+        for name, _, _ in guards:
+            print(name)
+        if not guards:
+            print("static checks: the change touches no guard's inputs")
+        return 0
+    # The base runs beside the merge, not after it: the base has been red on most of these guards for days, so nearly
+    # every run needed the base pass anyway, and running it second doubled the job (2026-12-01, job 142475969178: the
+    # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
+    # red on the merge, as before; one green on the merge is computed and dropped. Detector:
+    # test_ci_fast_gate_static_checks.BaseBesideMerge
+    with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
+            concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
+        base_root = tmp
+        exported = pool.submit(export, repo, args.base, Path(tmp))
+        merge_base = copy_base(repo, args.base, args.head)
+        merge_futs = {name: pool.submit(run, on_merge(cmd, merge_base), repo) for name, cmd, _ in guards}
+
+        def on_base(cmd: list[str]) -> tuple[int, str, float]:
+            exported.result()
+            return run(cmd, Path(tmp))
+
+        base_futs = {name: pool.submit(on_base, cmd) for name, cmd, _ in guards}
+        results = {n: f.result() for n, f in merge_futs.items()}
+        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+        base_results: dict[str, tuple[int, str, float]] = {n: base_futs[n].result() for n in reds}
+        for n, f in base_futs.items():
+            if n not in base_results:
+                f.cancel()
+        if not reds:
+            base_root = ""
+        else:
+            exported.result()
+    roots = (str(repo), str(base_root))
+    new = judge(results, base_results, roots)
+    lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
+    for name, (rc, out, secs) in results.items():
+        base = base_results.get(name)
+        verdict = "pass" if rc == 0 else "fail"
+        bv = "" if base is None else ("pass" if base[0] == 0 else "fail (base debt)")
+        lines.append(f"| {name} | {verdict} | {bv} | {secs:.0f} |")
+        if rc != 0:
+            kind = "error" if name in new else "warning"
+            base = base_results.get(name)
+            added = added_findings(out, base[1], roots) if base and base[0] != 0 else []
+            what = ("this pull request turns it red" if name in new and not added
+                    else f"this pull request adds {len(added)} finding(s) to a guard the base has red" if added
+                    else "the base is red too with every finding here, so it is base debt")
+            print(f"::group::{name}: {what}")
+            for line in added[:50]:
+                print(f"::error title={name}: added by this pull request::{line}")
+            print(out.rstrip()[-20000:])
+            print("::endgroup::")
+            print(f"::{kind} title={name}::{what} (the checks job's step of the same name)")
+    print("\n".join(lines))
+    if args.summary:
+        with open(args.summary, "a") as fh:
+            fh.write("### cmux-next checks on the merge\n\n" + "\n".join(lines) + "\n")
+    cacheable = results.keys() & CONCURRENCY_GUARDS.keys()
+    if args.concurrency_receipt and not new and cacheable and all(
+        concurrency_completed(name, results[name])
+        and (name not in base_results or concurrency_completed(name, base_results[name]))
+        for name in cacheable
+    ):
+        with args.concurrency_receipt.open("a") as fh:
+            fh.write("concurrency_pass=true\n")
+    return 1 if new else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

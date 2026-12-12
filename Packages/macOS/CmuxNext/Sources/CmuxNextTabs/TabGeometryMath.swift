@@ -36,13 +36,16 @@ public struct TabScrollMath {
     /// The smallest scroll change that shows `slot` fully, keeping `margin`
     /// (the fade width) between it and a scrolled edge. `fixedLeading` is the
     /// pinned band (`TabScrollMapping.band`): a pinned tab in it is always in
-    /// view, and an unpinned tab shows from the band's trailing edge on.
+    /// view, and an unpinned tab shows from the band's trailing edge on. `leadingMargin`: what a slot nearer than
+    /// `margin` to the leading edge is brought to (a strip after a field in its row: 0, the slot starts at the edge,
+    /// clear of the fade because no tab is cut there); nil: `margin`.
     public static func offset(
         revealing slot: TabLayoutSlot,
         current: CGFloat,
         contentWidth: CGFloat,
         viewportWidth: CGFloat,
         margin: CGFloat,
+        leadingMargin: CGFloat? = nil,
         fixedLeading: CGFloat = 0
     ) -> CGFloat {
         if slot.isPinned, fixedLeading > 0 { return clamp(current, contentWidth: contentWidth, viewportWidth: viewportWidth) }
@@ -50,7 +53,7 @@ public struct TabScrollMath {
         let leading = slot.x - (slot.x > fixedLeading ? margin : 0)
         let trailing = slot.maxX + (slot.maxX < contentWidth ? margin : 0)
         if trailing - offset > viewportWidth { offset = trailing - viewportWidth }
-        if leading - fixedLeading < offset { offset = leading - fixedLeading }
+        if leading - fixedLeading < offset { offset = (slot.x > fixedLeading ? slot.x - (leadingMargin ?? margin) : leading) - fixedLeading }
         return clamp(offset, contentWidth: contentWidth, viewportWidth: viewportWidth)
     }
 

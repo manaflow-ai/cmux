@@ -13,6 +13,20 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         didSet { if oldValue != indicator { apply() } }
     }
 
+    /// The bar has no room for the label (a narrow pane, ``OmnibarNarrowFit``): the chip shows its icon alone, as
+    /// Chrome's location icon drops its "Not secure" text, and the label stays in its accessibility label and tooltip.
+    var collapsesLabel = false {
+        didSet { if oldValue != collapsesLabel { apply() } }
+    }
+
+    /// The chip's width with its label shown (its icon's width when it has no label), whether or not it is collapsed.
+    var labeledWidth: CGFloat {
+        let side = OmnibarStyle.chipSize
+        guard labelText != nil else { return side }
+        let padding = (side - OmnibarStyle.iconPointSize) / 2
+        return ceil(side + text.intrinsicContentSize.width + padding)
+    }
+
     private let icon = NSImageView()
     private let text = ChromeLabel(labelWithString: "")
     private let density = DensityBinding()
@@ -27,7 +41,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         super.init(frame: frame)
         wantsLayer = true
         focusRingType = .none
-        layer?.cornerRadius = OmnibarStyle.chipCornerRadius
+        layer?.cornerRadius = OmnibarStyle.chipButtonCornerRadius
         layer?.cornerCurve = .continuous
         icon.imageScaling = .scaleNone
         text.isHidden = true
@@ -50,27 +64,31 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
         case .notSecure: PageInfoStrings.notSecure
         case .dangerous: PageInfoStrings.dangerous
         case .file: PageInfoStrings.file
-        case .product: PageInfoStrings.product
         case .keyword(let name): name
         case nil: nil
         }
     }
 
+    /// Re-reads the bar's ink (a look change: glass, transparency; `AddressBarView.repaintInk`).
+    func repaintInk() { applyTint() }
+
     private func applyTint() {
         performWithTheme {
             let tint = indicator.tone == .danger ? PageInfoStyle.danger : OmnibarStyle.textPrimary
-            icon.contentTintColor = tint
+            let newTabSearch = isInNewTabRow && !indicator.isTriggerable && indicator.label == nil
+            icon.contentTintColor = indicator.tone == .danger ? tint : (newTabSearch ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self))
             text.textColor = tint
         }
     }
 
     private func apply() {
-        icon.image = NSImage.icon(symbol: indicator.symbol, size: .iconRowSize(forLabelPointSize: OmnibarStyle.iconPointSize))
+        icon.image = NSImage.icon(symbol: indicator.symbol, size: OmnibarStyle.iconSide)
         applyTint()
         text.font = OmnibarStyle.font
         text.stringValue = labelText ?? ""
-        text.isHidden = labelText == nil
-        themedToolTip = indicator.isTriggerable ? PageInfoStrings.viewSiteInformation : nil
+        text.isHidden = labelText == nil || collapsesLabel
+        themedToolTip = indicator.isTriggerable ? [PageInfoStrings.viewSiteInformation, collapsesLabel ? labelText : nil]
+            .compactMap(\.self).joined(separator: ", ") : nil
         setAccessibilityLabel([PageInfoStrings.viewSiteInformation, labelText].compactMap(\.self).joined(separator: ", "))
         setAccessibilityEnabled(indicator.isTriggerable)
         hover?.refresh()
@@ -82,12 +100,13 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override var intrinsicContentSize: NSSize {
         let side = OmnibarStyle.chipSize
         guard !text.isHidden else { return NSSize(width: side, height: side) }
-        let padding = (side - OmnibarStyle.iconPointSize) / 2
-        return NSSize(width: ceil(side + text.intrinsicContentSize.width + padding), height: side)
+        return NSSize(width: labeledWidth, height: side)
     }
 
     override func layout() {
         super.layout()
+        // The bar's height can change live (density, `browser.omnibar.height`): the corner follows it.
+        layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: min(bounds.width, bounds.height))
         let side = bounds.height
         let iconSize = icon.intrinsicContentSize
         icon.frame = NSRect(x: (side - iconSize.width) / 2, y: (side - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
@@ -120,6 +139,13 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         hover?.refresh()
+        // A theme change while the chrome was out of the window (a tab moved to another pane or
+        // window, an agent driving it off screen) is no appearance change on return when it keeps
+        // light or dark: take this scope's ink now (https://github.com/manaflow-ai/cmux/issues/42436).
+        if window != nil {
+            refreshFill()
+            applyTint()
+        }
     }
 
     /// The page a drag that starts on the chip carries; nil: no drag.

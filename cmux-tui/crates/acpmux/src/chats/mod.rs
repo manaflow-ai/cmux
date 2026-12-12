@@ -3,22 +3,28 @@
 //! `cmux-chat-index` holds the adapters, root discovery and the merged
 //! index as pure code. This module wires them to the daemon: the login
 //! environment, the guarded-folder refusal, the recorded roots file, one
-//! file-system watcher over the root real paths (FSEvents on macOS, no
-//! polling), and the change feed that `_acpmux/chats_watch` forwards.
+//! file-system watcher over the root real paths (`watch.rs`: FSEvents with a
+//! coalescing latency on macOS, no polling), and the change feed that
+//! `_acpmux/chats_watch` forwards.
 //!
 //! Titles and folders are user data: the cache file is 0600 and nothing
 //! here logs them. Transcripts are read by the adapters only for metadata.
 
 use cmux_json::JsonSet as _;
 
-mod activity;
+pub(crate) mod activity;
 pub(crate) mod brand;
+mod follow;
+#[cfg(target_os = "macos")]
+mod fsevents;
 mod open;
 mod query;
 mod resolve;
 pub mod search;
 mod settings;
 pub(crate) mod sources;
+pub(crate) mod terminal;
+pub mod terms;
 pub mod text;
 mod watch;
 mod window;
@@ -34,7 +40,7 @@ use cmux_chat_index::{
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-pub use activity::{ActivityCache, ChatActivity, activity_change, changes_activity};
+pub use activity::{ChatActivity, changes_activity};
 pub use brand::brand_for;
 pub(crate) use open::store_dirs;
 pub use open::{StoreProfile, plan_open, store_profiles};
@@ -95,7 +101,10 @@ impl ChatService {
         let (found, settings_refused) = discover_roots(&sources, recorded.roots(), &settings);
         let index = ChatIndex::load(&cache_path(&sources), found.roots);
         let (changes, _) = broadcast::channel(256);
-        let text = text::ChatText::new(text_path(&sources));
+        let text = text::ChatText::with_legacy(
+            text_path(&sources),
+            sources.acpmux_home.join("chat-index/text-v1.json"),
+        );
         let service = Arc::new(Self {
             sources,
             state: Mutex::new(State {
@@ -136,19 +145,29 @@ impl ChatService {
                 if let Some(service) = service.upgrade() {
                     service.text.load();
                 }
+                let mut batch: Option<TextBatch> = None;
                 loop {
                     let Some(live) = service.upgrade() else { return };
-                    live.index_text();
+                    match batch.take() {
+                        Some(batch) => live.index_text_changes(batch),
+                        None => live.index_text(),
+                    }
                     drop(live);
+                    let mut next = TextBatch::default();
                     match changes.blocking_recv() {
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Ok(changed) => next.add(&changed),
+                        Err(broadcast::error::RecvError::Lagged(_)) => next.lagged = true,
                         Err(broadcast::error::RecvError::Closed) => return,
                     }
                     std::thread::sleep(TEXT_SETTLE);
-                    while matches!(
-                        changes.try_recv(),
-                        Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_))
-                    ) {}
+                    loop {
+                        match changes.try_recv() {
+                            Ok(changed) => next.add(&changed),
+                            Err(broadcast::error::TryRecvError::Lagged(_)) => next.lagged = true,
+                            Err(_) => break,
+                        }
+                    }
+                    batch = Some(next);
                 }
             });
         if let Err(error) = started {
@@ -156,11 +175,31 @@ impl ChatService {
         }
     }
 
+    /// The text thread after a batch of index changes: only the chats it names are read
+    /// (`ChatText::follow_changes`), not every chat on the machine. A lost change, chats off, or a
+    /// batch the text cannot take alone runs the whole pass.
+    fn index_text_changes(&self, batch: TextBatch) {
+        if batch.lagged || !self.enabled() {
+            return self.index_text();
+        }
+        let (mut upserted, mut removed) = (Vec::new(), Vec::new());
+        for (key, chat) in batch.chats {
+            match chat {
+                Some(chat) => upserted.push(chat),
+                None => removed.push(key),
+            }
+        }
+        let read = |entry: &cmux_chat_index::ChatEntry| transcript_turns(entry).ok();
+        if !self.text.follow_changes(&upserted, &removed, &read) {
+            self.index_text();
+        }
+    }
+
     /// One pass of the text thread: every chat the person sees (none while chats are off).
     fn index_text(&self) {
         let every = ChatQuery { limit: usize::MAX, ..ChatQuery::default() };
         let chats = self.listed_from(&every).unwrap_or_default();
-        self.text.update(&chats, &|entry| transcript_turns(entry).ok());
+        self.text.follow(&chats, &|entry| transcript_turns(entry).ok());
     }
 
     /// What was said in each chat (`text.rs`).
@@ -187,7 +226,7 @@ impl ChatService {
             return (Vec::new(), None, seq);
         }
         let matching: Vec<&IndexedChat> =
-            state.index.chats().into_iter().filter(|chat| query.matches(chat)).collect();
+            state.index.newest_first().filter(|chat| query.matches(chat)).collect();
         let start = query.cursor.start(&matching);
         let held = matching.get(start..).unwrap_or_default();
         let held = &held[..held.len().min(query.limit)];
@@ -206,7 +245,7 @@ impl ChatService {
             return None;
         }
         let matching: Vec<&IndexedChat> =
-            state.index.chats().into_iter().filter(|chat| query.matches(chat)).collect();
+            state.index.newest_first().filter(|chat| query.matches(chat)).collect();
         let start = query.cursor.start(&matching);
         Some(matching.get(start..).unwrap_or_default().iter().map(|c| (*c).clone()).collect())
     }
@@ -223,8 +262,8 @@ impl ChatService {
 
     /// `_acpmux/chat_projects`: each harness's project folders, every absolute chat folder with
     /// the time of its newest chat (a chat another chat started left out), by harness id then
-    /// path. acpmux groups its own index, so the app relays a few rows, never every chat. None
-    /// while chats are off.
+    /// path. acpmux groups its own index, so the cmux daemon reads a few rows, never every chat.
+    /// None while chats are off.
     pub fn projects(&self, activity: &ChatActivity) -> Option<Vec<Value>> {
         let state = lock(&self.state);
         if !state.settings.enabled {
@@ -232,7 +271,7 @@ impl ChatService {
         }
         let mut newest: std::collections::BTreeMap<(&str, &str), i64> =
             std::collections::BTreeMap::new();
-        for chat in state.index.chats() {
+        for chat in state.index.newest_first() {
             let entry = &chat.entry;
             let Some(cwd) = entry.cwd.as_deref().filter(|cwd| cwd.starts_with('/')) else {
                 continue;
@@ -413,7 +452,9 @@ impl ChatService {
                 // Not under a lost home (`config::refuse_lost_home`): it may be another daemon's.
                 let recorded = crate::config::refuse_lost_home(&self.recorded_roots_path())
                     .map_err(std::io::Error::other)
-                    .and_then(|()| state.recorded.record(spec.clone()));
+                    .and_then(|()| {
+                        state.recorded.record_with(spec.clone(), &crate::home_fs::write_index_file)
+                    });
                 match recorded {
                     Ok(fresh) => new |= fresh,
                     Err(e) => tracing::warn!("record a launch root: {e}"),
@@ -433,7 +474,11 @@ impl ChatService {
             (state.recorded.roots().to_vec(), state.settings.clone())
         };
         let (found, settings_refused) = discover_roots(&self.sources, &recorded, &settings);
-        let paths: Vec<PathBuf> = found.roots.iter().map(|root| root.real_path.clone()).collect();
+        let paths: Vec<watch::WatchedRoot> = found
+            .roots
+            .iter()
+            .map(|root| watch::WatchedRoot { path: root.real_path.clone(), kind: root.harness })
+            .collect();
         let (watcher, errors) = watch::start(&paths, Arc::downgrade(self));
         let mut state = lock(&self.state);
         let known: HashSet<String> = state.index.roots().map(|root| root.id()).collect();
@@ -533,16 +578,20 @@ impl ChatService {
     fn save(&self, index: &ChatIndex) {
         let path = cache_path(&self.sources);
         // Not under a lost home (`config::mark_home_lost`): it may be another daemon's now.
-        let saved = crate::config::refuse_lost_home(&path)
-            .and_then(|()| index.save(&path).map_err(anyhow::Error::from));
+        let saved = crate::config::refuse_lost_home(&path).and_then(|()| {
+            index.save_with(&path, &crate::home_fs::write_index_file).map_err(anyhow::Error::from)
+        });
         if let Err(e) = saved {
             tracing::warn!("chat index cache: {e}");
         }
     }
 
     fn rewatch(self: &Arc<Self>) {
-        let paths: Vec<PathBuf> =
-            lock(&self.state).index.roots().map(|root| root.real_path.clone()).collect();
+        let paths: Vec<watch::WatchedRoot> = lock(&self.state)
+            .index
+            .roots()
+            .map(|root| watch::WatchedRoot { path: root.real_path.clone(), kind: root.harness })
+            .collect();
         let (watcher, errors) = watch::start(&paths, Arc::downgrade(self));
         let mut state = lock(&self.state);
         state.watch_errors = errors;
@@ -561,11 +610,35 @@ fn cache_path(sources: &ChatSources) -> PathBuf {
 }
 
 fn text_path(sources: &ChatSources) -> PathBuf {
-    sources.acpmux_home.join("chat-index/text-v1.json")
+    sources.acpmux_home.join("chat-index/text-v2.bin")
+}
+
+/// The index changes one text pass takes: each chat's last change by key (None: removed), and
+/// whether changes were lost (the pass then reads every chat).
+#[derive(Default)]
+struct TextBatch {
+    chats: HashMap<String, Option<IndexedChat>>,
+    lagged: bool,
+}
+
+impl TextBatch {
+    fn add(&mut self, changes: &[SeqChange]) {
+        for numbered in changes {
+            match &numbered.change {
+                ChatChange::Upsert { chat } => {
+                    self.chats.insert(key_text(&chat.entry.key()), Some((**chat).clone()));
+                }
+                ChatChange::Removed { key } => {
+                    self.chats.insert(key_text(key), None);
+                }
+            }
+        }
+    }
 }
 
 /// The text thread reads changed chats this long after a change, so a chat being written is read
-/// once per burst, not per line.
+/// once per burst, not per line (a Claude Code or Codex chat from where its last read ended,
+/// `follow.rs`).
 const TEXT_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn settings_path(sources: &ChatSources) -> PathBuf {
@@ -578,33 +651,31 @@ fn settings_path(sources: &ChatSources) -> PathBuf {
 pub fn transcript_turns(
     entry: &cmux_chat_index::ChatEntry,
 ) -> Result<Vec<cmux_chat_index::transcript::Turn>, cmux_chat_index::transcript::TranscriptError> {
-    use cmux_chat_index::AdapterKind;
-    use cmux_chat_index::transcript::{TranscriptError, Turn, capped};
-    let family = match entry.harness {
-        AdapterKind::ClaudeCode => "claude",
-        AdapterKind::Codex => "codex",
-        kind => {
-            return cmux_chat_index::transcript::read_turns(
-                kind,
-                &entry.source_path,
-                &entry.session_id,
-            );
-        }
+    use cmux_chat_index::transcript::TranscriptError;
+    let Some(family) = follow::family(entry.harness) else {
+        return cmux_chat_index::transcript::read_turns(
+            entry.harness,
+            &entry.source_path,
+            &entry.session_id,
+        );
     };
     // adopt's reader answers an unreadable file with no turns.
     std::fs::File::open(&entry.source_path)
         .map_err(|e| TranscriptError::Unreadable(e.to_string()))?;
     let turns = crate::adopt_replay::read(family, &entry.source_path);
-    Ok(turns
-        .into_iter()
-        .map(|t| Turn {
-            prompt: capped(t.prompt),
-            // No answer yet has no answer time (adopt's reader starts it at the prompt's).
-            answer_at: t.answer_at.filter(|_| !t.answer.is_empty()),
-            answer: capped(t.answer),
-            prompt_at: t.prompt_at,
-        })
-        .collect())
+    Ok(turns.into_iter().map(turn_of).collect())
+}
+
+/// One of adopt's turns as a transcript turn, with the transcript reader's caps.
+fn turn_of(t: crate::adopt_replay::PastTurn) -> cmux_chat_index::transcript::Turn {
+    use cmux_chat_index::transcript::capped;
+    cmux_chat_index::transcript::Turn {
+        prompt: capped(t.prompt),
+        // No answer yet has no answer time (adopt's reader starts it at the prompt's).
+        answer_at: t.answer_at.filter(|_| !t.answer.is_empty()),
+        answer: capped(t.answer),
+        prompt_at: t.prompt_at,
+    }
 }
 
 /// The roots to read under `settings`: none when chats are off; only the
@@ -649,10 +720,15 @@ pub fn key_text(key: &ChatKey) -> String {
     format!("{}:{}", key.harness.id(), key.session_id)
 }
 
-/// Parses `key_text`.
+/// Parses `key_text`. The acpmux harness id `claude` (what classic cmux recorded and the
+/// classic import passes on) reads as the index's `claude-code`, so a key built from a
+/// session's harness opens its chat instead of refusing it.
 pub fn parse_key(text: &str) -> Option<ChatKey> {
     let (harness, session_id) = text.split_once(':')?;
-    let harness = AdapterKind::from_id(harness)?;
+    let harness = match harness {
+        "claude" => AdapterKind::ClaudeCode,
+        id => AdapterKind::from_id(id)?,
+    };
     (!session_id.is_empty()).then(|| ChatKey { harness, session_id: session_id.to_owned() })
 }
 
@@ -678,61 +754,17 @@ pub fn change_value(numbered: &SeqChange) -> Value {
     }
 }
 
-impl crate::hub::Hub {
-    /// Starts the chat index once (later calls do nothing). Waits for the
-    /// first scan; `_acpmux/chats` answers `ready: false` until then.
-    pub async fn start_chats(self: &Arc<Self>, sources: ChatSources) -> Result<(), String> {
-        if self.chats.get().is_some() {
-            return Ok(());
-        }
-        let service = tokio::task::spawn_blocking(move || ChatService::start(sources))
-            .await
-            .map_err(|e| format!("chat index start: {e}"))?;
-        let _ = self.chats.set(service.clone());
-        // Taken under the waiters' lock after the set: a later waiter sees the index.
-        let waiters = std::mem::take(&mut *lock(&self.chats_waiters));
-        for waiter in waiters {
-            waiter(&service);
-        }
-        // Settings sent during the first scan went only to the file.
-        tokio::task::spawn_blocking(move || service.reload_settings())
-            .await
-            .map_err(|e| format!("chat settings: {e}"))?;
-        Ok(())
-    }
+// What one activity change costs a chat window at 100, 1,000 and 3,000 chats (manual).
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "update_cost_bench.rs"]
+mod update_cost_bench;
 
-    /// Applies the app's chat settings; before the index runs, saves them
-    /// for its start. Blocking.
-    pub fn apply_chat_settings(&self, settings: ChatSettings) -> Result<bool, String> {
-        if let Some(service) = self.chats.get() {
-            return service.apply_settings(settings).map(|()| true);
-        }
-        settings
-            .save(&crate::config::home().join("chat-settings.json"))
-            .map_err(|e| format!("save the chat settings: {e}"))?;
-        // The index may have started between the check and the save.
-        match self.chats.get() {
-            Some(service) => {
-                service.reload_settings();
-                Ok(true)
-            }
-            None => Ok(false),
-        }
-    }
+// What one appended transcript line costs the chats page's text, god chat and small (manual;
+// it reads Linux's `/proc/self/io`).
+#[cfg(all(test, acpmux_tests_rest, target_os = "linux"))]
+#[path = "follow_bench.rs"]
+mod follow_bench;
 
-    /// Runs `waiter` once the chat index has started: now when it runs.
-    pub fn when_chats_ready(&self, waiter: ChatsWaiter) {
-        let mut waiters = lock(&self.chats_waiters);
-        match self.chats.get() {
-            Some(service) => {
-                drop(waiters);
-                waiter(service);
-            }
-            None => waiters.push(waiter),
-        }
-    }
-
-    pub fn chat_index(&self) -> Option<&Arc<ChatService>> {
-        self.chats.get()
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "parse_key_tests.rs"]
+mod parse_key_tests;

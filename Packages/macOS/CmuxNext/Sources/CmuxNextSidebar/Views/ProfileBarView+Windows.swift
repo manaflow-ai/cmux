@@ -54,18 +54,34 @@ extension ProfileBarView {
         }
     }
 
-    /// A mark's tooltip and VoiceOver label: says so when another window shows the space.
+    /// A mark's tooltip and VoiceOver label: says so when another window shows the space. The space this window shows
+    /// is here, also when a second window shows it too, so its mark never says "in another window" (the space menu's
+    /// rows already read so). Leo 2026-11-11: "why does it say default in another window?"
     func windowMarkLabel(_ label: String, for profile: SidebarProfile) -> String {
-        elsewhere(profile) == nil ? label : Strings.spaceInAnotherWindow(label)
+        elsewhere(profile) == nil || profile.id == model.activeProfileID ? label : Strings.spaceInAnotherWindow(label)
     }
 
     // MARK: Click
 
+    /// What a click on space `index` does (`SpaceSwitcherLogic.click`).
+    func outcome(_ index: Int, option: Bool) -> SpaceClick {
+        let profile = model.profiles[index]
+        return SpaceSwitcherLogic.click(profile.id, active: model.activeProfileID, elsewhere: elsewhere(profile),
+                                        hereIsIncognito: windowMarks.windowIsIncognito, style: switcherStyle, option: option)
+    }
+
+    /// The press's part of a click: a space this window can show at once shows now. Returns whether it did.
+    /// Every other outcome waits for the release: a menu opened on the press would take the dot's drag, and
+    /// raising another window must stay cancellable by a release off the mark.
+    func switchOnPress(_ index: Int, option: Bool) -> Bool {
+        guard model.profiles.indices.contains(index), outcome(index, option: option) == .switchHere else { return false }
+        model.send(.switchProfile(model.profiles[index].id))
+        return true
+    }
+
     func click(_ index: Int, option: Bool) {
         let profile = model.profiles[index]
-        let outcome = SpaceSwitcherLogic.click(profile.id, active: model.activeProfileID, elsewhere: elsewhere(profile),
-                                               hereIsIncognito: windowMarks.windowIsIncognito, style: switcherStyle, option: option)
-        switch outcome {
+        switch outcome(index, option: option) {
         case .none: return
         case .switchHere: model.send(.switchProfile(profile.id))
         case .goToWindow: windowMarks.perform?(.goToWindow(profile.id))
@@ -128,7 +144,10 @@ extension ProfileBarView {
         }
         let slot = rects[index]
         if let presentMenu { return presentMenu(menu, slot) }
-        menu.popUp(positioning: nil, at: NSPoint(x: slot.minX, y: slot.minY - Metrics.space1), in: self)
+        let gap = PopupPlacement.defaultGap
+        let opensAbove = window.map { convert(slot, to: nil).midY < $0.contentLayoutRect.midY } ?? true
+        let y = opensAbove ? slot.minY - gap - menu.size.height : slot.maxY + gap
+        menu.popUp(positioning: nil, at: NSPoint(x: slot.minX, y: y), in: self)
     }
 }
 
@@ -147,16 +166,25 @@ private nonisolated struct WindowMarkInputs: Equatable, Sendable {
 /// A switcher menu row that runs its handler (AppKit calls menu actions on the main thread).
 nonisolated final class SwitcherMenuItem: NSMenuItem {
     /// Nil for a row that only opens its submenu.
-    let handler: (@MainActor @Sendable () -> Void)?
+    private(set) var handler: (@MainActor @Sendable () -> Void)?
 
-    init(title: String, handler: (@MainActor @Sendable () -> Void)?) {
+    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, handler: (@MainActor @Sendable () -> Void)?) {
+        self.init(title: title, action: #selector(SwitcherMenuItem.fire), keyEquivalent: "")
         self.handler = handler
-        super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError() }
+    /// A copy runs the same handler, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? SwitcherMenuItem {
+            item.handler = handler
+            if target === self { item.target = item }
+        }
+        return copy
+    }
 
     @objc func fire() {
         guard Thread.isMainThread, let handler else { return } // main-proof: returns off the main thread

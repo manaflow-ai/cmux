@@ -24,24 +24,56 @@ stand_down() {
 # variable does not exist (404, status 3), or the error (status 1). The status,
 # not the value, says unset, so no value can pass for a missing variable.
 var() {
-  local out
-  if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
-    tr -d '[:space:]' <<<"$out"; return 0
-  fi
-  if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
+  local out delay
+  local -a backoff
+  read -r -a backoff < <(printf '%s\n' "${WRITER_READ_BACKOFF_SECONDS:-5 15 30}")
+  for delay in "${backoff[@]}" ""; do
+    if out="$(GH_TOKEN="$WRITER_TOKEN" gh api "repos/$GITHUB_REPOSITORY/actions/variables/$1" --jq .value 2>"$RUNNER_TEMP/var.err")"; then
+      tr -d '[:space:]' < <(printf '%s\n' "$out"); return 0
+    fi
+    if grep -q "HTTP 404" "$RUNNER_TEMP/var.err"; then return 3; fi
+    # A transient network error (a TLS handshake timeout on run 46222275131, 2026-11-29, refused a good build and
+    # left nightly-next stuck) is read again, bounded; an answer GitHub gave on purpose (401/403) is not.
+    if [ -z "$delay" ] || grep -qE "HTTP (401|403)" "$RUNNER_TEMP/var.err"; then break; fi
+    echo "::warning::reading $1 failed ($(tr '\n' ' ' < "$RUNNER_TEMP/var.err")); again in ${delay}s" >&2
+    sleep "$delay"
+  done
   tr '\n' ' ' < "$RUNNER_TEMP/var.err"; return 1
 }
 if [ "$TRACK" = nightly-next ]; then
-  [ -n "$WRITER_TOKEN" ] || refuse "the release App token could not be minted, so NIGHTLY_NEXT_WRITER is unreadable"
-  # A missing variable means the Mac (the default since the transition-week
-  # NIGHTLY_NEXT_HOLD was retired); a present but empty value still refuses.
-  status=0
-  writer="$(var NIGHTLY_NEXT_WRITER)" || status=$?
-  case "$status" in
-    0) ;;
-    3) writer=mac; echo "NIGHTLY_NEXT_WRITER is unset, which means mac" ;;
-    *) refuse "NIGHTLY_NEXT_WRITER read live is unreadable: $writer" ;;
-  esac
+  status=3
+  writer=""
+  hook_err=""
+  if [ -n "${NIGHTLY_NEXT_SWITCH_READER:-}" ] && [ -x "$NIGHTLY_NEXT_SWITCH_READER" ]; then
+    hook_err_file="$(mktemp)"
+    status=0
+    writer="$("$NIGHTLY_NEXT_SWITCH_READER" read writer 2>"$hook_err_file")" || status=$?
+    if [ "$status" = 0 ]; then
+      writer="$(tr -d '[:space:]' < <(printf '%s\n' "$writer"))"
+      echo "NIGHTLY_NEXT_WRITER read live from switch reader: ${writer:-<empty>}"
+    elif [ "$status" != 3 ]; then
+      hook_err="$(tr '\n' ' ' < "$hook_err_file")"
+      echo "::warning::switch reader writer check failed (${hook_err:-unknown error}); falling back to repository variable"
+    fi
+    rm -f "$hook_err_file"
+  fi
+  if [ "$status" != 0 ]; then
+    if [ -z "${WRITER_TOKEN:-}" ]; then
+      if [ -n "$hook_err" ]; then
+        refuse "NIGHTLY_NEXT_WRITER read live is unreadable (switch reader: $hook_err; no release App token)"
+      fi
+      refuse "the release App token could not be minted, so NIGHTLY_NEXT_WRITER is unreadable"
+    fi
+    # A missing variable means the Mac (the default since the transition-week
+    # NIGHTLY_NEXT_HOLD was retired); a present but empty value still refuses.
+    status=0
+    writer="$(var NIGHTLY_NEXT_WRITER)" || status=$?
+    case "$status" in
+      0) ;;
+      3) writer=mac; echo "NIGHTLY_NEXT_WRITER is unset, which means mac" ;;
+      *) refuse "NIGHTLY_NEXT_WRITER read live is unreadable: $writer" ;;
+    esac
+  fi
   case "$writer" in
     mac) ;;
     linux|none) stand_down "NIGHTLY_NEXT_WRITER read live is '$writer', not mac" ;;
@@ -50,12 +82,34 @@ if [ "$TRACK" = nightly-next ]; then
   echo "NIGHTLY_NEXT_WRITER read live: mac; this pipeline publishes nightly-next"
   # No nightly from a tree whose webview checks are red (check-nightly-webviews, beside the build): #32056's
   # TS2448 broke every agent pane and was published on 2026-11-02. A refusal publishes nothing; a later green tip does.
+  # publish-nightly no longer needs check-nightly-webviews, so it reads the job in this run (source run). Under
+  # NIGHTLY_COMPONENT_GATES=block it waits for the job; otherwise it reads it once, only to note a red as a stale part.
+  # The one-Mac publisher passes its own WEBVIEW_CHECK.
   status=0
-  verdict="$(python3 "$PUBLISH_TOOLING/ci/nightly_publish_guard.py" webview-verdict --source "$SOURCE" \
+  web_source="$SOURCE" web_run="${RECOVERED_RUN_ID:-}" web_wait=0
+  if [ -z "${WEBVIEW_CHECK:-}" ] && [ "$SOURCE" = own ]; then web_source=run web_run="${WEBVIEW_RUN_ID:-}"; fi
+  if [ "${NIGHTLY_COMPONENT_GATES:-}" = block ]; then web_wait="${WEBVIEW_WAIT_SECONDS:-1800}"; fi
+  verdict="$(python3 "$PUBLISH_TOOLING/ci/nightly_publish_guard.py" webview-verdict --source "$web_source" \
     --result "${WEBVIEW_CHECK:-}" --checked-sha "${WEBVIEW_CHECK_SHA:-}" --build-sha "$BUILD_SHA" \
-    --run-id "${RECOVERED_RUN_ID:-}" --repo "$GITHUB_REPOSITORY")" || status=$?
+    --run-id "$web_run" --wait-seconds "$web_wait" --repo "$GITHUB_REPOSITORY")" || status=$?
+  # Leo, 2026-11-25: "are we able to decouple". A red webview check no longer holds the publish: the build
+  # ships with a "Nightly stale part" warning NOW shows. NIGHTLY_COMPONENT_GATES=block restores the hold.
+  if [ "$status" != 0 ] && [ "${NIGHTLY_COMPONENT_GATES:-}" != block ]; then
+    note="${verdict:-the webview check verdict is unreadable}"
+    note="${note//[$'\r\n']/ }"
+    case "$note" in
+      *"still running"*) echo "webview-checks: $note; the publish does not wait for it" ;;
+      *)
+        echo "::warning title=Nightly stale part::webview-checks: $note; published anyway (NIGHTLY_COMPONENT_GATES is not block)"
+        echo "- stale part, webview-checks: $note" >> "$GITHUB_STEP_SUMMARY"
+        ;;
+    esac
+    status=0
+  fi
   [ "$status" = 0 ] || refuse "${verdict:-the webview check verdict is unreadable}"
   echo "$verdict"
+  # The App Store shelf (check-nightly-app-store-shelf) no longer holds a publish (Leo, 2026-11-25: "some of these checks
+  # are they too frivolous to block nightly on?"): it runs beside the build and report-nightly-shelf-red files its red.
   # A listed bad commit without its fix (.github/nightly-known-bad.json, read live): held, not a failure.
   python3 "$PUBLISH_TOOLING/ci/nightly_publish_guard.py" known-bad --repo "$GITHUB_REPOSITORY" --sha "$BUILD_SHA" \
     --github-output "$RUNNER_TEMP/known-bad.out" || true

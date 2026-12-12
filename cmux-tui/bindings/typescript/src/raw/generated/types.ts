@@ -1,5 +1,5 @@
 /* This file is generated. Do not edit by hand. */
-/* cmux-tui mux protocol 12, IR 62625fc976e69a44b62563b404477f91207f431e3b472e3b79007ead92baffb6. */
+/* cmux-tui mux protocol 12; the IR SHA-256 is SDK_IR_SHA256 in metadata.ts. */
 
 
 /** JSON accepted by the wire codec. bigint is serialized as an exact JSON integer. */
@@ -8,7 +8,10 @@ export type JsonObject = { [key: string]: JsonValue };
 
 export type ActivitySnapshot = {
   "attached_clients": number;
+  "echo_at_ms"?: (bigint) | null;
+  "echo_input_at_ms"?: (bigint) | null;
   "last_agent_action_at_ms": (bigint) | null;
+  "last_person_attach_at_ms"?: (bigint) | null;
   "last_user_input_at_ms": (bigint) | null;
   "live_agents": number;
 };
@@ -34,6 +37,8 @@ export type AgentRecord = {
   /** What the person sees: `working`, `blocked`, `done` (the agent finished a turn and no client has shown its tab since; `state` is `idle` then), `idle` or `unknown`; null for an ended session (`state` `done`). Reading never clears `done`; a frontend's tab acknowledgement does. Absent from older daemons: use `state`. */
   "status"?: (AgentState) | null;
   "surface": Id;
+  /** The terminal's public id (`term_…`). The record's `surface` is the terminal's first tab placement; a client finds every tab that shows the terminal by this id, whatever surface a restore or a reopen gave the tab. */
+  "terminal_id"?: string;
   "updated_at_ms": bigint;
 };
 
@@ -197,6 +202,8 @@ export type ChiefWorkTask = {
 
 export type ClientInfo = {
   "attached": Array<Id>;
+  /** The capabilities this connection declared in set-client-info that the daemon recognized, sorted (for example agent-cli-hybrid-v1). Absent from daemons older than this field. */
+  "capabilities"?: Array<string>;
   "client": bigint;
   "connected_seconds": bigint;
   "kind": (string) | null;
@@ -217,6 +224,13 @@ export type ClientTransport = "local" | "unix" | "ws";
 
 export type CloseReason = "session_end";
 
+export type CloseSizingPolicy = {
+  /** Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal. */
+  "even"?: boolean;
+  /** Rescale surviving scrolling columns equally across the viewport when they fit before the close. */
+  "fit_columns"?: boolean;
+};
+
 export type CloseTerminalResult = {
   "already_closed": boolean;
   "closed": true;
@@ -234,6 +248,28 @@ export type CloudConversationPresenceParticipant = {
 };
 
 export type ColorHex = string;
+
+export type ColumnDock = {
+  /** `pinned-dock-v1`: a pinned column takes more tabs; omitted when false. */
+  "allow_tabs"?: boolean;
+  /** left or right (`dock-columns-v1`), top or bottom (also `edge-docks-v1`). */
+  "edge": ColumnDockEdge;
+  /** `docked` takes its width out of the scrolling area; `overlay` floats above the scrolling columns. */
+  "mode": ColumnDockMode;
+  /** `permanent-dock-v1`: the column stays docked on `edge` for every client; omitted when false. */
+  "permanent"?: boolean;
+  /** `pinned-dock-v1`: a pinned column (the Home dock); omitted when false. */
+  "pinned"?: boolean;
+  /** `dock-column-role-v1`: what the column is for; omitted when unset. */
+  "role"?: ColumnDockRole;
+  [key: string]: unknown;
+};
+
+export type ColumnDockEdge = "left" | "right" | "top" | "bottom";
+
+export type ColumnDockMode = "docked" | "overlay";
+
+export type ColumnDockRole = "agent_chat";
 
 export type ColumnMoveDirection = "left" | "right";
 
@@ -372,10 +408,14 @@ export type ConversationTabRecord = {
 };
 
 export type ConversationTabSplit = {
+  /** The split the new split wraps whole, as split-around-v1 on split: pane must be that split's last pane and direction right or down. */
+  "around"?: (Id) | null;
   /** The side of pane the new pane takes: right, down, left or up. */
   "direction": string;
   /** Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed. */
   "pane_id"?: (string) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (SplitSizingPolicy) | null;
   /** Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed. */
   "split_id"?: (string) | null;
 };
@@ -458,6 +498,19 @@ export type ExportLayoutResult = {
 export type ExportedPane = {
   "pane": Id;
   "surfaces": Array<Id>;
+};
+
+export type FloatingPane = {
+  /** The height, 0 to 1. */
+  "h": number;
+  /** floating-panes-v1: the pane, still a leaf of the screen's layout; x, y, w and h are its frame as fractions of the screen's pane area. */
+  "pane": Id;
+  /** The width, 0 to 1. */
+  "w": number;
+  /** The left edge, 0 to 1. */
+  "x": number;
+  /** The top edge, 0 to 1. */
+  "y": number;
 };
 
 export type FocusDirectionResult = {
@@ -564,6 +617,7 @@ export type HomeInboxRow = {
   "chief"?: string;
   "chief_state"?: HomeChiefState;
   "id": string;
+  "index"?: bigint;
   "kind": HomeInboxKind;
   "last_author"?: string;
   "marked_unread": boolean;
@@ -596,8 +650,17 @@ export type IdMapping = {
   "short_id": string;
 };
 
+export type IdentifyRestore = {
+  "done": (bigint) | null;
+  "elapsed_ms": bigint;
+  "last_advance_ms": bigint;
+  "phase": string;
+  "total": (bigint) | null;
+};
+
 export type IdentifyResult = {
   "api_revision"?: (number) | null;
+  "api_version"?: (string) | null;
   "app": "cmux-tui";
   "build_commit"?: (string) | null;
   "build_id"?: (string) | null;
@@ -612,13 +675,18 @@ export type IdentifyResult = {
   "launch_snapshot_path"?: (string) | null;
   "lifecycle_ready"?: boolean;
   "machine_capabilities"?: Array<string>;
+  "machine_device"?: string;
   "machine_id"?: string;
   "machine_name"?: string;
   "machine_platform"?: MachinePlatform;
+  "machine_symbol"?: string;
   "min_api_revision"?: (number) | null;
+  "min_api_version"?: (string) | null;
   "pid": number;
   "protocol": number;
   "registry_id": string;
+  "restore"?: IdentifyRestore;
+  "screen_device_id"?: (string) | null;
   "session": string;
   "session_id"?: string;
   "terminal_revision": bigint;
@@ -667,6 +735,22 @@ export type Layout = ({ "type": "leaf" } & {
   "type": "stack";
 });
 
+export type LayoutColumnNode = {
+  /** dock-columns-v1: the viewport edge the column is pinned to. */
+  "dock"?: ColumnDock;
+  "id": Id;
+  "layout": Layout;
+  /** rows-v1: only for a column with two or more rows. */
+  "rows"?: Array<LayoutRowNode>;
+  "width": number;
+};
+
+export type LayoutRowNode = {
+  "height": bigint;
+  "id": Id;
+  "layout": Layout;
+};
+
 export type LayoutSizePaneWidth = {
   "pane": Id;
   "width": number;
@@ -707,12 +791,33 @@ export type ListTerminalsResult = {
   "terminals": Array<TerminalRecord>;
 };
 
+export type ListWorkspacesKnown = {
+  "generation"?: (string) | null;
+  "pane_revision"?: (bigint) | null;
+  "registry_id"?: (string) | null;
+  "terminal_revision"?: (bigint) | null;
+  "tree_revision"?: (string) | null;
+  "workspace_revision"?: (bigint) | null;
+};
+
+export type ListWorkspacesSince = {
+  "epoch": string;
+  "seq": bigint;
+};
+
+/** Opaque JSON: true to take a snapshot on the first page, false for none, or the snapshot id string the first page named. */
+export type ListWorkspacesSnapshot = JsonValue;
+
 export type LivePane = {
   "active_tab": bigint;
   "focused_at"?: bigint;
   "id": Id;
   "name": (string) | null;
+  /** The pane's public id. */
+  "resource_id"?: (string) | null;
   "short_id"?: string;
+  /** The pane's tab group runs. */
+  "tab_groups"?: Array<TabGroupRun>;
   "tabs": Array<Tab>;
 };
 
@@ -753,14 +858,19 @@ export type MoveTerminalResult = {
   "generation": string;
   "lifecycle": TerminalLifecycle;
   "pane": (Id) | null;
+  "pane_id"?: string;
   "registry_id": string;
   "replayed": boolean;
   "screen": (Id) | null;
+  "screen_id"?: string;
   "surface": (Id) | null;
+  "tab_id"?: string;
   "terminal_id": string;
   "terminal_incarnation": (string) | null;
+  "terminal_resource_id"?: string;
   "terminal_revision": bigint;
   "workspace": (Id) | null;
+  "workspace_id"?: string;
   "workspace_key": string;
 };
 
@@ -769,11 +879,14 @@ export type NameSource = "user" | "auto";
 export type NewRowResult = {
   "pane": Id;
   "pane_id"?: string;
+  "screen_id"?: string;
   "surface": Id;
   "tab_id"?: string;
   "terminal_id"?: (string) | null;
   "terminal_incarnation"?: (string) | null;
+  "terminal_resource_id"?: string;
   "transaction"?: string;
+  "workspace_id"?: string;
 };
 
 export type NoteSizeActivityResult = {
@@ -812,10 +925,17 @@ export type PaneRef = JsonValue;
 export type PaneSurfaceResult = {
   "pane_id"?: (string) | null;
   "replayed"?: (boolean) | null;
+  "screen_id"?: string;
   "surface": Id;
   "tab_id"?: (string) | null;
   "terminal_id"?: (string) | null;
   "terminal_incarnation"?: (string) | null;
+  "terminal_resource_id"?: string;
+  "workspace_id"?: string;
+};
+
+export type PhoneLinkOfferResult = {
+  "offered": boolean;
 };
 
 export type PingResult = {
@@ -834,6 +954,21 @@ export type ProcessInfoResult = {
   /** Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null. */
   "foreground_executable"?: (string) | null;
   "pid": (number) | null;
+};
+
+export type ProgramResumeRecord = {
+  "accepted_at_ms": bigint;
+  "argv": Array<string>;
+  "cwd": (string) | null;
+  "cwd_from_key": boolean;
+  "exited_at_ms": (bigint) | null;
+  "owner_pid": number;
+  "state": string;
+  "terminal_id": string;
+};
+
+export type ProgramResumeRecordsResult = {
+  "records": Array<ProgramResumeRecord>;
 };
 
 export type ProgramStatusState = "working" | "blocked" | "error" | "done";
@@ -858,6 +993,18 @@ export type ReadScrollbackResult = {
 export type ReattachViewResult = {
   "participant": string;
   "state": SizeState;
+};
+
+export type ReleaseWorkspaceNamesResult = {
+  /** Workspace names this call handed back to the automatic namer. */
+  "released": bigint;
+  /** User-owned names left pinned: a row renamed between the read and its release. */
+  "still_pinned": bigint;
+};
+
+export type RemoteHostAppPermissions = {
+  "accessibility"?: (boolean) | null;
+  "screen_recording"?: (boolean) | null;
 };
 
 export type RemoteHostAppResult = {
@@ -957,11 +1104,16 @@ export type ResolveTerminalResult = {
   "generation": string;
   "launch_spec": JsonValue;
   "lifecycle": TerminalLifecycle;
+  "pane_id"?: string;
   "registry_id": string;
+  "screen_id"?: string;
   "surface": (Id) | null;
+  "tab_id"?: string;
   "terminal_id": string;
   "terminal_incarnation": (string) | null;
+  "terminal_resource_id"?: string;
   "terminal_revision": bigint;
+  "workspace_id"?: string;
   "workspace_key": string;
 };
 
@@ -999,12 +1151,17 @@ export type RunResult = {
   "exit": (TerminalExit) | null;
   "lifecycle": TerminalLifecycle;
   "pane": (Id) | null;
+  "pane_id"?: string;
   "screen": (Id) | null;
+  "screen_id"?: string;
   "surface": (Id) | null;
+  "tab_id"?: string;
   "terminal_id": string;
   "terminal_incarnation": (string) | null;
+  "terminal_resource_id"?: string;
   "terminal_revision": bigint;
   "workspace": (Id) | null;
+  "workspace_id"?: string;
 };
 
 export type SavedTabGroupMember = {
@@ -1039,12 +1196,49 @@ export type SavedTabGroupRecord = {
 export type Screen = {
   "active": boolean;
   "active_pane": Id;
+  /** The screen color. */
+  "color"?: (string) | null;
+  /** The screen's layout columns. */
+  "columns"?: Array<LayoutColumnNode>;
+  /** floating-panes-v1: panes above the tiled layout, back to front. */
+  "floating"?: Array<FloatingPane>;
+  /** The screen group the screen is in. */
+  "group"?: (string) | null;
+  /** split-divider-visibility-v1: splits whose divider is hidden. */
+  "hidden_dividers"?: Array<Id>;
+  /** The screen icon. */
+  "icon"?: (string) | null;
   "id": Id;
   "layout": Layout;
+  /** Monotonic layout revision incremented on structural or ratio changes to this screen. */
+  "layout_revision"?: bigint;
   "name": (string) | null;
   "panes": Array<Pane>;
+  /** The screen is pinned. */
+  "pinned"?: boolean;
+  /** quick-terminal-v1: the screen's quick terminal. */
+  "quick_terminal"?: JsonValue;
+  /** The screen's public id. */
+  "resource_id"?: (string) | null;
   "short_id"?: string;
+  /** The viewport width the split widths are relative to. */
+  "viewport_base_width"?: number;
+  /** Viewport widths of splits. */
+  "viewport_splits"?: Array<ViewportSplitWidth>;
   "zoomed_pane": (Id) | null;
+};
+
+export type ScreenGroupRun = {
+  "collapsed": boolean;
+  "color": string;
+  "count": bigint;
+  "icon"?: (string) | null;
+  "id": string;
+  "name": string;
+  "saved_id": (string) | null;
+  "screens": Array<Id>;
+  /** The index of the run's first screen. */
+  "start": bigint;
 };
 
 export type SelectionPane = {
@@ -1064,12 +1258,107 @@ export type SendExpectAgent = {
   "session"?: (string) | null;
 };
 
+export type ServerStatsCommandConnections = {
+  "accepted": bigint;
+  "kind": string;
+  "refused": bigint;
+};
+
+export type ServerStatsCommandRow = {
+  "count": bigint;
+  "hist": Array<bigint>;
+  "kind": string;
+  "max_ns": bigint;
+  "name": string;
+  "total_ns": bigint;
+};
+
+export type ServerStatsCommands = {
+  "connections": Array<ServerStatsCommandConnections>;
+  "hist_bounds_ns": Array<bigint>;
+  "name_limit": bigint;
+  "names": bigint;
+  "rows": Array<ServerStatsCommandRow>;
+};
+
 export type ServerStatsConnections = {
   "accepted": bigint;
   "active": bigint;
   "limit": bigint;
   "peak": bigint;
   "refused": bigint;
+};
+
+export type ServerStatsDisk = {
+  "checkpoints"?: (ServerStatsDiskCheckpoints) | null;
+  "error": (string) | null;
+  "files": Array<ServerStatsDiskFile>;
+  "files_truncated": boolean;
+  "files_unlisted": bigint;
+  "freelist_pages": bigint;
+  "journal": (ServerStatsDiskJournal) | null;
+  "page_count": bigint;
+  "page_size": bigint;
+  "registry_bytes": bigint;
+  "segments": (ServerStatsDiskSegments) | null;
+  "shm_bytes": bigint;
+  "wal_bytes": bigint;
+};
+
+export type ServerStatsDiskCheckpoints = {
+  "budget_bytes": bigint;
+  "bytes": bigint;
+  "checkpoints": bigint;
+  "largest_bytes": bigint;
+  "over_budget": boolean;
+};
+
+export type ServerStatsDiskFile = {
+  "bytes": bigint;
+  "files": bigint;
+  "name": string;
+};
+
+export type ServerStatsDiskJournal = {
+  "estimated_live_bytes": bigint;
+  "first_sequence": bigint;
+  "head_sequence": bigint;
+  "kinds": Array<ServerStatsDiskJournalKind>;
+  "live_rows": bigint;
+  "sample_bytes": bigint;
+  "sample_rows": bigint;
+  "sample_span_ms": bigint;
+};
+
+export type ServerStatsDiskJournalKind = {
+  "budget_bytes_per_day": bigint;
+  "bytes_per_day": (bigint) | null;
+  "kind": string;
+  "over_budget": boolean;
+  "sample_bytes": bigint;
+  "sample_rows": bigint;
+};
+
+export type ServerStatsDiskSegmentCodec = {
+  "codec": string;
+  "compressed_bytes": bigint;
+  "records": bigint;
+  "segments": bigint;
+  "uncompressed_bytes": bigint;
+};
+
+export type ServerStatsDiskSegmentKind = {
+  "kind": string;
+  "segments": bigint;
+};
+
+export type ServerStatsDiskSegments = {
+  "by_codec": Array<ServerStatsDiskSegmentCodec>;
+  "compressed_bytes": bigint;
+  "kinds": Array<ServerStatsDiskSegmentKind>;
+  "records": bigint;
+  "segments": bigint;
+  "uncompressed_bytes": bigint;
 };
 
 export type ServerStatsHistogram = {
@@ -1085,6 +1374,27 @@ export type ServerStatsHookQueue = {
   "queued_events": bigint;
   "reset_dropped_events": bigint;
   "undeliverable_events": bigint;
+};
+
+export type ServerStatsJournalFollower = {
+  "client": bigint;
+  "connected_ms": bigint;
+  "keeps_hook_rows": boolean;
+  "keeps_report_rows": boolean;
+  "kinds": Array<string>;
+  "left_ms": (bigint) | null;
+  "max_sensitivity": (string) | null;
+  "remote": boolean;
+  "stream_id": string;
+};
+
+export type ServerStatsJournalFollowers = {
+  "followers": Array<ServerStatsJournalFollower>;
+  "grace_ms": bigint;
+  "hook_rows_kept": boolean;
+  "journal_hook_keeps_rows": (boolean) | null;
+  "keep_all_ms": bigint;
+  "report_rows_kept": boolean;
 };
 
 export type ServerStatsJournalWriter = {
@@ -1180,8 +1490,11 @@ export type ServerStatsResourceProjection = {
 };
 
 export type ServerStatsResult = {
+  "commands"?: ServerStatsCommands;
   "connections": ServerStatsConnections;
+  "disk"?: ServerStatsDisk;
   "hook_queue"?: ServerStatsHookQueue;
+  "journal_followers"?: ServerStatsJournalFollowers;
   "journal_writer": (ServerStatsJournalWriter) | null;
   "locks"?: ServerStatsLocks;
   "registry_lock": ServerStatsRegistryLock;
@@ -1211,6 +1524,11 @@ export type SetCellPixelsResult = {
   "resizes": Array<CellPixelResize>;
 };
 
+export type SetClientInfoResult = {
+  "api_revision"?: number;
+  "api_version"?: string;
+};
+
 export type SetHostSizePolicyResult = {
   "policy": HostSizePolicy;
 };
@@ -1234,6 +1552,11 @@ export type SetTerminalKeepResult = {
   "keep": boolean;
   "terminal_id": string;
   "terminal_resource_id"?: (string) | null;
+};
+
+export type SetTerminalTailPinResult = {
+  "pinned": boolean;
+  "terminal": string;
 };
 
 export type ShownProgramStatus = {
@@ -1336,32 +1659,94 @@ export type SplitRespawn = {
   "url"?: (string) | null;
 };
 
+export type SplitSizingPolicy = "even" | "halve";
+
 export type SurfaceResult = {
+  "pane_id"?: (string) | null;
+  "screen_id"?: string;
   "surface": Id;
+  "tab_id"?: (string) | null;
   "terminal_id"?: (string) | null;
   "terminal_incarnation"?: (string) | null;
+  "terminal_resource_id"?: string;
+  /** The transaction of a new-tab request, when it sent one. */
+  "transaction"?: string;
+  "workspace_id"?: string;
 };
 
 export type Tab = {
+  /** app-screens-v1: the app (and route) an app tab shows. */
+  "app"?: JsonValue;
+  /** tab-attention-v1: an agent needs the person in this tab. */
+  "attention"?: (TabAttention) | null;
+  /** A frontend browser's engine. */
+  "browser_engine"?: (string) | null;
   "browser_error"?: (string) | null;
   "browser_frames_stalled"?: (boolean) | null;
+  /** The frontend that owns the browser. */
+  "browser_owner"?: (string) | null;
+  /** A frontend browser's profile. */
+  "browser_profile_id"?: (string) | null;
+  /** Who renders a browser tab. */
+  "browser_renderer"?: ("daemon" | "frontend") | null;
   "browser_source": ("external" | "launched") | null;
   "browser_status"?: ("starting" | "live" | "failed") | null;
+  /** The public id of what the tab shows. */
+  "content_resource_id"?: (string) | null;
+  /** What a conversation tab shows. */
+  "conversation"?: (ConversationTabRecord) | null;
+  /** The terminal's working directory. */
+  "cwd"?: (string) | null;
   "dead": boolean;
-  "kind": "pty" | "browser" | "conversation";
+  /** terminal-state-v1: why a dead terminal ended. */
+  "end"?: (JsonValue) | null;
+  /** A frontend browser's favicon. */
+  "favicon_url"?: (string) | null;
+  /** The git branch of cwd. */
+  "git_branch"?: (string) | null;
+  /** cwd's checkout has a detached HEAD. */
+  "git_detached"?: boolean;
+  /** The tab group the tab is in. */
+  "group"?: (string) | null;
+  /** The record version of a terminal its host has but cannot adopt. */
+  "host_record_version"?: (bigint) | null;
+  "kind": "pty" | "browser" | "conversation" | "remote-terminal";
   "name": (string) | null;
   "notification"?: (NotificationMarker) | null;
+  /** The tab is pinned. */
+  "pinned"?: boolean;
+  /** A pinned browser tab's home URL. */
+  "pinned_url"?: (string) | null;
   "program_status"?: (ShownProgramStatus) | null;
+  /** How the tab relaunches after a restart. */
+  "relaunch"?: (JsonValue) | null;
+  /** A remote terminal tab's record. */
+  "remote"?: JsonValue;
   "short_id"?: string;
   "size": (Size) | null;
   "supports_clear_history_key_fallback"?: boolean;
   "surface": Id;
+  /** The tab's public id. */
+  "tab_resource_id"?: (string) | null;
   /** Why a terminal will end with something other than its shell although terminal hosts are on: `breakaway_denied` (Windows: the host runs inside the daemon's kill-on-close Job Object and ends when that job closes) or `host_start_failed` (no host; the daemon runs the terminal and it ends with the daemon). Null otherwise and for browser tabs. A string, not an enum: clients read an unknown value as a notice for another reason. */
   "terminal_host_fallback"?: (string) | null;
   "terminal_id"?: (string) | null;
   "terminal_incarnation"?: (string) | null;
   "terminal_resource_id"?: (string) | null;
+  /** running, reconnecting, failed or exited, for a terminal tab. */
+  "terminal_state"?: (string) | null;
   "title": string;
+  "title_activity"?: (string) | null;
+  "title_text"?: string;
+  /** A browser tab's URL. */
+  "url"?: (string) | null;
+};
+
+export type TabAttention = {
+  /** When it was marked, in Unix milliseconds. */
+  "at_ms": bigint;
+  /** Why the tab needs the person. */
+  "reason": string;
 };
 
 export type TabGroupEndedTerminal = {
@@ -1398,6 +1783,8 @@ export type TabGroupRun = {
   /** Known values: grey, blue, red, yellow, green, pink, purple, cyan, orange, or a custom #RRGGBB. Other values are future colors. */
   "color": string;
   "count": bigint;
+  /** tab-group-icon-v1: the group's icon string. */
+  "icon"?: (string) | null;
   "id": string;
   "name": string;
   "pane"?: Id;
@@ -1406,6 +1793,19 @@ export type TabGroupRun = {
   "start": bigint;
   "surfaces": Array<Id>;
   [key: string]: unknown;
+};
+
+export type TabPlace = {
+  /** Right after this tab of pane. */
+  "after"?: (Id) | null;
+  /** Right after the tab of an earlier create request of this connection for pane: the transaction of that request (1 to 128 printable ASCII). That tab does not have to be there yet. */
+  "after_creation"?: (string) | null;
+  /** Right before this tab of pane. */
+  "before"?: (Id) | null;
+  /** true: the tab joins the tab group of the tab that after, after_creation or before names. Refused with start. */
+  "joins"?: (boolean) | null;
+  /** true: the first tab after the pinned tabs. */
+  "start"?: (boolean) | null;
 };
 
 /** Opaque JSON: A tab named by its numeric surface id or its public tab_ id. */
@@ -1445,6 +1845,21 @@ export type TerminalColors = {
   "palette"?: Record<string, ColorHex>;
   "selection_bg": (ColorHex) | null;
   "selection_fg": (ColorHex) | null;
+};
+
+export type TerminalCommandContext = {
+  "command": (string) | null;
+  "cwd": (string) | null;
+  "exit_code": (number) | null;
+  "output": string;
+  "text": string;
+  "truncated": boolean;
+};
+
+export type TerminalCommandContextIntent = "context" | "fix";
+
+export type TerminalCommandContextResult = {
+  "context": (TerminalCommandContext) | null;
 };
 
 export type TerminalCommandDeleteResult = {
@@ -1560,15 +1975,19 @@ export type TerminalPlacement = {
   "key": string;
   "lifecycle": TerminalLifecycle;
   "pane": (Id) | null;
+  "pane_id"?: string;
   "registry_id": string;
   "replayed": boolean;
   "screen": (Id) | null;
+  "screen_id"?: string;
   "surface": (Id) | null;
+  "tab_id"?: string;
   "terminal_id": string;
   "terminal_incarnation": (string) | null;
   "terminal_resource_id"?: string;
   "terminal_revision": bigint;
   "workspace": (Id) | null;
+  "workspace_id"?: string;
 };
 
 export type TerminalPortsListener = {
@@ -1648,10 +2067,29 @@ export type TerminalResumeCommandResult = {
 };
 
 export type Tree = {
+  "changed"?: Array<Workspace>;
+  "delta"?: boolean;
+  "epoch"?: string;
   "generation"?: string;
+  /** The sidebar workspace groups. */
+  "groups"?: Array<WorkspaceGroup>;
+  /** How many lines the connection had written when the tree was read: a later line may carry a change the tree lacks. */
+  "lines_written_before_read"?: bigint;
+  "next"?: bigint;
+  "order"?: Array<Id>;
+  "page_tree_revision"?: string;
   "pane_revision"?: bigint;
   "registry_id"?: string;
+  "removed"?: Array<Id>;
+  "seq"?: bigint;
+  "since_stale"?: boolean;
+  "snapshot"?: string;
+  "snapshot_expired"?: boolean;
   "terminal_revision"?: bigint;
+  "too_large"?: boolean;
+  "total"?: bigint;
+  "tree_revision"?: string;
+  "unchanged"?: boolean;
   "workspace_revision"?: bigint;
   "workspaces": Array<Workspace>;
 };
@@ -1659,6 +2097,11 @@ export type Tree = {
 export type ViewAttachmentOutcome = "applied" | "passive" | "superseded";
 
 export type ViewportPaneWidthResult = {
+  "width": number;
+};
+
+export type ViewportSplitWidth = {
+  "split": Id;
   "width": number;
 };
 
@@ -1678,19 +2121,69 @@ export type WaitForResult = {
 
 export type Workspace = {
   "active": boolean;
+  /** The app an app workspace shows. */
+  "app"?: (string) | null;
+  /** The workspace color. */
+  "color"?: (string) | null;
+  /** The sidebar group the workspace is in. */
+  "group"?: (string) | null;
+  /** The workspace icon. */
+  "icon"?: (string) | null;
   "id": Id;
+  /** workspace-keep-awake-v1: the freeing timer never ends this workspace's shells. */
+  "keep_awake"?: boolean;
   "key"?: string;
+  /** What the workspace is. */
+  "kind"?: "normal" | "home" | "app";
+  /** The person marked the workspace unread. */
+  "marked_unread"?: boolean;
   "name": string;
   "name_revision"?: string;
   "name_source"?: NameSource;
+  /** The workspace is pinned. */
+  "pinned"?: boolean;
+  /** workspace-recovered-v1: every tab is a recovered terminal. */
+  "recovered"?: boolean;
+  /** The workspace's public id. */
+  "resource_id"?: (string) | null;
+  /** The workspace's screen group runs. */
+  "screen_groups"?: Array<ScreenGroupRun>;
   "screens": Array<Screen>;
   "short_id"?: string;
+  /** The workspace title. */
+  "title"?: (string) | null;
+  /** Tabs with an unread notification. */
+  "unread_count"?: bigint;
+};
+
+export type WorkspaceFirstTab = ({ "kind": "browser" } & {
+  "activate"?: boolean;
+  "cols"?: (number) | null;
+  "engine": string;
+  "favicon_url"?: (string) | null;
+  "idempotency_key"?: (string) | null;
+  "kind": "browser";
+  "owner"?: (string) | null;
+  "profile_id"?: (string) | null;
+  "rows"?: (number) | null;
+  "title"?: (string) | null;
+  "url": string;
+});
+
+export type WorkspaceGroup = {
+  "collapsed": boolean;
+  "color": (string) | null;
+  "id": string;
+  "index": bigint;
+  "name": string;
 };
 
 export type WorkspaceMutationResult = {
   "changed"?: boolean;
   /** close-workspace with end_terminals and report_closed_ids: the closed.list groups the close stored, oldest first; closed.reopen of each restores exactly what it closed. */
   "closed_ids"?: Array<string>;
+  /** create-workspace with first_tab (workspace-first-tab-v1): the new-frontend-browser-tab reply for the workspace's first tab. */
+  "first_tab"?: JsonValue;
   "generation": string;
   "index": bigint;
   "key": string;

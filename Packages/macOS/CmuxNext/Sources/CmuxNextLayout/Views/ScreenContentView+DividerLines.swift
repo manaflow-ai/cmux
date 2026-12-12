@@ -12,7 +12,8 @@ extension ScreenContentView {
     /// between them (https://github.com/manaflow-ai/cmux/issues/37425).
     func showsIdleLine(_ kind: DividerHandleView.Kind) -> Bool {
         let style = context.style
-        if kind.usesRowSeparator { return style.showsRowSeparator }
+        if style.shellIslands { return false }; if kind.usesRowSeparator { return style.showsRowSeparator }
+        if case let .split(id) = kind, hiddenDividers.contains(id) { return false }
         if case let .columnEdge(column) = kind {
             // Where a split draws its line: the style's, or a theme's split divider color (`DividerHandleView`).
             guard let edge = baseGeometry.columnEdges.first(where: { $0.column == column }),
@@ -34,6 +35,18 @@ extension ScreenContentView {
             baseGeometry.fixedPanes.contains(pane) == docked && container.contains(frame) && frame.intersects(area)
                 && context.hosts[pane]?.framesContent == false
         }
+    }
+
+    /// Hide Divider or Show Divider changed which of this screen's splits draw no line: their handles
+    /// (``DividerHandleView/isLineHidden``) and the lines the overlay reports follow at once.
+    func hiddenDividersDidChange(from old: Set<SplitID>) {
+        guard hiddenDividers != old else { return }
+        for split in old.symmetricDifference(hiddenDividers) {
+            guard let view = dividerViews[.split(split)] else { continue }
+            view.isLineHidden = hiddenDividers.contains(split)
+        }
+        paneFramingDidChange()
+        context.overlayNeedsSync()
     }
 
     /// A pane's content started or stopped drawing its own outline: each handle reads its line at

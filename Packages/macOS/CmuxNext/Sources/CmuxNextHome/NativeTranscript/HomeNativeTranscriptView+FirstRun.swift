@@ -1,9 +1,10 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 public import CmuxNextHomeModel
 
 /// The first-run panel's inputs from the host (`HomeFirstRunView`): shortcuts, agents, the
-/// Chief's face, the pet row's state and the hero's Debug Settings switch; and the
+/// Chief's face and the hero's Debug Settings switch; and the
 /// conversation's own notice row.
 extension HomeNativeTranscriptView {
     /// A notice about the conversation itself (Home's merge notice): a row of
@@ -20,11 +21,6 @@ extension HomeNativeTranscriptView {
     /// live binding table has them; nil hides one (nil `switching`: no card).
     public func setFirstRunShortcuts(terminal: String?, agent: String?, switching: HomeSwitchKeys?) {
         firstRun.setShortcuts(terminal: terminal, agent: agent, switching: switching)
-    }
-
-    /// The first-run panel's "Bring your memory from …" row (what the host found on this Mac); nil removes it.
-    public func setFirstRunMemoryOffer(_ title: String?) {
-        firstRun.setMemoryOffer(title)
     }
 
     /// Shows the Chief's first-open message above the first-run panel's hero: the welcome or a new
@@ -49,16 +45,6 @@ extension HomeNativeTranscriptView {
     /// The first-run hero wears the header's face: its picture, its text, else its name's monogram.
     func applyHeroFace() {
         firstRun.hero.setAvatar(picture: avatarPicture, text: avatarText, name: headerTitle ?? "")
-    }
-
-    /// Whether the Chief pet shows (`DesignSettings.homeChiefPetEnabled`, from `home.chiefPetEnabled`):
-    /// the first-run panel's pet row reads Show or Hide Chief Pet.
-    func followChiefPet() {
-        withObservationTracking {
-            firstRun.setPetShown(DesignSettings.shared.homeChiefPetEnabled)
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in self?.followChiefPet() }
-        }
     }
 
     /// The user's agents for the first-run panel's glance (the host maps

@@ -5,8 +5,8 @@ import Foundation
 /// with a split tree of panes, each pane with its tabs). The phone shows one tab at a time;
 /// the Panes page reads this to show which tabs share a pane and to act on panes as the
 /// Mac's pane menus do (verify/parity-mac.md, Panes).
-public struct WorkspaceLayout: Hashable, Sendable {
-    public struct Pane: Identifiable, Hashable, Sendable {
+public struct WorkspaceLayout: Hashable, Sendable, Codable {
+    public struct Pane: Identifiable, Hashable, Sendable, Codable {
         /// The Mac's pane id (what `split`, `zoom-pane`, `close-pane` and the rest name).
         public var id: Int
         /// The name the person gave the pane on the Mac (Rename Pane…), empty when none.
@@ -35,14 +35,14 @@ public struct WorkspaceLayout: Hashable, Sendable {
     }
 
     /// Side by side (`right`: a vertical divider) or stacked (`down`).
-    public enum Axis: String, Hashable, Sendable {
+    public enum Axis: String, Hashable, Sendable, Codable {
         case horizontal = "right"
         case vertical = "down"
     }
 
     /// The Mac's split tree (`layout`): a pane, a split of two nodes, or a stack of panes
     /// of which one is shown.
-    public indirect enum Node: Hashable, Sendable {
+    public indirect enum Node: Hashable, Sendable, Codable {
         case pane(Int)
         /// `ratio` is the first node's share.
         case split(id: Int, axis: Axis, ratio: Double, first: Node, second: Node)
@@ -194,9 +194,9 @@ public struct WorkspaceLayout: Hashable, Sendable {
     /// A horizontal viewport column of a screen (`columns`): as wide as the Mac draws it (a share
     /// of its viewport; the columns together may be wider than the window, which scrolls), docked
     /// to an edge or scrolling, holding a split tree or rows of them.
-    public struct Column: Hashable, Sendable {
+    public struct Column: Hashable, Sendable, Codable {
         /// One row of a column with rows (`rows-v1`), top to bottom.
-        public struct Row: Hashable, Sendable {
+        public struct Row: Hashable, Sendable, Codable {
             /// Permille of the column's viewport height (the rows may scroll past 1000).
             public var height: Double
             public var root: Node
@@ -208,8 +208,8 @@ public struct WorkspaceLayout: Hashable, Sendable {
         }
 
         /// A column pinned to a viewport edge (`dock`, `dock-columns-v1`, `edge-docks-v1`).
-        public struct Dock: Hashable, Sendable {
-            public enum Edge: String, Hashable, Sendable { case left, right, top, bottom }
+        public struct Dock: Hashable, Sendable, Codable {
+            public enum Edge: String, Hashable, Sendable, Codable { case left, right, top, bottom }
             public var edge: Edge
             /// `mode: "overlay"`: a side dock floats over the scrolling columns, which keep the
             /// full width. A docked one (the default) takes its width out of theirs.
@@ -258,7 +258,7 @@ public struct WorkspaceLayout: Hashable, Sendable {
         }
     }
 
-    public struct Screen: Identifiable, Hashable, Sendable {
+    public struct Screen: Identifiable, Hashable, Sendable, Codable {
         public var id: Int
         public var name: String
         /// The screen the workspace shows on the Mac.
@@ -344,6 +344,81 @@ public struct WorkspaceLayout: Hashable, Sendable {
             return (pane, frame.width >= frame.height ? .right : .down)
         }
 
+        /// The pane at the screen's top-left corner as the Mac draws it, the one a workspace opens
+        /// on (user 2026-11-11): the leftmost pane, the topmost of those. A zoomed pane fills the
+        /// screen. With viewport columns, the docks sit as the Mac's column-major
+        /// `DockStripGeometry.place` puts them: a left dock runs the full height at the left edge,
+        /// a top band sits between the side docks above the scrolling strip, and the strip's
+        /// first column starts after a docked (not overlay) left dock. A stack counts its shown
+        /// pane. Without a frame (no tree from the Mac), the first pane listed.
+        public var topLeftPane: Pane? {
+            if let zoomed = panes.first(where: \.isZoomed) { return zoomed }
+            let order = panes.map(\.id)
+            let frames = shownFrames.filter { order.contains($0.key) && $0.value.width > 0 && $0.value.height > 0 }
+            // An overlay dock is drawn over the strip at the same corner: it wins a tie.
+            let docked = Set(columns.filter(\.isDocked).flatMap { $0.rows.isEmpty ? $0.root?.paneIDs ?? [] : $0.rows.flatMap(\.root.paneIDs) })
+            let corner = frames.min { lhs, rhs in
+                let (a, b) = (lhs.value, rhs.value)
+                if abs(a.minX - b.minX) > 0.0001 { return a.minX < b.minX }
+                if abs(a.minY - b.minY) > 0.0001 { return a.minY < b.minY }
+                let (dockA, dockB) = (docked.contains(lhs.key), docked.contains(rhs.key))
+                if dockA != dockB { return dockA }
+                // Otherwise the pane listed first.
+                return (order.firstIndex(of: lhs.key) ?? 0) < (order.firstIndex(of: rhs.key) ?? 0)
+            }
+            guard let id = corner?.key else { return panes.first }
+            return panes.first { $0.id == id }
+        }
+
+        /// Every shown pane's frame in a 16:10 window, docks included (see `topLeftPane`).
+        var shownFrames: [Int: CGRect] {
+            let window = CGRect(origin: .zero, size: Self.window)
+            guard !columns.isEmpty else { return root?.frames(in: window) ?? [:] }
+            let docks = columns.compactMap(\.dock)
+            let sides = docks.filter { !$0.isBand }.count, bands = docks.filter(\.isBand).count
+            let sideShare: CGFloat = sides > 1 ? 0.4 : 0.75, bandShare: CGFloat = bands > 1 ? 1.0 / 3.0 : 0.5
+            func extent(_ column: Column, along length: CGFloat, cap: CGFloat) -> CGFloat {
+                length * min(CGFloat(max(column.width, 0)), cap)
+            }
+            // The side docks first: the bands and the strip sit between their inner edges.
+            var stripMinX: CGFloat = 0, stripMaxX = window.width
+            var bandMinX: CGFloat = 0, bandMaxX = window.width
+            var frames: [Int: CGRect] = [:]
+            for column in columns {
+                guard let dock = column.dock, !dock.isBand else { continue }
+                let width = extent(column, along: window.width, cap: sideShare)
+                let rect = dock.edge == .left
+                    ? CGRect(x: 0, y: 0, width: width, height: window.height)
+                    : CGRect(x: window.width - width, y: 0, width: width, height: window.height)
+                frames.merge(column.frames(in: rect)) { lhs, _ in lhs }
+                if dock.edge == .left {
+                    bandMinX = width
+                    if !dock.isOverlay { stripMinX = width }
+                } else {
+                    bandMaxX = window.width - width
+                    if !dock.isOverlay { stripMaxX = window.width - width }
+                }
+            }
+            var stripMinY: CGFloat = 0, stripMaxY = window.height
+            for column in columns {
+                guard let dock = column.dock, dock.isBand else { continue }
+                let height = extent(column, along: window.height, cap: bandShare)
+                let rect = dock.edge == .top
+                    ? CGRect(x: bandMinX, y: 0, width: max(bandMaxX - bandMinX, 0), height: height)
+                    : CGRect(x: bandMinX, y: window.height - height, width: max(bandMaxX - bandMinX, 0), height: height)
+                frames.merge(column.frames(in: rect)) { lhs, _ in lhs }
+                if dock.edge == .top { stripMinY = height } else { stripMaxY = window.height - height }
+            }
+            let stripWidth = max(stripMaxX - stripMinX, 0), stripHeight = max(stripMaxY - stripMinY, 0)
+            var x = stripMinX
+            for column in columns where column.dock == nil {
+                let width = stripWidth * CGFloat(max(column.width, 0))
+                frames.merge(column.frames(in: CGRect(x: x, y: stripMinY, width: width, height: stripHeight))) { lhs, _ in lhs }
+                x += width
+            }
+            return frames
+        }
+
         /// The dividers Resize Pane can move: each split of the trees Equalize Splits evens out.
         public var resizableSplits: [ResizableSplit] { equalizable.flatMap(\.splits) }
 
@@ -362,6 +437,15 @@ public struct WorkspaceLayout: Hashable, Sendable {
     /// The screen the workspace shows on the Mac (its first when none is marked).
     public var activeScreen: Screen? { screens.first(where: \.isActive) ?? screens.first }
     public var panes: [Pane] { screens.flatMap(\.panes) }
+
+    /// The tab a workspace opens on (user 2026-11-11): the shown screen's top-left pane's
+    /// active tab (`Screen.topLeftPane`), else that pane's first listed tab. Nil when the
+    /// phone lists none of its tabs.
+    public var topLeftTabID: String? {
+        guard let pane = activeScreen?.topLeftPane else { return nil }
+        if let id = pane.activeTabID, pane.tabIDs.contains(id) { return id }
+        return pane.tabIDs.first
+    }
 
     public func pane(_ id: Int) -> Pane? { panes.first { $0.id == id } }
     public func pane(holding tabID: String) -> Pane? { panes.first { $0.tabIDs.contains(tabID) } }

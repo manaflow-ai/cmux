@@ -34,15 +34,15 @@ async fn check(name: &str, registry: Registry, expected_ok: bool) {
         Registry::Disabled => None,
         Registry::Missing | Registry::Version(_) => {
             let answers = match registry {
-                Registry::Version(v) => {
-                    vec![("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version":v}))]
-                }
+                Registry::Version(v) => claude_native_latest(json!(v)),
                 _ => vec![],
             };
             let (port, _) = latest_server(answers);
             Some(Sources {
                 npm: format!("http://127.0.0.1:{port}/npm"),
                 brew: format!("http://127.0.0.1:{port}/brew"),
+                antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+                claude: format!("http://127.0.0.1:{port}/claude"),
             })
         }
     };

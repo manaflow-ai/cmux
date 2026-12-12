@@ -35,19 +35,15 @@ enum ScreenCommands {
     static func create(in workspace: WorkspaceModel, daemon: DaemonService, content: WorkspaceContentController?,
                        spec: ScreenSpec = ScreenSpec(), cwd: String? = nil) {
         guard let connection = daemon.connection else { return }
-        let handle = workspace.handle
-        let intent = content?.beginFocusIntent()
-        let extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
-        let options = SpawnOptions(cwd: cwd, workspace: workspace.key)
+        let handle = workspace.handle, intent = content?.beginFocusIntent(), extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
+        let targetSize = content.flatMap { workspaceProjectedNewScreenTerminalSize($0, nextScreenCount: workspace.screens.count + 1) }
+        let options = SpawnOptions(cwd: cwd, size: targetSize, workspace: workspace.key), window = content?.layoutView.window, keyRouter = content?.services.keyRouter
+        let keys = keyRouter?.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: nil, tab: nil, machine: daemon.machineID)
         Task {
+            var landed = false; defer { if let keys { keyRouter?.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
             do {
-                let surface: SurfaceID
-                if extended {
-                    surface = try await connection.newScreen(in: handle, spec: spec, options: options).surface
-                } else {
-                    surface = try await connection.newScreen(in: handle).surface
-                }
-                content?.expectFocus(on: surface, generation: intent)
+                let surface = extended ? try await connection.newScreen(in: handle, spec: spec, options: options).surface : try await connection.newScreen(in: handle, size: targetSize).surface
+                content?.expectFocus(on: surface, generation: intent); landed = true
             } catch {
                 daemon.logger.error("new-screen failed: \(String(describing: error), privacy: .public)")
             }
@@ -69,15 +65,16 @@ enum ScreenCommands {
     /// close in one `layout.bulk` request (`BulkClosePlan`): one closed group,
     /// so one Reopen Closed brings every one of them back.
     static func close(_ screens: [ScreenModel], in workspace: WorkspaceModel, daemon: DaemonService, services: AppServices) {
+        services.keyRouter.creationInputCoordinator.drop(closing: screens.flatMap(\.panes)) // a pane of them still starting takes its keys with it
         let plan = BulkClosePlan(screens, servesBulk: daemon.servesBulkClose, id: \.resourceID,
                                  hasTabs: { $0.panes.contains { !$0.tabs.isEmpty } })
         if !plan.bulk.isEmpty {
             let ids = plan.bulk.map(\.id)
-            daemon.send("close-screens") { try await $0.state.closeBulk(.screen, ids: ids) }
+            services.registry.track(services.machines.reopenCoordinator.runTrackedClose(on: daemon, label: "close-screens") { try await $0.state.closeBulk(.screen, ids: ids) })
         }
         for screen in plan.each {
             let handle = screen.handle
-            daemon.send("close-screen") { try await $0.closeScreen(handle) }
+            services.registry.track(services.machines.reopenCoordinator.runTrackedClose(on: daemon, label: "close-screen") { try await $0.closeScreen(handle) })
         }
     }
 

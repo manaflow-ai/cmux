@@ -1,0 +1,8 @@
+{
+  "cmuxProfile": 1,
+  "name": "deep-currents",
+  "description": "Currents wallpaper behind ocean-blue glass.",
+  "settings": {
+    "appearance.themeFile": "deep-currents"
+  }
+}

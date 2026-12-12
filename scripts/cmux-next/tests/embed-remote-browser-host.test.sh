@@ -2,7 +2,7 @@
 # embed-remote-browser-host.sh under Xcode's /bin/bash 3.2, with a stub host
 # binary, a fake app CEF framework and a file:// stand-in for the controller
 # artifact store (no network, no R2). Covers: the DEV layout (CEF symlink,
-# five helpers, signatures), Release embeds it the same way (the iPhone host
+# five helpers running the small subprocess binary, signatures), Release embeds it the same way (the iPhone host
 # streams phone browser tabs from it) and builds without it, saying so, when it is
 # unavailable unless CMUX_NEXT_REQUIRE_RB_HOST=1,
 # a sha256 mismatch fails the build (also from a damaged store copy), a CEF
@@ -18,7 +18,7 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 FW="Chromium Embedded Framework.framework"
 fail() { printf 'FAIL: %s\n%s\n' "$1" "${2:-}" >&2; exit 1; }
 
-printf 'int main(void){return 0;}\n' > "$TMP/m.c"
+printf 'const char *m="rbh-host-only"; int main(void){return m[0]==0;}\n' > "$TMP/m.c"
 clang -arch arm64 -o "$TMP/host" "$TMP/m.c"
 sha=$(shasum -a 256 "$TMP/host" | awk '{print $1}')
 app_cef=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha256"])' "$S/cef-manifest.json")
@@ -46,6 +46,7 @@ run() { # <configuration> [ARCHS] [VAR=value...] -> sets out, rc
     TARGET_BUILD_DIR="$TMP/build" TARGET_TEMP_DIR="$TMP/build/tmp" WRAPPER_NAME=app.app \
     CMUX_NEXT_RB_HOST_PIN="$TMP/pin.json" CMUX_NEXT_RB_HOST_CACHE_DIR="$TMP/cache" \
     CMUX_CEF_STORE_URL="file://$TMP/store" CMUX_RB_HOST_NO_R2=1 \
+    CMUX_CEF_CACHE_DIR="$TMP/cef-cache" CMUX_CEF_NO_STORE=1 \
     /bin/bash "$S/embed-remote-browser-host.sh" 2>&1)
   rc=$?
   set -e
@@ -66,7 +67,39 @@ codesign --verify "$host/Contents/MacOS/cmux-remote-browser-host" || fail "host 
 codesign --verify "$host/Contents/Frameworks/cmux-remote-browser-host Helper (GPU).app" || fail "GPU helper not signed"
 # Unchanged inputs: the stamp skips the rebuild.
 run Debug
-grep -q 'already embedded' <<<"$out" || fail "second Debug run did not reuse the embed" "$out"
+grep -q 'already embedded' < <(printf '%s\n' "$out") || fail "second Debug run did not reuse the embed" "$out"
+
+# 1b. The helpers run the small subprocess binary (cmux#42190), not copies of
+# the host: CMUX_NEXT_RB_HOST_HELPER stands in for build-cef-shim.sh's
+# cmux-rb-host-helper. Their plists name no principal class; the host's does.
+# Without one (this test has no CEF artifact), the helpers are host copies and
+# the log says so.
+grep -q 'no arm64 cmux-rb-host-helper' < <(printf '%s\n' "$out") || fail "the host-copy fallback was not reported" "$out"
+grep -aq rbh-host-only "$host/Contents/Frameworks/cmux-remote-browser-host Helper (GPU).app/Contents/MacOS/cmux-remote-browser-host Helper (GPU)" ||
+  fail "the fallback helper is not the host binary"
+printf 'const char *m="rbh-small-helper-stub"; int main(void){return m[0]==0;}\n' > "$TMP/h.c"
+clang -arch arm64 -o "$TMP/small-helper" "$TMP/h.c"
+new_app
+run Debug arm64 CMUX_NEXT_RB_HOST_HELPER="$TMP/small-helper"
+[[ $rc == 0 ]] || fail "Debug embed with the small helper failed" "$out"
+for h in "$host/Contents/Frameworks/cmux-remote-browser-host Helper"*.app; do
+  exe="$h/Contents/MacOS/$(basename "$h" .app)"
+  grep -aq rbh-small-helper-stub "$exe" || fail "$(basename "$h") does not run the small helper"
+  ! grep -aq rbh-host-only "$exe" || fail "$(basename "$h") is still a host copy"
+  ! grep -q NSPrincipalClass "$h/Contents/Info.plist" || fail "$(basename "$h") names a principal class"
+  codesign --verify "$h" || fail "$(basename "$h") not signed"
+done
+grep -aq rbh-host-only "$host/Contents/MacOS/cmux-remote-browser-host" || fail "the host executable is not the pinned host"
+grep -q RbShimApplication "$host/Contents/Info.plist" || fail "the host plist lost its principal class"
+grep -q 'com.manaflow.cmux-remote-browser-host.helper.renderer' "$host/Contents/Frameworks/cmux-remote-browser-host Helper (Renderer).app/Contents/Info.plist" ||
+  fail "the Renderer helper lost its bundle id"
+# A changed helper binary re-embeds (the stamp names it).
+printf 'const char *m="rbh-small-helper-stub2"; int main(void){return m[0]==0;}\n' > "$TMP/h.c"
+clang -arch arm64 -o "$TMP/small-helper" "$TMP/h.c"
+run Debug arm64 CMUX_NEXT_RB_HOST_HELPER="$TMP/small-helper"
+! grep -q 'already embedded' < <(printf '%s\n' "$out") || fail "a changed helper binary reused the old embed" "$out"
+grep -aq rbh-small-helper-stub2 "$host/Contents/Frameworks/cmux-remote-browser-host Helper.app/Contents/MacOS/cmux-remote-browser-host Helper" ||
+  fail "the changed helper binary was not embedded"
 
 # 2. Release: embeds the same layout (the iPhone host's browser tabs need it).
 new_app
@@ -85,7 +118,7 @@ run Release "arm64 x86_64"
 printf 'tampered' > "$TMP/bad"; serve "$TMP/bad"; rm -rf "$TMP/cache"; new_app
 run Debug
 [[ $rc != 0 ]] || fail "a sha256 mismatch did not fail the build" "$out"
-grep -q 'sha256 mismatch' <<<"$out" || fail "mismatch not reported" "$out"
+grep -q 'sha256 mismatch' < <(printf '%s\n' "$out") || fail "mismatch not reported" "$out"
 [[ ! -e "$host" ]] || fail "a mismatched host was embedded" "$out"
 
 # 3b. A damaged cache copy is fetched again from a good source.
@@ -97,8 +130,8 @@ run Debug
 write_pin "$sha" "0000000000000000000000000000000000000000000000000000000000000000"; new_app
 run Debug
 [[ $rc != 0 && ! -e "$host" ]] || fail "CEF pin mismatch did not fail the build" "$out"
-grep -q 'CEF pin mismatch' <<<"$out" || fail "CEF mismatch not reported" "$out"
-grep -q "$app_cef" <<<"$out" || fail "CEF mismatch does not name the app CEF digest" "$out"
+grep -q 'CEF pin mismatch' < <(printf '%s\n' "$out") || fail "CEF mismatch not reported" "$out"
+grep -q "$app_cef" < <(printf '%s\n' "$out") || fail "CEF mismatch does not name the app CEF digest" "$out"
 
 # 5. No arm64 in ARCHS: skip.
 write_pin "$sha" "$app_cef"; new_app
@@ -111,13 +144,13 @@ run Debug x86_64
 rm -rf "$TMP/store" "$TMP/cache"; new_app
 run Debug
 [[ $rc != 0 && ! -e "$host" ]] || fail "an unavailable pinned binary did not fail the build" "$out"
-grep -q "cmux-remote-browser-host-macos-arm64" <<<"$out" || fail "the failure does not name the artifact" "$out"
-grep -q "$sha" <<<"$out" || fail "the failure does not name the pinned digest" "$out"
+grep -q "cmux-remote-browser-host-macos-arm64" < <(printf '%s\n' "$out") || fail "the failure does not name the artifact" "$out"
+grep -q "$sha" < <(printf '%s\n' "$out") || fail "the failure does not name the pinned digest" "$out"
 
 # 6a. Release with the binary unavailable: builds without it and says so; required, it fails.
 run Release
 [[ $rc == 0 && ! -e "$host" ]] || fail "an unavailable host failed or embedded in Release" "$out"
-grep -q 'Release build without the remote browser host' <<<"$out" || fail "Release did not say it lacks the host" "$out"
+grep -q 'Release build without the remote browser host' < <(printf '%s\n' "$out") || fail "Release did not say it lacks the host" "$out"
 run Release arm64 CMUX_NEXT_REQUIRE_RB_HOST=1
 [[ $rc != 0 && ! -e "$host" ]] || fail "a required host did not fail the Release build" "$out"
 
@@ -125,7 +158,7 @@ run Release arm64 CMUX_NEXT_REQUIRE_RB_HOST=1
 # the app (Contents/Resources/RemoteBrowserHostOptOut.txt, shown in About).
 run Debug arm64 CMUX_NEXT_SKIP_RB_HOST=1
 [[ $rc == 0 && ! -e "$host" ]] || fail "the opt-out failed or embedded a host" "$out"
-grep -q 'CMUX_NEXT_SKIP_RB_HOST=1' <<<"$out" || fail "the opt-out is not in the build log" "$out"
+grep -q 'CMUX_NEXT_SKIP_RB_HOST=1' < <(printf '%s\n' "$out") || fail "the opt-out is not in the build log" "$out"
 grep -q 'CMUX_NEXT_SKIP_RB_HOST=1' "$optout" 2>/dev/null || fail "the opt-out is not recorded in the app" "$out"
 
 # 6c. A later build with the host removes the opt-out record.

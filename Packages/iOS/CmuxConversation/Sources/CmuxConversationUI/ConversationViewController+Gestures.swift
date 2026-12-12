@@ -259,9 +259,17 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             presentRetry(for: model)
             return
         }
-        if let imageView = cell.imageViews.first(where: { !$0.isHidden && $0.image != nil && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
-            presentPhotoViewer(from: imageView)
-            return
+        if let index = cell.imageViews.firstIndex(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
+            let media = model.message.mediaAttachments
+            // A video plays (also before its poster arrives); a photo opens once it shows.
+            if index < media.count, media[index].kind == .video {
+                playVideo(media[index], from: cell.imageViews[index])
+                return
+            }
+            if cell.imageViews[index].image != nil {
+                presentPhotoViewer(from: cell.imageViews[index])
+                return
+            }
         }
         if let fileView = cell.fileViews.first(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }),
            let attachment = fileView.attachment {
@@ -312,7 +320,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         guard text.length > 0 else { return nil }
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: layoutCache.layout(for: model, width: collectionView.bounds.width, margin: layoutMargin).textFrame?.width ?? 0, height: .greatestFiniteMagnitude))
+        let container = NSTextContainer(size: CGSize(width: layoutCache.layout(for: model, width: collectionView.bounds.width, margins: transcriptMargins).textFrame?.width ?? 0, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
@@ -387,7 +395,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         header.setTrailingMode(selecting ? .cancel : (replyTarget != nil ? .close : .action), animated: true)
         // Messages swaps the back button for the trailing X while selecting.
         header.setBackHidden(selecting, animated: true)
-        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
+        UIView.animateUnlessReduceMotion(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
             for case let cell as MessageCell in self.collectionView.visibleCells {
                 cell.setSelectionMode(selecting, selected: self.selectedRowIDs.contains(cell.model?.rowID ?? ""), animated: false)
             }
@@ -431,21 +439,24 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             let centerY = composerContainer.convert(CGPoint(x: 0, y: composerContainer.bounds.midY), to: view).y - 4
             bar.frame = CGRect(x: 0, y: centerY - size / 2, width: width, height: size)
             bar.autoresizingMask = [.flexibleWidth]
-            let inset = Self.selectionButtonCenterInset - size / 2
-            trash.frame = CGRect(x: inset, y: 0, width: size, height: size)
-            forward.frame = CGRect(x: width - inset - size, y: 0, width: size, height: size)
-            forward.autoresizingMask = [.flexibleLeftMargin]
+            bar.leadingButton = trash
+            bar.trailingButton = forward
+            bar.buttonSize = size
+            bar.centerInset = Self.selectionButtonCenterInset
+            bar.placeButtons(safe: transcriptSafeSides)
             // Without a New Message to hand the draft to, there is no Forward.
             forward.isHidden = onForward == nil
             bar.addSubview(trash)
             bar.addSubview(forward)
             bar.alpha = 0
             view.addSubview(bar)
+            // motion: allow crossfade, the Reduce Motion form
             UIView.animate(withDuration: 0.25) {
                 bar.alpha = 1
                 self.composerContainer.alpha = 0
             }
         } else if let bar = view.viewWithTag(tag) {
+            // motion: allow crossfade, the Reduce Motion form
             UIView.animate(withDuration: 0.25) {
                 bar.alpha = 0
                 self.composerContainer.alpha = 1
@@ -520,7 +531,30 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
 }
 
 /// Lets touches between the two select-mode circles reach the transcript.
+/// Places them from its own safe area, each inside its own side (a Duo's
+/// vertical system bar is on one side only, and can move while it shows).
 private final class SelectionToolbarView: UIView {
+    weak var leadingButton: UIView?
+    weak var trailingButton: UIView?
+    var buttonSize: CGFloat = 0
+    var centerInset: CGFloat = 0
+
+    func placeButtons(safe: ConversationSideInsets) {
+        let frames = ConversationSelectionBarGeometry.buttonFrames(width: bounds.width, size: buttonSize, centerInset: centerInset, safe: safe)
+        leadingButton?.frame = frames.leading
+        trailingButton?.frame = frames.trailing
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeButtons(safe: ConversationSideInsets(left: safeAreaInsets.left, right: safeAreaInsets.right))
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let view = super.hitTest(point, with: event)
         return view === self ? nil : view
@@ -530,6 +564,13 @@ private final class SelectionToolbarView: UIView {
 extension MessageCell {
     /// Select mode: content slides right to reveal a leading selection circle.
     func setSelectionMode(_ selecting: Bool, selected: Bool, animated: Bool) {
+        // Outside select mode a row that never showed a circle needs none. Every row a scroll
+        // brought in used to make one, with its symbol image, to hide it (stack samples of a
+        // late frame, 2026-12-10).
+        if !selecting, contentView.viewWithTag(77) == nil {
+            if selectionShift != 0 { selectionShift = 0 }
+            return
+        }
         let circle: UIImageView
         if let existing = contentView.viewWithTag(77) as? UIImageView {
             circle = existing
@@ -544,14 +585,14 @@ extension MessageCell {
             circle.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .regular))
             circle.tintColor = selected ? .systemBlue : .tertiaryLabel
             let frame = self.liftedContentFrame
-            circle.frame = CGRect(x: selecting ? 10 : -30, y: frame.midY - 13, width: 26, height: 26)
+            circle.frame = CGRect(x: ConversationTranscriptColumns.selectionCircleX(selecting: selecting, safeLeft: self.safeSides.left), y: frame.midY - 13, width: 26, height: 26)
             circle.alpha = selecting ? 1 : 0
             let isOutgoing = self.model?.isOutgoing ?? false
             // Incoming content makes room for the circle; outgoing stays put.
             self.selectionShift = selecting && !isOutgoing ? 42 : 0
         }
         if animated {
-            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, animations: apply)
+            UIView.animateUnlessReduceMotion(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, animations: apply)
         } else {
             apply()
         }

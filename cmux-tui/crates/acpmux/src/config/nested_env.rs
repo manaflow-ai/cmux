@@ -42,7 +42,7 @@ pub const LAUNCH_CREDENTIAL_ENV: &str = "CMUX_LAUNCH_CREDENTIAL";
 pub const CHIEF_CREDENTIAL_ENV: [&str; 2] = ["MUX_AGENT_TOKEN_FILE", "OPTCHAT_CHIEF_PARTICIPANT"];
 
 /// Whether `key` is one a Claude Code session plants for its children.
-pub(crate) fn is_nested_claude_key(key: &str) -> bool {
+pub fn is_nested_claude_key(key: &str) -> bool {
     key.starts_with("CLAUDE")
         || key.starts_with("ANTHROPIC_")
         || key.starts_with("CMUX_CLAUDE_")
@@ -73,7 +73,7 @@ pub(crate) fn is_prompt_cache_key(key: &str) -> bool {
 /// (`session_env.rs`). Per-session acpmux values
 /// (`ACPMUX_*`, `CMUX_AGENT_SESSION`) are set again for each agent in
 /// `agent/command.rs`; these have no per-agent value, so they are removed.
-pub(crate) const TURN_SCOPED_ENV: [&str; 7] = [
+pub(crate) const TURN_SCOPED_ENV: [&str; 18] = [
     // `sr claude proxy` sends it as X-Subrouter-Session: one sticky account.
     "SUBROUTER_SESSION_KEY",
     // Its opt-in for acpmux to send that header itself (subrouter_session.rs).
@@ -86,14 +86,96 @@ pub(crate) const TURN_SCOPED_ENV: [&str; 7] = [
     "OPTCHAT_SUBAGENT",
     // A stable Chief session's Chief (session_env.rs): its `cmux chief acp` alone.
     "CMUX_CHIEF_PARTICIPANT",
+    // A Cloud chat's hosted MCP pick (session_env.rs, hosted_mcp_select.rs): that chat's alone.
+    "CMUX_HOSTED_MCP_SERVERS",
     // A coding agent's mark for the commands its tools run.
     "AI_AGENT",
+    // A terminal agent's answer to cmux's tools (the `claude` shim): a daemon its shell started
+    // must not hold it over the live setting. A chat another Mac started gets its own in its
+    // session env, applied after (`hub/cmux_tools_answer.rs`).
+    "CMUX_AGENT_TOOLS_ANSWER",
+    // A tool call's bound (leo-workspace tools/proc_env.py, glaeda-gh): the epoch second the call
+    // and all it started should be gone, and the tool that set it. The fleet's orphan reaper ends a
+    // process past it (exit 143), so a daemon a bounded command started handed it to every agent and
+    // terminal, which died minutes later, also after a relaunch kept them.
+    "CMUX_DEADLINE",
+    "CMUX_DEADLINE_OWNER",
+    // One command's wait cap (a caller sets these, 150 s, on a foreground wait it wants back
+    // within a prompt cache's life). A daemon that command started
+    // kept them, and so did every background task and agent it ran: 2026-11-27, a daemon
+    // started from a capped `task-wait` call cut a background task (`cmux-gh wait pr ...
+    // --timeout 2400`) to 150 s ("giving up after 150s with no change"), and handed every
+    // task-wait in a task a deadline hours past.
+    "GLAEDA_WAIT_CACHE_WARM_S",
+    "TASK_WAIT_MAX_S",
+    "TASK_WAIT_DEADLINE",
+    // A Chief turn's tool scope (`agent_tools`: its preset's cmux tool list, its engine, the
+    // folded servers and which servers it keeps): that turn's alone ([`CHIEF_TOOL_SCOPE_ENV`]).
+    "CMUX_MCP_TOOLS",
+    "CMUX_CHIEF_ENGINE",
+    "CMUX_MCP_UPSTREAMS",
+    "ACPMUX_AGENT_TOOL_SERVERS",
 ];
 
-/// Whether `key` belongs to the daemon starter's turn or session alone: the
-/// prompt-cache switches ([`is_prompt_cache_key`]) and [`TURN_SCOPED_ENV`].
-pub(crate) fn is_caller_scoped_key(key: &str) -> bool {
-    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key)
+/// A Chief turn's tool scope, which a daemon must never hold as its own: a preset or a chat's
+/// launch sets it per chat (`agent_tools::AgentTools::scoped`). On 2026-12-02 a daemon restarted
+/// from a Chief turn's shell kept the turn's `CMUX_MCP_TOOLS`, and every chat of the machine (the
+/// person's own and the Chief's subagents) then listed only the Chief's 39 cmux tools: no
+/// `cmux_exec`, so no way to stop a background task. A start through the CLI drops them
+/// ([`TURN_SCOPED_ENV`], `daemon/detached_spawn.rs`); a `daemon run` any other launcher started
+/// with one of them runs itself again without them before anything else (`cli/entry.rs`,
+/// [`daemon_start_scrub`]).
+pub const CHIEF_TOOL_SCOPE_ENV: [&str; 4] =
+    ["CMUX_MCP_TOOLS", "CMUX_CHIEF_ENGINE", "CMUX_MCP_UPSTREAMS", "ACPMUX_AGENT_TOOL_SERVERS"];
+
+/// The keys of [`CHIEF_TOOL_SCOPE_ENV`] a process started as `daemon run` (`args`, after the
+/// program name and any `acp` prefix the caller stripped) holds in `env`, which it must drop
+/// before it serves; none for any other command (`cmux mcp serve` reads `CMUX_MCP_TOOLS` on
+/// purpose).
+pub fn daemon_start_scrub(
+    args: &[std::ffi::OsString],
+    env: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Vec<std::ffi::OsString> {
+    let is = |i: usize, word: &str| args.get(i).is_some_and(|a| a.as_os_str() == word);
+    if !(is(0, "daemon") && is(1, "run")) {
+        return Vec::new();
+    }
+    env.into_iter()
+        .filter(|k| CHIEF_TOOL_SCOPE_ENV.iter().any(|only| k.as_os_str() == *only))
+        .collect()
+}
+
+/// The `GIT_*` settings a person exports for every git they run (how it reaches a remote, its
+/// pager, its certificates): kept. Every other `GIT_*` is one process's git context.
+const PERSON_GIT_ENV: [&str; 8] = [
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_PAGER",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_ASKPASS",
+];
+
+/// Whether `key` is one process's git context: what git sets for the hook or alias it runs
+/// (`GIT_INDEX_FILE`, `GIT_DIR`, `GIT_PREFIX`, `GIT_EXEC_PATH`), a test's sandbox
+/// (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, `GIT_CONFIG_PARAMETERS`,
+/// `GIT_AUTHOR_*`, `GIT_COMMITTER_*`), or a git wrapper's recursion marks (`LANE_GIT_GUARD_*`).
+/// 2026-12-10: a commit's prepare-commit-msg hook asked `acpmux info` while the daemon was
+/// down; that call started the daemon with the hook's env, and every chat it resumed got
+/// `GIT_INDEX_FILE=.git/index` (each git in a linked worktree failed "index file open failed:
+/// Not a directory"), the caller's deleted `GIT_CONFIG_GLOBAL` and its test author.
+pub fn is_git_process_key(key: &str) -> bool {
+    let git = key.starts_with("GIT_") && !PERSON_GIT_ENV.contains(&key);
+    git || key.starts_with("LANE_GIT_GUARD_")
+}
+
+/// Whether `key` belongs to the daemon starter's turn, session or process alone: the
+/// prompt-cache switches (`is_prompt_cache_key`), `TURN_SCOPED_ENV` and the starter's git
+/// context (`is_git_process_key`).
+pub fn is_caller_scoped_key(key: &str) -> bool {
+    is_prompt_cache_key(key) || TURN_SCOPED_ENV.contains(&key) || is_git_process_key(key)
 }
 
 /// The caller-scoped keys in this process's own environment
@@ -119,6 +201,18 @@ pub(crate) fn nested_claude_keys() -> Vec<std::ffi::OsString> {
         .collect()
 }
 
+/// Same, for cmux-process's builder (the daemon a command starts, `daemon/detached_spawn.rs`).
+pub fn scrub_nested_claude_env_process(cmd: &mut cmux_process::Command) {
+    for k in nested_claude_keys() {
+        cmd.env_remove(k);
+    }
+    cmd.envs(crate::login_env::nested_overrides(None));
+    cmd.env_remove(LAUNCH_CREDENTIAL_ENV);
+    for key in CHIEF_CREDENTIAL_ENV {
+        cmd.env_remove(key);
+    }
+}
+
 /// Same, for tokio's process builder.
 pub fn scrub_nested_claude_env_tokio(cmd: &mut tokio::process::Command) {
     scrub_nested_claude_env_tokio_for(cmd, None);
@@ -136,3 +230,7 @@ pub fn scrub_nested_claude_env_tokio_for(cmd: &mut tokio::process::Command, fami
         cmd.env_remove(key);
     }
 }
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "nested_env_tests.rs"]
+mod tests;

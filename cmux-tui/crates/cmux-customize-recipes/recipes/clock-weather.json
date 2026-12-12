@@ -1,0 +1,6 @@
+{
+  "cmuxProfile": 1,
+  "name": "clock-weather",
+  "description": "Time and weather in the sidebar.",
+  "settings": {}
+}

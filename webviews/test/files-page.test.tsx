@@ -6,6 +6,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
+import { installVirtualSizes } from "./support/virtualSizes";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = ["window", "document", "navigator", "HTMLElement", "customElements", "IS_REACT_ACT_ENVIRONMENT"] as const;
@@ -14,8 +16,11 @@ let root: Root | undefined;
 let host: HTMLElement;
 
 beforeAll(() => {
-  const { window } = new JSDOM("<!doctype html><div id=root></div>");
+  // pretendToBeVisual: the windowed tree (TanStack Virtual) schedules its measures by frame.
+  const { window } = new JSDOM("<!doctype html><div id=root></div>", { pretendToBeVisual: true });
   window.HTMLElement.prototype.scrollIntoView = () => {};
+  // The tree is windowed: give it a viewport and its rows a height, as a browser would.
+  installVirtualSizes(window, (element) => (element.classList.contains("fv-tree") ? 600 : 29));
   Object.assign(scope, {
     window,
     document: window.document,
@@ -28,12 +33,9 @@ beforeAll(() => {
   host = window.document.getElementById("root")!;
 });
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root?.unmount());
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { scope });
 });
 
 test("the Files tree walks and opens from the keyboard", async () => {
@@ -59,10 +61,11 @@ test("the Files tree walks and opens from the keyboard", async () => {
     );
   };
 
-  expect(host.querySelector(".files-header")?.textContent).toBe("app");
+  expect(host.querySelector(".fv-sb-root")?.textContent).toBe("app");
   expect(rows()).toEqual([".github", "docs", "src", ".gitignore", "package.json", "README.md", "tsconfig.json"]);
-  expect(selected()).toBe(".github");
 
+  await press("ArrowDown");
+  expect(selected()).toBe(".github");
   await press("ArrowDown");
   await press("ArrowDown");
   expect(selected()).toBe("src");
@@ -85,7 +88,7 @@ test("the Files tree walks and opens from the keyboard", async () => {
   await press("m");
   expect(selected()).toBe("main.ts");
   await press("Enter");
-  expect(provider.opened).toEqual(["src/main.ts"]);
+  expect(store.getSnapshot().activeFile?.path).toBe("src/main.ts");
 
   await press("ArrowLeft");
   expect(selected()).toBe("src");
@@ -95,9 +98,49 @@ test("the Files tree walks and opens from the keyboard", async () => {
   expect(selected()).toBe("tsconfig.json");
 });
 
-// The tree takes the keys when it shows; a folder's cut-short line follows its rows; a file that fails
-// to open says why until the selection moves; a folder that disappears forgets it was open; and a page
-// with no host says so in words.
+test("preserves unsaved drafts across navigation and keeps editor open on save error", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { FilesOps } = await import("../src/pages/files/types");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const { pageError } = await import("../src/pages/shared/pageClient");
+  const provider = new MockFilesProvider(structuredClone(sampleTree));
+  const baseCall = provider.call.bind(provider);
+  let failSave = false;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.save && failSave) throw pageError("cmux.files.open_failed", "File changed on disk.");
+    return baseCall(op, params);
+  }) as typeof provider.call;
+  const store = new FilesStore(provider);
+  await store.start();
+
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.setDraft("# edited draft");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Clicking the active file again must not wipe unsaved edits.
+  store.openFile("README.md");
+  expect(store.getSnapshot().activeFile?.text).toBe("# edited draft");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Switching to Home and another file preserves the draft when returning.
+  store.goHome();
+  expect(store.getSnapshot().activeFile).toBeNull();
+  store.openFile("package.json");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  store.openFile("README.md");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().activeFile?.text).toBe("# edited draft");
+  expect(store.getSnapshot().activeFile?.dirty).toBe(true);
+
+  // Save failures surface in notice without replacing the editor with an error screen.
+  failSave = true;
+  await store.saveActive();
+  expect(store.getSnapshot().notice).toBe("File changed on disk.");
+  expect(store.getSnapshot().activeFile?.error).toBeUndefined();
+  expect(store.getSnapshot().activeFile?.text).toBe("# edited draft");
+});
+
 test("the Files tree keeps up with its folder", async () => {
   const { createRoot } = await import("react-dom/client");
   const { FilesPage } = await import("../src/pages/files/FilesPage");
@@ -114,37 +157,12 @@ test("the Files tree keeps up with its folder", async () => {
   act(() => root!.render(<FilesPage store={store} strings={strings} />));
   await act(() => store.start());
 
-  const tree = host.querySelector<HTMLElement>('[role="tree"]')!;
-  const lines = () => [...tree.children].map((line) => line.textContent);
-  const press = async (key: string) => {
-    const KeyboardEvent = host.ownerDocument.defaultView!.KeyboardEvent;
-    await act(
-      async () => void tree.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })),
-    );
-  };
-  expect(host.ownerDocument.activeElement).toBe(tree);
+  const rows = () => [...host.querySelectorAll('[role="treeitem"]')].map((row) => row.textContent);
 
-  provider.truncated.add("src");
   await act(async () => store.expand("src"));
-  expect(lines().slice(2, 8)).toEqual([
-    "src",
-    "components",
-    "main.ts",
-    "store.ts",
-    strings.t("files.page.truncated"),
-    ".gitignore",
-  ]);
-
-  await act(async () => store.select("src/main.ts"));
-  provider.openFailure = "main.ts is gone.";
-  await press("Enter");
-  expect(host.querySelector(".files-notice")?.textContent).toBe("main.ts is gone.");
-  expect(lines()).not.toContain("main.ts is gone.");
-  await press("ArrowDown");
-  expect(host.querySelector(".files-notice")).toBeNull();
+  expect(rows().slice(2, 6)).toEqual(["src", "components", "main.ts", "store.ts"]);
 
   // Once the listing is complete again, a deleted selection falls back to its folder.
-  provider.truncated.delete("src");
   await act(async () => store.select("src/main.ts"));
   delete files.src!["main.ts"];
   await act(() => store.refresh());
@@ -153,10 +171,10 @@ test("the Files tree keeps up with its folder", async () => {
   files.src!["main.ts"] = null;
   delete files.src;
   await act(() => store.refresh());
-  expect(lines()).not.toContain("components");
+  expect(rows()).not.toContain("components");
   files.src = { "index.ts": null };
   await act(() => store.refresh());
-  expect(lines().slice(0, 4)).toEqual([".github", "docs", "src", ".gitignore"]);
+  expect(rows().slice(0, 4)).toEqual([".github", "docs", "src", ".gitignore"]);
   expect(host.querySelector('[aria-expanded="true"]')).toBeNull();
 
   const hostless = new FilesStore(null);
@@ -220,7 +238,9 @@ test("ignores stale open failures across navigation, collapse, and retry", async
   }) as typeof provider.call;
   const settle = (reject: boolean, message = "gone") => {
     const attempt = pending.shift()!;
-    if (reject) attempt.reject(pageError("test.open_failed", message));
+    // The file tree's owner words an open failure for the person (FileTreeStrings), so the
+    // notice shows it and this test can tell which failure landed.
+    if (reject) attempt.reject(pageError("cmux.files.open_failed", message));
     else attempt.resolve();
   };
   const store = new FilesStore(provider);
@@ -277,11 +297,14 @@ test("a path that neither the page nor the host could copy says so", async () =>
   const provider = new MockFilesProvider(structuredClone(sampleTree));
   const baseCall = provider.call.bind(provider);
   const writes: string[] = [];
-  let hostFails = true;
+  let hostFails: "refused" | "broken" | false = "refused";
   provider.call = (async (op: string, params: unknown) => {
     if (op !== CLIPBOARD_WRITE) return baseCall(op, params);
     writes.push((params as { text: string }).text);
-    if (hostFails) throw pageError("test.clipboard_denied", "Clipboard access was denied");
+    // The host's own refusal is a sentence for the person (RefusalStrings.personOnlyFromPage).
+    if (hostFails === "refused")
+      throw pageError("cmux.app.user_only", "Only you can start this, with a click or key in the page.");
+    if (hostFails === "broken") throw pageError("test.clipboard_broken", "NSPasteboard error -25");
     return undefined;
   }) as typeof provider.call;
   const store = new FilesStore(provider, async () => {
@@ -291,10 +314,16 @@ test("a path that neither the page nor the host could copy says so", async () =>
 
   await store.copy("src/main.ts");
   expect(writes).toEqual(["src/main.ts"]);
-  expect(store.getSnapshot().notice).toBe("Clipboard access was denied");
+  expect(store.getSnapshot().notice).toBe("Only you can start this, with a click or key in the page.");
+
+  // Any other failure says so in a plain sentence; its raw text stays out of the page.
+  store.select("src/store.ts");
+  hostFails = "broken";
+  await store.copy("src/store.ts");
+  expect(store.getSnapshot().notice).toBe("Something went wrong. Try again.");
 
   // Another selection clears the notice, and a copy the host takes leaves none.
-  store.select("src/store.ts");
+  store.select("src/main.ts");
   expect(store.getSnapshot().notice).toBeUndefined();
   hostFails = false;
   await store.copy("src/store.ts");
@@ -335,4 +364,141 @@ test("a copy failure that arrives after the selection moved or a newer copy bega
   writes[1]!.reject(denied());
   await Promise.all([older, newer]);
   expect(store.getSnapshot().notice).toBeUndefined();
+});
+
+test("creates folders, opens initialFile on start, and applies git status badges", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const files = structuredClone(sampleTree);
+  const provider = new MockFilesProvider(files, {
+    folder: "/Users/you/code/app",
+    name: "app",
+    initialFile: "docs/setup.md",
+  });
+  provider.gitStatuses = {
+    "README.md": "M",
+    "src/main.ts": "A",
+    docs: "U",
+  };
+  const store = new FilesStore(provider);
+
+  await store.start();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(store.getSnapshot().activeFile?.path).toBe("docs/setup.md");
+  expect(store.getSnapshot().rows.find((row) => row.path === "README.md")?.git).toBe("M");
+  expect(store.getSnapshot().rows.find((row) => row.path === "docs/setup.md")?.git).toBe("U");
+
+  const created = await store.createFolder("src", "hooks");
+  expect(created).toBe(true);
+  expect(store.getSnapshot().selected).toBe("src/hooks");
+  expect(store.getSnapshot().rows.some((row) => row.path === "src/hooks" && row.kind === "directory")).toBe(true);
+
+  const duplicate = await store.createFolder("src", "hooks");
+  expect(duplicate).toBe(false);
+  expect(store.getSnapshot().notice).toBe("A folder with that name already exists.");
+});
+
+test("renders empty state when tab has no folder, opens chosen/recent folders, and triggers native drag", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { FilesPage } = await import("../src/pages/files/FilesPage");
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider, sampleTree } = await import("../src/pages/files/mockProvider");
+  const { createStrings } = await import("../src/pages/shared/i18n");
+  const table = (await import("../src/pages/files/generated/strings.json")).default;
+  const provider = new MockFilesProvider(structuredClone(sampleTree), {
+    folder: null,
+    name: null,
+    home: "/Users/you",
+  });
+  provider.recentFolders = [
+    { path: "/Users/you/code/app", name: "app", openedAt: 2000 },
+    { path: "/Users/you/code/web", name: "web", openedAt: 1000 },
+  ];
+  provider.pickedFolder = { folder: "/Users/you/code/picked", name: "picked" };
+  const store = new FilesStore(provider);
+  act(() => root?.unmount());
+  root = createRoot(host);
+  act(() => root!.render(<FilesPage store={store} strings={createStrings(table)} />));
+  await act(() => store.start());
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
+  expect(host.querySelector(".fv-empty-title")?.textContent).toBe("Open a folder");
+  expect(host.textContent).toContain("Recent Folders");
+  expect(host.textContent).toContain("app");
+
+  await act(() => store.openFolder("/Users/you/code/app"));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/app");
+  expect(host.querySelector(".fv-sb-root")?.textContent).toBe("app");
+
+  const { FilesOps } = await import("../src/pages/files/types");
+  const baseCall = provider.call.bind(provider);
+  let resolveDrag: (() => void) | undefined;
+  provider.call = (async (op: string, params: unknown) => {
+    if (op === FilesOps.startDrag) {
+      await baseCall(op, params);
+      await new Promise<void>((resolve) => {
+        resolveDrag = resolve;
+      });
+      return { awaited: true };
+    }
+    return baseCall(op, params);
+  }) as typeof provider.call;
+
+  act(() => store.startDrag("src"));
+  expect(store.getSnapshot().draggingPath).toBe("src");
+  expect(host.querySelector(".fv-root")?.getAttribute("data-dragging")).toBe("true");
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resolveDrag?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(store.getSnapshot().draggingPath).toBeUndefined();
+  expect(host.querySelector(".fv-root")?.getAttribute("data-dragging")).toBeNull();
+
+  act(() => store.startDragFolder("/Users/you/code/web"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    resolveDrag?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(provider.dragged).toEqual(["src", "/Users/you/code/web"]);
+
+  await act(() => store.chooseFolder());
+  expect(store.getSnapshot().root?.folder).toBe("/Users/you/code/picked");
+});
+
+test("ranks visible search matches above dotfolders and navigates Back/Forward across opened folders", async () => {
+  const { FilesStore } = await import("../src/pages/files/store");
+  const { MockFilesProvider } = await import("../src/pages/files/mockProvider");
+  const provider = new MockFilesProvider(
+    {
+      ".acpmux": { "acpmux.bg-8f213de250e8.lock": null },
+      ".capy": { device: {} },
+      Desktop: {},
+      Developer: { "design-lab": {} },
+    },
+    { folder: "/Users/lucas", name: "lucas", home: "/Users/lucas" },
+  );
+  const store = new FilesStore(provider);
+  await store.start();
+  store.prefetchForSearch();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const hits = store.searchEntries("de").map((h) => h.path);
+  expect(hits.slice(0, 3)).toEqual(["Desktop", "Developer", "Developer/design-lab"]);
+  expect(hits).not.toContain(".acpmux/acpmux.bg-8f213de250e8.lock");
+
+  await store.openFolder("/Users/lucas/Developer");
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas/Developer");
+  expect(store.getSnapshot().canGoBack).toBe(true);
+
+  store.goBack();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas");
+  expect(store.getSnapshot().canGoForward).toBe(true);
+
+  store.goForward();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.getSnapshot().root?.folder).toBe("/Users/lucas/Developer");
 });

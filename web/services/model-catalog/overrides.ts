@@ -1,4 +1,4 @@
-import type { EffortValue, HarnessModel } from "./types";
+import type { EffortValue, HarnessModel, SearchWords } from "./types";
 
 // cmux's layer over the public model feed: which harnesses the composer lists, which feed models
 // each one offers, and what the feed does not say (display names, harness ids, fast mode, effort).
@@ -28,6 +28,10 @@ export interface HarnessOverride {
   docsUrl?: string;
   /** Feed models for a "catalog" harness. */
   sources?: HarnessSource[];
+  /** The harness runs any model id its provider serves: a picker offers catalog models its own
+   *  menu lacks. Gemini CLI's ACP menu is a list fixed in each release (0.69.0 names no Gemini 4
+   *  model) while `--model`/`set_model` take any Gemini API id. */
+  runsAnyModel?: boolean;
   /** The harness id of a feed model: its feed id ("claude-opus-4-8"). Always the feed id today. */
   defaultModel?: string;
   /** Effort a model starts on when it offers it. */
@@ -71,6 +75,22 @@ const GATEWAY_VARIANTS = [
   "*-tts", "*-image", "*-image-preview", "*-live", "*-live-extended-thinking", "*-transcribe",
 ];
 
+/** The catalog's `searchWords`: spellings the app's model search reads besides model names. A word added
+ *  here reaches every app at its next catalog refresh (about an hour), with no app release. The app
+ *  keeps its own copy of these as a fallback and never lets a word here change one it already knows.
+ *  A level or mode spelling is never a model word: pick one no model name uses ("pro", "mini" would
+ *  hide those models from search). */
+export const SEARCH_WORDS: SearchWords = {
+  efforts: {
+    medium: ["med", "mid"],
+    low: ["lo"],
+    high: ["hi"],
+    xhigh: ["xh", "x-high", "extrahigh", "extra-high"],
+    max: ["maximum"],
+  },
+  modes: { ultracode: ["ultracode", "uc"] },
+};
+
 export const HARNESS_OVERRIDES: HarnessOverride[] = [
   {
     id: "claude", docsUrl: "https://docs.claude.com/en/docs/claude-code/setup",
@@ -95,9 +115,11 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
     sources: [
       { provider: "openai", include: ["gpt-"], exclude: ["gpt-oss", "gpt-realtime", "gpt-image", "gpt-audio", "*-latest", "*-nano", "*-pro"], minReleaseDate: "2026-04-01" },
     ],
-    // New Codex chats start on GPT-6.1 Sol at medium effort (Lawrence 2026-10-13).
-    defaultModel: "gpt-6.1-sol",
+    // New Codex chats start on GPT-6.2 Sol at high effort, what `codex` in a terminal runs
+    // (cmux#48354, 2026-11-20); other Codex models still start at medium.
+    defaultModel: "gpt-6.2-sol",
     defaultEffort: "medium",
+    models: { "gpt-6.2-sol": { defaultEffort: "high" } },
     dropEfforts: ["none"],
     familyNames: {
       "gpt-sol": "Sol",
@@ -120,8 +142,8 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
     sources: [
       {
         provider: "vercel",
-        include: ["anthropic/claude-", "openai/gpt-5", "openai/gpt-6", "google/gemini-3", "xai/grok-", "deepseek/", "moonshotai/", "zai/", "alibaba/qwen3-coder"],
-        exclude: [DATED, "*-[0-9][0-9][0-9][0-9]", ...GATEWAY_VARIANTS],
+        include: ["anthropic/claude-", "openai/gpt-", "google/gemini-", "xai/grok-", "deepseek/", "moonshotai/", "zai/", "alibaba/qwen3-coder"],
+        exclude: [DATED, "*-[0-9][0-9][0-9][0-9]", "openai/gpt-oss", "openai/gpt-realtime", "openai/gpt-live", "openai/gpt-image", "openai/gpt-audio", "google/gemini-embedding", ...GATEWAY_VARIANTS],
         minReleaseDate: "2026-01-01",
       },
     ],
@@ -145,10 +167,11 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
       },
     ],
     defaultModel: "gemini-3.1-pro-preview",
+    runsAnyModel: true,
     // Gemini CLI has no effort setting.
     dropEfforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
     shortNamePrefix: "Gemini ",
-    familyNames: { "gemini-pro": "Pro", "gemini-flash": "Flash", "gemini-flash-lite": "Flash Lite" },
+    familyNames: { gemini: "Gemini", "gemini-pro": "Pro", "gemini-flash": "Flash", "gemini-flash-lite": "Flash Lite" },
   },
   // Every other harness acpmux runs (discover.rs), so the picker lists them installed or not (Leo
   // 2026-10-26: "show all harnesses, all models (pi, opencode, prime intellect, etc…)").
@@ -158,4 +181,6 @@ export const HARNESS_OVERRIDES: HarnessOverride[] = [
   { id: "cursor", name: "Cursor", brand: "cursor", families: ["cursor"], modelSource: "probe" },
   { id: "hermes", docsUrl: "https://github.com/NousResearch/hermes-agent", name: "Hermes Agent", brand: "hermes", families: ["hermes"], modelSource: "probe" },
   { id: "deepseek", name: "DeepSeek", brand: "deepseek", families: ["deepseek"], modelSource: "probe" },
+  { id: "openclaw", docsUrl: "https://github.com/openclaw/openclaw", name: "OpenClaw", brand: "openclaw", families: ["openclaw"], modelSource: "probe" },
+  { id: "kiro", docsUrl: "https://kiro.dev/docs/cli/acp/", name: "Kiro", brand: "kiro", families: ["kiro"], modelSource: "probe" },
 ];

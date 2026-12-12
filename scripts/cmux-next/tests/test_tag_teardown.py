@@ -7,16 +7,16 @@ ancestors never match. Run: python3 -I scripts/cmux-next/tests/test_tag_teardown
 import importlib.util, json, os, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("tag_teardown", os.path.join(HERE, "..", "tag_teardown.py"))
-tag_teardown = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(tag_teardown)
+sys.path.insert(0, os.path.dirname(str(os.path.join(HERE, "..", "tag_teardown.py"))))
+import tag_teardown  # by name: one module object per file (tests/test_script_module_loads.py)
 
 APP = "/Users/me/Library/Developer/Xcode/DerivedData/cmux-sweep/Build/Products/Debug/cmux DEV sweep.app"
 # The same tag built at another path (another worktree, a second fleet job dir, the other half of an A/B pair).
 OTHER = "/Users/me/fleet/job-2/DerivedData/cmux-sweep/Build/Products/Debug/cmux DEV sweep.app"
 BUNDLE = "com.cmuxterm.app.debug.sweep"
 TUI = "/Contents/Resources/bin/cmux-tui --headless --session s --socket /tmp/s.sock"
-HOLDER = "cmux-holder --socket /tmp/cmux-hd-501/ab.sock"
+HD = "/tmp/cmux-hd-501"  # the holder socket folder of uid 501 (holder_socket)
+HOLDER = f"cmux-holder --socket {HD}/ab.sock"
 
 
 START = "Sat Oct 24 10:00:00 2026"
@@ -60,7 +60,7 @@ class MatchTests(unittest.TestCase):
             (70, 1, f"{OTHER}{TUI}"),
             (71, 70, f"cmux-tui __terminal-host --bootstrap-stdio --owner {BUNDLE}:sweep@70"),
             (72, 71, "-zsh"),
-            (73, 70, "cmux-holder --socket /tmp/cmux-hd-501/cd.sock"),
+            (73, 70, f"cmux-holder --socket {HD}/cd.sock"),
             (74, 73, "-zsh"),
             (75, 1, f"cmux-tui __terminal-host --owner {BUNDLE}:sweep@70"),
         )
@@ -115,11 +115,23 @@ class MatchTests(unittest.TestCase):
                      (20, 1, f"cmux-tui __terminal-host --bootstrap-stdio --owner {BUNDLE}:sweep@11"),
                      (21, 20, "-zsh"),
                      (30, 1, HOLDER), (31, 30, "-zsh"),
-                     (40, 1, "cmux-holder --socket /tmp/cmux-hd-501/cd.sock"), (41, 40, "-zsh"),  # another root's
+                     (40, 1, f"cmux-holder --socket {HD}/cd.sock"), (41, 40, "-zsh"),  # another root's
                      (50, 1, f"cmux-tui __terminal-host --owner com.cmuxterm.app.debug.other:other@11"))  # other id
         records = tag_teardown.Records(host_pids={20, 50}, holder_sockets={"/tmp/cmux-hd-501/ab.sock"})
         self.assertEqual(self.matched(rows, records=records), [12, 20, 21, 30, 31])
         self.assertEqual(self.matched(rows), [12])
+
+    def test_a_holder_marked_with_the_app_alone_is_found_by_its_socket(self):
+        # holder_owner_args: a holder's mark is `<bundle>:<tag>`, no daemon pid (it outlives every daemon). It is the
+        # tag's by its socket, never taken for a host, and a holder of another root with the same mark is not the tag's.
+        marked = f"{HOLDER} --owner {BUNDLE}:sweep"
+        rows = table((12, 1, f"{APP}{TUI}"), (30, 1, marked), (31, 30, "-zsh"),
+                     (40, 1, f"cmux-holder --socket {HD}/cd.sock --owner {BUNDLE}:sweep"), (41, 40, "-zsh"))
+        teardown = self.teardown()
+        records = tag_teardown.Records(holder_sockets={"/tmp/cmux-hd-501/ab.sock"})
+        self.assertEqual(self.matched(rows, teardown, records=records), [12, 30, 31])
+        self.assertEqual(teardown.seen[(30, START)][1], "holder")
+        self.assertIsNone(tag_teardown.OWNER.search(marked), "no `@<pid>`: never read as a host's owner")
 
     def test_the_host_roots_name_their_hosts_and_holder_socket(self):
         # unix terminal_host_root: <state root>/terminal-hosts-<token>; the holder's socket is fnv1a of that path.
@@ -141,20 +153,29 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(tag_teardown.fnv1a(b"a"), 0xaf63dc4c8601ec8c)
         self.assertEqual(tag_teardown.holder_socket("/x", uid=7), f"/tmp/cmux-hd-7/{tag_teardown.fnv1a(b'/x'):016x}.sock")
 
+    def test_a_moved_host_root_keeps_its_holder_socket(self):
+        # NEXT's folder move: the daemon hashes the root's name from before the move (build_identity::path_identity).
+        support = "/Users/a/Library/Application Support"
+        moved, before = (f"{support}/{folder}/tags/nightly/tui/terminal-hosts-x" for folder in ("cmux-next", "cmux"))
+        self.assertEqual(tag_teardown.holder_socket(moved, uid=7), tag_teardown.holder_socket(before, uid=7))
+        self.assertEqual(tag_teardown.path_identity(f"{support}/cmux-next/agent-home"), f"{support}/cmux-next/agent-home")
+
     def test_the_state_root_is_read_once_per_daemon_and_kept_after_it_exits(self):
         teardown = self.teardown()
         reads = []
         def read(pid):
             reads.append(pid)
-            return ([], {"CMUX_TUI_STATE_DIR": f"/Users/me/Library/Application Support/cmux/tags/sweep{pid}/tui"})
+            return ([], {"CMUX_TUI_STATE_DIR": f"/Users/me/Library/Application Support/cmux-next/tags/sweep{pid}/tui"})
         rows = table((10, 1, f"{APP}/Contents/MacOS/cmux DEV"), (11, 1, f"{APP}{TUI}"), (70, 1, f"{OTHER}{TUI}"))
         teardown.learn_state_roots(rows, read)
         teardown.learn_state_roots(rows, read)
         self.assertEqual(reads, [11])
         teardown.learn_state_roots(table((12, 1, f"{APP}{TUI}")), read)
-        self.assertEqual(teardown.state_roots, {"/Users/me/Library/Application Support/cmux/tags/sweep11/tui",
-                                                "/Users/me/Library/Application Support/cmux/tags/sweep12/tui"})
+        self.assertEqual(teardown.state_roots, {"/Users/me/Library/Application Support/cmux-next/tags/sweep11/tui",
+                                                "/Users/me/Library/Application Support/cmux-next/tags/sweep12/tui"})
 
+    # procargs reads KERN_PROCARGS2, which only macOS has (it returns None elsewhere).
+    @unittest.skipUnless(sys.platform == "darwin", "procargs reads macOS's KERN_PROCARGS2")
     def test_procargs_reads_an_environment_value_with_spaces(self):
         child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; print('ready', flush=True); sys.stdin.read()"],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,

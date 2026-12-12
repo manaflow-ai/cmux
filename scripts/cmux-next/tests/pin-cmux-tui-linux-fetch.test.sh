@@ -13,13 +13,14 @@ trap 'rc=$?; printf "%s: line %d exited %d\n" "$0" "$LINENO" "$rc" >&2' ERR
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 # git_q, and no background git maintenance in the scratch repositories.
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
 source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'; }
 
 git_q init "$TMP/src"
 mkdir -p "$TMP/src/cmux-tui" "$TMP/src/scripts/cmux-next" "$TMP/src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$TMP/src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$TMP/src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$TMP/src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$TMP/src/scripts/cmux-next/"
 echo reducer > "$TMP/src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$TMP/src"
@@ -29,7 +30,7 @@ echo 'target/' > "$TMP/src/cmux-tui/.gitignore"
 git_q -C "$TMP/src" add -A
 git_q -C "$TMP/src" commit -m one
 git_q -C "$TMP/src" branch -M feat-cmux-next
-git_q clone --bare "$TMP/src" "$TMP/origin.git"
+git_fixture_clone --bare "$TMP/src" "$TMP/origin.git"
 git_q -C "$TMP/src" remote add origin "$TMP/origin.git"
 git_q -C "$TMP/src" fetch origin
 sha=$(git -C "$TMP/src" rev-parse HEAD)
@@ -104,12 +105,12 @@ out=$(run Linux x86_64 fetch) || status=$?
 $out"
 (( $(date +%s) - started < 30 )) || fail "fetch on Linux waited for a target the tree will never have:
 $out"
-grep -q 'x86_64-unknown-linux-musl' <<<"$out" || fail "the macOS-only refusal does not name the Linux target:
+grep -q 'x86_64-unknown-linux-musl' < <(printf '%s\n' "$out") || fail "the macOS-only refusal does not name the Linux target:
 $out"
 
 # Gate commands keep reading the macOS binary on a Linux runner.
 out=$(run Linux x86_64 probe) || true
-grep -q ': ready (published)' <<<"$out" || fail "probe on a Linux runner no longer reads the macOS tree:
+grep -q ': ready (published)' < <(printf '%s\n' "$out") || fail "probe on a Linux runner no longer reads the macOS tree:
 $out"
 
 # The tree now carries both Linux targets.
@@ -144,7 +145,7 @@ out=$(FLAKE_ONCE="$sha/manifest.json" CMUX_TUI_DOWNLOAD_BACKOFF_SECONDS=0 run Da
 $out"
 [[ -e "$TMP/flaked" ]] || fail "the flake shim never fired; the test proves nothing:
 $out"
-grep -q 'curl exit 35' <<<"$out" || fail "the retry is not reported:
+grep -q 'curl exit 35' < <(printf '%s\n' "$out") || fail "the retry is not reported:
 $out"
 
 echo "pin-cmux-tui-linux-fetch.test.sh: ok"

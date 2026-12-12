@@ -613,8 +613,9 @@ pub fn sections_migration_ops(document: &Document) -> Vec<Op> {
 }
 
 /// The ops that turn built-in Home and App Store items into app items
-/// (R63/R64). Each item keeps its id, place and every other field (label
-/// visibility, span, label, keys from a newer client); only its ref changes.
+/// (R63/R64). Each item keeps its id, place, label visibility and span; it
+/// is re-added fresh, so a stored label and unknown keys are dropped (the
+/// app's migration did the same).
 pub fn app_ref_migration_ops(document: &Document) -> Vec<Op> {
     let mut ops = Vec::new();
     for section in &document.sections {
@@ -627,9 +628,10 @@ pub fn app_ref_migration_ops(document: &Document) -> Vec<Op> {
             else {
                 continue;
             };
-            let mut moved = old.clone();
-            moved.reference.kind = "app".into();
-            moved.reference.value = (*app).into();
+            // A fresh item, like the app's `LayoutItem(id:ref:showsLabel:span:)`:
+            // a stored label and keys from a newer client do not carry over.
+            let mut moved = Item::new(&old.id, ItemRef::new("app", app), old.shows_label);
+            moved.span = old.span;
             ops.push(remove(&old.id));
             ops.push(Op::ItemAdd { item: moved, section: section.id.clone(), index: slot(index) });
         }
@@ -647,6 +649,20 @@ pub fn retired_item_ops(document: &Document) -> Vec<Op> {
             item.reference.kind == "built_in"
                 && RETIRED_BUILT_INS.contains(&item.reference.value.as_str())
         })
+        .map(|item| remove(&item.id))
+        .collect()
+}
+
+/// One removal per item, in any section, whose ref names one of `home_refs`: the home workspaces (`kind` "home",
+/// and a window's own Home) as workspace refs. The Chief item stands for them and they are never rows; with the
+/// Chief taken off the sidebar one listed as an unremovable "home" row (Leo 2026-12-10), and pinning it or moving it
+/// into a section stored it in the layout. The app runs this once per Mac on launch.
+pub fn stray_home_item_ops(document: &Document, home_refs: &[ItemRef]) -> Vec<Op> {
+    document
+        .sections
+        .iter()
+        .flat_map(|section| &section.items)
+        .filter(|item| home_refs.iter().any(|home| home.same(&item.reference)))
         .map(|item| remove(&item.id))
         .collect()
 }
@@ -754,6 +770,10 @@ pub enum Request {
     Migrate {
         document: Document,
     },
+    StrayHomeItems {
+        document: Document,
+        home_refs: Vec<ItemRef>,
+    },
 }
 
 /// `{"op": ...}` (absent: nothing to do), `{"ops": [...]}` or `{"index": n}`.
@@ -808,6 +828,9 @@ pub fn respond(request: &Request) -> Reply {
             op(app_section_move_op(id, region, before.as_deref(), shown, document))
         }
         Request::Migrate { document } => ops(layout_migration_ops(document)),
+        Request::StrayHomeItems { document, home_refs } => {
+            ops(stray_home_item_ops(document, home_refs))
+        }
     }
 }
 

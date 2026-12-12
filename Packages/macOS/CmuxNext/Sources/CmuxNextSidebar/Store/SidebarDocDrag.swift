@@ -1,4 +1,4 @@
-public import CoreGraphics
+import CoreGraphics
 import Foundation
 
 /// The App's half of a drag on the sidebar document (sidebar-v2 S5): the
@@ -14,7 +14,7 @@ public struct SidebarDocDrag {
     private var sectionOf: (SectionID) -> String?
     /// What a drop of these items may do beside each row (`drag_begin`).
     public var begin: ([String]) -> [String: SidebarDocAcceptance]
-    /// The drop: one move, one undo step.
+    /// The drop: one change, one undo step (`SidebarDocStore.drop`).
     public var drop: ([String], SidebarDocTarget) -> Void
     /// The adopt ref (`session_id`, `workspace_id`, `workspace_key`) of a workspace the document does not place yet.
     public var adoptRef: (WorkspaceID) -> [String: String]?
@@ -64,53 +64,12 @@ public struct SidebarDocDrag {
         return items.count == keys.count ? items : nil
     }
 
-    /// The drag geometry over `layout`'s rows (the list as drawn without
-    /// the dragged rows and the gap): one slot per workspace, group and
-    /// section row; folder rows take no drop.
-    public func geometry(_ layout: SidebarLayout, width: CGFloat, acceptance: [String: SidebarDocAcceptance],
-                         blocks: [String: SidebarRegionLayout] = [:]) -> (SidebarDragGeometry, [String: SidebarRow]) {
-        var slots: [SidebarDragGeometry.Slot] = []
-        var rows: [String: SidebarRow] = [:]
-        // The group header open at each depth, so a subgroup's slot names the group it sits in.
-        var headerAtDepth: [Int: GroupID] = [:]
-        for case var row in layout.rows {
-            guard let section = section(row.section) else { continue }
-            // A group's one row is its group's slot, as its header was: a drop goes before, into or after the group.
-            if let header = row.standingHeader { row = header }
-            let frame = CGRect(x: 0, y: row.y, width: width, height: row.height)
-            switch row.key {
-            case .workspace, .group, .item:
-                guard let id = item(row.key) else { continue }
-                var parent: String?
-                var kind = SidebarDragGeometry.Slot.Kind.row
-                if case let .group(group) = row.key {
-                    kind = .group
-                    headerAtDepth = headerAtDepth.filter { $0.key < row.depth }
-                    headerAtDepth[row.depth] = group
-                    parent = row.depth > 0 ? headerAtDepth[row.depth - 1].flatMap { item(.group($0)) } : nil
-                } else {
-                    parent = row.group.flatMap { item(.group($0)) }
-                }
-                slots.append(.init(key: id, item: id, section: section, parent: parent, frame: frame, kind: kind,
-                                   collapsed: kind == .group && row.isCollapsed))
-                rows[id] = row
-            case .section, .emptySection:
-                slots.append(.init(key: section, item: nil, section: section, frame: frame, kind: .section))
-                rows[section] = row
-            case .emptyGroup(let group):
-                // Its own key, the group as item and parent: a drop goes into the group, by the group's acceptance.
-                guard let id = item(.group(group)) else { continue }
-                let key = "empty:" + id
-                slots.append(.init(key: key, item: id, section: section, parent: id, frame: frame, kind: .emptyGroup))
-                rows[key] = row
-            case .block(let id):
-                // A block's items: tiles and rows of its own arrangement, at their base frames.
-                if let block = blocks[id] { slots += blockSlots(block, at: row.y) }
-            case .folder, .status, .listHeader, .doneFold, .showMore:
-                continue
-            }
-        }
-        return (SidebarDragGeometry(slots: slots, acceptance: acceptance), rows)
+    /// The drag geometry over `layout`'s rows (the list as drawn without the dragged rows and the gap): one slot per
+    /// workspace, group and section row and per block item, made as the drag's questions reach them
+    /// (`SidebarDocDragGeometry`).
+    func geometry(_ layout: SidebarLayout, width: CGFloat, acceptance: [String: SidebarDocAcceptance],
+                  blocks: [String: SidebarRegionLayout] = [:]) -> SidebarDocDragGeometry {
+        SidebarDocDragGeometry(self, layout: layout, width: width, acceptance: acceptance, blocks: blocks)
     }
 
     /// The anchor target of a list position (index counted without the moved items; in a group, among its
@@ -152,9 +111,8 @@ public struct SidebarDocDrag {
                 }
             }
         }
-        var target = SidebarDocStore.target(section: section, parent: position.group?.rawValue, index: position.index, siblings: siblings,
-                                            moving: Set(moving))
-        if position.group == nil { target = Self.topLevelAnchor(target, siblings: siblings, nested: Self.nestedGroups(shown), moving: Set(moving)) }
+        let target = SidebarDocStore.target(section: section, parent: position.group?.rawValue, index: position.index, siblings: siblings,
+                                            moving: Set(moving), nested: position.group == nil ? Self.nestedGroups(shown) : nil)
         let adopt = (target.before ?? target.after).flatMap { pending[$0] }.map { [$0] } ?? []
         return (target, adopt)
     }
@@ -166,31 +124,15 @@ public struct SidebarDocDrag {
         })
     }
 
-    /// `target` with its anchor moved off a nested group: a top-level slot counts the section's
-    /// rows flat, so the slot before a subgroup (or after the last row, when that is a subgroup)
-    /// named the subgroup as a top-level sibling, a move the document refuses. Such a slot is the
-    /// gap before the next top-level row, or after the last one.
-    static func topLevelAnchor(_ target: SidebarDocTarget, siblings: [String], nested: Set<String>, moving: Set<String>) -> SidebarDocTarget {
-        guard let anchor = target.before ?? target.after, nested.contains(anchor) else { return target }
-        let staying = siblings.filter { !moving.contains($0) }
-        if target.before != nil, let start = staying.firstIndex(of: anchor),
-           let next = staying[start...].first(where: { !nested.contains($0) }) {
-            return SidebarDocTarget(section: target.section, before: next)
-        }
-        guard let last = staying.last(where: { !nested.contains($0) }) else { return SidebarDocTarget(section: target.section, index: 0) }
-        return SidebarDocTarget(section: target.section, after: last)
-    }
-
     /// Where Move to Top (or a list reorder) sends workspace rows the document does not place when their
     /// list section has no document section here (a machine the client holds no section for yet): `index` of
     /// that machine's section, `sec_m_<session>`, which the rows' adopt (sent first) makes. Nil unless every
     /// moving row is a live workspace of one session with no item, outside a group.
     public func unplacedTarget(_ position: DropPosition, moving ids: [WorkspaceID]) -> SidebarDocTarget? {
-        guard position.group == nil, !ids.isEmpty, ids.allSatisfy({ item(.workspace($0)) == nil }) else { return nil }
-        let sessions = Set(ids.compactMap { adoptRef($0)?["session_id"] })
-        guard sessions.count == 1, let session = sessions.first, !session.isEmpty,
-              ids.allSatisfy({ adoptRef($0)?["session_id"] != nil }) else { return nil }
-        return SidebarDocTarget(section: SidebarDocStore.machineSectionPrefix + session, index: position.index)
+        // The op decides (`unplaced_target`); when it does not answer, no move.
+        let rows = ids.map { RustSidebarDocTarget.UnplacedRequest.Row(placed: item(.workspace($0)) != nil, session: adoptRef($0)?["session_id"]) }
+        let request = RustSidebarDocTarget.UnplacedRequest(in_group: position.group != nil, index: position.index, rows: rows)
+        return RustSidebarClient.call(RustSidebarDocTarget.op, request, as: RustSidebarDocTarget.OptionalTargetReply.self)?.target
     }
 
     /// The anchor target of a band position: `index` among `section`'s items in `layout`.
@@ -204,18 +146,24 @@ public struct SidebarDocDrag {
     public func keyboardMove(_ ids: [WorkspaceID], up: Bool, model: SidebarModel) -> Bool {
         guard let matches = model.filterMatches else { return false }
         let moving = Set(ids)
-        let visible = model.sections.flatMap { section in section.nodes.flatMap { node in
-            node.workspaces.filter { matches.contains($0.id) || moving.contains($0.id) }.map { (section.id, node, $0.id) }
-        } }
-        guard let first = visible.firstIndex(where: { moving.contains($0.2) }),
-              let last = visible.lastIndex(where: { moving.contains($0.2) }) else { return false }
-        let neighbour = up ? visible[..<first].last : visible[(last + 1)...].first
-        guard let (sectionID, node, id) = neighbour, let section = section(sectionID), let anchor = item(.workspace(id)) else { return false }
-        let items = ids.compactMap { item(.workspace($0)) }
-        guard items.count == ids.count else { return false }
-        var parent: String?
-        if case .group(let group) = node { parent = group.id.rawValue }
-        drop(items, up ? SidebarDocTarget(section: section, parent: parent, before: anchor) : SidebarDocTarget(section: section, parent: parent, after: anchor))
+        // Every shown or moving workspace row in list order, with its document section, item and group; the op
+        // (`keyboard_move`) picks the neighbour and the anchor. When it does not answer, no move.
+        var visible: [RustSidebarDocTarget.KeyboardMoveRequest.Visible] = []
+        for shown in model.sections {
+            let docSection = section(shown.id)
+            for node in shown.nodes {
+                var group: String?
+                if case .group(let nodeGroup) = node { group = nodeGroup.id.rawValue }
+                for workspace in node.workspaces where matches.contains(workspace.id) || moving.contains(workspace.id) {
+                    visible.append(.init(id: workspace.id.rawValue, section: docSection, item: item(.workspace(workspace.id)), group: group))
+                }
+            }
+        }
+        let request = RustSidebarDocTarget.KeyboardMoveRequest(visible: visible, moving: ids.map(\.rawValue),
+                                                               items: ids.map { item(.workspace($0)) }, up: up)
+        guard let move = RustSidebarClient.call(RustSidebarDocTarget.op, request, as: RustSidebarDocTarget.KeyboardMoveReply.self)?.move
+        else { return false }
+        drop(move.items, move.target)
         return true
     }
 
@@ -231,5 +179,14 @@ public struct SidebarDocDrag {
         default:
             return .position(DropPosition(section: row.section, group: row.group, index: row.siblingIndex + (hit.zone == .after ? 1 : 0)))
         }
+    }
+
+    /// The chat move a refused `hit` makes (Leo 2026-11-19, a visible move between machines): a top-level slot of
+    /// one of `targets`' machine sections, which the document refuses as another machine's. `row`: the list row the
+    /// hit's slot draws. Nil anywhere else, and for a row with no chat to move (`targets` empty).
+    public static func chatMove(_ hit: SidebarDragGeometry.Hit, row: SidebarRow?, targets: [MachineID]) -> DropPosition? {
+        guard hit.target == nil, !targets.isEmpty, let row, case .machine(let machine) = row.section,
+              targets.contains(machine), case .position(let position) = display(hit, row: row), position.group == nil else { return nil }
+        return position
     }
 }

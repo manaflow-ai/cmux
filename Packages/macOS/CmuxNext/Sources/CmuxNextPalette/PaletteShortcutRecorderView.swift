@@ -10,7 +10,7 @@ final class PaletteShortcutRecorderView: NSView {
     var onChoose: ((PaletteShortcutOption) -> Void)?
 
     /// The panel's material: glass, or opaque under Reduce Transparency.
-    let glass = Glass.makeOverlayPanel(cornerRadius: PaletteLayout.cornerRadius)
+    let glass = Glass.makeOverlayPanel(cornerRadius: PaletteLayout.actionsMenuCornerRadius, tone: .neutralGlass(.transient))
     private let content = FlippedView()
     private let title = PaletteText.label(Typography.header, tone: .secondary)
     private let action = PaletteText.label(Typography.bodyEmphasized)
@@ -57,8 +57,8 @@ final class PaletteShortcutRecorderView: NSView {
 
     /// Height the panel wants for `state`.
     static func height(for state: PaletteShortcutRecorderState) -> CGFloat {
-        Metrics.space4 + PaletteLayout.headerRowHeight + PaletteLayout.rowHeight + PaletteLayout.keycapSize + Metrics.space4
-            + messageHeight + Metrics.space2 + CGFloat(state.options.count) * PaletteLayout.actionsMenuRowHeight + Metrics.space4
+        Metrics.space4 + PaletteLayout.firstHeaderRowHeight + PaletteLayout.rowHeight + PaletteLayout.keycapSize + Metrics.space4
+            + messageHeight + Metrics.space2 + CGFloat(state.options.count) * PaletteLayout.actionsMenuRowHeight + PaletteLayout.listInset
     }
 
     func update(_ state: PaletteShortcutRecorderState) {
@@ -114,12 +114,13 @@ final class PaletteShortcutRecorderView: NSView {
     override func layout() {
         super.layout()
         glass.frame = bounds
+        glass.cornerRadius = PaletteLayout.actionsMenuCornerRadius
         content.frame = CGRect(origin: .zero, size: glass.bounds.size)
         let padding = PaletteLayout.horizontalPadding
         let width = bounds.width - 2 * padding
         var y = Metrics.space4
         title.frame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: PaletteText.height(title)))
-        y += PaletteLayout.headerRowHeight
+        y += PaletteLayout.firstHeaderRowHeight
         let actionHeight = PaletteText.height(action)
         let currentSize = current.isHidden ? CGSize(width: PaletteText.fittingWidth(noneLabel), height: PaletteText.height(noneLabel))
             : current.intrinsicContentSize
@@ -138,8 +139,9 @@ final class PaletteShortcutRecorderView: NSView {
         message.preferredMaxLayoutWidth = width
         message.frame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: Self.messageHeight))
         y += Self.messageHeight + Metrics.space2
+        let rowInset = PaletteLayout.listInset
         for row in rowViews {
-            row.frame = NSRect(x: Metrics.space2, y: y, width: bounds.width - 2 * Metrics.space2, height: PaletteLayout.actionsMenuRowHeight)
+            row.frame = NSRect(x: rowInset, y: y, width: bounds.width - 2 * rowInset, height: PaletteLayout.actionsMenuRowHeight)
             y += PaletteLayout.actionsMenuRowHeight
         }
     }

@@ -31,11 +31,11 @@ for (const olderHost of [false, true]) {
           .harnesses.find((harness) => harness.id === id)!
           .models.map((model) => model.id);
       };
-      expect(join()).not.toContain("gpt-6.1-terra");
+      // GPT-6.1 Luna has no feed row (identity-only); Terra joined the feed on 2026-11-19.
       expect(join()).not.toContain("gpt-6.1-luna");
-      expect(join(["gpt-6.1-terra"])).toContain("gpt-6.1-terra");
-      expect(join(undefined, true)).toContain("gpt-6.1-terra");
-      expect(join(undefined, false, "gpt-6.1-terra")).toContain("gpt-6.1-terra");
+      expect(join(["gpt-6.1-luna"])).toContain("gpt-6.1-luna");
+      expect(join(undefined, true)).toContain("gpt-6.1-luna");
+      expect(join(undefined, false, "gpt-6.1-luna")).toContain("gpt-6.1-luna");
     }
   });
 }
@@ -228,4 +228,236 @@ test("a harness acpmux marks pickerHidden (the cmux router fallback) is not a ch
   expect(catalog.find((entry) => entry.id === "cmux")?.models.map((m) => m.id)).toEqual(["deepseek/deepseek-v4-flash"]);
   const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: catalog });
   expect(picker.harnesses.filter((entry) => entry.pickable).map((entry) => entry.acpmuxHarness)).not.toContain("cmux");
+});
+
+test("the feed's cmux catalog entry (the router's model list) draws no tab of its own", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const acpmux = mergeModelCatalog(
+    {
+      harnesses: {
+        claude: { family: "claude", kind: "claude-stdio" },
+        cmux: { family: "claude", kind: "claude-stdio", pickerHidden: true },
+      },
+    },
+    { harnesses: [{ harness: "cmux", pickerHidden: true, models: [{ id: "deepseek/deepseek-v4-flash" }] }] },
+  );
+  // The served catalog lists the router as its own harness (brand cmux, family cmux), after DeepSeek.
+  const served = structuredClone(BUNDLED_MODEL_CATALOG);
+  served.harnesses.push({
+    id: "cmux",
+    name: "cmux",
+    brand: "cmux",
+    families: ["cmux"],
+    modelSource: "catalog",
+    models: [{ id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", shortName: "DeepSeek V4 Flash" }],
+  } as (typeof served.harnesses)[number]);
+  const ids = buildPickerCatalog({ catalog: served, acpmux }).harnesses.map((entry) => entry.id);
+  expect(ids).not.toContain("cmux");
+  expect(ids).toContain("claude");
+});
+
+test("the feed's cmux catalog entry never shows as 'Cmux not installed' when acpmux has no cmux profile", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const acpmux = mergeModelCatalog(
+    { harnesses: { claude: { family: "claude", kind: "claude-stdio" } } },
+    { harnesses: [] },
+  );
+  const served = structuredClone(BUNDLED_MODEL_CATALOG);
+  served.harnesses.push({
+    id: "cmux",
+    name: "cmux",
+    brand: "cmux",
+    families: ["cmux"],
+    modelSource: "catalog",
+    models: [{ id: "deepseek/deepseek-v4-flash", name: "DeepSeek V4 Flash", shortName: "DeepSeek V4 Flash" }],
+  } as (typeof served.harnesses)[number]);
+  const ids = buildPickerCatalog({ catalog: served, acpmux }).harnesses.map((entry) => entry.id);
+  expect(ids).not.toContain("cmux");
+  expect(ids).toContain("claude");
+});
+
+test("an ACP harness that reported its menu lists only those catalog models; Claude Code keeps its catalog", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const codexCatalog = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "codex")!.models;
+  // Codex on a ChatGPT account reports every catalog model but one, which it refuses at start
+  // ("not supported when using Codex with a ChatGPT account").
+  const refused = codexCatalog.at(-1)!.id;
+  const reported = codexCatalog.filter((model) => model.id !== refused);
+  const claudeCatalog = BUNDLED_MODEL_CATALOG.harnesses.find((harness) => harness.id === "claude")!.models;
+  const acpmux = mergeModelCatalog(
+    { harnesses: { codex: { family: "codex" }, claude: { family: "claude", kind: "claude-stdio" } } },
+    {
+      harnesses: [
+        {
+          harness: "codex",
+          topModels: reported.map((model) => model.id),
+          models: reported.map((model) => ({ id: model.id, name: model.name, curated: true })),
+        },
+        // Claude Code reports only its newest aliases; its older catalog releases still run.
+        { harness: "claude", topModels: [claudeCatalog[0]!.id], models: [{ id: claudeCatalog[0]!.id, curated: true }] },
+      ],
+    },
+  );
+  const picker = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux });
+  const ids = (id: string) => picker.harnesses.find((harness) => harness.id === id)!.models.map((model) => model.id);
+  expect(ids("codex")).not.toContain(refused);
+  expect(ids("codex")).toEqual(expect.arrayContaining(reported.map((model) => model.id)));
+  expect(ids("claude")).toEqual(expect.arrayContaining(claudeCatalog.map((model) => model.id)));
+});
+
+test("live releases absent from the bundled catalog reach the Claude Code picker", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const live = [
+    { id: "claude-fable-5-3", name: "Fable 5.3" },
+    { id: "claude-opus-5-6", name: "Opus 5.6" },
+    { id: "claude-new-family-1", name: "New Family 1" },
+  ];
+  const acpmux = mergeModelCatalog(
+    { harnesses: [{ id: "claude", name: "Claude Code", family: "claude" }] },
+    { harnesses: [{ harness: "claude", models: live, topModels: live.map(({ id }) => id) }] },
+  );
+  const result = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux });
+  const claude = result.harnesses.find(({ id }) => id === "claude")!;
+  expect(claude.topModels).toEqual(live.map(({ id }) => id));
+  for (const model of live) expect(claude.models).toContainEqual(expect.objectContaining(model));
+});
+
+test("saved endpoints retain their own models beside the base harness", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const result = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [
+      { id: "opencode", name: "OpenCode", family: "opencode", models: [] },
+      { id: "deepseek", name: "DeepSeek", family: "opencode", endpoint: true, models: [{ id: "byo/one" }] },
+      { id: "other", name: "Other", family: "opencode", endpoint: true, models: [{ id: "byo/two" }] },
+    ],
+  });
+  expect(result.harnesses.find((entry) => entry.acpmuxHarness === "opencode")).toBeDefined();
+  expect(result.harnesses.find((entry) => entry.acpmuxHarness === "deepseek")?.models.map((model) => model.id)).toEqual(
+    ["byo/one"],
+  );
+  expect(result.harnesses.find((entry) => entry.acpmuxHarness === "other")?.models.map((model) => model.id)).toEqual([
+    "byo/two",
+  ]);
+});
+
+test("Grok, Copilot and OpenRouter have picker models without a local installation", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG, readModelCatalog } = await import("./modelCatalogData");
+  const older = structuredClone(BUNDLED_MODEL_CATALOG);
+  older.harnesses = older.harnesses.filter(({ id }) => !["github-copilot", "openrouter"].includes(id));
+  older.harnesses.find(({ id }) => id === "grok")!.models = [];
+  const catalog = readModelCatalog(older)!;
+  const picker = buildPickerCatalog({ catalog, acpmux: [] });
+  const { harnessRows } = await import("./harnesses/harnessRows");
+  const grok = harnessRows(picker, [], {}).find((row) => row.harness === "grok");
+  expect(grok?.status).toBe("notInstalled");
+  expect(grok?.install).toContain("https://x.ai/cli/unified/install.sh");
+  for (const [id, model] of [
+    ["grok", "grok-build-0.1"],
+    ["github-copilot", "github-copilot/gpt-5-mini"],
+    ["openrouter", "openrouter/openai/gpt-5.4-mini"],
+  ]) {
+    const harness = picker.harnesses.find((entry) => entry.id === id)!;
+    expect(harness.installed).toBe(false);
+    expect(harness.models.some((entry) => entry.id === model)).toBe(true);
+  }
+});
+
+test("Codex release additions stay disabled until the running provider reports them", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const model = "gpt-6.2-astra";
+  const available = { id: "gpt-6-astra", name: "Installed" };
+  const preview = { id: model, unavailable: "Included in Codex 0.171.0", codexUpdateVersion: "0.171.0" };
+  const picker = (offer?: typeof preview | { id: string }, current?: string) => {
+    const models = offer ? [available, offer] : [available];
+    const acpmux = mergeModelCatalog(
+      { harnesses: [{ id: "codex" }] },
+      {
+        harnesses: [{ harness: "codex", models, topModels: models.map((row) => row.id) }],
+      },
+    );
+    return buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux, session: { harness: "codex", model: current } })
+      .harnesses.find((h) => h.id === "codex")!
+      .models.find((m) => m.id === model);
+  };
+  expect(picker()).toBeUndefined();
+  expect(picker(preview)).toMatchObject(preview);
+  expect(picker(preview, model)?.unavailable).toBeUndefined();
+  expect(picker({ id: model })).toMatchObject({ id: model });
+  expect(picker({ id: model })?.unavailable).toBeUndefined();
+});
+
+// Antigravity is agy's own list (no catalog row adds or hides one) under the Antigravity mark,
+// while Gemini CLI and Gemini models keep the Gemini mark.
+test("the Antigravity picker shows agy's reported models with the Antigravity mark", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { agentBrand } = await import("../shared/agentBrand");
+  expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "antigravity")).toBe(false);
+  // agy 1.5.16's `session/new` model option, in its order.
+  const reported = [
+    { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+    { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+    { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)" },
+    { id: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)" },
+    { id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
+  ];
+  const acpmux = mergeModelCatalog(
+    { harnesses: [{ id: "antigravity", name: "Antigravity", icon: "antigravity" }] },
+    { harnesses: [{ harness: "antigravity", models: reported }] },
+  );
+  const agy = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux }).harnesses.find(
+    ({ id }) => id === "antigravity",
+  )!;
+  expect(agy.brand).toBe("antigravity");
+  expect(agy.models.map(({ id }) => id)).toEqual(reported.map(({ id }) => id));
+  for (const id of ["antigravity", "agy", "antigravity-acp"]) expect(agentBrand(id)).toBe("antigravity");
+  for (const id of ["gemini", "gemini-cli"]) expect(agentBrand(id)).toBe("gemini");
+});
+
+// Issue 77108: Kiro Code (kiro-cli) is a first-class harness in the model picker both before and after install.
+test("Kiro appears in the model picker with its mark, install guidance, and probed models", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { agentBrand } = await import("../shared/agentBrand");
+  const { agentDisplayName } = await import("./agents");
+  const { harnessRows, INSTALL_COMMANDS } = await import("./harnesses/harnessRows");
+
+  expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "kiro")).toBe(true);
+  expect(agentDisplayName("kiro")).toBe("Kiro");
+  expect(agentDisplayName("kiro-cli")).toBe("Kiro");
+  for (const id of ["kiro", "kiro-cli"]) expect(agentBrand(id)).toBe("kiro");
+
+  // Uninstalled: still listed in the picker with docsUrl and in-place install command.
+  const missing = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: [] });
+  const kiroMissing = missing.harnesses.find(({ id }) => id === "kiro")!;
+  expect(kiroMissing).toMatchObject({
+    id: "kiro",
+    name: "Kiro",
+    brand: "kiro",
+    installed: false,
+    docsUrl: "https://kiro.dev/docs/cli/acp/",
+  });
+  const missingRow = harnessRows(missing, [], {}).find((row) => row.harness === "kiro")!;
+  expect(missingRow.status).toBe("notInstalled");
+  expect(missingRow.install).toBe(INSTALL_COMMANDS.kiro);
+  expect(missingRow.install).toContain("https://cli.kiro.dev/install");
+
+  // Installed: shows probed models from kiro-cli acp with the Kiro mark.
+  const reported = [
+    { id: "auto", name: "Auto" },
+    { id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
+  ];
+  const acpmux = mergeModelCatalog(
+    { harnesses: [{ id: "kiro", name: "Kiro", family: "kiro", auth: { login: "kiro-cli login" } }] },
+    { harnesses: [{ harness: "kiro", models: reported }] },
+  );
+  const installed = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux });
+  const kiroInstalled = installed.harnesses.find(({ id }) => id === "kiro")!;
+  expect(kiroInstalled).toMatchObject({
+    id: "kiro",
+    name: "Kiro",
+    brand: "kiro",
+    installed: true,
+    acpmuxHarness: "kiro",
+  });
+  expect(kiroInstalled.models.map(({ id }) => id)).toEqual(["auto", "claude-sonnet-4.5"]);
 });

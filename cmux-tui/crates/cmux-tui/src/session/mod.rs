@@ -13,6 +13,11 @@ mod creation;
 mod cursor_provenance;
 mod frontend_projection;
 mod remote;
+// The scroll probe rebuilds its mirror with the app's own anchor, never a copy of it.
+#[cfg(unix)]
+pub(crate) use cmux_tui_core::scrolled_back_anchor::{
+    ScrolledBackAnchor, restore_scrolled_back_anchor, scrolled_back_anchor,
+};
 pub(crate) mod sidebar_doc;
 mod surface_handle;
 pub(crate) mod tree;
@@ -20,6 +25,7 @@ pub(crate) mod tree;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use crate::local_actor::me;
 use cmux_tui_core::resource::ResourceOperation;
@@ -165,15 +171,15 @@ fn normalize_remote_layout_undo_error(error: anyhow::Error) -> anyhow::Error {
 
 fn localized_layout_ratio_error(error: LayoutRatioError) -> anyhow::Error {
     let messages = &crate::localization::catalog().layout;
-    let message = match error {
+    anyhow::anyhow!(match error {
         LayoutRatioError::UnknownPaneSplit { pane } => messages.unknown_pane_split(pane),
         LayoutRatioError::UnknownSplit { split } => messages.unknown_split(split),
         LayoutRatioError::UnrepresentableViewportWidth { split, ratio, width } => {
             messages.unrepresentable_viewport_width(split, ratio, width)
         }
         LayoutRatioError::RowSplitCompatReadonly { .. } => messages.row_split_readonly.into(),
-    };
-    anyhow::anyhow!(message)
+        LayoutRatioError::StaleLayoutRevision { .. } => error.to_string(),
+    })
 }
 
 fn normalize_remote_split_ratio_error(
@@ -208,14 +214,13 @@ fn validate_viewport_width(width: f32) -> anyhow::Result<()> {
 
 fn localized_viewport_width_error(error: ViewportWidthError) -> anyhow::Error {
     let messages = &crate::localization::catalog().layout;
-    match error {
-        ViewportWidthError::OutOfRange { .. } => {
-            anyhow::anyhow!(messages.viewport_width_out_of_range)
-        }
+    anyhow::anyhow!(match error {
+        ViewportWidthError::OutOfRange { .. } => messages.viewport_width_out_of_range.into(),
         ViewportWidthError::PaneNotResizable { pane } => {
-            anyhow::anyhow!(messages.pane_without_resizable_column(pane))
+            messages.pane_without_resizable_column(pane)
         }
-    }
+        ViewportWidthError::StaleLayoutRevision { .. } => error.to_string(),
+    })
 }
 
 fn normalize_remote_viewport_width_error(error: anyhow::Error, pane: PaneId) -> anyhow::Error {
@@ -404,6 +409,14 @@ impl Session {
         match self {
             Session::Local(_) => None,
             Session::Remote(remote) => remote.transport_disconnect_reason(),
+        }
+    }
+
+    /// Whether the daemon detached this client on someone's request (a kick).
+    pub(crate) fn disconnected_by_peer(&self) -> bool {
+        match self {
+            Session::Local(_) => false,
+            Session::Remote(remote) => remote.disconnected_by_peer(),
         }
     }
 
@@ -993,7 +1006,7 @@ impl Session {
                     tree::tree_from_state_with_notifications(
                         state,
                         &notifications,
-                        &presentation.tab_attention,
+                        &presentation,
                         &git_branches,
                     )
                 })
@@ -1076,6 +1089,14 @@ impl Session {
         match self {
             Session::Local(_) => false,
             Session::Remote(remote) => remote.surface_overflow_retry_due(),
+        }
+    }
+
+    /// See [`RemoteSession::next_surface_overflow_retry`].
+    pub fn next_surface_overflow_retry(&self) -> Option<Instant> {
+        match self {
+            Session::Local(_) => None,
+            Session::Remote(remote) => remote.next_surface_overflow_retry(),
         }
     }
 
@@ -1670,9 +1691,10 @@ impl Session {
         }
     }
 
-    /// Whether the daemon's sidebar document is Pinned for `workspace` (a
-    /// workspace public id). `None`: no document (an older daemon or an
-    /// in-process mux) or the document does not place the workspace yet.
+    /// Whether the daemon's sidebar document has `workspace` (a workspace
+    /// public id) pinned: in Pinned, or inside its group. `None`: no document
+    /// (an older daemon or an in-process mux) or the document does not place
+    /// the workspace yet.
     pub(crate) fn sidebar_workspace_pinned(&self, workspace: &str) -> Option<bool> {
         match self {
             Session::Local(_) => None,
@@ -1696,6 +1718,24 @@ impl Session {
     pub(crate) fn tick_sidebar_doc(&self) {
         if let Session::Remote(remote) = self {
             remote.tick_sidebar_doc();
+        }
+    }
+
+    /// When the next sidebar document fallback read is due, if one is.
+    pub(crate) fn sidebar_doc_fallback_at(&self) -> Option<Instant> {
+        match self {
+            Session::Local(_) => None,
+            Session::Remote(remote) => remote.sidebar_doc_fallback_at(),
+        }
+    }
+
+    /// `wake` runs on another thread when this session changed state the
+    /// app loop reads after its idle wait without sending an event: a local
+    /// mux asked to shut down, or a sidebar document that fell back to reads.
+    pub(crate) fn set_idle_waker(&self, wake: impl Fn() + Send + Sync + 'static) {
+        match self {
+            Session::Local(mux) => mux.set_daemon_shutdown_waker(wake),
+            Session::Remote(remote) => remote.set_idle_waker(wake),
         }
     }
 

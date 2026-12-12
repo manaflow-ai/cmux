@@ -20,9 +20,11 @@ from nightly_workflow_text import expand, write_out_step_aliases
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
 NEXT_FULL_BUILD = (
-    "needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true'"
+    "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true'"
 )
 NEXT_FRESH_FULL_BUILD = f"inputs.nightly_next_unsigned_run == '' && ({NEXT_FULL_BUILD})"
+# Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
+FRESH_FULL_BUILD_IFS = (NEXT_FRESH_FULL_BUILD, f"{NEXT_FRESH_FULL_BUILD} && !env.LEFT_SLOT")
 # The preparation runs as two jobs (prepare-nightly-variant-primary and -fallback) with the
 # same steps; each step also skips when the fallback leg reuses the primary's prepared app.
 PREPARE_REUSE_GUARD = "(env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && "
@@ -40,6 +42,9 @@ def prepare_if(block: str) -> str | None:
     condition = field(block, "if")
     if condition and condition.startswith("${{ ") and condition.endswith(" }}"):
         condition = condition[4:-3]
+    # Shared with nightly-next-one, whose steps also skip once its run left the push slot (LEFT_SLOT).
+    if condition and condition.startswith("(") and condition.endswith(") && !env.LEFT_SLOT"):
+        condition = condition[1:-len(") && !env.LEFT_SLOT")]
     if condition and condition.startswith(PREPARE_REUSE_GUARD + "(") and condition.endswith(")"):
         condition = condition[len(PREPARE_REUSE_GUARD) + 1:-1]
     return condition
@@ -55,6 +60,11 @@ def step(name: str) -> str:
 def steps(name: str) -> list[str]:
     """The text of every step called `name` (dash line through the next step)."""
     text = write_out_step_aliases(expand(WORKFLOW.read_text(encoding="utf-8")))
+    # nightly-next-one runs these same steps as YAML aliases of the split jobs' (tests/test_nightly_next_one_job.py),
+    # and nightly-next-hedge (the unsigned hedge compile on the other signer Mac) and nightly-next-prebuild (#66768,
+    # the compile a pick's guest runs ahead) alias nightly-next-one's.
+    for job in ("nightly-next-one", "nightly-next-hedge", "nightly-next-prebuild", "nightly-next-build"):
+        text = re.sub(rf"^  {job}:\n.*?(?=^  [A-Za-z0-9_-]+:\n)", "", text, count=1, flags=re.MULTILINE | re.DOTALL)
     starts = [m.start() for m in re.finditer(r"^      - name: ", text, re.MULTILINE)]
     blocks = []
     for index, start in enumerate(starts):
@@ -69,9 +79,28 @@ def steps(name: str) -> list[str]:
     return blocks
 
 
+# nightly.yml writes a value it repeats once, as a YAML scalar anchor (`if: &shared-if-14 VALUE`, later
+# `if: *shared-if-14`; #73944, to stay under the workflow size limit). A step's field reads the value either way.
+SCALAR_ANCHOR = re.compile(r"^ *[A-Za-z0-9_-]+: &([A-Za-z0-9_-]+) (\S.*)$", re.MULTILINE)
+
+
+def scalar_anchors() -> dict[str, str]:
+    """Every `key: &name value` anchor in the workflow: name -> value."""
+    found = SCALAR_ANCHOR.findall(expand(WORKFLOW.read_text(encoding="utf-8")))
+    names = [name for name, _ in found]
+    assert len(names) == len(set(names)), "a scalar anchor name is defined twice"
+    return {name: value.strip() for name, value in found}
+
+
 def field(block: str, key: str) -> str | None:
     match = re.search(rf"^        {key}: (.*)$", block, re.MULTILINE)
-    return match.group(1).strip() if match else None
+    if not match:
+        return None
+    value = match.group(1).strip()
+    alias = re.fullmatch(r"\*([A-Za-z0-9_-]+)", value)
+    if alias:
+        return scalar_anchors()[alias.group(1)]
+    return re.sub(r"^&[A-Za-z0-9_-]+ ", "", value)
 
 
 def with_field(block: str, key: str) -> str | None:
@@ -82,7 +111,7 @@ def with_field(block: str, key: str) -> str | None:
 def test_source_archive_step_blocks() -> None:
     build = step("Build the cmux-next source archive")
     assert field(build, "continue-on-error") is None, "the source archive step must be blocking"
-    assert field(build, "if") == NEXT_FRESH_FULL_BUILD, field(build, "if")
+    assert field(build, "if") in FRESH_FULL_BUILD_IFS, field(build, "if")
     assert "pinned-licenses/MANIFEST.json" in build, (
         "a failed source archive step must say to pin the license in pinned-licenses/MANIFEST.json"
     )
@@ -98,10 +127,10 @@ def test_source_archive_step_blocks() -> None:
 def test_upload_and_inject_do_not_depend_on_a_soft_outcome() -> None:
     # The first try may fail softly: its retry (tests/test_nightly_artifact_uploads_retry.py) fails the job.
     upload = step("Upload the cmux-next source archive")
-    assert field(upload, "if") == NEXT_FRESH_FULL_BUILD, field(upload, "if")
+    assert field(upload, "if") in FRESH_FULL_BUILD_IFS, field(upload, "if")
     retry = step("Upload the cmux-next source archive (retry)")
     assert field(retry, "continue-on-error") is None, "a failed retry must stop the helper job"
-    assert f"({NEXT_FRESH_FULL_BUILD})" in field(retry, "if"), field(retry, "if")
+    assert any(f"({c})" in field(retry, "if") for c in FRESH_FULL_BUILD_IFS), field(retry, "if")
     for download in prepare_steps("Download the Ghostty dependency license trees (cmux-next)"):
         assert field(download, "continue-on-error") is None, "a missing license tree must stop the sign job"
         assert prepare_if(download) == NEXT_FULL_BUILD, field(download, "if")
@@ -114,7 +143,7 @@ def test_upload_and_inject_do_not_depend_on_a_soft_outcome() -> None:
 
 def test_signing_handoff_is_license_only() -> None:
     upload = step("Upload cmux-next license trees")
-    assert field(upload, "if") == NEXT_FRESH_FULL_BUILD, field(upload, "if")
+    assert field(upload, "if") in FRESH_FULL_BUILD_IFS, field(upload, "if")
     assert with_field(upload, "name") == "cmux-next-license-trees"
     assert with_field(upload, "path") == "${{ runner.temp }}/source-archive/*-licenses"
     for inject in prepare_steps("Inject the Ghostty dependency licenses (cmux-next)"):
@@ -135,7 +164,7 @@ def test_libghostty_vt_check_blocks() -> None:
     # shipped license tree; a gap stops nightly-next and the dry run.
     check = step("libghostty-vt Zig packages are covered by the notices")
     assert field(check, "continue-on-error") is None, "the libghostty-vt check must be blocking"
-    assert field(check, "if") == NEXT_FRESH_FULL_BUILD, field(check, "if")
+    assert field(check, "if") in FRESH_FULL_BUILD_IFS, field(check, "if")
     assert "check_ghostty_vt_notices.py" in check
     assert "--ghostty-revision" not in check, "cmux-next follows the gitlink"
     dry_run = (ROOT / ".github" / "workflows" / "cmux-next-source-archive.yml").read_text(encoding="utf-8")

@@ -14,6 +14,9 @@ pub(in crate::server) struct ClientRecord {
     /// Outer None is a non-Native connection; Some(None) is a Native token
     /// without an owner claim and must never fall back to request fields.
     pub(in crate::server) native_vm_kind: Option<Option<cmux_link::token::VmKind>>,
+    /// The phone the Cloud machine's cmux link admitted after its owner check and stamped on
+    /// this unix stream (`owner_phone.rs`); its Cloud mobile prompts carry it to acpmux.
+    pub(in crate::server) owner_phone: Option<String>,
     pub(in crate::server) connected_at: Instant,
     pub(in crate::server) name: Option<String>,
     pub(in crate::server) kind: Option<String>,
@@ -23,6 +26,10 @@ pub(in crate::server) struct ClientRecord {
     /// A remote device's spliced lane (`set-client-info remote:true`);
     /// sticky for the connection's life.
     pub(in crate::server) remote_device: bool,
+    /// The paired phone whose daemon lane this is: the device id of the `set-client-info` that
+    /// declared `phone-lane-v1` (the Mac's mobile host's, before any line of the phone's). Set
+    /// once, never changed (`ClientRegistry::note_phone_lane`).
+    pub(in crate::server) phone_lane: Option<String>,
     pub(in crate::server) capabilities: HashSet<String>,
     pub(in crate::server) browser_pointer_owner: Option<BrowserPointerOwner>,
     pub(in crate::server) attached: BTreeMap<SurfaceId, AttachedSurface>,

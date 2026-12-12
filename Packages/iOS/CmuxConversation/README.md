@@ -1,12 +1,18 @@
 # CmuxConversation host integration
 
+> This package lives in feat-cmux-next (`Packages/iOS/`), the only copy since
+> 2026-11-11. Change it here; the old upstream branch is frozen.
+
+
 `ConversationPresentationOptions.header` accepts a `ConversationHeaderPresentation`.
-Its default preserves the Messages header and platform-specific wash. A host can
-opt into `.system` scroll-edge treatment (iOS 26+), which combines the native soft
-edge with translucent blur material through the floating avatar/name header.
-The material fades below the name; transcript and reply content remain intact
-and can scroll underneath it. `transcriptTopSpacing` optionally controls the
-resting gap beneath the header; Chief keeps the default spacing. Before iOS 26 the existing wash remains.
+The transcript's top and bottom scroll edges are UIKit's own on iOS 26+: the floating
+avatar/name header and the composer are `UIScrollEdgeElementContainerInteraction`
+containers, and the transcript's safe area reaches the header's bottom, so the soft
+edge covers the whole header with or without a conversation background. Nothing
+draws a wash, mask or material by hand (`scripts/cmux-next/check-native-scroll-edges.py`);
+before iOS 26 the transcript simply stops under the header.
+`transcriptTopSpacing` optionally controls the resting gap beneath the header; Chief
+keeps the default spacing.
 Header controls, safe areas and keyboard layout remain owned by the package.
 
 `onHeaderInfo` replaces the name/avatar details action. `onHeaderAction` receives

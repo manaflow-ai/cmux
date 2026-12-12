@@ -1,0 +1,32 @@
+/* The chat's structure a look reshapes (chatLayout.ts; the agentPane.display.layout.* settings).
+   The page root carries one data attribute per slot that is off its default; with none set the
+   chat draws exactly as before. Every arm keeps a message's padding, line height and column share
+   (model.ts measures those), so switching a look under an open chat never re-measures a row. */
+
+/* Message box shape: a pill (a minimal chat assistant app's composer) or square and docked (a
+   dense code-first app's). Only the corner changes; the box keeps its size. */
+:root[data-chat-composer="pill"] .acpmux-composer-box,
+:root[data-chat-composer="pill"] .acpmux-asks-stack {
+  --acpmux-composer-radius: 26px;
+}
+:root[data-chat-composer="square"] .acpmux-composer-box,
+:root[data-chat-composer="square"] .acpmux-asks-stack {
+  --acpmux-composer-radius: 4px;
+}
+
+/* Chat header: quiet. The header's tools fade out until the pointer is over the header or a tool
+   has focus, so the chat reads with no chrome above it. They stay in place and clickable. */
+:root[data-chat-header="quiet"] .acpmux-header .acpmux-header-tools {
+  opacity: 0;
+  transition: opacity var(--acpmux-motion-hover, 120ms) var(--acpmux-motion-ease, ease-out);
+}
+:root[data-chat-header="quiet"] .acpmux-header:hover .acpmux-header-tools,
+:root[data-chat-header="quiet"] .acpmux-header:has(:focus-visible) .acpmux-header-tools,
+:root[data-chat-header="quiet"] .acpmux-header:has([data-popup-open]) .acpmux-header-tools {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-chat-header="quiet"] .acpmux-header .acpmux-header-tools {
+    transition: none;
+  }
+}

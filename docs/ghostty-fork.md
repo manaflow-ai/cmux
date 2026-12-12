@@ -12,6 +12,199 @@ When we change the fork, update this document and the parent submodule SHA.
 
 ## Current fork changes
 
+### A row resize keeps the end of a frame drawn below the cursor at the bottom (ghostty-next, opt-in)
+
+- Fork PR manaflow-ai/ghostty-next#103 on `eec9bac44`, merged to `release/cmux-vt-1.0.1-cell-bg` as `75b1fa096`. The
+  pin is `75b1fa096`. GhosttyNextKit `xcframework-75b1fa096ece582a98cc4e8b2dbc32beb3d8281b-apple-v6` (zip sha256 `90904c5553dd4e487d2c71a3d1885416a8b493d437bb12a3747b81d3dae38e38`, run 48308315629). New C API
+  option `GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM` (1029), `Terminal.flags.resize_anchors_frame_bottom`,
+  `PageList.Resize.anchor_frame_bottom`, default off. cmux-tui's `ghostty-vt` turns it on for every terminal (host and
+  daemon mirrors); the app's surfaces turn it on in `src/termio/Manual.zig` (`Termio.swapTerminalLocked` keeps it on a
+  terminal swap), and the reflow preview's copy takes the live terminal's value (`ReflowPreview.snapshot`).
+- What: with the option on and text on a row below the cursor row (primary screen only), fewer rows never trim the
+  first blank row below that text (`trimTrailingBlankRows` gets at most `blank - 1`), and more rows pull scrollback
+  when at most one blank row is below the text, as if the cursor were on the last row. The pull takes only rows the
+  running command drew: it stops below the last row a shell marked as its prompt (OSC 133, `frameRowsInHistory`) and
+  blank rows fill the rest. A shell prompt (blank rows below its cursor) and a frame that does not reach the bottom
+  keep the rules they had. `resize_pull_scrollback` off still keeps rows in scrollback.
+- Why: a program that draws its whole picture on the primary screen, parks the cursor above the picture's end (an
+  input line with status rows below it) and repaints only the visible rows after a resize counts on every row above
+  them being in scrollback once. The trim took the picture's blank last row, so each shrink sent one row fewer to
+  scrollback and the repaint dropped that row for good (ten single-row steps of a divider drag: ten rows). A grow
+  added blank rows below and pulled nothing, so the repaint showed rows that were still in scrollback (a pane that
+  grew 16 rows: 16 rows twice). A change of the column count still leaves rows of the old layout in scrollback: the
+  program lays its picture out again at the new width and the terminal cannot tell which old rows that replaces.
+- Why the pull stops at the prompt row: a program whose picture is taller than the old row count and shorter than
+  the new one clears the screen and paints the whole picture from the top. Rows older than the picture that came
+  back above it were erased (a recorded session, 30 -> 63 rows, a picture of about 45 rows below 100 rows of shell
+  output: 17 of those rows gone). With the bound the picture's own rows come back and the repaint finds them.
+- Limits: a row is blank when it has no text (a row with only a background color is blank). With no prompt mark
+  above the picture (a shell without OSC 133, or older output of the same command), more rows also pull rows older
+  than the picture, and the repaint described above drops them from scrollback. A terminal that cmux-tui builds
+  again from a VT replay is in that state until the shell's next prompt, because the replay carries no OSC 133
+  marks (a daemon that starts again and adopts its terminals; with a host process per terminal also the daemon's
+  mirror after a park or a reconnect, while the host keeps its marks, so the two can pull a different number of
+  rows until the next replay). The app's surface takes the daemon's screen and history check at every resize
+  (`ghostty_surface_restore_snapshot_local_history`), so a surface that disagrees gets the daemon's rows. The
+  column reflow runs before the row change, so a column change in the same resize that adds blank rows below the
+  text pulls nothing.
+- A second copy of the rule: the phone's terminal projection computes the rows a resize keeps itself
+  (`cmux-tui/crates/cmux-terminal-projection/src/resize_rows.rs`, `Shape::rows_changed`), and its parity test
+  compares that with a real resize (`cargo test -p cmux-terminal-projection --test parity`). A change of the rule
+  changes both. A pull request does not run that test (`cmux-next terminal suites` runs on the push to
+  `feat-cmux-next`), so run it before the merge of a pin move.
+- Conflict notes: `src/terminal/PageList.zig` (`resizeWithoutReflow` rows `.lt` and `.gt`, where `pull` is now a
+  row count and not a flag; `frameBlankRowsBelow` and `frameRowsInHistory` before `trimTrailingBlankRows`), `src/terminal/Terminal.zig` (`resize`, `fullReset` keeps the flag), option 1029 in
+  `src/terminal/c/terminal.zig` and `include/ghostty/vt/terminal.h`, `src/renderer/ReflowPreview.zig` (`snapshot`
+  copies the flag), `src/termio/Manual.zig` and `src/termio/Termio.zig`.
+
+### vt-1.0.1 and the cell background keys in one pin (ghostty-next, cmux #50150)
+
+- Release branch `release/cmux-vt-1.0.1-cell-bg` at `5c01c7171`: a `--no-ff` merge of `release/cmux-gi-land-1-cell-guard`
+  (`a84a1c7e4`, fork PR #93) into `release/cmux-vt-1.0.1` (`2bd5d2503`, fork PR #92). Clean merge, no conflicts. The
+  pin is `5c01c7171`. GhosttyNextKit `xcframework-5c01c7171dc2c00d486f231adda7fb5bf6e55c97-apple-v6` (zip sha256 `ead90aeb...99c686c`, run 45296449754).
+- Both entries below still describe what each side brings.
+
+### Upstream libghostty-vt vt-1.0.1 merged into the pin (ghostty-next)
+
+- Release branch `release/cmux-vt-1.0.1` at `2bd5d2503`: a merge of upstream tag `vt-1.0.1` (`108cacb17`, on
+  ghostty-org/ghostty main, 2026-11-11) into `b37a94dfe`, plus three fixups (manaflow-ai/ghostty-next#92). It brings the
+  209 upstream commits since the last sync `c7f68a7f4` (2026-11-03), `vt-1.0.0` and `vt-1.0.1` included. Base per
+  `plans/cmux-next/ghostty-next.md` section 1; sync target per `skills/cmux-ghostty` (newest upstream `vt-*` tag).
+  GhosttyNextKit `xcframework-2bd5d2503393243a2cf64b1cb21987f09d583477-apple-v6` (zip sha256 `b64cc772...efa546`, run 45009529949).
+- C API: upstream's 1.0 ABI wins where it renamed or renumbered; the fork's additions stay (1024+ option and data
+  values, Kitty replay, history digest, deferred prompt clear, deferred clipboard token). Renames cmux-tui's binding
+  follows: `GhosttyTerminalCursorStyle` and the render state's cursor visual style are `GhosttyCursorStyle`
+  (`GHOSTTY_CURSOR_STYLE_*`); `GHOSTTY_KITTY_IMAGE_DATA_*` are `GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_*` and the pixels
+  are one `GhosttyString` (`..._PIXELS`); the formatter options struct is gone (`ghostty_formatter_set` per option,
+  extras as `GHOSTTY_FORMATTER_EXTRA_*` bits); `*_setopt` are `*_set`; `GHOSTTY_SCROLL_VIEWPORT_*` are
+  `GHOSTTY_TERMINAL_SCROLL_VIEWPORT_*`; `GhosttySelection`, `GhosttyGridRef`, `GhosttyStyle`,
+  `GhosttyClipboardRead` and `GhosttyTerminalProgramStatus` have no `size` field; `GhosttyStyle` attributes are
+  `flags` bits; `GHOSTTY_TERMINAL_OPT_*` 40-48 are renumbered (upstream added `CLIPBOARD_WRITE_MAX_BYTES = 40`).
+- Prompt redraw on resize: upstream's design (prompt start tracked before the resize, `PageList.Resize.blank` keeps the
+  prompt's row count on reflow) replaces the fork's cursor-up fix on the immediate path. The deferred clear
+  (`prompt_redraw_waits_for_shell`) keeps its cursor-up in `Screen.clearPromptAtCursor`.
+- Conflict notes: the merge commit's message lists each conflict and its resolution. The next sync merges the next
+  `vt-*` tag the same way.
+
+### Explicit cell backgrounds can show the window background (ghostty-next, cmux #50576)
+
+- Release branch `release/cmux-gi-land-1-cell-guard` at `a84a1c7e4`: fork PR manaflow-ai/ghostty-next#93 on
+  `b37a94dfe`. The pin is `a84a1c7e4`. GhosttyNextKit `xcframework-a84a1c7e4f95edf682920a0782ee914531fd2a15-apple-v6`
+  (zip sha256 `12d5f79c...be46b`, run 45038230807).
+- What: `background-cells-opacity` (an alpha for every explicit cell background) and
+  `background-cells-neutral-fade` (an explicit background whose Oklab chroma differs from the theme background's by
+  under 0.03 fades to clear by its lightness distance; 0 = off). Both unset keep the old rule. The alpha is
+  `src/renderer/cell_bg_alpha.zig`, read in `generic.zig`'s `bg_alpha`. No C API change.
+- Why: Leo, 2026-11-22: the Claude Code sent-message band "doesn't show my background! it's not transparent".
+
+### A frame with no built cells draws the background only (ghostty-next, cmux f14)
+
+- Release branch `release/cmux-gi-land-1-cell-guard` at `b37a94dfe`: `c370b103a` (`release/cmux-gi-land-1`) and the
+  two commits of fork PR manaflow-ai/ghostty-next#91, red `c59eb2db0` (the seam and its tests) and fix `b37a94dfe`.
+  No merge commit. The pin is `b37a94dfe`. GhosttyNextKit
+  `xcframework-b37a94dfec401407047f34ecfbc5151be6566a56-apple-v6` (zip sha256 `d5085be1...814ed`, run 42836958007).
+  Fork PR #91 itself merged into `release/cmux-gi-land-2` as `748966825`; cmux does not pin that line (cmux #40615
+  reverted #40174).
+- What: a renderer can draw a frame between its init and its first cell build (the macOS display pass and each
+  synchronous draw). Until then `uniforms.grid_size` was `undefined` and the cell background buffer had its initial
+  1 cell, and the cell shaders read `cells[grid_pos.y * grid_size.x + grid_pos.x]` with no bounds check. So a new
+  surface could show memory that is not its own cells. `Contents.framePlan()` (`src/renderer/cell.zig`) is now the
+  one source for both facts: `drawFrame` takes the grid from the cells that the frame uploads (0 x 0 before the
+  first build), and a frame with no cells does not run the cell background pass or the cell text pass. It draws the
+  background colour or image as before. `rebuildCells` no longer writes `uniforms.grid_size`. No switch.
+- Why: cmux order f14 (a new split pane showed cells of another buffer and no prompt).
+- Tests: three "Contents frame plan: " tests in `src/renderer/cell.zig`. They test the plan, not a GPU frame: the
+  three lines in `drawFrame` that obey the plan are checked by reading.
+- Files: `src/renderer/cell.zig`, `src/renderer/generic.zig`.
+- Conflict notes: keep `uniforms.grid_size` with one writer (`drawFrame`, from `framePlan`) and keep both
+  `if (cell_plan.cell_passes)` guards when upstream changes the frame's passes. Do not put the grid write back in
+  `rebuildCells`. A bounds check in the shaders is not a replacement: the GLSL shaders use `uvec2`, where
+  `grid_size.x - 1` wraps at a 0 x 0 grid.
+
+### The embedder hears each frame the layer shows (ghostty-next)
+
+- Release branch `release/cmux-gi-present-cb-1` at `a0e665d4f` (red tests `3e874ce8c` and `6ef7ba722`), on
+  `b3a5ebfdf`. The pin is `c370b103a` on `release/cmux-gi-land-1`: the merge of `a0e665d4f` and `a0975fd8c` (the
+  section below), with no conflict. ghostty-integration step 3 (P23).
+- What: `ghostty_surface_set_present_callback(surface, cb, userdata)`. Each time a frame becomes the IOSurface layer's
+  contents (off main after the GPU thread's own transaction commits; on main for a new size, the first frame, a display
+  pass or an embedder present), `cb` gets `ghostty_surface_present_s`: the frame's pixel size, the reason
+  (`GHOSTTY_PRESENT_CONTENT` at the shown size, `GHOSTTY_PRESENT_RESIZE` for another size or the first frame), the
+  renderer's present sequence and `mach_absolute_time()`. Dropped and superseded frames are not reported. The layer
+  reads the callback under the CA lock and calls it after the unlock, so the callback may take its own locks.
+  `setSurfaceSync` now always takes the CA lock. The renderer's `prepareDeinit` removes the callback, so no frame is
+  reported after `ghostty_surface_free` returns (the embedder may free the userdata then). cmux's
+  `setContents:` swizzle (`TypingFrameProbe`) is deleted.
+- Conflict notes: `include/ghostty.h` (after `ghostty_surface_host_frame_committed`), `src/apprt/structs.zig`
+  (`PresentReason`, `Present`, `PresentCallback`), `src/apprt/embedded.zig`, `src/renderer/Metal.zig`,
+  `src/renderer/metal/IOSurfaceLayer.zig` (every contents setter, `presentReportLocked`).
+
+### Upstream scroll and resize fixes picked onto the pin (ghostty-next, GI PIN SYNC)
+
+- Release branch `release/cmux-gi-pin-sync-2` at `a0975fd8c`, on `b3a5ebfdf`: first `9ae6954e2`, the upstream tests of
+  the three resize fixes without their fixes (red), then `cherry-pick -x` of upstream ghostty-org/ghostty `5ce2325ec`,
+  `1b8b3f55b`, `321a32a42`, `96d379822` and `15a443234`. All five picked with no conflict. The test parts of the three
+  resize fixes fold into `9ae6954e2` (same bytes as upstream). The `endUpdate` fixes are byte-equal to upstream.
+- What: `src/terminal/render.zig` `RenderState.endUpdate` looks up a row's styles once per segment and walks the
+  pending runs as a shrinking slice (less work per row on every scroll frame). `src/terminal/PageList.zig` and
+  `Screen.zig`: a resize that grows rows and shrinks columns keeps the scrollback it pulled down; a shrink with no
+  scrollback clears the cursor pin's garbage flag (a Kitty image at the cursor drew nothing); the no-reflow column
+  backfill remaps tracked pins when it stops early (a viewport pin was left on a freed page). No C API change.
+- Why: plans/cmux-next/ghostty-integration.md step 2 (Lawrence m91).
+- Not done here, on purpose: the full merge of upstream main. Upstream's libghostty-vt ABI freeze after the base
+  (`657e82d1a`, `796f09a6f`, `12206bfb8`, `0b7f9c156`) replaces the formatter options struct with
+  `ghostty_formatter_set/get` and renames 28 symbols that `cmux-tui/crates/ghostty-vt` calls (formatter, cursor
+  style, Kitty image data, scroll viewport, encoder setopt). A merge with its conflicts resolved (not compiled) is
+  `17b8ed38b` on `release/cmux-gi-pin-sync-1`; it needs the cmux-tui binding migration in the same pin PR.
+- Conflict notes: the next upstream merge brings all five commits; they fold away (equal content).
+
+### One pin for the RESIZE hold and the upstream picks (ghostty-next)
+
+- Release branch `release/cmux-538a3e2e-resize-p0-22` at `b3a5ebfdf`: a `--no-ff` merge of
+  `release/cmux-538a3e2e-upstream-picks` (`8379ecc8a`) into `release/cmux-538a3e2e-resize-p0-16` (`7a372c740`). Both
+  branch from `538a3e2ef` (#86); the merge had no conflicts (the picks touch `render.zig` `RowBuilder.scan` and
+  `ref_counted_set.zig`; the hold touches `Terminal.zig`, `Termio.zig`, `stream_handler.zig`, the renderer's host frame).
+  The pin is this branch until #86, #87, #88, the P0 16 fix and #90 merge to fork `main`.
+
+### A clear does not draw the grid (ghostty-next)
+
+- Release branch `release/cmux-538a3e2e-resize-p0-16` at `7a372c740` (red test `b3cd3811c`, on `8e881185b`); the pin is
+  that branch until it and #86, #87 and #88 merge to fork `main`.
+- What: a full clear (ED 2, ED 0 from home) outside a synchronized update begins a picture and reaches only the last
+  column. The picture reaches the last row when the program prints on it or moves there, or at a read's end when the
+  grid's last two rows have text (`Terminal.programDrewBottomRows`). Other erases to the end reach both edges as before.
+  ncurses programs (htop) write their repaint after the clear in several reads; the first read's end no longer marks
+  the grid drawn.
+- Conflict notes: `src/terminal/Terminal.zig` (`eraseDisplay`, `programOutputEnd`, `ProgramRedraw.cleared`).
+
+### READY_PROGRAM means the program redrew the whole new grid (ghostty-next)
+
+- Fork PR #88 (`resize-p0-13-ready`, head `8e881185b`, stacked on #87 `2db2ea423`); the pin is the release branch
+  `release/cmux-538a3e2e-resize-p0-13` at `8e881185b` until #86, #87 and #88 merge to fork `main`.
+- What: `Terminal.program_redraw` replaces `output_since_grid_change`. A picture begins at BSU (mode 2026), a CUP home
+  (outside a synchronized update: when no picture is open, it went past the grid, or it scrolled), a full clear, or a
+  line feed with no picture open (a scrolled picture). It is whole at ESU, or at the end of a PTY read outside a
+  synchronized update, when it reached the last row and the last column (an erase to the end counts) and did not go
+  past the grid (a CUP past the grid, a print past the last column, or a line feed that scrolls the whole screen).
+  `drew_grid` then stamps `Target.program_fresh`, so `hostFrame(false)` returns `.ready_program` only for that frame.
+- Conflict notes: `src/terminal/Terminal.zig` (`program_redraw`, `programIndex` from `index()`), `src/termio/Termio.zig`
+  (end of read), `src/termio/stream_handler.zig` (BSU/ESU), `src/renderer/generic.zig`, `src/renderer/metal/Target.zig`.
+
+### Host frames say whether the program drew at their grid (ghostty-next)
+
+- Fork PR #87 (`resize-p0-12-hold`, head `2db2ea423`, stacked on #86 `538a3e2ef`); the pin is the release branch
+  `release/cmux-538a3e2e-resize-p0-12` at `2db2ea423` until #86 and #87 merge to fork `main`.
+- What: `Terminal.output_since_grid_change` (cleared by `Terminal.resize` when the grid changes, set by
+  `Termio.processOutputLocked` on parsed output); `generic.zig` stamps `Target.program_fresh` for cells built from the
+  live terminal at the frame's size after that output; `Metal.zig` `hostFrame(false)` returns `.ready_program` (C
+  `GHOSTTY_HOST_FRAME_READY_PROGRAM = 7`) for such a kept frame and `.ready` for a frame of the size only. While the
+  embedder presents host sizes, a program-fresh frame also goes through the main queue, so the embedder's pre-commit
+  observer presents it in that refresh. cmux used it for the resize hold (`TerminalFramePresenter`, RESIZE P0 12)
+  until 2026-12-07; since then no size waits for the program's redraw, and cmux presents such a frame as it does a
+  `.ready` one.
+- Conflict notes: touches `src/renderer/Metal.zig` next to #86's `hostFrameWaits`, `src/apprt/structs.zig` `HostFrame`
+  and `include/ghostty.h` `ghostty_host_frame_e`.
+
 ### Upstream terminal performance picks: style-run scan and RefCountedSet dead-ID reuse (ghostty-next)
 
 - Fork PR #90 (`lane/upstream-refcount-rowscan`, on `1740c4452`): `cherry-pick -m 1 -x` of upstream ghostty-org/ghostty

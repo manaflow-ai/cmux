@@ -44,7 +44,7 @@ final class TabDragSession: NSObject {
 
     func begin(_ start: TabDragStart, from pane: PaneController) {
         let item = Item.tab(start.tabID.rawValue)
-        let payload = TabDragPayload.tab(id: start.tabID.rawValue, sourceStripID: start.stripID)
+        let payload = TabDragPayload.tab(id: start.tabID.rawValue, sourceStripID: start.stripID, width: start.screenFrame.width)
         begin(item: item, payload: payload, frame: start.screenFrame, grabOffset: start.grabOffset, point: start.screenPoint,
               image: start.snapshot?.cgImage, onGlass: start.snapshotOnGlass, previewTab: start.tabID.rawValue, draggedCount: 1, pane: pane)
     }
@@ -72,7 +72,7 @@ final class TabDragSession: NSObject {
         let content = pane?.view.bounds ?? window?.content?.layoutView.bounds ?? .zero
         let aspect = content.width > 0 ? (content.height - Metrics.tabStripHeight) / content.width : nil
         let scale = window?.window?.backingScaleFactor ?? 2
-        let ghost = TabDragGhostPanel(tabImage: image, tabSize: frame.size, grabOffset: grabOffset, aspect: aspect, scale: scale, onGlass: onGlass)
+        let ghost = TabDragGhostPanel(tabImage: image, tabSize: frame.size, grabOffset: grabOffset, aspect: aspect, scale: scale, onGlass: onGlass, source: pane?.view.stripView, payload: payload)
         var motion = TabDragGhostMotion(rect: frame, cardness: 0, reduceMotion: !Motion.tabs.animatesMovement,
                                         rectSpring: Motion.tabs.spring(.track), morphSpring: Motion.tabs.spring(.appear))
         // The card unfolds once its content preview arrives (`loadThumbnail`).
@@ -204,6 +204,7 @@ final class TabDragSession: NSObject {
         drag.resolution = TabDragResolver.resolve(hit.winner?.proposal, insideWindow: hit.window != nil, screenPoint: point,
                                                   context: context)
         drag.outcome = drag.resolution.outcome
+        drag.haptics.update(drag.winner?.provider is LayoutTabDropTarget ? nil : TabDragHapticSlot(drag.outcome))
         TabDragOutline.update(drag) { self.adapters(for: $0, drag: drag).layout }
         present(drag)
         wake(drag)

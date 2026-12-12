@@ -48,9 +48,14 @@ extension MockAgentSession {
             part("coordinator", "0193a6f2-7c41-7e0b-9d2a-5f1e8c3b4a09"),
             part("studio-mac/codex-1", nil),
         ])])
+        // A Chief's turn sending this chat a task (acpmux `stamp_chief`): the Chief's blue bubble (CMUX-51).
+        let fromChief: JSONValue = .object(["kind": .string("session_message"), "from": .string("optchat-home-12"),
+                                            "fromName": .string("Chief"), "fromChief": .string("agent_mux")])
         for (index, (text, provenance, answer)) in [
             (report, named, "Noted: #36125 lands once its base-only reds are confirmed."),
             (digest, digested, "Taking the iOS half; the review's SHIP is at the head."),
+            ("Please rebase **#36125** on `feat-cmux-next` and post the exact-head build.", fromChief,
+             "Rebasing now; I'll post the build when it is green."),
         ].enumerated() {
             let turnID = "history-agent-\(index)"
             let at = start.addingTimeInterval(Double(index) * 120)
@@ -131,6 +136,11 @@ extension MockAgentSession {
     /// other sessions, a peer's named with its machine, one matched by topic, and one machine that did
     /// not answer (the Mac's `WhoElseCard.gallery.ts` claude state). Draws as the who-else card.
     func replayWhoElseCall() {
+        emit(.update(.toolCall(Self.whoElseCall())))
+    }
+
+    /// The who-else call ``replayWhoElseCall()`` replays (also the agent chat gallery's card).
+    static func whoElseCall() -> ACPToolCall {
         let minute = 60_000.0
         func file(_ path: String, _ edited: Bool) -> JSONValue {
             .object(["path": .string("cmux-next-ios/rust/cmux-mobile-link/src/\(path)"), "edited": .bool(edited)])
@@ -166,12 +176,12 @@ extension MockAgentSession {
             "unreached": .array([.object(["host": .string("cosmic-gray"), "error": .string("no answer in 5 s")])]),
             "lines": .array([]),
         ])
-        emit(.update(.toolCall(ACPToolCall(
+        return ACPToolCall(
             id: "h-who", title: "mcp__acpmux__who_else", kind: .other, status: .completed,
             content: [.content(.text("transport-switch (codex) edited frame.rs 4m ago"))],
             rawInput: .object(["files": .array([.string("cmux-next-ios/rust/cmux-mobile-link/src/frame.rs")]), "topic": .string("link framing")]),
             rawOutput: .object(["content": .array([.object(["type": .string("text"), "text": .string("…")])]), "structuredContent": answer])
-        ))))
+        )
     }
 
     private func emitSub(_ id: String, _ update: ACPSessionUpdate) {
@@ -188,7 +198,7 @@ extension MockAgentSession {
     }
 
     public func restore(_ checkpoint: AgentCheckpoint) async throws -> String {
-        try await sleep(.milliseconds(900))
+        try await sleep(Self.recordingWait ?? .milliseconds(900))
         checkpointLog.append(AgentCheckpoint(id: "cp-restore-\(checkpointLog.count)", title: checkpoint.title, isBeforeTurn: true, createdAt: Date(),
                                              branch: summary.branch, head: "9f2c1ab", files: checkpoint.files,
                                              caption: "Before restoring “\(checkpoint.title)”"))
@@ -230,7 +240,7 @@ extension MockAgentSession {
     }
 
     public func startHandoff(_ draft: AgentHandoffDraft) async throws -> AgentHandoffReceipt {
-        try await sleep(.milliseconds(900))
+        try await sleep(Self.recordingWait ?? .milliseconds(900))
         return AgentHandoffReceipt(targetSessionID: "s-\(draft.target.id)-1", targetName: draft.target.name)
     }
 

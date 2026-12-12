@@ -13,7 +13,6 @@ import Testing
         #expect([TurnRow]().needsWorkingIndicator)
         #expect([TurnRow.tool(call("a", .completed))].needsWorkingIndicator)
         #expect([TurnRow.toolGroup(id: "g", calls: [call("a", .completed), call("b", .failed)])].needsWorkingIndicator)
-        #expect([TurnRow.plan(id: "p", entries: [])].needsWorkingIndicator)
     }
 
     @Test func hiddenWhileTheLastRowShowsItsOwnProgress() {
@@ -81,36 +80,6 @@ extension ReplyInsteadTests {
         for _ in 0..<200 where store.queue.isEmpty { await Task.yield() }
         #expect(store.queue.map(\.text) == ["Also check the coupon"])
         #expect(store.pendingPermission != nil)
-    }
-}
-
-@Suite struct ComposerMentionTests {
-    @Test func findsTheMentionBeingTyped() {
-        #expect(ComposerMention(text: "look at @Link")?.query == "Link")
-        #expect(ComposerMention(text: "@")?.query == "")
-        #expect(ComposerMention(text: "mail me@host") == nil)
-        #expect(ComposerMention(text: "@done and more") == nil)
-        #expect(ComposerMention(text: "code `x @y") == nil)
-    }
-
-    @Test func insertsThePathLikeTheMacComposer() throws {
-        let mention = try #require(ComposerMention(text: "fix @dia"))
-        #expect(mention.inserting("Sources/LinkDialer.swift", into: "fix @dia") == "fix @Sources/LinkDialer.swift ")
-        #expect(ComposerMention.text(for: "My Docs/a.md") == "@\"My Docs/a.md\" ")
-    }
-
-    @Test func ranksNamePrefixFirstAndSkipsLinksAndAttachments() {
-        let artifacts = [
-            TerminalArtifact(reference: "Sources/Transport/LinkDialer.swift", kind: .code, order: 0),
-            TerminalArtifact(reference: "docs/dialer-notes.md", kind: .markdown, order: 1),
-            TerminalArtifact(reference: "dialer/README.md", kind: .markdown, order: 2),
-            TerminalArtifact(reference: "https://dialer.example.com", kind: .link, order: 3),
-            TerminalArtifact(reference: "Attachments/dialer.png", kind: .image, order: 4),
-        ]
-        #expect(ComposerMention.candidates("dial", in: artifacts).map(\.reference) == [
-            "docs/dialer-notes.md", "Sources/Transport/LinkDialer.swift", "dialer/README.md",
-        ])
-        #expect(ComposerMention.candidates("", in: artifacts).count == 3)
     }
 }
 

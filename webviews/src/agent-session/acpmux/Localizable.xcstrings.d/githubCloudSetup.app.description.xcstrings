@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "githubCloudSetup.app.description" : {
+      "comment" : "Agent pane: first-time Cloud GitHub setup card option 1 description (GitHubCloudSetupCard.tsx)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مقتصر على المستودعات التي تحددها فقط. الرموز قصيرة الأمد لا تصل أبداً إلى جهاز Cloud الافتراضي، وتعمل حتى عندما يكون جهاز Mac في وضع السكون."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ograničeno samo na repozitorije koje odaberete. Kratkotrajni tokeni nikad ne dodiruju Cloud VM i rade čak i kad je vaš Mac u stanju mirovanja."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begrænset til kun de repositories, du vælger. Kortlivede tokens rammer aldrig Cloud-VM'en og virker, selv når din Mac er i dvale."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf die von dir gewählten Repositories beschränkt. Kurzlebige Tokens gelangen nie auf die Cloud-VM und funktionieren auch im Ruhezustand deines Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scoped to only the repos you select. Short-lived tokens never touch the Cloud VM, and work even when your Mac is asleep."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limitado solo a los repositorios que selecciones. Los tokens de corta duración nunca llegan a la VM de Cloud y funcionan aunque tu Mac esté en reposo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limité aux dépôts que vous sélectionnez. Les jetons à courte durée de vie ne touchent jamais la VM Cloud et fonctionnent même quand votre Mac est en veille."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limitato ai soli repository che selezioni. I token di breve durata non toccano mai la VM Cloud e funzionano anche quando il Mac è in stop."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選択したリポジトリのみに制限されます。短命トークンは Cloud VM に保存されず、Mac がスリープ中でも動作します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កំណត់ត្រឹមឃ្លាំងកូដដែលអ្នកជ្រើសប៉ុណ្ណោះ។ ថូខឹនរយៈពេលខ្លីមិនដែលប៉ះ Cloud VM ទេ ហើយដំណើរការទោះបី Mac របស់អ្នកកំពុងសម្រាកក៏ដោយ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택한 저장소로만 범위가 제한됩니다. 단기 토큰은 Cloud VM에 저장되지 않으며 Mac이 잠자기 상태일 때도 작동합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Begrenset til bare de repositoriene du velger. Kortlivede tokener berører aldri Cloud-VM-en og fungerer selv når Mac-en er i dvale."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ograniczone tylko do wybranych repozytoriów. Krótkotrwałe tokeny nigdy nie trafiają na maszynę wirtualną Cloud i działają nawet gdy Mac jest uśpiony."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restrito apenas aos repositórios que você selecionar. Tokens de curta duração nunca chegam à VM do Cloud e funcionam mesmo com o Mac em repouso."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ только к выбранным репозиториям. Краткосрочные токены не попадают на Cloud VM и работают, даже когда ваш Mac спит."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "จำกัดสิทธิ์เฉพาะรีโปซิทอรีที่คุณเลือก โทเค็นอายุสั้นจะไม่ถูกเก็บบน Cloud VM และใช้งานได้แม้ Mac ของคุณจะพักเครื่องอยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca seçtiğiniz depolarla sınırlıdır. Kısa ömürlü belirteçler Cloud VM'ye hiç ulaşmaz ve Mac'iniz uyku modundayken bile çalışır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обмежено лише вибраними репозиторіями. Короткочасні токени ніколи не потрапляють на Cloud VM і працюють навіть тоді, коли ваш Mac спить."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ giới hạn trong các kho lưu trữ bạn chọn. Token ngắn hạn không bao giờ chạm tới Cloud VM và hoạt động ngay cả khi Mac đang ngủ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅限你选择的仓库。短期令牌不会接触 Cloud VM，即使 Mac 处于睡眠状态也能正常工作。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅限你選擇的儲存庫。短期權杖不會接觸 Cloud VM，即使 Mac 處於睡眠狀態也能正常運作。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

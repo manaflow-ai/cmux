@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""The nightly-next track builds, notarizes and publishes only the arm64 variant.
+"""The nightly-next track builds thin arm64 and optional x86_64 variants.
 
 Two nightly-next runs in a row (37648507383, 37667249069) lost all three DMG
-notarizations to Apple's queue. Leo's call: nightly-next ships arm64 only, so
-each build waits on one notarization. Main's nightly keeps arm64, x86_64 and
-universal, and nightly-next leaves its x86_64, universal and legacy feeds on
-their last build (an Intel Mac must never be offered an arm64-only app).
+notarizations to Apple's queue. Intel is optional there, so a failed Intel leg
+never holds the arm64 publish. Main's nightly remains arm64-only, while RC
+keeps universal and thin variants.
 """
 
 import json
@@ -18,11 +17,11 @@ import sys
 from pathlib import Path
 
 from test_ci_nightly_push_throttle import NEXT_ENV, run_decide
-from nightly_workflow_text import nightly_text
+from nightly_workflow_text import nightly_text, write_out_step_aliases
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "nightly.yml"
-TEXT = nightly_text()
+TEXT = write_out_step_aliases(nightly_text())
 FOUR = ["appcast-arm64.xml", "appcast-x86_64.xml", "appcast-universal.xml", "appcast.xml"]
 
 
@@ -34,31 +33,88 @@ def step(name):
 
 failures = []
 
-# decide: one variant and one feed on nightly-next, three and four elsewhere.
+# decide: nightly-next ships thin arm64 + x86_64, with x86_64 optional;
+# main stays arm64-only; rc/* (non-fast) builds universal + arm64 + x86_64.
 decide = TEXT[TEXT.index("  decide:\n"):TEXT.index("\n  promote-nightly-next:\n")]
-variants = re.search(r"const variants = (.+);", decide)
-if not variants or "nightly-next" not in variants.group(1) or "['arm64', 'x86_64', 'universal']" not in variants.group(1):
-    failures.append("decide must build only ['arm64'] on the nightly-next track and keep three variants elsewhere")
+if "const variants = fastBuild" not in decide or "const optionalVariants" not in decide:
+    failures.append("decide must expose track-aware variants and optional nightly-next Intel")
 if "core.setOutput('feeds'" not in decide or "feeds: ${{ steps.decide.outputs.feeds }}" not in TEXT:
     failures.append("decide must output the feeds this track publishes")
 if decide.index("const track =") > decide.index("const variants ="):
     failures.append("decide must choose the variants after it knows the track")
 
-# publish: every feed list comes from decide, so nightly-next never touches the
-# x86_64, universal or legacy feeds and main's list is unchanged.
+# publish: every feed list comes from the chosen variants, so a failed optional
+# Intel leg leaves its previous feed and assets untouched.
 for name in ("Guard nightly-next publication", "Upload nightly-next appcasts to R2", "Upload nightly appcasts to R2"):
     body = step(name)
     if "appcast-x86_64.xml" in body or "$NIGHTLY_FEEDS" not in body:
-        failures.append(f"{name!r} must loop over $NIGHTLY_FEEDS, not a fixed list")
+        failures.append(f"{name!r} must loop over the selected feed list")
 publish = step("Publish nightly release assets")
-if "nightly-next" not in publish or "x86_64" not in publish:
-    failures.append("'Publish nightly release assets' must publish only arm64 on nightly-next and all variants elsewhere")
+if "NIGHTLY_PUBLISH_VARIANTS" not in publish or "NIGHTLY_FEEDS" not in publish:
+    failures.append("'Publish nightly release assets' must publish the selected variants and feeds")
 assemble = step("Assemble legacy nightly names")
-if "nightly-next" not in assemble:
-    failures.append("'Assemble legacy nightly names' must skip the universal legacy names on nightly-next")
+assemble_script = (Path(__file__).resolve().parents[1] / "scripts/ci/nightly-steps/publish-assemble-legacy-names.sh")
+if "publish-assemble-legacy-names.sh" in assemble:
+    assemble += assemble_script.read_text()
+if "NIGHTLY_PUBLISH_VARIANTS" not in assemble or "NIGHTLY_FEEDS" not in assemble:
+    failures.append("'Assemble legacy nightly names' must check the selected variants and feeds")
 notes = step("Prepare nightly release notes and appcast summaries")
 if "--feeds" not in notes or "$NIGHTLY_FEEDS" not in notes:
     failures.append("the release notes step must pass --feeds $NIGHTLY_FEEDS")
+
+if "cmux-nightly-signed-verified-*" not in TEXT or "signed-verified/signed-verified-${NIGHTLY_VARIANT}" not in TEXT:
+    failures.append("the publish job must consume per-variant signed verification receipts")
+
+
+def run_choose(variants, optional, source, files, build="123"):
+    """Execute the variant chooser against a fixture publication directory."""
+    body = step("Choose variants that passed this run")
+    script = textwrap.dedent(body.split("        run: |\n", 1)[1])
+    with tempfile.TemporaryDirectory(prefix="nightly-choose-") as directory:
+        root = Path(directory)
+        for name, value in files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value)
+        env = {
+            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+            "VARIANTS": json.dumps(variants),
+            "OPTIONAL_VARIANTS": optional,
+            "SOURCE": source,
+            "NIGHTLY_FEEDS": "appcast-arm64.xml appcast-x86_64.xml",
+            "NIGHTLY_BUILD": build,
+            "CHANNEL_DMG_PREFIX": "p",
+            "GITHUB_ENV": str(root / "env"),
+            "GITHUB_OUTPUT": str(root / "out"),
+        }
+        subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
+                       capture_output=True, text=True, check=True)
+        output_env = dict(line.split("=", 1) for line in (root / "env").read_text().splitlines())
+        left = sorted(str(path.relative_to(root)) for path in root.glob("nightly-out/*"))
+        return output_env["NIGHTLY_PUBLISH_VARIANTS"], output_env["NIGHTLY_PUBLISH_FEEDS"], left
+
+
+both = {f"nightly-out/{name}": "x" for name in (
+    "p-arm64-123.dmg", "p-arm64.dmg", "appcast-arm64.xml",
+    "p-x86_64-123.dmg", "p-x86_64.dmg", "p-x86_64-123.delta",
+    "appcast-x86_64.xml")}
+passed = {**both, "tested/tested-x86_64.sha256": "d",
+          "signed-verified/signed-verified-x86_64": "123\n"}
+cases = {
+    "x86_64 passed every leg": (passed, "own", "arm64 x86_64", "appcast-arm64.xml appcast-x86_64.xml", False),
+    "x86_64 final DMG not verified": ({k: v for k, v in passed.items() if not k.startswith("tested/")}, "own", "arm64", "appcast-arm64.xml", True),
+    "x86_64 signed app not verified": ({k: v for k, v in passed.items() if not k.startswith("signed-verified/")}, "own", "arm64", "appcast-arm64.xml", True),
+    "x86_64 record from another build": ({**passed, "signed-verified/signed-verified-x86_64": "122\n"}, "own", "arm64", "appcast-arm64.xml", True),
+    "recovered build": (passed, "recovered", "arm64", "appcast-arm64.xml", True),
+}
+for label, (files, source, want_variants, want_feeds, removed_intel) in cases.items():
+    got_variants, got_feeds, left = run_choose(["arm64", "x86_64"], "x86_64", source, files)
+    if got_variants != want_variants or got_feeds != want_feeds or (removed_intel and any("x86_64" in name for name in left)):
+        failures.append(f"choose variants {label}: got {got_variants!r} {got_feeds!r} {left}")
+main_variants, _, _ = run_choose(["arm64", "x86_64", "universal"], "", "own", {"nightly-out/p-arm64.dmg": "x"})
+if main_variants != "arm64 x86_64 universal":
+    failures.append(f"required variants must remain publishable, got {main_variants!r}")
+
 for name in ("Publish verified nightly release metadata", "Record verified nightly publication"):
     if "x86_64.dmg" in step(name):
         failures.append(f"{name!r} must take its download list from the notes step, which knows the track")
@@ -70,7 +126,7 @@ def job(name):
 
 
 # The resolved cmux-tui publication includes a checksum-verified acpmux
-# companion. Fetch it before the app job's acpmux step so the existing
+# companion. Fetch it before the app job's acpmux start step so the existing
 # commit-addressed helper cache can reuse it instead of starting Cargo.
 app_job = job("build-nightly-app")
 try:
@@ -78,13 +134,13 @@ try:
 except ValueError:
     tree_fetch_at = -1
 try:
-    acpmux_at = app_job.index("      - name: Build in-tree acpmux for the compilation cache\n")
+    acpmux_at = app_job.index("      - name: Start building in-tree acpmux for the compilation cache\n")
 except ValueError:
     acpmux_at = -1
 if tree_fetch_at < 0:
     failures.append("build-nightly-app must fetch resolved cmux-tui tree companions")
 elif acpmux_at < 0 or tree_fetch_at > acpmux_at:
-    failures.append("resolved cmux-tui tree companions must be fetched before the acpmux cache step")
+    failures.append("resolved cmux-tui tree companions must be fetched before the acpmux start step")
 else:
     fetch_end = app_job.find("\n      - name:", tree_fetch_at + 10)
     fetch_step = app_job[tree_fetch_at:fetch_end if fetch_end >= 0 else None]
@@ -101,8 +157,11 @@ else:
         failures.append("resolved tree companion fetch must hand its verified acpmux path to the app build")
 
 build_step = app_job[acpmux_at:]
-if "Reusing the attested same-tree acpmux companion" not in build_step or "CMUX_NEXT_ACPMUX_BIN:-" not in build_step:
+acpmux_script = (ROOT / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").read_text()
+if "Reusing the attested same-tree acpmux companion" not in acpmux_script or "CMUX_NEXT_ACPMUX_BIN:-" not in acpmux_script:
     failures.append("acpmux build step must reuse a verified companion before its Cargo fallback")
+if "app-build-in-tree-acpmux.sh start" not in build_step or "app-build-in-tree-acpmux.sh join" not in app_job:
+    failures.append("acpmux must start in the background and join before the Release build")
 
 
 def build_env(body, outputs):
@@ -128,6 +187,7 @@ def compile_commands(outputs):
             "bin/python3": 'case "${1:-}" in scripts/ci/nightly_build_state.py) exit 0;; scripts/ci/run-with-helper-prebuild.py) script="$1"; shift; exec "$script" "$@";; --) shift; exec "$@";; *) exec /usr/bin/python3 "$@";; esac',
             "bin/xcodebuild": 'printf "%s\\n" "$@" > "$CAPTURE/app"',
             "bin/lipo": 'exit 0',
+            "bin/git": 'if [ "${1:-}" = rev-parse ]; then echo test-head; else exit 0; fi',
             "bin/rustup": 'exit 0',
             "scripts/ci/run-xcodebuild-with-diagnostics.sh": 'shift; exec "$@"',
             "scripts/ci/run-with-helper-prebuild.py": 'while [ "${1:-}" != -- ]; do shift; done; shift; exec "$@"',
@@ -147,22 +207,38 @@ def compile_commands(outputs):
         (root / "cmux-tui/rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n')
         (root / "cmux-next-ios/rust").mkdir(parents=True)
         (root / "scripts/ci/background_build.py").write_text((ROOT / "scripts/ci/background_build.py").read_text())
+        (root / "scripts/ci/nightly-steps").mkdir(parents=True, exist_ok=True)
+        (root / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").write_text(
+            (ROOT / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").read_text())
+        (root / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").chmod(0o755)
         (root / "scripts/lib").mkdir(parents=True)
         (root / "scripts/lib/rust-targets.sh").write_text((ROOT / "scripts/lib/rust-targets.sh").read_text())
         # The Release step sources the shared cache-failure classifier (#30107).
         (root / "scripts/cmux-next/lib").mkdir(parents=True)
         (root / "scripts/cmux-next/lib/compilation-cache.sh").write_text(
             (ROOT / "scripts/cmux-next/lib/compilation-cache.sh").read_text())
+        # And the Release Swift optimization settings (-Osize, hot targets at -O).
+        (root / "scripts/cmux-next/lib/swift-size-opt.sh").write_text(
+            (ROOT / "scripts/cmux-next/lib/swift-size-opt.sh").read_text())
         # It also sources the per-Mac build root (#32514). With no BUILD_TRACK here the script keeps
         # the slot's own tree, so xcodebuild still runs in this recorder root.
-        (root / "scripts/ci/nightly-steps").mkdir(parents=True)
+        (root / "scripts/ci/nightly-steps").mkdir(parents=True, exist_ok=True)
         (root / "scripts/ci/nightly-steps/app-host-build-root.sh").write_text(
             (ROOT / "scripts/ci/nightly-steps/app-host-build-root.sh").read_text())
+        # And the SourcePackages preflight; with no .spm-cache in this root it resolves nothing.
+        (root / "scripts/ci/spm_artifact_preflight.py").write_text(
+            (ROOT / "scripts/ci/spm_artifact_preflight.py").read_text())
+        # The Release step sources the direct-route helper (github-egress-direct.sh): a no-op here, nothing is fetched.
+        (root / "scripts/ci/github-egress-direct.sh").write_text(
+            "github_egress_probe() { :; }\ngithub_egress_retry_direct() { return 1; }\n")
+        # And the fleet's compilation-cache settings: one harmless setting so macOS bash 3.2 set -u keeps the array non-empty.
+        (root / "scripts/ci/fleet-compilation-cache.sh").write_text("echo COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES\n")
         capture = root / "capture"
         capture.mkdir()
         steps = (
             ("build-nightly-ghostty-cli-helper", "Build Ghostty CLI helper"),
-            ("build-nightly-app", "Build in-tree acpmux for the compilation cache"),
+            ("build-nightly-app", "Start building in-tree acpmux for the compilation cache"),
+            ("build-nightly-app", "Finish building in-tree acpmux for the compilation cache"),
             ("build-nightly-app", "Build the OptChat Chief (cmux-next)"),
             ("build-nightly-app", "Build the cmux-next iPhone host (cmux-mobile-host)"),
             ("build-nightly-app", "Build nightly app (Release)"),
@@ -172,19 +248,25 @@ def compile_commands(outputs):
             start = body.index(f"      - name: {name}\n")
             next_step = body.find("\n      - name:", start + 10)
             body_step = body[start:] if next_step < 0 else body[start:next_step]
-            script = textwrap.dedent(body_step.split("        run: |\n", 1)[1])
+            if "        run: |\n" in body_step:
+                script = textwrap.dedent(body_step.split("        run: |\n", 1)[1])
+            else:
+                script = body_step.split("        run: ", 1)[1].strip()
             env = {**os.environ, **build_env(body.split("    steps:", 1)[0], outputs),
                    **build_env(body_step, outputs),
                    "PATH": str(root / "bin") + ":/usr/bin:/bin",
                    "CAPTURE": str(capture), "RUNNER_TEMP": str(root),
-                   "GITHUB_ENV": str(root / "github-env"), "CHANNEL_ICON_NAME": "AppIcon-Nightly",
+                   "GITHUB_ENV": str(root / "github-env"), "GITHUB_STEP_SUMMARY": str(root / "summary"),
+                   "CHANNEL_ICON_NAME": "AppIcon-Nightly",
+                   "DECIDE_COLD_CACHE_DISABLE": "",  # needs.decide.outputs.cold_cache: not a cold measurement run
                    "IMPORT_VARIANT": "full", "SWIFT_IMPORT_FLAGS": "", "EMPTY_BROWSER_SOURCES": "false"}
             subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env,
                            capture_output=True, text=True, check=True)
             if "background_build.py start" in script:
+                name = "acpmux" if "acpmux" in script else ("mobile-host" if "build-mobile-host.sh" in script else "optchat-chief")
                 subprocess.run(["/usr/bin/python3", "scripts/ci/background_build.py", "join", "--state",
                                 str(root / "nightly-helper-builds"),
-                                "mobile-host" if "build-mobile-host.sh" in script else "optchat-chief"],
+                                name],
                                cwd=root, env=env, capture_output=True, text=True, check=True)
         return {path.name: path.read_text() for path in capture.iterdir()}
 
@@ -193,9 +275,19 @@ def compile_commands(outputs):
 # paid for both Swift whole-module compiles and universal embedded helpers.
 # Execute its commands with recorders so this catches the actual requested
 # architectures without building on a developer Mac.
-for ref, fast in (("nightly-next", False), ("main", False), ("rc/v1.2.3", False), ("main", True)):
+for ref, fast in (("nightly-next", False), ("main", False), ("rc/v2.0.0", False), ("rc/v2.0.0", True), ("main", True)):
     outputs = run_decide(event="workflow_dispatch", ref=f"refs/heads/{ref}",
                          extra_env={**NEXT_ENV, "FAST_BUILD": str(fast).lower()})["outputs"]
+    want_variants = (["universal", "arm64", "x86_64"] if ref.startswith("rc/") and not fast
+                     else ["arm64", "x86_64"] if ref == "nightly-next" and not fast
+                     else ["arm64"])
+    want_feeds = ("appcast-arm64.xml appcast-x86_64.xml appcast.xml" if ref.startswith("rc/") and not fast
+                  else "appcast-arm64.xml appcast-x86_64.xml" if ref == "nightly-next" and not fast
+                  else "appcast-arm64.xml")
+    if json.loads(outputs["variants"]) != want_variants:
+        failures.append(f"{ref} fast={fast}: variants={outputs['variants']!r}, expected {want_variants!r}")
+    if outputs["feeds"] != want_feeds:
+        failures.append(f"{ref} fast={fast}: feeds={outputs['feeds']!r}, expected {want_feeds!r}")
     arm64_only = json.loads(outputs["variants"]) == ["arm64"]
     commands = compile_commands(outputs)
     expected = "arm64" if arm64_only else "arm64 x86_64"
@@ -209,7 +301,8 @@ for ref, fast in (("nightly-next", False), ("main", False), ("rc/v1.2.3", False)
         failures.append(f"{ref} fast={fast}: Ghostty CLI helper does not follow the publish architectures")
 
 
-if failures:
-    print("FAIL: nightly-next arm64 only\n  " + "\n  ".join(failures))
-    sys.exit(1)
-print("PASS: nightly-next arm64 only")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if failures:
+        print("FAIL: nightly-next arm64 only\n  " + "\n  ".join(failures))
+        sys.exit(1)
+    print("PASS: nightly-next arm64 only")

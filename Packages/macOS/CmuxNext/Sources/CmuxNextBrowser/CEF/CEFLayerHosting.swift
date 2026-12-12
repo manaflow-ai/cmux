@@ -28,8 +28,7 @@ import CmuxNextWakeups
 ///
 /// Tests drive it through ``Fork`` and the `schedule` seam, without Chromium.
 final class CEFLayerHosting {
-    /// The fork's layer hosting call: a seam, so tests run this state machine
-    /// without Chromium.
+    /// The fork's layer hosting call: a seam, so tests run this state machine without Chromium.
     struct Fork {
         /// `cmux_shim_browser_set_layer_hosting`: the page window's context
         /// id (> 0) for `enabled`, 0 when off or refused.
@@ -44,13 +43,22 @@ final class CEFLayerHosting {
         /// and turns headless (`enabled`), or comes back as a child window. True when the fork took it. Nil below
         /// API 30.
         let setDetachedHosting: ((_ browser: Int32, _ enabled: Bool) -> Bool)?
+        /// `cmux_shim_browser_resize_fence` (fork API 32, window frame sync): hands the page's compositor a send right
+        /// of this window's Core Animation fence (``CEFResizeFence``) for its first frame at its new size, with the
+        /// GPU's deadline in ms. True when the fork took it; `done(presented)` then runs once on the main thread. Nil
+        /// below ``resizeFenceForkAPI``.
+        let resizeFence: ((_ browser: Int32, _ port: mach_port_t, _ timeoutMs: Int32,
+                           _ done: @escaping @MainActor (Bool) -> Void) -> Bool)?
 
         init(setLayerHosting: @escaping (_ browser: Int32, _ enabled: Bool) -> UInt32,
              setResizeSync: ((_ browser: Int32, _ timeoutMs: Int32) -> Bool)? = nil,
-             setDetachedHosting: ((_ browser: Int32, _ enabled: Bool) -> Bool)? = nil) {
+             setDetachedHosting: ((_ browser: Int32, _ enabled: Bool) -> Bool)? = nil,
+             resizeFence: ((_ browser: Int32, _ port: mach_port_t, _ timeoutMs: Int32,
+                            _ done: @escaping @MainActor (Bool) -> Void) -> Bool)? = nil) {
             self.setLayerHosting = setLayerHosting
             self.setResizeSync = setResizeSync
             self.setDetachedHosting = setDetachedHosting
+            self.resizeFence = resizeFence
         }
 
         /// The shim's call; nil without a shim or below fork API 26, where
@@ -62,13 +70,23 @@ final class CEFLayerHosting {
                 ? { browser, timeout in shim.browserSetResizeSync(browser, timeout) == 1 } : nil
             setDetachedHosting = apiVersion >= CEFLayerHosting.detachedForkAPI
                 ? shim.browserSetDetachedHosting.map { call in { browser, enabled in call(browser, enabled ? 1 : 0) == 1 } } : nil
+            resizeFence = apiVersion >= CEFLayerHosting.resizeFenceForkAPI && CEFLayerHosting.resizeFenceAllowed
+                ? shim.browserResizeFence.map { call in
+                    { browser, port, timeout, done in
+                        let box = Unmanaged.passRetained(CEFResizeFenceDone(done))
+                        guard call(browser, port, timeout, cefResizeFenceDone, box.toOpaque()) == 1 else {
+                            box.release()
+                            return false
+                        }
+                        return true
+                    }
+                } : nil
         }
     }
 
     private enum Pending: Equatable {
         case none
-        /// A request runs at the end of this run-loop turn (`retry`: it is
-        /// the one retry after a refusal).
+        /// A request runs at the end of this run-loop turn (`retry`: it is the one retry after a refusal).
         case scheduled(retry: Bool)
         /// The fork refused; the tracker's next read schedules the retry.
         case armed
@@ -80,16 +98,41 @@ final class CEFLayerHosting {
     static let resizeSyncForkAPI: Int32 = 27
     /// The first fork API with `cmux_browser_set_detached_hosting`.
     static let detachedForkAPI: Int32 = 30
+    /// The first fork version with `cmux_browser_resize_fence` (API 32) on the Chromium 157 line: version 33 shipped
+    /// there without 32, so a check for 32 would pass an engine that lacks it (the fork's CMUX-API.md).
+    static let resizeFenceForkAPI: Int32 = 34
+    /// Off: no resize waits on a page (``ResizeNeverWaitsTests``); `CMUX_CEF_RESIZE_FENCE=1` is a measured arm.
+    nonisolated static let resizeFenceAllowed = resizeFenceOn(in: ProcessInfo.processInfo.environment)
+    /// The GPU's deadline for a page's frame at its new size, in ms (`CMUX_CEF_RESIZE_FENCE_MS`); 0 takes one refresh of
+    /// the fastest display, at least 8 ms. The window's commit waits in the render server at most this and one refresh
+    /// more, and the next step's drawing waits on the main thread for it (`CABackingStoreSynchronize`): why it is off.
+    /// `CMUX_CEF_LIVE_RESIZE_SYNC_MS` / `CMUX_CEF_DRAG_RESIZE_SYNC_MS`: how long a page waits for its frame at the new
+    /// size in a window's live resize / a divider drag (an A/B on one build; 0, the default, never waits).
+    nonisolated static let liveResizeSyncOverrideMs = Int32(ProcessInfo.processInfo.environment["CMUX_CEF_LIVE_RESIZE_SYNC_MS"] ?? "") ?? 0
+    nonisolated static let dragResizeSyncOverrideMs = Int32(ProcessInfo.processInfo.environment["CMUX_CEF_DRAG_RESIZE_SYNC_MS"] ?? "") ?? 0
+    nonisolated static let resizeFenceTimeoutOverrideMs = Int32(ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_FENCE_MS"] ?? "") ?? 0
+    /// `CMUX_CEF_DRAG_KEEP_ATTACHED=1` keeps a hosted page attached through a pane motion (a divider drag), so the
+    /// page follows its pane every frame instead of freezing detached and jumping once at the landing (an A/B on one
+    /// build for split_scale divider_drag; off, the default, detaches as before). A window's live resize still detaches.
+    nonisolated static let dragKeepsAttached = ProcessInfo.processInfo.environment["CMUX_CEF_DRAG_KEEP_ATTACHED"] == "1"
+
+    /// `CMUX_CEF_RESIZE_SYNC_REAPPLY=1` (default off, instant-splits close_* stall): re-send the pre-commit
+    /// resize-sync deadline when the window's browser set changes or a commit resize becomes owed, instead of
+    /// only when the deadline value changes, so a surviving sibling does not sit out Chromium's 500 ms wait.
+    nonisolated static let resizeSyncReapply = ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_SYNC_REAPPLY"] == "1"
 
     weak var view: NSView?
-    /// The page's pixels in this window's layer tree; nil while the page
-    /// draws in its own window.
+    /// The page's pixels in this window's layer tree; nil while the page draws in its own window.
     private(set) var page: CEFHostedPageView?
     /// Where the page window has a hole in the web contents (`CEFTab.applyOcclusion`): the New Tab page, a blank page.
     /// The hosted page shows no pixels there either, as the page window does not (cmux-ad m37: with layer hosting the
     /// New Tab page showed Chromium's opaque page color instead of the window backdrop).
     var pageHole: CEFPageHole = .none {
-        didSet { if pageHole != oldValue { page?.hole = pageHole } }
+        didSet {
+            guard pageHole != oldValue else { return }
+            page?.hole = pageHole
+            (view as? CEFHostView)?.inTree.container?.hole = pageHole
+        }
     }
     /// Requests the fork refused, or hosted contexts no `CALayerHost` could
     /// show (`CEFTrackerStats.hostingRefused` sums every view).
@@ -101,7 +144,11 @@ final class CEFLayerHosting {
     private var fork: Fork?
     private var pending = Pending.none
     private let isEnabled: () -> Bool
-    private let schedule: Scheduler
+    /// Runs a block at the end of this run-loop turn (``atEndOfTurn(_:)``); a test sets its own on a host view's hosting
+    /// (`CEFHostView.layerHosting`) before the page window is created, and runs the blocks when it chooses.
+    var schedule: Scheduler
+    /// This turn's window fences (``CEFRuntime/resizeFences``) and whether resizes join them (``resizeFenceAllowed``).
+    private let resizeFences: CEFResizeFences, joinsFences: Bool
     private let makePage: (CGRect) -> CEFHostedPageView
     private let resizeDeadlineMs: () -> Int32
     private let liveResizeDeadlineMs: () -> Int32
@@ -110,18 +157,34 @@ final class CEFLayerHosting {
     /// The resize deadline the fork has for this page window: 0, the fork's default, until
     /// ``syncDeadline()`` gives another.
     private var appliedDeadlineMs: Int32 = 0
-    /// The window is in a live resize (``windowLiveResize(active:)``).
+    /// The window is in a live resize (``windowLiveResize(active:byPerson:)``).
     private var inLiveResize = false
+    /// A person drives the live resize (``windowLiveResize(active:byPerson:)``); true outside one.
+    private var liveResizeByPerson = true
     /// Tab containers that told a resize-sync drag of the view's pane and have not told its end
     /// (``paneResizeDrag(active:)``): every tab of a pane shares this page window.
     private(set) var paneDragHolders = 0
+    /// The page missed its frame at a new size in this drag (its fence's `done(false)`): it joins no more fences until
+    /// the drag ends (``pageViewResized()``): a page that cannot keep up would otherwise hold every app frame of the
+    /// drag for up to its deadline (Leo, 2026-11-18, of a drag beside a long chat: "we SLOW :(").
+    private(set) var fenceMissedInDrag = false
     /// A person drags the view's pane in resize sync.
     var inPaneDrag: Bool { paneDragHolders > 0 }
+    /// A layout change that shows in one commit (a split, a close, a zoom, an unzoom) resizes the view next
+    /// (``paneCommitWillResize(_:)``): with the fence on, the resize that shows it joins the window's fence. It stays
+    /// to the end of the turn of that resize, so each resize of the view in the commit's turn joins.
+    private(set) var commitResizeOwed = false
+    /// The end of the turn that took ``commitResizeOwed`` is asked for.
+    private var commitResizeEnds = false
+    /// How many of the fastest display's refreshes the GPU may take for the page's frame at a pane commit's size: the
+    /// commit's own bound (three refreshes of wait and the one that shows it, `ScreenContentView.commitBound`). The
+    /// page relays out once at a size it never had (AWS's console: 2 to 4 refreshes), not a few points more as in a drag.
+    static let commitFenceRefreshes = 4.0
 
     /// Runs a block later on the main actor.
     typealias Scheduler = (_ block: @escaping @MainActor @Sendable () -> Void) -> Void
     /// Runs a block after this run-loop pass's frame commit (``AfterFrameCommit``); tests run it when they choose.
-    private let afterCommit: Scheduler
+    let afterCommit: Scheduler
     /// Runs a block once the window's next display frame came (a ``FrameClient`` tick on the view's window), after
     /// that pass's commit; nil uses the view's ``FrameScheduler``. Tests run it when they choose.
     private let afterFrameShown: Scheduler?
@@ -152,16 +215,20 @@ final class CEFLayerHosting {
     ///   - resizeDeadlineMs: the upper bound of a hosted page's resize wait; 0 (never) by default.
     ///   - refreshIntervals: the shortest frame interval of each display, which cap the wait
     ///     (``CEFResizeSyncDeadline``); tests pass fixed rates.
+    ///   - resizeFences: the process's open window fences (``CEFRuntime/resizeFences``) by default.
+    ///   - joinsFences: whether resizes join them; ``resizeFenceAllowed`` (off) by default; fence tests pass true.
     init(isEnabled: @escaping () -> Bool = { true },
          schedule: @escaping Scheduler = { CEFLayerHosting.atEndOfTurn($0) },
          makePage: @escaping (CGRect) -> CEFHostedPageView = { CEFHostedPageView(frame: $0) },
          resizeDeadlineMs: @escaping () -> Int32 = { 0 },
-         liveResizeDeadlineMs: @escaping () -> Int32 = { 0 },
-         dragResizeDeadlineMs: @escaping () -> Int32 = { 0 },
+         liveResizeDeadlineMs: @escaping () -> Int32 = { CEFLayerHosting.liveResizeSyncOverrideMs },
+         dragResizeDeadlineMs: @escaping () -> Int32 = { CEFLayerHosting.dragResizeSyncOverrideMs },
          refreshIntervals: @escaping () -> [Double] = { NSScreen.screens.map(\.minimumRefreshInterval) },
          holdsFocus: (() -> Bool)? = nil,
          afterCommit: @escaping Scheduler = { AfterFrameCommit().run($0) },
-         afterFrameShown: Scheduler? = nil) {
+         afterFrameShown: Scheduler? = nil,
+         resizeFences: CEFResizeFences? = nil, joinsFences: Bool = CEFLayerHosting.resizeFenceAllowed) {
+        (self.resizeFences, self.joinsFences) = (resizeFences ?? CEFRuntime.shared.resizeFences, joinsFences)
         self.holdsFocus = holdsFocus ?? { false }
         self.afterCommit = afterCommit
         self.afterFrameShown = afterFrameShown
@@ -178,9 +245,8 @@ final class CEFLayerHosting {
     /// Whether a refused request waits for the tracker's next read.
     var isRetryArmed: Bool { pending == .armed }
 
-    /// A new page window over the view (a pane's Chromium window, or a docked
-    /// DevTools): the old window's context went with it. Called inside
-    /// Chromium's creation stack, so the request waits for the end of the turn.
+    /// A new page window over the view (a pane's Chromium window, or a docked DevTools): the old window's context went
+    /// with it. Called inside Chromium's creation stack, so the request waits for the end of the turn.
     func pageWindowCreated(browser: Int32, fork: Fork?) {
         dropPage()
         self.browser = browser
@@ -245,7 +311,21 @@ final class CEFLayerHosting {
     func windowDidChange() {
         let wasInMotion = inResizeMotion
         inLiveResize = view?.window?.inLiveResize ?? false
-        if isDetached {
+        if isDetached, isParkedAway, firstFrameHold == .none, !inResizeMotion, view?.window != nil, !Self.liesOutsideWindow(view) {
+            // A parked-away page moved into view (Cmd-T's spare installed in its pane): the first frame first, from its
+            // hosted context, then the attach and the order-in, as for a page shown with its window out
+            // (``pageAppeared(windowInWindow:then:)``). The host's grant (``heldGrant``) ends the hold, whichever of
+            // this move and the tab's own show came first in the turn.
+            isParkedAway = false
+            firstFrameHold = .detached
+            afterFirstFrame = heldGrant
+            runAfterFrameShown { [weak self] in self?.attachAfterFirstFrame() }
+        } else if isDetached, firstFrameHold == .detached, !inResizeMotion {
+            // Shown and moved in one turn (Cmd-T's parked New Tab page: un-hidden in its parking spot, then installed in
+            // the pane): the hold stays, and its frame wait moves to the new window, whose first frame it waits for. An
+            // attach here made a second fork call in the key's turn and brought back the order-in the hold defers.
+            runAfterFrameShown { [weak self] in self?.attachAfterFirstFrame() }
+        } else if isDetached {
             // The old window never ends a live resize or a drag for a view that left it, and a detached page takes no
             // input: it attaches at once, at its new place, and stays attached for the rest of the motion.
             attach()
@@ -255,6 +335,7 @@ final class CEFLayerHosting {
         }
         guard view?.window != nil else { return }
         syncDeadline()
+        placementChanged()
     }
 
     /// The page window's tabs changed (`CEFPaneHost.removed`): when the recorded
@@ -264,18 +345,26 @@ final class CEFLayerHosting {
     func windowBrowsersChanged(_ browsers: [Int32]) {
         guard let browser, !browsers.contains(browser) else { return }
         self.browser = browsers.first
+        if Self.resizeSyncReapply { appliedDeadlineMs = -1; syncDeadline() }
         if attachOwed { attachIfOwed() }
     }
 
     /// The window starts or ends a live resize (`CEFHostView.viewWillStartLiveResize`). Fork API 27 never lets a page
     /// window hold the window's commit unless asked, so for the live resize every page over the view, hosted or not,
-    /// waits up to `liveResizeDeadlineMs` (capped like every deadline, ``CEFResizeSyncDeadline``) for its frame at the
+    /// takes `liveResizeDeadlineMs` (0 by default: none waits; capped, ``CEFResizeSyncDeadline``) for its frame at the
     /// new size (Chromium waited up to 500 ms there); after it a hosted page goes back to its pane deadline and a page
     /// window to none.
-    func windowLiveResize(active: Bool) {
+    ///
+    /// `byPerson`: a person drives it (a mouse button is down on the window's edge). AppKit also starts a live resize
+    /// for a one-shot frame change, such as `_adjustWindowToScreen` after a display change; that resize has no frames to
+    /// save, and detaching for it cost a 2.3 s main-thread hang in NIGHTLY 23c9f5a (2026-11-11 01:22:39Z: the
+    /// detach's window notification ran Chromium's display observer into SkyLight's `SLDisplayUsesForceToGray`, which
+    /// `stat`s the home folder and waited on the disk). Such a resize keeps the page attached, as a key resize does.
+    func windowLiveResize(active: Bool, byPerson: Bool = true) {
         guard active != inLiveResize else { return }
         let was = inResizeMotion
         inLiveResize = active
+        liveResizeByPerson = active ? byPerson : true
         syncDeadline()
         if inResizeMotion != was { motionChanged() }
     }
@@ -284,10 +373,10 @@ final class CEFLayerHosting {
     /// `browserResize.dragResize` at `resizeSync` (`CEFTabContentView.paneResizeGestureDidChange`), or with S5 on
     /// (`motion.frameOwner.pages`) a drag or a key resize's spring (`CEFTabContentView+PageSync`). Every frame of the
     /// drag and of its release's spring resizes the page window, so for that time every page over the view, hosted or
-    /// not, waits up to `dragResizeDeadlineMs` (capped at half the shortest display frame, ``CEFResizeSyncDeadline``,
-    /// so the app's frame still commits by its display link's target time) for its frame at the pane's new size, and
-    /// shows it in the same frame as its pane. After it a hosted page goes back to its pane deadline and a page
-    /// window to none. Below fork API 27 nothing reaches the fork: the page lays out live.
+    /// not, waits up to `dragResizeDeadlineMs` (capped at half the shortest display frame, ``CEFResizeSyncDeadline``)
+    /// for its frame at the pane's new size. That deadline is 0 by default (no resize waits, 2026-11-28): the page
+    /// trails its pane. After it a hosted page goes back to its pane deadline and a page window to none. Below fork API
+    /// 27 nothing reaches the fork: the page lays out live.
     ///
     /// Each tab container of the pane tells its own start and end (a parked container leaves early, the shown one
     /// lands), so the drag lasts until the last of them ended; an end with no start is ignored.
@@ -295,8 +384,64 @@ final class CEFLayerHosting {
         let wasDragging = inPaneDrag
         paneDragHolders = active ? paneDragHolders + 1 : max(0, paneDragHolders - 1)
         guard inPaneDrag != wasDragging else { return }
+        // Each drag starts in sync again: the page that fell behind in the last one gets its chance.
+        fenceMissedInDrag = false
         syncDeadline()
     }
+
+    /// The host view took a new size in this turn (`CEFHostView.setFrameSize`; the fork's tracker resized the page window
+    /// in that call). With the fence on (``joinsFences``: `CMUX_CEF_RESIZE_FENCE=1`, a measured arm; off by default,
+    /// ``ResizeNeverWaitsTests``), in a page sync (S5: a drag, key resize or pane spring, ``inPaneDrag``) a hosted page
+    /// joins the window's resize fence for this turn (fork API 32, ``CEFResizeFence``): the render server shows this
+    /// commit with the page's first frame at the new size, and the next step's drawing waits on main for that
+    /// held commit. Otherwise nothing happens: the page shows its last frame until its next one, and trails its pane.
+    /// A page that missed its frame once in this drag (``fenceMissedInDrag``) joins no more fences until the drag
+    /// ends: a page slower than the display then never holds the window's commits.
+    func pageViewResized() { // perf-hot: 0.05ms cef-geometry (each hosted page, each motion frame)
+        // A detached page (``isDetached``: headless, off screen, in a divider drag) has no frame to present to the window's
+        // fence, so joining it only costs the fence its whole deadline (nightly c6ff12463: 18 joins, 18 misses).
+        guard joinsFences, !isDetached, inPaneDrag ? !fenceMissedInDrag : commitResizeOwed, page != nil, let browser,
+              let resizeFence = fork?.resizeFence,
+              let view, let window = view.window, let layer = view.layer else { return }
+        let start = CEFTrackerStats.now()
+        defer { CEFHostView.trackerStats.resizeFenceJoinSeconds += CEFTrackerStats.now() - start }
+        let refreshMs = (shortestIntervals().min() ?? 1.0 / 60) * 1_000
+        let refreshes = inPaneDrag ? 1 : Self.commitFenceRefreshes
+        if commitResizeOwed, !commitResizeEnds {
+            commitResizeEnds = true
+            Self.atEndOfTurn { [weak self] in
+                self?.commitResizeOwed = false
+                self?.commitResizeEnds = false
+            }
+        }
+        let timeout = Self.resizeFenceTimeoutOverrideMs > 0 ? Self.resizeFenceTimeoutOverrideMs
+            : Int32(max(8, (refreshMs * refreshes).rounded(.up)))
+        forkCalls += 1
+        resizeFences.join(window: window, layer: layer, timeoutMs: timeout, refreshMs: refreshMs) { [weak self] port, done in
+            resizeFence(browser, port, timeout) { presented in
+                if !presented, self?.inPaneDrag == true { self?.fenceMissedInDrag = true }
+                done(presented)
+            }
+        }
+    }
+
+    /// A layout change that shows in one commit resizes the view next (`owed`), or no longer does (a change taken back
+    /// before it showed). With the fence on (``joinsResizeFence``: `CMUX_CEF_RESIZE_FENCE=1`, measured arm) the resize
+    /// that shows it joins the window's resize fence (``pageViewResized()``), with the GPU's deadline at
+    /// ``commitFenceRefreshes`` refreshes: the render server holds the window's commit for the page's own frame at the
+    /// zoomed size, at most the deadline and a refresh, as Chrome shows a window's resize (Lawrence 2026-11-20, the AWS
+    /// console: two white frames, a relayout in each zoom). Off (the default: no resize waits for a page), below fork
+    /// API 34 or with a page in its own window, no resize joins a fence: the page takes the commit's size ahead instead
+    /// and trails its pane (`CEFTabContentView+PaneCommit`).
+    func paneCommitWillResize(_ owed: Bool) {
+        guard owed || !commitResizeEnds else { return }
+        commitResizeOwed = owed
+        if owed, Self.resizeSyncReapply { appliedDeadlineMs = -1; syncDeadline() }
+    }
+
+    /// Whether a resize of the view can join the window's resize fence (``pageViewResized()``): the page is hosted, in a
+    /// page window with a live browser, on an engine with the fence (fork API ``resizeFenceForkAPI``).
+    var joinsResizeFence: Bool { joinsFences && page != nil && browser != nil && fork?.resizeFence != nil }
 
     /// The fork's tracker read the host view (`-cmuxClipPath`): it is attached
     /// to the page window now, so a refused request may succeed.
@@ -311,6 +456,9 @@ final class CEFLayerHosting {
     /// The hosted page's window is headless and off screen (``cmux_browser_set_detached_hosting``): a resize of the
     /// view moves no window. Only during a resize motion of the view (``resizeMotion(active:)``, a window live resize).
     private(set) var isDetached = false
+    var landingQueued = false // a drag's landing attaches this page at a later frame (``landAttach()``)
+    /// Runs before the fork is asked to attach the detached page again (the host view's owed geometry post).
+    var willAttach: (() -> Void)?
     /// Resize motions of the view that have begun and not ended: a person's divider drag of its pane, told by each tab
     /// container of the pane (``CEFTabContentView``). A key resize keeps the page attached (``CEFTabContentView/holdPage(for:)``).
     private(set) var motionHolders = 0
@@ -348,6 +496,7 @@ final class CEFLayerHosting {
     /// - Returns: Whether the page window was detached and came back now (its grant then waits for the next commit).
     @discardableResult
     func pageTakesFocus() -> Bool {
+        if landingQueued { return landedTakesFocus() }
         guard inResizeMotion else { return false }
         motionKeepsAttached = true
         return isDetached && setDetached(false)
@@ -355,12 +504,51 @@ final class CEFLayerHosting {
 
     private func motionChanged() {
         if inResizeMotion {
-            motionKeepsAttached = holdsFocus()
+            // A live resize nobody drives (a display change's frame adjustment) moves the page once: no detach.
+            motionKeepsAttached = holdsFocus() || (motionHolders == 0 && !liveResizeByPerson)
+                || (Self.dragKeepsAttached && !inLiveResize)
+            landingQueued = false // a page waiting its landing turn stays detached (``landAttach()``)
             if !motionKeepsAttached { setDetached(true) }
         } else {
             motionKeepsAttached = false
+            landAttach()
+        }
+    }
+
+    // MARK: Parked away from its window (window shares)
+
+    /// The view lies wholly outside its window: a page parked 100,000 points off the window content to draw before a
+    /// pane takes it (`PageOffscreenParking`: a New Tab spare, a retired chat, a page held away until it drew). Its
+    /// hosted page is detached there (``setDetached(_:)``): it keeps drawing into its hosted context, and no page
+    /// window is ordered in as a child of the window out there. ScreenCaptureKit captures a window with its child
+    /// windows and gives no frame for one with a child that far off, so a window share (Zoom, Meet, macOS) showed
+    /// only black while any page was parked (David Beyer's Zoom call, 2026-11-20). Read again at each geometry post,
+    /// page visibility sync and window change (``placementChanged()``); every attach checks it afresh.
+    private(set) var isParkedAway = false
+    /// What ends a first-frame hold that a window change began (``windowDidChange()``): the host's grant of its shown
+    /// tab's kept focus ask (``CEFPaneHost``), the same one its ``pageAppeared(windowInWindow:then:)`` passes.
+    var heldGrant: (@MainActor () -> Void)?
+
+    /// The view may have moved wholly out of its window or back into it (``isParkedAway``): a parked hosted page is
+    /// detached, and one whose view came back attaches at its new place, unless a motion or a first-frame hold owns
+    /// the attach (its end attaches it).
+    func placementChanged() { // perf-hot: 1us cef-geometry (each geometry post, each parked page's update)
+        let away = Self.liesOutsideWindow(view)
+        guard away != isParkedAway else { return }
+        isParkedAway = away
+        if away {
+            setDetached(true)
+        } else if isDetached, !inResizeMotion, firstFrameHold == .none {
             attach()
         }
+    }
+
+    /// Whether `view` is laid out wholly outside its window's frame; a view in no window, or not laid out yet, is not.
+    static func liesOutsideWindow(_ view: NSView?) -> Bool {
+        guard let view, let window = view.window else { return false }
+        let rect = view.convert(view.bounds, to: nil)
+        let shown = CGRect(origin: .zero, size: window.frame.size)
+        return !rect.isEmpty && !shown.isEmpty && !rect.intersects(shown)
     }
 
     // MARK: The frame a page shows in (SWITCH STALL 5)
@@ -376,6 +564,7 @@ final class CEFLayerHosting {
     /// which came 30 to 40 ms after the key in half the presses). `grant` runs once the fork ordered the window in.
     /// A page in a resize motion, already detached, or not hosted is left as it is.
     func pageAppeared(windowInWindow: Bool, then grant: @escaping @MainActor () -> Void) {
+        if firstFrameHold == .detached, afterFirstFrame == nil { afterFirstFrame = grant } // a hold a move began, with no grant yet
         guard !windowInWindow, firstFrameHold == .none, !isDetached, !inResizeMotion, setDetached(true) else { return }
         firstFrameHold = .detached
         afterFirstFrame = grant
@@ -398,9 +587,17 @@ final class CEFLayerHosting {
         }
         // A dropped tick (its window closed in the hold) counts as the frame, so no page stays detached until an ask,
         // but grants nothing: SetFocus would order a closed window's page front. The tab keeps its ask for its next show.
-        let client = FrameClient(owner: "cef.first-frame-attach", isAnimation: false,
+        // A view that left that window for another before it closed (a hidden tab an agent drove sits in the agent
+        // render window; a click on the tab moves it to its pane) shows in the other one: the wait moves there, and the
+        // hold's end grants the kept ask. With the drop taken as the frame, the tab kept its ask and no key reached it.
+        let waited = view?.window
+        let client = FrameClient(owner: "cef.first-frame-attach", isAnimation: false, receivesStallTicks: false,
                                  scheduler: { [weak view] in view.map(FrameScheduler.forView) ?? .app },
                                  dropped: { [weak self] in
+                                     if let self, let now = self.view?.window, now !== waited {
+                                         self.shownFrame = nil
+                                         return self.runAfterFrameShown(block)
+                                     }
                                      self?.afterFirstFrame = nil
                                      shown()
                                  }) { _ in
@@ -443,7 +640,7 @@ final class CEFLayerHosting {
 
     /// Attaches the detached page (``attachOwed`` when the fork refused). An ask a refused hold kept is granted after
     /// the commit that follows, once the fork ordered the window in.
-    private func attach() {
+    func attach() {
         attachOwed = !setDetached(false) && isDetached
         guard !attachOwed, owedGrant != nil else { return }
         afterCommit { [weak self] in
@@ -454,23 +651,28 @@ final class CEFLayerHosting {
     }
 
     /// Detaches the hosted page's window or attaches it again; the fork's attach places it at the view's rect then,
-    /// the one geometry update of the landing. False when no page is hosted, below fork API 30, or the fork refused;
-    /// the state is unchanged then.
+    /// the one geometry update of the landing. False when no page is hosted, below fork API 30, the fork refused, or
+    /// (an attach) the view lies outside its window (``isParkedAway``); the detached state is unchanged then.
     @discardableResult
     private func setDetached(_ on: Bool) -> Bool {
         guard on != isDetached else { return true }
+        if !on {
+            willAttach?()
+            // A page parked away stays detached (``isParkedAway``), whatever ends: read afresh, as the view may have
+            // come back with no post yet.
+            isParkedAway = Self.liesOutsideWindow(view)
+            guard !isParkedAway else { return false }
+        }
         guard page != nil, let browser, let call = fork?.setDetachedHosting else { return false }
         forkCalls += 1
-        guard call(browser, on) else { return false }
+        let started = CEFTrackerStats.now()
+        let done = call(browser, on)
+        let seconds = CEFTrackerStats.now() - started
+        if on { CEFHostView.trackerStats.detachSeconds += seconds } else { CEFHostView.trackerStats.attachSeconds += seconds }
+        guard done else { return false }
         isDetached = on
         if on { CEFHostView.trackerStats.detaches += 1 } else { CEFHostView.trackerStats.attaches += 1 }
         return true
-    }
-
-    /// The page window over `view` is the app's key window.
-    static func pageWindowIsKey(over view: NSView?) -> Bool {
-        guard let view, let owner = view.window, let key = NSApp.keyWindow, key.parent === owner else { return false }
-        return CEFTab.frame(key.frame, isPlacedAt: owner.convertToScreen(view.convert(view.bounds, to: nil)))
     }
 
     /// The view goes away (DevTools closed) or its page window closed: turns
@@ -509,6 +711,9 @@ final class CEFLayerHosting {
             if page.host(contextID: id) {
                 // The page's frame at a new size commits with the pane's only while hosted.
                 syncDeadline()
+                // A page made while parked away (a spare drawn in its parking) is detached at once.
+                isParkedAway = false
+                placementChanged()
                 return
             }
             // No CALayerHost to show the context: the page window would stay
@@ -558,6 +763,8 @@ final class CEFLayerHosting {
         // The fork ends detached hosting when hosting goes off or the page window goes.
         isDetached = false
         attachOwed = false
+        landingQueued = false
+        isParkedAway = false
         firstFrameHold = .none
         afterFirstFrame = nil
         owedGrant = nil

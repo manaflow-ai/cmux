@@ -1,0 +1,3 @@
+# Raw moves (item>container) that change a pin or split a group's pinned members today.
+# The test fails on a pair that is not here. A listed pair that is fine is printed as RAWFIXED and fails
+# only with SIDEBAR_DND_MATRIX_STRICT=1; its line is removed when the list is cut down.

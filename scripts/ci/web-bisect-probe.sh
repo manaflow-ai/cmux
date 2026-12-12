@@ -28,19 +28,30 @@ if [ ! -s "$present" ]; then
 fi
 (cd webviews && bun install --frozen-lockfile) || exit 0
 ./scripts/cmux-next/build-web-bundles.sh --force || exit 0
-(cd webviews && ./node_modules/.bin/playwright install --with-deps webkit) || exit 0
+# --with-deps apt-installs the engines' OS libraries under sudo: only as root or where sudo needs no password
+# (on a self-hosted runner without it, it stops at "sudo: I'm sorry runner. I'm afraid I can't do that").
+playwright_deps=--with-deps
+if [ "$(id -u)" != 0 ] && ! sudo -n true 2> /dev/null; then
+  playwright_deps=
+  echo "no passwordless sudo; skipping Playwright's OS dependencies (--with-deps)"
+fi
+# shellcheck disable=SC2086
+(cd webviews && ./node_modules/.bin/playwright install $playwright_deps webkit) || exit 0
 # The shards read CMUX_CHROME_HEADLESS_SHELL from $GITHUB_ENV, which only a later step sees: export it here, from the
 # helper's last line, as run-webviews-tests.sh does off CI, so every probe runs the headless shell the shards ran.
 chrome_out="$("$runner/ensure-system-chrome.sh")" || exit 0
 printf '%s\n' "$chrome_out"
 shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
 [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
+# The shards draw the UI font with one known face (pin-browser-test-font.sh); a probe of an older commit draws the
+# same one, or a font red would read as that commit's.
+"$runner/pin-browser-test-font.sh" || exit 0
 cd webviews || exit 0
 # The head shards' retry rule: a file counts red only when it also fails once more, alone.
 CMUX_NEXT_STYLE_GUARDS=warn \
   CMUX_WEB_TEST_JOBS="${WEB_BISECT_JOBS:-4}" \
-  CMUX_WEB_TEST_FILES="$(cat "$present")" \
+  CMUX_WEB_TEST_FILES_FROM="$present" \
   CMUX_WEB_TEST_RESULTS="$out" \
   CMUX_WEB_TEST_STATES="$out.states" \
-  env -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
+  env -u CMUX_WEB_TEST_FILES -u CMUX_WEB_TEST_SHARD -u CMUX_WEB_TEST_SHARD_COUNT -u CMUX_PR_CHANGED_FILES \
   bash "$runner/run-webviews-tests.sh" || true

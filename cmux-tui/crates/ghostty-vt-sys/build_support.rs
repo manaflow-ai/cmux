@@ -65,16 +65,16 @@ pub fn ghostty_macos_min(config_zig: &str) -> Option<String> {
     Some(format!("{}.{}", field(".major")?, field(".minor")?))
 }
 
-/// The `-Dcpu=` argument for zig, if any: `CMUX_GHOSTTY_VT_ZIG_CPU` when set,
-/// else a baseline CPU for macOS. On a macOS build host Ghostty's generic
-/// macOS target drops `-Dcpu` and resolves to the same baseline CPU, so the
-/// override has no effect there for macOS targets.
-pub fn zig_cpu_arg(target: &str, cpu_override: Option<&str>) -> Option<String> {
-    match cpu_override {
-        Some(cpu) => Some(format!("-Dcpu={cpu}")),
-        None if macos_arch(target).is_some() => Some("-Dcpu=baseline".to_string()),
-        None => None,
-    }
+/// The `-Dcpu=` argument for zig: `CMUX_GHOSTTY_VT_ZIG_CPU` when set, else a
+/// baseline CPU for every target. Zig's default is the build host's own CPU,
+/// and a cmux-tui built on one fleet host is run on others: a journey binary
+/// built on an AVX-512 host died by SIGILL on the runner that ran it
+/// (cloudflare-relay run 46130928565). `CMUX_GHOSTTY_VT_ZIG_CPU=native` keeps
+/// the host's CPU for a build that never leaves it. On a macOS build host
+/// Ghostty's generic macOS target drops `-Dcpu` and resolves to the same
+/// baseline CPU, so the override has no effect there for macOS targets.
+pub fn zig_cpu_arg(_target: &str, cpu_override: Option<&str>) -> Option<String> {
+    Some(format!("-Dcpu={}", cpu_override.unwrap_or("baseline")))
 }
 
 fn macos_arch(target: &str) -> Option<&'static str> {
@@ -90,8 +90,7 @@ fn zig_target_for_rust_target(target: &str) -> Option<&'static str> {
         "x86_64-pc-windows-gnu" => Some("x86_64-windows-gnu"),
         "x86_64-pc-windows-msvc" => Some("x86_64-windows-msvc"),
         "aarch64-pc-windows-msvc" => Some("aarch64-windows-msvc"),
-        // The iOS app links cmux-terminal-client as a static library inside an
-        // xcframework (.github/workflows/cmux-terminal-client-xcframework.yml).
+        // iOS device and simulator targets.
         "aarch64-apple-ios" => Some("aarch64-ios"),
         "aarch64-apple-ios-sim" => Some("aarch64-ios-simulator"),
         "x86_64-apple-ios" => Some("x86_64-ios-simulator"),
@@ -127,180 +126,314 @@ pub fn zig_program(zig: Option<String>, cmux_zig: Option<String>) -> String {
         .unwrap_or_else(|| "zig".to_string())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// `.minimum_zig_version` from a build.zig.zon (`X.Y.Z`), the Zig the tree
+/// pins (scripts/ghostty-zig-version.sh reads the same field).
+pub fn zon_minimum_zig(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().find_map(|line| {
+        let rest =
+            line.trim().strip_prefix(".minimum_zig_version")?.trim_start().strip_prefix('=')?;
+        let version = rest.trim().trim_end_matches(',').trim().trim_matches('"');
+        let parts: Vec<&str> = version.split('.').collect();
+        (parts.len() == 3 && parts.iter().all(|part| part.parse::<u32>().is_ok()))
+            .then(|| version.to_string())
+    })
+}
 
-    fn scratch_tree(name: &str, files: &[&str]) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("ghostty-vt-sys-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        for file in files {
-            let path = root.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, b"").unwrap();
-        }
-        root
-    }
-
-    #[test]
-    fn vt_source_missing_directory_names_the_submodule() {
-        let missing = std::env::temp_dir().join("ghostty-vt-sys-does-not-exist");
-        let error = resolve_vt_source(&missing).unwrap_err();
-        assert!(error.contains("git submodule update --init ghostty-next"), "{error}");
-    }
-
-    #[test]
-    fn vt_source_empty_submodule_is_a_hard_error() {
-        let root = scratch_tree("empty", &[]);
-        let error = resolve_vt_source(&root).unwrap_err();
-        assert!(error.contains("missing build.zig"), "{error}");
-        assert!(error.contains("ghostty-next"), "{error}");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn vt_source_without_snapshot_header_is_rejected() {
-        // The shape of the Mac app's `ghostty` fork: lib-vt without snapshot.h.
-        let root = scratch_tree("fork", &["build.zig", "include/ghostty/vt.h"]);
-        let error = resolve_vt_source(&root).unwrap_err();
-        assert!(error.contains("include/ghostty/vt/snapshot.h"), "{error}");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn vt_source_zon_version_is_read_for_an_explicit_version_string() {
-        let root = scratch_tree("zon", &[]);
-        let zon = root.join("build.zig.zon");
-        std::fs::write(&zon, ".{\n    .name = .ghostty,\n    .version = \"1.3.2-dev\",\n}\n")
-            .unwrap();
-        assert_eq!(zon_version(&zon).as_deref(), Some("1.3.2-dev"));
-        std::fs::write(&zon, ".{ .name = .ghostty }\n").unwrap();
-        assert_eq!(zon_version(&zon), None);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn vt_source_complete_tree_resolves() {
-        let root = scratch_tree("complete", &REQUIRED_VT_SOURCE_FILES);
-        assert_eq!(resolve_vt_source(&root).unwrap(), root.canonicalize().unwrap());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn native_windows_gnu_keeps_the_explicit_gnu_abi() {
-        assert_eq!(
-            zig_target_arg("x86_64-pc-windows-gnu", "x86_64-pc-windows-gnu", "13.0").as_deref(),
-            Some("-Dtarget=x86_64-windows-gnu")
-        );
-    }
-
-    #[test]
-    fn native_linux_builds_keep_zigs_native_target() {
-        assert_eq!(
-            zig_target_arg("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "13.0"),
-            None
-        );
-        assert_eq!(zig_cpu_arg("x86_64-unknown-linux-gnu", None), None);
-    }
-
-    // On a macOS build host Ghostty's build replaces the macOS target with its
-    // generic macOS target at Ghostty's minimum. Every build host names that
-    // minimum, so the objects do not depend on where they were built.
-    #[test]
-    fn macos_builds_name_ghosttys_minimum_on_every_host() {
-        let cases = [
-            ("aarch64-apple-darwin", "aarch64-apple-darwin", "-Dtarget=aarch64-macos.13.0"),
-            ("x86_64-apple-darwin", "aarch64-apple-darwin", "-Dtarget=x86_64-macos.13.0"),
-            ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "-Dtarget=aarch64-macos.13.0"),
-            ("x86_64-apple-darwin", "x86_64-apple-darwin", "-Dtarget=x86_64-macos.13.0"),
-        ];
-        for (target, host, expected) in cases {
-            assert_eq!(
-                zig_target_arg(target, host, "13.0").as_deref(),
-                Some(expected),
-                "{target} on {host}"
-            );
-        }
-    }
-
-    #[test]
-    fn ghostty_macos_min_reads_the_macos_arm_of_os_version_min() {
-        let config = r#"
-pub fn osVersionMin(tag: std.Target.Os.Tag) ?std.Target.Query.OsVersion {
-    return switch (tag) {
-        .macos => .{ .semver = .{
-            .major = 13,
-            .minor = 0,
-            .patch = 0,
-        } },
-        .ios => .{ .semver = .{
-            .major = 14,
-            .minor = 0,
-            .patch = 0,
-        } },
-        else => null,
+/// Whether zig `actual` builds a tree that needs `required`: the same major and
+/// minor and at least its patch (scripts/ghostty-zig-version.sh's rule).
+pub fn zig_compatible(actual: &str, required: &str) -> bool {
+    let parse = |v: &str| -> Option<(u32, u32, u32)> {
+        let mut parts = v.trim().split('.').map(|part| part.parse::<u32>().ok());
+        let version = (parts.next()??, parts.next()??, parts.next()??);
+        parts.next().is_none().then_some(version)
     };
+    match (parse(actual), parse(required)) {
+        (Some(a), Some(r)) => a.0 == r.0 && a.1 == r.1 && a.2 >= r.2,
+        _ => false,
+    }
 }
-"#;
-        assert_eq!(ghostty_macos_min(config).as_deref(), Some("13.0"));
-        assert_eq!(ghostty_macos_min("pub fn other() void {}\n"), None);
+
+/// Where a host keeps zig `version` beside PATH: the fleet's Linux pool image
+/// installs every Zig it carries as `/opt/zig-<version>`, and
+/// scripts/install-zig-ci.sh without sudo installs `zig-<arch>-<os>-<version>`
+/// under ~/.local/zig-ci (the dev Macs' copy) or /tmp/cmux-zig-ci (its default
+/// with no RUNNER_TEMP). A Mac whose PATH zig is Homebrew's older one (0.16
+/// while ghostty-next pins 0.17) found none of them and failed in `zig build`.
+pub fn installed_zig_paths(version: &str) -> Vec<String> {
+    local_zig_paths(
+        version,
+        std::env::var_os("HOME").as_deref(),
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+    )
+}
+
+/// [`installed_zig_paths`] for a given HOME, arch and OS (`std::env::consts` names).
+pub fn local_zig_paths(
+    version: &str,
+    home: Option<&std::ffi::OsStr>,
+    arch: &str,
+    os: &str,
+) -> Vec<String> {
+    let exe = if os == "windows" { "zig.exe" } else { "zig" };
+    let name = format!("zig-{arch}-{os}-{version}");
+    let mut paths = vec![format!("/opt/zig-{version}/zig")];
+    if let Some(home) = home.filter(|h| !h.is_empty()) {
+        let dir = Path::new(home).join(".local/zig-ci").join(&name).join(exe);
+        paths.push(dir.display().to_string());
     }
+    paths.push(format!("/tmp/cmux-zig-ci/{name}/{exe}"));
+    paths
+}
 
-    #[test]
-    fn macos_builds_use_a_baseline_cpu_unless_overridden() {
-        assert_eq!(zig_cpu_arg("aarch64-apple-darwin", None).as_deref(), Some("-Dcpu=baseline"));
-        assert_eq!(zig_cpu_arg("x86_64-apple-darwin", None).as_deref(), Some("-Dcpu=baseline"));
-        assert_eq!(
-            zig_cpu_arg("aarch64-apple-darwin", Some("apple_m1")).as_deref(),
-            Some("-Dcpu=apple_m1")
-        );
-        assert_eq!(
-            zig_cpu_arg("x86_64-unknown-linux-gnu", Some("baseline")).as_deref(),
-            Some("-Dcpu=baseline")
-        );
+/// The panic a build with no zig of the pinned series stops with, before `zig build`
+/// runs: the pin, each zig tried with its version, and how to get the pinned one.
+pub fn pin_unmet_message(required: &str, tried: &[(String, Option<String>)]) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut lines = String::new();
+    for (zig, version) in tried {
+        if zig.is_empty() || seen.contains(&zig.as_str()) {
+            continue;
+        }
+        seen.push(zig);
+        let version = version.as_deref().unwrap_or("not found");
+        lines.push_str(&format!("\n  {zig}: {version}"));
     }
+    format!(
+        "ghostty-next pins Zig {required} (build.zig.zon minimum_zig_version) and no zig of that series was found. \
+         Tried:{lines}\n\
+         Install it with `ZIG_FORCE_LOCAL_INSTALL=1 ZIG_INSTALL_ROOT=$HOME/.local/zig-ci GHOSTTY_ZIG_SOURCE=ghostty-next \
+         scripts/install-zig-ci.sh` from the cmux checkout, or point ZIG (or CMUX_ZIG) at a Zig {required}."
+    )
+}
 
-    #[test]
-    fn cross_targets_keep_their_explicit_zig_abi() {
-        let cases = [
-            ("x86_64-pc-windows-gnu", "aarch64-unknown-linux-gnu", "-Dtarget=x86_64-windows-gnu"),
-            ("x86_64-pc-windows-msvc", "aarch64-unknown-linux-gnu", "-Dtarget=x86_64-windows-msvc"),
-            (
-                "aarch64-pc-windows-msvc",
-                "x86_64-unknown-linux-gnu",
-                "-Dtarget=aarch64-windows-msvc",
-            ),
-            ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "-Dtarget=x86_64-linux-gnu"),
-            ("aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu", "-Dtarget=aarch64-linux-gnu"),
-            (
-                "x86_64-unknown-linux-musl",
-                "aarch64-unknown-linux-gnu",
-                "-Dtarget=x86_64-linux-musl",
-            ),
-            (
-                "aarch64-unknown-linux-musl",
-                "x86_64-unknown-linux-gnu",
-                "-Dtarget=aarch64-linux-musl",
-            ),
-        ];
-
-        for (target, host, expected) in cases {
-            assert_eq!(zig_target_arg(target, host, "13.0").as_deref(), Some(expected), "{target}");
+/// The zigs the build tries, in order: `explicit` (``zig_program``'s pick), PATH's
+/// first `zig`, every other `zig` on PATH, then ``installed_zig_paths`` of the pin.
+///
+/// Every PATH entry, not only the first: a host that keeps an older Zig early on PATH
+/// (cmux10s's ~/.cargo/bin/zig, 0.16) hid setup-zig's pinned one further down.
+pub fn zig_candidates(
+    explicit: String,
+    path: Option<&std::ffi::OsStr>,
+    required: Option<&str>,
+) -> Vec<String> {
+    let mut candidates = vec![explicit, "zig".to_string()];
+    let exe = if cfg!(windows) { "zig.exe" } else { "zig" };
+    for dir in path.into_iter().flat_map(std::env::split_paths) {
+        let zig = dir.join(exe);
+        if zig.is_file() {
+            candidates.push(zig.display().to_string());
         }
     }
+    if let Some(required) = required {
+        candidates.extend(installed_zig_paths(required));
+    }
+    candidates
+}
 
-    /// CI pins zig with `scripts/install-zig-ci.sh`, which publishes `CMUX_ZIG`.
-    /// A runner whose PATH holds an older zig first (glaeda-5: Zig 0.16 under
-    /// `~/.local/lib`, ahead of the pinned 0.17) must still build with the pin.
-    #[test]
-    fn the_pinned_zig_wins_over_path() {
-        let pinned = "/runner/_temp/zig-aarch64-macos-0.17.0/zig".to_string();
-        assert_eq!(zig_program(None, Some(pinned.clone())), pinned);
-        assert_eq!(zig_program(Some("/opt/zig".into()), Some(pinned.clone())), "/opt/zig");
-        assert_eq!(zig_program(Some(String::new()), Some(pinned.clone())), pinned);
-        assert_eq!(zig_program(None, Some(String::new())), "zig");
-        assert_eq!(zig_program(None, None), "zig");
+/// The zig the build runs: the first of `candidates` (``zig_program``'s pick,
+/// then PATH, then ``installed_zig_paths``) whose `zig version` serves
+/// `required`. With no pin, or when none serves it, the first candidate, which
+/// then fails with Ghostty's own version message. The second value says why a
+/// later candidate replaced the first (a cargo warning).
+///
+/// A builder whose recipe still hands over an older zig (the Linux pool ran a
+/// baked recipe with Zig 0.16 for days after ghostty-next moved to 0.17, while
+/// its image already held /opt/zig-0.17.0) builds with the tree's pin instead.
+pub fn select_zig(
+    candidates: &[String],
+    required: Option<&str>,
+    version_of: impl Fn(&str) -> Option<String>,
+) -> (String, Option<String>) {
+    let first = candidates.first().cloned().unwrap_or_else(|| "zig".to_string());
+    let Some(required) = required else { return (first, None) };
+    let mut seen = Vec::new();
+    for candidate in candidates.iter().filter(|c| !c.is_empty()) {
+        if seen.contains(candidate) {
+            continue;
+        }
+        seen.push(candidate.clone());
+        if let Some(actual) = version_of(candidate)
+            && zig_compatible(&actual, required)
+        {
+            let why = (candidate != &first).then(|| {
+                format!(
+                    "{first} does not serve the pinned Zig {required}; building libghostty-vt with {candidate} ({actual})"
+                )
+            });
+            return (candidate.clone(), why);
+        }
+    }
+    (first, None)
+}
+
+/// The lock of our Zig package mirror, from the crate directory
+/// (scripts/ci/zig-packages.lock at the cmux repo root).
+pub const ZIG_PACKAGE_LOCK: &str = "../../../scripts/ci/zig-packages.lock";
+
+/// What Zig's HTTP client is pointed at when the mirror is the only source:
+/// it reads these proxies (std.http.Client.initDefaultProxies) and nothing
+/// listens on port 9, so any fetch Zig itself makes fails at once.
+pub const NO_ROUTE_PROXY: &str = "http://127.0.0.1:9";
+pub const PROXY_VARS: [&str; 6] =
+    ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"];
+/// Bypass lists Zig honors; mirror-only removes them so nothing routes around the proxy.
+pub const NO_PROXY_VARS: [&str; 2] = ["NO_PROXY", "no_proxy"];
+
+/// One package of the mirror: its Zig package hash and the copy's URL.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MirroredPackage {
+    pub hash: String,
+    pub url: String,
+}
+
+/// The packages of scripts/ci/zig-packages.lock tagged `tag` (`vt`: what this
+/// crate's zig build fetches), at `<mirror><hash>.tar.gz`. Lines are
+/// `mirror PREFIX` and `HASH SHA256 TAGS UPSTREAM DEPS`; a line that starts
+/// with `#` is a comment.
+pub fn mirrored_packages(lock: &str, tag: &str) -> Vec<MirroredPackage> {
+    let lines: Vec<Vec<&str>> = lock
+        .lines()
+        .map(|line| line.split_whitespace().collect())
+        // A line that starts with # is a comment (a git+ URL's #commit is not).
+        .filter(|parts: &Vec<&str>| parts.first().is_some_and(|first| !first.starts_with('#')))
+        .collect();
+    let Some(mirror) = lines.iter().find_map(|parts| match parts.as_slice() {
+        ["mirror", prefix] => Some(*prefix),
+        _ => None,
+    }) else {
+        return Vec::new();
+    };
+    lines
+        .iter()
+        .filter_map(|parts| match parts.as_slice() {
+            [hash, _sha, tags, _upstream, _deps] if tags.split(',').any(|t| t == tag) => {
+                Some(MirroredPackage {
+                    hash: (*hash).to_string(),
+                    url: format!("{mirror}{hash}.tar.gz"),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The `.zig-cache/o/<hash>` entries (relative, no trailing slash) whose executable zig could not
+/// spawn: `failed to spawn and capture stdio from ./.zig-cache/o/<hash>/translate-c: InvalidExe`.
+/// An entry holding a half-written binary fails every rerun the same way until it is dropped.
+pub fn invalid_exe_cache_entries(stderr: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in stderr.lines() {
+        let Some(rest) = line.trim().strip_prefix("error: failed to spawn and capture stdio from ")
+        else {
+            continue;
+        };
+        if !rest.trim_end().ends_with(": InvalidExe") {
+            continue;
+        }
+        let path = rest.trim_start_matches("./");
+        let mut parts = path.split('/');
+        if let (Some(".zig-cache"), Some("o"), Some(hash), Some(_exe)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+            && !hash.is_empty()
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let entry = format!(".zig-cache/o/{hash}");
+            if !found.contains(&entry) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
+/// Whether Zig may fetch only from our mirror: `CMUX_ZIG_MIRROR_ONLY` (1 or 0),
+/// else on in CI (`CI=true`), off elsewhere.
+pub fn mirror_only(setting: Option<&str>, ci: Option<&str>) -> bool {
+    match setting.map(str::trim) {
+        Some("1") | Some("true") => true,
+        Some("0") | Some("false") => false,
+        _ => ci.is_some_and(|ci| ci.trim().eq_ignore_ascii_case("true")),
     }
 }
+
+/// Zig's global cache directory from `zig env` (ZON: `.global_cache_dir = "..."`,
+/// or the JSON older Zigs print).
+pub fn zig_env_global_cache(output: &str) -> Option<PathBuf> {
+    let start = output.find("global_cache_dir")? + "global_cache_dir".len();
+    let rest = &output[start..];
+    // Past the key's own closing quote (JSON), the `=` or `:`, then the value's quote.
+    let sep = rest.find(['=', ':'])?;
+    let open = sep + rest[sep..].find('"')?;
+    let mut value = String::new();
+    let mut chars = rest[open + 1..].chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => value.push(chars.next()?),
+            '"' => return (!value.is_empty()).then(|| PathBuf::from(value)),
+            _ => value.push(c),
+        }
+    }
+    None
+}
+
+/// The file in a host cache entry that holds its full key (checked on every hit).
+pub const VT_CACHE_KEY_FILE: &str = "key";
+/// How many libghostty-vt builds the host cache keeps (about 36 MB each), newest used first.
+/// The shared store's lane for libghostty-vt entries (`CMUX_ARTIFACT_LANE` of `cmux-artifact`).
+pub const VT_SHARED_LANE: &str = "ghostty-vt";
+
+/// The shared store's command (`CMUX_GHOSTTY_VT_SHARED`): none when it is `0` or `off`, the
+/// setting when it names a program, else `cmux-artifact` when that is on PATH.
+pub fn vt_shared_tool(setting: Option<&str>) -> Option<String> {
+    match setting.map(str::trim) {
+        Some("" | "0" | "off") => None,
+        Some(tool) => Some(tool.to_owned()),
+        None => {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("cmux-artifact"))
+                .find(|candidate| candidate.is_file())
+                .map(|found| found.to_string_lossy().into_owned())
+        }
+    }
+}
+
+pub const VT_CACHE_KEEP: usize = 6;
+
+/// The host cache folder for finished libghostty-vt builds: CMUX_GHOSTTY_VT_CACHE when set to a path,
+/// none when it is empty, `0` or `off`, else `~/.cache/ghostty-vt-prefix`.
+pub fn vt_cache_root(setting: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+    match setting.map(str::trim) {
+        Some("" | "0" | "off") => None,
+        Some(path) => Some(PathBuf::from(path)),
+        None => {
+            home.filter(|h| !h.is_empty()).map(|h| Path::new(h).join(".cache/ghostty-vt-prefix"))
+        }
+    }
+}
+
+/// Everything a libghostty-vt `zig build` output depends on: the source tree, the zig version, the
+/// Rust target and zig's arguments (optimize mode, target, CPU, version string), but not the
+/// checkout's path, so two worktrees of one ghostty-next commit share an entry.
+pub fn vt_cache_key(tree: &str, zig_version: &str, target: &str, zig_args: &[String]) -> String {
+    format!(
+        "v1\ntree={tree}\nzig={zig_version}\ntarget={target}\nargs={}\n",
+        zig_args.join("\u{1f}")
+    )
+}
+
+/// The entry's folder name: FNV-1a 64 of the key (the full key is checked inside the entry).
+pub fn vt_cache_dir_name(key: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+#[cfg(test)]
+#[path = "build_support_tests.rs"]
+mod tests;

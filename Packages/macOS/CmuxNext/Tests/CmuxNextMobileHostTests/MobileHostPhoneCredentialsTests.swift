@@ -2,8 +2,9 @@ import Foundation
 @testable import CmuxNextMobileHost
 import Testing
 
-/// Each paired phone's own acpmux credential (its Full-access setting, off by default), as the
-/// approver sync keeps it: only a phone the account lists gets one, a removed phone's record ends
+/// Each paired phone's own acpmux credential (its Full-access setting, on by default for a phone), as the
+/// approver sync keeps it: only a phone in the `listed` set gets one (every paired phone, T45:
+/// ``MobileHostPairedDevices/credentialed(connections:signedIn:)``), a removed phone's record ends
 /// before it gets a new one, and every revocation holds until a list shows it done.
 struct MobileHostPhoneCredentialsTests {
     private static func issued(_ record: String) -> [String: Any] {

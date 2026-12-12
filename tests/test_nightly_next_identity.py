@@ -16,10 +16,11 @@ import json
 import plistlib
 import re
 import sys
-from nightly_workflow_text import nightly_text
+from nightly_workflow_text import nightly_text, write_out_step_aliases
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = nightly_text()
+# Anchored steps written out, so `- name: <step>` finds each in place (nightly-next-one reuses them).
+WORKFLOW = write_out_step_aliases(nightly_text())
 HOST = "https://files-next.cmux.com/"
 
 
@@ -56,7 +57,8 @@ def test_it_signs_with_the_nightly_profile_and_keychain_group():
     with open(ROOT / entitlements, "rb") as handle:
         keys = plistlib.load(handle)
     assert keys["com.apple.application-identifier"] == "7WLXT3NR37.com.cmuxterm.app.nightly"
-    assert keys["keychain-access-groups"] == ["7WLXT3NR37.com.cmuxterm.app.nightly"]
+    assert keys["keychain-access-groups"] == [
+        "7WLXT3NR37.com.cmuxterm.app.nightly", "7WLXT3NR37.com.cmuxterm.app.shared"]  # one shared group (#46910)
     assert keys["com.apple.developer.web-browser.public-key-credential"] is True
     assert ("core.setOutput('profile_channel', nightlyProbe ? 'NIGHTLY' : notaryProbe ? 'RELEASE' : "
             "track === 'nightly-next' ? 'NIGHTLY' :") in WORKFLOW
@@ -102,6 +104,18 @@ def test_one_feed_and_the_retired_feed_only_keeps_its_metadata():
 def test_packaging_scripts_know_the_next_channel():
     metadata = (ROOT / "scripts/verify-app-bundle-channel-metadata.sh").read_text()
     assert re.search(r'nightly\)\n\s*EXPECTED_NAME="cmux NIGHTLY"\n\s*EXPECTED_BUNDLE_ID="com.cmuxterm.app.nightly"\n', metadata)
+
+
+def test_next_bundle_policy_is_stamped_without_changing_classic_defaults():
+    source_plist = plistlib.loads((ROOT / "Resources/Info.plist").read_bytes())
+    assert "SUAllowsAutomaticUpdates" not in source_plist
+    signer = (ROOT / "scripts/ci/release-signer/nightly_next_identity.py").read_text()
+    assert 'plist["SUAllowsAutomaticUpdates"] = False' in signer
+    inject = (ROOT / "scripts/ci/nightly-steps/inject-nightly-identities.sh").read_text()
+    block = inject[inject.index('if [ "$TRACK" = "nightly-next" ]'):inject.index("\n  fi", inject.index('if [ "$TRACK" = "nightly-next" ]'))]
+    assert "SUAllowsAutomaticUpdates" in block
+    assert "Set :SUAllowsAutomaticUpdates false" in block
+    assert "Add :SUAllowsAutomaticUpdates bool false" in block
 
 
 def test_a_pending_notarization_keeps_its_recovery_artifact():
@@ -170,9 +184,20 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert ('          if [ "$NIGHTLY_VARIANT" = "universal" ]; then\n            NIGHTLY_APPCAST="appcast.xml"\n'
             '          else\n            NIGHTLY_APPCAST="appcast-${NIGHTLY_VARIANT}.xml"\n          fi\n') in builder
     assert builder.count("NIGHTLY_APPCAST=") == 3, "the two assignments above, and its export"
-    # nightly-next builds only arm64, so it bakes and publishes only appcast-arm64.xml.
-    assert "const variants = fastBuild || track === 'nightly-next' ? ['arm64'] :" in WORKFLOW
-    assert "const feeds = track === 'nightly-next'\n              ? ['appcast-arm64.xml']\n" in WORKFLOW
+    # #79982: nightly-next ships thin arm64 and x86_64 (appcast-arm64.xml, appcast-x86_64.xml); main NIGHTLY and a
+    # fast build stay arm64 only; RC builds universal + arm64 + x86_64 and publishes all three feeds. decide.cjs
+    # holds this since the decide step moved out of nightly.yml (the inline `const variants = ...` line is gone).
+    decide_js = re.sub(r"\s+", " ", (ROOT / "scripts/ci/nightly-steps/decide.cjs").read_text())
+    assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
+            ": track === 'rc' ? ['universal', 'arm64', 'x86_64'] : ['arm64'];") in decide_js
+    assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
+            ": track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] "
+            ": ['appcast-arm64.xml'];") in decide_js
+    # Every variant a track builds bakes a feed that track publishes (universal reads appcast.xml).
+    for variants, feeds in ((['arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml']),
+                            (['universal', 'arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']),
+                            (['arm64'], ['appcast-arm64.xml'])):
+        assert sorted('appcast.xml' if v == 'universal' else f'appcast-{v}.xml' for v in variants) == sorted(feeds)
     upload = WORKFLOW[WORKFLOW.index("- name: Upload nightly-next appcasts to R2"):]
     upload = upload[:upload.index("\n      - name:", 10)]
     # publish-nightly-next-r2.py write-feed puts nightly-out/<feed> at NIGHTLY_NEXT_R2_PREFIX + <feed>
@@ -186,7 +211,10 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     publisher = job_containing("- name: Upload nightly-next appcasts to R2")
     assert job_env(publisher, "NIGHTLY_FEEDS") == "${{ needs.decide.outputs.feeds }}"
     assert "\n      feeds: ${{ steps.decide.outputs.feeds }}\n" in job_block("decide")
-    assert "core.setOutput('feeds', feeds.join(' '));" in WORKFLOW
+    # #79982: nightly-next-one (oneJobArm64) publishes the arm64 feed alone, as it builds the arm64 variant alone;
+    # every other run publishes the list above.
+    assert "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));" in decide_js
+    assert "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));" in decide_js
     assert next_base + "/" == host + env_value("NIGHTLY_NEXT_R2_PREFIX")
     # files-next.cmux.com serves this bucket; both uploaders write to it.
     assert env_value("NIGHTLY_NEXT_R2_BUCKET") == "cmux-nightly-next"
@@ -238,6 +266,110 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert 'key="${NIGHTLY_NEXT_RETIRED_R2_PREFIX:?}notes/announcements.json$suffix"' in upload
     # Nothing writes an appcast under the retired prefix.
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
+
+
+def test_rc_app_build_avoids_bespoke_xl_builder_label():
+    # rc/* app builds must not pin a bespoke 2-host label (glaeda-nightly-only-xl-builder),
+    # which can strand attempt 1 before steps start when that narrow pool is unhealthy.
+    route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
+    assert "glaeda-nightly-only-xl-builder" not in route
+    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+    for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly"):
+        assert "glaeda-nightly-only-xl-builder" not in job_block(name)
+
+
+def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
+    # cmux NEXT 2.0 release candidate reuses classic's side-by-side RC identity (com.cmuxterm.app.rc,
+    # https://files.cmux.com/rc, environment: release) without touching classic's stable feed.
+    decide = (ROOT / "scripts/ci/nightly-steps/decide.cjs").read_text()
+    rc_block = re.search(r"\brc:\s*\{(.*?)\}", decide, re.S)
+    assert rc_block, "rc channelIdentity missing from decide.cjs"
+    assert "bundleId: 'com.cmuxterm.app.rc'" in rc_block.group(1)
+    assert "appName: 'cmux RC'" in rc_block.group(1)
+    assert "urlScheme: 'cmux-rc'" in rc_block.group(1)
+    assert "feedBase: 'https://files.cmux.com/rc'" in rc_block.group(1)
+    assert "entitlements: 'cmux.rc.entitlements'" in rc_block.group(1)
+    assert "iconName: 'AppIcon-RC'" in rc_block.group(1)
+    # RC builds on feat-cmux-next bundle NEXT components and disable Sparkle silent auto-downloads.
+    inject = (ROOT / "scripts/ci/nightly-steps/inject-nightly-identities.sh").read_text()
+    assert 'if [ "$TRACK" = "nightly-next" ] || [ "$TRACK" = "rc" ]; then' in inject
+    verify_archs = (ROOT / "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh").read_text()
+    assert '"$CHANNEL_RELEASE_TAG" == "nightly-next" || "$CHANNEL_RELEASE_TAG" == "rc"' in verify_archs
+    # Screen Sharing helper TCC identity is pinned for stable and RC too.
+    screen = (ROOT / "scripts/ci/check-screen-share-identity.sh").read_text()
+    assert "com.cmuxterm.app) echo com.cmuxterm.app.screen-sharing ;;" in screen
+    assert "com.cmuxterm.app.rc) echo com.cmuxterm.app.rc.screen-sharing ;;" in screen
+    # Stable release.yml sets SUAllowsAutomaticUpdates=false, checks version surfaces, and wires phased rollout.
+    release_yml = (ROOT / ".github/workflows/release.yml").read_text()
+    assert 'Set :SUAllowsAutomaticUpdates false' in release_yml
+    assert './scripts/cmux-next/check-version-surfaces.sh "build-universal/Build/Products/Release/cmux.app"' in release_yml
+    assert 'SPARKLE_PHASED_ROLLOUT_INTERVAL: ${{ vars.STABLE_PHASED_ROLLOUT_INTERVAL }}' in release_yml
+    # Publish metadata on rc uses the workflow-capable release-tag-token so feat-cmux-next workflow diffs never 403.
+    publish = job_block("publish-nightly")
+    assert "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token" in publish
+    # Select the build to publish runs .publish-tooling/...; the tooling is checked out before it, held outside the
+    # workspace while actions/checkout (which empties a workspace with no .git) checks out the publish ref, then restored.
+    tooling = publish.index("name: Checkout publication tooling at the workflow commit")
+    select_build = publish.index("name: Select the build to publish")
+    hold = publish.index("name: Hold .publish-tooling outside the workspace")
+    checkout_ref = publish.index("name: Checkout publish ref")
+    restore = publish.index("name: Put .publish-tooling back")
+    assert tooling < select_build < hold < checkout_ref < restore
+    assert publish.count("name: Checkout publication tooling at the workflow commit") == 1
+    # Non-signing rc/* jobs route to CI_NIGHTLY_ONLY_RUNNER (glaeda-nightly-only-admit accepts rc/*) rather than
+    # CI_NIGHTLY_NEXT_BUILD_RUNNER (glaeda-nightly-std-* nightly slots refuse rc/* pushes).
+    for job_name in (
+        "build-nightly-ghostty-cli-helper",
+        "build-nightly-inputs",
+        "verify-signed-nightly",
+        "verify-final-dmg-nightly",
+    ):
+        block = job_block(job_name)
+        m = re.search(r"runs-on:\s*\*([A-Za-z0-9_-]+)", block)
+        if m:
+            anc = re.search(rf"&{re.escape(m.group(1))}\s+(.+)", WORKFLOW)
+            if anc:
+                block = block + "\n" + anc.group(1)
+        assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
+            f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
+        )
+    # verify-signed-ssh-daemon-contract skips classic --verify-cli when bundling the Rust CLI (including on RC).
+    ssh_contract = (ROOT / "scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh").read_text()
+    assert 'readlink "$CHANNEL_APP_PATH/Contents/Resources/bin/cmux-tui"' in ssh_contract
+    # publish-prepare-release-notes passes --root . so sparse .publish-tooling finds cmux-tui/Cargo.toml.
+    prep_notes = (ROOT / "scripts/ci/nightly-steps/publish-prepare-release-notes.sh").read_text()
+    assert 'nightly_version.py" next-base --root .' in prep_notes
+
+
+def test_chromium_default_user_data_dir_matches_bundle_id():
+    # Chromium 159 enables KeychainKeyProviderUserDataDirProtection by default on macOS:
+    # GetDefaultUserDataDirectory() reads CrProductDirName from Info.plist and compares it against
+    # DIR_USER_DATA (<Application Support>/<bundle id>/Chromium). Every bundle template and
+    # identity-rewriting script must keep CrProductDirName synced with CFBundleIdentifier.
+    source_plist = plistlib.loads((ROOT / "Resources/Info.plist").read_bytes())
+    assert source_plist.get("CrProductDirName") == "$(PRODUCT_BUNDLE_IDENTIFIER)/Chromium"
+    metadata = (ROOT / "scripts/verify-app-bundle-channel-metadata.sh").read_text()
+    assert 'expect_plist_value CrProductDirName "${EXPECTED_BUNDLE_ID}/Chromium"' in metadata
+    for rel in (
+        "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/app_build.rs",
+        "scripts/ci/nightly-steps/inject-nightly-identities.sh",
+        "scripts/ci/release-signer/nightly_next_identity.py",
+        "scripts/ci/nightly-next-legacy-identity.sh",
+        "scripts/ci/nightly-steps/legacy-identity-prepare-dmg.sh",
+        "scripts/ci/stable-next-identity.sh",
+        "scripts/reload.sh",
+        "scripts/reloads.sh",
+        "scripts/measure/launch-ready.sh",
+        "scripts/cmux-next/side-instance.sh",
+        "scripts/cmux-next/update-harness/layout/upd.py",
+        "scripts/cmux-next/rj_update.py",
+        "scripts/cmux-next/chief-per-build-live.py",
+        "scripts/cmux-next/legacy-session-adopt-live.py",
+        "scripts/cmux-next/readiness-soak.py",
+        "scripts/cmux-next/restore-journey.py",
+    ):
+        text = (ROOT / rel).read_text()
+        assert "CrProductDirName" in text, f"{rel} rewrites CFBundleIdentifier without updating CrProductDirName"
 
 
 def main() -> int:

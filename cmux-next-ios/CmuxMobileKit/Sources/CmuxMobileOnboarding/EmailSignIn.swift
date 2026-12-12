@@ -118,8 +118,10 @@ struct EmailSignInSheet: View {
 }
 
 /// Six boxes over a hidden one-time-code field (``EmailCodeEntry``: letters
-/// and digits); auto-submits on the sixth character; invalid codes shake and
-/// clear; resend has a 30 s countdown.
+/// and digits), with the system Paste button under them while they are empty
+/// (a hold on the boxes pastes too); auto-submits on the sixth character,
+/// typed, pasted or autofilled; invalid codes shake and clear; resend has a
+/// 30 s countdown. Scrolls at large text sizes.
 struct EmailCodeStep: View {
     let auth: CmuxMobileAuthModel
     let email: String
@@ -132,28 +134,57 @@ struct EmailCodeStep: View {
     @State private var resendAvailableAt = Date().addingTimeInterval(30)
 
     var body: some View {
+        ScrollView {
+            content
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .modifier(SignInSheetBackground())
+        .navigationBarBackButtonHidden(false)
+        .onChange(of: code) { _, value in
+            if entry.isComplete(value) { verify(value) }
+        }
+        #if DEBUG
+        .onChange(of: DemoDirector.shared.serial) {
+            if case .onboardingTypeCode(let text) = DemoDirector.shared.command {
+                Task { for character in text { code.append(character); try? await Task.sleep(for: .milliseconds(140)) } }
+            }
+        }
+        #endif
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Check your email")
                 .font(theme.type.sheetTitle)
                 .foregroundStyle(theme.colors.label)
+                .fixedSize(horizontal: false, vertical: true)
             Text("Enter the code we sent to \(email).")
                 .font(theme.type.rowSubtitle)
                 .foregroundStyle(theme.colors.label2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
             CodeBoxes(text: $code, groups: [entry.length], characters: entry.characters)
                 .modifier(ShakeEffect(trigger: shakes))
                 .animation(.linear(duration: theme.motion.shakeDuration).unlessReduceMotion, value: shakes)
-                .disabled(isVerifying)
-                // Verifying: the boxes dim and the spinner sits on them.
+                // Verifying: the boxes take no touches, dim, and the spinner sits on them. The keyboard
+                // stays (disabling the field took it down at once): it goes down with the sheet when the
+                // code signs in, and stays for the next try when it doesn't (T48).
+                .allowsHitTesting(!isVerifying)
                 .opacity(isVerifying ? 0.4 : 1)
                 .overlay { if isVerifying { CmuxSpinner() } }
                 .frame(maxWidth: .infinity)
                 .padding(.top, 24)
+            // The emailed code, copied from Mail: one tap, no "Allow Paste" prompt.
+            CodePasteButton(text: $code, groups: [entry.length], characters: entry.characters)
+                .disabled(isVerifying)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 16)
             if let error {
                 Text(error).font(theme.type.meta).foregroundStyle(theme.colors.dangerText)
                     .frame(maxWidth: .infinity).padding(.top, 14)
             }
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            // Once a second until the resend is available, then no more: "Resend code" stays.
+            TimelineView(CountdownSchedule(from: .now, until: resendAvailableAt)) { context in
                 let remaining = max(0, Int(resendAvailableAt.timeIntervalSince(context.date).rounded(.up)))
                 HStack {
                     Spacer()
@@ -169,22 +200,11 @@ struct EmailCodeStep: View {
                 TextCTA("Use a different email", action: useDifferentEmail)
                 Spacer()
             }
-            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, theme.metrics.sideMargin)
         .padding(.top, 8)
-        .modifier(SignInSheetBackground())
-        .navigationBarBackButtonHidden(false)
-        .onChange(of: code) { _, value in
-            if entry.isComplete(value) { verify(value) }
-        }
-        #if DEBUG
-        .onChange(of: DemoDirector.shared.serial) {
-            if case .onboardingTypeCode(let text) = DemoDirector.shared.command {
-                Task { for character in text { code.append(character); try? await Task.sleep(for: .milliseconds(140)) } }
-            }
-        }
-        #endif
+        .padding(.bottom, 12)
     }
 
     private func verify(_ value: String) {
@@ -194,8 +214,8 @@ struct EmailCodeStep: View {
         Task {
             defer { isVerifying = false }
             do {
+                // The root plays sign-in's one success haptic as the next screen arrives.
                 try await auth.verifyCode(value)
-                theme.haptics.success()
             } catch {
                 self.error = CmuxMobileAuthModel.message(for: error) ?? "That code didn't work. Try again."
                 theme.haptics.error()

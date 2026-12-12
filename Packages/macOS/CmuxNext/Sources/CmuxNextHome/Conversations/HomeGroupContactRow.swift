@@ -2,6 +2,7 @@ import CmuxHomeCore
 import CmuxNextDesign
 import CmuxNextHomeModel
 import SwiftUI
+import CmuxNextCompat
 
 /// One person Add People offers: a check, the name and where they come from (team or contact).
 /// A value snapshot plus a closure (no model below the list).
@@ -12,6 +13,7 @@ struct HomeGroupContactRow: View {
     let onToggle: @MainActor () -> Void
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Button(action: onToggle) {
             HStack(spacing: Metrics.space3) {
                 Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
@@ -27,7 +29,7 @@ struct HomeGroupContactRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .frame(height: Metrics.sidebarRowHeight)
         .accessibilityValue(isChosen ? "1" : "0")
         .accessibilityIdentifier("cmux.home.groupInfo.add.\(contact.id.rawValue)")

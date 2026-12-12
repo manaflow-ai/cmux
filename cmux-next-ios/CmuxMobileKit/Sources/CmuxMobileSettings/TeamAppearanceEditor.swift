@@ -45,21 +45,30 @@ public struct TeamAppearanceEditor: View {
     private static let sheetBackground = CmuxMobileColorToken(dark: CmuxMobileRGBA(hex: "#1C1C1E"), light: CmuxMobileRGBA(hex: "#F2F2F7"))
     private static let boxBackground = CmuxMobileColorToken(dark: CmuxMobileRGBA(hex: "#2C2C2E"), light: CmuxMobileRGBA(hex: "#FFFFFF"))
     private static let compactDetent = PresentationDetent.height(640)
+    /// Automatic and None show no character field: the sheet ends under their footer instead of
+    /// leaving Custom's room for the field as a gap above Done.
+    private static let shortDetent = PresentationDetent.height(530)
+
+    private static func compact(_ mode: GlyphMode) -> PresentationDetent {
+        mode == .custom ? compactDetent : shortDetent
+    }
 
     public init(team: Team, onSave: @escaping (TeamAppearance) -> Void) {
         self.team = team
         self.onSave = onSave
         _appearance = State(initialValue: team.appearance)
         _wantsTransparent = State(initialValue: team.appearance.isTransparent)
-        _detent = State(initialValue: Self.compactDetent)
         switch team.appearance.glyph {
         case .automatic:
+            _detent = State(initialValue: Self.shortDetent)
             _mode = State(initialValue: .automatic)
             _customText = State(initialValue: "")
         case .custom(let value):
+            _detent = State(initialValue: Self.compactDetent)
             _mode = State(initialValue: .custom)
             _customText = State(initialValue: value)
         case .none:
+            _detent = State(initialValue: Self.shortDetent)
             _mode = State(initialValue: .none)
             _customText = State(initialValue: "")
         }
@@ -117,7 +126,7 @@ public struct TeamAppearanceEditor: View {
                 }
             }
         }
-        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [Self.compactDetent, .large], selection: $detent)
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [Self.shortDetent, Self.compactDetent, .large], selection: $detent)
         .presentationBackground(Self.sheetBackground.color)
         .cmuxMobileNeutralControlTint()
         .cmuxMobileSensoryFeedback(.selection, trigger: appearance)
@@ -126,6 +135,16 @@ public struct TeamAppearanceEditor: View {
             if focused { detent = .large }
         }
         .onAppear { if typeSize.isAccessibilitySize { detent = .large } }
+        // Automatic and None fit the short sheet. Custom is left to its field: an empty one takes
+        // focus, which grows the sheet to large (above); moving it here as well would race that.
+        .onChange(of: mode) { old, mode in
+            guard detent != .large else { return }
+            if mode == .custom {
+                if !customText.isEmpty { detent = Self.compactDetent }
+            } else if old == .custom || detent == Self.compactDetent {
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { detent = Self.shortDetent }
+            }
+        }
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
             switch DemoDirector.shared.command {
@@ -174,9 +193,12 @@ public struct TeamAppearanceEditor: View {
                             Circle().strokeBorder(theme.colors.label, lineWidth: 3).opacity(selected ? 1 : 0)
                         }
                         .frame(width: 44, height: 44)
+                        // The wash is a 44 pt disc around the selection ring, so a selected
+                        // swatch shows its press too.
+                        .cmuxMobilePressBackground(Color.clear, in: .circle)
                         .contentShape(.circle)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.cmuxPressFillInLabel)
                 .accessibilityLabel(Text(color.name))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
@@ -207,9 +229,10 @@ public struct TeamAppearanceEditor: View {
                 Circle().strokeBorder(theme.colors.label, lineWidth: 3).opacity(selected ? 1 : 0)
             }
             .frame(width: 44, height: 44)
+            .cmuxMobilePressBackground(Color.clear, in: .circle)
             .contentShape(.circle)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFillInLabel)
         .disabled(!available)
         .opacity(available ? 1 : 0.35)
         .accessibilityLabel(Text("Transparent"))
@@ -269,7 +292,7 @@ public struct TeamAppearanceEditor: View {
                         .frame(minHeight: theme.metrics.settingsRowHeight)
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.cmuxPressFill)
                     .accessibilityAddTraits(mode == option ? .isSelected : [])
                     if option != GlyphMode.allCases.last { Divider().padding(.leading, 16) }
                 }

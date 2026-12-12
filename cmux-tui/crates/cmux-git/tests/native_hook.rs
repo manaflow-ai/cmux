@@ -80,3 +80,70 @@ fn native_pre_tool_retention_measurement() {
     println!("native_pre_tool_retention: before={}/100 after={}/100", retained[0], retained[1]);
     assert_eq!(retained, [0, 100]);
 }
+
+#[test]
+fn a_glob_waits_only_for_its_patterns_literal_folders_while_the_checkout_fills() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(repo.join("docs/cloud")).unwrap();
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.head_ready();
+    sync.filled(&["docs/cloud/**"]).unwrap();
+    let glob =
+        |input: serde_json::Value| json!({"cwd": repo, "tool_name": "Glob", "tool_input": input});
+    let quick = Duration::from_millis(100);
+    for held in [
+        json!({"pattern": "docs/cloud/**/*.md"}),
+        json!({"pattern": "./docs/cloud/*"}),
+        json!({"pattern": "cloud/*.md", "path": "docs"}),
+        json!({"pattern": format!("{}/docs/cloud/*", repo.display())}),
+    ] {
+        native_hook::wait("claude", "PreToolUse", &glob(held.clone()), quick)
+            .unwrap_or_else(|error| panic!("{held}: {error}"));
+    }
+    // A pattern with no literal folder reads the whole checkout, as a folder not held yet
+    // waits for its line (and is asked for).
+    for waits in [json!({"pattern": "**/*.rs"}), json!({"pattern": "src/*.rs"})] {
+        assert!(native_hook::wait("claude", "PreToolUse", &glob(waits.clone()), quick).is_err());
+    }
+    assert!(sync.wants().contains(&"src".to_owned()));
+    sync.complete().unwrap();
+}
+
+#[test]
+fn shallow_root_ls_and_glob_proceed_at_head_ready_while_recursive_tools_still_wait() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(repo.join("sub")).unwrap();
+    let mut sync = Sync::begin(&repo).unwrap();
+    sync.filled(&["/", "README.md"]).unwrap();
+    sync.head_ready();
+    let quick = Duration::from_millis(100);
+
+    // Shallow root listings proceed immediately once `/` is in the filled ledger.
+    for allowed in [
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {}}),
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {"path": "."}}),
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {"path": repo}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "*"}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "*.md"}}),
+    ] {
+        native_hook::wait("claude", "PreToolUse", &allowed, quick)
+            .unwrap_or_else(|error| panic!("{allowed}: {error}"));
+    }
+
+    // Recursive searches, subdirectory listings, and shell commands still wait for the full sync.
+    for blocked in [
+        json!({"cwd": repo, "tool_name": "LS", "tool_input": {"path": "sub"}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "**/*.rs"}}),
+        json!({"cwd": repo, "tool_name": "Glob", "tool_input": {"pattern": "*/*.rs"}}),
+        json!({"cwd": repo, "tool_name": "Grep", "tool_input": {"pattern": "hello"}}),
+        json!({"cwd": repo, "tool_name": "Bash", "tool_input": {"command": "ls"}}),
+    ] {
+        assert!(
+            native_hook::wait("claude", "PreToolUse", &blocked, quick).is_err(),
+            "{blocked} should still wait for full sync"
+        );
+    }
+    sync.complete().unwrap();
+}

@@ -127,7 +127,9 @@ impl Mux {
                 |tx: &rusqlite::Transaction<'_>| write_conversation_tab(tx, &id, &record, key);
             let mut registry = self.workspace_registry.lock().unwrap();
             registry.put_frontend_browser(browser_id.as_str(), &frontend, Some(&write))?;
-            self.reload_presentation(&registry)?;
+            // The two rows this commit wrote, not a read of every presentation row
+            // (mux/tests/new_tab_presentation_cost.rs).
+            self.patch_frontend_browser_registered(browser_id.as_str(), &frontend, Some(&record));
         }
         mark_conversation_tabs_present();
         let mut fields = Map::from_iter([(
@@ -171,7 +173,7 @@ impl Mux {
                 if key.is_none() {
                     let mut registry = self.workspace_registry.lock().unwrap();
                     if registry.delete_frontend_browser(browser_id.as_str()).is_ok() {
-                        let _ = self.reload_presentation(&registry);
+                        self.patch_frontend_browser_deleted(browser_id.as_str());
                     }
                 }
                 Err(error)
@@ -207,20 +209,29 @@ impl Mux {
                 let id = state.resource_indexes.pane_ids.get(pane).context("unknown pane")?;
                 Ok(serde_json::json!({"pane": id.as_str()}))
             }
-            ConversationTabTarget::Split(TabSplit { pane, direction, pane_id, split_id, .. }) => {
+            ConversationTabTarget::Split(TabSplit {
+                pane, direction, pane_id, split_id, around, sizing, ..
+            }) => {
                 let id = state.resource_indexes.pane_ids.get(pane).context("unknown pane")?;
                 let mut ids =
                     serde_json::json!({"pane": id.as_str(), "split": direction, "pane_id": pane_id});
                 if let Some(split_id) = split_id {
                     ids.set("split_id", Value::String(split_id.clone()));
                 }
+                // `split-around-v1`: by its public id, which survives a restart.
+                if let Some(around) = around {
+                    let around =
+                        state.resource_indexes.split_ids.get(around).context("unknown split")?;
+                    ids.set("around_split", Value::String(around.to_string()));
+                }
+                if let Some(sizing) = sizing {
+                    ids.set("sizing", Value::String(sizing.as_str().to_string()));
+                }
                 Ok(ids)
             }
             ConversationTabTarget::Workspace(workspace) => {
                 let id = state
-                    .workspaces
-                    .iter()
-                    .find(|item| item.id == *workspace)
+                    .workspace_by_id(*workspace)
                     .map(|item| item.public_id.to_string())
                     .with_context(|| format!("unknown workspace {workspace}"))?;
                 Ok(serde_json::json!({"workspace": id}))

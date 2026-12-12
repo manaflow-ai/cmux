@@ -2048,6 +2048,17 @@ fn optionalObjectString(
     };
 }
 
+fn optionalObjectBool(
+    object: raw.wire.Object,
+    name: []const u8,
+) !?bool {
+    const value = object.get(name) orelse return null;
+    return switch (value) {
+        .bool => |item| item,
+        else => error.ExpectedBool,
+    };
+}
+
 fn detailObject(value: raw.wire.Value) !raw.wire.Object {
     return switch (value) {
         .object => |object| object,
@@ -3562,95 +3573,21 @@ pub const Client = struct {
         };
     }
 
-    fn openSessionEvents(
+    fn openTypedStream(
         self: *Client,
+        comptime Stream: type,
+        comptime Item: type,
+        operation: Operation,
         params: raw.wire.Value,
-    ) !SessionEventStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return self.openSessionEventsOn(connection, params, &deadline);
-    }
-
-    fn openSessionEventsOn(
-        self: *Client,
-        connection: raw.transport.Connection,
-        params: raw.wire.Value,
-        deadline: *TimeoutDeadline,
-    ) !SessionEventStream {
-        return .{ .raw_stream = try RawStream.open(
-            SessionEvent,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .session_events,
-            params,
-            deadline,
-        ) };
-    }
-
-    fn openSessionJournal(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !SessionJournalStream {
+    ) !Stream {
         var deadline = try TimeoutDeadline.start(self.timeout_ms);
         const connection = try self.streamConnection(&deadline);
         return .{ .raw_stream = try RawStream.open(
-            SessionJournalRecord,
+            Item,
             self.allocator,
             connection,
             self.streamOptions(),
-            .session_journal_subscribe,
-            params,
-            &deadline,
-        ) };
-    }
-
-    fn openTerminalAttachment(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !TerminalAttachmentStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return .{ .raw_stream = try RawStream.open(
-            TerminalAttachmentItem,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .terminal_attach,
-            params,
-            &deadline,
-        ) };
-    }
-
-    fn openBrowserAttachment(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !BrowserAttachmentStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return .{ .raw_stream = try RawStream.open(
-            BrowserAttachmentItem,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .browser_attach,
-            params,
-            &deadline,
-        ) };
-    }
-
-    fn openSidebarView(
-        self: *Client,
-        params: raw.wire.Value,
-    ) !SidebarViewStream {
-        var deadline = try TimeoutDeadline.start(self.timeout_ms);
-        const connection = try self.streamConnection(&deadline);
-        return .{ .raw_stream = try RawStream.open(
-            SidebarViewItem,
-            self.allocator,
-            connection,
-            self.streamOptions(),
-            .sidebar_view_attach,
+            operation,
             params,
             &deadline,
         ) };
@@ -6528,7 +6465,8 @@ fn encodeSessionJournalOptions(
     }
 
     const filter = options.filter;
-    if (filter.kinds.len > 64 or
+    // The bounds of `JournalFilter` in the request catalog.
+    if (filter.kinds.len > 256 or
         filter.classes.len > 4 or
         filter.subjects.len > 64)
     {
@@ -7084,6 +7022,10 @@ pub const WorkspaceSnapshot = struct {
     focused: bool,
     /// Catalog-defined forward-compatible fields.
     extra: ?raw.wire.Object,
+    pinned: ?bool = null,
+    group_id: ?[]const u8 = null,
+    group_name: ?[]const u8 = null,
+    sidebar_position: ?u32 = null,
 };
 
 pub const TerminalExitOutcome = union(enum) {
@@ -7996,6 +7938,19 @@ fn optionalUnsigned(
 ) !?Int {
     const value = object.get(name) orelse return null;
     return try unsignedValue(Int, value, minimum);
+}
+
+fn optionalNullableUnsigned(
+    comptime Int: type,
+    object: raw.wire.Object,
+    name: []const u8,
+    minimum: Int,
+) !?Int {
+    const value = object.get(name) orelse return null;
+    return switch (value) {
+        .null => null,
+        else => try unsignedValue(Int, value, minimum),
+    };
 }
 
 fn strictOptionalString(
@@ -9346,6 +9301,15 @@ fn decodeWorkspaceSnapshot(value: raw.wire.Value) !WorkspaceSnapshot {
         .name = try objectString(object, "name"),
         .index = try objectUnsigned(u32, object, "index", 0),
         .focused = try objectBool(object, "focused"),
+        .pinned = try optionalObjectBool(object, "pinned"),
+        .group_id = try optionalNullableString(object, "group_id"),
+        .group_name = try optionalNullableString(object, "group_name"),
+        .sidebar_position = try optionalNullableUnsigned(
+            u32,
+            object,
+            "sidebar_position",
+            0,
+        ),
         .extra = try optionalExtra(object),
     };
 }
@@ -13069,7 +13033,12 @@ fn HandleImpl(
                 );
                 try params.putValue("cursor", .{ .object = encoded });
             }
-            return self.client.openSessionEvents(params.asValue());
+            return self.client.openTypedStream(
+                SessionEventStream,
+                SessionEvent,
+                .session_events,
+                params.asValue(),
+            );
         }
 
         pub fn journal(
@@ -13087,7 +13056,12 @@ fn HandleImpl(
             );
             defer params.deinit();
             try encodeSessionJournalOptions(Id, &params, options);
-            return self.client.openSessionJournal(params.asValue());
+            return self.client.openTypedStream(
+                SessionJournalStream,
+                SessionJournalRecord,
+                .session_journal_subscribe,
+                params.asValue(),
+            );
         }
 
         pub fn attachTerminal(self: Self) !TerminalAttachmentStream {
@@ -13131,7 +13105,12 @@ fn HandleImpl(
                     .{ .integer = attach_options.rows.? },
                 );
             }
-            return self.client.openTerminalAttachment(params.asValue());
+            return self.client.openTypedStream(
+                TerminalAttachmentStream,
+                TerminalAttachmentItem,
+                .terminal_attach,
+                params.asValue(),
+            );
         }
 
         pub fn attachBrowser(self: Self) !BrowserAttachmentStream {
@@ -13172,7 +13151,12 @@ fn HandleImpl(
                     .{ .integer = attach_options.height_px.? },
                 );
             }
-            return self.client.openBrowserAttachment(params.asValue());
+            return self.client.openTypedStream(
+                BrowserAttachmentStream,
+                BrowserAttachmentItem,
+                .browser_attach,
+                params.asValue(),
+            );
         }
 
         pub fn attachSidebar(self: Self) !SidebarViewStream {
@@ -13186,7 +13170,12 @@ fn HandleImpl(
                 null,
             );
             defer params.deinit();
-            return self.client.openSidebarView(params.asValue());
+            return self.client.openTypedStream(
+                SidebarViewStream,
+                SidebarViewItem,
+                .sidebar_view_attach,
+                params.asValue(),
+            );
         }
 
         pub fn resolvePairing(

@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -78,12 +79,8 @@ afterEach(async () => {
   dom.window.localStorage.clear();
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 type Summary = Record<string, unknown> | undefined;
@@ -105,7 +102,12 @@ const codex = (configOptions: unknown[]): Summary => ({
   configOptions,
 });
 
-async function render(summary: Summary, sent: string[], extra: Record<string, unknown> = {}) {
+async function render(
+  summary: Summary,
+  sent: string[],
+  extra: Record<string, unknown> = {},
+  onMode: (modeId: string) => void = () => undefined,
+) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
@@ -130,7 +132,7 @@ async function render(summary: Summary, sent: string[], extra: Record<string, un
         <ComposerPickers
           snapshot={snapshot}
           onModel={() => undefined}
-          onMode={() => undefined}
+          onMode={onMode}
           onEffort={(configId, value) => sent.push(`${configId}=${value}`)}
           onHarness={() => undefined}
           showPlan={false}
@@ -139,6 +141,46 @@ async function render(summary: Summary, sent: string[], extra: Record<string, un
     );
   });
 }
+
+test("OpenCode exposes its permission policy in the access menu", async () => {
+  const picked: string[] = [];
+  await render(
+    {
+      sessionId: "opencode-session",
+      harness: "opencode",
+      model: "default",
+      openCodeAccess: true,
+      enforcement: { policy: "ask" },
+      turnCount: 1,
+      configOptions: [option("mode", ["build", "plan"], { category: "mode", name: "Session Mode" })],
+    },
+    [],
+    {},
+    (modeId) => picked.push(modeId),
+  );
+  const { openPicker } = await import("../src/agent-session/acpmux/pickerOpeners");
+  await act(async () => void openPicker("Mode"));
+  expect(dom.window.document.body.textContent).toContain("Ask for approval");
+  expect(dom.window.document.body.textContent).toContain("Full access");
+  expect(host.querySelector("[data-menu=options]")?.textContent).toContain("Session Mode: Build");
+  const full = [...dom.window.document.querySelectorAll<HTMLElement>("[role=menuitemradio]")].find((row) =>
+    row.textContent?.includes("Full access"),
+  );
+  expect(full).toBeDefined();
+  await act(async () => full!.click());
+  expect(picked).toEqual(["cmux-opencode-full-access"]);
+  expect(host.querySelector("[data-menu=options]")?.textContent).toContain("Session Mode: Build");
+});
+
+test("OpenCode hides unavailable approval controls", async () => {
+  const chat = { sessionId: "s1", harness: "opencode", turnCount: 1, enforcement: { policy: "ask" } };
+  await render(chat, []);
+  expect(host.querySelector(".acpmux-access-trigger")).toBeNull();
+  await render({ ...chat, openCodeAccess: true }, [], { origin: "remote" });
+  expect(host.querySelector(".acpmux-access-trigger")).toBeNull();
+  await render({ ...chat, openCodeAccess: true, enforcement: { policy: "deny-all" } }, []);
+  expect(host.querySelector(".acpmux-access-trigger")).toBeNull();
+});
 
 test("only options no other chip owns are extra", async () => {
   const { extraConfigOptions } = await import("../src/agent-session/acpmux/agentOptions");

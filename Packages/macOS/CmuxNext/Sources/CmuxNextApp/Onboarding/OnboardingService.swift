@@ -1,21 +1,30 @@
 import AppKit
 import CmuxNextAccounts
 import CmuxNextActions
+import CmuxNextAgentCursor
+import CmuxNextAgentIntegrations
 import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextBrowser
 import CmuxNextBrowserImport
+import CmuxNextCloud
+import CmuxNextCompat
 import CmuxNextCookieImport
+import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextHome
+import CmuxNextHomeModel
 import CmuxNextImportCards
 import CmuxNextOnboarding
+import CmuxNextPages
 import CmuxNextSettings
 import os
 
 /// Owns the tool window (Import from Browser, Computer Use setup), the
 /// browser-data import offer, the default-app registry and the imported
-/// data, and feeds imported history to the omnibar at launch. Fresh installs
-/// also show the history-import page; existing installations go straight to
-/// the main window. The one-time classic migration adds classic's workspaces
+/// data, and feeds imported history to the omnibar at launch. First-run onboarding
+/// (windows, Set Up cmux card, history page) is off unless `--onboarding`
+/// (``AppEnvironment/launchSteps``): launches go straight to the main window. The one-time classic migration adds classic's workspaces
 /// to the restored windows (classic-migration-DESIGN.md).
 @MainActor
 final class OnboardingService {
@@ -25,49 +34,51 @@ final class OnboardingService {
     /// The one tool window (set up in `init`).
     private let presenter: OnboardingWindowPresenter
     var controller: OnboardingWindowController? { presenter.controller }
+    private(set) var immersiveController: ImmersiveOnboardingController?
+    private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
+    private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
+    /// Whether the launch's immersive onboarding already finished or was skipped during this process.
+    private(set) var immersiveFinishedThisLaunch = false
+    /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
+    private var immersiveFinishWaiters: [CheckedContinuation<Void, Never>] = []
+    /// The empty launch workspace created by `WindowManager.restore()`, if any, so an in-onboarding classic
+    /// import can replace it cleanly just as `migrateClassicAtLaunch` does.
+    var launchFirstWorkspaceID: String?
+    /// UserDefaults for `FirstLaunchOnboarding` (injectable for tests; defaults to `.standard`).
+    var firstLaunchDefaults: UserDefaults = .standard
+    let opticalScalerRegistry = OpticalScalerRegistry()
+    weak var immersivePinnedController: WindowController?; var immersiveDedicatedWindowID: String?; var immersiveDedicatedSpaceID: ProfileID?; weak var immersivePreviousUserWindow: NSWindow?
+    var immersiveCursorDemo = AgentCursorDemo()
     /// The browser-data import offer on the first browser tab of a launch.
     private(set) lazy var browserImportOffer = BrowserImportOfferService(services: services)
     /// Background-discovered local folders offered by new agent tabs.
-    private(set) var projectFolders: [String] = []
+    private var classicProjectFolders = ClassicProjectFolders()
+    var projectFolders: [String] { classicProjectFolders.folders }
+    var classicFolderDefaults: UserDefaults? { get { classicProjectFolders.defaults } set { classicProjectFolders.defaults = newValue } }
     private var projectScanTask: Task<Void, Never>?
     /// Follows `browser.import.enabled` (``BrowserImportGate``).
     private var importSettingFollow: Task<Void, Never>?
     private var cookieBannerFollow: Task<Void, Never>?
 
-    /// Where `workspace.importClassic` reads classic's saved session; nil
-    /// reads the one classic saved last (tests point it at a fixture).
-    var classicSessions: ClassicSessionImporter?
     /// How `workspace.importClassic` reaches a classic SSH workspace's host:
     /// the daemon for that destination. Nil connects through `SSHService`
     /// (tests stand in a daemon).
     var classicSSH: (@MainActor (String) throws -> DaemonService)?
-    /// What acpmux would do with a classic agent session (`_acpmux/chat_open`):
-    /// only `adopt` opens a chat. Nil asks this Mac's acpmux (tests answer).
-    var classicChatPlan: (@MainActor (AgentPaneAdopt, String?) async throws -> AcpmuxChatOpenPlan?)?
     /// The toast `workspace.importClassic` or the launch migration showed last.
     var classicImportNotice: String?
-    /// The classic migration's folder (ledger, backups); nil uses
-    /// `Application Support/cmux-next/<bundle id>/classic-migration` (tests use a scratch folder).
-    var classicMigrationDirectory: URL?
-    /// The Application Support folder holding classic's `cmux` folder; nil is this Mac's.
-    var classicMigrationSupport: URL?
+    var classicSessionsDirectory: URL?  // Where a failed launch import looks for classic's saved session; nil: this build's.
     /// Whether launch runs the classic migration; nil decides by build (shipping builds only).
     var classicMigrationAtLaunch: Bool?
-    /// Whether a classic cmux app is running; nil checks classic's socket lock and reads its launch sentinel.
-    var classicRunning: (@MainActor () -> Bool)?
-    /// Whether the classic socket lock at a path is held; nil asks `flock` (tests answer free).
-    var classicLockHeld: (@MainActor (String) -> Bool)?
-    /// Classic's state folder, where its launch sentinel says it runs; nil is this Mac's
-    /// (`~/.local/state/cmux`); tests use a scratch folder.
-    var classicStateRoot: URL?
     /// Answers the migration preview; nil presents the native cmux dialog.
     /// Tests inject an answer without creating UI.
-    var classicMigrationConfirmation: (@MainActor (ClassicImportPlan) async -> ClassicImportAnswer)?
+    var classicMigrationConfirmation: (@MainActor (ClassicImportPreview) async -> ClassicImportAnswer)?
+    /// The app installs the import of its settings and palette history alongside the settings controller.
+    var importClassicSettings: (@MainActor () async throws -> Void)?
     /// The migration run in flight or last finished: a new run waits for it.
     var classicMigrationRun: Task<ClassicMigrationOutcome, any Error>?
 
     /// Keep in Sync's watches (imported cookies' too); `start` also seeds each profile's omnibar with its imported pages.
-    private(set) lazy var historySync = BrowserFolderAccess().historySync(store: importStore, cookies: ChromiumCookieDestination { [cef = services.cache.cef] in try await cef.importCookies($0, into: $1) },
+    private(set) lazy var historySync = BrowserFolderAccess().historySync(store: importStore, reader: services.browserDataReader, cookies: ChromiumCookieDestination { [cef = services.cache.cef] in try await cef.importCookies($0, into: $1) },
         stopped: { [weak services] name in if let services { BrowserFileImport.toast(services, id: "cookie-sync-stopped", BrowserImportOfferStrings.syncStopped(name)) } },
         deliver: SavingImportDestination.omnibar(services.cache))
 
@@ -76,8 +87,13 @@ final class OnboardingService {
 
     /// The Agents step's sign-ins: Settings > Agents > Harnesses' reader over this Mac's acpmux.
     private(set) lazy var signInHarnesses = SettingsHarnesses(environment: { [weak services] in services.flatMap(QuitAgents.environment) },
-                                                              openTerminal: { [weak self] line in await self?.openSignIn(line) ?? false })
-    /// The top page a Sign In left (Bring your history); it shows again once the tool window closes.
+        openTerminal: { [weak self] line in await self?.openSignIn(line) ?? false }, openSignInPage: { [weak self] url, hosts in self?.openSignInPage(url, hosts) })
+    /// Settings > Agents' cmux Tools card: `agents.cmuxMcp` and `cmux setup mcp`'s report.
+    private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settings: { [weak services] in services?.settings })
+    /// Make cmux Yours' choices over the settings owner (each pick one publish; the reload applies density's tokens); unset Opacity reads the window's.
+    private(set) lazy var firstRunChoices = FirstRunChoicesSettingsSource(settings: { [weak services] in services?.settings },
+        windowOpacity: { [weak services] in (services?.windows.active?.themeScope ?? ThemeScope.app).shownWindowOpacity })
+    /// The top page a Sign In left; it shows again once the tool window closes.
     private var pageLeftForSignIn: TopPageRoute?
 
     init(services: AppServices) {
@@ -86,48 +102,28 @@ final class OnboardingService {
         let environment = ProcessInfo.processInfo.environment
         // Test launches never change the Mac's real default browser.
         defaultApps = environment[RecordingDefaultApps.environmentKey] == "1" ? RecordingDefaultApps() : SystemDefaultApps()
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let support = NextSupport.applicationSupportDirectory()
         importStore = ImportedDataStore(directory: support.appending(path: services.environment.launch.bundleID ?? "com.cmuxterm.app.next")
             .appending(path: "BrowserImport", directoryHint: .isDirectory))
         // Keep Cmd-T off the file system hot path. The scan is bounded and runs
         // once in the background while the app is starting.
         projectScanTask = Task { [weak self] in
-            let folders = await Task.detached {
+            let agent = await Task.detached {
                 var scan = AgentProjectScan.live()
                 scan.filesPerApp = 200
-                let agent = scan.run().map(\.id)
-                let classic: [ClassicSessionWorkspace]
-                do {
-                    classic = try ClassicSessionImporter().read()
-                } catch {
-                    Logger(subsystem: "com.cmuxterm.app.next", category: "onboarding")
-                        .error("classic session snapshot could not be read: \(String(describing: error), privacy: .public)")
-                    classic = []
-                }
-                // Folders on this Mac: an SSH or Cloud VM workspace's are another machine's.
-                let classicFolders = classic.filter { $0.remote == nil && $0.cloudVM == nil }.flatMap { workspace in
-                    [workspace.workingDirectory] + workspace.layout.tabs.compactMap(\.workingDirectory)
-                }
-                var seen = Set<String>()
-                return (agent + classicFolders).compactMap { path in
-                    let normalized = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.path
-                    return seen.insert(normalized).inserted ? normalized : nil
-                }
+                return scan.run().map(\.id)
             }.value
             guard let self else { return }
-            projectFolders = folders
+            classicProjectFolders.addScanned(agent)
         }
         presenter.makeModel = { [weak self] step in
-            self.map { OnboardingModel(services: AppOnboardingServices(owner: $0), step: step) }
+            self.map { OnboardingModel(services: AppOnboardingServices(owner: $0), step: step, choices: $0.firstRunChoices) }
         }
-        presenter.onWindowClose = { [weak self] in
-            guard let self, let page = pageLeftForSignIn else { return }
-            pageLeftForSignIn = nil
-            _ = TopPages.show(page, services: services)
-        }
+        presenter.onWindowClose = { [weak self] in if let self, let page = pageLeftForSignIn { pageLeftForSignIn = nil; _ = TopPages.show(page, services: services) } }
     }
 
-    var isShowing: Bool { controller != nil }
+    /// Remember local project suggestions from the accepted plan in NEXT's defaults.
+    func rememberClassicFolders(in plan: ClassicMigrationPlan) { classicProjectFolders.remember(in: plan) }
 
     /// Follows `browser.import.enabled` from `settings` (`AppServices.settings`).
     func followImportSetting(_ settings: SettingsController) {
@@ -150,13 +146,7 @@ final class OnboardingService {
     /// `importTarget` names the cmux browser profile they go into (the
     /// browser-data offer: into the tab's profile); without kinds the step
     /// makes one profile per source.
-    func show(step: OnboardingModel.Step, history: Bool = false, importKinds: Set<ImportDataKind>? = nil, importTarget: String? = nil) {
-        // The same single importData step hosts history as a web page. Browser import keeps
-        // its existing standalone tool; it is never substituted by the history action.
-        if step == .importData, history {
-            _ = services.registry.perform(ChiefMemoryImportHandlers.actionID, invocation: ActionInvocation(origin: .user))
-            return
-        }
+    func show(step: OnboardingModel.Step, importKinds: Set<ImportDataKind>? = nil, importTarget: String? = nil) {
         // `browser.import.enabled` off: the import window does not open, whoever asks.
         if step == .importData, !services.browserImportEnabled { return }
         presenter.show(step: step) { model, reused in
@@ -168,36 +158,135 @@ final class OnboardingService {
         }
     }
 
-    /// First-run routing only, once per app channel (an upgrade is no first run). Never when ``AppEnvironment/skipsOnboarding``
-    /// (showcase, capture builds): their captures are fresh homes, and the page over Home parks the workspace their seed fills.
-    func showHistoryAtFirstRun(isFirstRun: Bool, defaults: UserDefaults = .standard) {
-        let key = OnboardingWindowPresenter.historyShownKey
-        guard !services.environment.skipsOnboarding, !defaults.bool(forKey: key) else { return }
-        if isFirstRun {
-            // On top: launch can replace its first Home pane. Consume only once shown. The
-            // mark tells the fresh-home launch smoke this page covers Home on purpose.
-            guard TopPages.show(.page(.importHistory), services: services) != nil else { return }
-            DebugTimings.markLaunch("first_run.history_import_shown")
+    /// The guided Computer Use window (`palette.computerUse.setup` and the two Grant actions, which
+    /// Settings' Grant Access runs too): every entry opens it, as the earlier app did, never System
+    /// Settings by itself. `pane`: a Grant action's grant, whose Allow starts in the window once the
+    /// grants are read (System Settings opens with the drag panel docked to it), only on the
+    /// person's own run. `byPerson` false (an agent's `cmux action run`): the window comes forward
+    /// without the keys, bounces the Dock icon while another app is active, and starts nothing:
+    /// Computer Use is never turned on, and System Settings never opens, without the person's Allow.
+    /// `inFront`: the run may change the view (the person's run, or one that asked for focus);
+    /// otherwise the window opens behind with a Dock bounce. `byPerson`: the person's own gesture
+    /// in this app (``ActionInvocation/isPersonsOwnRun``), never an agent's, a page's or a
+    /// `focus` request: only that starts the grant's Allow, which can turn Computer Use on.
+    func showComputerUse(allowing pane: ComputerUsePermissionPane? = nil, inFront: Bool, byPerson: Bool) {
+        computerUseSetup.recheck()
+        presenter.show(step: .computerUse, quietly: !inFront) { model, _ in
+            if let pane, byPerson { model.computerUse.allowOnceKnown(pane) }
         }
-        defaults.set(true, forKey: key)
     }
 
-    /// A Sign In's login in a local terminal tab (false: none opened). A top page covers it, so it shows once the page is left.
-    private func openSignIn(_ line: String) async -> Bool {
-        if let window = services.windows.active, let page = window.shownTopPage, window.leaveTopPage() { pageLeftForSignIn = pageLeftForSignIn ?? page }
-        return await services.openLocalProviderLogin(line)
+    /// A Sign In's login in a local terminal tab (false: none opened), or its provider's page in the front window beside this tool window, which slides off the page's pane and back once the sign-in ends (``WindowPlacement/sideBySide(_:besidePane:)``). A top page covers either, so it shows once the page is left.
+    private func openSignIn(_ line: String) async -> Bool { leaveTopPageForSignIn(); return await services.openLocalProviderLogin(line) }
+    private func openSignInPage(_ url: URL, _ hosts: [String]) -> (@MainActor () -> Void)? {
+        DefaultBrowserSignIn.open(url) { leaveTopPageForSignIn(); var putBack: @MainActor () -> Void = {}; let back = services.linkOpener.openSignInPage(url, beside: nil, stillOn: hosts) { [weak self] pane in if let tool = self?.controller?.window { putBack = WindowPlacement.sideBySide(tool, besidePane: pane.view) } }; return { back(); putBack() } }
+    }
+    private func leaveTopPageForSignIn() { if let window = services.windows.active, let page = window.shownTopPage, window.leaveTopPage() { pageLeftForSignIn = pageLeftForSignIn ?? page } }
+
+    /// Home's Set Up cmux card (``FirstRunSetup``): what a first run offers, in place of the first-run windows.
+    private(set) lazy var setup = FirstRunSetup(skipsOnboarding: services.environment.launchSteps == .none, cardHeld: { [weak self] in self?.chief.holdsWelcome == true })
+
+    /// Meet Chief (``ChiefOnboarding``): a fresh install's first look at Chief, in its chat (no window: no `--onboarding` needed).
+    private(set) lazy var chief = ChiefOnboarding(defaults: .standard, settings: HomeChiefOnboardingSettings { [weak services] in services?.settings },
+                                                  skipsOnboarding: services.environment.launchSteps == .none)
+
+    /// Before the migration, onboarding on: a first run's Set Up cmux card, whose cmux Classic row asks the import. Nil when off.
+    func firstRunRoute(isFirstRun: Bool) -> FirstRunSetup.Route? {
+        guard services.environment.launchSteps == .firstRun else { return nil }
+        let route = setup.route(isFirstRun: isFirstRun, replacedKeys: [CLIInstallHandlers.offeredAtLaunchKey], screenReader: NSWorkspace.shared.isVoiceOverEnabled)
+        if route == .startCard { DebugTimings.markLaunch("first_run.setup_card_shown") }; self.services.daemon.logger.notice("first run: isFirstRun=\(isFirstRun, privacy: .public) route=\(String(describing: route), privacy: .public) meetChief=\(self.chief.shows, privacy: .public)"); return route // why a launch drew no card (goal next-first-run-setup, walk 46246494182)
+    }
+    /// After it (``AppEnvironment/launchSteps``): for `.windows` the first-run windows, then this Mac's first launch is finished.
+    func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {
+        guard services.environment.launchSteps == .firstRun, route == .windows else { return }
+        await presenter.untilClosed() // a tool window already open stays first: Agents opens after it
+        await presenter.showFirstRunSteps(isFirstRun: isFirstRun, source: signInHarnesses) {
+            UserDefaults.standard.set(true, forKey: OnboardingWindowPresenter.historyShownKey)
+        }
     }
 
-    /// Agents, then Bring your history (``OnboardingWindowPresenter/showFirstRunSteps``); never when ``AppEnvironment/skipsOnboarding``.
-    func showFirstRunSteps(isFirstRun: Bool) async {
-        guard !services.environment.skipsOnboarding else { return }
-        await presenter.showFirstRunSteps(isFirstRun: isFirstRun, source: signInHarnesses) { self.showHistoryAtFirstRun(isFirstRun: isFirstRun) }
+    /// A new person's first launch opens a new agent chat, composer ready, in its own workspace (cmux#48416), after any tool window closes; none over a top page or for terminal-first.
+    @discardableResult
+    func openFirstChat(isFirstRun: Bool, defaults: UserDefaults = .standard) async -> String? {
+        await presenter.untilClosed(); await chief.untilEnded() // Home and Meet Chief stay in front until Meet Chief ended
+        let terminalFirst = (firstRunChoices.pickedWorkStyle ?? firstRunChoices.currentChoices().workStyle) == .terminal
+        guard services.agentTabs.canHost(on: services.daemon), services.windows.active?.shownTopPage == nil,
+              OnboardingWindowPresenter.claimFirstChat(isFirstRun: isFirstRun, steps: services.environment.launchSteps,
+                                                       terminalFirst: terminalFirst, defaults: defaults) else { return nil }
+        var spawn = WorkspaceSpawn(cwd: nil)
+        spawn.firstChat = AgentPaneSeed()
+        do { return try await services.windows.createWorkspace(spawn, into: services.windows.active?.state.id) } catch {
+            services.daemon.logger.error("first-run agent chat failed: \(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
 
-    func historyImportFinished() {
-        UserDefaults.standard.set(true, forKey: HomeHostView.memoryOfferUsedKey)
+    func showImmersiveOnboarding(startingAt stage: ImmersiveStage = .splash, beat: TourBeat = .chat, initialBackdropAlpha: Double = 1, savedPresentationOptions: NSApplication.PresentationOptions? = nil) {
+        services.featureFlags.refreshInBackground()
+        if let existing = immersiveController, existing.isPresented {
+            existing.state.isSignedInToCmux = services.cloud.isSignedIn
+            existing.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha); return
+        }
+        let recorded = Set(firstLaunchDefaults.stringArray(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) ?? [])
+        let hasExistingSetup = services.windows.controllers.count > 1 || launchFirstWorkspaceID == nil || immersiveFinishedThisLaunch || services.windows.previousLaunch != nil || services.machines.local.store.profiles.count > 1 || services.machines.allWorkspaces.contains { $0.0.id != launchFirstWorkspaceID && !recorded.contains($0.0.id) }
+        immersivePreviousUserWindow = hasExistingSetup ? (services.windows.active?.window ?? services.windows.controllers.first { !services.windows.isIncognito(window: $0.state.id) }?.window) : nil
+        immersiveDedicatedWindowID = hasExistingSetup ? UUID().uuidString.lowercased() : nil; immersiveDedicatedSpaceID = nil
+        if hasExistingSetup { immersivePinnedController = nil }
+        let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry, defaults: firstLaunchDefaults)
+        let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry)
+        controller.keepsAppWindowFrame = hasExistingSetup // only a new person's first window takes the walk's own size
+        immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
+        immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
+            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: flags.peekBool(.onboardingMobileQR), mobileQRURL: flags.peekString(.onboardingMobileQRURL)) } ?? OnboardingFeatureFlags() }, // a stage also waits on its feature's release gate
+            isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
+            refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
+            observe: { services.featureFlags.observeUpdates($0) },
+            recordExposure: { [weak self] s in if s == .mobileQR { _ = self?.services.featureFlags.bool(.onboardingMobileQR); _ = self?.services.featureFlags.string(.onboardingMobileQRURL) } else if s == .pricingWall { _ = self?.services.featureFlags.bool(.onboardingPricingWall) } },
+            openBilling: { [weak self] plan in guard let self else { return }; Task { await self.services.paidPlanUpgrade(open: { NSWorkspace.shared.openInForeground($0) }).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) } }, // task-owner: one upgrade start
+            signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
+            trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })
+        controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
+    func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
+
+    /// Reads and clears any leftover immersive-onboarding demo workspace IDs from a crashed/quit launch.
+    func consumeCrashedDemoWorkspaces() -> [String] { ImmersiveDemoWorkspaceTracker.consumeCrashed(firstLaunchDefaults) }
+
+    /// Presents immersive onboarding (if not already shown or finished) and defers automatic classic migration
+    /// and CLI install prompts until onboarding dismisses; exit returns each window's workspace and the Tour's cleared settings (`ImmersivePriorSelection`).
+    func startImmersivePostRestore(firstWorkspace: String?, onboarding: AppOnboardingServices) {
+        launchFirstWorkspaceID = firstWorkspace; let prior = ImmersivePriorSelection(windowSelections(), launchMade: firstWorkspace)
+        if immersiveController == nil, !immersiveFinishedThisLaunch { showImmersiveOnboarding() }
+        immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
+            await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
+            await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
+        }
+    }
+    private func windowSelections() -> [(window: String, workspace: String?)] { services.windows.controllers.map { (window: $0.state.id, workspace: $0.state.workspaceID) } }
+
+    /// Suspends until the currently presented immersive onboarding finishes or is dismissed;
+    /// returns immediately if none is presented or it already finished this launch.
+    func untilImmersiveOnboardingFinished() async {
+        guard !immersiveFinishedThisLaunch, immersiveController != nil else { return }
+        await withCheckedContinuation { immersiveFinishWaiters.append($0) }
+    }
+
+    func immersiveOnboardingDidFinish(completed: Bool) {
+        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true
+        immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
+        let cleanupSpace = immersiveDedicatedSpaceID
+        immersiveDedicatedWindowID = nil; immersiveDedicatedSpaceID = nil; immersivePinnedController = nil; immersivePreviousUserWindow = nil
+        immersiveController = nil; immersiveHost = nil
+        if let space = cleanupSpace {
+            let windows = services.windows
+            if let conn = services.machines.local.connection { Task { _ = try? await conn.deleteProfile(space, moveTo: nil); windows.spaceInstances.assign(space, to: nil) } } else { windows.spaceInstances.assign(space, to: nil) } // task-owner: one-shot cleanup of temporary onboarding space on exit
+        }
+        let waiters = immersiveFinishWaiters; immersiveFinishWaiters.removeAll(); for waiter in waiters { waiter.resume() }
+        _ = completed
+    }
 }
 
 extension SavingImportDestination {

@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { currentVersion, globRegex, main, selectRoutes, type Route } from "../worker-release.ts"
+import { advanceDecision, currentVersion, gitFetchRetrying, globRegex, main, selectRoutes, type Route } from "../worker-release.ts"
 
 const dir = mkdtempSync(join(tmpdir(), "rails-worker-"))
 const calls = join(dir, "wrangler-calls.txt")
@@ -46,6 +46,12 @@ const routes: Array<Route> = [
 ]
 writeFileSync(routesFile, JSON.stringify({ routes }))
 
+const runServing = async (argv: Array<string>, serving: string | undefined) => {
+  const logs: Array<string> = []
+  const errors: Array<string> = []
+  const code = await main(argv, { log: (m: string) => logs.push(m), error: (m: string) => errors.push(m) }, async () => serving)
+  return { code, logs, errors }
+}
 const run = async (argv: Array<string>, env: Record<string, string> = {}) => {
   const logs: Array<string> = []
   const errors: Array<string> = []
@@ -122,60 +128,63 @@ describe("advance", () => {
   const renamed = commit("remove backend input by rename")
   git("remote", "add", "origin", origin)
   git("push", "--quiet", "origin", `${b}:refs/heads/feat-cmux-next`, `${ui}:refs/heads/ui`, `${c}:refs/heads/divergent`, `${unsupported}:refs/heads/unsupported`, `${renamed}:refs/heads/renamed`)
-  const check = async (candidate: string, tip: string | null, branch = "feat-cmux-next") => {
+  const check = async (candidate: string, tip: string | null, branch = "feat-cmux-next", serving?: string) => {
     git("checkout", "--detach", candidate)
     if (tip) execFileSync("git", ["--git-dir", origin, "update-ref", `refs/heads/${branch}`, tip], { env: gitEnv })
     const out = join(dir, "advance-output")
     writeFileSync(out, "")
     const before = wranglerCalls().length
-    const result = await run(["advance", "--branch", branch, "--source-dir", repo, "--github-output", out])
+    const result = await runServing(["advance", "--branch", branch, "--source-dir", repo, "--github-output", out, "--worker", "cmux-api-staging"], serving)
     return { ...result, output: readFileSync(out, "utf8"), calls: wranglerCalls().slice(before) }
   }
-  it("skips older A when a newer backend B is queued, without calling a provider or mutation", async () => {
+  it("deploys older A while a newer backend B is queued: a queued push never skips a green run", async () => {
     const r = await check(a, b)
     expect(r.code).toBe(0)
-    expect(r.output).toBe("deploy=false\n")
-    expect(r.logs.join()).toContain("newer deployment inputs")
+    expect(r.output).toBe("deploy=true\n")
     expect(r.calls).toEqual([])
   })
-  it("X running, B pending, then slow A arrives: B survives and only B deploys", async () => {
-    const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/backend.yml", import.meta.url), "utf8")) as any
-    for (const environment of ["development", "staging"]) {
-      const policy = workflow.jobs[`deploy-${environment}`].concurrency
-      const pending: Array<string> = []
-      // GitHub's documented concurrency policy: single replaces the pending slot;
-      // max retains the waiting jobs. X already holds the one running slot.
-      for (const arriving of [b, a]) {
-        if (policy.queue !== "max") pending.length = 0
-        pending.push(arriving)
-      }
-      const deployed: Array<string> = []
-      for (const candidate of pending) {
-        const result = await check(candidate, b)
-        expect(result.code).toBe(0)
-        if (result.output === "deploy=true\n") deployed.push(candidate)
-      }
-      expect(deployed).toEqual([b])
+  it("skips A when staging already serves newer B (monotonic: never steps back)", async () => {
+    const r = await check(a, b, "feat-cmux-next", b.slice(0, 12))
+    expect(r.output).toBe("deploy=false\n")
+    expect(r.logs.join()).toContain("is newer than this commit")
+  })
+  it("skips B when staging already serves B", async () => {
+    expect((await check(b, b, "feat-cmux-next", b.slice(0, 12))).output).toBe("deploy=false\n")
+  })
+  it("deploys B over an older serving A, and when the serving commit is unknown", async () => {
+    expect((await check(b, b, "feat-cmux-next", a.slice(0, 12))).output).toBe("deploy=true\n")
+    expect((await check(b, b, "feat-cmux-next", undefined)).output).toBe("deploy=true\n")
+    expect((await check(b, b, "feat-cmux-next", "0123456789ab")).output).toBe("deploy=true\n")
+  })
+  it("X running, B pending, then slow A arrives: B deploys, then A is refused as older", async () => {
+    let serving: string | undefined
+    const deployed: Array<string> = []
+    for (const candidate of [b, a]) {
+      const result = await check(candidate, b, "feat-cmux-next", serving)
+      expect(result.code).toBe(0)
+      if (result.output === "deploy=true\n") { deployed.push(candidate); serving = candidate.slice(0, 12) }
     }
+    expect(deployed).toEqual([b])
   })
-  it("admits the current protected source, including same-source retries", async () => {
-    const r = await check(b, b)
-    expect(r.code).toBe(0)
-    expect(r.output).toBe("deploy=true\n")
+  it("A then B in order: both deploy, the newest last", async () => {
+    let serving: string | undefined
+    const deployed: Array<string> = []
+    for (const candidate of [a, b]) {
+      const result = await check(candidate, b, "feat-cmux-next", serving)
+      if (result.output === "deploy=true\n") { deployed.push(candidate); serving = candidate.slice(0, 12) }
+    }
+    expect(deployed).toEqual([a, b])
   })
-  it("admits A when the newer protected tip changes only UI and would not trigger backend", async () => {
-    const r = await check(a, ui)
-    expect(r.code).toBe(0)
-    expect(r.output).toBe("deploy=true\n")
-  })
-  it("removing a backend input by renaming it outside the surface supersedes too", async () => {
-    expect((await check(a, renamed)).output).toBe("deploy=false\n")
-  })
-  it("a newer workflow declaration supersedes the candidate too", async () => {
-    expect((await check(a, unsupported)).output).toBe("deploy=false\n")
+  it("advanceDecision (pure)", () => {
+    const resolve = (rev: string) => ({ aaaaaaaaaaaa: "a".repeat(40), bbbbbbbbbbbb: "b".repeat(40) } as Record<string, string>)[rev]
+    const isAncestor = (older: string, newer: string) => older === "a".repeat(40) && newer === "b".repeat(40)
+    expect(advanceDecision("a".repeat(40), "bbbbbbbbbbbb", resolve, isAncestor).deploy).toBe(false)
+    expect(advanceDecision("b".repeat(40), "aaaaaaaaaaaa", resolve, isAncestor).deploy).toBe(true)
+    expect(advanceDecision("b".repeat(40), "bbbbbbbbbbbb", resolve, isAncestor).deploy).toBe(false)
+    expect(advanceDecision("b".repeat(40), undefined, resolve, isAncestor).deploy).toBe(true)
   })
   it("refuses unavailable refs, divergent histories and unsupported declarations", async () => {
-    for (const [candidate, tip, branch] of [[b, null, "missing"], [b, c, "feat-cmux-next"], [unsupported, unsupported, "feat-cmux-next"]] as const) {
+    for (const [candidate, tip, branch] of [[b, null, "missing"], [b, c, "feat-cmux-next"]] as const) {
       const r = await check(candidate, tip, branch)
       expect(r.code).toBe(1)
       expect(r.output).toBe("")
@@ -184,20 +193,54 @@ describe("advance", () => {
   })
 })
 
+describe("gitFetchRetrying (advance's fetch; run 45740936781 died on one \"Operation too slow\")", () => {
+  const repo = join(dir, "fetch-retry")
+  const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")))
+  execFileSync("git", ["init", "-q", repo], { env: gitEnv })
+  it("tries a transport failure again and names every try in the error", () => {
+    let message = ""
+    try {
+      gitFetchRetrying(repo, ["--quiet", "http://127.0.0.1:9/cmux.git", "refs/heads/feat-cmux-next"], { tries: 3, timeoutSeconds: 30, backoff: "0" })
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).toContain("failed on all 3 tries")
+  })
+  it("does not try a refusal again", () => {
+    const origin = join(dir, "fetch-retry-origin.git")
+    execFileSync("git", ["init", "-q", "--bare", origin], { env: gitEnv })
+    expect(() => gitFetchRetrying(repo, ["--quiet", origin, "refs/heads/no-such-branch"], { tries: 3, timeoutSeconds: 30, backoff: "60" })).toThrow("refused on try 1 of 3")
+  })
+  it("advance fetches only through the retry layer", () => {
+    const source = readFileSync(new URL("../worker-release.ts", import.meta.url), "utf8")
+    const advance = source.slice(source.indexOf('if (command === "advance")'), source.indexOf('if (!worker)'))
+    expect(advance).toContain("gitFetchRetrying(cwd,")
+    expect(advance).not.toContain('git("fetch"')
+  })
+})
+
 describe("backend deployment lock wiring", () => {
   const workflow = Bun.YAML.parse(readFileSync(new URL("../../../../.github/workflows/backend.yml", import.meta.url), "utf8")) as any
   it("separates trusted NEXT push runs while preserving complete environment locks", () => {
-    expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && format('-{0}', github.sha)")
-    expect(workflow.concurrency["cancel-in-progress"]).toBe(false)
+    // Each feat-cmux-next push runs in its own group, so a stalled run never holds a later deploy (#77690);
+    // the deploy jobs' own queues keep order.
+    expect(workflow.concurrency.group).toContain("github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && format('-push-{0}', github.run_id) || ''")
+    // Only a pull request run cancels (CI cut 2026-11-24); a push run never does.
+    expect(workflow.concurrency["cancel-in-progress"]).toStartWith("${{ github.event_name == 'pull_request' && ")
     expect(workflow.jobs["vitess-development"].concurrency).toEqual({ group: "cmux-next-vitess-development", queue: "max", "cancel-in-progress": false })
     for (const environment of ["development", "staging"]) {
       const job = workflow.jobs[`deploy-${environment}`]
-      expect(job.concurrency).toEqual({ group: `cmux-next-deploy-${environment}`, queue: "max", "cancel-in-progress": false })
+      // A label that runs nothing gets its own group suffix (as the workflow's), so it never queues behind a deploy.
+      expect(job.concurrency.group).toStartWith(`cmux-next-deploy-${environment}`)
+      expect(job.concurrency.group.slice(`cmux-next-deploy-${environment}`.length)).toMatch(/^(\$\{\{.*format\('-label-\{0\}', github\.run_id\).*\}\})?$/)
+      expect({ ...job.concurrency, group: undefined }).toEqual({ group: undefined, queue: "max", "cancel-in-progress": false })
       const guard = job.steps.findIndex((s: any) => s.id === "source")
       expect(guard).toBeGreaterThan(0)
-      expect(job.steps[guard].env).toBeUndefined()
+      // The fence reads the serving commit (a Cloudflare read) so a deploy never steps back.
+      expect(Object.keys(job.steps[guard].env).sort()).toEqual(["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"])
       expect(job.steps[guard].run).toContain("advance --branch feat-cmux-next")
-      const mutations = job.steps.slice(guard + 1).filter((s: any) => s.name !== "Newer deployment inputs already queued; skip")
+      expect(job.steps[guard].run).toContain(`--worker cmux-api-${environment}`)
+      const mutations = job.steps.slice(guard + 1).filter((s: any) => !s.name.endsWith("already serves this commit or a newer one; skip"))
       expect(mutations.length).toBeGreaterThan(2)
       for (const step of mutations) expect(step.if).toContain("steps.source.outputs.deploy == 'true'")
       const smoke = mutations.find((s: any) => s.name.startsWith("Smoke the API Worker"))

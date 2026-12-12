@@ -55,10 +55,11 @@ enum WorkspaceBulkClose {
         switch WindowRules().bulkClose(id.rawValue)?.plan {
         case "windowWorkspaces":
             // A row's menu closes the rows of the window that lists it.
-            let owner = invocation.target.flatMap { $0.kind == .workspace ? windows.registry.value.owner(of: $0.id) : nil }
+            let owner = invocation.target.flatMap { $0.kind == .workspace ? windows.actingWindow(for: $0.id) : nil }
             closing = try windows.registry.members(of: owner ?? context.window(invocation).state.id)
         case "allWindows":
-            closing = windows.controllers.flatMap { windows.registry.members(of: $0.state.id) }
+            var seen = Set<String>() // two windows on one space list a workspace each: it closes once
+            closing = windows.controllers.flatMap { windows.registry.members(of: $0.state.id) }.filter { seen.insert($0).inserted }
         case "section":
             closing = try sectionWorkspaces(invocation, context)
         case "otherGroups":
@@ -70,7 +71,7 @@ enum WorkspaceBulkClose {
         case "aroundSelection":
             // Sidebar order of the window that lists the target, every machine's rows.
             let target = try context.workspace(invocation).model
-            let owner = windows.registry.value.owner(of: target.id).flatMap(windows.controller(for:)) ?? context.activeWindow
+            let owner = windows.actingWindow(for: target.id).flatMap(windows.controller(for:)) ?? context.activeWindow
             let order = owner?.sidebar.model.selectableWorkspaces.map(\.id.rawValue) ?? context.sidebarOrder.map(\.id)
             if order.contains(target.id) {
                 // A person's run on one of several selected rows keeps the whole selection, as Chrome's
@@ -137,7 +138,7 @@ enum WorkspaceBulkClose {
     /// The one window that lists every row of `members`, or nil when they span windows.
     static func rowsWindow(_ members: [Member], _ context: AppActionContext) -> WindowState? {
         let windows = context.services.windows, registry = windows.registry.value
-        let (spans, owner) = WindowRules().rowsWindow(members.map { registry.owner(of: $0.0.id) })
+        let (spans, owner) = WindowRules().rowsWindow(members.map { windows.actingWindow(for: $0.0.id) })
         if spans { return nil }
         let controller = owner.flatMap(windows.controller(for:)) ?? context.activeWindow
         return controller?.state
@@ -185,43 +186,48 @@ enum WorkspaceBulkClose {
     static func prompt(_ id: ActionID, _ invocation: ActionInvocation, _ context: AppActionContext, warn: Bool) async -> DestructiveConfirmation.Prompt? {
         guard let (members, window) = try? plan(id, invocation, context) else { return nil }
         let incognito = members.contains { context.services.windows.isIncognito(workspace: $0.0.id) }
-        return await prompt(members, warn: warn, askWithoutUndo: window == nil, incognito: incognito)
+        return await prompt(members, warn: warn, askWithoutUndo: window == nil, incognito: incognito, pinned: pinned(members, context.services))
     }
 
-    /// Asks when a terminal in `members` runs a program (`warn`), or when two
-    /// or more close and nothing can undo it (`askWithoutUndo`).
+    /// The names of the pinned workspaces among `members`, read now (in the press's turn, before a row leaves).
+    static func pinned(_ members: [Member], _ services: AppServices) -> [String] { let pins = PinCommands(context: AppActionContext(services: services)); return members.filter { pins.isWorkspacePinned($0.0) }.map(\.0.displayName) }
+
+    /// Asks when a terminal in `members` runs a program (`warn`), a `pinned` one closes (whatever `warn` says),
+    /// or two or more close and nothing can undo it (`askWithoutUndo`).
     static func prompt(_ members: [Member], warn: Bool, askWithoutUndo: Bool = false, incognito: Bool = false,
-                       title: String? = nil) async -> DestructiveConfirmation.Prompt? {
+                       title: String? = nil, pinned: [String] = []) async -> DestructiveConfirmation.Prompt? {
         var programs: [String] = []
         // Every workspace's terminals are asked at once: each answers within its own short deadline.
         // task-owner: one process-info lookup per workspace, all awaited right here.
-        let lookups = (warn ? members : []).map { member in Task { @MainActor in await DestructiveConfirmation.runningPrograms(in: member.0, on: member.1) } }
+        let lookups = (warn ? members : []).map { member in Task { @MainActor in await member.1.runningProgramNames(in: member.0) } }
         for lookup in lookups { programs += await lookup.value }
         // Whether it asks, and with which title and body, is Rust's (`workspaces::close_prompt`).
         let facts = WindowRules.CloseFacts(count: members.count, programs: programs, askWithoutUndo: askWithoutUndo, incognito: incognito,
-                                           titled: title != nil)
+                                           titled: title != nil, pinned: pinned)
         guard let first = members.first, let prompt = WindowRules().closePrompt(facts) else { return nil }
         let heading = switch prompt.title {
         case .given: title ?? ""
         case .one: ConfirmationStrings.closeWorkspaceTitle(first.0.displayName)
-        case .count(let count): String(localized: "confirm.closeWorkspaces.title", defaultValue: "Close \(count) workspaces?", table: "Handlers", bundle: .module)
+        case .count(let count): String(localized: "confirm.closeWorkspaces.title", defaultValue: "Close \(count) workspaces?", table: "Handlers", bundle: .module.inAppLanguage)
         }
         let body = switch prompt.body {
         case .running(let running): ConfirmationStrings.stillRunning(running.joined(separator: ", "))
+        case .pinned(let names, let running): // under "Close “name”?" the name is said already; a running program follows
+            ([members.count == 1 ? ConfirmationStrings.workspaceIsPinned : ConfirmationStrings.pinnedWorkspaces(names.joined(separator: ", "))] + (running.isEmpty ? [] : [ConfirmationStrings.stillRunning(running.joined(separator: ", "))])).joined(separator: " ")
         // Incognito workspaces are never saved: nothing brings them back (WindowRegistry).
         case .noUndo(incognito: true):
             String(localized: "confirm.closeWorkspaces.noUndoIncognito",
-                   defaultValue: "No window stays open to undo this. Incognito workspaces cannot be reopened.", table: "Handlers", bundle: .module)
+                   defaultValue: "Incognito workspaces can’t be reopened.", table: "Handlers", bundle: .module.inAppLanguage)
         case .noUndo(incognito: false):
             String(localized: "confirm.closeWorkspaces.noUndo",
                    defaultValue: "No window stays open to undo this. Reopen Closed Workspace and History bring them back.",
-                   table: "Handlers", bundle: .module)
+                   table: "Handlers", bundle: .module.inAppLanguage)
         }
         return DestructiveConfirmation.Prompt(title: heading, body: body, button: ConfirmationStrings.close,
                                               suppresses: prompt.suppressesWarning ? CmuxConfigSnapshot.warnBeforeClosingTabPath : nil)
     }
 
     static func closedToast(_ count: Int) -> String {
-        String(localized: "workspaces.closedToast", defaultValue: "Closed \(count) workspaces", table: "Handlers", bundle: .module)
+        String(localized: "workspaces.closedToast", defaultValue: "Closed \(count) workspaces", table: "Handlers", bundle: .module.inAppLanguage)
     }
 }

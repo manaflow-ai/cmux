@@ -19,6 +19,10 @@ import Testing
         TunableStore.shared.register([AgentPaneTunables.pointerInspector.descriptor])
         TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, .bool(true))
         defer { TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, nil) }
+        // The row is in the menu only with Settings > Developer's Point at Element in Menus on.
+        let wasInMenus = DesignSettings.shared.pointAtElementInMenus
+        DesignSettings.shared.pointAtElementInMenus = true
+        defer { DesignSettings.shared.pointAtElementInMenus = wasInMenus }
         let services = AppServices(environment: AppEnvironment.current([:]))
         let chat = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost()), source: .bundled(URL(filePath: "/dev/null"))))
         services.agentTabs.views["tab_inspect"] = chat
@@ -31,13 +35,13 @@ import Testing
         window.orderFront(nil)
 
         // The person's choice of the row in the agent tab's own right-click menu.
-        let ran = chat.debugRunMenuItem(title: "Inspect UI Element", pane: "tab_inspect")
+        let ran = chat.debugRunMenuItem(title: "Point at Element…", pane: "tab_inspect")
         #expect(ran["ran"]?.boolValue == true, "\(ran)")
         let deadline = ContinuousClock.now + .seconds(2)
         while !services.uiInspector.isPicking, ContinuousClock.now < deadline { await Task.yield() }
         defer { if services.uiInspector.isPicking { services.uiInspector.toggle() } }
 
-        #expect(services.uiInspector.isPicking, "Inspect UI Element in the agent tab's menu reached no picker")
+        #expect(services.uiInspector.isPicking, "Point at Element… in the agent tab's menu reached no picker")
         // While picking, a click over the agent tab picks its element instead of reaching the page.
         let centre = window.convertPoint(toScreen: chat.convert(NSPoint(x: chat.bounds.midX, y: chat.bounds.midY), to: nil))
         let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: window.convertPoint(fromScreen: centre), modifierFlags: [],

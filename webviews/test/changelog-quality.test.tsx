@@ -6,6 +6,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -36,12 +37,9 @@ beforeAll(() => {
   });
 });
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root?.unmount());
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { scope });
 });
 
 const pic = "data:image/png;base64,iVBORw0KGgo=";
@@ -71,7 +69,8 @@ test("a curated release headline titles its Ledger release", async () => {
   expect(releaseTitle([base], "en")).toBeUndefined();
 });
 
-test("every change with a picture shows it in the Ledger, not only the lead one", async () => {
+test("a change with a picture in its notes shows no picture in the Ledger", async () => {
+  // Lucas 2026-12-08: the changelog shows no pictures, clips or before/after pairs.
   const { MockChangelogProvider } = await import("../src/pages/changelog/mockProvider");
   const { mountChangelogPage } = await import("../src/pages/changelog/main");
   const notes = [
@@ -102,11 +101,9 @@ test("every change with a picture shows it in the Ledger, not only the lead one"
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
   const release = host.querySelector(".cll .cll-release");
   expect(release?.querySelector(".cll-title")?.textContent).toBe("Computer Use and every chat in one place");
-  // The lead picture (hero) and the second change's own picture.
-  expect(release?.querySelectorAll("figure img").length).toBe(2);
-  expect(release?.querySelector(".cl-group .cl-row-media img")?.getAttribute("alt")).toBe(
-    "Every chat on your Mac, in one place",
-  );
+  expect(release?.textContent).toContain("Every chat on your Mac, in one place");
+  expect(release?.querySelectorAll("img, video, figure").length).toBe(0);
+  expect(release?.querySelector(".cl-has-media")).toBeNull();
 });
 
 test("the popover groups the rest of the update under New, Improved and Fixed", async () => {

@@ -1,6 +1,7 @@
 public import CmuxNextWakeups
 public import CmuxNextHibernation
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextResources
 import CmuxNextSettings
@@ -8,25 +9,30 @@ import CmuxNextSettings
 // Browser hibernation and the memory-budgeted warm sets
 // (plans/cmux-next/tab-lifecycle.md).
 extension AppServices {
-    /// Creates the browser and agent page hibernation, follows `browser.hibernation`, and starts the
-    /// memory pressure source that also sizes the terminal warm set (the one budget of hidden GPU surfaces).
-    /// It subscribes to the app's one ``MemoryPressureEvents`` (`memoryPressure`), which the new tab
-    /// and page host spare pools share.
+    /// Creates the browser and agent page hibernation and follows `browser.hibernation` (its levels also size the warm sets).
     func startHibernation(settings: SettingsController) {
-        let hibernation = BrowserHibernation(cache: cache, memoryPressure: memoryPressure)
-        cache.hibernation = hibernation
+        let hibernation = makeBrowserHibernation()
         hibernation.isPinned = { [weak self] key in self?.locateTabOnAnyMachine(key)?.0.pinned ?? false }
-        hibernation.onPressureChange = { [weak self] level in self?.memoryPressureDidChange(level) }
         hibernation.isDownloading = { [weak self] key in self?.cache.pageRequests.downloads.isDownloading(tab: key) ?? false }
-        hibernation.measureMemory = { [weak self] in
-            guard let self else { return [:] }
-            return await self.resources.sample(.everything).browserTabMemory()
-        }
+        hibernation.measureMemory = { [weak self] in await self?.resources.sample(self?.hibernationMemoryTarget ?? .pages([])).browserTabMemory() ?? [:] }
         hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
-        hibernation.agentPages?.pages.followDiscard { [weak settings] in settings?.snapshot.workspaceHibernation.hiddenChatDiscardSetting ?? .off }
+        // On by default (#61534); CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
+        if CEFChatRendererRecycle.isEnabledHere { hibernation.agentPages?.startRendererRecycle(services: self) }
+        // The focused chat's own renderer only while a chat streams (memory-per-chat).
+        cache.cef.followChatStreaming { AgentTurnStateStore.shared.hasWorkingSession }
         hibernation.follow(settings)
         hibernation.start()
+    }
+
+    /// What memory-pressure hibernation measures: the browser pages it may discard (`BrowserHibernation.candidate`).
+    var hibernationMemoryTarget: ResourceTarget { .pages(Array(cache.browsers.keys)) }
+
+    /// The browser hibernation, on the cache; started, it hands each level `memoryPressure` gives it to ``memoryPressureDidChange(_:)``.
+    func makeBrowserHibernation() -> BrowserHibernation {
+        let hibernation = BrowserHibernation(cache: cache, memoryPressure: memoryPressure); cache.hibernation = hibernation
+        hibernation.onPressureChange = { [weak self] level in self?.memoryPressureDidChange(level) }
+        return hibernation
     }
 
     func memoryPressureDidChange(_ level: MemoryPressureLevel) {
@@ -34,8 +40,8 @@ extension AppServices {
         cache.setWarmBudget(budget)
         // Critical keeps only what shows, the parked workspaces too.
         if level == .critical { windows.controllers.forEach { $0.releaseParked() } }
-        daemon.store.reservationPaused = level != .normal // the next Cmd-N's reservation goes until normal (views, store, page)
-        windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() }
+        windows.controllers.forEach { $0.prewarm.pressureDidChange(level) } // a warning or worse: every warm-up ahead goes
+        windows.controllers.forEach { level == .normal ? $0.reservedContent.fill() : $0.reservedContent.drop() } // the next Cmd-N's (views, store, page); its refill asks `memoryPressure`
         if level != .normal { agentTabs.releaseReservedWorkspace(on: daemon.store, .pressure) }
         workspaceHibernation.pressureDidChange(level)
     }
@@ -49,8 +55,8 @@ extension AppServices {
     /// A window opened or closed (`WindowManager.controllers`): none left means background mode (cx-ghagp), and a
     /// close can hide a space, so workspace hibernation re-plans (#30854).
     func windowsDidChange() {
-        background.windowsDidChange()
-        workspaceHibernation.windowsDidChange()
+        background.windowsDidChange(); workspaceHibernation.windowsDidChange()
+        chiefSidePanel.windowsDidChange(dockFrames) // a new window gets Chief in Side Panel
     }
 
     /// Unmounts workspace `id` in every window, then frees its tabs' surfaces and pages.

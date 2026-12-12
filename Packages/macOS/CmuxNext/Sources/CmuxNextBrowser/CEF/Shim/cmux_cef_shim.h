@@ -43,7 +43,8 @@ typedef enum {
   CMUX_SHIM_ADDRESS = 4,          // s1 = url (main frame)
   CMUX_SHIM_TITLE = 5,            // s1 = title
   CMUX_SHIM_FAVICON = 6,          // s1 = first favicon url or ""
-  CMUX_SHIM_LOADING_STATE = 7,    // a = loading | back << 1 | forward << 2
+  CMUX_SHIM_LOADING_STATE = 7,    // a = loading | back << 1 | forward << 2; with loading, s1 = the visible
+                                  // entry's url (the pending load's when Chrome's omnibox shows it) or ""
   CMUX_SHIM_LOAD_START = 8,       // main frame; s1 = url, a = 1 when the entry came from a POST
   CMUX_SHIM_LOAD_END = 9,         // main frame; a = http status
   CMUX_SHIM_LOAD_ERROR = 10,      // main frame; a = cef_errorcode_t, b = 1 when Chromium shows its certificate
@@ -54,7 +55,8 @@ typedef enum {
   CMUX_SHIM_FIND_RESULT = 14,     // request = find id, a = count, b = active | final << 32
   CMUX_SHIM_CLOSE_REQUESTED = 15, // the page asked to close (window.close)
   CMUX_SHIM_TAB_EVENT = 16,       // request = cmux_tab_event_t, a = window id, b = value
-  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture
+  CMUX_SHIM_POPUP = 17,           // s1 = url, a = WindowOpenDisposition, b = 1 with a user gesture; request -1:
+                                  // a link's tab, inserted: a = window, b = AFTER_CREATED's opener packing
   // Reply to an async site call (ABI 3): request = the caller's reply id,
   // a = result (1 success, or the deleted cookie count), s1 = JSON.
   CMUX_SHIM_REPLY = 18,
@@ -195,6 +197,20 @@ typedef enum {
   // shim turns Chrome's own status bubble off (chrome_status_bubble), so the
   // host draws this inside the tab's pane.
   CMUX_SHIM_STATUS_MESSAGE = 51,
+  // A server answered 401 and Chromium asks for a user name and password
+  // (CefRequestHandler::GetAuthCredentials; a proxy's challenge keeps
+  // Chromium's default). request = the token, a = 1 when the page is https,
+  // s1 = the host (host:port when not the default port), s2 = the realm.
+  // Chromium waits for cmux_shim_auth_continue.
+  CMUX_SHIM_AUTH_PROMPT = 52,
+  // A page's alert, confirm or prompt (only after cmux_shim_set_js_dialogs(1);
+  // Chromium's own dialog does not show). request = the question's token,
+  // a = 0 alert, 1 confirm, 2 prompt; s1 = the asking origin's URL; s2 = JSON
+  // {"message","default"}. Chromium waits for cmux_shim_js_dialog_reply.
+  CMUX_SHIM_JS_DIALOG = 53,
+  // Chromium ended the browser's waiting JS_DIALOG questions itself (the
+  // renderer ended, the page navigated or closed). Not sent after an answer.
+  CMUX_SHIM_JS_DIALOG_DISMISSED = 54,
 } cmux_shim_event_kind_t;
 
 typedef enum {
@@ -204,6 +220,16 @@ typedef enum {
   CMUX_SHIM_DEVTOOLS_INSPECT_AT = 4,  // inspect the element at (x, y), view coordinates
   CMUX_SHIM_DEVTOOLS_CLOSE = 5,
 } cmux_shim_devtools_command_t;
+
+// Chromium's page commands that cmux names in its palette and menus
+// (cmux_shim_page_command). The shim maps each to its Chromium command id
+// (chrome/app/chrome_command_ids.h), so the host names none of them.
+typedef enum {
+  CMUX_SHIM_PAGE_SAVE_AS = 1,    // IDC_SAVE_PAGE: Chromium's Save Page As panel
+  CMUX_SHIM_PAGE_CAST = 2,       // IDC_ROUTE_MEDIA: the Cast dialog
+  CMUX_SHIM_PAGE_QR_CODE = 3,    // IDC_QRCODE_GENERATOR: the QR code bubble for the page
+  CMUX_SHIM_PAGE_TRANSLATE = 4,  // IDC_SHOW_TRANSLATE: the Translate bubble
+} cmux_shim_page_command_t;
 
 
 // Any thread. Swift moves it to the main run loop timer.
@@ -276,6 +302,30 @@ CMUX_SHIM_EXPORT void cmux_shim_set_default_search(const char* template_url_json
 // Call before cmux_shim_initialize; later calls do nothing.
 // plans/cmux-next/chrome-enterprise-policy-DESIGN.md.
 CMUX_SHIM_EXPORT void cmux_shim_set_chrome_policy_id(const char* policy_id);
+// Where Chromium looks first for locale paks (CefSettings.locales_dir_path): a folder of
+// "<catalog>.lproj/locale.pak" outside the signed framework, the person's language pack
+// downloaded on first use (CMUX-570). A catalog missing there is read from the framework,
+// whose "en" always stays. NULL or "" reads the framework only. Call before
+// cmux_shim_initialize; later calls do nothing.
+CMUX_SHIM_EXPORT void cmux_shim_set_locales_dir(const char* dir);
+// The keychain item Chromium keeps its cookie and password key in (fork API 25,
+// cmux_set_keychain_item): cmux's own item, never the "Chromium Safe Storage"
+// item every Chromium build shares, which belongs to whichever app made it first
+// (Chromium.app, another Chromium-based app) and so makes macOS ask "cmux wants to
+// use your confidential information stored in Chromium Safe Storage". Returns 1
+// when the fork took the item; 0 when it has no such call or refused the names
+// (the shared names, an empty account), and the caller must then not let
+// Chromium near the real keychain. Call after cmux_shim_load, before
+// cmux_shim_initialize.
+CMUX_SHIM_EXPORT int cmux_shim_set_keychain_item(const char* service, const char* account);
+// Fork API 44 (CMUX-2534): macOS Secure Enclave keychain access group for DBSC
+// unexportable keys ("<team id>.<bundle id>"). Call before cmux_shim_initialize.
+// Returns 1 when accepted by the fork, 0 when unsupported or called too late.
+CMUX_SHIM_EXPORT int cmux_shim_set_unexportable_key_access_group(const char* group);
+// Fork API 44 (CMUX-2534): returns 1 if Chromium's unexportable key provider
+// (Secure Enclave on macOS) is supported for DBSC, 0 if unavailable, -1 if
+// unsupported by the fork or called off the UI thread.
+CMUX_SHIM_EXPORT int cmux_shim_dbsc_is_supported(void);
 // Page background before the first paint and for documents without one
 // (CefSettings.background_color and CefBrowserSettings.background_color),
 // as opaque 0xAARRGGBB; 0 keeps Chromium's default. Browsers created after
@@ -316,6 +366,17 @@ CMUX_SHIM_EXPORT unsigned int cmux_shim_browser_set_layer_hosting(int browser_id
 // never holds it (the fork's default). Returns 0 when the fork lacks the call
 // or the browser has no page window.
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_resize_sync(int browser_id, int timeout_ms);
+// Fork API 32 (fork version >= 34 on the Chromium 157 line): window frame
+// sync. Gives browser_id's page compositor a send right of fence_port, a Core
+// Animation fence this app made on its window's context in the turn that
+// resized the page's view (-[CAContext createFencePort]). The GPU sets it on
+// the commit of the page's first frame at the compositor's new size, so that
+// frame and this app's commit show together, or drops it after timeout_ms.
+// done(context, presented) runs once on the UI thread when this returned 1.
+// The caller keeps its own right and drops it at done or its own deadline.
+// Returns 0 when the fork lacks the call or took no fence. UI thread only.
+CMUX_SHIM_EXPORT int cmux_shim_browser_resize_fence(int browser_id, unsigned int fence_port, int timeout_ms,
+                                                    void (*done)(void* context, int presented), void* context);
 // Fork API 30: the helper-app browser process (plans/cmux-next/cef-helper-app-DESIGN.md).
 // Each returns 0 (or does nothing) when the fork lacks the call; the fork's
 // include/cef_cmux.h documents the semantics. UI thread only unless noted.
@@ -323,8 +384,31 @@ CMUX_SHIM_EXPORT int cmux_shim_browser_set_resize_sync(int browser_id, int timeo
 // Detached hosting: a layer-hosted page window that never orders in, visible
 // to Chromium while the parent view shows; input only by forwarding.
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_detached_hosting(int browser_id, int enabled);
+// Fork API 39: in-tree pages (plans/cmux-next/in-tree-pages.md). UI thread only; NULL, 0 or -1 when the fork
+// lacks the call or off the UI thread.
+// Puts the page's WebContentsViewCocoa as the bottom subview of container_view (an NSView* in the parent view's
+// window, or in none yet), frame = bounds; the page window goes headless. Returns the page NSView (unretained),
+// NULL when refused. NULL container ends it (the page window is a child again).
+CMUX_SHIM_EXPORT void* cmux_shim_browser_set_in_tree_hosting(int browser_id, void* container_view);
+// The current main-frame RenderWidgetHostViewCocoa (unretained); it changes with the renderer: re-query, never cache.
+CMUX_SHIM_EXPORT void* cmux_shim_browser_in_tree_content_view(int browser_id);
+// 0: the headless widget's compositor is stopped (expected); 1: it still draws; -1: not in tree.
+CMUX_SHIM_EXPORT int cmux_shim_browser_in_tree_widget_drawing(int browser_id);
+// Fork API 40: after a layout resized an in-tree page, its compositor's frame at that size starts now instead of
+// at its next BeginFrame. Never waits: 1 it began one, 0 it declined (a frame unacked, nothing to commit), -1 not
+// in tree, off the UI thread or no such call.
+CMUX_SHIM_EXPORT int cmux_shim_browser_in_tree_draw_now(int browser_id);
 // The key state of a detached page (page focus without a key window).
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_embedder_active(int browser_id, int active);
+// Fork API 35: draw on input. With `enabled`, each key event the browser's page
+// acknowledges asks its window's display for a BeginFrame at once, in place of
+// the next vsync's. 1 when the fork took it, 0 when it lacks the call.
+CMUX_SHIM_EXPORT int cmux_shim_browser_set_draw_on_input(int browser_id, int enabled);
+// Fork API 35: frames draw on input drew for a key on that page since the mode
+// turned on, or -1 when the fork lacks the call. A bench reads it to tell a live
+// mode from an inert one: below API 35 there is no call at all, so a toggle read
+// as on measures the same path as off (cmux#45709 shipped against a pin at API 33).
+CMUX_SHIM_EXPORT int cmux_shim_draw_on_input_key_frames(int browser_id);
 // Runs fn(context) on Chromium's UI thread from its user-input queue (highest
 // priority). Any thread.
 CMUX_SHIM_EXPORT int cmux_shim_post_user_input_task(void (*fn)(void* context), void* context);
@@ -424,6 +508,17 @@ CMUX_SHIM_EXPORT char* cmux_shim_tab_navigation_entries(int browser_id);
 // (negative = back). 1 when it went; 0 on forks before API 14.
 CMUX_SHIM_EXPORT int cmux_shim_tab_go_to_entry(int browser_id, int offset);
 CMUX_SHIM_EXPORT int cmux_shim_tab_window_id(int browser_id);
+// A page view reads its visibility again, as Chromium does when a page view
+// moves into a window, hides or shows, or its window's occlusion changes
+// (-[WebContentsViewCocoa updateWebContentsVisibility]): hidden in no window or
+// under a hidden view, occluded in an occluded window, else visible. For a page
+// a DevTools freeze hid (Page.setWebLifecycleState frozen calls WasHidden; its
+// thaw does not show it again). In tree, browser_id's own page view; out of tree,
+// the page view its page window shows, its active tab's: call it only for the
+// window's active tab, since for a background tab that is another page's view.
+// The number of page views that read it (0: none, off the UI thread, or
+// Chromium's class or method is missing), -1 for an unknown browser.
+CMUX_SHIM_EXPORT int cmux_shim_tab_update_visibility(int browser_id);
 
 CMUX_SHIM_EXPORT void cmux_shim_load_url(int browser_id, const char* url);
 CMUX_SHIM_EXPORT void cmux_shim_go_back(int browser_id);
@@ -451,6 +546,10 @@ CMUX_SHIM_EXPORT void cmux_shim_set_accessibility(int browser_id, int enabled);
 // File > Print… (CefBrowserHost::Print): Chromium's print preview over the
 // page, as the page's own window.print(). Returns 0 when the browser is gone.
 CMUX_SHIM_EXPORT int cmux_shim_print(int browser_id);
+// Main thread. Runs a cmux_shim_page_command_t on browser_id's page, as the
+// row of Chromium's page menu does. Returns 1 when it ran, 0 when browser_id
+// is gone, the command is unknown or Chromium cannot run it on this page now.
+CMUX_SHIM_EXPORT int cmux_shim_page_command(int browser_id, int command);
 // FIND_RESULT events carry `find_id`.
 CMUX_SHIM_EXPORT void cmux_shim_find(int browser_id, int find_id, const char* text, int forward, int match_case, int find_next);
 CMUX_SHIM_EXPORT void cmux_shim_stop_finding(int browser_id, int clear_selection);
@@ -466,6 +565,14 @@ CMUX_SHIM_EXPORT int cmux_shim_try_close(int browser_id);
 // Answers BEFORE_UNLOAD_DIALOG `token` (accept = 1: Leave or Reload).
 // Returns 0 when the token is unknown or already answered.
 CMUX_SHIM_EXPORT int cmux_shim_before_unload_reply(int token, int accept);
+// 1: a page's alert, confirm and prompt come to the host as
+// CMUX_SHIM_JS_DIALOG (it must answer each); 0 (the default): Chromium shows
+// its own. The host turns it on with in-tree pages. UI thread.
+CMUX_SHIM_EXPORT void cmux_shim_set_js_dialogs(int enabled);
+// Answers JS_DIALOG `token`: accept 1 is OK, 0 Cancel; `text` is a prompt's
+// answer (ignored otherwise; NULL is ""). Returns 0 when the token is
+// unknown or already answered.
+CMUX_SHIM_EXPORT int cmux_shim_js_dialog_reply(int token, int accept, const char* text);
 // DevTools protocol message ids. Raw sends (cmux_shim_devtools_send) and
 // shim-internal calls (cmux_shim_devtools_call, the DevTools calls of a CEF
 // tab) share ONE id space per browser. Raw sends use ids >= 2^30
@@ -476,6 +583,14 @@ CMUX_SHIM_EXPORT int cmux_shim_before_unload_reply(int token, int accept);
 // (always below 2^30). Returns 0 when the browser is gone, params_json is not
 // a JSON object, or the browser used up its internal ids.
 CMUX_SHIM_EXPORT int cmux_shim_devtools_call(int browser_id, const char* method, const char* params_json);
+// Calls `declaration` (a JavaScript function text) in the main frame's main
+// world with one argument, the array of texts packed in `texts` (each a
+// 32-bit little-endian byte length, then its UTF-8 bytes), as a process
+// message to the page's renderer (CEFShim/src/page_call.h): Chromium parses
+// no DevTools envelope on this thread. Its answer is a DEVTOOLS_RESULT with
+// the returned id (from the internal id space above): success when the
+// function ran. Returns 0 when the browser or its main frame is gone.
+CMUX_SHIM_EXPORT int cmux_shim_page_call(int browser_id, const char* declaration, const void* texts, size_t texts_size);
 // enabled != 0: DevTools protocol events of browser_id go to the host as
 // CMUX_SHIM_DEVTOOLS_EVENT (raw JSON); 0 stops them. Events flow only for
 // domains the host turned on (with cmux_shim_devtools_send or
@@ -597,6 +712,23 @@ CMUX_SHIM_EXPORT char* cmux_shim_omnibox_keywords(int browser_id);
 CMUX_SHIM_EXPORT int cmux_shim_omnibox_input(int browser_id, const char* extension_id, int event,
                                              const char* text, int value);
 
+// Omnibox preloading (fork API 33; every call is -1 or nothing on older
+// forks). Chrome's ladder for the omnibar, with the profile's predictor
+// database and Chromium's limits: text_changed registers the matches (the
+// default match, what Enter loads, first; types as cmux_omnibox_match_type_t:
+// 0 URL typed, 1 history, 2 bookmark, 3 open tab, 4 search typed, 5 search
+// suggestion, 6 search history) and prerenders (0) or preconnects (1) the
+// default match by its confidence, else 2; confidence gets 0..1. opened ends
+// the edit: the URL loaded (NULL for a revert), learn = 0 forgets the matches
+// unlearned (popup closed, paste and go); 0 while the database loads.
+// UI thread only.
+CMUX_SHIM_EXPORT int cmux_shim_omnibox_preload_text_changed(int browser_id, const char* text,
+                                                            const char* const* urls, const int* types,
+                                                            int count, double* confidence);
+CMUX_SHIM_EXPORT int cmux_shim_omnibox_preload_opened(int browser_id, const char* opened_url, int learn);
+// Omnibox prerender on (1) or off (0, Chromium-in-CEF's default) for every tab.
+CMUX_SHIM_EXPORT void cmux_shim_set_omnibox_prerender(int enabled);
+
 // Chromium never shows a window of its own (fork API 8). The handler
 // chooses where each window request goes; without one the fork uses the
 // requesting tab's window. No-op on older forks.
@@ -620,10 +752,58 @@ CMUX_SHIM_EXPORT int cmux_shim_download_continue(int download_id, const char* pa
 // its first update.
 CMUX_SHIM_EXPORT int cmux_shim_download_control(int download_id, int command);
 // Answers PERMISSION_PROMPT (prompt_token = its token): result 1 allows,
-// 2 denies (Chromium remembers both for the origin); any other value drops
+// 2 denies (Chromium remembers both for the origin, except an Allow of
+// location, camera or microphone with cmux_shim_capture_use_helper_location,
+// applied once); any other value drops
 // it unanswered (no dismissal is recorded; Chromium ends it with the page).
 // Returns 0 when the prompt is not waiting.
 CMUX_SHIM_EXPORT int cmux_shim_permission_continue(int prompt_token, int result);
+// Page capture in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md;
+// CEFShim/src/shim_capture.mm). 1 when the engine takes captures from the host (the fork's external
+// capture API, fork version >= 42); without it every call below does nothing and screen sharing
+// stays in cmux. From cmux_shim_shutdown on, every call below does nothing too.
+CMUX_SHIM_EXPORT int cmux_shim_capture_supported(void);
+// The worker's lines, on the CEF UI (main) thread: each JSON line it sends ({"ready":..},
+// {"permissions":..}, {"sources":..}, {"error":..}, {"ended":..}, ...;
+// cmux-tui/crates/cmux-rd-host/src/browser_capture.rs), {"gone":{}} once its channel closed (it
+// exited, or refused this process), and last a NULL line: the shim is done with `context` (the
+// worker was replaced, or the shim shut down) and never passes it again.
+typedef void (*cmux_shim_capture_line_fn)(void* context, const char* line);
+// Makes the channel and frame port of a new worker, whose lines go to on_line(context, ...), and
+// returns the descriptor the host starts `cmux-screen-sharing __browser-capture` with, as its stdin
+// and stdout. A previous worker's captures end, its channel closes and its context gets its NULL
+// line. -1 on failure: the shim keeps nothing and never calls on_line.
+CMUX_SHIM_EXPORT int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context);
+// The host started the worker as `pid` on that descriptor: the shim closes its own copy, says hello
+// and reads the worker. Returns 0 when nothing was prepared.
+CMUX_SHIM_EXPORT int cmux_shim_capture_attach(int pid);
+// Asks the worker: what 1 its grants, 2 macOS's Screen Recording prompt for the helper (then its
+// grants), 3 its displays and windows (request = the answer's id). The answer is a line.
+CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
+// Answers a screen-share PERMISSION_PROMPT (prompt_token) with the person's pick: source is a
+// "display:<id>" or "window:<id>" the worker listed, label the name the page's track gets (UTF-8,
+// cut to 256 bytes at a character boundary, the engine's limit). Mints
+// that capture's single-use consent (60 s), registers it with the engine and grants the request
+// (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
+// is not one of those forms, no worker is attached or the engine refused the source.
+CMUX_SHIM_EXPORT int cmux_shim_display_capture_allow(int prompt_token, const char* source, const char* label);
+// Stops the screen captures of browser_id: for the host's Stop control, which is not built yet (no caller; the
+// capture indicator and Stop are plans/cmux-next/browser-permissions-shared-helper.md §9).
+CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
+// Before cmux_shim_initialize: pages' location comes from the helper's worker instead of Chromium's
+// CoreLocation in cmux's process (CEFShim/src/shim_location.mm; fork API 42; a host whose build has the
+// helper). Chromium's own location source is never made; every Allow of a page's location, camera or
+// microphone is applied once (the fork's cmux-capture-grants-once switch), so each use passes the
+// host's decision. When cmux_shim_permission_continue allows a page's location, the shim opens that
+// tab's location session in the running worker with a single-use consent first (the host starts the
+// worker before it allows; with none, the page's position is unavailable); the session ends when the
+// tab closes. The worker's location lines
+// ({"location":..}, {"position":..}, {"location_error":..}, {"location_refused":..}) reach the
+// engine and the host's line callback. Returns 1 when it will, 0 with a shim or engine without it.
+CMUX_SHIM_EXPORT int cmux_shim_capture_use_helper_location(void);
+// Answers AUTH_PROMPT (token): a non-NULL user continues with user and password;
+// NULL cancels (the server's 401 page loads). Returns 0 when it is not waiting.
+CMUX_SHIM_EXPORT int cmux_shim_auth_continue(int token, const char* user, const char* password);
 
 // Shutdown ordering (fork API v2).
 CMUX_SHIM_EXPORT void cmux_shim_close_all(void);
@@ -660,13 +840,25 @@ CMUX_SHIM_EXPORT int cmux_shim_delete_cookies(int browser_id, int reply, const c
 // a = HTTP status (0 when the fetch failed), s1 = base64 PNG at 1x, or "".
 // Returns 0 when the browser is gone, url is empty or max_size <= 0.
 CMUX_SHIM_EXPORT int cmux_shim_download_favicon(int browser_id, int reply, const char* url, int max_size);
+// GETs an https url through the browser's request context with that
+// profile's stored cookies, first party for url itself, never following a
+// redirect, never answering an auth prompt, bypassing the cache (email
+// verification AutoFill reads Gmail's inbox feed with it). The body never
+// reaches a page. REPLY with `reply` follows: a = HTTP status (0 on failure
+// or a body over max_bytes), s1 = base64 body. Returns 0 when the browser is
+// gone, url is not https or max_bytes <= 0.
+CMUX_SHIM_EXPORT int cmux_shim_profile_fetch(int browser_id, int reply, const char* url, int max_bytes);
 // Browser import: writes cookies into the request context of
 // profile_cache_path (a persistent profile; an off-the-record key returns 0),
 // creating the context when no tab opened it yet. json = [{"url","name",
 // "value","domain","path","secure","httponly","same_site" (cef_cookie_same_site_t),
 // "has_expires","expires","creation","last_access" (decimal strings,
-// microseconds since 1601)}]. REPLY with `reply` and browser 0 follows once
-// every cookie was handled: a = written, s1 = {"written","rejected"}.
+// microseconds since 1601), plus optional CHIPS fields
+// "partition_top_level_site" (string) and "has_cross_site_ancestor" (bool)
+// stored via fork API 44 cmux_set_partitioned_cookie (rejected fail-closed
+// when API 44 is absent so CHIPS cookies are never unpartitioned)}]. REPLY with
+// `reply` and browser 0 follows once every cookie was handled: a = written,
+// s1 = {"written","rejected"}.
 // Returns 0 when nothing was started (bad path or JSON).
 CMUX_SHIM_EXPORT int cmux_shim_import_cookies(const char* profile_cache_path, int reply, const char* json);
 // Clear Browsing Data: deletes the cookies of profile_cache_path (a
@@ -728,6 +920,18 @@ CMUX_SHIM_EXPORT int cmux_shim_replace_passwords(const char* profile_cache_path,
 // after an automated click (plans/cmux-next/browser.md, "Secure sign-in").
 // Returns 0 when the fork lacks cmux_tab_set_password_fill (API 15).
 CMUX_SHIM_EXPORT int cmux_shim_set_password_fill(int browser_id, int enabled);
+// Refuses (refuse 1) or allows (0) every WebAuthn create and get of one tab
+// (fork API 23, cmux_tab_set_webauthn_mode): an agent-driven tab never shows
+// a Touch ID sheet, an account chooser or a phone QR code; the page gets
+// NotAllowedError. Its popups start in its mode. Returns 0 when the fork
+// lacks the call or the tab is gone.
+CMUX_SHIM_EXPORT int cmux_shim_tab_set_webauthn_mode(int browser_id, int refuse);
+// Records the tab's later visits as an agent's (is_agent 1) or the person's (0)
+// (fork API 37, cmux_tab_set_history_actor; RFD 0125 D5): an agent's visits stay
+// in history but add no visited link and never count for Most Visited, so a
+// link only the agent opened keeps its unvisited color in the person's pages.
+// Its popups start marked. Returns 0 when the fork lacks the call or the tab is gone.
+CMUX_SHIM_EXPORT int cmux_shim_tab_set_history_actor(int browser_id, int is_agent);
 // Profile (Touch ID) passkeys of profile_cache_path (fork API 18,
 // cmux_profile_passkeys_list / cmux_profile_passkey_delete; the Passwords
 // page, plans/cmux-next/passwords.md 1.4). Metadata only, never key
@@ -927,6 +1131,11 @@ CMUX_SHIM_EXPORT int cmux_shim_page_resource_respond_page(int token, int status,
 // CMUX_SHIM_PAGE_RESOURCE, as a dynamic path does, instead of being read from the page's folder
 // (the live web loop, web-dev.json). Any thread; applies to the next request.
 CMUX_SHIM_EXPORT void cmux_shim_page_scheme_set_live(int live);
+// The browser whose agent chat (cmux-page://cmux.agent/) top document is answered with
+// `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` (cross-
+// origin isolated), which puts that document in the chat site's one isolated renderer instead of the renderer every other chat shares
+// (OwnRendererHeaders, cmux_page_path.h). 0 for none. Main thread; applies to the next load.
+CMUX_SHIM_EXPORT void cmux_shim_page_own_renderer(int browser_id);
 
 #ifdef __cplusplus
 }

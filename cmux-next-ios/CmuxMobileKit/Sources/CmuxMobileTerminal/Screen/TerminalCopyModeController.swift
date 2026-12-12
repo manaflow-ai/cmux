@@ -38,7 +38,9 @@ final class TerminalCopyModeController {
     private let bar = UIView()
     private let hint = UILabel()
 
-    func install(in view: UIView, above anchor: NSLayoutYAxisAnchor) {
+    /// `centerX`: where the bar centers (the page between its side insets); the view's center
+    /// when nil.
+    func install(in view: UIView, above anchor: NSLayoutYAxisAnchor, centerX: NSLayoutXAxisAnchor? = nil) {
         keyView.controller = self
         keyView.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
         keyView.isAccessibilityElement = false
@@ -77,7 +79,7 @@ final class TerminalCopyModeController {
             stack.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -6),
             stack.topAnchor.constraint(equalTo: bar.topAnchor, constant: 6),
             stack.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -6),
-            bar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            bar.centerXAnchor.constraint(equalTo: centerX ?? view.centerXAnchor),
             bar.bottomAnchor.constraint(equalTo: anchor, constant: -10),
         ])
     }

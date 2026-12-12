@@ -46,6 +46,9 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import runs_on_labels  # noqa: E402
+import workflow_jobs  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 # Blacksmith's 12 vCPU macOS 26 label: 5 slots, and stalled for hours on 2026-10-20, -26 and -28.
 LARGE_MAC = "blacksmith-12vcpu-macos-26"
@@ -54,11 +57,17 @@ PICKER_CONTEXTS = ("needs", "inputs", "steps", "matrix", "env", "jobs", "strateg
 # Jobs that keep the label as their literal last resort, and why. None today: the keyed signing jobs read a
 # stall-aware picker since cmux#27066. A new entry needs a reason; one no job needs any more fails the test.
 LARGE_MAC_LAST_RESORT: dict[str, str] = {}
+# Jobs that must run on one machine, and why. Each needs a declared outcome when that machine is away
+# (nightly_terminal_labels in .github/single-host-fallbacks.json); one no job needs any more fails the test.
+# None today: the macOS VM matrix left lead-mac-2 for a pool of VM hosts with a fallback per major (2026-12-04,
+# docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont we move them to more
+# macs too?").
+ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
 
 # One machine: a per-runner glaeda label, or a mini or perf host's name.
 SINGLE_HOST = re.compile(
     r"\b(?:glaeda-runner-[a-z0-9][a-z0-9-]*|cmux\d+s?(?:-perf)?|cmuxs-mac-mini-\d+|cmux-austin-mini-\d+"
-    r"|cmux-lawrence)\b",
+    r"|lead-mac)\b",
     re.IGNORECASE,
 )
 # A repository variable naming one trusted runner (vars.CI_NIGHTLY_TRUSTED_RUNNER and the like).
@@ -86,7 +95,8 @@ RESERVED_RUNNER_VARIABLES = (
 )
 # An owned GUI or session label: one console-token or logged-in-session queue per pool, a single pool with no
 # second member (glaeda_fleet_labels.gui_label(), session_label()). GitHub never moves a job queued on it.
-OWNED_ROLE_LABEL = re.compile(r"'(glaeda-(?:[a-z]+-)*?(?:gui|session)-[a-z0-9.-]+)'")
+# RFD 0185 (#61222): the unified mac-gui and mac-session labels name the same owned role pools.
+OWNED_ROLE_LABEL = re.compile(r"'(glaeda-(?:[a-z]+-)*?(?:gui|session)-[a-z0-9.-]+|mac-(?:gui|session)(?:-[a-z0-9.-]+)?)'")
 # A placement's role route and the health-checked overflow that must sit beside it (side_lane_placement.py).
 ROLE_OUTPUT = re.compile(r"needs\.([\w-]+)\.outputs\.(?:gui_runner|session_runner)\b")
 RESCUE = WORKFLOWS / "ci-owned-pool-rescue.yml"
@@ -109,7 +119,7 @@ SUPERSEDE_KEY = re.compile(r"(?<![\w.])(?:github\.(?:head_ref|ref|ref_name|run_i
 # An alternative taken only on one named branch (`github.ref == 'refs/heads/main' && 'main'`) is a group per
 # branch tip, like a github.ref key: a newer tip of that branch is what replaces its pending run.
 PINNED_REF = re.compile(r"github\.(?:ref|ref_name)\s*==\s*'[^']+'")
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+EXPRESSION = gh_expressions.EXPRESSION
 
 
 def unwrap(text: str) -> str:
@@ -264,9 +274,24 @@ def keyed(group: str, key: re.Pattern) -> bool:
 
 # Groups shared across heads on purpose, each with why no fallback compile waits in it.
 SHARED_GROUP_ALLOWED = {
-    # Branch-tip only (push to feat-cmux-next, or a dispatch): each run compiles the change since
-    # the last verified commit, so a newer tip that evicts a pending one covers its commits too.
-    ("cmux-next-tip-test-compile.yml", "cmux-next-tip-test-compile"),
+    # Branch-tip only (a dispatch, or a post-merge batch call keyed by its commit and job): each run compiles the
+    # change since the last verified commit, so a newer tip that evicts a pending one covers its commits too.
+    ("cmux-next-tip-test-compile.yml",
+     "cmux-next-tip-test-compile${{ inputs.sha && format('-{0}-{1}', inputs.sha, inputs.only) || '' }}"
+     # #61726: a call also keys by its caller run, so a confirm round's same-commit calls stop evicting each other.
+     "${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}"),
+    # The same for the head compile check: each push run checks the change since the last commit it verified, and a
+    # replay (a dispatch with a head) is keyed by that head.
+    ("cmux-next-head-compile.yml",
+     "cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}"),
+    # Dispatch-only, at the feat-cmux-next tip (main's screen-stream-eval-dispatch.yml starts it daily): every run
+    # measures the same branch, so no head is evicted. gate-fallback is its no-gate.json record, not a compile route.
+    ("screen-stream-eval.yml",
+     "screen-stream-eval-${{ inputs.targets || 'rd,webrtc' }}-${{ inputs.worker || 'default' }}"),
+    # #74202 (nightly-golden-compile.yml): "One compile runs and the newest push waits" at the feat-cmux-next tip; a
+    # newer push that evicts a pending one compiles a tree holding its commits, and a dispatch on another ref keys by it.
+    ("nightly-golden-compile.yml",
+     "nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}"),
 }
 
 
@@ -274,19 +299,34 @@ def workflows() -> list[Path]:
     return sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")])
 
 
+_LOADED: dict[Path, dict] = {}
+# libyaml when present: the pure-Python BaseLoader re-read every workflow per test, ~7 s a test and 80 s a file run,
+# which put this file past its 72.6 s lane budget (scripts/ci/python-test-lane-seconds.json) and into exit-124 kills.
+_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+
+
 def load(path: Path) -> dict:
-    # BaseLoader keeps `on:` a string key and every scalar a string, as GitHub reads them.
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
+    # BaseLoader keeps `on:` a string key and every scalar a string, as GitHub reads them. Each file is parsed once
+    # per process; callers only read the tree.
+    if path not in _LOADED:
+        _LOADED[path] = yaml.load(path.read_text(encoding="utf-8"), Loader=_BASE_LOADER) or {}
+    return _LOADED[path]
 
 
-def runs_on_text(job: dict) -> str:
-    value = job.get("runs-on")
-    if isinstance(value, dict):
-        labels = value.get("labels") or []
-        value = [value.get("group", ""), *([labels] if isinstance(labels, str) else labels)]
-    if isinstance(value, list):
-        return " ".join(str(item) for item in value)
-    return str(value or "")
+def runs_on_cells(job: dict, workflow: str = "", job_id: str = "") -> list[str]:
+    """The job's runs-on as each matrix cell writes it (a label list or group joined by ", "). A matrix nothing
+    resolves fails, unless workflow_jobs.audited_matrix names why that job is read elsewhere: it is skipped ([])."""
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None:
+        if workflow and job_id and workflow_jobs.audited_matrix(workflow, job_id):
+            return []
+        raise AssertionError(f"{workflow} {job_id}: runs-on has a matrix value nothing resolves")
+    return cells
+
+
+def runs_on_text(job: dict, workflow: str = "", job_id: str = "") -> str:
+    """Every matrix cell of the job's runs-on, one per line (runs_on_cells)."""
+    return "\n".join(runs_on_cells(job, workflow, job_id))
 
 
 def group_text(concurrency: object) -> tuple[str, str] | None:
@@ -312,47 +352,33 @@ def evicting(name: str, concurrency: object) -> str | None:
     return None
 
 
-MATRIX_KEY = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
-
-
-def lands_on_large_mac(job: dict) -> bool:
+def lands_on_large_mac(job: dict, workflow: str = "", job_id: str = "") -> bool:
     """Whether a job can run on LARGE_MAC with every picker before it silent (vars unknown or unset).
 
-    Fails closed: a runs-on that spells LARGE_MAC but whose value the resolver cannot read (a fromJSON() or
-    format() of it, an expression it cannot parse) counts as landing there.
+    Each matrix cell is read with its values in place. Fails closed: a matrix nothing resolves (unless audited by
+    name), or a runs-on that spells LARGE_MAC but whose value the resolver cannot read (a fromJSON() or format() of
+    it, an expression it cannot parse), counts as landing there.
     """
-    text = runs_on_text(job)
-    matrix = (job.get("strategy") or {}).get("matrix") if isinstance(job.get("strategy"), dict) else None
-    for key in MATRIX_KEY.findall(text):
-        if isinstance(matrix, str):
-            # A matrix built at run time (fromJSON of a picker's output): fails closed only if it spells the label.
-            if LARGE_MAC in matrix:
-                return True
+    cells = workflow_jobs.runs_on_cells(job)
+    if cells is None:
+        return not (workflow and job_id and workflow_jobs.audited_matrix(workflow, job_id))
+    for runs_on in cells:
+        if LARGE_MAC not in runs_on:
             continue
-        if not isinstance(matrix, dict):
-            continue
-        # The axis itself, and every include entry that sets that key (`include:` adds or extends combinations).
-        includes = matrix.get("include") if isinstance(matrix.get("include"), list) else []
-        values = [matrix.get(key, ""), *(entry.get(key, "") for entry in includes if isinstance(entry, dict))]
-        if LARGE_MAC in yaml.safe_dump(values) or (isinstance(matrix.get("include"), str) and LARGE_MAC in matrix["include"]):
+        if "${{" not in runs_on:  # a literal label (or label list) written down, or a matrix value
             return True
-    if LARGE_MAC not in text:
-        return False
-    runs_on = job.get("runs-on")
-    if isinstance(runs_on, dict):
-        runs_on = [runs_on.get("group", ""), *([runs_on.get("labels")] if isinstance(runs_on.get("labels"), str)
-                                                 else runs_on.get("labels") or [])]
-    # A pool read is a stall-aware pick: scripts/ci/runner_pools.py leaves the pool's first member only once it
-    # starts nothing (macos_26 then takes LARGE_MAC). So a pool read lands where its first member is.
-    if isinstance(runs_on, str):
+        # A pool read is a stall-aware pick: scripts/ci/runner_pools.py leaves the pool's first member only once it
+        # starts nothing (macos_26 then takes LARGE_MAC). So a pool read lands where its first member is.
         runs_on = POOL_REFERENCE.sub(lambda read: "'%s'" % runs_on_labels.pool_members(read.group(0).rsplit(".", 1)[1])[0],
                                      runs_on)
-    try:
-        labels = runs_on_labels.resolve_labels(runs_on, silent=PICKER_CONTEXTS)
-    except ValueError:
-        return True
-    unread = any(isinstance(label, runs_on_labels.Unknown) and str(label).endswith("(...)") for label in labels)
-    return unread or LARGE_MAC in {str(label) for label in labels}
+        try:
+            labels = runs_on_labels.resolve_labels(runs_on, silent=PICKER_CONTEXTS)
+        except ValueError:
+            return True
+        unread = any(isinstance(label, runs_on_labels.Unknown) and str(label).endswith("(...)") for label in labels)
+        if unread or LARGE_MAC in {str(label) for label in labels}:
+            return True
+    return False
 
 
 # The rescue's re-run actors (owned_pool_rescue.RESCUE_ACTOR, pr_runner_pool.RESCUE_ACTORS) and the attempts
@@ -422,9 +448,32 @@ def ungated_role_labels(expression: str, gated: bool = False) -> list[str]:
     return found
 
 
+def _main_text(relative: str) -> str:
+    import subprocess
+    shown = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:{relative}"],
+                           capture_output=True, text=True, check=False)
+    if shown.returncode != 0:
+        raise unittest.SkipTest(f"main's {relative} is not readable here (origin/main not fetched)")
+    return shown.stdout
+
+
 def rescued_paths() -> set[str]:
-    """The workflows ci-owned-pool-rescue.yml watches: a queue on an owned label there is re-dispatched."""
-    return set(str(load(RESCUE)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+    """The workflows main's ci-owned-pool-rescue.yml moves: a queue on an owned label there is re-dispatched or re-run.
+
+    The rescue runs from main's copy (a scheduled workflow runs from the default branch); feat-cmux-next carries none
+    since #78831, which deleted the copy whose SOURCE_WORKFLOW_PATHS this read and which still listed side lanes main
+    had moved. Main watches its SOURCE_WORKFLOW_PATHS by event and sweeps owned_pool_rescue.py's
+    SIDE_RESCUE_WORKFLOW_PATHS (SIDE_WORKFLOW_PATHS and PORTABLE_LIGHT_WORKFLOW_PATHS) by path; its
+    UNRESCUED_WORKFLOW_PATHS are not moved. Skips when main is not fetched here."""
+    import ast
+    text = RESCUE.read_text(encoding="utf-8") if RESCUE.is_file() else _main_text(f".github/workflows/{RESCUE.name}")
+    found = set(str(yaml.safe_load(text)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+    for node in ast.parse(_main_text("scripts/ci/owned_pool_rescue.py")).body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in ("SIDE_WORKFLOW_PATHS", "PORTABLE_LIGHT_WORKFLOW_PATHS")):
+            found |= {leaf.value for leaf in ast.walk(node.value)
+                      if isinstance(leaf, ast.Constant) and isinstance(leaf.value, str)}
+    return found
 
 
 def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
@@ -451,7 +500,7 @@ def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
         last = unwrap(split_top(unwrap(expression), "||")[-1])
         while len(split_top(last, "||")) > 1:
             last = unwrap(split_top(last, "||")[-1])
-        if not (unconditional(last) and not last.strip("'").startswith("glaeda-")):
+        if not (unconditional(last) and not last.strip("'").startswith(("glaeda-", "mac-"))):
             found.append(f"{labels[0]} has no last alternative off the owned pools")
         found += [f"{label} is taken on every attempt, so a re-run queues on it again"
                   for label in ungated_role_labels(expression)]
@@ -575,64 +624,39 @@ def session_label_problems(text: str) -> list[str]:
     return found
 
 
-# Side-workflow Mac jobs placed through cmux-next's cascade (scripts/ci/side_lane_placement.py and
-# next_macos_cascade.py): (workflow, job) -> (the placing job, the key the placement lists the job under).
-# Such a job takes an idle owned Mac, else a free Blacksmith macOS slot, and never waits on one busy side
-# label: on 2026-10-29 the NEXT post-publish launch smoke waited 45 minutes to 2 hours on
-# glaeda-side-std-xcode-26.6 (build 4086860262501 published 12:18Z, smoked from 13:14Z).
-CASCADE_PLACED = {("nightly-next-launch-smoke.yml", "smoke"): ("pick", "launch-smoke")}
+# Side-workflow Mac jobs the CI v2 controller places (#75263, "the CI controller places the five GUI Mac jobs; drop
+# their pickers"): (workflow, job). Such a job asks for the controller's grant labels, never one busy side label:
+# on 2026-10-29 the NEXT post-publish launch smoke waited 45 minutes to 2 hours on glaeda-side-std-xcode-26.6
+# (build 4086860262501 published 12:18Z, smoked from 13:14Z). The grant is read only on attempt 1 (a re-run of
+# failed jobs leaves the owned pool instead of queueing on it again, main's cmux#27704), it comes before the side
+# label, and the route ends in a label or pool reference.
+# #81072 (8fcce191, 2026-12-11): the grant's cmux-mac,cmux-gui-ready set had no carrier for 375+ min, so the
+# controller-placed GUI jobs ask RFD 0185's mac-gui, which live GUI-session runners carry.
+CONTROLLER_GRANT = "'mac-gui'"
+CONTROLLER_PLACED = {("nightly-next-launch-smoke.yml", "smoke")}
 
 
-def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key: str) -> list[str]:
-    """Why `job_id`'s runs-on can wait on the side label without reading its placement's Blacksmith slot."""
+def controller_placed_failures(name: str, job_id: str, jobs: dict) -> list[str]:
+    """Why `job_id`'s runs-on can wait on the side label, or on the controller's grant on a re-run."""
     failures = []
     runs_on = runs_on_text(jobs[job_id])
-    place = next((step for step in jobs[placer].get("steps") or []
-                  if "side_lane_placement.py" in str(step.get("run") or "")), None)
-    if place is None:
-        return [f"{name} {placer}: no side_lane_placement.py step"]
-    env = place.get("env") or {}
-    for variable in ("JOBS", "CASCADE_RUNS", "CASCADE_JOBS"):
-        if key not in str(env.get(variable) or "").split():
-            failures.append(f"{name} {placer}: {variable} does not list {key}")
-    side = runs_on.find("CI_SIDE_LANE_RUNNER")
-    for output, label, pool in (("blacksmith_12_jobs", "blacksmith-12vcpu-macos-26", "fromJSON(vars.RUNNER_POOLS).macos_26_large"),
-                                ("blacksmith_6_jobs", "blacksmith-6vcpu-macos-26", "fromJSON(vars.RUNNER_POOLS).macos_26")):
-        if f"${{{{ steps.{place.get('id')}.outputs.{output} }}}}" != str((jobs[placer].get("outputs") or {}).get(output)):
-            failures.append(f"{name} {placer}: output {output} is not the placement's")
-        read_prefix = (f"needs.{placer}.outputs.placed_attempt == format('{{0}}', github.run_attempt) && "
-                       f"contains(needs.{placer}.outputs.{output}, ' {key} ') && ")
-        at = runs_on.find(read_prefix + pool)
-        if at < 0:
-            at = runs_on.find(read_prefix + "'" + label + "'")
-        if at < 0 or (side >= 0 and at > side):
-            failures.append(f"{name} {job_id}: runs-on does not take `{label}` for {key} ahead of the side label")
-    # A re-run of the job alone keeps the placing job's outputs from the attempt before: a slot read then.
-    if "github.run_attempt" not in str((jobs[placer].get("outputs") or {}).get("placed_attempt") or ""):
-        failures.append(f"{name} {placer}: no placed_attempt output for the attempt that placed")
     expressions = EXPRESSION.findall(runs_on)
-    if not expressions or not unconditional(split_top(unwrap(expressions[0]), "||")[-1]):
+    if not expressions:
+        return [f"{name} {job_id}: runs-on is not an expression"]
+    alternatives = flat_alternatives(expressions[0])
+    grant = next((i for i, alt in enumerate(alternatives) if CONTROLLER_GRANT in alt), None)
+    side = next((i for i, alt in enumerate(alternatives) if "CI_SIDE_LANE_RUNNER" in alt), None)
+    if grant is None:
+        failures.append(f"{name} {job_id}: runs-on does not ask for the controller's grant {CONTROLLER_GRANT}")
+    else:
+        if "github.run_attempt == 1" not in {term.strip() for term in conjuncts(alternatives[grant])}:
+            failures.append(f"{name} {job_id}: the controller's grant is taken on every attempt")
+        if side is not None and side < grant:
+            failures.append(f"{name} {job_id}: runs-on takes the side label ahead of the controller's grant")
+    if re.search(r"needs\.[\w-]+\.outputs\.runner\b", runs_on):
+        failures.append(f"{name} {job_id}: runs-on reads a picker's runner the controller replaced")
+    if not unconditional(alternatives[-1]):
         failures.append(f"{name} {job_id}: runs-on does not end in a label or pool reference")
-    return failures
-
-
-# Side-workflow Mac jobs whose runs-on may take the owned Mac their placing job picked:
-# (workflow, job) -> the placing job. A re-run of failed jobs keeps the placing job's outputs from the
-# attempt that ran it, so the owned read must hold only on that attempt; a later attempt would wait on
-# a Mac that may be gone or busy (main's cmux#27704).
-OWNED_PICKED = {("nightly-next-launch-smoke.yml", "smoke"): "pick",
-                ("nightly-next-cua-signed-host.yml", "signed-host"): "pick"}
-
-
-def owned_pick_failures(name: str, job_id: str, jobs: dict, placer: str) -> list[str]:
-    """The runs-on alternatives of `job_id` that read the picked owned Mac on any attempt."""
-    fresh = {f"needs.{placer}.outputs.placed_attempt == format('{{0}}', github.run_attempt)", "github.run_attempt == 1"}
-    failures = []
-    for expression in EXPRESSION.findall(runs_on_text(jobs[job_id])):
-        for alternative in split_top(unwrap(expression), "||"):
-            if f"needs.{placer}.outputs.runner" in alternative and not fresh & {
-                    term.strip() for term in conjuncts(alternative)}:
-                failures.append(f"{name} {job_id}: {alternative.strip()}")
     return failures
 
 
@@ -644,21 +668,26 @@ def smoke_tooling():
     return module
 
 
-class CascadePlacedSideJobs(unittest.TestCase):
-    def test_a_placed_side_job_takes_the_cascade_before_the_side_label(self) -> None:
+class ControllerPlacedSideJobs(unittest.TestCase):
+    def test_a_placed_side_job_takes_the_controller_grant_before_the_side_label(self) -> None:
         failures = []
-        for (name, job_id), (placer, key) in CASCADE_PLACED.items():
-            failures += cascade_placed_failures(name, job_id, load(WORKFLOWS / name)["jobs"], placer, key)
-        self.assertEqual(failures, [], "a placed side job reads its Blacksmith slot before the side label")
+        for name, job_id in sorted(CONTROLLER_PLACED):
+            failures += controller_placed_failures(name, job_id, load(WORKFLOWS / name)["jobs"])
+        self.assertEqual(failures, [], "a placed side job reads the controller's grant, once, before the side label")
 
-    def test_the_rule_catches_a_job_left_on_the_side_label(self) -> None:
+    def test_the_rule_catches_a_job_left_on_the_side_label_or_regranted(self) -> None:
         jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
-        pinned = {**jobs, "smoke": {**jobs["smoke"], "runs-on": "${{ github.run_attempt == 1 && "
-                                                             "vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26' }}"}}
-        self.assertTrue(cascade_placed_failures("x.yml", "smoke", pinned, "pick", "launch-smoke"))
-        unplaced = {**jobs, "pick": {**jobs["pick"], "steps": [s for s in jobs["pick"]["steps"]
-                                                               if "side_lane_placement.py" not in str(s.get("run"))]}}
-        self.assertTrue(cascade_placed_failures("x.yml", "smoke", unplaced, "pick", "launch-smoke"))
+        for runs_on in ("${{ github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26' }}",
+                        "${{ vars.CI_SIDE_LANE_RUNNER || github.run_attempt == 1 && " + CONTROLLER_GRANT
+                        + " || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
+                        "${{ vars.CI_PR_POOL_OWNED == '1' && " + CONTROLLER_GRANT
+                        + " || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
+                        "${{ github.run_attempt == 1 && needs.pick.outputs.runner || github.run_attempt == 1 && "
+                        + CONTROLLER_GRANT + " || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
+                        "${{ github.run_attempt == 1 && " + CONTROLLER_GRANT + " || vars.CI_SIDE_LANE_RUNNER }}"):
+            with self.subTest(runs_on=runs_on):
+                stale = {**jobs, "smoke": workflow_jobs.copy_job(jobs["smoke"], {"runs-on": runs_on})}
+                self.assertTrue(controller_placed_failures("x.yml", "smoke", stale))
 
     def test_the_cascade_takes_a_side_workflows_own_job(self) -> None:
         path = ROOT / "scripts" / "ci" / "next_macos_cascade.py"
@@ -670,25 +699,6 @@ class CascadePlacedSideJobs(unittest.TestCase):
         env = {"JOBS": "launch-smoke", "CASCADE_RUNS": " launch-smoke ", "CASCADE_JOBS": "launch-smoke"}
         self.assertEqual(module.candidates(env, ()), ["launch-smoke"])
         self.assertEqual(module.candidates({**env, "CASCADE_JOBS": ""}, ()), [])
-
-
-class OwnedPickedSideJobs(unittest.TestCase):
-    def test_a_picked_owned_mac_is_read_only_on_the_attempt_that_picked_it(self) -> None:
-        failures = []
-        for (name, job_id), placer in OWNED_PICKED.items():
-            jobs = load(WORKFLOWS / name)["jobs"]
-            self.assertIn(f"needs.{placer}.outputs.runner", runs_on_text(jobs[job_id]), f"{name} {job_id}")
-            failures += owned_pick_failures(name, job_id, jobs, placer)
-        self.assertEqual(failures, [], "an owned pick needs its picker's attempt check in the same alternative")
-
-    def test_the_rule_catches_an_owned_read_on_any_attempt(self) -> None:
-        stale = {"smoke": {"runs-on": "${{ needs.pick.outputs.placed_attempt == format('{0}', github.run_attempt) && "
-                                      "contains(needs.pick.outputs.blacksmith_6_jobs, ' smoke ') && "
-                                      "fromJSON(vars.RUNNER_POOLS).macos_26 || "
-                                      "needs.pick.outputs.owned_jobs != '' && needs.pick.outputs.runner || "
-                                      "fromJSON(vars.RUNNER_POOLS).macos_26 }}"}}
-        self.assertEqual(owned_pick_failures("x.yml", "smoke", stale, "pick"),
-                         ["x.yml smoke: needs.pick.outputs.owned_jobs != '' && needs.pick.outputs.runner"])
 
 
 class OneLaunchSmokePerBuild(unittest.TestCase):
@@ -703,8 +713,9 @@ class OneLaunchSmokePerBuild(unittest.TestCase):
         self.assertEqual(jobs["pick"]["outputs"]["in_flight"], "${{ steps.in-flight.outputs.in_flight }}")
         self.assertIn("(github.event_name != 'schedule' || needs.pick.outputs.in_flight == '')", jobs["smoke"]["if"])
         self.assertEqual(jobs["smoke"]["name"], "smoke ${{ needs.pick.outputs.build }}")
-        # A smoke that does run (a dispatch, a pull request) is still placed: only a skipped tick is not.
-        self.assertIn("(github.event_name != 'schedule' || steps.in-flight.outputs.in_flight == '')", steps["place"]["if"])
+        # A smoke that does run (a dispatch, a pull request) still asks for the controller's grant (#75263 dropped the
+        # place step): only a skipped tick is not placed.
+        self.assertEqual(controller_placed_failures("nightly-next-launch-smoke.yml", "smoke", jobs), [])
 
     def test_a_second_smoke_of_a_build_cannot_start(self) -> None:
         tooling = smoke_tooling()
@@ -728,7 +739,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
                 key = f"{path.name}#{job_id}"
-                hit = lands_on_large_mac(job)
+                hit = lands_on_large_mac(job, path.name, job_id)
                 if hit and key in LARGE_MAC_LAST_RESORT:
                     seen.add(key)
                 elif hit:
@@ -739,12 +750,16 @@ class RunsOnFallbackTests(unittest.TestCase):
 
     def test_no_runs_on_names_one_machine(self) -> None:
         failures = []
+        seen: set[str] = set()
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
-                match = SINGLE_HOST.search(runs_on_text(job))
-                if match:
+                match = SINGLE_HOST.search(runs_on_text(job, path.name, job_id))
+                if match and f"{path.name} {job_id}" in ONE_MACHINE_BY_DESIGN:
+                    seen.add(f"{path.name} {job_id}")
+                elif match:
                     failures.append(f"{path.name} {job_id}: {match.group(0)}")
         self.assertEqual(failures, [], "a runs-on must name a pool, never one machine")
+        self.assertEqual(set(ONE_MACHINE_BY_DESIGN) - seen, set(), "an exception no job needs any more: drop it")
 
     def test_the_nightly_only_builder_is_reached_only_through_its_idle_pick(self) -> None:
         # One runner per dedicated Mac carries it, so a queue on it could wait a whole build. Only
@@ -752,17 +767,17 @@ class RunsOnFallbackTests(unittest.TestCase):
         # otherwise, and when unread, the build takes the plain ten-runner glaeda-nightly-only-m4pro.
         failures = [f"{path.name} {job_id}" for path in workflows()
                     for job_id, job in (load(path).get("jobs") or {}).items()
-                    if re.search(r"nightly-only-m4pro-builder|nightly-only-xl-builder|CI_NIGHTLY_ONLY_BUILDER_RUNNER", runs_on_text(job))]
+                    if re.search(r"nightly-only-m4pro-builder|nightly-only-xl-builder|CI_NIGHTLY_ONLY_BUILDER_RUNNER", runs_on_text(job, path.name, job_id))]
         self.assertEqual(failures, [], "the warm nightly builder label is a pick, never a runs-on literal")
 
     def test_a_single_host_variable_always_has_a_fallback(self) -> None:
         failures = []
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
-                text = runs_on_text(job)
-                for match in SINGLE_HOST_VAR.finditer(text):
-                    if not POOL_FALLBACK.search(text[match.end():]):
-                        failures.append(f"{path.name} {job_id}: vars.{match.group(1)} is the last alternative")
+                for text in runs_on_cells(job, path.name, job_id):
+                    for match in SINGLE_HOST_VAR.finditer(text):
+                        if not POOL_FALLBACK.search(text[match.end():]):
+                            failures.append(f"{path.name} {job_id}: vars.{match.group(1)} is the last alternative")
         self.assertEqual(failures, [], "a single-host runner variable needs a later `||` pool fallback")
 
     def test_no_nightly_job_reads_a_picked_blacksmith_label(self) -> None:
@@ -771,9 +786,9 @@ class RunsOnFallbackTests(unittest.TestCase):
         # blacksmith-6vcpu-macos-26). Nightlies never use Blacksmith (Lawrence, 2026-10-30): no job reads
         # those picks any more (tests/test_nightly_never_blacksmith.py); the owned pick rule below holds.
         jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
-        picked = re.compile(r"needs\.(?:pick-nightly-sign-runner|find-nightly-next-recovery|legacy-identity-target)"
+        picked = re.compile(r"needs\.(?:find-nightly-next-recovery|legacy-identity-target)"
                             r"\.outputs\.(?:runner|sign_runner|alternate|sign_alternate)\b")
-        seen = sorted(job_id for job_id, job in jobs.items() if picked.search(runs_on_text(job)))
+        seen = sorted(job_id for job_id, job in jobs.items() if picked.search(runs_on_text(job, "nightly.yml", job_id)))
         self.assertEqual(seen, [], "a nightly job reads a picked Blacksmith label")
 
     def test_a_picked_owned_mac_is_read_only_on_the_attempt_that_picked_it(self) -> None:
@@ -781,10 +796,10 @@ class RunsOnFallbackTests(unittest.TestCase):
         # so the signing jobs read the picker's owned Mac, not a Blacksmith label with an alternate. A re-run of failed jobs keeps the old pick, so the owned read must hold only on the attempt that
         # ran the picker; a re-run then falls through to the owned slot or pool, never to the Mac that stalled.
         jobs = load(WORKFLOWS / "nightly.yml")["jobs"]
-        owned = re.compile(r"needs\.(pick-nightly-sign-runner)\.outputs\.(?:sign_owned|owned)\b")
+        owned = re.compile(r"needs\.(find-nightly-next-recovery)\.outputs\.(?:sign_owned|owned)\b")
         failures, seen = [], set()
         for job_id, job in jobs.items():
-            for expression in EXPRESSION.findall(runs_on_text(job)):
+            for expression in EXPRESSION.findall(runs_on_text(job, "nightly.yml", job_id)):
                 for alternative in split_top(unwrap(expression), "||"):
                     match = owned.search(alternative)
                     if not match:
@@ -793,14 +808,14 @@ class RunsOnFallbackTests(unittest.TestCase):
                     guards = {f"needs.{match.group(1)}.outputs.attempt == github.run_attempt", "github.run_attempt == 1"}
                     if not guards & {term.strip() for term in conjuncts(alternative)}:
                         failures.append(f"nightly.yml {job_id}: {alternative.strip()}")
-        self.assertTrue({"build-sign-notarize-nightly", "generate-nightly-deltas"} <= seen, seen)
+        self.assertTrue(seen, seen)
         self.assertEqual(failures, [], "an owned pick needs its picker's attempt check in the same alternative")
 
     def test_a_reserved_slot_always_has_a_fallback(self) -> None:
         failures, seen = [], 0
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
-                text = runs_on_text(job)
+                text = runs_on_text(job, path.name, job_id)
                 seen += len(RESERVED_OUTPUT.findall(text))
                 for expression in EXPRESSION.findall(text):
                     for name in reserved_unsafe(expression):
@@ -832,7 +847,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         place = next(step for step in load(WORKFLOWS / "cmux-next.yml")["jobs"]["macos-placement"]["steps"]
                      if step.get("id") == "place")
         label = place["env"]["FRESH_LABEL"]
-        self.assertRegex(label, r"'glaeda-dev-std-xcode-[0-9.]+'")
+        self.assertRegex(label, r"'(glaeda-dev-std-xcode-[0-9.]+|mac-dev)'")
         self.assertIsNone(SINGLE_HOST.search(label))
         self.assertIsNone(SINGLE_HOST_VAR.search(label))
 
@@ -847,8 +862,10 @@ class RunsOnFallbackTests(unittest.TestCase):
         import datetime as dt
         import dev_landing_place
 
+        sys.path.insert(0, str(ROOT / "tests"))
+        from cmux_next_step_text import step_run  # #73893 moved step scripts into scripts/ci/cmux-next-steps/
         readers = [job_id for path in workflows() for job_id, job in (load(path).get("jobs") or {}).items()
-                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in str(step.get("run"))
+                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in step_run(step)
                           for step in job.get("steps") or [])]
         self.assertEqual(readers, ["dev-daily-place"], "the placements that hand a runs-on the reserved slot label")
         now = dt.datetime(2026, 11, 2, 10, 12, tzinfo=dt.timezone.utc)
@@ -871,10 +888,11 @@ class RunsOnFallbackTests(unittest.TestCase):
         rescued, failures, seen = rescued_paths(), [], 0
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
-                text = runs_on_text(job)
-                seen += bool(OWNED_ROLE_LABEL.search(text))
-                for why in role_label_problems(f".github/workflows/{path.name}", text, rescued):
-                    failures.append(f"{path.name} {job_id}: {why}")
+                cells = runs_on_cells(job, path.name, job_id)
+                seen += bool(OWNED_ROLE_LABEL.search("\n".join(cells)))
+                for text in cells:
+                    for why in role_label_problems(f".github/workflows/{path.name}", text, rescued):
+                        failures.append(f"{path.name} {job_id}: {why}")
         self.assertEqual(failures, [], "a gui or session pool is one queue: it needs a member off it")
         self.assertGreaterEqual(seen, 3, "cmux-next's swift-test, daemon-test and generated-files read the gui pool")
 
@@ -882,7 +900,7 @@ class RunsOnFallbackTests(unittest.TestCase):
         failures = []
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
-                for expression in EXPRESSION.findall(runs_on_text(job)):
+                for expression in EXPRESSION.findall(runs_on_text(job, path.name, job_id)):
                     for variable in RESERVED_RUNNER_VARIABLES:
                         if terminal_reserved(expression, variable):
                             failures.append(f"{path.name} {job_id}: terminal {variable} has no pool fallback")
@@ -893,7 +911,9 @@ class RunsOnFallbackTests(unittest.TestCase):
         expression = runs_on_text(fast)
         retry = expression.index("needs.macos-placement.outputs.retry_runner")
         deferred = expression.index("needs.macos-placement.outputs.deferred_runner")
-        legacy = expression.index("vars.CI_SIDE_LANE_RUNNER")
+        # The legacy owned fallback, not the Blacksmith macOS off switch's side-lane read (note-350). #75070 folded
+        # vars.CI_SIDE_LANE_LABELS (set nowhere) out of it, leaving the side runner alone.
+        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER")
         self.assertLess(retry, deferred)
         self.assertLess(deferred, legacy)
         self.assertIn(".github/workflows/cmux-next.yml", rescued_paths())
@@ -942,13 +962,15 @@ class RunsOnFallbackTests(unittest.TestCase):
     def test_no_fixed_blacksmith_leg_comes_before_the_gui_overflow(self) -> None:
         failures, seen = [], 0
         for path in workflows():
-            for job_id, job in (load(path).get("jobs") or {}).items():
-                labels = {"runs-on": runs_on_text(job)}
-                runner_copy = (job.get("env") or {}).get("CMUX_NEXT_RUNNER")
+            document = load(path)
+            for job_id, job in (document.get("jobs") or {}).items():
+                labels = [("runs-on", text) for text in runs_on_cells(job, path.name, job_id)]
+                runner_copy = workflow_jobs.effective_env(document, job).get("CMUX_NEXT_RUNNER")
                 if isinstance(runner_copy, str):
-                    labels["CMUX_NEXT_RUNNER"] = runner_copy
-                for key, text in labels.items():
-                    seen += "outputs.gui_overflow" in text
+                    labels.append(("CMUX_NEXT_RUNNER", runner_copy))
+                # One count per field that reads it (runs-on, its CMUX_NEXT_RUNNER copy), however many cells.
+                seen += len({key for key, text in labels if "outputs.gui_overflow" in text})
+                for key, text in labels:
                     failures += [f"{path.name} {job_id} {key}: {alternative}" for alternative in overflow_preempted(text)]
         self.assertEqual(failures, [], "a GUI job takes the Blacksmith size its placement names (gui_overflow); a fixed "
                                        "Blacksmith leg may come only after it, as the last resort, or for a fork")
@@ -970,9 +992,9 @@ class RunsOnFallbackTests(unittest.TestCase):
         failures, placed = [], 0
         for path in workflows():
             for job_id, job in (load(path).get("jobs") or {}).items():
-                text = runs_on_text(job)
-                placed += "outputs.session_runner" in text
-                failures += [f"{path.name} {job_id}: {why}" for why in session_label_problems(text)]
+                cells = runs_on_cells(job, path.name, job_id)
+                placed += any("outputs.session_runner" in text for text in cells)
+                failures += [f"{path.name} {job_id}: {why}" for text in cells for why in session_label_problems(text)]
         self.assertEqual(failures, [], "a session label starts nothing for hours while its runners look online")
         self.assertGreaterEqual(placed, 1, "cmux-next's daemon tests read the placement's session_runner")
 
@@ -1057,14 +1079,14 @@ class RunsOnFallbackTests(unittest.TestCase):
                                                          "'pull_request' && github.event.pull_request.number) }}"}))
         self.assertIsNotNone(evicting("x.yml", {"group": "${{ github.ref == 'refs/heads/main' && 'main' }}"}))
         # A scalar `labels` is one label, and an empty or single-host alternative is no fallback.
-        self.assertIn("glaeda-runner-cmux15", runs_on_text({"runs-on": {"group": "mac",
-                                                                        "labels": "glaeda-runner-cmux15"}}))
+        self.assertIn("glaeda-runner-cmux75", runs_on_text({"runs-on": {"group": "mac",
+                                                                        "labels": "glaeda-runner-cmux75"}}))
         self.assertIsNone(POOL_FALLBACK.search(" || ''"))
         self.assertIsNone(POOL_FALLBACK.search(" || vars.CI_SEED_TRUSTED_RUNNER"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || 'blacksmith-6vcpu-macos-26'"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || vars.MACOS_RUNNER_26 || 'x'"))
-        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux15"))
-        self.assertTrue(SINGLE_HOST.search("runs-on: cmux22"))
+        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux75"))
+        self.assertTrue(SINGLE_HOST.search("runs-on: cmux82"))
         self.assertFalse(SINGLE_HOST.search("glaeda-side-std-xcode-26.6"))
         self.assertFalse(SINGLE_HOST.search("blacksmith-6vcpu-macos-26"))
         # The large-Mac rule: a literal last resort fails; a picker's answer, or a 6 vCPU last resort, passes.

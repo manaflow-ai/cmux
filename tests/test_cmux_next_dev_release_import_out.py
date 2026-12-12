@@ -16,16 +16,26 @@ publish (run 40133576073; reverted in #25050).
 
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+WORKFLOW = workflow_jobs.document(ROOT / ".github/workflows/cmux-next.yml")
 NIGHTLY = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
 SCRIPT = (ROOT / "scripts/cmux-next/check-cmux-scheme-compile.sh").read_text()
 DEV_STEP = "Compile the cmux NEXT DEV Release app"
+
+
+def is_dev_step(step):
+    # #76621 appends the cache state, "(warm|seeded|cold compile cache)", to the name of the DEV compile step.
+    name = step.get("name") or ""
+    return name == DEV_STEP or name.startswith(DEV_STEP + " (")
 
 
 def steps():
@@ -37,7 +47,7 @@ def steps():
 class DevReleaseImportOut(unittest.TestCase):
     def dev_steps(self):
         # The DEV run's (cmux-scheme-compile) and the landing compile's, which records the same app.
-        found = {name: step for name, step in steps() if step.get("name") == DEV_STEP}
+        found = {name: step for name, step in steps() if is_dev_step(step)}
         self.assertEqual(sorted(found), ["cmux-scheme-compile", "dev-landing-compile"])
         return list(found.values())
 
@@ -55,11 +65,11 @@ class DevReleaseImportOut(unittest.TestCase):
 
     def test_only_the_dev_release_step_sets_the_import(self):
         others = [step.get("name") for _, step in steps()
-                  if step.get("name") != DEV_STEP
+                  if not is_dev_step(step)
                   and "CMUX_NEXT_BROWSER_DATA_IMPORT" in (step.get("env") or {})]
         self.assertEqual(others, [], "another step compiles the import out")
         jobs = [name for name, job in WORKFLOW["jobs"].items()
-                if "CMUX_NEXT_BROWSER_DATA_IMPORT" in (job.get("env") or {})]
+                if "CMUX_NEXT_BROWSER_DATA_IMPORT" in workflow_jobs.resolve(job).env]
         self.assertEqual(jobs, [], "a job-wide setting would reach the Debug compile")
         self.assertNotIn("CMUX_NEXT_BROWSER_DATA_IMPORT", WORKFLOW.get("env") or {})
 

@@ -75,9 +75,9 @@ Turning a switch back on removes its key (the default). A managed key refuses.
 The toggles are MCP tools (not in the MCP `systemChange` exemption), unlike the
 older speed and kind toggles. Strings: English plus 20 translations in
 `CmuxNextSettings/Localizable.xcstrings` and `CmuxNextActions/ActionCatalog.xcstrings`.
-`ui.animationSpeed`, `ui.paneAnimations`, `ui.animations.newTab`,
-`ui.animations.newWorkspace` and `ui.animations.bounce` keep working inside
-their categories.
+`ui.animationSpeed`, `ui.paneAnimations`, `ui.animations.newTab` and
+`ui.animations.newWorkspace` keep working inside their categories.
+(`ui.animations.bounce` was retired on 2026-11-10: no motion bounces.)
 
 ## Future-proofing
 
@@ -103,7 +103,7 @@ their categories.
 
 ## Inventory
 
-255 gated call sites in 112 source files (outside
+254 gated call sites in 111 source files (outside
 `CmuxNextDesign/Motion`), plus 15 test files moved to gates and 24 reviewed
 `motion: allow` escapes in 10 files (each says how it still obeys its gate).
 Rules used to assign a category: by module and file (sidebar, tabs, layout,
@@ -207,10 +207,9 @@ except in Home, the cursor and indicators.
 - `CmuxNextDesign/Tooltip/TooltipPanel.swift` (4)
 - `CmuxNextTabs/TabHoverCardView.swift` (1)
 
-### `home`: 3 call sites in 3 files
+### `home`: 2 call sites in 2 files
 
 - `CmuxNextAgentPane/AgentPaneView+Loading.swift` (1)
-- `CmuxNextFloating/ChiefPet/ChiefPetController.swift` (1)
 - `CmuxNextHome/NativeTranscript/HomeNativeTranscriptView.swift` (1)
 
 ### `cursor`: 4 call sites in 1 files

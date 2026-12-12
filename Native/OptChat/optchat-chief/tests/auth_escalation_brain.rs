@@ -126,14 +126,20 @@ fn the_shipped_skill_installs_once_and_a_user_copy_is_kept() {
     assert_eq!(
         written,
         vec![
+            "agent-harnesses".to_owned(),
             "agent-session-teleport".to_owned(),
             "chief-auth-escalation".to_owned(),
             "chief-cloud-machines".to_owned(),
             "chief-teleport".to_owned(),
+            "ci-wait".to_owned(),
             "cmux-adoption".to_owned(),
             "cmux-setup".to_owned(),
+            "cmux-custom-pane".to_owned(),
+            "cmux-settings".to_owned(),
             "cmux-views".to_owned(),
+            "landing".to_owned(),
             "paid-plans".to_owned(),
+            "send-agents".to_owned(),
             "whats-new".to_owned(),
         ]
     );

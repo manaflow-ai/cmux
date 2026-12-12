@@ -14,7 +14,15 @@ use crate::api::IceServer;
 use crate::link::{Link, LinkConfig, Role};
 use crate::signaling::{SessionEvent, SignalEnvelope, SignalPayload, SignalingClient, SignalingEvent};
 
+pub mod diagnosis;
+pub(crate) mod dpi;
+pub mod relay;
 pub(crate) mod turn;
+/// Measurement support (cmux-mobile-path-probe).
+pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
+#[doc(hidden)]
+pub use dpi::dropped_wireguard_datagrams;
+pub mod tailnet;
 pub mod webrtc;
 pub mod wireguard;
 
@@ -23,6 +31,10 @@ pub mod wireguard;
 pub enum TransportKind {
     WebRtc,
     WireGuard,
+    /// Tailscale only (PROTOCOL.md "Tailscale-only links"): plain TCP between
+    /// the two sides' tailnet addresses, through the Tailscale app's tunnel;
+    /// nothing of the built-in transport runs.
+    Tailnet,
 }
 
 impl TransportKind {
@@ -34,6 +46,7 @@ impl TransportKind {
             SignalPayload::WebrtcOffer { media_for: Some(_), .. } => None,
             SignalPayload::WebrtcOffer { .. } => Some(Self::WebRtc),
             SignalPayload::WgInit { .. } => Some(Self::WireGuard),
+            SignalPayload::TailnetInit { .. } => Some(Self::Tailnet),
             _ => None,
         }
     }
@@ -42,6 +55,7 @@ impl TransportKind {
         match self {
             Self::WebRtc => Box::new(webrtc::WebRtcDialer),
             Self::WireGuard => Box::new(wireguard::WireGuardDialer),
+            Self::Tailnet => Box::new(tailnet::TailnetDialer),
         }
     }
 }
@@ -69,10 +83,38 @@ pub enum LinkPath {
     /// Through a TURN server whose client leg is TCP or TLS (a network that
     /// blocks UDP); WireGuard only.
     TurnTls,
+    /// Through cmux's own WebSocket relay over HTTPS (PROTOCOL.md "WebSocket
+    /// relay"), the last resort when neither UDP nor TURN gets through;
+    /// WireGuard only.
+    HttpsRelay,
     /// No working route at the moment (WireGuard: nothing from the peer
-    /// authenticated yet, or every route was refused). There is no backend
-    /// relay to fall back to any more.
+    /// authenticated yet, or every route was refused).
     NoPath,
+}
+
+impl LinkPath {
+    /// The path's wire name (`link_stat`, the debug probes): `direct`, `turn`, `turn-tls`,
+    /// `https-relay`, `none`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Turn => "turn",
+            Self::TurnTls => "turn-tls",
+            Self::HttpsRelay => "https-relay",
+            Self::NoPath => "none",
+        }
+    }
+}
+
+impl TransportKind {
+    /// The transport's wire name (`link_stat`): `webrtc`, `wireguard` or `tailnet`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::WebRtc => "webrtc",
+            Self::WireGuard => "wireguard",
+            Self::Tailnet => "tailnet",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -99,8 +141,34 @@ pub struct DialOptions {
     /// server the dial fails at once. WebRTC ignores it (webrtc-rs has no
     /// TURN over TCP or TLS).
     pub block_udp: bool,
-    /// Test support: trust these roots, not the public web PKI, for TURN
-    /// over TLS (a test TURN server's self-signed certificate).
+    /// WireGuard UDP dropped (the app's debug "Drop WireGuard" mode): this
+    /// side acts as behind a firewall whose packet inspection blocks
+    /// WireGuard (`dial/dpi.rs`). STUN and TURN's requests pass, every datagram
+    /// carrying WireGuard (plain UDP, or TURN over UDP) is dropped both ways,
+    /// so only TURN over TLS carries the tunnel.
+    pub drop_wireguard_udp: bool,
+    /// How TURN over TLS or TCP leaves this device: the system's proxy for
+    /// the TURN server (PAC included), the OS trust store, and whether only a
+    /// proxy may carry it (the debug "Proxy only" mode). [`crate::egress`].
+    pub egress: crate::egress::Egress,
+    /// cmux's WebSocket relay (PROTOCOL.md "WebSocket relay"): where this
+    /// side joins it when neither plain UDP nor TURN reaches the peer.
+    /// `None`: no relay (tests, tools, and the dial fails as before).
+    pub relay: Option<relay::RelayEndpoint>,
+    /// Debug "Relay via cmux (HTTPS) only" (and the rig's
+    /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
+    /// TURN allocation, and joins the relay at once, so the link rides it
+    /// (path `https-relay`); without [`Self::relay`] the dial fails at once.
+    pub force_relay: bool,
+    /// Where a WireGuard dial records each path's failure, for the error it
+    /// returns when none works ([`DialError::Blocked`]). Shared by clones.
+    pub diagnosis: diagnosis::Diagnosis,
+    /// Test support: how long another confirmed route carries the session
+    /// before the relay socket is let go (default 60 s).
+    #[doc(hidden)]
+    pub relay_leave_after: Option<Duration>,
+    /// Test support: trust these roots and nothing else for TURN over TLS (a
+    /// test TURN server's self-signed certificate); wins over `egress.trust`.
     #[doc(hidden)]
     pub turn_tls_roots: Option<std::sync::Arc<rustls::RootCertStore>>,
     /// Test support: WireGuard silently drops every UDP datagram this side
@@ -160,12 +228,19 @@ pub struct DialOptions {
     /// (srflx 500 ms, prflx 1 s, relay 2 s) for before/after comparisons.
     #[doc(hidden)]
     pub stock_ice_waits: bool,
-    /// WireGuard, phone side: the person's "Ultra mode on cellular" setting.
-    /// On, a tunnel dialed while the phone's network is cellular
-    /// ([`wireguard::set_cellular_path`]) sends Reed-Solomon repair data
-    /// ([`wireguard::ultra_for_dial`]), about 2-3x the bytes, so loss costs
-    /// no time. `CMUX_WG_ULTRA` still wins over it.
-    pub ultra_on_cellular: bool,
+    /// WireGuard: the person's Settings > Transport > Ultra Mode (Off, Auto
+    /// or Always; Auto by default, the Mac's side of the link too). Auto
+    /// sends no extra data on a clean link and Reed-Solomon repair data from
+    /// the first loss, capped while the phone's network is cellular
+    /// ([`wireguard::set_cellular_path`], [`wireguard::ultra_for_dial`]);
+    /// Always sends it on every datagram, about 2-3x the bytes.
+    /// `CMUX_WG_ULTRA` still wins over it.
+    pub ultra: UltraSetting,
+    /// Settings → Transport → Align Keepalives (phone only, off by default):
+    /// the WireGuard tunnel sends no persistent keepalive, because the link
+    /// dialed with [`crate::LinkConfig::aligned`] pings on every 10 s beat
+    /// instead ([`crate::keepalive`]).
+    pub aligned_keepalives: bool,
     /// Bound on the whole dial or answer.
     pub timeout: Duration,
     /// Dial side, WebRTC: how long an offer waits for the Mac's answer. An
@@ -175,16 +250,60 @@ pub struct DialOptions {
     /// Where the dial or answer records its steps (`offer_sent`,
     /// `ice_connected`, `dtls_connected`, `channel_open`, ...).
     pub timeline: crate::Timeline,
+    /// Dial side: the caller gave this dial up ([`DialCancel`]). [`connect`] then ends at once
+    /// with [`DialError::Cancelled`] and tells the Mac (`bye`), so the Mac's answer ends too
+    /// instead of bringing up a link nobody will use.
+    pub cancel: DialCancel,
+}
+
+/// Gives a dial up from outside ([`DialOptions::cancel`]). Clones share one state.
+///
+/// The app starts a second dial beside a link it keeps (a probe went unanswered) or beside a
+/// dial in flight (the network changed), and whichever is up first is the link. The other dial
+/// used to run on: the Mac answered it and brought a link up, and the phone closed that link
+/// the moment it landed (2026-12-11, one phone, 44 minutes: 11 links closed within a second of
+/// `link up`, 9 of them such dials, landing 0.7 to 17.8 s after the phone had dropped them).
+pub type DialCancel = tokio_util::sync::CancellationToken;
+
+/// Settings > Transport > Ultra Mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UltraSetting {
+    /// No repair data.
+    Off,
+    /// No extra data on a clean link; repair data within about one round
+    /// trip of a loss, capped on cellular.
+    #[default]
+    Auto,
+    /// Repair data on every datagram, cellular too.
+    Always,
+}
+
+impl UltraSetting {
+    /// `"off"`, `"auto"` or `"always"` (what the app stores); anything else
+    /// is the default, Auto.
+    pub fn parse(text: &str) -> Self {
+        match text.trim() {
+            "off" => Self::Off,
+            "always" => Self::Always,
+            _ => Self::Auto,
+        }
+    }
 }
 
 impl Default for DialOptions {
     fn default() -> Self {
         Self {
             ice_servers: Vec::new(),
+            relay: None,
+            force_relay: false,
+            diagnosis: diagnosis::Diagnosis::default(),
+            relay_leave_after: None,
             include_loopback: false,
             exclude_cgnat: false,
             relay_only: false,
             block_udp: false,
+            drop_wireguard_udp: false,
+            egress: crate::egress::Egress::default(),
             turn_tls_roots: None,
             drop_outbound_udp: false,
             refuse_udp_to: None,
@@ -198,10 +317,12 @@ impl Default for DialOptions {
             video_cap_bps: 0,
             video_blackout: None,
             stock_ice_waits: false,
-            ultra_on_cellular: false,
+            ultra: UltraSetting::Auto,
+            aligned_keepalives: false,
             timeout: Duration::from_secs(25),
             answer_timeout: Duration::from_secs(8),
             timeline: crate::Timeline::new(),
+            cancel: DialCancel::new(),
         }
     }
 }
@@ -213,6 +334,27 @@ pub fn turn_url_count(servers: &[IceServer]) -> usize {
         .flat_map(|server| &server.urls)
         .filter(|url| url.starts_with("turn:") || url.starts_with("turns:"))
         .count()
+}
+
+/// The peer address a direct path's bytes go to, for telling the LAN from the internet:
+/// `None` on a relayed path, before a route, or where the transport does not say.
+pub type PeerAddr = watch::Receiver<Option<std::net::IpAddr>>;
+
+/// A peer address on this network: private, link-local or loopback (IPv4, or IPv6 unique-local
+/// and link-local). Tailnet and CGNAT addresses are routed, so they are not.
+pub fn is_lan(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_lan(std::net::IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                v6.is_loopback()
+                    || (first & 0xffc0) == 0xfe80
+                    || ((first & 0xfe00) == 0xfc00 && !is_cgnat(ip))
+            }
+        },
+    }
 }
 
 /// Whether `ip` is in 100.64.0.0/10 (Tailscale and other CGNAT overlays).
@@ -227,14 +369,47 @@ pub fn is_cgnat(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// Where a direct path's peer address is, as one word: `lan` (on this network, [`is_lan`]),
+/// `tailnet` (100.64.0.0/10 or Tailscale's IPv6 range, [`is_cgnat`]: a tailnet, or a carrier's
+/// CGNAT), `wan` (any other routed address) or empty (relayed, no route yet, or unknown). The
+/// phone's DEBUG hand-off receipt names it, so a dev link over Tailscale is never taken for the
+/// LAN or internet path a user without Tailscale gets.
+pub fn peer_scope(peer: Option<std::net::IpAddr>) -> &'static str {
+    // An IPv4-mapped IPv6 peer is its IPv4 address.
+    let peer = peer.map(|ip| match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, std::net::IpAddr::V4),
+        ip => ip,
+    });
+    match peer {
+        Some(ip) if is_cgnat(ip) => "tailnet",
+        Some(ip) if is_lan(ip) => "lan",
+        Some(_) => "wan",
+        None => "",
+    }
+}
+
 /// A byte stream a link can run on.
 pub trait LinkStream: AsyncRead + AsyncWrite + Send + Unpin + 'static {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin + 'static> LinkStream for T {}
+
+/// The two WireGuard static public keys a tunnel handshook with (base64, as
+/// in `wg-init` and `wg-resp`): the dialer's (the phone's) and the
+/// answerer's (the Mac's). `auth`'s identity proofs cover them (PROTOCOL.md
+/// "Mac identity"), so the keys each side signs are the ones its own tunnel
+/// authenticated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TunnelKeys {
+    pub dialer: String,
+    pub answerer: String,
+}
 
 /// A dialed or answered transport.
 pub struct Dialed {
     pub stream: Box<dyn LinkStream>,
     pub path: watch::Receiver<LinkPath>,
+    pub peer: PeerAddr,
+    /// The route's candidate types (`crate::link_report`), empty where the transport does not say.
+    pub route: crate::link_report::RouteWatch,
     /// Holds the peer connection or tunnel open.
     pub guard: Box<dyn Any + Send>,
     /// The input lane's stream, when both sides negotiated one. It may open
@@ -244,6 +419,8 @@ pub struct Dialed {
     pub media: Option<PendingMedia>,
     /// Both sides listed [`WEBRTC_MEDIA_LANE`] (WireGuard).
     pub webrtc_media: bool,
+    /// The tunnel's static keys (WireGuard); `None` on WebRTC.
+    pub tunnel_keys: Option<TunnelKeys>,
 }
 
 /// A negotiated media carrier; the link starts its core once it runs (the
@@ -333,6 +510,13 @@ pub enum DialError {
     Transport(String),
     #[error("unexpected signal: {0}")]
     Unexpected(String),
+    /// No way to the peer worked, and each one's failure is known
+    /// (PROTOCOL.md "When no path works"): the network blocks the link.
+    #[error("no path to the peer: {0}")]
+    Blocked(Box<diagnosis::PathFailures>),
+    /// The caller gave the dial up ([`DialOptions::cancel`]).
+    #[error("cancelled")]
+    Cancelled,
 }
 
 pub type DialFuture<'a> = Pin<Box<dyn Future<Output = Result<Dialed, DialError>> + Send + 'a>>;
@@ -410,10 +594,16 @@ pub struct Connected {
     pub link: Link,
     pub transport: TransportKind,
     pub path: watch::Receiver<LinkPath>,
+    /// The peer address of a direct path ([`peer_scope`]).
+    pub peer: PeerAddr,
+    /// The route's candidate types, for the person's link report ([`crate::link_report`]).
+    pub route: crate::link_report::RouteWatch,
     pub session_id: String,
     /// Both sides agreed on a WebRTC media session beside this (WireGuard)
     /// link; the phone opens it on demand ([`crate::hybrid`]).
     pub webrtc_media: bool,
+    /// The tunnel's static keys (WireGuard); `None` on WebRTC.
+    pub tunnel_keys: Option<TunnelKeys>,
 }
 
 /// Phone side: dial `mac` over `kind` and run a link on the result.
@@ -429,18 +619,46 @@ pub async fn connect(
             "relay only needs a TURN server, and the service offered none".into(),
         ));
     }
+    if kind == TransportKind::WireGuard && options.force_relay && options.relay.is_none() {
+        return Err(DialError::Transport(
+            "relay via cmux needs the service's relay, and there is none".into(),
+        ));
+    }
+    // Without a TURN server the debug UDP-blocked mode still has the relay;
+    // relay only is about TURN, so it still needs one.
+    let relay_covers = options.force_relay || (options.relay.is_some() && !options.relay_only);
     if kind == TransportKind::WireGuard
+        && !relay_covers
         && let Some(reason) = wireguard::missing_turn(options)
     {
         return Err(DialError::Transport(reason.into()));
+    }
+    // Given up before it started: the Mac is sent nothing.
+    if options.cancel.is_cancelled() {
+        return Err(DialError::Cancelled);
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let events = SessionEvents::subscribe(signaling, &session_id);
     let dialer = kind.dialer();
     options.timeline.mark("dial_start");
-    let result =
-        tokio::time::timeout(options.timeout, dialer.dial(signaling, mac, &session_id, events, options))
-            .await;
+    let dial = dialer.dial(signaling, mac, &session_id, events, options);
+    // A WireGuard dial whose last way (the relay) failed too ends then, with
+    // why, instead of waiting out its timeout. A dial the caller gave up ends
+    // now: dropping `dial` tears down what it built (its tunnel or peer
+    // connection), and the `bye` below ends the Mac's answer, which would
+    // otherwise bring a link up for nobody ([`DialCancel`]).
+    let result = tokio::select! {
+        biased;
+        () = options.cancel.cancelled() => Ok(Err(DialError::Cancelled)),
+        result = tokio::time::timeout(options.timeout, dial) => result,
+        () = options.diagnosis.given_up() => Ok(Err(options.diagnosis.blocked())),
+    };
+    // The dial finished in the same instant the caller gave it up: its transport is dropped
+    // here, which closes it on the Mac too.
+    let result = match result {
+        Ok(Ok(_)) if options.cancel.is_cancelled() => Ok(Err(DialError::Cancelled)),
+        other => other,
+    };
     let dialed = match result {
         Ok(Ok(dialed)) => dialed,
         Ok(Err(error)) => {
@@ -451,7 +669,7 @@ pub async fn connect(
         Err(_) => {
             signaling.unsubscribe(&session_id);
             let _ = signaling.send_signal(mac, &session_id, SignalPayload::Bye { reason: "timeout".into() });
-            return Err(DialError::Timeout);
+            return Err(options.diagnosis.timed_out(kind));
         }
     };
     let link = Link::new(dialed.stream, Role::Phone, link_config, Some(dialed.guard));
@@ -460,7 +678,16 @@ pub async fn connect(
         link.attach_media(media.start(&link));
     }
     options.timeline.mark("link_ready");
-    Ok(Connected { link, transport: kind, path: dialed.path, session_id, webrtc_media: dialed.webrtc_media })
+    Ok(Connected {
+        link,
+        transport: kind,
+        path: dialed.path,
+        peer: dialed.peer,
+        route: dialed.route,
+        session_id,
+        webrtc_media: dialed.webrtc_media,
+        tunnel_keys: dialed.tunnel_keys,
+    })
 }
 
 /// Mac side: answer `first` and run a link on the result.
@@ -476,6 +703,8 @@ pub async fn answer(
     let session_id = first.session_id.clone();
     let peer = first.from.clone();
     let dialer = kind.dialer();
+    // The Mac never ends its answer early on the diagnosis: the phone says why,
+    // and a `bye` from here would only race the phone's own verdict.
     let result =
         tokio::time::timeout(options.timeout, dialer.answer(signaling, first, events, options)).await;
     let dialed = match result {
@@ -488,7 +717,7 @@ pub async fn answer(
         Err(_) => {
             let _ =
                 signaling.send_signal(&peer, &session_id, SignalPayload::Bye { reason: "timeout".into() });
-            return Err(DialError::Timeout);
+            return Err(options.diagnosis.timed_out(kind));
         }
     };
     let link = Link::new(dialed.stream, Role::Mac, link_config, Some(dialed.guard));
@@ -497,12 +726,42 @@ pub async fn answer(
         link.attach_media(media.start(&link));
     }
     options.timeline.mark("link_ready");
-    Ok(Connected { link, transport: kind, path: dialed.path, session_id, webrtc_media: dialed.webrtc_media })
+    Ok(Connected {
+        link,
+        transport: kind,
+        path: dialed.path,
+        peer: dialed.peer,
+        route: dialed.route,
+        session_id,
+        webrtc_media: dialed.webrtc_media,
+        tunnel_keys: dialed.tunnel_keys,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_is_on_this_network_a_tailnet_or_the_internet() {
+        let ip = |text: &str| Some(text.parse::<std::net::IpAddr>().unwrap());
+        // A Mac on the phone's own wifi or ethernet.
+        assert_eq!(peer_scope(ip("192.168.1.23")), "lan");
+        assert_eq!(peer_scope(ip("10.0.0.5")), "lan");
+        assert_eq!(peer_scope(ip("fe80::1")), "lan");
+        assert_eq!(peer_scope(ip("::ffff:192.168.1.23")), "lan");
+        // Tailscale (and a carrier's CGNAT), IPv4, IPv4-mapped and IPv6: never the LAN.
+        assert_eq!(peer_scope(ip("100.101.102.103")), "tailnet");
+        assert_eq!(peer_scope(ip("100.64.0.1")), "tailnet");
+        assert_eq!(peer_scope(ip("::ffff:100.101.102.103")), "tailnet");
+        assert_eq!(peer_scope(ip("fd7a:115c:a1e0::1")), "tailnet");
+        // A hole-punched public address.
+        assert_eq!(peer_scope(ip("203.0.113.9")), "wan");
+        assert_eq!(peer_scope(ip("100.128.0.1")), "wan");
+        assert_eq!(peer_scope(ip("2001:db8::1")), "wan");
+        // A relayed path, or no route yet.
+        assert_eq!(peer_scope(None), "");
+    }
 
     fn error(session_id: Option<&str>) -> SignalingEvent {
         SignalingEvent::Error {
@@ -528,6 +787,7 @@ mod tests {
             session_id: "new".into(),
             payload: SignalPayload::Bye { reason: "test".into() },
             from_user_id: None,
+            relay_ticket: None,
         };
         session_tx.send(SessionEvent::Signal(bye)).unwrap();
         assert!(matches!(events.next().await, Ok(SessionEvent::Signal(_))));

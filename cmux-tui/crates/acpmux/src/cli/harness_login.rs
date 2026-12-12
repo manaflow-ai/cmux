@@ -29,9 +29,8 @@ use std::time::Duration;
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::harness::wire::{TempFolder, Wire};
+use crate::cli::harness::wire::{TempFolder, Wire};
 use crate::config::profiles;
 use crate::config::{Config, HarnessKind, HarnessProfile};
 
@@ -94,6 +93,11 @@ pub fn auth_methods(init: &Value) -> Vec<AuthMethod> {
         .collect()
 }
 
+/// `methods` offered for profile `id`.
+fn offered(_cfg: &Config, _id: &str, methods: Vec<AuthMethod>) -> Vec<AuthMethod> {
+    methods
+}
+
 /// Whether a harness is signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -150,20 +154,16 @@ fn resolved(profile: &HarnessProfile) -> Result<HarnessProfile> {
 async fn start(id: &str, profile: &HarnessProfile, timeout: Duration) -> Result<Started> {
     let folder = TempFolder::new(id)?;
     let spawn = resolved(profile)?;
-    let mut cmd = crate::agent::harness_command(id, &spawn, &folder.path, None, None)?;
+    let (mut cmd, _scratch) =
+        crate::agent::harness_command_ready(id, &spawn, &folder.path, None, None).await?;
     // The sign-in may print to stderr (a URL); show it.
     cmd.stderr(std::process::Stdio::inherit());
     let mut child = cmd.spawn().map_err(|e| anyhow!("start {}: {e}", spawn.argv[0]))?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("no stdio pipes");
     };
-    let wire = Wire {
-        stdin,
-        lines: BufReader::new(stdout).lines(),
-        next: 1,
-        reply: String::new(),
-        noise: 0,
-    };
+    // A Codex app-server profile signs in through the codex CLI (`codex_bridge`), never here.
+    let wire = Wire::new(stdin, stdout, None).await.map_err(|e| anyhow!(e))?;
     let mut started = Started { child, wire, folder, init: Value::Null };
     let init = json!({
         "protocolVersion": 1,
@@ -266,20 +266,54 @@ fn codex_cli_at(
     let layered = resolved(&layered)?;
     let (command, args) =
         layered.argv.split_first().ok_or_else(|| anyhow!("{id} has an empty argv"))?;
+    // A gateway launcher (`sr2 codex app-server`) runs its own codex: `CODEX_PATH` never replaces it.
     let program = layered
         .env
         .get("CODEX_PATH")
-        .filter(|p| !p.is_empty())
+        .filter(|p| !p.is_empty() && !crate::codex_app_server::is_profile_launcher(&layered.argv))
         .cloned()
         .unwrap_or_else(|| command.clone());
-    Ok(CodexCli { program, globals: codex_globals(args).to_vec(), env: layered.env })
+    Ok(CodexCli { program, globals: codex_config_args(args), env: layered.env })
+}
+
+/// Codex also accepts config overrides after app-server. Carry them into a
+/// catalog or login command without copying transport or startup actions.
+fn codex_config_args(args: &[String]) -> Vec<String> {
+    let before = codex_globals(args);
+    let mut globals = before.to_vec();
+    if args.get(before.len()).is_some_and(|arg| arg == "app-server") {
+        let mut tail = args.iter().skip(before.len().saturating_add(1));
+        while let Some(arg) = tail.next() {
+            let (name, attached) =
+                arg.split_once('=').map_or((arg.as_str(), false), |(name, _)| (name, true));
+            if matches!(name, "-c" | "--config" | "--enable" | "--disable") {
+                globals.push(arg.clone());
+                if !attached && let Some(value) = tail.next() {
+                    globals.push(value.clone());
+                }
+            }
+        }
+    }
+    globals
+}
+
+/// The account and configuration the native bridge uses, for its model catalog probe.
+pub(crate) fn catalog_launch(
+    cfg: &Config,
+    id: &str,
+    profile: &HarnessProfile,
+) -> Result<(Vec<String>, BTreeMap<String, String>)> {
+    let cli = codex_cli(cfg, id, profile)?;
+    Ok((cli.argv(&[]), cli.env))
 }
 
 /// The global options before `app-server` in a bridge launch's args, read
 /// the way `codex_app_server::is_launch` reads them: `--flag=value` is one
-/// word, `-c value` and `--flag value` are two.
+/// word, `-c value` and `--flag value` are two. A gateway launcher's `codex`
+/// word (`sr2 codex -c x app-server`) comes first, kept: its program runs
+/// codex only with it. A bridge launch's args start with `codex` only then.
 pub(crate) fn codex_globals(args: &[String]) -> &[String] {
-    let mut i = 0;
+    let mut i = usize::from(args.first().is_some_and(|a| a == "codex"));
     while let Some(a) = args.get(i) {
         if a == "app-server" || !a.starts_with('-') {
             return &args[..i];
@@ -316,7 +350,7 @@ pub async fn auth_state(cfg: &Config, id: &str, timeout: Duration) -> Result<Aut
         };
     }
     let mut started = start(id, profile, timeout).await?;
-    let methods = auth_methods(&started.init);
+    let methods = offered(cfg, id, auth_methods(&started.init));
     Ok(match session_new(&mut started, timeout).await? {
         Ok(()) => AuthState::SignedIn { methods },
         Err(message) => AuthState::Required { methods, message },
@@ -339,9 +373,6 @@ pub fn run_in_this_terminal(argv: &[String], env: &BTreeMap<String, String>) -> 
         if k.to_string_lossy().starts_with("ACPMUX_") {
             cmd.env_remove(&k);
         }
-    }
-    for key in crate::cua_socket::AGENT_SCRUBBED_ENV {
-        cmd.env_remove(key);
     }
     cmd.env_remove("CODEX_THREAD_ID").env_remove("OMPCODE");
     let status = cmd
@@ -395,6 +426,21 @@ pub async fn login(
         }
         _ => bail!("{}", not_acp(id, profile).unwrap_or_default()),
     }
+    if method.is_none()
+        && let Some(argv) = crate::registry::copilot_login_argv(id, &profile.argv)
+    {
+        let code = terminal(&argv, &resolved(profile)?.env)?;
+        if code != 0 {
+            bail!("Copilot login stopped before it finished (exit {code})");
+        }
+        // Reconnect to the actual profile. An exit code alone cannot tell us
+        // whether a fresh ACP chat can use the login.
+        let mut started = start(id, profile, timeout).await?;
+        if let Err(reason) = session_new(&mut started, timeout).await? {
+            bail!("{id}: still not signed in after Copilot login: {reason}");
+        }
+        return Ok(format!("{id}: signed in"));
+    }
     if codex_bridge(profile) {
         if let Some(m) = method {
             bail!("{id} signs in with `codex login`; it has no sign-in method {m:?}");
@@ -408,7 +454,7 @@ pub async fn login(
         };
     }
     let mut started = start(id, profile, timeout).await?;
-    let methods = auth_methods(&started.init);
+    let methods = offered(cfg, id, auth_methods(&started.init));
     let chosen = match method {
         Some(m) => methods.iter().find(|x| x.id == m).ok_or_else(|| {
             let ids: Vec<&str> = methods.iter().map(|x| x.id.as_str()).collect();
@@ -451,7 +497,7 @@ pub async fn login(
             drop(started);
             let code = terminal(&argv, &env)?;
             if code != 0 {
-                bail!("{} exited {code}", chosen.name);
+                bail!("{} stopped before it finished (exit {code})", chosen.name);
             }
             Ok(format!("{id}: signed in with {}", chosen.name))
         }
@@ -510,211 +556,6 @@ pub async fn run_cmd(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn acp(argv: &[&str], env: &[(&str, &str)]) -> HarnessProfile {
-        HarnessProfile {
-            kind: HarnessKind::Acp,
-            argv: argv.iter().map(|s| s.to_string()).collect(),
-            env: env.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-            description: None,
-            fallback: None,
-            family: None,
-            models: vec![],
-            model: None,
-            effort: None,
-            policy: None,
-        }
-    }
-
-    fn config(profile: HarnessProfile) -> Config {
-        let mut cfg = Config::default();
-        cfg.harnesses.insert("codex".into(), profile);
-        cfg
-    }
-
-    /// The commands a login ran in the terminal (each exits 0).
-    async fn ran(cfg: &Config, method: Option<&str>) -> (Result<String>, Vec<Vec<String>>) {
-        let ran = std::sync::Mutex::new(Vec::new());
-        let terminal = |argv: &[String], _: &BTreeMap<String, String>| {
-            ran.lock().unwrap().push(argv.to_vec());
-            Ok(0)
-        };
-        let outcome = login(cfg, "codex", method, Duration::from_secs(5), &terminal).await;
-        (outcome, ran.into_inner().unwrap())
-    }
-
-    /// The commands and envs a login ran in the terminal (each exits 0).
-    async fn ran_with_env(cfg: &Config) -> Vec<(Vec<String>, BTreeMap<String, String>)> {
-        let ran = std::sync::Mutex::new(Vec::new());
-        let terminal = |argv: &[String], env: &BTreeMap<String, String>| {
-            ran.lock().unwrap().push((argv.to_vec(), env.clone()));
-            Ok(0)
-        };
-        login(cfg, "codex", None, Duration::from_secs(5), &terminal).await.unwrap();
-        ran.into_inner().unwrap()
-    }
-
-    /// A fake `codex` that answers `out` and exits `code` only when it is run
-    /// as `codex <args>` with `CODEX_HOME=<home>`; any other command exits 2
-    /// with output that is not Codex's "Not logged in".
-    #[cfg(unix)]
-    fn fake_codex(test: &str, args: &str, home: &str, out: &str, code: i32) -> String {
-        let dir = std::env::temp_dir().join(format!("acpmux-login-{test}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("codex");
-        let script = format!(
-            "#!/bin/sh\n\
-             if [ \"$*\" != '{args}' ] || [ \"${{CODEX_HOME-}}\" != '{home}' ]; then\n\
-             echo \"unexpected: $* (CODEX_HOME=${{CODEX_HOME-}})\"; exit 2\nfi\n\
-             echo '{out}'\nexit {code}\n"
-        );
-        crate::test_exec::write_executable(&path, script);
-        path.to_string_lossy().into_owned()
-    }
-
-    #[tokio::test]
-    async fn codex_bridge_login_runs_codex_login_in_this_terminal() {
-        let (outcome, ran) = ran(&config(acp(&["/opt/bin/codex", "app-server"], &[])), None).await;
-        assert_eq!(outcome.unwrap(), "codex: signed in");
-        assert_eq!(ran, vec![vec!["/opt/bin/codex".to_owned(), "login".to_owned()]]);
-    }
-
-    #[tokio::test]
-    async fn codex_bridge_login_runs_the_codex_path_binary_like_the_launch() {
-        let profile = acp(&["codex", "app-server"], &[("CODEX_PATH", "/opt/codex-new")]);
-        let (outcome, ran) = ran(&config(profile), None).await;
-        assert_eq!(outcome.unwrap(), "codex: signed in");
-        assert_eq!(ran, vec![vec!["/opt/codex-new".to_owned(), "login".to_owned()]]);
-    }
-
-    #[tokio::test]
-    async fn codex_bridge_login_takes_codex_path_from_the_family_defaults() {
-        let mut cfg = config(acp(&["codex", "app-server"], &[]));
-        let mut defaults = crate::config::SessionDefaults::default();
-        defaults.env.insert("CODEX_PATH".into(), "/opt/codex-family".into());
-        cfg.defaults.insert("codex".into(), defaults);
-        let (outcome, ran) = ran(&cfg, None).await;
-        assert_eq!(outcome.unwrap(), "codex: signed in");
-        assert_eq!(ran, vec![vec!["/opt/codex-family".to_owned(), "login".to_owned()]]);
-    }
-
-    #[tokio::test]
-    async fn codex_bridge_login_refuses_an_acp_method() {
-        let (outcome, ran) =
-            ran(&config(acp(&["/opt/bin/codex", "app-server"], &[])), Some("chatgpt")).await;
-        let err = outcome.unwrap_err().to_string();
-        assert!(err.contains("codex login"), "{err}");
-        assert!(ran.is_empty());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn codex_bridge_status_asks_codex_login_status() {
-        let timeout = Duration::from_secs(5);
-        let home = [("CODEX_HOME", "/tmp/acpmux-login-codex-home")];
-        let codex = |test, out, code| {
-            fake_codex(test, "login status", "/tmp/acpmux-login-codex-home", out, code)
-        };
-        let signed_in =
-            config(acp(&[&codex("in", "Logged in using ChatGPT", 0), "app-server"], &home));
-        assert_eq!(
-            auth_state(&signed_in, "codex", timeout).await.unwrap(),
-            AuthState::SignedIn { methods: vec![] }
-        );
-        let signed_out = config(acp(&[&codex("out", "Not logged in", 1), "app-server"], &home));
-        assert!(matches!(
-            auth_state(&signed_out, "codex", timeout).await.unwrap(),
-            AuthState::Required { .. }
-        ));
-        // A failure that is not Codex's own "Not logged in" says nothing about a sign-in.
-        let broken =
-            config(acp(&[&codex("err", "Error loading config.toml", 1), "app-server"], &home));
-        assert!(auth_state(&broken, "codex", timeout).await.is_err());
-        // The fake answers nothing but `login status` with that CODEX_HOME.
-        let wrong_home = config(acp(&[&codex("home", "Logged in", 0), "app-server"], &[]));
-        assert!(auth_state(&wrong_home, "codex", timeout).await.is_err());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn codex_bridge_status_keeps_the_launch_global_options() {
-        let store = "cli_auth_credentials_store=\"keyring\"";
-        let codex = fake_codex(
-            "globals",
-            &format!("-c {store} --profile=work login status"),
-            "/tmp/acpmux-login-codex-home",
-            "Logged in using ChatGPT",
-            0,
-        );
-        let cfg = config(acp(
-            &[&codex, "-c", store, "--profile=work", "app-server", "--listen", "stdio://"],
-            &[("CODEX_HOME", "/tmp/acpmux-login-codex-home")],
-        ));
-        assert_eq!(
-            auth_state(&cfg, "codex", Duration::from_secs(5)).await.unwrap(),
-            AuthState::SignedIn { methods: vec![] }
-        );
-    }
-
-    #[tokio::test]
-    async fn codex_bridge_login_keeps_the_launch_global_options() {
-        let cfg = config(acp(
-            &["/opt/bin/codex", "--enable", "x", "-c", "k=v", "--profile=work", "app-server"],
-            &[],
-        ));
-        let (outcome, ran) = ran(&cfg, None).await;
-        assert_eq!(outcome.unwrap(), "codex: signed in");
-        let want = ["/opt/bin/codex", "--enable", "x", "-c", "k=v", "--profile=work", "login"];
-        assert_eq!(ran, vec![want.map(String::from).to_vec()]);
-    }
-
-    #[tokio::test]
-    async fn codex_bridge_login_expands_paths_like_the_launch() {
-        let home = dirs::home_dir().unwrap_or_default().to_string_lossy().into_owned();
-        let mut cfg = config(acp(&["codex", "app-server"], &[("CODEX_HOME", "~/.codex-work")]));
-        let mut defaults = crate::config::SessionDefaults::default();
-        defaults.env.insert("CODEX_PATH".into(), "${home}/bin/codex".into());
-        cfg.defaults.insert("codex".into(), defaults);
-        let ran = ran_with_env(&cfg).await;
-        assert_eq!(ran.len(), 1);
-        let (argv, env) = &ran[0];
-        assert_eq!(argv, &vec![format!("{home}/bin/codex"), "login".to_owned()]);
-        assert_eq!(env.get("CODEX_HOME"), Some(&format!("{home}/.codex-work")));
-        assert_eq!(env.get("CODEX_PATH"), Some(&format!("{home}/bin/codex")));
-    }
-
-    /// A `${file:…}` reference reads the path after `${home}` is expanded,
-    /// as the launch does (`hub::spawn` expands, `agent::command` resolves).
-    #[cfg(unix)]
-    #[test]
-    fn codex_bridge_expands_paths_before_reading_references() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = std::env::temp_dir().join(format!("acpmux-login-refs-{}", std::process::id()));
-        std::fs::create_dir_all(home.join(".secrets")).unwrap();
-        let key = home.join(".secrets/openai");
-        std::fs::write(&key, "sk-test\n").unwrap();
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let cfg = config(acp(
-            &["codex", "app-server"],
-            &[("OPENAI_API_KEY", "${file:${home}/.secrets/openai}")],
-        ));
-        let codex =
-            codex_cli_at(&cfg, "codex", &cfg.harnesses["codex"], std::path::Path::new("/"), &home)
-                .unwrap();
-        assert_eq!(codex.env.get("OPENAI_API_KEY").map(String::as_str), Some("sk-test"));
-        std::fs::remove_dir_all(&home).unwrap();
-    }
-
-    #[test]
-    fn codex_globals_stop_at_app_server() {
-        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(codex_globals(&args(&["app-server"])).is_empty());
-        assert_eq!(
-            codex_globals(&args(&["-c", "a=b", "--enable=x", "-p", "w", "app-server", "--x"])),
-            &args(&["-c", "a=b", "--enable=x", "-p", "w"])[..]
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "harness_login_tests.rs"]
+mod tests;

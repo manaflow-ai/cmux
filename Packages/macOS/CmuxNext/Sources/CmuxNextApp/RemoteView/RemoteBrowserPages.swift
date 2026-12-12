@@ -64,7 +64,7 @@ enum RemoteBrowserPages {
         guard let executable = LocalRemoteBrowserHostLocator().executable() else {
             throw ActionFailure(message: RemoteBrowserStrings.hostNotInBuild(LocalRemoteBrowserHostLocator.environmentKey))
         }
-        let page = (url ?? localStartPage).flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
+        let page = (url ?? localStartPage).flatMap { ["http", "https", "view-source"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil }
         startingLocalHosts += 1
         // task-owner: one host start; ends when the host listens or exits. The host then belongs to localHosts until its tab closes.
         Task { [weak pane] in
@@ -83,7 +83,7 @@ enum RemoteBrowserPages {
             } catch {
                 lastLocalFailure = String(describing: error)
                 guard let window = pane?.view.window else { return }
-                CmuxDialogCenter.shared.present(CmuxDialogSpec(title: RemoteBrowserStrings.hostDidNotStart, lines: [RemoteBrowserStrings.hostFailure(error)],
+                CmuxDialogCenter.shared.present(CmuxDialogSpec(usesTransientMaterial: true, title: RemoteBrowserStrings.hostDidNotStart, lines: [RemoteBrowserStrings.hostFailure(error)],
                                                                buttons: [.ok()]), in: .window(window)) { _ in }
             }
         }

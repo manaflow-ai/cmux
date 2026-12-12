@@ -3,8 +3,9 @@ import { useState, type ReactNode } from "react";
 import { componentEntry } from "../gallery/format";
 import type { Play } from "../gallery/play";
 import { UiProvider, type UiDirection } from "../ui/UiProvider";
+import { lostCopy } from "./DiffEmptyState";
 import { EmptyState, RecentList } from "./EmptyState";
-import type { RecentItem } from "./ops";
+import type { DiffLostTab, RecentItem } from "./ops";
 import { viewerEmptyStrings } from "./strings";
 
 const HOME = "/Users/demo";
@@ -15,6 +16,8 @@ type Props = {
   state?: "empty" | "recents" | "loading" | "error";
   direction?: UiDirection;
   many?: boolean;
+  /** A diff tab that came back without what it showed (#76283). */
+  lost?: DiffLostTab;
 };
 
 const recents: RecentItem[] = [
@@ -22,7 +25,7 @@ const recents: RecentItem[] = [
   { path: `${PROJECTS}/docs/README.md`, name: "README.md", openedAt: NOW - 2 * 60 * 60_000 },
 ];
 
-function GalleryEmptyState({ state = "recents", direction = "ltr", many }: Props) {
+function GalleryEmptyState({ state = "recents", direction = "ltr", many, lost }: Props) {
   const [container, setContainer] = useState<HTMLElement | null>(null);
   const [receipt, setReceipt] = useState("Ready");
   const strings = viewerEmptyStrings([direction === "rtl" ? "ar" : "en"]);
@@ -39,6 +42,7 @@ function GalleryEmptyState({ state = "recents", direction = "ltr", many }: Props
             }))
           : recents;
   const error = state === "error" ? "Could not open README.md" : undefined;
+  const copy = lostCopy(lost, strings, HOME);
   const children: ReactNode = (
     <>
       <div className="ve-actions">
@@ -66,13 +70,13 @@ function GalleryEmptyState({ state = "recents", direction = "ltr", many }: Props
     </>
   );
   return (
-    <div ref={setContainer} className="empty-state-gallery-host">
+    <div ref={setContainer} className="empty-state-gallery-host ve-root">
       {container ? (
         <UiProvider container={container} dir={direction}>
           <EmptyState
             kind="diff"
-            title="Open a repository"
-            subtitle="Choose a folder, open a recent repository, or drop one here."
+            title={copy?.title ?? "Open a repository"}
+            detail={copy?.detail}
             dropText="Drop a repository to open it"
             onDrop={(item) => setReceipt(`Dropped ${item.name}`)}
             error={error}
@@ -125,5 +129,17 @@ export default componentEntry<Props>({
     error: { props: { state: "error" } },
     choose: { props: {}, play: chooseFolder },
     rtl: { props: { direction: "rtl" } },
+    "lost-worktree": {
+      note: "A restored diff tab whose worktree was removed says so above the recents (#76283).",
+      props: { lost: { kind: "missing", path: `${PROJECTS}/cmux-worktrees/feat-old-branch` } },
+    },
+    "lost-machine": {
+      note: "A restored remote chat's diff tab whose machine is gone.",
+      props: { lost: { kind: "machine", path: "/home/cmux/project", machine: "studio" } },
+    },
+    "lost-unknown": {
+      note: "A diff tab that came back with no record of its repository.",
+      props: { lost: { kind: "unknown" } },
+    },
   },
 });

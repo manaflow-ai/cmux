@@ -1,0 +1,107 @@
+name: cmux-next merge closes issues
+
+# GitHub closes an issue from "Fixes #N" only when the pull request merges into the default branch, main.
+# Most work merges into feat-cmux-next, so its fixed issues stayed open for weeks (#48434 after #48464,
+# #46019 after #46081, #49392 after #49440). This closes them on the merge: each open issue the pull
+# request's title or body names with a closing keyword gets "Fixed on feat-cmux-next by #PR (SHA)." and is
+# closed as completed. scripts/ci/next_closes_issues.py holds the parsing; tests/test_next_closes_issues.py
+# holds it (ci-guards.yml, group ci).
+#
+# pull_request, not pull_request_target: pull_request_target runs only the default branch's copy, and its
+# write token comes with every fork's pull request. On pull_request a fork's run gets a read-only token, so
+# the job skips forks and runs only the merged, trusted code of this repository's own pull requests.
+on:
+  pull_request:
+    types: [closed]
+    branches: [feat-cmux-next]
+
+permissions: {}
+
+concurrency:
+  group: cmux-next-closes-issues-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  ci-infra-overlay:
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-closes-issues
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  gate:
+    name: Could a merge close an issue
+    # close holds an issues: write token, so it runs on a one-job secret JIT VM, and 129 of them started in the 6 h to
+    # 2026-12-01 08:23Z for about 7 s of work each after a median 4.9 min queue; 2 of 100 sampled merges named an
+    # issue. This asks the same question from the event alone (next_closes_issues.py --gate, no API call, no token) on
+    # the warm pool, and close starts only on need=true. vars.CI_POST_MERGE_LINUX_GATE=0 turns it off: close runs for
+    # every merge, as before. (tests/test_next_closes_issues.py GateTests)
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      need: ${{ steps.gate.outputs.need }}
+    needs: ci-infra-overlay
+    steps:
+      - name: Check out the merged script
+        continue-on-error: true
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/next_closes_issues.py
+            .gitmodules
+            scripts/ci/ci_process_tree.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Ask whether the merge names an issue to close
+        id: gate
+        continue-on-error: true
+        timeout-minutes: 1
+        run: python3 scripts/ci/next_closes_issues.py --gate --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+
+  close:
+    needs: gate
+    # Skipped only when the gate said need=false; a skipped (switch off), failed or cancelled gate leaves need empty
+    # and close runs as before.
+    if: ${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted issue-write token
+    timeout-minutes: 5
+    steps:
+      - name: Check out the merged script
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/next_closes_issues.py
+            .gitmodules
+            scripts/ci/ci_process_tree.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Close the issues the pull request fixes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 scripts/ci/next_closes_issues.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"

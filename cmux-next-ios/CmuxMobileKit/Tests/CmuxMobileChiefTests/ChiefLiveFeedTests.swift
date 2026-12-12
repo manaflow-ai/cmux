@@ -60,7 +60,7 @@ import Testing
     @Test(arguments: ["chief-reply-d:agent_mux:run-7:0", "chief-reply:agent_mux:run-7:2"])
     func aDelayedLiveReplyStaysHiddenAfterTheNextUserMessage(clientID: String) async throws {
         let backend = LiveReplyBackend()
-        let session = ChiefSession(backend: backend, outbox: ChiefOutbox(file: nil))
+        let session = ChiefSession(backend: backend)
         defer { session.store.stop() }
         session.isVisible = true
         try await waitUntil("initial history") { session.store.hasLoadedNewest }
@@ -86,14 +86,14 @@ import Testing
     }
 }
 
-private final class LiveReplyBackend: ConversationBackend, Sendable {
+final class LiveReplyBackend: ConversationBackend, Sendable {
     let stream: AsyncStream<ConversationBackendEvent>
     let continuation: AsyncStream<ConversationBackendEvent>.Continuation
     private let unavailable = ChiefOfflineBackend()
 
-    init() {
+    init(conversationID: String = "conversation-1") {
         (stream, continuation) = AsyncStream.makeStream()
-        continuation.yield(.connected(info: ChiefIdentity.standard.info(id: "conversation-1"), meID: "user_local", lagged: false))
+        continuation.yield(.connected(info: ChiefIdentity.standard.info(id: conversationID), meID: "user_local", lagged: false))
     }
 
     func events() -> AsyncStream<ConversationBackendEvent> { stream }

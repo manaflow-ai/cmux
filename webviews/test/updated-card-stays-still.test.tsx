@@ -12,6 +12,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { UpdateHighlights } from "../src/pages/changelog/updateHighlights";
+import { teardownDom } from "./support/domTeardown";
 
 const longTitle =
   "Chats you have not read yet and chats an agent is running now show in two sections at the top of the sidebar";
@@ -79,13 +80,9 @@ describe("the Updated card's changes", () => {
     });
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     act(() => root?.unmount());
-    dom.window.close();
-    for (const [key, had, value] of saved) {
-      if (had) scope[key] = value;
-      else delete scope[key];
-    }
+    await teardownDom(saved, { window: dom.window, scope });
   });
 
   async function mount(node: React.ReactNode) {
@@ -120,7 +117,7 @@ describe("the Updated card's changes", () => {
     expect(sizes.filter((height) => height > 0)).toEqual([]);
   });
 
-  test("the popover beside the sidebar reads whole: the title, the full version, What's New and every change", async () => {
+  test("the popover shows the short build and copies the full version", async () => {
     const { UpdatedNotes } = await import("../src/pages/changelog/UpdatedNotes");
     const { createStrings } = await import("../src/pages/shared/i18n");
     const table = (await import("../src/pages/changelog/generated/strings.json")).default;
@@ -134,12 +131,14 @@ describe("the Updated card's changes", () => {
       />,
     );
     expect(host.querySelector(".wn-notes-title")?.textContent).toBe("Updated to Nightly");
-    expect(host.querySelector(".wn-notes-version")?.textContent).toContain(data.version);
+    const version = host.querySelector(".wn-notes-version button");
+    expect(version?.textContent).toBe("nightly 4241815");
+    expect(version?.getAttribute("aria-label")).toContain(data.version);
     const titles = [...host.querySelectorAll(".wn-notes-row-title")].map((title) => title.textContent);
     expect(titles).toEqual(["Computer Use in agent chats", longTitle, "Tabs keep their scroll position"]);
     expect(host.querySelector(".wn-notes-row-detail")?.textContent).toBe("Agents can drive apps on your Mac.");
     const whatsNew = host.querySelector<HTMLButtonElement>(".wn-notes-whatsnew")!;
-    expect(whatsNew.textContent).toBe("What's New ↗");
+    expect(whatsNew.textContent).toBe("What's New");
     await act(async () => whatsNew.click());
     await act(async () => host.querySelector<HTMLButtonElement>(".wn-notes-row")!.click());
     expect(opened).toEqual(["open", "open"]);

@@ -6,6 +6,7 @@ import CmuxNextSettings
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Lawrence 2026-11-04: "i want radius of tabbar tabs to be configurable + radius of panes, both need
@@ -16,7 +17,7 @@ import Testing
 /// less the padding, the tab pills; one padding (`layout.cornerPadding`) is the real gap between a
 /// card's edge and its first pill, so the nested corner shares the card's center. Each case loads a
 /// cmux.json through the app's settings path and reads what the real strip draws.
-@MainActor @Suite(.serialized, .closesItsWindows) struct ConcentricCornerSettingTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct ConcentricCornerSettingTests {
     private func load(radius: Double?, padding: Double?, style: ChromeStyle?, density: Density = .compact) {
         var layout: [String: JSONValue] = [:]
         if let radius { layout["paneCornerRadius"] = .number(radius) }
@@ -32,7 +33,7 @@ import Testing
 
     nonisolated static let pairs: [(Double, Double)] = [(10, 2), (6, 2), (14, 2), (14, 6), (12, 4), (16, 8), (8, 0)]
     nonisolated static let cases: [(ChromeStyle, Double, Double)] =
-        [ChromeStyle.floating, .card].flatMap { style in pairs.map { (style, $0.0, $0.1) } }
+        [ChromeStyle.shell, .connectedTabSheet].flatMap { style in pairs.map { (style, $0.0, $0.1) } }
 
     /// The first pill sits `padding` in from the card's top and leading edges, the card has the set
     /// radius, and the pill's radius is the radius less the padding (at most half the tab).
@@ -59,27 +60,29 @@ import Testing
     @Test(arguments: [6.0, 12.0, 20.0])
     func theRadiusIsTheMainPanesToo(radius: Double) {
         defer { reset() }
-        load(radius: nil, padding: nil, style: .card)
+        load(radius: nil, padding: nil, style: .shell)
         let separation = Metrics.paneSeparation
-        load(radius: radius, padding: nil, style: .card)
+        load(radius: radius, padding: nil, style: .shell)
         #expect(Metrics.mainPaneCornerRadius(windowCornerRadius: 16) == min(CGFloat(radius), 16))
         #expect(Metrics.paneSeparation == separation, "a radius alone keeps the window style's separation")
     }
 
-    /// Fills inside a pill (the close button's hover) are concentric with the pill: its radius less
-    /// the fill's inset from the pill's edge.
+    /// The close button's hover matches the workspace row close button's proportional corner at any corner radius,
+    /// centered on the x and inside the pill.
     @Test(arguments: [(10.0, 2.0), (14.0, 2.0), (6.0, 2.0)])
-    func theCloseButtonIsConcentricWithItsTab(radius: Double, padding: Double) throws {
+    func theCloseButtonMatchesWorkspaceRowHoverAtAnyRadius(radius: Double, padding: Double) throws {
         defer { reset() }
-        load(radius: radius, padding: padding, style: .floating)
+        load(radius: radius, padding: padding, style: .shell)
         let scene = TabConcentricCornerTests.scene()
         defer { scene.window.close() }
         let cell = try #require(scene.strip.cells[TabID("tab0")])
         cell.isHovered = true // lays the cell out (`stateChanged`)
         let close = try #require(cell.closeBackgroundLayer, "the selected, hovered tab shows its x")
+        let glyph = try #require(cell.closeGlyphLayer)
         let pill = cell.backgroundLayer.frame
-        let inset = min(close.frame.minY - pill.minY, pill.maxY - close.frame.maxY)
-        let expected = min(max(0, cell.backgroundLayer.cornerRadius - inset), close.frame.height / 2)
-        #expect(abs(close.cornerRadius - expected) <= 0.01, "the x's fill is \(close.cornerRadius) pt \(inset) pt inside a \(cell.backgroundLayer.cornerRadius) pt tab")
+        let expected = min(Metrics.buttonCornerRadius(proportionalTo: close.bounds.width), close.bounds.width / 2)
+        #expect(close.cornerRadius == expected, "the x's fill is rounded \(close.cornerRadius) pt, expected \(expected) pt")
+        #expect(abs(close.frame.midX - glyph.frame.midX) <= 0.5 && abs(close.frame.midY - glyph.frame.midY) <= 0.5)
+        #expect(pill.insetBy(dx: -0.5, dy: -0.5).contains(close.frame), "the fill \(close.frame) stays inside the pill \(pill)")
     }
 }

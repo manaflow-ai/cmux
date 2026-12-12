@@ -16,7 +16,7 @@
 //!
 //! | policy | read, search, think | fetch | edit | read-only shell | anything else |
 //! | --- | --- | --- | --- | --- | --- |
-//! | deny-all | none | deny | deny | allow | deny |
+//! | deny-all | none | deny | deny | deny | deny |
 //! | review | none | none | deny | allow | deny |
 //! | approve-reads | none | none | ask | allow | ask |
 //! | approve-edits | none | none | none | ask | ask |
@@ -30,17 +30,25 @@
 //! `allow` and `deny` is logged as `permission_auto`, as the policy's answers to asks are.
 //!
 //! The policy the gate holds is the one the chat's mode follows (`policy_mode.rs`
-//! `narrow_policy`: its own, else a deny-all default), and also a review default: review, like
-//! deny-all, promises that nothing writes with no person to ask. A default of ask, approve-reads
-//! or approve-edits is not narrowing (chats start in full access by design).
+//! `narrow_policy`: its own, else a deny-all or review default, a lockdown). A default of ask,
+//! approve-reads or approve-edits is not narrowing (chats start in full access by design).
 //!
-//! Deny-all lets a read-only shell command run, as Codex's `read-only` mode does: the policy
-//! refuses every write, not every read (`shell_readonly.rs` decides what only reads).
+//! Deny-all denies every shell command, a read-only one too (lead, 2026-11-08: the name promises
+//! it). Review is the read-only preset: its read-only shell commands run (`shell_readonly.rs`
+//! decides what only reads).
 //!
-//! A deny-all or review chat whose harness has neither this gate nor a mode that keeps its
-//! policy does not start under it (`policy_mode.rs` `require_enforced`).
+//! A chat whose harness has neither this gate nor another way to keep its policy does not run
+//! under it (`policy_mode.rs` `require_enforced`).
+//!
+//! Starting a machine follows the chat's Mode too. Leo, 2026-12-01: "how do we make sure the
+//! auto/ask all/etc is also scoped onto those commands?" With no narrowing policy the gate
+//! answers `none`, and a Claude Code allow rule (`mcp__acpmux__*`, `Bash(cmux:*)`) would then
+//! start or resume a Cloud machine in a chat whose Mode asks. So a call that starts or resumes
+//! a machine ([`starts_machine`]) is `ask` whenever the chat's Mode asks; auto, full access and
+//! bypass go on as before.
 
 use super::*;
+use cmux_cloud_start_core::hybrid_tools;
 use cmux_json::JsonSet as _;
 
 /// What the PreToolUse gate tells Claude Code to do with one tool call (module docs).
@@ -102,11 +110,8 @@ pub(crate) fn gate_decision(
         return GateDecision::None;
     }
     // Approve-edits and ask never run a shell command unasked: under approve-edits its program
-    // could be one the agent wrote (`permissions.rs`).
-    let reads_shell = matches!(
-        policy,
-        PermissionPolicy::DenyAll | PermissionPolicy::Review | PermissionPolicy::ApproveReads
-    );
+    // could be one the agent wrote (`permissions.rs`). Deny-all runs none.
+    let reads_shell = matches!(policy, PermissionPolicy::Review | PermissionPolicy::ApproveReads);
     if kind == "execute" && shell_reads && reads_shell {
         return GateDecision::Allow;
     }
@@ -126,7 +131,9 @@ fn deny_reason(policy: PermissionPolicy, by_rule: bool) -> String {
         PermissionPolicy::Review => {
             "review allows reads, searches and read-only shell commands only"
         }
-        PermissionPolicy::DenyAll => "deny-all allows reads and read-only shell commands only",
+        PermissionPolicy::DenyAll => {
+            "deny-all allows the file read and search tools only (Read, Grep, Glob) and denies every shell command, a read-only one too"
+        }
         _ => "the policy refuses it",
     };
     format!(
@@ -140,26 +147,106 @@ pub(super) fn has_gate(meta: &SessionMeta) -> bool {
     crate::claude_stdio::has_tool_gate(meta.agent_info.as_ref())
 }
 
+/// Whether a tool call starts or resumes a Cloud machine: the `machine_start` MCP tool on any
+/// server, or a shell command that runs `cmux vm new` / `cmux vm resume` (module docs).
+pub(crate) fn starts_machine(request: &Value) -> bool {
+    let tool = request.pointer("/toolCall/_meta/claude/tool").and_then(Value::as_str).unwrap_or("");
+    if tool.starts_with("mcp__") && tool.ends_with("__machine_start") {
+        return true;
+    }
+    if tool != "Bash" {
+        return false;
+    }
+    let command =
+        request.pointer("/toolCall/rawInput/command").and_then(Value::as_str).unwrap_or("");
+    shell_starts_machine(command)
+}
+
+fn shell_starts_machine(command: &str) -> bool {
+    command.split(['\n', ';', '&', '|', '(', ')', '`']).any(|part| {
+        let mut words =
+            part.split_whitespace().skip_while(|w| w.contains('=') && !w.starts_with('-'));
+        let Some(bin) = words.next() else { return false };
+        let bin = bin.rsplit('/').next().unwrap_or(bin).trim_matches(['"', '\'']);
+        if bin != "cmux" {
+            return false;
+        }
+        let rest: Vec<&str> = words.filter(|w| !w.starts_with('-')).take(2).collect();
+        matches!(rest.as_slice(), ["vm", "new" | "resume"])
+    })
+}
+
 /// The policy the gate holds for `meta` under default policy `default`, or `None`: nothing to
 /// hold (module docs).
 pub(super) fn gate_policy(
     meta: &SessionMeta,
     default: PermissionPolicy,
 ) -> Option<PermissionPolicy> {
-    let review_default = meta.permission_policy.is_none() && default == PermissionPolicy::Review;
     super::policy_mode::narrow_policy(meta, default)
-        .or(review_default.then_some(PermissionPolicy::Review))
 }
 
 impl Hub {
     /// [`crate::claude_stdio::TOOL_GATE`]: the gate's answer for one tool call of `session`'s
     /// agent (module docs). `request` has the shape of a `session/request_permission`.
     pub(super) async fn answer_tool_gate(&self, session: &Arc<Session>, request: Value) -> Value {
+        // Claude Code's own SendMessage to another session, whatever the policy: it never
+        // reaches an acpmux session visibly (`native_messaging.rs`).
+        if let Some(reason) = self.native_message_refusal(session, &request) {
+            let record = json!({
+                "permissionId": uuid::Uuid::now_v7().to_string(),
+                "policy": Value::Null,
+                "optionId": "reject_once",
+                "request": request,
+                "gate": "preToolUse",
+                "reason": "native_message",
+            });
+            self.append(session, "mux", "permission_auto", record);
+            tracing::info!(session = %session.id, "the gate refused a native SendMessage");
+            return json!({"decision": GateDecision::Deny.as_str(), "reason": reason});
+        }
+        // The remote floor (`remote_floor.rs`): no tool of a Web turn runs once the turn may not
+        // go on, whatever the policy says, and the turn ends. A turn the owner's phone drove in a
+        // mode that does not ask is held here the moment the phone is removed or its Full access
+        // turned off (`Hub::owner_phone_full_access`), even with no policy that narrows it.
+        if Self::web_turn(session)
+            && let Some(reason) = self.remote_floor_breach(session)
+        {
+            let record = json!({
+                "permissionId": uuid::Uuid::now_v7().to_string(),
+                "policy": Value::Null,
+                "optionId": "reject_once",
+                "request": request,
+                "gate": "preToolUse",
+                "reason": reason,
+            });
+            self.append(session, "mux", "permission_auto", record);
+            // Read before the cancel: the reason names the switch that lifts it.
+            let text = self.floor_refusal_text(session, reason);
+            self.remote_floor_cancel(session, reason);
+            return json!({"decision": GateDecision::Deny.as_str(), "reason": text});
+        }
+        let kind = request.pointer("/toolCall/kind").and_then(Value::as_str).unwrap_or("");
+        // A hybrid start's call waits here while its machine boots, then may run there
+        // (`hybrid_hold.rs`); any other chat's call goes straight on.
+        let on_machine = match self.hybrid_route(session, kind).await {
+            hybrid_tools::Route::OnMachine { machine } => {
+                super::hybrid_hold::on_machine_answer(&request, &machine)
+            }
+            hybrid_tools::Route::Hold | hybrid_tools::Route::Here { .. } => None,
+        };
         let default = self.config.read().await.permission_policy;
         let Some(policy) = gate_policy(&session.meta(), default) else {
-            return json!({"decision": GateDecision::None.as_str()});
+            // A machine start asks whenever the chat's Mode asks (module docs).
+            let decision = if starts_machine(&request) && self.web_session_asks(&session.meta()) {
+                GateDecision::Ask
+            } else {
+                GateDecision::None
+            };
+            return super::hybrid_hold::with_machine(
+                json!({"decision": decision.as_str()}),
+                on_machine,
+            );
         };
-        let kind = request.pointer("/toolCall/kind").and_then(Value::as_str).unwrap_or("");
         let rule = session
             .meta()
             .permission_rules
@@ -167,15 +254,10 @@ impl Hub {
             .and_then(|r| super::rules::decide(r, &request));
         let needs_person = super::questions::needs_person(&request);
         let shell_reads = kind == "execute"
-            && matches!(
-                policy,
-                PermissionPolicy::DenyAll
-                    | PermissionPolicy::Review
-                    | PermissionPolicy::ApproveReads
-            )
+            && matches!(policy, PermissionPolicy::Review | PermissionPolicy::ApproveReads)
             && self.probe_shell_reads(session, &request).await;
         let mut decision = gate_decision(policy, rule, kind, needs_person, shell_reads);
-        if decision == GateDecision::Allow && Self::web_turn(session) {
+        if decision == GateDecision::Allow && self.held_web_turn(session) {
             decision = GateDecision::Ask;
         }
         let by_rule = rule == Some(super::rules::RuleDecision::Deny);
@@ -199,131 +281,12 @@ impl Hub {
         if decision == GateDecision::Deny {
             answer.set("reason", json!(deny_reason(policy, by_rule)));
             tracing::info!(session = %session.id, %policy, "the policy gate denied a tool call");
+            return answer;
         }
-        answer
+        super::hybrid_hold::with_machine(answer, on_machine)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::rules::RuleDecision;
-    use super::*;
-
-    const ALL: [PermissionPolicy; 5] = [
-        PermissionPolicy::Ask,
-        PermissionPolicy::ApproveReads,
-        PermissionPolicy::ApproveEdits,
-        PermissionPolicy::DenyAll,
-        PermissionPolicy::Review,
-    ];
-
-    fn decide(policy: PermissionPolicy, kind: &str, shell_reads: bool) -> GateDecision {
-        gate_decision(policy, None, kind, false, shell_reads)
-    }
-
-    /// The module docs' table, row by row.
-    #[test]
-    fn each_policy_gates_each_kind_of_call_as_the_table_says() {
-        use GateDecision as G;
-        use PermissionPolicy as P;
-        // read, fetch, edit, read-only shell, other shell, other tool
-        let rows = [
-            (P::DenyAll, [G::None, G::Deny, G::Deny, G::Allow, G::Deny, G::Deny]),
-            (P::Review, [G::None, G::None, G::Deny, G::Allow, G::Deny, G::Deny]),
-            (P::ApproveReads, [G::None, G::None, G::Ask, G::Allow, G::Ask, G::Ask]),
-            (P::ApproveEdits, [G::None, G::None, G::None, G::Ask, G::Ask, G::Ask]),
-            (P::Ask, [G::None, G::None, G::Ask, G::Ask, G::Ask, G::Ask]),
-        ];
-        for (policy, want) in rows {
-            let got = [
-                decide(policy, "read", false),
-                decide(policy, "fetch", false),
-                decide(policy, "edit", false),
-                decide(policy, "execute", true),
-                decide(policy, "execute", false),
-                decide(policy, "other", false),
-            ];
-            assert_eq!(got, want, "{policy}");
-            for kind in ["search", "think", "switch"] {
-                assert_eq!(decide(policy, kind, false), G::None, "{policy} {kind}");
-            }
-        }
-    }
-
-    /// Approve-all has no gate: every call goes on as Claude Code would.
-    #[test]
-    fn approve_all_gates_nothing() {
-        for kind in ["read", "edit", "execute", "other"] {
-            let got = gate_decision(
-                PermissionPolicy::ApproveAll,
-                Some(RuleDecision::Deny),
-                kind,
-                false,
-                false,
-            );
-            assert_eq!(got, GateDecision::None, "{kind}");
-        }
-    }
-
-    /// A rule decides first; deny-all still refuses what a rule approves.
-    #[test]
-    fn a_rule_decides_first_and_deny_all_refuses_an_approved_call() {
-        for policy in ALL {
-            let deny = gate_decision(policy, Some(RuleDecision::Deny), "read", false, false);
-            assert_eq!(deny, GateDecision::Deny, "{policy}");
-            let approve = gate_decision(policy, Some(RuleDecision::Approve), "edit", false, false);
-            let ask = gate_decision(policy, Some(RuleDecision::Ask), "read", false, false);
-            if policy == PermissionPolicy::DenyAll {
-                assert_eq!(approve, GateDecision::Deny);
-                assert_eq!(ask, GateDecision::None, "a read under deny-all");
-            } else {
-                assert_eq!(approve, GateDecision::Allow, "{policy}");
-                assert_eq!(ask, GateDecision::Ask, "{policy}");
-            }
-        }
-    }
-
-    /// A question goes to the person as Claude Code asks it; the gate does not answer it.
-    #[test]
-    fn a_question_is_left_to_the_person() {
-        for policy in ALL {
-            assert_eq!(gate_decision(policy, None, "other", true, false), GateDecision::None);
-        }
-    }
-
-    fn meta(own: Option<&str>) -> SessionMeta {
-        serde_json::from_value(json!({
-            "schema": crate::store::META_SCHEMA, "id": "s", "name": "s", "harness": "claude",
-            "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
-            "permissionPolicy": own,
-        }))
-        .unwrap()
-    }
-
-    /// The chat's own policy, else a deny-all or review default; approve-all and the defaults
-    /// that are not narrowing hold nothing.
-    #[test]
-    fn the_gate_holds_the_chats_policy_or_a_deny_all_or_review_default() {
-        use PermissionPolicy as P;
-        for (own, default, want) in [
-            (Some("review"), P::Ask, Some(P::Review)),
-            (Some("ask"), P::ApproveAll, Some(P::Ask)),
-            (Some("approve-all"), P::DenyAll, None),
-            (Some("approve-all"), P::Review, None),
-            (None, P::DenyAll, Some(P::DenyAll)),
-            (None, P::Review, Some(P::Review)),
-            (None, P::Ask, None),
-            (None, P::ApproveReads, None),
-            (None, P::ApproveAll, None),
-        ] {
-            assert_eq!(gate_policy(&meta(own), default), want, "{own:?} {default}");
-        }
-    }
-
-    #[test]
-    fn the_deny_reason_names_the_policy_and_tells_the_model_not_to_retry() {
-        let reason = deny_reason(PermissionPolicy::Review, false);
-        assert!(reason.contains("review") && reason.contains("Do not retry"), "{reason}");
-        assert!(deny_reason(PermissionPolicy::DenyAll, true).contains("rule"));
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "policy_gate_tests.rs"]
+mod tests;

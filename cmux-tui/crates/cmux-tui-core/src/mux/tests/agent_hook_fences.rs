@@ -89,8 +89,7 @@ fn new_non_hook_session_can_start_after_hook_session_end() {
     assert_eq!(record.source, AgentSource::Socket);
     assert_eq!(record.session.as_deref(), Some("new-socket-session"));
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let reopened = open_persistent_test_mux("agent-hook-restart", &root);
     assert!(
         settled(&reopened).list_agents(None, None).is_empty(),
@@ -408,8 +407,7 @@ fn reopened_ended_hook_fence_rejects_late_transitions() {
     mux.apply_agent_hook_record(&ingress("SessionStart", Some("ended-session")), 1).unwrap();
     mux.apply_agent_hook_record(&ingress("SessionEnd", Some("ended-session")), 2).unwrap();
     assert!(settled(&mux).list_agents(Some(surface.id), None).is_empty());
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = open_persistent_test_mux("agent-ended-reopen", &root);
     assert!(settled(&reopened).list_agents(None, None).is_empty());
@@ -433,8 +431,7 @@ fn reopened_ended_hook_fence_rejects_late_transitions() {
             JournalHookTransition::Ignore
         ));
     }
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -594,4 +591,47 @@ fn w3h_an_ended_session_keeps_its_harness_session_id_on_the_terminal() {
         "{terminal}"
     );
     assert!(terminal.pointer("/extra/agent").and_then(Value::as_str).is_some(), "{terminal}");
+}
+
+/// W5-R (bench round 4 A6): `daemon restart` lost the harness session ids the
+/// terminals kept (memory only), so an agent that quit before the restart
+/// could not be resumed after it (`agent.no_session`), and a running agent's
+/// row showed no session id until its next turn. The journal's roster keeps
+/// each terminal's hook session; the reopened daemon shows it again.
+#[test]
+fn w5r_kept_harness_session_ids_survive_a_daemon_restart() {
+    let session = "w5r-kept-session";
+    let root = std::env::temp_dir()
+        .join(format!("cmux-w5r-kept-session-{}", crate::workspace_registry::new_uuid_v4()));
+    let mux = open_persistent_test_mux(session, &root);
+    let quit = mux.new_workspace(None, None).unwrap().terminal_public_id().cloned().unwrap();
+    let running = mux.new_workspace(None, None).unwrap().terminal_public_id().cloned().unwrap();
+    let quit_session = "a7fa99e2-fc08-4bca-84f1-95cb4d338f3f";
+    let running_session = "102bdca6-3b1f-4e4c-9a51-2f2b1c3d4e5f";
+    append_journal_hook(&mux, &quit, "SessionStart", Some(quit_session));
+    append_journal_hook(&mux, &quit, "SessionEnd", Some(quit_session));
+    append_journal_hook(&mux, &running, "SessionStart", Some(running_session));
+    let _ = settled(&mux);
+    stop_test_daemon(mux);
+
+    let reopened = open_persistent_test_mux(session, &root);
+    let _ = settled(&reopened);
+    let snapshot = crate::resource_api::public_session_snapshot(&reopened).unwrap();
+    let kept = |terminal: &TerminalPublicId| {
+        snapshot["terminals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|value| value["id"] == terminal.as_str())
+            .and_then(|value| value.pointer("/extra/agent_session_id"))
+            .cloned()
+    };
+    assert_eq!(
+        kept(&quit),
+        Some(serde_json::json!(quit_session)),
+        "the agent that quit can be resumed after the restart"
+    );
+    assert_eq!(kept(&running), Some(serde_json::json!(running_session)));
+    stop_test_daemon(reopened);
+    let _ = std::fs::remove_dir_all(root);
 }

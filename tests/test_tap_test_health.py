@@ -10,6 +10,13 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -21,9 +28,11 @@ def module(name, path):
     return loaded
 
 
-reds = module("tap_reds", "scripts/ci/test_reds.py")
-web_results = module("tap_web_results", "scripts/ci/webviews_test_results.py")
-base = module("tap_base", "tests/test_base_red_excuse.py")
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+sys.path.insert(0, str(ROOT / "tests"))
+import test_reds as reds  # by name: one module object per file (tests/test_script_module_loads.py)
+import webviews_test_results as web_results  # noqa: E402
+import test_base_red_excuse as base  # noqa: E402
 excuse = base.excuse
 NOW = datetime.now(timezone.utc)
 ISSUE = "https://github.com/manaflow-ai/cmux/issues/123"
@@ -152,7 +161,7 @@ class WebPositiveExport(unittest.TestCase):
         marker = "tap-test/v1 " + json.dumps(row)
         self.assertEqual(reds.read(marker).crashes, [])
         self.assertEqual(reds.read(marker).failed, set())
-        self.assertEqual(excuse.signature(base.failed_job(1, 10, base.HEAD), marker)[2], set())
+        self.assertEqual(base.placed_signature(base.failed_job(1, 10, base.HEAD), marker)[2], set())
 
 
 class QuarantineEvidence(unittest.TestCase):
@@ -180,13 +189,37 @@ class QuarantineEvidence(unittest.TestCase):
         self.assertFalse(reds.classify(new + "\n" + SUMMARY, SUMMARY, JOB,
                                        flake_state=snapshot, workflow=WORKFLOW).own)
 
+    def test_timing_flake_quarantine_under_the_rate_bar_waives_only_a_numbers_only_change(self):
+        # The reconciler's timing-flake rows (hq#14483): streaming-text-frames failed 3 of 32 base commits with
+        # 3 flips (0.097), each time by a different frame time.
+        timed = "✘ Test frames() recorded an issue at A.swift:1:2: Expectation failed: (gap → {}) < 16.7"
+        seen = [timed.format(value) for value in ("23.26", "24.77", "27.9")]
+        snapshot = state(seen[0] + "\n" + SUMMARY)
+        row = snapshot["tests"][0]
+        row.update(observations=32, passes=29, failures=3, flips=3, flip_rate=3 / 31, failure_signatures=seen)
+        row["quarantine"]["signatures"] = list(seen)
+        for value in ("23.26", "31.4"):
+            head = timed.format(value) + "\n" + SUMMARY
+            with self.subTest(value=value):
+                result = reds.classify(head, SUMMARY, JOB, flake_state=snapshot, workflow=WORKFLOW)
+                self.assertFalse(result.own, result.reasons)
+        # Other words are a new diagnostic, and a row the reconciler never quarantined stays a red of the PR.
+        self.assertTrue(reds.classify(timed.format("31.4").replace("gap", "lag") + "\n" + SUMMARY, SUMMARY, JOB,
+                                      flake_state=snapshot, workflow=WORKFLOW).own)
+        row["quarantine"]["signatures"] = [seen[0]]
+        self.assertTrue(reds.classify(timed.format("31.4") + "\n" + SUMMARY, SUMMARY, JOB,
+                                      flake_state=snapshot, workflow=WORKFLOW).own)
+        row.update(observations=40, passes=37, flips=2)
+        self.assertTrue(reds.classify(seen[0] + "\n" + SUMMARY, SUMMARY, JOB,
+                                      flake_state=snapshot, workflow=WORKFLOW).own)
+
     def test_insufficient_stale_expired_malformed_or_ambiguous_evidence_is_ignored(self):
         changes = [lambda s: s.update(generated_at=(NOW - timedelta(days=3)).isoformat()),
                    lambda s: s.update(generated_at=(NOW + timedelta(days=1)).isoformat()),
                    lambda s: s.update(schema="other"), lambda s: s.update(tests={}),
                    lambda s: s["tests"].append(copy.deepcopy(s["tests"][0]))]
         row_changes = [{"observations": 4, "passes": 2, "failures": 2}, {"flips": 1},
-                       {"flips": 2, "observations": 20, "passes": 16}, {"observations": True},
+                       {"flips": 2, "observations": 40, "passes": 36}, {"observations": True},
                        {"passes": 0}, {"failures": 0}, {"failure_signatures": FAIL},
                        {"failures": 1, "passes": 9}, {"last_observed_at": None},
                        {"last_observed_at": (NOW - timedelta(days=3)).isoformat()},
@@ -212,6 +245,29 @@ class QuarantineEvidence(unittest.TestCase):
             change(snapshot)
             with self.subTest(snapshot=snapshot):
                 self.assertTrue(reds.classify(HEAD, SUMMARY, JOB, flake_state=snapshot, workflow=WORKFLOW).own)
+
+    def test_rerun_flake_quarantine_waives_a_young_test_with_its_signature_only(self):
+        # hq#48506: a test that failed, then passed on a rerun of the same commit, on 2+ commits in 7 days is
+        # quarantined by the producer before it has TAP_MIN_OBSERVATIONS base samples.
+        snapshot = state()
+        row = snapshot["tests"][0]
+        row.update(observations=1, passes=1, failures=0, flips=0, flip_rate=0, rerun_flips=2)
+        result = reds.classify(HEAD, SUMMARY, JOB, flake_state=snapshot, workflow=WORKFLOW)
+        self.assertFalse(result.own, result.reasons)
+        self.assertIn("rerun flake on 2 commits", result.shared[0])
+        self.assertIn(ISSUE, result.shared[0])
+        self.assertTrue(reds.classify(HEAD.replace("ready == true", "saved == true"), SUMMARY, JOB,
+                                      flake_state=snapshot, workflow=WORKFLOW).own)
+        for change in [{"rerun_flips": 1}, {"rerun_flips": True}, {"rerun_flips": "2"},
+                       {"rerun_flips": reds.TAP_MAX_RERUN_FLIPS + 1}, {"passes": 3}, {"quarantine": None},
+                       {"failure_signatures": []},
+                       {"last_observed_at": (NOW - timedelta(days=3)).isoformat()},
+                       {"quarantine": {"issue": ISSUE, "until": (NOW - timedelta(seconds=1)).isoformat(),
+                                       "signatures": row["quarantine"]["signatures"]}}]:
+            changed = copy.deepcopy(snapshot)
+            changed["tests"][0].update(change)
+            with self.subTest(change=change):
+                self.assertTrue(reds.classify(HEAD, SUMMARY, JOB, flake_state=changed, workflow=WORKFLOW).own)
 
     def test_crash_cut_short_or_missing_diagnostic_never_gets_quarantine(self):
         for head in [HEAD + "\nerror: exited with unexpected signal code 6",
@@ -278,10 +334,29 @@ class RequiredWebVerdict(unittest.TestCase):
                     self.assertEqual(checked.returncode, expected, checked.stdout + checked.stderr)
 
 
+BUILD = "Build package and tests"
+
+
 class BaseRedConsumer(unittest.TestCase):
-    def fake(self):
+    """The head job's log is framed like a real one (base.framed_steps and base.framed_log: "Set up job", a STEP_START
+    line per step, "Complete job"): quarantined_only reads the failed step's lines by the log's step order
+    (step_owners), never by a step's name or its whole-second times alone."""
+
+    STEPS = [(BUILD, "success", 3, 9), (base.TEST_STEP, "failure", 10, 20)]
+
+    def lines(self, test_lines, build_lines=(), extra=()):
+        return [(BUILD, 3, "##[group]Run swift build --build-tests"), *((BUILD, 8, line) for line in build_lines),
+                (base.TEST_STEP, 10, f"##[group]{base.TEST_STEP}"),
+                *((base.TEST_STEP, 19, line) for line in test_lines),
+                (base.TEST_STEP, 19.5, "##[error]Process completed with exit code 1."), *extra]
+
+    def frame(self, github, lines, steps=None, columns=True):
+        github.jobs[1]["steps"] = base.framed_steps(steps or self.STEPS)
+        github.logs[1] = base.framed_log(lines, JOB, columns=columns)
+
+    def fake(self, columns=True):
         github = base.FakeGitHub()
-        github.logs[1] = base.log(JOB, base.TEST_STEP, *HEAD.splitlines())
+        self.frame(github, self.lines(HEAD.splitlines()), columns=columns)
         github.logs[2] = SUMMARY
         github.jobs[2]["conclusion"] = "success"
         original = github.json
@@ -302,65 +377,90 @@ class BaseRedConsumer(unittest.TestCase):
         for extra in ["step", "error"]:
             github = self.fake()
             if extra == "step":
-                github.jobs[1]["steps"].append({"name": "Compile", "status": "completed", "conclusion": "failure"})
+                self.frame(github, self.lines(HEAD.splitlines(), extra=[
+                    ("Compile", 21, "##[group]Run swift build"), ("Compile", 22, "error: missing symbol"),
+                    ("Compile", 22, "##[error]Process completed with exit code 1.")]),
+                    self.STEPS + [("Compile", "failure", 21, 23)])
             else:
-                github.logs[1] += "\n##[error]unrelated compile error: missing symbol"
+                self.frame(github, self.lines(HEAD.splitlines() + ["##[error]unrelated compile error: missing symbol"]))
             with self.subTest(extra=extra), self.assertRaises(excuse.Refused):
                 excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github, flake_state=state())
 
     def test_bun_diagnostic_is_covered_but_another_error_is_not(self):
-        text = "\n".join(["bun test v1.3.0", "test/a.test.ts:", "error: Expected ready",
-                           "(fail) first [1ms]", "0 pass", "1 fail"])
-        snapshot = state(text)
+        text = ["bun test v1.3.0", "test/a.test.ts:", "error: Expected ready", "(fail) first [1ms]", "0 pass", "1 fail"]
+        snapshot = state("\n".join(text))
         github = self.fake()
-        github.logs[1] = base.log(JOB, base.TEST_STEP, *text.splitlines())
+        self.frame(github, self.lines(text))
         self.assertIn(ISSUE, excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github,
                                         flake_state=snapshot)[0])
-        github.logs[1] += "\nerror: Failed to compile another package"
+        self.frame(github, self.lines(text + ["error: Failed to compile another package"]))
         with self.assertRaises(excuse.Refused):
             excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github, flake_state=snapshot)
 
     def test_every_failed_step_needs_its_own_named_quarantine_evidence(self):
-        for other in ["second step", "passed step", "unlabelled"]:
+        for other in ["second step", "passed step", "unframed"]:
             github = self.fake()
             if other == "second step":
-                github.jobs[1]["steps"].append({"name": "Other tests", "conclusion": "failure"})
-                github.logs[1] += "\n" + base.log(JOB, "Other tests", "##[error]Process completed with exit code 1.")
+                self.frame(github, self.lines(HEAD.splitlines(), extra=[
+                    ("Other tests", 21, "##[group]Run swift test --filter Other"),
+                    ("Other tests", 22, "##[error]Process completed with exit code 1.")]),
+                    self.STEPS + [("Other tests", "failure", 21, 23)])
             elif other == "passed step":
-                github.logs[1] = base.log(JOB, "Passed tests", *HEAD.splitlines())
-                github.logs[1] += "\n" + base.log(JOB, base.TEST_STEP, "##[error]Process completed with exit code 1.")
+                self.frame(github, self.lines([], build_lines=HEAD.splitlines()))
             else:
                 github.logs[1] = HEAD
             with self.subTest(other=other), self.assertRaises(excuse.Refused):
                 excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github, flake_state=state())
 
-    def test_raw_actions_job_logs_use_unambiguous_recorded_step_times(self):
-        def timed():
-            github = self.fake()
-            for step, (start, end) in zip(github.jobs[1]["steps"], [(0, 5), (5, 30), (31, 45)]):
-                step.update(started_at=f"2026-10-07T02:10:{start:02}Z",
-                            completed_at=f"2026-10-07T02:10:{end:02}Z")
-            github.logs[1] = "\n".join("2026-10-07T02:10:37.8032610Z " + line for line in HEAD.splitlines())
-            return github
-        github = timed()
-        self.assertIn(ISSUE, excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github,
+    def test_raw_actions_job_logs_place_lines_by_the_logs_step_order(self):
+        # The job-log endpoint has stamps and no step column.
+        self.assertIn(ISSUE, excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], self.fake(columns=False),
                                         flake_state=state())[0])
-        for change in ["other failed step", "passed step", "boundary second", "missing time", "duplicate name"]:
-            github = timed()
-            steps = github.jobs[1]["steps"]
-            if change == "other failed step":
-                steps.append({"name": "Other tests", "conclusion": "failure",
-                              "started_at": "2026-10-07T02:10:46Z", "completed_at": "2026-10-07T02:10:50Z"})
-                github.logs[1] += "\n2026-10-07T02:10:49Z ##[error]Process completed with exit code 1."
-            elif change == "passed step":
-                github.logs[1] = github.logs[1].replace("02:10:37.", "02:10:20.")
-            elif change == "boundary second":
-                steps[1]["completed_at"] = "2026-10-07T02:10:37Z"
-                steps[2]["started_at"] = "2026-10-07T02:10:37Z"
-            elif change == "missing time":
-                del steps[1]["completed_at"]
-            else:
-                steps[1]["name"] = steps[2]["name"]
+        tests = "Package tests"
+        excused = {
+            # The test step starts the second after the build step ends: its lines are its own.
+            "next second": (self.lines(HEAD.splitlines()), [(BUILD, "success", 3, 9),
+                                                            (base.TEST_STEP, "failure", 10, 20)]),
+            # Two steps share a name; the failing one printed the quarantined failure.
+            "duplicate name": ([(tests, 3, "##[group]Run swift test --filter Smoke"), (tests, 4, SUMMARY),
+                                (tests, 10, "##[group]Run swift test"), *((tests, 19, line) for line in HEAD.splitlines()),
+                                (tests, 19.5, "##[error]Process completed with exit code 1.")],
+                               [(tests, "success", 3, 9), (tests, "failure", 10, 20)]),
+        }
+        for change, (lines, steps) in excused.items():
+            github = self.fake(columns=False)
+            self.frame(github, lines, steps, columns=False)
+            with self.subTest(change=change):
+                self.assertIn(ISSUE, excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github,
+                                                flake_state=state())[0])
+        refused = {
+            "other failed step": (self.lines(HEAD.splitlines(), extra=[
+                ("Other tests", 21, "##[group]Run swift test --filter Other"),
+                ("Other tests", 22, "##[error]Process completed with exit code 1.")]),
+                self.STEPS + [("Other tests", "failure", 21, 23)]),
+            "passed step": (self.lines([], build_lines=HEAD.splitlines()), self.STEPS),
+            # The passing step printed the quarantined failure in the second the failing step starts.
+            "passed step, boundary second": ([(BUILD, 3, "##[group]Run swift build --build-tests"),
+                                              *((BUILD, 10.1, line) for line in HEAD.splitlines()),
+                                              (base.TEST_STEP, 10.4, f"##[group]{base.TEST_STEP}"),
+                                              (base.TEST_STEP, 19.5, "##[error]Process completed with exit code 1.")],
+                                             [(BUILD, "success", 3, 10), (base.TEST_STEP, "failure", 10, 20)]),
+            # Two steps share a name; the passing one printed it and the failing one names no test.
+            "duplicate name, passing one": ([(tests, 3, "##[group]Run swift test --filter Smoke"),
+                                             *((tests, 4, line) for line in HEAD.splitlines()),
+                                             (tests, 10, "##[group]Run swift test"),
+                                             (tests, 19.5, "##[error]Process completed with exit code 1.")],
+                                            [(tests, "success", 3, 9), (tests, "failure", 10, 20)]),
+            "missing time": (self.lines(HEAD.splitlines()), None),
+            # The test step starts in the second the build step ends: its header could be either step's.
+            "boundary second": (self.lines(HEAD.splitlines()), [(BUILD, "success", 3, 10),
+                                                                (base.TEST_STEP, "failure", 10, 20)]),
+        }
+        for change, (lines, steps) in refused.items():
+            github = self.fake(columns=False)
+            self.frame(github, lines, steps, columns=False)
+            if change == "missing time":
+                del github.jobs[1]["steps"][2]["completed_at"]
             with self.subTest(change=change), self.assertRaises(excuse.Refused):
                 excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github, flake_state=state())
 
@@ -373,6 +473,90 @@ class BaseRedConsumer(unittest.TestCase):
         audit = excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github, flake_state=state())
         self.assertIn(ISSUE, audit[0])
 
+
+
+# Two real attempts of `rust workspaces / cmux-next-ios/rust` at one commit (cmux run 43865211609, head 518a78fa,
+# 2026-11-16), trimmed to the run step's echo and its cargo test group: attempt 1 failed
+# wireguard_bitrate_adapts_to_a_capped_link (its panic message is the ten measured bitrates, different every run);
+# attempt 2 passed it and failed browser_video_rides_the_media_session_beside_wireguard. A Rust test seen both
+# passing and failing at one commit is a flake the base-health reconciler can measure, and it can only quarantine
+# one whose failure has a diagnostic: before cargo panic sites were signatures, it had none (hq#12066).
+FIXTURES = ROOT / "tests/fixtures/test_reds"
+RUST_FAIL = (FIXTURES / "rust-workspaces-media-fail-job-133292315169.log").read_text()
+RUST_PASS = (FIXTURES / "rust-workspaces-media-pass-job-133344008558.log").read_text()
+RUST_JOB, RUST_WORKFLOW = "cmux-next-ios/rust", "rust workspaces"
+RUST_TEST = "wireguard_bitrate_adapts_to_a_capped_link"
+RUST_SITE = "panicked at crates/cmux-mobile-link/tests/media.rs:307:5"
+RUST_STEP = "cargo clippy --all-targets and cargo test"
+
+
+def rust_state(signature=RUST_SITE):
+    return {"schema": "tap-tests/v1", "generated_at": NOW.isoformat(), "tests": [
+        {"workflow": RUST_WORKFLOW, "job": RUST_JOB, "test": RUST_TEST, "observations": 10,
+         "last_observed_at": NOW.isoformat(), "passes": 6, "failures": 4, "flips": 4, "flip_rate": 4 / 9,
+         "failure_signatures": [signature],
+         "quarantine": {"issue": ISSUE, "until": (NOW + timedelta(days=1)).isoformat(), "signatures": [signature]}}]}
+
+
+class RustWorkspaceFlakes(unittest.TestCase):
+    def outcome(self, log, test=RUST_TEST):
+        return next(row for row in reds.observations(log) if row["test"] == test)
+
+    def test_one_commit_shows_the_test_passing_and_failing_with_its_panic_site(self):
+        self.assertEqual(self.outcome(RUST_FAIL), {"test": RUST_TEST, "outcome": "fail", "signature": RUST_SITE})
+        self.assertEqual(self.outcome(RUST_PASS), {"test": RUST_TEST, "outcome": "pass", "signature": ""})
+        self.assertEqual(self.outcome(RUST_PASS, "browser_video_rides_the_media_session_beside_wireguard"),
+                         {"test": "browser_video_rides_the_media_session_beside_wireguard", "outcome": "fail",
+                          "signature": "panicked at crates/cmux-mobile-link-ffi/tests/browser.rs:43:9"})
+
+    def test_the_site_not_the_run_time_message_or_thread_id_is_the_signature(self):
+        other_run = RUST_FAIL.replace("1626101", "1700000").replace("(13073)", "(4242)")
+        self.assertEqual(self.outcome(other_run)["signature"], RUST_SITE)
+        older_rust = RUST_FAIL.replace(
+            "thread 'wireguard_bitrate_adapts_to_a_capped_link' (13073) panicked at crates/cmux-mobile-link/tests/"
+            "media.rs:307:5:",
+            "thread 'wireguard_bitrate_adapts_to_a_capped_link' panicked at 'bitrates', "
+            "crates/cmux-mobile-link/tests/media.rs:307:5")
+        self.assertEqual(self.outcome(older_rust)["signature"], RUST_SITE)
+
+    def test_a_quarantined_rust_flake_is_excused_by_name_and_site_only(self):
+        known = reds.flaky_failures(RUST_FAIL, RUST_JOB, RUST_WORKFLOW, rust_state())
+        self.assertEqual(list(known), [RUST_TEST])
+        self.assertIn(ISSUE, known[RUST_TEST])
+        self.assertFalse(reds.classify(RUST_FAIL, RUST_PASS, RUST_JOB, flake_state=rust_state(),
+                                       workflow=RUST_WORKFLOW).own)
+        # Another assertion of the same test, another workflow, or no quarantine: still the head's own red.
+        moved = RUST_FAIL.replace("media.rs:307:5", "media.rs:280:5")
+        self.assertTrue(reds.classify(moved, RUST_PASS, RUST_JOB, flake_state=rust_state(),
+                                      workflow=RUST_WORKFLOW).own)
+        self.assertFalse(reds.flaky_failures(RUST_FAIL, RUST_JOB, "cmux-next", rust_state()))
+        self.assertTrue(reds.classify(RUST_FAIL, RUST_PASS, RUST_JOB).own)
+
+    def test_base_red_excuse_bridges_a_green_base_run_for_a_quarantined_rust_flake(self):
+        body = [line for line in reds.log_lines(RUST_FAIL) if line]
+        start = next(n for n, line in enumerate(body) if line.startswith("##[group]") and "cargo test" in line)
+        lines = [(RUST_STEP, 3, line) for line in body[:start]] + [(RUST_STEP, 19, line) for line in body[start:]]
+        github = base.FakeGitHub()
+        github.jobs[1]["name"] = RUST_JOB
+        github.jobs[1]["steps"] = base.framed_steps([(RUST_STEP, "failure", 3, 20)])
+        github.logs[1] = base.framed_log(lines, RUST_JOB)
+        github.logs[2] = RUST_PASS
+        github.jobs[2]["name"] = RUST_JOB
+        github.jobs[2]["conclusion"] = "success"
+        original = github.json
+
+        def read(route, **kwargs):
+            result = original(route, **kwargs)
+            if route.endswith("/actions/runs/10"):
+                result["name"] = RUST_WORKFLOW
+            return result
+        github.json = read
+        audit = excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github, flake_state=rust_state())
+        self.assertIn("quarantined base flakes", audit[0])
+        self.assertIn(RUST_TEST, audit[0])
+        with self.assertRaises(excuse.Refused):
+            excuse.judge(base.REPO, "feat-cmux-next", base.HEAD, [10], github,
+                         flake_state=rust_state("panicked at crates/cmux-mobile-link/tests/media.rs:1:1"))
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,7 @@
 // l10n-allow-file: test fixture prompts, answers and tool titles, not shipped UI.
+// cmux-web-test-timeout: 480
+// 480: ten clicks per kind in both engines took 238 s alone on the Linux pool (fleet run 42785525927);
+// the default 120 s killed it on every feat-cmux-next push (67 of 67), so it checked nothing.
 // Every toggle in the transcript is a round trip: open then close puts the view back where it was,
 // however often the reader does it (Leo, 2026-11-08: "the more I click this, the more the thing
 // gradually goes down ... it's not an— what is it? idempotent action ... there's the drift, right?
@@ -16,28 +19,33 @@
 // before the first, within a pixel. (A toggle that starts open, the latest run, is shut first: a
 // close at the latest row pins the bottom and moves the rows above once, by design.)
 //
+// In the running-turn case the "Ran 2 commands" kind tests the `runs` arm of live-turn-work, not the
+// shipped `line` arm: that line is a finished run of a turn that still runs, which only `runs` draws
+// (support/liveTurnRuns.ts). The other kinds and cases take the shipped arms.
+//
 // Real Chromium and WebKit from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
-import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
-import { chromium, webkit, type Browser, type Page } from "playwright";
+import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { pinLiveTurnRuns } from "./support/liveTurnRuns";
 import { installPaintedFrames } from "./support/paintedFrames";
-import { requireBrowserLane } from "./support/requireBrowserLane";
+import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 
 await requireBrowserLane("transcript-toggle-round-trip-browser.test.ts", async () => {
   setDefaultTimeout(300_000);
-  try {
-    await (await chromium.launch({ headless: true })).close();
-  } catch {
-    console.warn("transcript-toggle-round-trip-browser: skipping (run `bunx playwright install chromium`)");
-    describe.skip("a toggle is a round trip", () => test("chromium", () => {}));
-    return;
-  }
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
   // Both engines: the pane draws in WebKit; Chromium is the other engine CI runs.
-  const engines = { chromium, webkit } as const;
+  // Each engine is probed first: one that cannot launch here (the fleet pool has no WebKit host
+  // libraries) skips its cases; GitHub Actions still fails the file (probeEngineOrSkip).
+  const allEngines = { chromium, webkit } as const;
+  const engines: Partial<Record<keyof typeof allEngines, BrowserType>> = {};
+  for (const name of Object.keys(allEngines) as (keyof typeof allEngines)[])
+    if (await probeEngineOrSkip("transcript-toggle-round-trip-browser.test.ts", name, allEngines[name]))
+      engines[name] = allEngines[name];
+  if (Object.keys(engines).length === 0) return;
   const browsers: Partial<Record<keyof typeof engines, Browser>> = {};
   beforeAll(async () => {
     vite = await createServer({
@@ -49,7 +57,7 @@ await requireBrowserLane("transcript-toggle-round-trip-browser.test.ts", async (
     await vite.listen();
     await warmViteServer(vite, "/test/browser/transcript-follow.html");
     for (const name of Object.keys(engines) as (keyof typeof engines)[])
-      browsers[name] = await engines[name].launch({ headless: true });
+      browsers[name] = await engines[name]!.launch({ headless: true });
   });
   afterAll(async () => {
     for (const each of Object.values(browsers)) await each?.close();
@@ -76,10 +84,12 @@ await requireBrowserLane("transcript-toggle-round-trip-browser.test.ts", async (
     ).join("\n\n");
   const output = (lines: number) =>
     Array.from({ length: lines }, (_, index) => `line ${index + 1}: the keeper trimmed the wick`).join("\n");
+  // A call that opens to its output: a search (a read is a plain row that does not open since
+  // 2026-11-17, readPath.ts). Its title keeps the id, which the cases match.
   const read = (id: string, lines = 30) => ({
     kind: "tool",
     text: "",
-    tool: { id, title: `Read src/${id}.ts`, kind: "read", status: "completed", output: output(lines) },
+    tool: { id, title: `Search src/${id}.ts`, kind: "search", status: "completed", output: output(lines) },
   });
   const execute = (id: string, command: string) => ({
     kind: "tool",
@@ -199,7 +209,7 @@ await requireBrowserLane("transcript-toggle-round-trip-browser.test.ts", async (
           });
         }),
     );
-  const open = async (browser: Browser, arms?: Record<string, string>) => {
+  const open = async (browser: Browser, arms?: Record<string, string>, liveRuns = false) => {
     const { port } = vite!.httpServer!.address() as { port: number };
     // Tall enough that each kind, opened, stays in the view: a toggle pushed out of it needs a scroll,
     // and a round trip here is clicks with no scroll between.
@@ -210,6 +220,7 @@ await requireBrowserLane("transcript-toggle-round-trip-browser.test.ts", async (
       await page.addInitScript((pinned) => {
         (window as unknown as { cmuxExperiments: Record<string, string> }).cmuxExperiments = pinned;
       }, arms);
+    if (liveRuns) await pinLiveTurnRuns(page);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.goto(`http://127.0.0.1:${port}/test/browser/transcript-follow.html`);
     await page.waitForFunction(() => "__showRows" in window);
@@ -432,7 +443,7 @@ await requireBrowserLane("transcript-toggle-round-trip-browser.test.ts", async (
         },
       ];
       for (const kind of liveCases) {
-        const page = await open(browsers[name]!);
+        const page = await open(browsers[name]!, undefined, kind.row === "run-b");
         await page.evaluate(() => (window as unknown as { __touchDock(queued: boolean): void }).__touchDock(false));
         let extra = 0;
         await page.evaluate(

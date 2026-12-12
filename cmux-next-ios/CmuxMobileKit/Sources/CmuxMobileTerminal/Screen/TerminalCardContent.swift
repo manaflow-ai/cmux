@@ -33,6 +33,17 @@ public enum TerminalCardContent: Equatable, Sendable {
         return hasSnapshot ? .savedFrame : .placeholder
     }
 
+    /// A frozen preview's choice (the quick slide's dock): the page's own frame wherever there is
+    /// one, over the Mac's screen as text; a started page that is connecting shows its frame too.
+    /// Without a frame, the same choice as the grid's.
+    public func preferringFrame(hasSnapshot: Bool, started: Bool) -> Self {
+        guard hasSnapshot else { return self }
+        switch self {
+        case .screenText, .connecting: return started ? .snapshot : .savedFrame
+        case .snapshot, .savedFrame, .placeholder: return self == .placeholder ? (started ? .snapshot : .savedFrame) : self
+        }
+    }
+
     /// Whether the card stands for the terminal's screen now.
     public var isCurrent: Bool {
         switch self {
@@ -97,20 +108,28 @@ public struct TerminalCardScreenRefresh: Sendable {
 /// Which grid cards to refresh while the grid is visible (full verify
 /// 2026-10-19 D6, T-TABS-01: the active card was a snapshot taken once, when
 /// the grid opened, and stayed at row 78 while the Mac went to 201). Every
-/// `tick` while the grid shows and is not scrolling (a card that changes in
-/// a scroll frame makes that frame late):
+/// `tick` while the grid shows, the app is in the foreground and the grid is
+/// not scrolling (a card that changes in a scroll frame makes that frame late):
 /// - a page that can be captured (in a window: the active tab's) and drew
 ///   output since its card was taken is captured again, at most every
 ///   `snapshotInterval`;
 /// - any other terminal (a warm tab whose page is off screen, or one not
-///   opened in this launch) reads the Mac's screen, at most every
-///   `screenTextInterval`.
-/// So a streaming card is at most about a second old (T-TABS-01: ≤ 1 s).
+///   opened in this launch) that the Mac said drew output since its last read
+///   (`macOutput`, the daemon's `surface-output`) reads the Mac's screen, at
+///   most every `screenTextInterval`.
+/// So a streaming card is at most about a second old (T-TABS-01: ≤ 1 s), and
+/// a grid whose terminals are quiet asks the Mac nothing and does not tick
+/// (`wantsTicks`): ticks run only until the Mac's output has been quiet for
+/// `quietAfter` (Leo 2026-11-14: an idle grid of 8 terminals read 480 screens
+/// a minute, in the background too).
 public struct TerminalCardLiveRefresh: Sendable {
     public static let tick: Duration = .milliseconds(250)
     public static let tickSeconds: Double = 0.25
     public static let snapshotInterval: Double = 0.5
     public static let screenTextInterval: Double = 1
+    /// Ticks keep running this long after the Mac's last output: enough for
+    /// the page to draw it and for a throttled read to come due.
+    public static let quietAfter: Double = 1.5
 
     public enum Action: Equatable, Sendable {
         case snapshot(String)
@@ -136,8 +155,14 @@ public struct TerminalCardLiveRefresh: Sendable {
 
     public private(set) var isVisible = false
     public private(set) var isScrolling = false
+    /// The app is in the foreground (false: the scene went to the
+    /// background, while the grid's view still counts as visible).
+    public private(set) var isAppActive = true
     private var lastSnapshot: [String: Double] = [:]
     private var lastText: [String: Double] = [:]
+    /// Terminals the Mac said drew output since their last screen read.
+    private var changed: Set<String> = []
+    private var awakeUntil: Double = 0
 
     public init() {}
 
@@ -147,17 +172,51 @@ public struct TerminalCardLiveRefresh: Sendable {
         isVisible = visible
         lastSnapshot = [:]
         lastText = [:]
-        if visible { opened = now }
+        if visible { opened = now; wakeIfPending(now) }
     }
     private var opened: Double = 0
 
-    public mutating func setScrolling(_ scrolling: Bool) {
+    public mutating func setScrolling(_ scrolling: Bool, now: Double = 0) {
         isScrolling = scrolling
+        if !scrolling { wakeIfPending(now) }
+    }
+
+    public mutating func setAppActive(_ active: Bool, now: Double) {
+        isAppActive = active
+        if active { wakeIfPending(now) }
+    }
+
+    /// The Mac said terminal `id` drew output: its card is read again when
+    /// due, and the grid ticks until the output has been quiet for `quietAfter`.
+    public mutating func macOutput(_ id: String, now: Double) {
+        changed.insert(id)
+        awakeUntil = max(awakeUntil, now + Self.quietAfter)
+    }
+
+    /// A read of `id`'s screen was asked for (any path): output before it is in its reply.
+    public mutating func reading(_ id: String) {
+        changed.remove(id)
+    }
+
+    /// `id`'s read could not start (one is still out, the page is not
+    /// attached yet) or brought nothing: it is read again, and the grid keeps
+    /// ticking until it is.
+    public mutating func readAgain(_ id: String, now: Double) {
+        macOutput(id, now: now)
+    }
+
+    /// Whether the grid's tick should run (or keep running).
+    public func wantsTicks(now: Double) -> Bool {
+        isVisible && isAppActive && now < awakeUntil
+    }
+
+    private mutating func wakeIfPending(_ now: Double) {
+        if !changed.isEmpty { awakeUntil = max(awakeUntil, now + Self.quietAfter) }
     }
 
     /// The refreshes due now, in `tabs` order.
     public mutating func due(_ tabs: [Tab], now: Double) -> [Action] {
-        guard isVisible, !isScrolling else { return [] }
+        guard isVisible, isAppActive, !isScrolling else { return [] }
         var actions: [Action] = []
         for tab in tabs {
             if tab.pageStarted, tab.capturable {
@@ -165,7 +224,8 @@ public struct TerminalCardLiveRefresh: Sendable {
                 lastSnapshot[tab.id] = now
                 actions.append(.snapshot(tab.id))
             } else {
-                guard now - (lastText[tab.id] ?? opened) >= Self.screenTextInterval else { continue }
+                guard changed.contains(tab.id), now - (lastText[tab.id] ?? opened) >= Self.screenTextInterval else { continue }
+                changed.remove(tab.id)
                 lastText[tab.id] = now
                 actions.append(.screenText(tab.id))
             }
@@ -176,28 +236,36 @@ public struct TerminalCardLiveRefresh: Sendable {
 
 /// Where a terminal card's snapshot sits in its page-sized card view.
 /// TabsKit lays a card out at page size, top-aligned, and shows only the
-/// top `width * 249.3 / 177` points (its card aspect, `OverviewLayout`);
+/// top `width * aspect` points (its card aspect, `tabsKitCardAspect`);
 /// the snapshot moves up so its bottom, the newest rows and the prompt, is
 /// the card's bottom edge (VERIFY-round5 V5-6; the kit's hook for this is
 /// UPSTREAM-REQUESTS U4).
 public struct TerminalCardCrop: Equatable, Sendable {
+    /// TabsKit's card on iPhone (Safari's, 249.3 / 177); a regular width and height gives the page's own.
     public static let cardAspect: CGFloat = 249.3 / 177.0
     public var width: CGFloat
     public var imageHeight: CGFloat
     /// The blank band at the image's bottom (the page's toolbar inset, under
     /// the composer), left below the card's edge.
     public var bottomTrim: CGFloat
+    /// The card's height over its width (`tabsKitCardAspect`).
+    public var aspect: CGFloat
 
-    public init(width: CGFloat, imageHeight: CGFloat, bottomTrim: CGFloat = 0) {
+    public init(width: CGFloat, imageHeight: CGFloat, bottomTrim: CGFloat = 0, aspect: CGFloat = Self.cardAspect) {
         self.width = width
         self.imageHeight = imageHeight
         self.bottomTrim = bottomTrim
+        self.aspect = aspect
     }
 
     /// The part of the card view TabsKit shows.
-    public var visibleHeight: CGFloat { width * Self.cardAspect }
+    public var visibleHeight: CGFloat { width * aspect }
     /// The image's top in the card view (0 or negative).
     public var imageTop: CGFloat { min(0, visibleHeight - (imageHeight - max(0, bottomTrim))) }
+
+    /// Where the page's frame goes: the grid card's crop (`imageTop`), or at the top as the page
+    /// shows it (`asPage`: the quick slide's frozen preview, laid out at the page's size).
+    public static func top(_ crop: TerminalCardCrop, asPage: Bool) -> CGFloat { asPage ? 0 : crop.imageTop }
 }
 
 /// When the page's frame is saved for the next cold launch after output is
@@ -226,7 +294,7 @@ public enum TerminalFrameSaveSchedule {
 }
 
 /// The Mac's screen text on a card (qa11 card-a-grid): TabsKit shows only the
-/// top `width * cardAspect` points of the page-sized card view, so a full
+/// top `width * aspect` points of the page-sized card view, so a full
 /// screen drawn from its top lost its last rows and the prompt. The card
 /// shows the last rows that fit (trailing blank rows are the empty screen
 /// below the prompt); a short screen stays at the top like the page.

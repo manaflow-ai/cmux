@@ -76,6 +76,10 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
     public var scrollAreas: [SplitID: ScrollAreaGeometry] = [:]
     public var scrollAreaOfPane: [PaneID: SplitID] = [:]
     public var scrollAreaOfSplit: [SplitID: SplitID] = [:]
+    /// The screen's floating panes, back to front (`placingFloating`): each has its pane frame in `panes` (view
+    /// coordinates, never scrolled, so it is one of `fixedPanes`) and its card, which holds the pane, here.
+    public var floating: [PaneID] = []
+    public var floatingCards: [PaneID: CGRect] = [:]
 
     public static func compute(_ layout: ScreenLayout, viewport: CGSize, style: LayoutStyle, scale: CGFloat = 2) -> ScreenGeometry {
         switch layout {
@@ -92,18 +96,19 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
                 return prototype
             }
             let gap = style.stripGap
+            let outerGap = style.stripOuterGap
             let parts = DockStripGeometry.docks(all)
             func minimum(_ column: LayoutColumn) -> CGFloat { column.minimumSize(style: style).width }
             func minimumHeight(_ column: LayoutColumn) -> CGFloat { column.minimumSize(style: style).height }
             let placement = DockStripGeometry.place(
                 left: parts.left.map { ($0, minimum($0)) }, right: parts.right.map { ($0, minimum($0)) },
                 top: parts.top.map { ($0, minimumHeight($0)) }, bottom: parts.bottom.map { ($0, minimumHeight($0)) },
-                viewport: viewport, gap: gap, orientation: style.frameOrientation, scale: scale
+                viewport: viewport, gap: gap, outerGap: outerGap, orientation: style.frameOrientation, scale: scale
             )
             let columns = parts.scrolling
             let stripViewport = CGSize(width: placement.stripWidth, height: placement.stripHeight)
-            var strip = ColumnStripGeometry.frames(widths: columns.map(\.width), viewport: stripViewport, gap: gap, scale: scale,
-                                                   minimumWidths: columns.map(minimum))
+            var strip = ColumnStripGeometry.frames(widths: columns.map(\.width), viewport: stripViewport, gap: gap, outerGap: outerGap,
+                                                   scale: scale, minimumWidths: columns.map(minimum))
             if placement.leadingInset > 0 || placement.trailingInset > 0 || placement.stripMinY > 0 {
                 strip.frames = strip.frames.map { $0.offsetBy(dx: placement.leadingInset, dy: placement.stripMinY) }
                 strip.contentWidth += placement.leadingInset + placement.trailingInset
@@ -119,7 +124,7 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
             let stripY = placement.stripMinY, stripH = placement.stripHeight
             let edgeHit = style.columnEdgeHitThickness
             let dropWidth = max(gap, style.newColumnDropWidth)
-            let firstGapMid = (strip.frames.first?.minX ?? gap) - gap / 2
+            let firstGapMid = (strip.frames.first?.minX ?? outerGap) - outerGap / 2
             geometry.gapZones.append(ColumnGapZone(after: nil, frame: CGRect(x: firstGapMid - dropWidth / 2, y: stripY, width: dropWidth, height: stripH)))
             for (column, frame) in zip(columns, strip.frames) {
                 geometry.columns[column.id] = frame
@@ -137,7 +142,7 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
                 geometry.gapZones.append(ColumnGapZone(after: column.id, frame: CGRect(x: gapMid - dropWidth / 2, y: stripY, width: dropWidth, height: stripH)))
             }
             geometry.snapOffsets = ColumnStripGeometry.snapOffsets(frames: strip.frames, contentWidth: strip.contentWidth,
-                                                                   viewportWidth: placement.stripWidth, gap: gap)
+                                                                   viewportWidth: placement.stripWidth, gap: gap, outerGap: outerGap)
             for entry in placement.dock {
                 guard let column = all.first(where: { $0.id == entry.column }) else { continue }
                 geometry.addDock(column, frame: entry, style: style, scale: scale)
@@ -188,9 +193,10 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
     /// scroll (O3).
     mutating func layoutContent(of column: LayoutColumn, in frame: CGRect, style: LayoutStyle, scale: CGFloat) -> SplitLayoutResult {
         guard column.hasRows else { return layoutTree(column.root, in: frame, style: style, scale: scale) }
+        let rowGap = style.shellIslands ? 0 : style.stripGap
         let stack = RowStackGeometry.compute(column: column.id, rows: column.rows,
                                              minimumHeights: column.rows.map { SplitGeometry.minimumSize(of: $0.root, style: style).height },
-                                             in: frame, gap: style.stripGap, fits: !style.rowsEnabled, scale: scale)
+                                             in: frame, gap: rowGap, fits: !style.rowsEnabled, scale: scale)
         rowStacks[column.id] = stack
         rowEdges.append(contentsOf: stack.edges(lineThickness: style.dividerThickness, hitThickness: style.columnEdgeHitThickness, scale: scale))
         var result = SplitLayoutResult()
@@ -235,13 +241,28 @@ public nonisolated struct ScreenGeometry: Hashable, Sendable {
     /// True for a pane, divider or column edge that the scroll moves.
     public func scrolls(pane: PaneID) -> Bool { !fixedPanes.contains(pane) }
 
+    /// This geometry with `list` (back to front) above the tiled panes: each floating pane's card at its fractions
+    /// of the viewport and its pane inside the card. The tiled frames stay as they are.
+    public func placingFloating(_ list: [LayoutFloatingPane], scale: CGFloat) -> ScreenGeometry {
+        guard !list.isEmpty else { return self }
+        var placed = self
+        for entry in list where placed.floatingCards[entry.pane] == nil {
+            let card = entry.rect(in: viewport, scale: scale)
+            placed.floatingCards[entry.pane] = card
+            placed.floating.append(entry.pane)
+            placed.panes[entry.pane] = LayoutFloatingPane.paneRect(inCard: card)
+            placed.fixedPanes.insert(entry.pane)
+        }
+        return placed
+    }
+
     /// The view x of strip content x at scroll `offset`.
     public func viewShift(offset: CGFloat) -> CGFloat { stripMinX - offset }
 
     /// The docked column holding `pane`, if any.
     public func dockFrame(containing pane: PaneID) -> DockColumnFrame? {
         // A pane in a scroll area may sit past the dock's edge: its area's window does not.
-        guard fixedPanes.contains(pane), let rect = scrollAreaWindow(of: pane) ?? panes[pane] else { return nil }
+        guard fixedPanes.contains(pane), floatingCards[pane] == nil, let rect = scrollAreaWindow(of: pane) ?? panes[pane] else { return nil }
         return dock.first { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) }
     }
 

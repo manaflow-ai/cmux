@@ -57,13 +57,15 @@ enum TabGroupHandlers {
     /// Runs a group command with a transaction, shown at once through the
     /// store's intent log when it has an `intent`; a rejection re-pushes
     /// daemon truth into the pane's strip.
-    static func run(_ label: String, pane: PaneModel?, intent: Intent? = nil, _ ctx: AppActionContext,
-                    _ body: @escaping @Sendable (DaemonConnection, ClientTransactionID) async throws -> Void) {
+    static func run(_ label: String, pane: PaneModel?, intent: Intent? = nil, departing group: GroupID? = nil, into target: PaneModel? = nil,
+                    _ ctx: AppActionContext, _ body: @escaping @Sendable (DaemonConnection, ClientTransactionID) async throws -> Void) {
         // The pane's own machine, not the active window's daemon.
         let daemon = pane.map { ctx.services.daemon(for: $0) } ?? ctx.services.activeDaemon
         guard daemon.connection ?? ctx.refuse(MiscHandlerStrings.daemonOffline) != nil else { return }
+        let departed = group.map { TabGroupMoves.depart($0, into: target, services: ctx.services) { _ in } }
         Task {
             let ok = await daemon.runGroupCommand(label, intent: intent, body)
+            departed?(ok)
             if !ok, let pane { ctx.services.paneController(for: pane)?.resyncStrip() }
         }
     }
@@ -77,11 +79,10 @@ enum TabGroupHandlers {
             guard let (selected, pane) = ctx.actionTabs(invocation) else { return }
             let tabs = selected.filter { !$0.pinned }
             guard !tabs.isEmpty else { return ctx.refuse(RefusalStrings.pinnedCannotGroup) }
-            let name = invocation["name"]?.stringValue
-            // No color unless one is asked for (Leo 2026-10-31: "WHY DOES THIS HAVE A LINE AND COLOR").
-            let color = invocation["color"]?.stringValue ?? GroupTint.noneWire
-            let writes = TabGroupWrites(pane: pane, daemon: ctx.services.daemon(for: pane))
-            run("create-tab-group", pane: pane, ctx, writes.create(tabs, name: name, color: color))
+            guard connection(for: pane, ctx) != nil else { return }
+            TabGroupWrites.create(tabs, in: pane, invocation: invocation, daemon: ctx.services.daemon(for: pane),
+                                  onFailure: { ctx.services.paneController(for: pane)?.resyncStrip() },
+                                  onOpenEditor: { id in guard let pane = ctx.services.paneController(for: pane) else { return }; pane.syncStripFromStore(); CmuxNextTabs.TabGroupID(id.rawValue).openEditorWhenReady(in: pane.view.stripView, verticalList: pane.view.verticalList) })
             ctx.services.paneController(for: pane)?.stripModel.clearMultiSelection()
         }
         bind("tabGroup.addTab") { invocation in
@@ -111,10 +112,13 @@ enum TabGroupHandlers {
             let controller = ctx.services.paneController(for: pane)
             let workspace = ctx.services.workspaceKey(of: pane)
             guard let connection = connection(for: pane, ctx) else { return }
-            let logger = ctx.services.daemon(for: pane).logger
+            let daemon = ctx.services.daemon(for: pane)
+            let logger = daemon.logger
             Task {
                 do {
-                    let created = try await connection.newTab(in: handle, options: SpawnOptions(cwd: cwd, workspace: workspace))
+                    let target = try await daemon.store.daemonTarget(handle)
+                    let size = controller?.newTerminalSize ?? servicesSinglePaneTerminalSize(ctx.services)
+                    let created = try await connection.newTab(in: target, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace))
                     _ = try await connection.addTabs([created.surface], toGroup: group)
                     if let controller {
                         controller.selectWhenReported(surface: created.surface)
@@ -189,22 +193,13 @@ enum TabGroupHandlers {
             // focus out of the group at the press, like a browser closes the
             // selected tab immediately; otherwise the pane keeps presenting a
             // tab that is already on its way out until the tree delta lands.
-            if let controller = ctx.services.paneController(for: pane),
-               let selected = controller.stripModel.selectedID,
-               controller.stripModel.tab(selected)?.groupID == CmuxNextTabs.TabGroupID(group.rawValue) {
-                let ordered = controller.stripModel.orderedTabs
-                let surviving = ordered.filter { $0.groupID != CmuxNextTabs.TabGroupID(group.rawValue) }
-                let collapsed = Set(controller.stripModel.groups.filter(\.isCollapsed).map(\.id))
-                let hidden = Set(surviving.filter { $0.groupID.map(collapsed.contains) ?? false }.map(\.id))
-                if let next = FocusAfterClose.tab(selected: selected, old: ordered.map(\.id), surviving: surviving.map(\.id), shown: Set(surviving.map(\.id)).subtracting(hidden)) {
-                    controller.select(next)
-                }
-            }
-            let close = { run("close-tab-group", pane: pane, ctx) { c, t in _ = try await c.closeTabGroup(group, transaction: t) } }
+            if let controller = ctx.services.paneController(for: pane), let next = controller.stripModel.selectionAfterClosing(group: CmuxNextTabs.TabGroupID(group.rawValue)) { controller.state?.selection.closeRule.closeSelects(next.rawValue, in: controller.paneKey); controller.select(next) }
+            let daemon = ctx.services.daemon(for: pane), closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: ctx.services.paneController(for: pane)?.workspace?.layoutModel)
+            let close = { LayoutSizingCoordinator.closeTabGroup(group, on: daemon, closeSizing: closeSizing, coordinator: ctx.services.machines.reopenCoordinator, registry: ctx.services.registry) { ctx.services.paneController(for: pane)?.resyncStrip() } }
             guard CloseUndoToasts.isUserClose, let undo = ctx.services.closedTabs?.undoToasts else { return close() }
             // One undo toast for the group (REOPEN-CLOSED), decided before the close ends its terminals (cx-lb4al).
             let tabs = pane.tabs.filter { $0.tabGroup == group }, window = ctx.services.windows.active?.window
-            undo.decideFirst(tabs, on: ctx.services.daemon(for: pane)) { undo.expectGroup(tabs: tabs, in: pane, window: window, costly: $0); close() }
+            undo.expectGroup(tabs: tabs, in: pane, window: window, costly: undo.isCostly(tabs)); close()
         }
         bind("tabGroup.save") { invocation in
             guard let (group, pane) = group(invocation, ctx) else { return }
@@ -212,9 +207,7 @@ enum TabGroupHandlers {
         }
         bind("tabGroup.unsave") { invocation in
             guard let (group, pane) = group(invocation, ctx) else { return }
-            guard ctx.services.activeDaemon.store.savedTabGroups.contains(where: { $0.openGroup == group }) else {
-                return ctx.refuse(RefusalStrings.groupNotSaved)
-            }
+            guard ctx.services.activeDaemon.store.savedTabGroups.contains(where: { $0.openGroup == group }) else { return ctx.refuse(RefusalStrings.groupNotSaved) }
             run("unsave-tab-group", pane: pane, ctx) { c, _ in _ = try await c.unsaveTabGroup(group: group) }
         }
         bind("tabGroup.deleteSaved") { invocation in
@@ -230,10 +223,8 @@ enum TabGroupHandlers {
         }
     }
 
-    /// A saved group by saved id or by the id of its open group.
     private static func savedGroup(_ invocation: ActionInvocation, _ ctx: AppActionContext) -> SavedTabGroupModel? {
         guard let ref = invocation["group"]?.targetValue ?? ctx.refuse(RefusalStrings.groupArgumentRequired) else { return nil }
-        let saved = ctx.services.activeDaemon.store.savedTabGroups
-        return saved.first { $0.id.rawValue == ref.id || $0.openGroup?.rawValue == ref.id } ?? ctx.refuse(RefusalStrings.noSavedTabGroup(ref.id))
+        return TabGroupWrites.savedGroup(id: ref.id, in: ctx.services.activeDaemon.store) ?? ctx.refuse(RefusalStrings.noSavedTabGroup(ref.id))
     }
 }

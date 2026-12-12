@@ -8,15 +8,17 @@ import Testing
 /// justifications ... Why is the puzzle icon so ... big?"): every browser toolbar glyph has the back
 /// arrow's ink box, centered, and every surface reads the shared tokens.
 @MainActor @Suite struct TopIconFamilyTests {
-    /// The browser toolbar's glyphs: navigation, the bookmark star, the Extensions puzzle and the
-    /// pinnable buttons. Each one's ink must be the back arrow's.
+    /// The browser toolbar's glyphs: navigation, the Extensions puzzle and the pinnable buttons.
+    /// Each one's ink must match the back arrow's 14.4 keyline. The rounded bookmark star fits to
+    /// 13.0 (instead of 14.4) because rounding off the 5 sharp tips shortens its outer bounds
+    /// without shrinking its body. The omnibar sizes the rounded star by its ink height.
     private static let toolbarGlyphs: [IconName] = [
         .browserToolbarBack, .browserToolbarForward, .browserToolbarReload,
-        .browserOmniboxStar, .browserOmniboxStarActive,
         .browserToolbarExtensions, .browserToolbarExtensionsCrashed,
         .browserToolbarDownloads, .browserToolbarProfile, .browserToolbarDevtools, .browserToolbarMedia,
         .browserToolbarZoomIn, .browserToolbarZoomOut, .browserToolbarBookmarks,
     ]
+    private static let starGlyphs: [IconName] = [.browserOmniboxStar, .browserOmniboxStarActive]
 
     /// The ink of an icon's Line drawing on the 24 grid: the union of its fill layers' outlines.
     private static func ink(_ name: IconName) -> CGRect? {
@@ -36,25 +38,33 @@ import Testing
             #expect(abs(box.midX - 12) < 0.1 && abs(box.midY - 12) < 0.1,
                     "\(name.rawValue)'s ink is centered at \(box.midX), \(box.midY), not the grid's 12, 12")
         }
+        for name in Self.starGlyphs {
+            let box = try #require(Self.ink(name), "\(name.rawValue) has no Line fill")
+            #expect(abs(box.width - 13.0) < 0.1 && abs(box.height - 12.33) < 0.1,
+                    "\(name.rawValue)'s ink is \(box.size), want 13.0 by 12.33")
+            #expect(abs(box.midX - 12) < 0.1 && abs(box.midY - 12) < 0.1,
+                    "\(name.rawValue)'s ink is centered at \(box.midX), \(box.midY), not the grid's 12, 12")
+        }
     }
 
-    /// The puzzle Leo named: its ink box equals the back arrow's (it was 16 dp of Chrome's 20 against
+    /// The puzzle Leo named: its ink box equals the back arrow's keyline (it was 16 dp of Chrome's 20 against
     /// the arrow's 12, and 1 dp up and right of center).
     @Test func thePuzzleIsTheArrowsSize() throws {
         let puzzle = try #require(Self.ink(.browserToolbarExtensions))
         let back = try #require(Self.ink(.browserToolbarBack))
-        #expect(abs(puzzle.width - back.width) < 0.1 && abs(puzzle.height - back.height) < 0.1, "puzzle \(puzzle.size), back \(back.size)")
+        #expect(abs(max(puzzle.width, puzzle.height) - max(back.width, back.height)) < 0.1, "puzzle \(puzzle.size), back \(back.size)")
     }
 
-    /// One glyph side per density on the toolbar's line (20 at Compact, 22 at level 1), never wider
-    /// than its button less Helium's 4 pt insets.
+    /// One glyph side per density whose ink box is a point under the small icon (11 at Compact, 13 at level 1 and at
+    /// Default, Helium's 13 pt; Lucas 2026-11-13: the arrows were bigger than Helium's), never wider than its button.
     @Test func theGlyphSideFollowsDensity() {
-        #expect(DensityTokens.compact.toolbarGlyphSize == 20)
-        #expect(DensityTokens(id: "level1", name: "Level 1", level: 1).toolbarGlyphSize == 22)
+        let ratio = DensityTokens.toolbarGlyphInkRatio
+        #expect(abs(DensityTokens(id: "level1", name: "Level 1", level: 1).toolbarGlyphSize * ratio - 13) < 0.001)
+        #expect(abs(DensityPreset.cozy.tokens.toolbarGlyphSize - (14 / 0.9 / 0.617 * 2).rounded() / 2) < 0.001) // Helium's 14 px reload at Compact
         for preset in DensityPreset.allCases {
             let tokens = preset.tokens
-            #expect(tokens.toolbarGlyphSize == tokens.resolve(compact: 20, comfortable: 22), "\(preset)")
-            #expect(tokens.toolbarGlyphSize <= tokens.toolbarButtonSize - 4, "\(preset)")
+            #expect(abs(tokens.toolbarGlyphSize - (14 / 0.9 / 0.617 * CGFloat(preset.scaleFactor) * 2).rounded() / 2) < 0.001, "\(preset)")
+            #expect(tokens.toolbarGlyphSize <= tokens.toolbarButtonSize, "\(preset)")
         }
     }
 

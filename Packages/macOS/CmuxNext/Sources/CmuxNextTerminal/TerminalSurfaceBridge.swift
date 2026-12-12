@@ -10,6 +10,8 @@ import GhosttyNextKit
 /// still be inside `io_write_cb`.
 nonisolated final class SurfaceBridge: @unchecked Sendable {
     let input: TerminalInputSink
+    /// The terminal's predictive echo engine (nil: it does not predict): it sees each write before it goes out.
+    let prediction: TerminalEchoPrediction?
     /// Main-actor only. Weak so a late callback after the view deinitializes
     /// is a no-op.
     @MainActor weak var view: TerminalSurfaceView?
@@ -23,9 +25,13 @@ nonisolated final class SurfaceBridge: @unchecked Sendable {
 
     /// The cached answers to Ghostty's link filter (cx-do47.1).
     let linkFilter = TerminalLinkFilter()
+    /// Each frame Ghostty shows on the surface's layer (Ghostty's present callback).
+    let presents: TerminalPresents
 
-    init(input: TerminalInputSink) {
+    init(input: TerminalInputSink, prediction: TerminalEchoPrediction? = nil) {
         self.input = input
+        self.prediction = prediction
+        presents = TerminalPresents(prediction: prediction)
         // An answer that changed shows at once: the pointer goes to Ghostty again.
         linkFilter.onChange { [weak self] in
             MainDelivery().run { self?.sendPointerAgain() }
@@ -43,6 +49,8 @@ nonisolated final class SurfaceBridge: @unchecked Sendable {
 nonisolated enum TerminalOutgoing: Sendable {
     case bytes(Data)
     case filePaste(TerminalFilePaste)
+    /// A pasted image that needs a PNG encode (a TIFF): encoded on the writer task, then handed over as a file paste.
+    case filePasteEncoding(TerminalPasteboardContents)
     case resize(TerminalGridSize, pixelWidth: Int, pixelHeight: Int)
     case focusGained
     /// Take over from the "Sized for" chip.
@@ -50,7 +58,7 @@ nonisolated enum TerminalOutgoing: Sendable {
     /// The user clicked a disconnected terminal: re-attach.
     case reconnect
     /// The mirror needs a full snapshot from the owner.
-    case resync
+    case resync(TerminalResyncReason)
 }
 
 /// Ordered hand-off from Ghostty's IO thread to the async `TerminalIO.write`.
@@ -58,17 +66,27 @@ nonisolated enum TerminalOutgoing: Sendable {
 /// in, so input order survives a surface swap.
 nonisolated struct TerminalInputSink: Sendable {
     private let continuation: AsyncStream<TerminalOutgoing>.Continuation
+    /// Every byte sent, the newest kept: Toggle Terminal and Chat's draft carry reads it.
+    let typed: TerminalTypedTail
 
-    init(continuation: AsyncStream<TerminalOutgoing>.Continuation) {
+    init(continuation: AsyncStream<TerminalOutgoing>.Continuation, typed: TerminalTypedTail = TerminalTypedTail()) {
         self.continuation = continuation
+        self.typed = typed
     }
 
     func send(_ data: Data) {
+        typed.record(data)
         continuation.yield(.bytes(data))
     }
 
     func pasteFiles(_ pasteboard: TerminalFilePaste) {
+        typed.forget() // the daemon types the paths: the bytes no longer show the input
         continuation.yield(.filePaste(pasteboard))
+    }
+
+    func pasteImageEncoding(_ contents: TerminalPasteboardContents) {
+        typed.forget()
+        continuation.yield(.filePasteEncoding(contents))
     }
 
     func resize(_ grid: TerminalGridSize, pixelWidth: Int, pixelHeight: Int) {
@@ -79,8 +97,8 @@ nonisolated struct TerminalInputSink: Sendable {
         continuation.yield(.reconnect)
     }
 
-    func resync() {
-        continuation.yield(.resync)
+    func resync(_ reason: TerminalResyncReason) {
+        continuation.yield(.resync(reason))
     }
 
     func focusGained() {
@@ -101,5 +119,7 @@ nonisolated struct TerminalInputSink: Sendable {
 nonisolated func ghosttyIOWrite(_ userdata: UnsafeMutableRawPointer?, _ bytes: UnsafePointer<CChar>, _ length: UInt) {
     guard let bridge = SurfaceBridge.from(userdata), length > 0 else { return }
     TypingLatencyProbe.shared.mark(.ioWrite)
-    bridge.input.send(Data(bytes: bytes, count: Int(length)))
+    let data = Data(bytes: bytes, count: Int(length))
+    bridge.prediction?.sent(data)
+    bridge.input.send(data)
 }

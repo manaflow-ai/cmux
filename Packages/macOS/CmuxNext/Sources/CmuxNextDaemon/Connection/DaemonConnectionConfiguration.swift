@@ -10,6 +10,8 @@ public struct DaemonConnectionConfiguration: Sendable {
     public var retry: RetryPolicy
     /// A connection that stays up this long resets the reconnect backoff.
     public var healthyAfter: Duration
+    /// Spacing of the subscribes after the daemon ends the event subscription (``ResubscribePolicy``).
+    public var resubscribe: ResubscribePolicy = .standard
     /// The connection asks the daemon this often whether it still answers;
     /// `heartbeatMisses` unanswered asks in a row mark it not answering
     /// (`DaemonConnection.daemonAnswering`) while its process is alive, and close a
@@ -21,7 +23,8 @@ public struct DaemonConnectionConfiguration: Sendable {
     /// Heartbeat a local daemon too: an owner stopped (SIGSTOP) or wedged
     /// keeps its socket open, so no EOF ends the connection (cx-jniyz.4).
     /// Only the app's main connection sets it (it drives the not-answering
-    /// state and the Restart offer), so page relays and short reads add no idle wakeups.
+    /// state and the Restart offer), so page relays and short reads add no idle wakeups. A local
+    /// heartbeat asks only while a request waits on a reply (``ConnectionHeartbeat``).
     public var localHeartbeat = false
     /// Extra events that may let a reconnect succeed (network, sign-in).
     /// The connection also watches its daemon socket through it.
@@ -71,6 +74,11 @@ public struct DaemonConnectionConfiguration: Sendable {
     /// Records each request's send-to-reply time (``DaemonRequestLatency``; Debug and bench builds read
     /// it through `debug.daemon_requests`). Nil: not measured. The local ``DaemonService`` sets its own.
     public var requestLatency: DaemonRequestLatency?
+    /// Records each request that was slow or failed (``SlowRequestLog``). Nil: not recorded. The local
+    /// ``DaemonService`` sets its own.
+    public var slowRequestLog: SlowRequestLog?
+    /// App health's sink: the first timed-out request and the first answer after one. Nil: not reported.
+    public var health: DaemonHealthSink?
     /// Hands an owner the handshake refuses (another protocol, or a required capability missing)
     /// off to the bundled build before the refusal surfaces; true when it is exiting for that
     /// handoff. Only the app's own connections to its local daemon set it
