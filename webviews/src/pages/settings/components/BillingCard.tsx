@@ -23,6 +23,7 @@ import {
 } from "./BillingInference";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
+import { BillingUsageDetail } from "./BillingUsageDetail";
 import { locale, t } from "../strings";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
@@ -308,6 +309,7 @@ export function BillingCardView({
             </Disclosure>
           </div>
         )}
+        <BillingUsageDetail summary={summary} />
         {summary.missing.length > 0 && (
           <div className="row settings-error-row" data-billing-partial="">
             <p className="row-error">{t("settingsPage.billing.partial")}</p>

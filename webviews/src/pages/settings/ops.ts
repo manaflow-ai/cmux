@@ -808,8 +808,47 @@ export interface BillingSummary {
   meters: BillingMeter[];
   payment: { attached: boolean; brand: string | null; last4: string | null } | null;
   test_mode: boolean;
-  /** Reads that failed: "usage", "machines", "models". */
+  /** Reads that failed: "usage", "machines", "models", "board". */
   missing: string[];
+  /** How usage counts (cli/billing_breakdown.rs): the standard machine and the server's rates. Absent from an older CLI. */
+  rates?: BillingRates | null;
+  /** This period's metered usage. */
+  period?: BillingPeriod | null;
+  /** Machine hours by UTC day over the last 30 days. */
+  by_day?: BillingByDay | null;
+}
+
+export interface BillingRates {
+  standard_vcpus: number;
+  standard_memory_gib: number;
+  included_hours: number | null;
+  released_hours: number | null;
+  /** Unix milliseconds. */
+  next_release_ms: number | null;
+  /** USD per standard machine hour past the plan. */
+  overage_hour_usd: number | null;
+  vcpu_hour_usd: number | null;
+  memory_gib_hour_usd: number | null;
+  /** USD per GiB-month of disk, running or paused. */
+  stored_gib_month_usd: number | null;
+}
+
+export interface BillingPeriod {
+  name: string;
+  vcpu_hours: number;
+  standard_hours: number;
+  memory_gib_hours: number;
+  stored_gib_months: number;
+  usd: number | null;
+}
+
+export interface BillingByDay {
+  since_ms: number;
+  until_ms: number;
+  /** Oldest first, one per UTC day. */
+  days: { day_ms: number; machine_hours: number; usd: number }[];
+  /** False: some machines or older history are not visible, so the days may read low. */
+  complete: boolean;
   /** The account's model quotas, credits and packs (`GET /v1/account/usage`); absent where the backend has none. */
   account_usage?: AccountUsage | null;
 }

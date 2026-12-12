@@ -3,9 +3,50 @@
 // mock host's default. The numbers are fixture values matching the NEXT plan tiers (the page never
 // has a plan's numbers of its own: every limit is the server's); plan names are the app's
 // (`BillingStrings.planName`); no price comes from here.
-import type { AccountUsage, BillingMeter, BillingSummary } from "./ops";
+import type { BillingByDay, BillingMeter, BillingPeriod, BillingRates, BillingSummary, AccountUsage } from "./ops";
 
 const END = Date.UTC(2027, 0, 1);
+const DAY = 86_400_000;
+const TODAY = Date.UTC(2026, 11, 1);
+
+/** How usage counts, in the 4 vCPU / 16 GB standard machine. The prices are round fixture values, not list prices. */
+function rates(includedHours: number, overage: number | null): BillingRates {
+  return {
+    standard_vcpus: 4,
+    standard_memory_gib: 16,
+    included_hours: includedHours,
+    released_hours: includedHours / 2,
+    next_release_ms: TODAY + 3 * DAY,
+    overage_hour_usd: overage,
+    vcpu_hour_usd: 0.5,
+    memory_gib_hour_usd: 0.25,
+    stored_gib_month_usd: 1,
+  };
+}
+
+function period(standardHours: number, storedGibMonths: number): BillingPeriod {
+  return {
+    name: "2026-12",
+    vcpu_hours: standardHours * 4,
+    standard_hours: standardHours,
+    memory_gib_hours: standardHours * 16,
+    stored_gib_months: storedGibMonths,
+    usd: null,
+  };
+}
+
+/** 30 UTC days ending today, each day's machine hours from `hours(index)`. */
+function byDay(hours: (index: number) => number, complete = true): BillingByDay {
+  const since = TODAY - 29 * DAY;
+  const days = Array.from({ length: 30 }, (_, index) => {
+    const machine_hours = hours(index);
+    return { day_ms: since + index * DAY, machine_hours, usd: machine_hours * 2 };
+  });
+  return { since_ms: since, until_ms: TODAY + 12 * 3_600_000, days, complete };
+}
+
+/** A working month: weekdays busy, weekends light, a spike near the end. */
+const workMonth = (index: number) => (index % 7 >= 5 ? 1.5 : 8 + ((index * 5) % 9)) + (index === 26 ? 22 : 0);
 
 function meter(id: BillingMeter["id"], unit: BillingMeter["unit"], used: number, limit: number | null): BillingMeter {
   if (limit === null) return { id, unit, used, limit, left: null, fraction: null, state: "no_limit" };
@@ -21,6 +62,8 @@ export type MockBillingState =
   | "zeroUsage"
   | "midUsage"
   | "overLimit"
+  | "quietMonth"
+  | "hiddenMachines"
   | "includedModels"
   | "inferenceCredits"
   | "twoBalances"
@@ -89,6 +132,9 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     payment: { attached: true, brand: "visa", last4: "4242" },
     test_mode: false,
     missing: [],
+    rates: rates(937.5, null),
+    period: period(312.5, 42.5),
+    by_day: byDay(workMonth),
   },
   // NEXT Max at capacity with monthly overage spend approaching its spend limit and one read missing.
   overLimit: {
@@ -107,6 +153,39 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     payment: { attached: true, brand: "mastercard", last4: "5100" },
     test_mode: false,
     missing: ["machines"],
+    rates: { ...rates(3750, 2), released_hours: 3750, next_release_ms: null },
+    period: period(3750 + 41.2, 310),
+    by_day: byDay((index) => 90 + ((index * 37) % 60)),
+  },
+  // NEXT Plus with nothing awake in the last 30 days: the chart says so instead of drawing empty bars.
+  quietMonth: {
+    plan_id: "next_plus",
+    plan_name: "cmux NEXT Plus",
+    has_plan: true,
+    upgrade_plan: "next_pro",
+    period_end_ms: END,
+    meters: [meter("machine_hours", "hours", 0, 375), meter("saved_machines", "machines", 2, 32)],
+    payment: { attached: true, brand: "visa", last4: "4242" },
+    test_mode: false,
+    missing: [],
+    rates: rates(375, null),
+    period: period(0, 3.2),
+    by_day: byDay(() => 0),
+  },
+  // A member who cannot see every machine of the team: the days carry the "may read low" note.
+  hiddenMachines: {
+    plan_id: "next_pro",
+    plan_name: "cmux NEXT Pro",
+    has_plan: true,
+    upgrade_plan: "next_max",
+    period_end_ms: END,
+    meters: [meter("machine_hours", "hours", 120, 937.5), meter("machines_running", "machines", 2, 32)],
+    payment: { attached: true, brand: "visa", last4: "4242" },
+    test_mode: false,
+    missing: [],
+    rates: rates(937.5, null),
+    period: period(120, 12),
+    by_day: byDay((index) => (index > 18 ? 6 + (index % 4) : 0), false),
   },
   // NEXT Pro with AI models included (the model router's `/v1/inference/included`): this month's
   // use of the plan's models, in plan credits, of its monthly amount (a fixture amount: the router decides it).
