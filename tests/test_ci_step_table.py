@@ -119,6 +119,18 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
+    def test_webviews_change_runs_the_webviews_checks_before_land(self) -> None:
+        # Dec 8-10: #76215 (a :hover reveal in envQuickSection.css), #77774 (one in chief-editor.css) and #76935 (an
+        # unbounded `files.map` in QueuedImages.tsx) merged with no ready-to-land label. webviews-checks was push tier,
+        # so these label-free land gates left it out, and the fast gates defer it on a pull request: the check never
+        # ran on any of them, and nine webviews checks read red on feat-cmux-next. A webviews change must start it here.
+        table = ci_steps.load()
+        for path in ("webviews/src/agent-session/acpmux/cloudOptions/envQuickSection.css",
+                     "webviews/src/pages/home-channels/chief-editor.css",
+                     "webviews/src/agent-session/acpmux/QueuedImages.tsx"):
+            with self.subTest(path=path):
+                self.assertIn("webviews-checks", ci_steps.controller_land_gates(table, [path]))
+
     def test_cmux_infra_copy_is_checked_before_land(self) -> None:
         table = ci_steps.load()
         step = "ci-copy-of-cmux-infra"
