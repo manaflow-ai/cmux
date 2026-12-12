@@ -81,17 +81,24 @@ struct ListFrameClockShiftTests {
     /// unexplained, so a real shift still shows.
     @Test func onlyAMoveThatEndsTheOwnMoveAtTheNewestEndIsExplained() {
         var ledger = ListAnchorLedger()
-        #expect(!ledger.pulledBack(-50, atNewestEnd: true))
+        // `#expect` can't call a mutating member: each result is taken first.
+        let withoutOwnMove = ledger.pulledBack(-50, atNewestEnd: true)
+        #expect(!withoutOwnMove)
         ledger.explainOwn(100)
-        #expect(!ledger.pulledBack(20, atNewestEnd: true))
-        #expect(!ledger.pulledBack(-150, atNewestEnd: true))
-        #expect(!ledger.pulledBack(-50, atNewestEnd: false))
+        let sameWay = ledger.pulledBack(20, atNewestEnd: true)
+        let larger = ledger.pulledBack(-150, atNewestEnd: true)
+        let shortOfTheEnd = ledger.pulledBack(-50, atNewestEnd: false)
+        #expect(!sameWay)
+        #expect(!larger)
+        #expect(!shortOfTheEnd)
         #expect(ledger.explained == 100)
-        #expect(ledger.pulledBack(-50, atNewestEnd: true))
+        let back = ledger.pulledBack(-50, atNewestEnd: true)
+        #expect(back)
         #expect(ledger.explained == 50)
         ledger.reset()
         #expect(ledger.ownMoved == 0)
-        #expect(!ledger.pulledBack(-10, atNewestEnd: true))
+        let afterReset = ledger.pulledBack(-10, atNewestEnd: true)
+        #expect(!afterReset)
     }
 
     /// A windowed `.up` list read 300 rows back from its newest end: the window moved older, so the rows
