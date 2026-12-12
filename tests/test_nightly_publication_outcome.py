@@ -41,6 +41,7 @@ class PublicationOutcomeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("outcome=skipped", output)
         self.assertIn(reason, output)
+        self.assertIn("Nightly publication outcome: no-op for shipping", summary)
         self.assertIn(reason, summary)
 
     def test_unexplained_green_skip_fails(self) -> None:

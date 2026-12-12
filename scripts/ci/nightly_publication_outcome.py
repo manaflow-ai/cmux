@@ -24,7 +24,13 @@ def classify(env: dict[str, str]) -> tuple[str, str]:
 
     # The in-workflow publisher currently serves non-publishing/private artifact builds, but keep
     # its real publication marker authoritative if the publishing path moves back into this graph.
-    if env.get("PUBLISH_RESULT") == "success" and env.get("TAG_STATUS") in {"updated", "stale"}:
+    attempt = env.get("GITHUB_RUN_ATTEMPT")
+    if (
+        attempt
+        and env.get("PUBLISH_ATTEMPT") == attempt
+        and env.get("PUBLISH_RESULT") == "success"
+        and env.get("TAG_STATUS") in {"updated", "stale"}
+    ):
         return "published", ""
 
     # decide deliberately leaves should_build/should_publish eligible for the six-hour cache
@@ -64,10 +70,11 @@ def main() -> int:
         return 1
 
     append(os.environ.get("GITHUB_OUTPUT"), f"outcome={outcome}\nskip_reason={reason}\n")
-    detail = reason or "The channel publication marker was recorded."
+    detail = reason or "`publish-nightly` succeeded in this attempt and recorded the channel publication marker."
+    summary_outcome = "no-op for shipping" if outcome == "skipped" else outcome
     append(
         os.environ.get("GITHUB_STEP_SUMMARY"),
-        f"### Nightly publication outcome: {outcome}\n\n{detail}\n",
+        f"### Nightly publication outcome: {summary_outcome}\n\n{detail}\n",
     )
     print(f"nightly publication outcome: {outcome}: {detail}")
     return 0

@@ -4031,6 +4031,7 @@ jobs:
       cancel-in-progress: false
     needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly]
     outputs:
+      attempt: ${{ github.run_attempt }}
       tag_status: ${{ steps.tag-outcome.outputs.tag_status }}
     # Published paths are completed by auto-resume-nightly-notarization after
     # Apple accepts every exact DMG. This job remains only for private branch
@@ -4581,6 +4582,7 @@ jobs:
           SIGN_RESULT: ${{ needs.build-sign-notarize-nightly.result }}
           VERIFY_RESULT: ${{ needs.verify-signed-nightly.result }}
           PUBLISH_RESULT: ${{ needs.publish-nightly.result }}
+          PUBLISH_ATTEMPT: ${{ needs.publish-nightly.outputs.attempt }}
           TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status }}
           PROBE_MODE: ${{ inputs.probe_mode || 'off' }}
           PROMOTE_SHA: ${{ inputs.promote_nightly_next_sha || '' }}
