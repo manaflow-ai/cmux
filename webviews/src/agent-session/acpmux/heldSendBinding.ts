@@ -12,6 +12,8 @@
 export type HeldSendRoute = {
   /// The chat the client has selected; undefined before a new chat's start.
   openChat: string | undefined;
+  /// The pane already started a folder recovery. Its prompt must not bind to the old chat.
+  paneStartPending?: boolean;
   /// A harness switch holds sends (any phase, deferred included).
   switchPending: boolean;
   /// The send starts a new chat (a picked project with no chat yet).
@@ -30,7 +32,7 @@ export type HeldSendRoute = {
 /// Whether the held send binds its gesture now: only when it goes straight to the chat open now.
 export function bindsHeldSendNow(route: HeldSendRoute): boolean {
   return (
-    route.openChat !== undefined &&
+    (route.openChat !== undefined || route.paneStartPending === true) &&
     !route.switchPending &&
     !route.startsChat &&
     !route.cloudStart &&

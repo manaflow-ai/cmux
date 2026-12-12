@@ -19,7 +19,7 @@ import { thisMacName, type ConnectKind, type OffloadKind } from "../environments
 import { sayActionRefusal } from "../actionRefusal";
 import { isTrustRefusal, type AcpmuxDirectClient } from "../direct";
 import { postNative } from "../native";
-import { knownRefusalText } from "../transportErrors";
+import { knownRefusalText, startCancelled } from "../transportErrors";
 import { INSTALL_COMMANDS } from "../harnesses/harnessRows";
 import { heldPick } from "../newtab/draftFolder";
 import { startThenSend } from "./firstSend";
@@ -682,6 +682,22 @@ export function drawPaneComposer({
   setComputerUseAsked,
   holdsForComputerUseSetup,
 }: PaneComposerDeps) {
+  const folderRecovery = (client = directClient.current) =>
+    surfaceRef.current !== "quick" &&
+    !snapshot.summary?.watching &&
+    !snapshot.summary?.held &&
+    !harnessSwitch.view().intent &&
+    window.cmuxAcpmuxActions?.["chat.send"]
+      ? client?.pendingPaneStart?.()
+      : undefined;
+  const bindGesture = (client: AcpmuxDirectClient, recovery = folderRecovery(client)) => {
+    const gesture = client.bindSendGesture();
+    if (!gesture || !recovery) return gesture;
+    return {
+      ...gesture,
+      canResume: () => directClient.current === client && folderRecovery(client) === recovery,
+    };
+  };
   // Where the send runs, for `@computer-use` (CMUX-682): a chat off this Mac (Cloud VM, Sandboxed, peer, SSH)
   // has no Computer Use tools (#48541), so its send is held and the chat says so.
   // A fresh chat elsewhere has no summary yet: `startsElsewhere` covers it.
@@ -1150,47 +1166,52 @@ export function drawPaneComposer({
             // sandbox run spend that gesture first (heldSendBinding.ts).
             onBindSendGesture={() => {
               const client = directClient.current;
+              const recovery = folderRecovery(client);
               const route = {
-                openChat: client?.selectedSession,
+                openChat: client?.startedSession,
+                paneStartPending: recovery !== undefined,
                 switchPending: harnessSwitch.view().intent !== undefined,
-                startsChat: Boolean(projectDraft && !snapshot.sessionId),
+                startsChat: Boolean(!recovery && projectDraft && !snapshot.sessionId),
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
                 takesBack: snapshot.summary?.held === true,
               };
-              return client && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
+              return client && bindsHeldSendNow(route) ? bindGesture(client, recovery) : undefined;
             }}
             // A send made while a dropped file still attaches goes ahead of it, shown as sent
             // (composer/sendBehind.ts): only where onSend takes the plain path to the open chat's client.
             onBindSendAhead={() => {
               const client = directClient.current;
+              const recovery = folderRecovery(client);
               const plainPath =
                 client !== undefined &&
-                Boolean(snapshot.sessionId) &&
-                client.selectedSession === snapshot.sessionId &&
+                (recovery !== undefined ||
+                  (Boolean(snapshot.sessionId) &&
+                    client.startedSession === snapshot.sessionId &&
+                    !projectDraft &&
+                    !trustHolds &&
+                    !trustHeld.pending())) &&
                 surfaceRef.current !== "quick" &&
-                !projectDraft &&
                 !snapshot.summary?.watching &&
                 !authBlock &&
                 !cloningGitHub &&
                 !autoSendGate.picked &&
                 !(sandboxHoldsChat && !sandboxDraftMoved) &&
                 !sandboxPickedNotOffered &&
-                !trustHolds &&
-                !trustHeld.pending() &&
-                !heldFork(snapshot.sessionId) &&
+                !(snapshot.sessionId && heldFork(snapshot.sessionId)) &&
                 Boolean(window.cmuxAcpmuxActions?.["chat.send"]);
               const route = {
-                openChat: client?.selectedSession,
+                openChat: client?.startedSession,
+                paneStartPending: recovery !== undefined,
                 switchPending: harnessSwitch.view().intent !== undefined,
-                startsChat: Boolean(projectDraft && !snapshot.sessionId),
+                startsChat: Boolean(!recovery && projectDraft && !snapshot.sessionId),
                 cloudStart: cloudPicked,
                 cloudWake: Boolean(cloudWakeChat && cloudRecovery.state !== "deleted"),
                 sandbox: sandboxing || sandboxPickedNotOffered || (sandboxHoldsChat && !sandboxDraftMoved),
                 takesBack: snapshot.summary?.held === true,
               };
-              return client && plainPath && bindsHeldSendNow(route) ? client.bindSendGesture() : undefined;
+              return client && plainPath && bindsHeldSendNow(route) ? bindGesture(client, recovery) : undefined;
             }}
             transcriptFollowing={transcriptFollowing}
             // `@computer-use` held before the send binds its gesture (CMUX-682) so it opens the setup page;
@@ -1202,11 +1223,13 @@ export function drawPaneComposer({
               // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
               // ComposerHandle.send(force), never bypassing auth.
               if (authBlock || cloningGitHub) return false;
+              const paneStartPending = folderRecovery() !== undefined;
               // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
               // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
               // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,
               // `onBindSendAhead`.)
               const waitsInPane =
+                !paneStartPending &&
                 !paneSends.noAcpmux &&
                 Boolean(snapshot.sessionId) &&
                 surfaceRef.current !== "quick" &&
@@ -1462,7 +1485,7 @@ export function drawPaneComposer({
               const attachments = shellContextAttachments(chips ?? [], (id) => shellRuns.get(id));
               // The folder's trust holds prompts: this one waits in the pane and goes after Trust (trustHeld.ts),
               // behind earlier held prompts so none overtakes another.
-              if (trustHolds || trustHeld.pending()) {
+              if (!paneStartPending && (trustHolds || trustHeld.pending())) {
                 // A send held for its files keeps the ticket its Enter bound.
                 trustHeld.hold(text, attachments, undefined, false, gesture);
                 return true;
@@ -1486,6 +1509,7 @@ export function drawPaneComposer({
               // One refused before any row showed comes back to the composer. A View Only chat is taken
               // over first (below), so the composer keeps its prompt meanwhile.
               if (
+                !paneStartPending &&
                 snapshot.sessionId &&
                 surfaceRef.current !== "quick" &&
                 !projectDraft &&
@@ -1554,7 +1578,21 @@ export function drawPaneComposer({
               // in the composer. The Quick Composer and View Only chats keep the prompt until acpmux takes it.
               const queues = surfaceRef.current !== "quick" && !snapshot.summary?.watching;
               if (queues && startingSends.busy) {
-                startingSends.add(text, attachments, sendWhenTaken(steer === true), gesture);
+                const client = directClient.current;
+                // Keep its place behind earlier sends and remember which chat its Enter belonged to.
+                const ready = paneStartPending ? client?.ensureSession().catch(() => undefined) : undefined;
+                startingSends.add(
+                  text,
+                  attachments,
+                  ready
+                    ? async (...args) => {
+                        const sessionId = await ready;
+                        if (!sessionId || directClient.current !== client) throw startCancelled();
+                        return sendWhenTaken(steer === true, sessionId)(...args);
+                      }
+                    : sendWhenTaken(steer === true),
+                  gesture,
+                );
                 return true;
               }
               let accept: (taken: true) => void = () => undefined;
@@ -1562,7 +1600,18 @@ export function drawPaneComposer({
               // One row id throughout: drawn from the send (`withStartingPrompt`) and by the chat's client
               // once it goes. It is the id its Enter's gesture is bound to, if any (`sendThrough`).
               const promptId = gesture?.promptId ?? crypto.randomUUID();
+              const deliver = () =>
+                callNative("chat.send", {
+                  text,
+                  attachments,
+                  accepted: () => accept(true),
+                  drawnAs: promptId,
+                  steer,
+                  ...(gesture ? { gesture } : {}),
+                });
               const send = async () => {
+                // The pane is already opening the chat; let chat.send observe that start now.
+                if (paneStartPending) return deliver();
                 // While the pane reconnects, the start and prompt wait for the link: the prompt is already
                 // drawn (startingSends.ts) and nothing is refused for the link (offlineSends.ts).
                 await untilLinked();
@@ -1603,30 +1652,23 @@ export function drawPaneComposer({
                     },
                   );
                 // A View Only chat taken over above answers its waiting question in the chat too.
-                const deliver = () =>
+                const deliverToShown = () =>
                   withdrawForTypedReply(
                     snapshot.sessionId ? individualPermission : undefined,
                     directClient.current,
-                    () =>
-                      callNative("chat.send", {
-                        text,
-                        attachments,
-                        accepted: () => accept(true),
-                        drawnAs: promptId,
-                        steer,
-                        ...(gesture ? { gesture } : {}),
-                      }),
+                    deliver,
                   );
                 // A new chat has no bridged session to take over: start, then (or with) the prompt.
-                if (projectDraft && !snapshot.sessionId) return startThenSend(start, deliver, Boolean(pick.harness));
-                if (!snapshot.summary?.bridged) return deliver();
+                if (projectDraft && !snapshot.sessionId)
+                  return startThenSend(start, deliverToShown, Boolean(pick.harness));
+                if (!snapshot.summary?.bridged) return deliverToShown();
                 // The bridged session's app is gone: the chat is taken over and the message stays in the
                 // composer (its send gesture is spent, so the next Return sends it). Only while the chat it
                 // was sent to is still shown.
                 const sender = directClient.current;
                 const sentTo = snapshot.sessionId;
                 const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
-                return deliver().catch(async (error: unknown) => {
+                return deliverToShown().catch(async (error: unknown) => {
                   if (
                     bridgeGone(error) &&
                     stillShown() &&

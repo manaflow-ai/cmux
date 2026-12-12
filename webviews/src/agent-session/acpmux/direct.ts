@@ -12758,14 +12758,15 @@ export class AcpmuxDirectClient {
   get selectedSession(): string | undefined {
     return this.selectedSessionId;
   }
+  /** The chat ready for an in-frame send. */
   /// A held send must still own the selected chat and the chat the pane acts on.
   /// During an attach hold these can differ, so neither is sufficient alone.
   matchesForkSource(sessionId: string): boolean {
     return this.selectedSessionId === sessionId && this.actingSessionId === sessionId;
   }
-  /** `send`'s `shown`; none mid-start. */
+  /** send shown; none mid-start. */
   get startedSession(): string | undefined {
-    return this.creating ? undefined : this.selectedSessionId;
+    return this.creating || this.pendingPaneStart?.() ? undefined : this.selectedSessionId;
   }
   /// Latest new chat and its start visit, whose prior sends are its own (startingSends.ts
   /// `startingIn`).
@@ -12829,11 +12830,29 @@ export class AcpmuxDirectClient {
     return this.host.harness;
   }
 
+  /// A start owned by the pane. Resolves after that owner attaches the chat.
+  pendingPaneStart?: () => Promise<string | undefined> | undefined;
+
+  private async finishPaneStart(completion: Promise<string | undefined>, generation: number): Promise<string> {
+    const sessionId = await completion;
+    // Selection advances when attach starts. Send may arrive on either side of that advance.
+    if (
+      sessionId &&
+      !this.closed &&
+      (this.selectionGeneration === generation || this.selectionGeneration === generation + 1) &&
+      this.startedSession === sessionId
+    )
+      return sessionId;
+    throw startCancelled();
+  }
+
   async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
     if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
+    const generation = this.selectionGeneration;
+    const paneStart = this.creating ? undefined : this.pendingPaneStart?.();
+    if (paneStart) return this.finishPaneStart(paneStart, generation);
     // Never misroute a refused start to the prior chat or default harness.
     if (this.creating || !this.selectedSessionId) {
-      const generation = this.selectionGeneration;
       if (this.heldStartMode?.generation !== generation) this.heldStartMode = undefined;
       // A refused peer start stays sessionless; next Send retries it, not local.
       const sessionId = await (this.creating ??
@@ -12922,7 +12941,7 @@ export class AcpmuxDirectClient {
   bindSendGesture(
     promptId: string = crypto.randomUUID(),
   ): { promptId: string; ticket: Promise<string | undefined> } | undefined {
-    const sessionId = this.creating ? undefined : this.selectedSessionId;
+    const sessionId = this.startedSession;
     const ticket = reservePromptGesture(promptId, sessionId);
     if (sessionId) this.boundSendTickets.set(promptId, { sessionId, ticket });
     if (this.boundSendTickets.size > BOUND_SEND_TICKETS_KEPT)
@@ -12965,6 +12984,8 @@ export class AcpmuxDirectClient {
     emptyContinuation?: () => boolean,
   ): Promise<string | undefined> {
     const reserved = ticket ?? this.bindSendGesture(promptId)?.ticket;
+    const paneStart = this.creating ? undefined : this.pendingPaneStart?.();
+    const generation = this.selectionGeneration;
     this.presence.stopTyping();
     const suggestionTaken = this.suggestionTaken;
     this.suggestionTaken = false;
@@ -12987,7 +13008,7 @@ export class AcpmuxDirectClient {
       release = undefined;
     };
     // Ahead of files (composer cleared): a refusal fails its row.
-    const aheadIn = behind && !this.creating ? this.selectedSessionId : undefined;
+    const aheadIn = behind ? this.startedSession : undefined;
     // Snapshot hold carried across ensureSession -> select -> first prompt row so a new chat never
     // flashes an empty attached frame before its first prompt row is placed.
     const sendHold: { key?: number } = {};
@@ -13000,10 +13021,13 @@ export class AcpmuxDirectClient {
     try {
       // Shows sent now (composer/sendBehind.ts); goes once each file is a chip, after earlier waiters.
       if (behind) {
-        const settled = await this.sendAheadOfFiles(input, attachments, promptId, steer, before);
+        const settled = await this.sendAheadOfFiles(input, attachments, promptId, steer, aheadIn, before);
         if (!settled) return undefined;
         attachments = settled;
+        if (aheadIn && this.startedSession !== aheadIn) throw startCancelled();
       }
+      // The pane's start may have succeeded or failed while the files were attaching.
+      const paneSession = paneStart ? await this.finishPaneStart(paneStart, generation) : undefined;
       return await this.sendNow(
         input,
         attachments,
@@ -13017,6 +13041,7 @@ export class AcpmuxDirectClient {
         emptyContinuation,
         sendHold,
         releaseSendHold,
+        paneSession,
       );
     } catch (error) {
       const drawn = this.aheadDrawn.get(promptId);
@@ -13071,10 +13096,10 @@ export class AcpmuxDirectClient {
     attachments: ComposerAttachment[],
     promptId: string,
     steer: boolean,
+    sessionId: string | undefined,
     /// Settles when earlier waiters settle.
-    before: Promise<void> = Promise.resolve(),
+    before: Promise<void>,
   ): Promise<ComposerAttachment[] | undefined> {
-    const sessionId = this.creating ? undefined : this.selectedSessionId;
     const generation = this.selectionGeneration;
     const at = Date.now();
     // Name pending files; link once done.
@@ -13163,7 +13188,7 @@ export class AcpmuxDirectClient {
     startingSession?: string,
   ): boolean {
     if (emptyContinuation || !sendDrawsBeforeAsks() || this.aheadDrawn.has(promptId)) return false;
-    const sessionId = startingSession ?? (this.creating ? undefined : this.selectedSessionId);
+    const sessionId = startingSession ?? this.startedSession;
     if (!sessionId || (!startingSession && this.shownSessionId !== sessionId) || this.rows.has(`local-${promptId}`))
       return false;
     if (this.workingNow() || this.queue.length > 0) return false;
@@ -13230,8 +13255,10 @@ export class AcpmuxDirectClient {
     emptyContinuation?: () => boolean,
     sendHold?: { key?: number },
     releaseSendHold?: () => void,
+    paneSession?: string,
   ): Promise<string | undefined> {
     const trustCancellation = this.trustCancellation;
+    const paneStartGeneration = this.selectionGeneration;
     /// Pre-handoff id; send ticket binds to it.
     const ownPromptId = promptId;
     // `data:` images go as images, never base64 text (inlineImages.ts, Leo 2026-10-20).
@@ -13249,6 +13276,8 @@ export class AcpmuxDirectClient {
       if (!this.handoff.state.ready) throw new Error(translate("error.notOpen"));
     }
     if (emptyContinuation && !emptyContinuation()) throw staleContinuation();
+    if (paneSession && (this.selectionGeneration !== paneStartGeneration || this.startedSession !== paneSession))
+      throw startCancelled();
     const record = this.handoff.state.record;
     if (
       this.handoffSupported &&
@@ -13260,8 +13289,8 @@ export class AcpmuxDirectClient {
           !this.handoff.state.receipt))
     )
       throw new Error(translate("error.reviewContinuation"));
-    // A shown chat sends in-frame; a new chat waits (ensureSession).
-    const shown = this.creating ? undefined : this.selectedSessionId;
+    // A shown chat sends in-frame unless its replacement is still opening.
+    const shown = this.startedSession;
     const sessionId = shown ?? (await this.ensureSession(sendHold));
     // No chat: sender gets the prompt back.
     if (!sessionId) throw new Error(translate("error.notOpen"));

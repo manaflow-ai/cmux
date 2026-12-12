@@ -2119,6 +2119,7 @@ function ComposerFrame({
   const send = (force: boolean, steer = false, kept?: SendGesture, route?: "side"): boolean => {
     // A send waiting for its images' originals is replaced by this one: whatever this one does, the earlier never goes on its own.
     holdForOriginals(false, () => undefined);
+    if (kept?.canResume?.() === false) return false;
     // acpmux refuses this chat on this connection (remoteEditing.ts): keep the draft.
     if (!remote.canSend) return false;
     // A Cloud start is out: the prompt stays (it goes to the started chat as a draft); Return must not start a second chat the host would close with this tab.

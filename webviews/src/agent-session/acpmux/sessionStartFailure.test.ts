@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
+import type { ComposerAttachment } from "./attachments";
+import { sendBehind, type BehindSendResult } from "./composer/sendBehind";
+import { FolderContinuation } from "./folderContinuation";
+import type { AcpmuxSnapshot } from "./model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -23,7 +27,7 @@ afterAll(async () => {
 type Request = { method: string; params: Record<string, any> };
 type Daemon = { answer(method: string, params: Record<string, any>): Promise<unknown> };
 
-async function startFixture(previous: boolean, remote = false) {
+async function startFixture(previous: boolean, remote = false, snapshot: (value: AcpmuxSnapshot) => void = () => {}) {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const socket = new MockAcpmuxSocket(() => Promise.resolve());
@@ -55,12 +59,7 @@ async function startFixture(previous: boolean, remote = false) {
     }
     return answer(method, params);
   };
-  const client = await AcpmuxDirectClient.connect(
-    mockHost,
-    () => undefined,
-    undefined,
-    () => socket as unknown as WebSocket,
-  );
+  const client = await AcpmuxDirectClient.connect(mockHost, snapshot, undefined, () => socket as unknown as WebSocket);
   if (!previous) client.leave();
   return {
     client,
@@ -197,3 +196,105 @@ test("a send waiting for a selected harness starts only in that new chat", async
     client.close();
   }
 });
+
+for (const [previous, outcome] of [
+  [false, "opened"],
+  [false, "refused"],
+  [false, "left"],
+  [true, "opened"],
+  [true, "refused"],
+] as const) {
+  test(`a first send waits for ${outcome} folder recovery ${previous ? "over a previous chat" : "with no chat selected"}`, async () => {
+    const fixture = await startFixture(previous);
+    const { client, requests } = fixture;
+    const recovery = new FolderContinuation();
+    client.pendingPaneStart = () => recovery.pendingSession();
+    try {
+      const start = recovery.run({
+        start: () => client.startSession("claude", undefined, undefined, undefined, true),
+        current: () => true,
+        copyText: () => undefined,
+        select: async (id) => (await client.select(id)) === id,
+        clearFolder: () => undefined,
+        discard: (id) => client.discard(id),
+      });
+      const requested = await fixture.requested;
+      const preflight = client.startedSession ?? client.ensureSession();
+      const send = client.send("use the selected harness");
+      const settled = Promise.allSettled([start, preflight, send]);
+      if (outcome === "left") {
+        recovery.invalidate();
+        await client.select(fixture.previousSession!);
+      }
+      if (outcome === "refused") fixture.rejectStart(new Error("selected harness failed to start"));
+      else fixture.resolveStart(await fixture.answer(requested.method, requested.params));
+
+      const [opened, ready, sent] = await settled;
+      const prompts = requests.filter((request) => request.method === "session/prompt");
+      expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+      if (outcome === "opened") {
+        expect(sent.status).toBe("fulfilled");
+        expect(client.selectedSession).toBeDefined();
+        expect(client.selectedSession).not.toBe(fixture.previousSession);
+        expect(prompts.map((request) => request.params.sessionId)).toEqual([client.selectedSession]);
+        expect(opened).toEqual({ status: "fulfilled", value: client.selectedSession });
+        expect(ready).toEqual(opened);
+      } else {
+        expect(ready.status).toBe("rejected");
+        expect(sent.status).toBe("rejected");
+        expect(prompts).toEqual([]);
+      }
+    } finally {
+      client.close();
+    }
+  });
+}
+
+for (const outcome of ["opened", "refused"] as const) {
+  test(`a send with a pending file stays with the ${outcome} recovery when the file finishes last`, async () => {
+    const drawnIn: (string | undefined)[] = [];
+    const promptId = "first-with-file";
+    const fixture = await startFixture(true, false, (snapshot) => {
+      if (snapshot.rows.some((row) => row.id === `local-${promptId}`)) drawnIn.push(snapshot.sessionId);
+    });
+    const { client, requests } = fixture;
+    const recovery = new FolderContinuation();
+    client.pendingPaneStart = () => recovery.pendingSession();
+    const file = Promise.withResolvers<BehindSendResult>();
+    const attachment: ComposerAttachment = {
+      id: "recovery-file",
+      kind: "link",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      size: 12,
+    };
+    try {
+      const start = recovery.run({
+        start: () => client.startSession("claude", undefined, undefined, undefined, true),
+        current: () => true,
+        copyText: () => undefined,
+        select: async (id) => (await client.select(id)) === id,
+        clearFolder: () => undefined,
+      });
+      const startResult = start.catch((error: unknown) => error);
+      const requested = await fixture.requested;
+      sendBehind(attachment.id, file.promise);
+      const sent = Promise.allSettled([client.send("read the attachment", [attachment], promptId)]);
+      if (outcome === "opened") fixture.resolveStart(await fixture.answer(requested.method, requested.params));
+      else fixture.rejectStart(new Error("selected harness failed to start"));
+      const opened = await startResult;
+      expect(drawnIn).toEqual([]);
+      file.resolve({ chip: { ...attachment, path: "/tmp/notes.txt" } });
+      const [result] = await sent;
+      const targets = requests
+        .filter((request) => request.method === "session/prompt")
+        .map((request) => request.params.sessionId);
+      expect(targets).toEqual(outcome === "opened" ? [opened] : []);
+      expect(result.status).toBe(outcome === "opened" ? "fulfilled" : "rejected");
+      expect(drawnIn).not.toContain(fixture.previousSession);
+    } finally {
+      file.resolve({ chip: attachment });
+      client.close();
+    }
+  });
+}
