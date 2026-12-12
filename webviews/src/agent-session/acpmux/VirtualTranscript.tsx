@@ -2136,7 +2136,7 @@ function TranscriptView({
     /// Whether the room this growth makes moves the rows up by exactly `rise` px, so the rows can ride that far on the compositor and the room wait for the field to land: the view follows its latest row, overflows already (taking the room scrolls it to the end by as much), and the stack stays inside the view.
     const riseFirst = (rise: number) => {
       const view = ref.current;
-      if (!view || !followingRef.current || jumpTarget.current !== undefined || Math.abs(rise) < 0.5) return false;
+      if (!view || !followingRef.current || jumpTarget.current !== undefined || !(rise >= 0.5)) return false;
       if (view.scrollHeight - view.clientHeight - view.scrollTop > 1) return false;
       if (view.scrollHeight - view.clientHeight < Math.abs(rise) + 1) return false;
       const stack = dock.getBoundingClientRect();
