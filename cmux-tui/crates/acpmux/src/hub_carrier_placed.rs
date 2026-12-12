@@ -176,6 +176,12 @@ impl Nearest {
                 let at = now.checked_sub(MEASURED_FOR.saturating_sub(MISS_RETRY)).unwrap_or(now);
                 measured.insert(relay.to_owned(), (at, Some(last)));
             }
+            // A first probe missed (a daemon that just started): unreachable for now, measured
+            // again after MISS_RETRY, not after all of MEASURED_FOR.
+            None if *misses < MISSES_TO_DROP => {
+                let at = now.checked_sub(MEASURED_FOR.saturating_sub(MISS_RETRY)).unwrap_or(now);
+                measured.insert(relay.to_owned(), (at, None));
+            }
             _ => {
                 measured.insert(relay.to_owned(), (now, None));
             }

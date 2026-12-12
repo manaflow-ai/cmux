@@ -4,7 +4,7 @@
 //! a later enroll replaces, and a start with a leave pending holds until the leave, as does
 //! every enroll or leave asked meanwhile.
 use super::BoxFuture;
-use crate::cli::cloud_join::{EnrollOutcome, LeaveOutcome};
+use crate::cloud_join::{EnrollOutcome, LeaveOutcome};
 use crate::config::{Config, StoreMode};
 use crate::mesh_http::MeshRelayConfig;
 use crate::rpc::{Message, method};

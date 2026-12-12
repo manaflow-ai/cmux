@@ -402,7 +402,7 @@ pub fn add(
         if path.exists() && !p.replace {
             return Err(AdminError::Exists(format!("{} exists", path.display())));
         }
-        let (id, path) = crate::cli::harness_registry::add(reg, rid, p.replace, sources, which)
+        let (id, path) = crate::harness_registry::add(reg, rid, p.replace, sources, which)
             .map_err(|e| AdminError::Invalid(format!("{e:#}")))?;
         if let Some(name) = &p.display_name {
             let text = std::fs::read_to_string(&path).map_err(failed)?;

@@ -120,43 +120,37 @@ final class OnboardingCalculatorDemoController {
         overlay.place(at: CGPoint(x: 24, y: Self.padY + 158))
         overlay.setCursorOpacity(1, duration: reduced ? 0 : 0.18) // motion-allow: approved immersive onboarding choreography (honors Reduce Motion)
 
-        // Exact calculation matching the macOS Tahoe Calculator screenshot: 1,283 × 213 = 273,279
-        let steps: [(key: String, display: String, expr: String, op: String?, dwellMs: Int)] = [
-            ("1", "1",         "",          nil, 110),
-            ("2", "12",        "",          nil, 105),
-            ("8", "128",       "",          nil, 110),
-            ("3", "1,283",     "",          nil, 125),
-            ("×", "1,283×",    "",          "×", 165),
-            ("2", "1,283×2",   "",          nil, 110),
-            ("1", "1,283×21",  "",          nil, 110),
-            ("3", "1,283×213", "",          nil, 210),
-            ("=", "273,279",   "1,283×213", nil, 180),
+        // Rigid, human-varied 1,283 × 213 = 273,279: crisp snaps with randomized human speeds and natural pauses.
+        let steps: [(key: String, display: String, expr: String, op: String?, speed: ClosedRange<Double>, press: ClosedRange<Int>, pause: ClosedRange<Int>)] = [
+            ("1", "1",         "",          nil, 1.45...1.75, 32...44,  12...36),
+            ("2", "12",        "",          nil, 2.75...3.40, 26...38,   8...26),
+            ("8", "128",       "",          nil, 2.40...3.10, 28...40,  28...76),
+            ("3", "1,283",     "",          nil, 1.85...2.35, 34...46,  90...165),
+            ("×", "1,283×",    "",          "×", 1.50...1.90, 42...56, 125...215),
+            ("2", "1,283×2",   "",          nil, 1.65...2.15, 28...40,   6...22),
+            ("1", "1,283×21",  "",          nil, 2.85...3.55, 24...36,  14...42),
+            ("3", "1,283×213", "",          nil, 2.20...2.85, 34...48, 135...215),
+            ("=", "273,279",   "1,283×213", nil, 1.70...2.10, 48...62, 140...175),
         ]
 
         let animated = !reduced
         for step in steps {
             guard !Task.isCancelled, window === win else { return false }
-            let target = Self.keyCenters[step.key] ?? CGPoint(x: Self.padX + 120, y: Self.padY + 260)
-            let glideSec = overlay.glide(to: target, animated: animated, speed: 1.15)
-            let waitMs = animated ? max(120, Int(round(glideSec * 1000))) : 90
-            await OnboardingClock.pause(milliseconds: waitMs)
+            let center = Self.keyCenters[step.key] ?? CGPoint(x: Self.padX + 120, y: Self.padY + 260)
+            let jitter = animated ? CGPoint(x: .random(in: -5.5...5.5), y: .random(in: -5.5...5.5)) : .zero
+            let glideSec = overlay.glide(to: CGPoint(x: center.x + jitter.x, y: center.y + jitter.y), animated: animated, speed: .random(in: step.speed))
+            await OnboardingClock.pause(milliseconds: animated ? max(52, Int(round(glideSec * 920))) : 70)
             guard !Task.isCancelled, window === win else { return false }
-
-            // Press key + trigger real AgentCursorKite ripple & squish + play real mouse-click.wav SFX
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: card.activeOperatorID)
-            overlay.pulseClick(animated: animated)
-            onClick()
-
-            await OnboardingClock.pause(milliseconds: 55)
+            overlay.pulseClick(animated: animated); onClick()
+            await OnboardingClock.pause(milliseconds: Int.random(in: step.press))
             guard !Task.isCancelled, window === win else { return false }
             card.setReadout(display: step.display, expression: step.expr)
             card.setKeyState(pressedKeyID: step.key, activeOperatorID: step.op)
-
-            await OnboardingClock.pause(milliseconds: 65)
+            await OnboardingClock.pause(milliseconds: Int.random(in: 22...36))
             guard !Task.isCancelled, window === win else { return false }
             card.setKeyState(pressedKeyID: nil, activeOperatorID: step.op)
-
-            await OnboardingClock.pause(milliseconds: step.dwellMs)
+            await OnboardingClock.pause(milliseconds: Int.random(in: step.pause))
         }
 
         guard !Task.isCancelled, window === win else { return false }
@@ -392,8 +386,11 @@ private final class OnboardingCalculatorDemoCardView: NSView {
     func setKeyState(pressedKeyID: String?, activeOperatorID: String?) {
         self.activeOperatorID = activeOperatorID
         for (id, entry) in keyLayers {
-            let active = (id == pressedKeyID) || (entry.kind == .op && id == activeOperatorID)
-            entry.view.layer?.backgroundColor = Self.color(for: entry.kind, active: active).cgColor
+            let pressed = (id == pressedKeyID)
+            entry.view.layer?.backgroundColor = Self.color(for: entry.kind, active: pressed || (entry.kind == .op && id == activeOperatorID)).cgColor
+            let b = entry.view.bounds
+            // pressed-state: allow simulated macOS Calculator keypad depression in onboarding demo
+            entry.view.layer?.transform = pressed ? CATransform3DTranslate(CATransform3DScale(CATransform3DTranslate(CATransform3DIdentity, b.midX, b.midY, 0), 0.92, 0.92, 1), -b.midX, -b.midY, 0) : CATransform3DIdentity
         }
     }
 

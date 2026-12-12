@@ -13,7 +13,7 @@ fn argv_mode_quotes_shell_metacharacters_and_single_quotes() {
 /// review, 2026-12-03). Only a matched thread claims the lead.
 #[test]
 fn a_codex_thread_that_was_not_matched_never_goes_out_as_the_lead() {
-    use crate::cli::sender::{CodexThread, SendingAs, Subagent};
+    use crate::sender::{CodexThread, SendingAs, Subagent};
     let as_ =
         |codex: CodexThread, subagent: Option<Subagent>| SendingAs { shown: None, subagent, codex };
     assert_eq!(super::caller_flags(&as_(CodexThread::Unknown, None)), (false, true));

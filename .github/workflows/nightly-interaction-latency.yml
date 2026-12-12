@@ -28,31 +28,29 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  # scripts/ci/playwright-install.sh lives only in cmux-infra's ci-stable scripts/ci (RFD 0284); without this
+  # overlay the benches job failed at Install Playwright browsers with exit 127 (run 48943660459).
   ci-infra-overlay:
+    if: github.repository == 'manaflow-ai/cmux'
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-interaction-latency
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
-  # The benches on an exclusive build-fleet Linux worker (scripts/measure/interaction-latency-linux.sh). The fleet
-  # controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route to the
-  # controller"), so this job, which only drives the fleet client, runs on the gateway runner. That runner's
-  # job-started hook takes a job id ending in -fleet and refuses any other: the 2026-11-28 10:07Z run's `benches` was
-  # refused at "Set up runner" and measured nothing. tests/test_ci_gateway_jobs_on_linux.py fails a gateway job the
-  # hook would refuse.
   benches-fleet:
     if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The fleet step's 120 minutes plus setup, plus the state read's rate-limit waits.
     timeout-minutes: 180
     permissions:
       actions: read
       contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     outputs:
       # Set only when this job published the state; `benches` below measures on Linux whenever it is empty.
       published: ${{ steps.publish.outputs.artifact-id }}
-    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -68,14 +66,6 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
@@ -155,7 +145,7 @@ jobs:
   # The benches on this Linux runner whenever the fleet job published no state: the fleet returned no results, the
   # gateway refused or lost the job, or it failed before writing one.
   benches:
-    needs: benches-fleet
+    needs: [benches-fleet, ci-infra-overlay]
     if: ${{ always() && !cancelled() && github.repository == 'manaflow-ai/cmux' && needs.benches-fleet.outputs.published == '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # The script's 90-minute bench budget plus setup, plus the state read's rate-limit waits.
@@ -169,6 +159,13 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       # Trees of feat-cmux-next's recent first-parent line, no blobs: enough to diff this nightly against the last
       # one measured. A base outside it makes every interaction touched, never none.
       - name: Fetch recent history
@@ -178,14 +175,6 @@ jobs:
 
       - name: Test the planner
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
-
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      # An unread state stops the job (after retries): the plan and the state are never written from nothing.
       - name: Read the last state
         # Room for two waits on GitHub's rate-limit reset (20 min cap each).
         timeout-minutes: 45
@@ -223,7 +212,7 @@ jobs:
       - name: Install Playwright browsers
         if: steps.plan.outputs.count != '0'
         working-directory: webviews
-        run: ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/.github/scripts/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       - name: Run the touched benches
         if: steps.plan.outputs.count != '0'

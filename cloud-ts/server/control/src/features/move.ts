@@ -19,6 +19,7 @@ import type {
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import { refusalFields } from "../refusal.ts";
 import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./types.ts";
 
@@ -33,7 +34,8 @@ import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./type
 // when the computer goes away mid-work.
 
 const json = (v: unknown, status = 200) => Response.json(v, { status });
-const fail = (status: number, code: string, message: string) => json({ error: message, code }, status);
+const fail = (status: number, code: string, message: string, details?: Record<string, unknown>) =>
+  json({ error: message, code, ...(details ? { details } : {}) }, status);
 
 type Row = {
   id: string;
@@ -227,20 +229,32 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
 
   async function activate(chat: Row, manifest: MoveManifest, req: Omit<ToCloudRequest, "manifest">, principal: Principal | null): Promise<ThreadInfo> {
     let t = chat.thread_id ? ctx.control.getThread(chat.thread_id) : undefined;
+    let pipelined = false;
     if (!t) {
       // First time in Cloud: a new thread. Its placement runs while `beforeSessionStart` below
       // restores the copy, and the machine loads the session instead of creating one.
       creating = { chatId: chat.id, manifest };
       try {
         // The person's model login rides with the thread's start, as any start's does (model-route.ts).
-        const start = { agent: chat.agent, title: chat.title, model: req.model, size: req.size, machineId: req.machineId, ...(req.credentials ? { credentials: req.credentials } : {}) };
+        const start = {
+          agent: chat.agent,
+          title: chat.title,
+          model: req.model,
+          size: req.size,
+          machineId: req.machineId,
+          ...(req.prompt ? { prompt: req.prompt } : {}),
+          ...(req.credentials ? { credentials: req.credentials } : {}),
+        };
         t = ctx.control.createThread(start, principal);
       } finally {
         creating = null;
       }
       chat.thread_id = t.id;
       save(chat);
-      await waitStarted(t.id);
+      // The first prompt rides with session.start. Returning while that start loads keeps the
+      // move request bounded by transfer time instead of the cold machine and harness startup.
+      pipelined = !!req.prompt;
+      if (!pipelined) await waitStarted(t.id);
     } else {
       const machineId = await machineFor(t, req.size, chat.team_id);
       const body: MachineRestoreRequest = { chatId: chat.id, sessionId: t.sessionId, manifest, skipUserTurns: userTurns(t.id) };
@@ -255,7 +269,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
     chat.working = 0;
     chat.checkpoint = null;
     save(chat);
-    if (req.prompt) await ctx.control.prompt(t.id, req.prompt);
+    if (req.prompt && !pipelined) await ctx.control.prompt(t.id, req.prompt);
     return ctx.control.getThread(t.id)!;
   }
 
@@ -396,7 +410,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message);
+        return fail(code === "moving" ? 409 : 502, code ?? "restore_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/begin": async (req, rc) => {
@@ -424,7 +438,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
         });
       } catch (e) {
         const code = (e as { code?: string }).code;
-        return fail(code === "moving" ? 409 : 502, code ?? "export_failed", (e as Error).message);
+        return fail(code === "moving" ? 409 : 502, code ?? "export_failed", (e as Error).message, refusalFields(e).details);
       }
     },
     "POST /v1/move/chats/:id/back/commit": async (req, rc) => {

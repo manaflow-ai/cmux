@@ -255,12 +255,11 @@ pub async fn start_configured(hub: &Arc<Hub>) -> Option<MeshRelay> {
     }
     let control = Arc::new(
         MeshControlHook::new(control_from, ledger)
-            .with_own_user(Arc::new(crate::cli::cloud_join::machine_user_id)),
+            .with_own_user(Arc::new(crate::cloud_join::machine_user_id)),
     );
     // A joined relay's reconnect: a machine joined before the hub recorded capabilities states
     // them then, too.
-    let on_reconnect =
-        joined.then_some(crate::cli::cloud_join::state_capabilities_on_reconnect as fn());
+    let on_reconnect = joined.then_some(crate::cloud_join::state_capabilities_on_reconnect as fn());
     // A joined machine is capacity for its team's placement (RFD 0004 step 3).
     let capacity_every = joined.then_some(super::joined_capacity::EVERY);
     let options = RelayOptions { on_reconnect, capacity_every, ..RelayOptions::default() };
@@ -359,7 +358,7 @@ async fn read_book(
     own_daemon: Option<&str>,
     budget: Duration,
 ) {
-    let Some(own_user) = crate::cli::cloud_join::machine_user_id() else {
+    let Some(own_user) = crate::cloud_join::machine_user_id() else {
         return;
     };
     let book = match tokio::time::timeout(budget, client.sessions()).await {
@@ -1473,7 +1472,7 @@ pub async fn deliver(
     own_daemon: Option<&str>,
 ) -> Option<Ack> {
     // Sender display metadata alone must never change legacy session delivery semantics.
-    let own_user = crate::cli::cloud_join::machine_user_id();
+    let own_user = crate::cloud_join::machine_user_id();
     let team = team_delivery(message, own_user.as_deref());
     if team
         && !hub.config.read().await.mesh_relay.as_ref().is_some_and(|relay| relay.team_messaging)

@@ -1,5 +1,4 @@
-//! Reads of small private state files (`machine-credential.json`, the consent authority's
-//! `consent.json`, `enrolled.json`, `refusal.json`) that the daemon asks for many times a minute.
+//! Reads of small private state files that the daemon asks for many times a minute.
 //!
 //! Each read still `lstat`s the path, so a change is seen on the very next read, but the file is
 //! opened, owner-checked and read only when its identity changed: device, inode, size, mode,
@@ -7,14 +6,20 @@
 //! A file whose ctime is within [`RACY`] of when it was read is never reused: a filesystem clock
 //! coarser than a write could otherwise leave two same-size writes with one stamp, so a consent
 //! revoked in place could read as the grant before it.
+#[cfg(unix)]
+use anyhow::Context;
 use anyhow::Result;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[cfg(unix)]
 const RACY: std::time::Duration = std::time::Duration::from_secs(2);
 #[cfg(unix)]
 const MAX_ENTRIES: usize = 64;
+#[cfg(unix)]
+const MAX_FILE_BYTES: usize = 256 * 1024;
 
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,14 +77,14 @@ thread_local! {
     pub(crate) static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn open_and_read(path: &Path) -> Result<Vec<u8>> {
+fn open_and_read(path: &Path) -> Result<(std::fs::File, Vec<u8>)> {
     use std::io::Read;
     #[cfg(test)]
     OPENS.with(|opens| opens.set(opens.get() + 1));
     let mut file = crate::config::private_state_file(path)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
-    Ok(bytes)
+    Ok((file, bytes))
 }
 
 /// The bytes of the private state file at `path`, as [`crate::config::private_state_file`]
@@ -91,7 +96,7 @@ pub(crate) fn read(path: &Path) -> Result<Arc<[u8]>> {
     }
     #[cfg(not(unix))]
     {
-        Ok(open_and_read(path)?.into())
+        Ok(open_and_read(path)?.1.into())
     }
 }
 
@@ -100,10 +105,15 @@ fn read_within(path: &Path, window: std::time::Duration) -> Result<Arc<[u8]>> {
     {
         let identity = match std::fs::symlink_metadata(path) {
             Ok(metadata) if metadata.is_file() => Identity::of(&metadata),
-            // A symlink, a directory or a missing file: the open says why, exactly as before.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                forget(path);
+                return Err(error)
+                    .with_context(|| format!("open private state file {}", path.display()));
+            }
+            // Let the validated open classify other failures and non-regular files.
             _ => {
                 forget(path);
-                return Ok(open_and_read(path)?.into());
+                return Ok(open_and_read(path)?.1.into());
             }
         };
         if let Some(entry) =
@@ -113,13 +123,17 @@ fn read_within(path: &Path, window: std::time::Duration) -> Result<Arc<[u8]>> {
             return Ok(entry.bytes.clone());
         }
         let read_at = std::time::SystemTime::now();
-        let bytes: Arc<[u8]> = open_and_read(path)?.into();
-        // What was read is kept only if the file is still the one stat'd, and old enough that no
-        // later write can share its stamp.
-        let after = std::fs::symlink_metadata(path).ok().map(|m| Identity::of(&m));
+        let (file, bytes) = open_and_read(path)?;
+        let bytes: Arc<[u8]> = bytes.into();
+        // Bind the bytes to the validated descriptor. A path swapped away and back during
+        // the open could otherwise give the replacement's bytes the original file's stamp.
+        let opened = file.metadata().ok().map(|m| Identity::of(&m));
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let cache = cache.get_or_insert_with(Default::default);
-        if after == Some(identity) && !identity.racy(read_at, window) {
+        if bytes.len() <= MAX_FILE_BYTES
+            && opened == Some(identity)
+            && !identity.racy(read_at, window)
+        {
             if cache.len() >= MAX_ENTRIES {
                 cache.clear();
             }
@@ -198,5 +212,21 @@ mod tests {
         );
         std::fs::remove_file(&path).unwrap();
         assert!(read_within(&path, TRUST).is_err());
+    }
+
+    #[test]
+    fn replacing_a_private_record_with_same_size_bytes_invalidates_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trust.json");
+        let replacement = dir.path().join("replacement");
+        write_old(&path, br#"{"folder":"trusted"}"#);
+        let (opens, _) = opens_for(&path, 100, TRUST);
+        assert_eq!(opens, 1);
+
+        write_old(&replacement, br#"{"folder":"unknown"}"#);
+        std::fs::rename(&replacement, &path).unwrap();
+        let (opens, bytes) = opens_for(&path, 100, TRUST);
+        assert_eq!(opens, 1);
+        assert_eq!(&*bytes, br#"{"folder":"unknown"}"#);
     }
 }

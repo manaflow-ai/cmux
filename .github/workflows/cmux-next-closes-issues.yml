@@ -27,11 +27,12 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-closes-issues
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   gate:
     name: Could a merge close an issue

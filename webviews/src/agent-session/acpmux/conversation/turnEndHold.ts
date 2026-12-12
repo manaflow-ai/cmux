@@ -60,11 +60,15 @@ export function foldsToHold(
     // nothing then: a message run held open under it would show open the next time Worked opens.
     // While the reader reads the work it hides, the pane defers that close (`worked`).
     const workedKey = keys.find((key) => key.startsWith(`${WORKED}-`));
-    if (workedKey !== undefined) {
-      if (worked && !folds.has(workedKey)) worked.add(workedKey);
+    if (workedKey !== undefined && !folds.has(workedKey)) {
+      worked?.add(workedKey);
       continue;
     }
+    // "Worked for" open (a level that shows the work, or the reader opened it): it does not close, so
+    // the other folds the end closes over the row (a message run) hold, as outside it (Leo,
+    // 2026-12-09: "we need to prevent layout shifts on all manner of completions").
     for (const key of keys) {
+      if (key === workedKey) continue;
       const hold = key === ownRun && runKey !== undefined ? runKey : key;
       if (!folds.has(hold)) held.add(hold);
     }

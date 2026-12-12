@@ -423,7 +423,7 @@ list_slots() {
       [[ "$line" =~ ^[0-9]+$'\t' ]] || continue
       total=$((total + 1)); [[ "$line" == *$'\t'free ]] && free=$((free + 1))
       echo "$h/$line"
-    done <<<"$out"
+    done < <(printf '%s\n' "$out")
   done
   if (( reported == 0 )); then
     echo "free: unknown (no host reported slots)"

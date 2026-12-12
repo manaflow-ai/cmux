@@ -27,11 +27,12 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (vars.CI_POST_MERGE_LINUX_GATE || '1') != '0' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-merged-before-compile
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   gate:
     name: Was a compile late at the merge
@@ -87,7 +88,7 @@ jobs:
       contents: write
       statuses: read
       pull-requests: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }} # ephemeral-required: trusted pull-request-write token
     # Up to 45 min for a compile still running at the merge, 15 min for an ack, then the revert.
     timeout-minutes: 100
     steps:

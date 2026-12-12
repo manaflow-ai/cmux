@@ -43,7 +43,7 @@ jobs:
     with:
       name: pool-build-path
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   app-ffi:
     name: app FFI workspace compiles

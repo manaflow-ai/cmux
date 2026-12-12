@@ -366,7 +366,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(checkout["with"]["ref"], "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
         shelf = job["steps"][step_index(job, "Every Discover listing installs and shows something, on the build commit")]
         self.assertIn("scripts/ci/app-store-shelf-check.sh", shelf["run"])
+        self.assertTrue(shelf["continue-on-error"], "a shelf red is advisory and must not fail the nightly")
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", job["outputs"]["sha"])
+        self.assertEqual(job["outputs"]["red"], "${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}")
         # The App Store shelf workflow runs the same script, so the PR check and the nightly gate never drift.
         shelf_workflow = (ROOT / ".github/workflows/app-store-shelf.yml").read_text()
         self.assertIn("bash scripts/ci/app-store-shelf-check.sh", shelf_workflow)
@@ -386,7 +388,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("shelf-verdict", gate)
         report = jobs()["report-nightly-shelf-red"]
         self.assertIn("check-nightly-app-store-shelf", report["needs"])
-        self.assertIn("needs.check-nightly-app-store-shelf.result == 'failure'", report["if"])
+        self.assertIn("needs.check-nightly-app-store-shelf.outputs.red == 'true'", report["if"])
+        self.assertNotIn("needs.check-nightly-app-store-shelf.result", report["if"])
 
     def test_the_legacy_order_step_skips_a_held_build(self):
         script = ROOT / "scripts/ci/nightly-steps/legacy-identity-publish-skip-published.sh"

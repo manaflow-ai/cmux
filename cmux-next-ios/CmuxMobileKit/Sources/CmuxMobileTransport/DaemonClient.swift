@@ -11,7 +11,7 @@ public actor DaemonClient {
     /// `size_release::REATTACH_CLOSE`): not a leave, so the Mac keeps the grid.
     public static let reattachCloseCode = "reattach"
 
-    private let channel: any LinkChannel
+    let channel: any LinkChannel
     /// Why the Mac closed this client's channel, once it did (``LinkChannel/closedBy``): the Mac's host refusing
     /// the channel after it opened (`unpaired`, `unavailable`) says so here.
     public nonisolated var closedBy: LinkError? { channel.closedBy }
@@ -42,6 +42,9 @@ public actor DaemonClient {
     public private(set) var replyBytes: UInt64 = 0
     /// Bytes of the unterminated line at `buffer`'s start already counted in ``replyBytes``.
     private var partialCounted = 0
+    /// When the line still arriving at `buffer`'s start first showed (its first chunk), for its
+    /// ``ReceivedLine/firstByteAt``.
+    private var partialStartedAt: ContinuousClock.Instant?
     /// An unterminated line longer than this is a reply on its way: tree deltas and the other
     /// events on a list's channel are a few KiB.
     public static let eventSizeBound = 64 * 1024
@@ -57,6 +60,8 @@ public actor DaemonClient {
     /// request is registered at the one place it starts (`expected.insert`) and ended where its
     /// reply, failure or deadline lands (`route`, `fail`), so no call site is instrumented.
     private var rpcLedger = RPCLedger<String>()
+    /// Requests waiting, for the session timeline (empty while it is off): ``DaemonClient+Timeline``.
+    var timelineRequests: [String: TimelineRequest] = [:]
     private let latency: SurfaceLatencyReporter
 
     /// Asked when a ``requestReceiving`` reply brought no bytes for its stall window: whether the
@@ -78,6 +83,23 @@ public actor DaemonClient {
     public struct ReceivedLine: Sendable {
         public let data: Data
         public let sequence: UInt64
+        /// When the line's first bytes reached this client (nil when they came with its end in
+        /// one read), for the list's load timing (`WorkspaceListLoad`).
+        public var firstByteAt: ContinuousClock.Instant? = nil
+        /// When the line ended.
+        public var receivedAt: ContinuousClock.Instant = .now
+        /// Bytes the line took on the channel: its compressed size when it came deflated, else its
+        /// length and newline.
+        public var wireBytes: Int = 0
+
+        public init(data: Data, sequence: UInt64, firstByteAt: ContinuousClock.Instant? = nil,
+                    receivedAt: ContinuousClock.Instant = .now, wireBytes: Int? = nil) {
+            self.data = data
+            self.sequence = sequence
+            self.firstByteAt = firstByteAt
+            self.receivedAt = receivedAt
+            self.wireBytes = wireBytes ?? data.count + 1
+        }
     }
     public nonisolated let orderedEvents: AsyncStream<ReceivedLine>
     private let orderedContinuation: AsyncStream<ReceivedLine>.Continuation
@@ -157,6 +179,7 @@ public actor DaemonClient {
         if let ended { throw ended }
         expected.insert(id)
         rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
+        timelineBegin(id, op: Self.op(cmd))
         let armedAt = ContinuousClock.now
         deadlines[id] = Task { await self.expireWithoutReceiving(id, armedAt: armedAt, stall: stall, ceiling: ceiling) }
         let write = Task { await self.send(line, ids: [id]) }
@@ -241,6 +264,7 @@ public actor DaemonClient {
         if let ended { throw ended }
         expected.insert(id)
         rpcLedger.begin(id, op: op, reporter: latency)
+        timelineBegin(id, op: op)
         arm(id: id, deadline: deadline, clock: clock)
         let write = Task { await self.send(line, ids: [id]) }
         defer { write.cancel() }
@@ -283,7 +307,10 @@ public actor DaemonClient {
         guard !Task.isCancelled else { return ids.map { _ in .failure(CancellationError()) } }
         if let ended { return ids.map { _ in .failure(ended) } }
         expected.formUnion(ids)
-        for (id, op) in zip(ids, ops) { rpcLedger.begin(id, op: op, reporter: latency) }
+        for (id, op) in zip(ids, ops) {
+            rpcLedger.begin(id, op: op, reporter: latency)
+            timelineBegin(id, op: op)
+        }
         for id in ids { arm(id: id, deadline: deadline) }
         let write = Task { await self.send(bytes, ids: ids) }
         defer { write.cancel() }
@@ -311,6 +338,7 @@ public actor DaemonClient {
         if let ended { throw ended }
         expected.insert(id)
         rpcLedger.begin(id, op: Self.op(cmd), reporter: latency)
+        timelineBegin(id, op: Self.op(cmd))
         arm(id: id, deadline: deadline)
         do {
             let channel = self.channel
@@ -374,6 +402,7 @@ public actor DaemonClient {
         do {
             try Task.checkCancellation()
             try await channel.send(data)
+            timelineSent(ids, bytes: data.count)
         } catch {
             for id in ids { fail(id: id, error: error) }
         }
@@ -381,12 +410,14 @@ public actor DaemonClient {
 
     private func discard(_ id: String) {
         rpcLedger.drop(id)
+        timelineRequests[id] = nil
         deadlines.removeValue(forKey: id)?.cancel()
         expected.remove(id)
         early[id] = nil
     }
 
     private func fail(id: String, error: any Error) {
+        timelineEnd(id, error: error)
         if let outcome = LatencyOutcome.of(error) {
             rpcLedger.end(id, outcome: outcome, reporter: latency)
         } else {
@@ -508,6 +539,7 @@ public actor DaemonClient {
             }
         }
         guard envelopeIsReply == true else { return }
+        if partialCounted == 0 { partialStartedAt = partialStartedAt ?? .now }
         noteReplyProgress(count - partialCounted)
         partialCounted = count
     }
@@ -557,6 +589,7 @@ public actor DaemonClient {
         let count = buffer.count
         guard count > partialCounted else { return }
         guard count > Self.eventSizeBound || startsReplyWaitedFor() else { return }
+        if partialCounted == 0 { partialStartedAt = partialStartedAt ?? .now }
         noteReplyProgress(count - partialCounted)
         partialCounted = count
     }
@@ -575,6 +608,7 @@ public actor DaemonClient {
         guard bytes > 0 else { return }
         replyBytes &+= UInt64(bytes)
         lastReceivedAt = .now
+        timelineFirstByte()
     }
 
     /// `counted`: bytes of this line already counted as reply progress while it arrived. `wire`: the
@@ -582,7 +616,10 @@ public actor DaemonClient {
     private func route(_ line: Data, counted: Int = 0, wire: Int? = nil) async {
         guard !line.isEmpty else { return }
         sequence += 1
-        let received = ReceivedLine(data: line, sequence: sequence)
+        // A line that was counted while it arrived started then; the next line starts afresh.
+        let firstByteAt = counted > 0 ? partialStartedAt : nil
+        if counted > 0 { partialStartedAt = nil }
+        let received = ReceivedLine(data: line, sequence: sequence, firstByteAt: firstByteAt, wireBytes: wire ?? line.count + 1)
         guard Self.mayBeReply(line),
               let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let id = object["id"] as? String else {
@@ -593,6 +630,7 @@ public actor DaemonClient {
         deadlines.removeValue(forKey: id)?.cancel()
         // An error answer is a failed request; its round trip is still the Mac's.
         rpcLedger.end(id, outcome: object["error"] != nil || (object["ok"] as? Bool) == false ? .fail : .ok, reporter: latency)
+        timelineEnd(id, ok: !(object["error"] != nil || (object["ok"] as? Bool) == false), bytes: wire ?? line.count + 1)
         if let continuation = pending.removeValue(forKey: id) {
             continuation.resume(returning: received)
         } else if expected.remove(id) != nil {
@@ -610,6 +648,7 @@ public actor DaemonClient {
     private func finish(_ error: any Error) async {
         // The channel ended under requests still waiting (a link that dropped): each is a failure.
         rpcLedger.endAll(outcome: LatencyOutcome.of(error) ?? .fail, reporter: latency)
+        timelineEndAll(error)
         ended = error
         for (_, continuation) in pending { continuation.resume(throwing: error) }
         pending.removeAll()

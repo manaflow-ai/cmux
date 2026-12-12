@@ -234,6 +234,7 @@ tests/test_ci_pr_swift_test_compile.py
 tests/test_ci_private_names_local.py
 tests/test_ci_product_publication.py
 tests/test_ci_prune_pr_media.py
+tests/test_ci_push_runs_coalesce.py
 tests/test_ci_push_trigger_branches.py
 tests/test_ci_quota_hold_gate.py
 tests/test_ci_r2_artifact.py

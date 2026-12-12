@@ -16,7 +16,7 @@ pair-e2e words are reviewed-only, as for `Pair-E2E-Screens`. The phone is not us
    machine: the action the Move to <machine> menu items run.
 4. Passes when B's acpmux holds the chat with A's history (the first turn's marker) and its transfer record, and A's
    copy is fenced as moved; then the chat moves back (B's own `agent.moveToMachine` when B shows the chat in a tab,
-   else B's `acpmux session place-set --undo`, the same place broker) and A holds it again with both.
+   else B's `acpmux session move --machine A`, the command that action runs) and A holds it again with both.
 5. Window shots of both apps at each stage (screens/move-*.png), and frames of both every 2 s through the moves
    joined into move.mp4 where ffmpeg is on the Mac.
 """
@@ -29,12 +29,16 @@ import secrets
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 
 HARNESS = "movefake"
 HARNESS_DIRS = ("cmux-next", "cmux")
 TICKS = "ticking:400:150"  # a word every 150 ms for a minute: the turn the move cuts
+PLATFORMS = {"production": "https://cmux-platform-production.debussy.workers.dev",
+             "staging": "https://cmux-platform-staging.debussy.workers.dev",
+             "development": "https://cmux-platform-development.debussy.workers.dev"}
 TRANSFER_RECORDS = ("transfer_out", "transferred", "transferred_in", "moved", "transfer_aborted")
 
 
@@ -116,6 +120,18 @@ class Side:
         self.cli = os.path.join(app, "Contents/Resources/bin/cmux")
         self.acpmux = os.path.join(app, "Contents/Resources/bin/acpmux")
         self.machine = None  # its hub name, as the other side's `machine ls` lists it
+        self.pid = None
+        self._selection = None
+
+    def selection(self):
+        """The app's own Cloud selection (`cmux --json cloud env get`): its name and the hub (platform) it uses."""
+        if self._selection is None:
+            code, answer, _ = self.cmux(["--json", "cloud", "env", "get", "--cache-first"], timeout=60)
+            got = _body(answer) if code == 0 else {}
+            name = str(got.get("name") or "")
+            platform = str(got.get("platform_origin") or got.get("platformOrigin") or PLATFORMS.get(name.lower(), ""))
+            self._selection = {"name": name, "platform": platform, "keys": sorted(got)[:20]}
+        return self._selection
 
     def rpc(self, method, params=None, timeout=30):
         try:
@@ -150,6 +166,9 @@ class Side:
             return 69, {}, f"no acpmux home for {self.bundle} under {self.root}/builds"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("CMUX", "ACPMUX"))}
         env.update(ACPMUX_HOME=home, ACPMUX_SOCKET=acpmux_socket(home))
+        platform = self.selection().get("platform")
+        if platform:  # the hub the app's daemon uses (the app passes it as CMUX_PLATFORM_ORIGIN), never the default
+            env["CMUX_PLATFORM_ORIGIN"] = platform
         return _run([self.acpmux, "--json", *words], env, timeout)
 
     def peers(self):
@@ -178,6 +197,65 @@ class Side:
                         if t.get("kind") == "conversation" and sid in json.dumps(t):
                             return t.get("id"), p.get("id")
         return None, None
+
+
+def names_tag(name, tag, other):
+    """Whether hub name NAME is `<host>-<tag>` (enroll_name), also when the hub's 63-character cap cut it: its end
+    is then a start of TAG long enough to tell TAG from OTHER (the two tags differ only after their hex)."""
+    name, tag, other = name.lower(), tag.lower(), other.lower()
+    if name.endswith("-" + tag):
+        return True
+    if len(name) < 60 or "-" + tag[:8] not in name:
+        return False
+    cut = name[name.rindex("-" + tag[:8]) + 1:]
+    split = next((i for i, (x, y) in enumerate(zip(tag, other)) if x != y), min(len(tag), len(other)))
+    return len(cut) > split and tag.startswith(cut)
+
+
+def _public(text, limit=400):
+    """TEXT for the run's summary: no address, token or email shapes, one line, at most LIMIT characters."""
+    text = re.sub(r"[\w.+-]+@[\w.-]+", "<email>", " ".join(str(text).split()))
+    text = re.sub(r"\b(ey[\w-]{10,}|[A-Za-z0-9_-]{32,})\b", "<redacted>", text)
+    text = re.sub(r"\b\d{1,3}(\.\d{1,3}){3}\b", "<ip>", text)
+    return text[:limit]
+
+
+def machines_evidence(side, out):
+    """Why SIDE lists no other machine: its acpmux home, `machine ls` (exit, row names) and `machine join --status`."""
+    home = side.home()
+    if not home:
+        roots = sorted(os.path.basename(p) for p in glob.glob(os.path.join(side.root, "builds", "*")))
+        return f"no acpmux home for {side.bundle} under its root ({side.root}/builds has {roots[:8]})"
+    code, answer, text = side.acp(["machine", "ls"], timeout=60)
+    rows = answer.get("peers") if isinstance(answer.get("peers"), list) else answer.get("machines")
+    names = [str(r.get("name")) for r in rows or [] if isinstance(r, dict)]
+    jcode, janswer, jtext = side.acp(["machine", "join", "--status"], timeout=60)
+    with open(os.path.join(out, f"move-join-{side.name}.txt"), "w") as f:
+        f.write(f"exit {jcode}\n{jtext}\n")
+    join = {k: janswer.get(k) for k in ("hubOrigin", "hubReachable", "credentialPresent", "joinIncomplete", "lastRefusal",
+                                        "revoked") if k in janswer}
+    join["userId"] = "set" if janswer.get("userId") else None
+    acode, aanswer, _ = side.cmux(["--json", "auth", "status"], timeout=60)
+    auth = {k: (v if isinstance(v, (bool, int)) or v is None else "set") for k, v in _body(aanswer).items()
+            if k in ("signed_in", "signedIn", "authenticated", "user", "user_id", "userId", "state", "status")}
+    lines = app_log_lines(side, out)
+    return (f"Cloud selection {side.selection()}; auth status exit {acode} {auth}; home {os.path.basename(home)}; "
+            f"machine ls exit {code}, rows {names[:10]}; join {join}; app log {lines}")
+
+
+def app_log_lines(side, out):
+    """The app's own sign-in, enroll and join lines (unified log, its pid, the last 20 minutes) to
+    move-applog-<side>.txt; returns how many and the last few, redacted."""
+    if not side.pid:
+        return "no pid"
+    done = subprocess.run(["/usr/bin/log", "show", "--last", "20m", "--info", "--style", "compact", "--predicate",
+                           f"processID == {side.pid}"], capture_output=True, text=True, timeout=120)
+    keep = [l for l in done.stdout.splitlines()
+            if re.search(r"enroll|signed.?in|machine_signed|join|hub|sign-in|signIn|auth|cloud env|Cloud environment",
+                         l, re.I)]
+    with open(os.path.join(out, f"move-applog-{side.name}.txt"), "w") as f:
+        f.write("\n".join(_public(l, 400) for l in keep) + "\n")
+    return f"{len(keep)} lines; last {[_public(l[l.find(']') + 1:], 160) for l in keep[-4:]]}"
 
 
 def _run(argv, env, timeout):
@@ -213,8 +291,11 @@ def write_harness(homes, fake_agent):
             if os.path.exists(path):
                 continue
             with open(path, "w") as f:
+                # Session ids as long as a real agent's (FAKE_SESSION_PREFIX): a move refuses a native id under 8
+                # characters ("agent session id \"fake-1\" is not a plain id", run 48513908954).
                 f.write(f'schema = 1\nid = "{HARNESS}"\nname = "Move test agent"\nprotocol = "acp"\n'
-                        f'command = "/usr/bin/python3"\nargs = [{json.dumps(fake_agent)}]\n')
+                        f'command = "/usr/bin/env"\nargs = ["FAKE_SESSION_PREFIX=movefake-session-", "/usr/bin/python3", '
+                        f'{json.dumps(fake_agent)}]\n')
             os.chmod(path, 0o600)
             made.append(path)
     return made
@@ -294,11 +375,12 @@ class Frames(threading.Thread):
 
 
 def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_store, write_session, step_root,
-             fake_agent, launch, on_b, home, work, out, screens, note):
+             fake_agent, launch, on_b, home, work, out, screens, note, app_pid=None):
     """Returns True when the chat moved A -> B mid-turn and back, each time with its history and transfer record."""
     a = Side("a", mac_app, mac_bundle, sock, step_root)
+    a.pid = app_pid
     tag_b = second_tag(tag)
-    made_files, b_proc, b_sock, ok = [], None, None, False
+    made_files, made_dirs, b_proc, b_sock, ok = [], [], None, None, False
     try:
         b_app, b_bundle, b_ls_env, b_exe = make_copy(mac_app, tag, tag_b, work)
         b_teardown = on_b(b_app, b_bundle, tag_b, b_ls_env)  # the rig ends B's daemons and forgets its tag
@@ -317,6 +399,7 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
         env_b = {k: v for k, v in exe_env.items() if not k.startswith("CMUX")}
         env_b.update(b_ls_env)
         env_b.update({k: v for k, v in exe_env.items() if k.startswith("CMUX_NEXT_") and k not in b_ls_env})
+        env_b.pop("CMUX_NEXT_NO_ACTIVATE", None)  # B follows its sign-in into acpmux and joins the hub, as A does
         env_b.update(CMUX_NEXT_CONFIG_FILE=os.path.join(b_rig, "cmux-next.json"), CMUX_AUTH_CREDENTIALS_FILE=creds,
                      CMUX_NEXT_MOBILE_DEVICE_NAME="0 e2e rig Mac B",
                      CMUX_NEXT_MOBILE_MACHINE_ID=exe_env.get("CMUX_NEXT_MOBILE_MACHINE_ID", "0")[:31] + "b")
@@ -336,32 +419,38 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
                  f"its log ends {tail_b}) -> FAIL")
             return False
         b_teardown.remember()
+        b.pid = b_proc.pid
         note(f"- move: B is a copy of A under tag {tag_b} ({b_bundle}), pid {b_proc.pid}, signed in to the same account")
 
         made_files = write_harness(sorted({home, os.environ.get("HOME") or home}), fake_agent)
         for s in (a, b):
             s.cmux(["harness", "reload"], timeout=60)
 
-        def lists(side, other_tag):
+        def lists(side, other_tag, own_tag):
             rows = side.peers()
-            hit = next((r for r in rows if str(r.get("name", "")).endswith(other_tag)), None)
-            return hit
+            return next((r for r in rows if names_tag(str(r.get("name", "")), other_tag, own_tag)), None)
         t0 = time.monotonic()
-        b_row = _wait_for(lambda: lists(a, tag_b), 420, every=5)
-        a_row = _wait_for(lambda: lists(b, tag), 120, every=5) if b_row else None
+        b_row = _wait_for(lambda: lists(a, tag_b, tag), 420, every=5)
+        a_row = _wait_for(lambda: lists(b, tag, tag_b), 120, every=5) if b_row else None
         for s in (a, b):
             code, answer, text = s.acp(["machine", "ls"], timeout=60)
             open(os.path.join(out, f"move-machines-{s.name}.json"), "w").write(text + "\n")
         if not (b_row and a_row):
             note(f"- move: the hub never listed both machines in {time.monotonic() - t0:.0f} s "
                  f"(A sees B: {bool(b_row)}, B sees A: {bool(a_row)}; move-machines-*.json) -> FAIL")
+            for s in (a, b):
+                note(f"- move, why ({s.name}): {machines_evidence(s, out)}")
             return False
         b.machine, a.machine = str(b_row["name"]), str(a_row["name"])
         b_teardown.remember()
+        note(f"- move: Cloud selections A {a.selection()}, B {b.selection()}")
         note(f"- move: both enrolled in {time.monotonic() - t0:.0f} s: A is {a.machine}, B is {b.machine}")
 
-        folder = os.path.join(work, "move-folder")
-        os.makedirs(folder, exist_ok=True)
+        # A plain folder under the daemons' HOME and outside any checkout: the step's work folder is inside the
+        # runner's checkout of the commit under test, a detached HEAD ("check out a branch first", run 48470705847),
+        # and a folder outside HOME has no place on the target ("outside this machine's home", run 48487658898).
+        folder = tempfile.mkdtemp(prefix="cmux-move-proof-", dir=os.environ.get("HOME") or home)
+        made_dirs.append(folder)
         with open(os.path.join(folder, "README.txt"), "w") as f:
             f.write("move proof folder\n")
         a.cmux(["setup", "trust", folder], timeout=60)
@@ -399,7 +488,7 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
             note(f"- move: A mid-turn ({TICKS}) {a.shot(screens, 'move-2-a-midturn')}")
             t1 = time.monotonic()
             answer = a.rpc("action.run", {"action": "agent.moveToMachine", "target": f"tab:{tab}", "origin": "script",
-                                          "wait": True, "args": {"machine": b.machine, "interrupt": True}}, timeout=240)
+                                          "wait": True, "args": {"machine": b.machine}}, timeout=240)
             open(os.path.join(out, "move-there.json"), "w").write(json.dumps(answer) + "\n")
             there = _wait_for(lambda: (lambda h: h if h[0] and h[1] else None)(holds(b, sid, marker)), 240)
             took = time.monotonic() - t1
@@ -417,18 +506,23 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
             except subprocess.TimeoutExpired:
                 sender.terminate()
 
-            # Back: B's own Move to <machine> when B shows the chat, else B's place broker by CLI.
+            # Back: B's own Move to <machine> when B shows the chat, else the same session move by CLI.
             _wait_for(lambda: not (b.rpc("debug.agent_pane", {"action": "chat_state"}) or {}).get("isWorking"), 90)
-            b_tab, _ = b.tab_of(sid)
+            # B's app shows the chat that moved in as a sidebar workspace (cmux#79693): the move back is B's own.
+            b_tab = _wait_for(lambda: b.tab_of(sid)[0], 60)
+            note(f"- move: B shows the moved chat in {'tab ' + str(b_tab) if b_tab else 'NO tab (B app never showed it)'}; "
+                 f"B {b.shot(screens, 'move-3b-b-shows')}")
             t2 = time.monotonic()
             if b_tab:
                 how = "B's agent.moveToMachine"
                 back = b.rpc("action.run", {"action": "agent.moveToMachine", "target": f"tab:{b_tab}", "origin": "script",
-                                            "wait": True, "args": {"machine": a.machine, "interrupt": True}},
+                                            "wait": True, "args": {"machine": a.machine}},
                              timeout=240)
             else:
-                how = "B's acpmux session place-set --undo (B shows no tab of it)"
-                code, back, text = b.acp(["session", "place-set", sid, "--undo", "-y"], timeout=240)
+                # The command B's Move to <A> runs (the app's ssh_move plan). `place-set --undo` only pins the
+                # chat to A's local label and moves nothing (run 48532955384: pinned "Mac-...", no transfer_out).
+                how = "B's acpmux session move --machine A (B shows no tab of it)"
+                code, back, text = b.acp(["session", "move", sid, "--machine", a.machine], timeout=240)
                 back = back or {"exit": code, "text": text[-400:]}
             open(os.path.join(out, "move-back.json"), "w").write(json.dumps(back) + "\n")
             home_again = _wait_for(lambda: (lambda h: h if h[0] and h[1] > a_in_before else None)(holds(a, sid, marker)), 240)
@@ -438,7 +532,7 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
             note(f"- move B -> A ({how}): A {'holds the history and ' + json.dumps(home_again[2]) if home_again else 'does NOT hold it again'}"
                  f" in {time.monotonic() - t2:.1f} s; A {a.shot(screens, 'move-4-a-back')}, "
                  f"B {b.shot(screens, 'move-4-b-back')}")
-            ok = bool(home_again)
+            ok = bool(home_again) and bool(b_tab)
         finally:
             note(f"- move: video {', '.join(frames.finish(out))}")
         return ok
@@ -459,6 +553,8 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
                 except subprocess.TimeoutExpired:
                     b_proc.kill()
         shutil.rmtree(os.path.join(work, "move-b-rig"), ignore_errors=True)  # B's settings and credential file
+        for path in made_dirs:
+            shutil.rmtree(path, ignore_errors=True)
         for path in made_files:
             try:
                 os.remove(path)

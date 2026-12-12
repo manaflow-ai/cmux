@@ -69,6 +69,13 @@ on:
     branches: [feat-cmux-next]
     paths-ignore:
       - "cmux-tui/docs/**"
+  workflow_dispatch:
+    inputs:
+      build:
+        description: "Build the current feat-cmux-next tip"
+        required: false
+        default: ""
+        type: string
   # pr-router.yml's caller job (scripts/ci/pr_router.json): a full-tier pull request head, built and never pointed.
   # The router's route job answers the plan (scripts/ci/cmux-machine-channel-pr-plan.sh) and passes it here, so
   # the plan job takes no runner on a pull request; with no answer (build empty) the plan job runs it instead.
@@ -109,7 +116,7 @@ jobs:
     with:
       name: cmux-machine-channel
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; off unless the repo variable is 'on'):
   # the channel's build runs on the first feat-cmux-next push of each CI_POSTMERGE_BATCH_MINUTES window (default 30),
@@ -131,7 +138,7 @@ jobs:
     needs: [ci-infra-overlay, postmerge-batch]
     # !cancelled(): a skipped postmerge-batch (the flag off, a pull request) still runs the plan.
     if: ${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && (inputs.build || '') == '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     # A merge waits here for its head's build still running (PR_HEAD_FAST_LANE, at most 25 min).
     timeout-minutes: 30
     # A push's stage group (see the header); a pull request's run is already one group of its own.
@@ -239,7 +246,7 @@ jobs:
           RUN_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name || '' }}
           # build-x86_64's linux_fat_runner, for its targets_matrix (tests/test_cmux_tui_select_targets.py).
-          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-need-build-highmem' }}
+          CHANNEL_X86_64_FAT_RUNNER: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER != '' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS)._dead), vars.CMUX_CHANNEL_X86_64_RUNNER) && vars.CMUX_CHANNEL_X86_64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_16 }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
@@ -366,8 +373,12 @@ jobs:
       # HIGHMEM_X86_64: acpmux peaks 18.3 GiB and cmux-tui-core 8 GiB (run 46214229641, job 141195175906); on the
       # nightly JIT VM's 28 GiB MemAvailable cargo-groups.sh ran them one at a time and core waited 318 s. A
       # highmem-8 (62-64 GB, hq runner_pool.py HIGHMEM_JIT_LABEL) holds both. CMUX_CHANNEL_X86_64_RUNNER switches it
-      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before.
-      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER || 'cmux-need-build-highmem' }}
+      # back with no PR; a rerun (attempt 2+) takes the build JIT VM, the label this leg used before. Its fallback is that
+      # build JIT VM too: cmux-need-build-highmem and cmux-owned-build-x64 had no online runner (2026-12-11).
+      # LIVE_POOL_RUNNER: the override is taken only while RUNNER_POOLS does not list it dead, else the live pool's
+      # linux_16 (docs/handbook/runner-label-stalled-silently.md: the variable held cmux-owned-build-x64, no runner
+      # online, and three build legs queued 55+ min while the Cloud channel fell 61 min behind main).
+      linux_fat_runner: ${{ vars.CMUX_CHANNEL_X86_64_RUNNER != '' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS)._dead), vars.CMUX_CHANNEL_X86_64_RUNNER) && vars.CMUX_CHANNEL_X86_64_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_16 }}
       linux_retry_runner: cmux-need-build-l
 
   build-aarch64:
@@ -696,7 +707,7 @@ jobs:
     name: request the Cloud VM image roll for this machine build
     needs: [point-x86_64]
     if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.point-x86_64.result == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') && 'cmux-need-secret-nightly' || 'cmux-linux' }}
     # 65: the dispatch waits for the hourly reset only when every pool below has refused it (an hour at most).
     timeout-minutes: 65
     # No actions: write here: pr-router.yml calls this workflow with actions: read, and GitHub rejects a callee

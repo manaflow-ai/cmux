@@ -7,6 +7,7 @@
 
 #![cfg(unix)]
 
+// lane_reports/subagents.rs and subagent_mcp.rs reach it through `use super::*`.
 use crate::daemon_env;
 #[path = "../lane_reports/detach.rs"]
 mod detach;

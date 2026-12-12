@@ -86,6 +86,20 @@ export function composerTrustBlock(holds: boolean, blocked: SendBlock | undefine
   return holds ? blocked : undefined;
 }
 
+/// Whether the folder's trust question draws above the composer. An open question waits for a
+/// prompt: it draws once one is held for it or acpmux refused one, or while Send is off under it (a remote chat, Start
+/// Agent), never on a new or idle chat before anything was sent (Lucas 2026-12-10). A failed save, a
+/// remote question and a Don't trust answer always draw.
+export function trustQuestionDrawn(
+  ask: FolderTrustAsk | undefined,
+  sent: { held: boolean; refused: boolean; sendOff: boolean },
+): boolean {
+  if (!ask) return false;
+  if (ask.state === "decided") return ask.level === "untrusted";
+  if (ask.state === "ask") return sent.held || sent.refused || sent.sendOff;
+  return true;
+}
+
 /// Whether the page's trust question still waits for its folder's read, and who waits for that read to end. The host asks through `window.cmuxAcpmuxTrustRead`: a New Tab page that took another folder out of sight shows in its pane once the question is in place, so the composer does not move after it (CmuxNextAgentPane AgentPaneView+NewTabOwedFrame).
 const pageRead = { reading: false, waiting: [] as (() => void)[] };
 
@@ -735,8 +749,7 @@ export function useFolderTrustAsk(
   // prompts (`trust_gate.rs` `pending_passes`), and on another machine its folder is that
   // machine's. Leo, 2026-12-08, viewing a Codex lane on another machine that had run for 1 h 27 min: "and it
   // asks for trust". Only acpmux refusing this chat (`refused`) asks again.
-  const quiet =
-    runs && (ask?.state === "ask" || ask?.state === "remote") && !refusedTrust.current.has(sessionId);
+  const quiet = runs && (ask?.state === "ask" || ask?.state === "remote") && !refusedTrust.current.has(sessionId);
   const shownAsk = quiet ? undefined : ask;
   const blocked: SendBlock | undefined = reading
     ? READING
@@ -764,6 +777,9 @@ export function useFolderTrustAsk(
 
   return {
     ask: shownAsk,
+    /// acpmux refused a prompt or start of this chat for its folder's trust: the open question
+    /// draws now (``trustQuestionDrawn``), not before anything was sent.
+    askedOnSend: refusedTrust.current.has(sessionId) || askFromRefusal.current?.sessionId === sessionId,
     /// The next launch's first frame draws this ask too (``askDrawnAtLaunch``).
     drawnAtLaunch,
     revision,

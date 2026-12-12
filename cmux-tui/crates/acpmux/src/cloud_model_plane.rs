@@ -236,22 +236,29 @@ fn lookup_now(host: &str) -> bool {
     let ok = answer.resolves;
     *cache() = Some(answer);
     let mut since = missing_since();
-    *since = missing_from(*since, ok, now);
+    *since = missing_after(*since, ok);
     ok
 }
 
-/// When this process first found the route missing (a [`lookup_now`] "no" or no answer, or a turn
-/// that failed with no route), cleared once the route resolves. The young machine's
-/// [`ROUTE_WAIT`] runs from here: once per machine, not once per failed turn.
+/// When something that waits for the route first found it missing (a start, [`start_host_resolves`],
+/// or a turn that failed with no route, [`route_arrives`]), cleared once any lookup resolves. The
+/// [`ROUTE_WAIT`] runs from here: once per outage, not once per failed turn.
+///
+/// A lookup that does not wait (a spawn's fill, a model probe as the daemon starts) never starts it:
+/// a Cloud spare probes its agents at boot, hours before it is claimed and gets its edge rule, and
+/// that boot-time "no" spent the whole wait, so the first Codex start after the claim made one
+/// lookup and was refused `team-unreachable`, while the next start a few seconds later resolved
+/// (Cloud move matrix runs 48478844216 and 48526461356, move #1 only, on two Macs).
 static MISSING_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 
 fn missing_since() -> std::sync::MutexGuard<'static, Option<Instant>> {
     MISSING_SINCE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The route's missing-since after an answer at `now`: the earliest "no" kept, a "yes" clears it.
-fn missing_from(since: Option<Instant>, resolves: bool, now: Instant) -> Option<Instant> {
-    if resolves { None } else { Some(since.unwrap_or(now)) }
+/// The route's missing-since after a lookup: a "yes" clears it, a "no" leaves it as it was (only
+/// a wait starts it, [`MISSING_SINCE`]).
+fn missing_after(since: Option<Instant>, resolves: bool) -> Option<Instant> {
+    if resolves { None } else { since }
 }
 
 /// What is left at `now` of a `wait` that began when the route was first found missing (`since`,

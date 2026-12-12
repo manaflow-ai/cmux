@@ -449,7 +449,7 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextBro
 
 [[area]]
 name = "CI pipeline and workflows"
-paths = [".github/workflows", "ci", "scripts/ci", "tests/test-execution.d"]
+paths = [".github/workflows", "ci", "scripts/ci", "scripts/release", "tests/test-execution.d"]
 benches = ["agent-quota", "ci-vm-idle"]
 tests = ["python3 tests/test_ci_step_table.py", "python3 tests/test_ci_test_execution_registry.py"]
 # nightly.yml's build jobs: a red there (the nightly-reliability row) is this area's.
@@ -699,7 +699,6 @@ benches = ["cloud-journey-first-text-production", "cloud-start-matrix-production
 tests = [
   "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-start-core",
   "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-environment",
-  "swift test --package-path Packages/macOS/CmuxNext --filter 'AgentPaneCloudStartTests|CloudPlaceFlowsTests'",
 ]
 budget = "start to first text p50 at most 3,000 ms and p95 at most 8,823 ms over the newest 20 real-model journey runs, 20 of 20 with a real reply; every start combination passes its matrix row"
 
@@ -2146,6 +2145,10 @@ name = "swift:CmuxNextFilesUI"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/**"]
 
 [[unit]]
+name = "swift:CmuxNextFirstPartyPages"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFirstPartyPages/**"]
+
+[[unit]]
 name = "swift:CmuxNextFloating"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextFloating/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextFloatingTests"]
@@ -2443,6 +2446,10 @@ paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUiLayerPreview/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextUiLayerPreviewTests"]
 
 [[unit]]
+name = "swift:CmuxNextUpdatedCard"
+paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUpdatedCard/**"]
+
+[[unit]]
 name = "swift:CmuxNextUpdater"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/**"]
 
@@ -2581,6 +2588,11 @@ tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextCon
 name = "swift:CmuxNextDaemonTests"
 paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/**"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDaemonTests"]
+
+[[unit]]
+name = "swift:CmuxNextDesignTestSupport"
+paths = ["Packages/macOS/CmuxNext/Tests/CmuxNextDesignTestSupport/**"]
+tests = ["swift test --package-path Packages/macOS/CmuxNext --filter CmuxNextDesignTestSupport"]
 
 [[unit]]
 name = "swift:CmuxNextDesignTests"
@@ -4081,6 +4093,11 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-git-cache", "ca
 dependents = ["cmux-host"]
 
 [[unit]]
+name = "rust:cmux-github-refs"
+paths = ["cmux-tui/crates/cmux-github-refs/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-github-refs"]
+
+[[unit]]
 name = "rust:cmux-health-core"
 paths = ["cmux-tui/crates/cmux-health-core/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-health-core", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
@@ -4185,6 +4202,12 @@ name = "rust:cmux-kitty-media"
 paths = ["cmux-tui/crates/cmux-kitty-media/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-kitty-media", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-tui-core"]
 dependents = ["cmux-tui-core"]
+
+[[unit]]
+name = "rust:cmux-launch-draft"
+paths = ["cmux-tui/crates/cmux-launch-draft/**"]
+tests = ["cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-launch-draft", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-app-ffi"]
+dependents = ["cmux-app-ffi"]
 
 [[unit]]
 name = "rust:cmux-launch-image"
@@ -6069,6 +6092,14 @@ name = "scripts:models"
 paths = ["scripts/models/**"]
 
 [[unit]]
+name = "scripts:nightly"
+paths = ["scripts/nightly/**"]
+
+[[unit]]
+name = "scripts:nightly-sim"
+paths = ["scripts/nightly-sim/**"]
+
+[[unit]]
 name = "scripts:perf"
 paths = ["scripts/perf/**"]
 
@@ -6083,6 +6114,10 @@ paths = ["scripts/profanity/**"]
 [[unit]]
 name = "scripts:react-doctor"
 paths = ["scripts/react-doctor/**"]
+
+[[unit]]
+name = "scripts:release"
+paths = ["scripts/release/**"]
 
 [[unit]]
 name = "scripts:release-media"
@@ -6284,6 +6319,10 @@ paths = ["tests/passkeys/**"]
 [[unit]]
 name = "tests:relay_tls"
 paths = ["tests/relay_tls/**"]
+
+[[unit]]
+name = "tests:runs-on-reads-variable.d"
+paths = ["tests/runs-on-reads-variable.d/**"]
 
 [[unit]]
 name = "tests:test-execution.d"

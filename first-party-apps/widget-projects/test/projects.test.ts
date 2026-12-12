@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { age, colorOf, displayName, letterOf, machineColor, recent, shortPath, TILE_COLORS, type Project } from "../src/projects.ts"
+import { age, colorOf, displayName, letterOf, machineColor, recent, shortPath, symbolOf, TILE_COLORS, type Project } from "../src/projects.ts"
 
 const p = (name: string, ms: number, overlay: Project["overlay"] = {}, state: Project["state"] = "present"): Project => ({
   path: `/Users/me/code/${name}`,
@@ -33,6 +33,15 @@ describe("projects", () => {
     expect(letterOf("9front")).toBe("9")
     expect(letterOf("ñandú")).toBe("Ñ")
     expect(letterOf("---")).toBe("?")
+  })
+
+  test("maps common project names and paths to recognizable symbols", () => {
+    expect(symbolOf(p("website", 1))).toBe("globe")
+    expect(symbolOf(p("api", 1))).toBe("server.rack")
+    expect(symbolOf(p("ios-app", 1))).toBe("iphone")
+    expect(symbolOf(p("Notes", 1))).toBe("doc.text")
+    expect(symbolOf(p("dotfiles", 1))).toBe("gearshape")
+    expect(symbolOf(p("cmux", 1))).toBe("folder")
   })
 
   test("a project keeps its color, and machines get their own", () => {

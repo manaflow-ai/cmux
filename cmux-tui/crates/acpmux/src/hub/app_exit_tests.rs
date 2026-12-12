@@ -29,7 +29,7 @@ fn app(config: &Path, sid: &str, started_at: u64) -> std::process::Child {
 }
 
 fn hub(config: &Path) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -193,5 +193,64 @@ async fn a_restarted_app_is_followed_again() {
     second.kill().unwrap();
     second.wait().unwrap();
     assert!(until(Duration::from_secs(5), || status(&hub, &chat) == "disconnected").await);
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+/// Closes `chat` as an earlier run's end or a person's stop would: `closed_at` on record, or none.
+fn close(hub: &Hub, chat: &Session, closed_at: Option<u64>) {
+    hub.edit_test_meta(chat, |m| {
+        m.status = SessionStatus::Closed;
+        m.close = closed_at.map(|closed_at| crate::close_why::CloseRecord {
+            closed_at,
+            actor: crate::close_why::CloseActor::new("cli"),
+            reason: "test".into(),
+            outcome: "dropped".into(),
+        });
+    });
+}
+
+/// Leo, 2026-12-04: "im not sure why you keep showing as unreachable". A coordinator ran in a
+/// cmux terminal for a day while its registered chat read closed, so every reader took it as
+/// gone. A live process for the conversation reopens a chat closed by nobody on record or in an
+/// earlier run; a stop during this run stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_app_reopens_its_closed_chat_unless_stopped_this_run() {
+    let config = scratch("reopen");
+    let started = now_ms();
+    let mut running = app(&config, "sid-live", started);
+    let mut stopped = app(&config, "sid-stopped", started);
+    let mut earlier = app(&config, "sid-earlier", started);
+    let hub = hub(&config);
+    let chat = watched(&hub, &config, "sid-live", Some(running.id())).await;
+    let kept = watched(&hub, &config, "sid-stopped", Some(stopped.id())).await;
+    let old = watched(&hub, &config, "sid-earlier", Some(earlier.id())).await;
+    assert!(until(Duration::from_secs(5), || armed(&chat) && armed(&kept) && armed(&old)).await);
+
+    close(&hub, &chat, None);
+    close(&hub, &kept, Some(started + 1_000));
+    close(&hub, &old, Some(started - 60_000));
+    assert_eq!(status(&hub, &chat), "closed");
+    // Followed again, as a renewal, a bridge scan or a daemon restart follows it.
+    for (session, child) in [(&chat, &running), (&kept, &stopped), (&old, &earlier)] {
+        hub.follow_app(session, Some(child.id()));
+    }
+    assert!(
+        until(Duration::from_secs(5), || status(&hub, &chat) != "closed").await,
+        "a chat closed by nobody on record reads open while its app runs"
+    );
+    assert!(
+        until(Duration::from_secs(5), || status(&hub, &old) != "closed").await,
+        "a close from an earlier run does not outlive this one"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(status(&hub, &kept), "closed", "a stop during this run stands");
+
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(until(Duration::from_secs(5), || status(&hub, &chat) == "disconnected").await);
+    for child in [&mut stopped, &mut earlier] {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
     let _ = std::fs::remove_dir_all(&config);
 }

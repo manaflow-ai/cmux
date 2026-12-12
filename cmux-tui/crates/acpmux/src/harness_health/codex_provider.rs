@@ -11,7 +11,8 @@
 //! and nothing is written.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 
 /// What decides whether Codex can authenticate.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +114,57 @@ pub(crate) fn from_config(config: &toml::Table, env: &BTreeMap<String, String>) 
     ProviderAuth::Configured(format!(
         "Codex uses the `{id}` provider, which needs no Codex sign-in"
     ))
+}
+
+/// The gateway launchers that run Codex on a route of their own, by the names
+/// `codex_app_server::is_launcher` knows them (`sr2 codex ...`, `subrouter2 codex ...`).
+const ROUTERS: [&str; 2] = ["sr2", "subrouter2"];
+
+/// The most of a wrapper script read for its route: a wrapper is a page or two of shell.
+const WRAPPER_READ_LIMIT: u64 = 64 * 1024;
+
+/// Whether `program` (the `codex` a harness runs, as found on disk) sends Codex through a route of
+/// its own instead of the ChatGPT sign-in, so `codex login status` says "Not logged in" while
+/// Codex works (cmux#79890): a gateway launcher itself ([`ROUTERS`]), or a script (`#!`) whose
+/// commands run one or set `model_provider` (the cmux-codex wrapper at `~/.local/bin/codex`
+/// runs every Codex through `sr2 codex`). A launcher a script names counts only when `found`
+/// finds it, as the wrapper runs unrouted without it. Comment lines are not commands. Reads at
+/// most [`WRAPPER_READ_LIMIT`] bytes of the file; nothing is run.
+pub(crate) fn wrapper_route(program: &Path, found: impl Fn(&str) -> bool) -> Option<String> {
+    let stem = program.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+    if ROUTERS.contains(&stem) {
+        return Some(format!("Codex runs through the `{stem}` gateway, which routes it"));
+    }
+    let real = std::fs::canonicalize(program).ok()?;
+    let mut head = Vec::new();
+    std::fs::File::open(&real).ok()?.take(WRAPPER_READ_LIMIT).read_to_end(&mut head).ok()?;
+    if !head.starts_with(b"#!") {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&head);
+    let name = program.file_name().and_then(|n| n.to_str()).unwrap_or("codex");
+    let commands = text.lines().map(str::trim).filter(|l| !l.starts_with('#'));
+    for line in commands {
+        if let Some(router) = ROUTERS.iter().find(|r| has_word(line, r))
+            && found(router)
+        {
+            return Some(format!(
+                "`{name}` runs Codex through the `{router}` gateway, which routes it"
+            ));
+        }
+        if has_word(line, "model_provider") {
+            return Some(format!("`{name}` runs Codex with a `model_provider` of its own"));
+        }
+    }
+    None
+}
+
+/// Whether `line` holds `word` with no letter, digit or `_` either side of it.
+fn has_word(line: &str, word: &str) -> bool {
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    line.match_indices(word).any(|(at, _)| {
+        !part(line[..at].chars().next_back()) && !part(line[at + word.len()..].chars().next())
+    })
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

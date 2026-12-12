@@ -43,7 +43,8 @@ WORKSPACE_INPUTS = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust
 SCRIPT_INPUTS = (RUNNER, PACKAGES, "scripts/ci/cmux-tui-test-target.sh", "scripts/ci/cargo-giant-lock.sh",
                  "tests/test_ci_daemon_pr_member_steps.py")
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)')
-MANIFEST_REL = re.compile(r'env!\("CARGO_MANIFEST_DIR"\)\s*,\s*"/([^"]+)"')
+# concat!(env!("CARGO_MANIFEST_DIR"), "/p") or acpmux's crate::manifest_path("/p") (cmux#78789).
+MANIFEST_REL = re.compile(r'(?:env!\("CARGO_MANIFEST_DIR"\)\s*,\s*|\bmanifest_path\(\s*)"/([^"]+)"')
 
 
 def tracked(*paths: str) -> list[str]:

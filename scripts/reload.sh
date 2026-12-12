@@ -925,13 +925,14 @@ selected_xcode_version() {
 }
 
 # Whether this reload skips the app's separate Swift module emission, given the
-# selected Xcode's version. CMUX_RELOAD_APP_EMIT_MODULE decides when it is set: 1
-# emits the module, 0 skips it. Unset, the module is skipped except on Xcode 26.2
-# and 26.3, where the build without it stops at the module merge with "type
-# mismatch of function ... but used in a swift module as ..." on SwiftUI views
-# whose body goes through an opaque return type.
+# selected Xcode's version. Live code keeps the integrated driver so Xcode logs
+# the frontend commands the patch compiler reuses. For other reloads,
+# CMUX_RELOAD_APP_EMIT_MODULE=1 emits the module and 0 skips it. Unset, the module
+# is skipped except on Xcode 26.2 and 26.3, where the module merge fails on
+# SwiftUI views with opaque return types.
 reload_skips_app_module_emission() {
   local xcode_version="${1:-}"
+  [[ "${CMUX_LIVE_CODE_BUILD:-0}" != "1" ]] || return 1
   case "${CMUX_RELOAD_APP_EMIT_MODULE:-}" in
     1) return 1 ;;
     0) return 0 ;;
@@ -1442,6 +1443,20 @@ reload_fast_path() {
   return 1
 }
 reload_fast_path || true
+
+# The patch path (Leo, 2026-12-08: "what even causes us to need to rebuild the whole app JUST for swift/its ui
+# anyways"): when this tag's DEV live code build runs and every change since its build is CmuxNext Swift that
+# patches in, the reload is that patch (about a second), not a rebuild and relaunch. live-mode.py reload-patch
+# decides and says why it builds otherwise; --raw, --build-only, --no-live-code or CMUX_RELOAD_PATCH=0 build.
+reload_live_patch_path() {
+  [[ "$RAW" -ne 1 && "${CMUX_RAW:-}" != 1 && "${CMUX_RELOAD_PATCH:-1}" != 0 && "$BUILD_ONLY" -ne 1 && -z "$KEEP_APP" ]] || return 1
+  [[ "$BUILD_CONFIGURATION" == Debug && "${BENCH_HOOKS:-0}" == 0 && "$NO_LIVE_CODE" -ne 1 && -z "${CMUX_LIVE_CODE_BUILD+set}" ]] || return 1
+  [[ -z "${CMUX_LIVE_CODE_DEV_RELINK:-}" && -f "$SCRIPT_DIR/live-code/live-mode.py" ]] || return 1
+  local repo
+  repo="$(cd "$SCRIPT_DIR/.." && pwd -P)"
+  python3 "$SCRIPT_DIR/live-code/live-mode.py" reload-patch --tag "$TAG" --tree "$repo" && exit 0
+  return 1
+}
 # The build below is the routed path: its own xcodebuild and cargo calls run as typed (the fast-path shim on PATH
 # passes every call through while this is set).
 export CMUX_FAST_PATH_DEPTH=1
@@ -1566,6 +1581,9 @@ if [[ -n "$TAG" ]]; then
     cleanup_stale_tag_state "$TAG_SLUG" || true
   fi
 fi
+
+# After the tag is validated: a tag reload.sh refuses never reaches the patch path.
+reload_live_patch_path || true
 
 # feat-cmux-next: the cmux scheme builds cmux-next.app, whose "Bundle cmux-tui"
 # phase (scripts/cmux-next/bundle-cmux-tui.sh) bundles the hosted cmux-tui
@@ -1788,7 +1806,10 @@ fi
 # (scripts/lib/reload-log-path.sh, which readers ask for the path): another account's log at a shared name used to end
 # the reload here, before it built.
 RELOAD_LOG="$(cmux_reload_log_open "$TAG_SLUG")" || { echo "error: reload.sh could not open a log for tag $TAG_SLUG" >&2; exit 1; }
-RELOAD_START_TIME="$(date +%s)"
+# A relink pass (CMUX_LIVE_CODE_DEV_RELINK below) keeps the first pass's start, so "reload succeeded in" counts both.
+# Unset at once: an exported variable that changes every reload reaches SwiftPM's manifest cache key (see above).
+RELOAD_START_TIME="${CMUX_RELOAD_STARTED_AT:-$(date +%s)}"
+unset CMUX_RELOAD_STARTED_AT
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
@@ -2507,16 +2528,33 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
       # patch can repoint every function this build has. Its name carries its contents, so Xcode sees
       # a changed flag and relinks.
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
-      # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
-      # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
-      exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
-        CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+      # The logged link alone, with the new list (scripts/live-code/lib/relink.py): about a minute. A second
+      # reload pass re-ran every target's script phases, signing and the post-build steps, four to six minutes on a
+      # warm slot, and its timer and log started over, so the first pass's time showed nowhere. A log with
+      # no link for this executable, or a link that fails, still takes the second pass.
+      if python3 -I "$SCRIPT_DIR/live-code/lib/relink.py" "$RELOAD_LOG" "$APP_PATH/Contents/MacOS/$APP_EXECUTABLE_NAME" \
+          "$live_code_list_path" >>"$RELOAD_LOG" 2>&1; then
+        echo "==> live code: linked again in place"
+      else
+        echo "==> live code: the link alone failed; building again"
+        # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
+        # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+        # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside
+        # it (#79777). A watcher that already exited is fine; under set -e a bare failed kill would end this run here.
+        if [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]]; then kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null || true; fi
+        # Restore the caller's streams before the new run saves them, or its summary stays in this run's log.
+        exec 1>&3 2>&4 3>&- 4>&-
+        exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
+          CMUX_RELOAD_STARTED_AT="$RELOAD_START_TIME" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" \
+          "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
+      fi
     fi
     printf '%s\n' "$live_code_list_path" > "$LIVE_CODE_DEV_DIR/interposable.path"
   else
     echo "warning: live code: the app exports no CmuxNext symbol; saves will not patch in (scripts/live-code/build.sh says why)" >&2
   fi
   [[ -f "$LIVE_CODE_DEV_DIR/sources.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/sources.next.json" "$LIVE_CODE_DEV_DIR/sources.json"
+  [[ -f "$LIVE_CODE_DEV_DIR/inputs.next.json" ]] && mv -f "$LIVE_CODE_DEV_DIR/inputs.next.json" "$LIVE_CODE_DEV_DIR/inputs.json"
 fi
 
 if [[ "${SWIFT_INCREMENTAL_DIAGNOSTICS_EFFECTIVE:-0}" -eq 1 ]]; then

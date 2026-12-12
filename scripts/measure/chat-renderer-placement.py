@@ -144,10 +144,17 @@ def placement(report, tabs):
             continue
         page = owned[0]
         clients = page["renderer_clients"]
-        pid = attributed_pid(clients[0]) if len(clients) == 1 else None
-        if pid is None:
+        # A page can hold several renderer clients (WebKit reconnects one, a frame gets its own); it is
+        # attributed when every client resolves, to one pid, or reported as split across several.
+        client_pids = {attributed_pid(client) for client in clients}
+        if not clients or None in client_pids:
             rows[role] = {"state": "unattributed", "browser": page["browser"], "clients": clients}
             continue
+        if len(client_pids) > 1:
+            rows[role] = {"state": "split", "browser": page["browser"], "clients": clients,
+                          "pids": sorted(client_pids)}
+            continue
+        pid = next(iter(client_pids))
         others = [other["browser"] for other, pids in page_pids if other is not page and pid in pids]
         state = "cohosted" if others else ("unproven" if unknown_browsers else "exclusive")
         rows[role] = {"state": state, "browser": page["browser"],

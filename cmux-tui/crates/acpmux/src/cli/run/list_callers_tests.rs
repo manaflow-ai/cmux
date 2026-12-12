@@ -413,7 +413,7 @@ async fn ls_says_on_stderr_when_its_rows_span_machines_and_stdout_is_unchanged()
 /// closed sessions should contribute only a count to the wire, even with many closed rows.
 #[tokio::test]
 async fn budgeted_compact_listing_keeps_the_live_view() {
-    use crate::cli::ls_far::{self, FAR_BUDGET};
+    use crate::ls_far::{self, FAR_BUDGET};
     let daemon = gate_daemon(200).await;
     let dir = tempfile::tempdir().unwrap();
     let now = crate::store::now_ms();
@@ -480,7 +480,7 @@ async fn a_limit_then_its_cursor_read_every_row_once() {
 /// blazingly fast under duress"; `ls` exited 1 after 15 s while `lane-gh sessions` stalled).
 #[tokio::test]
 async fn a_stalled_relay_never_holds_or_fails_the_local_listing() {
-    use crate::cli::ls_far::{self, FAR_BUDGET};
+    use crate::ls_far::{self, FAR_BUDGET};
     let daemon = serve(Serves::List, fixture).await;
     let now = crate::store::now_ms();
     let plain: Value = serde_json::from_str(&ls(&daemon, &["--json"], false, now).await).unwrap();

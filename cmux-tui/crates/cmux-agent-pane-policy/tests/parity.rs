@@ -601,3 +601,34 @@ fn prompt_upload_references() {
         );
     }
 }
+
+/// `_acpmux/route/default.set` is allowlisted with `scope` and `routeId` (string or null) so the
+/// model picker can switch or clear a family default route without needing session scope.
+#[test]
+fn route_default_set_is_allowlisted() {
+    let scope = PaneSessions::new();
+    let options = PermissionOptions::new();
+    let state = FrameState {
+        is_first: false,
+        remote_wire: false,
+        gesture: Gesture::None,
+        local_app_token: None,
+        mode_fields: None,
+        scope: &scope,
+        options: &options,
+    };
+    for text in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/route/default.set","params":{"scope":"family:claude","routeId":"claude-work"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"_acpmux/route/default.set","params":{"scope":"family:codex","routeId":null}}"#,
+    ] {
+        assert!(matches!(full_check(text, &state), Checked::Frame { .. }), "{text}");
+    }
+    let bad = r#"{"jsonrpc":"2.0","id":3,"method":"_acpmux/route/default.set","params":{"scope":"family:claude","routeId":"claude-work","extra":true}}"#;
+    assert!(
+        matches!(
+            full_check(bad, &state),
+            Checked::Refuse { refused, .. } if refused.refusal == Refusal::IntentInvalid
+        ),
+        "{bad}"
+    );
+}

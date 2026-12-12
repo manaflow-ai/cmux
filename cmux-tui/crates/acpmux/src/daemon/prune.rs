@@ -481,7 +481,7 @@ pub async fn run_command(apply: bool, json_out: bool) -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     let judged = tokio::task::spawn_blocking(move || pass(apply)).await?;
     if json_out {
-        crate::cli::output::print_json(&json!({
+        crate::output::print_json(&json!({
             "applied": apply,
             "homes": judged.iter().map(Judged::json).collect::<Vec<_>>(),
         }));

@@ -66,6 +66,10 @@ public struct ImportBrowser: RawRepresentable, Sendable, Hashable, Codable, Iden
     /// Every browser of the registry, in registry order.
     public static var allCases: [ImportBrowser] { BrowserSourceRegistry.shared.browsers.map { ImportBrowser(rawValue: $0.id) } }
 
+    /// The registry's browsers Import lists, in registry order: every one but the automation
+    /// Chrome (``isOffered``). Every list a person picks from reads this, never ``allCases``.
+    public static var offered: [ImportBrowser] { allCases.filter(\.isOffered) }
+
     /// This browser's registry row; nil for an id an older build stored
     /// that the registry no longer has.
     public var row: BrowserSourceRow? { foundRow ?? BrowserSourceRegistry.shared.row(rawValue) }
@@ -154,4 +158,12 @@ public struct ImportBrowser: RawRepresentable, Sendable, Hashable, Codable, Iden
     public static let tor = ImportBrowser(rawValue: "tor")
     public static let orion = ImportBrowser(rawValue: "orion")
     public static let duckDuckGo = ImportBrowser(rawValue: "duckDuckGo")
+    /// Google Chrome for Testing: the automation Chrome cmux's own tooling installs
+    /// (`cmux browser install-chromium`, cmux-tui cmux-browser-host `engines.rs`) and agents drive.
+    public static let chromeForTesting = ImportBrowser(rawValue: "chromeForTesting")
+
+    /// Whether Import lists this browser: every one but the automation Chrome, which holds no
+    /// browsing of the person's (Leo 2026-12-08: "agree import"). Its registry row stays, so its
+    /// folder is known and never found again as an unknown Chromium app.
+    public var isOffered: Bool { self != .chromeForTesting }
 }

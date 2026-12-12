@@ -35,7 +35,7 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::cli::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
+use crate::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
 use crate::hub::Hub;
 use crate::hub_carrier::{ServiceRefusal, SessionGate};
 
@@ -228,8 +228,8 @@ impl SessionGate for ConfiguredSessionGate {
             ));
         };
         tokio::task::spawn_blocking(move || {
-            let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-            let account = crate::cli::cloud_join::machine_user_id();
+            let consent = crate::cloud_join::consent_status_for(&json!({}));
+            let account = crate::cloud_join::machine_user_id();
             let joined_elsewhere = crate::machine_record::joined_from_another_device();
             match decide(&consent, account.as_deref(), joined_elsewhere) {
                 Decision::Admit => {
@@ -246,7 +246,7 @@ impl SessionGate for ConfiguredSessionGate {
                 Decision::Refuse { refusal, ask } => {
                     if ask {
                         // The app on this machine shows its one ask (`lastRefusal`).
-                        let _ = crate::cli::cloud_join::record_consent_refusal_from(
+                        let _ = crate::cloud_join::record_consent_refusal_from(
                             SIGNED_IN_MACHINES,
                             Some(host.as_str()),
                         );

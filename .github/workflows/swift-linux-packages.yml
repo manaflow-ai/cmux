@@ -37,6 +37,7 @@ on:
       # Files outside the kit its listed test targets read (scripts/ci/swift_linux_reach.py EXTRA_INPUTS).
       - cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
       - cmux-next-ios/rust/crates/cmux-mobile-host/tests/fixtures/seal-vectors.json
+      - cmux-next-ios/contract/telemetry/connection_window.json
       - cmux-next-ios/verify/agent-cli-hybrid/**
       - schemas/deeplinks/agent-link.json
       - schemas/notice-timing/notice-timing.json
@@ -82,7 +83,7 @@ jobs:
     with:
       name: swift-linux-packages
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Which groups a pull request's change can fail (scripts/ci/swift_linux_reach.py): a group runs when the
   # diff touches one of its packages or a package one of them reaches through `.package(path:)`, and the
@@ -157,6 +158,7 @@ jobs:
         /cmux-next-ios/**/Package.swift
         /cmux-next-ios/**/Package.resolved
         /scripts/ci/apt-retry.sh
+        /scripts/ci/ensure-swift.sh
         /scripts/ci/timeout.sh
         /scripts/ci/swift-linux-packages.txt
         /scripts/ci/swift-test-debug-info.sh
@@ -549,7 +551,13 @@ jobs:
     # slots reach it; tests/test_ci_gateway_jobs_on_linux.py keeps every controller job off the switch.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'cmux-linux' }} # owned-only: the tailnet-only controller
     timeout-minutes: 40
+    # The permissions above (id-token: write) give the run's own OIDC token, this job's credential to the controller
+    # (RFD 0253, /github/ci): the controller verifies it against GitHub's keys and admits only this run's own steps of
+    # this repository's commit, a fork's run never.
     env:
+      # The fleet client reaches the controller's /github/ci route on the tailnet API with the run's OIDC token.
+      CMUX_CI_REACH: public
+      CMUX_CI_PUBLIC_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}/github/ci
       # Restates runs-on's fleet branch for the steps.
       VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '1' || '0' }}
     defaults:
@@ -587,6 +595,11 @@ jobs:
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          # The controller refuses this owned cmux-linux container's submit by host identity (403 "admitted by
+          # tag:macbuilder alone", macbuilder_scope.go, 2026-12-06), and the client's auto reach falls to the public
+          # route only on no route, not on that 403 (cmuxterm-hq #53200 adds it), so every row failed before it was
+          # sent (run 48502269885). The run's OIDC token on the public route (RFD 0253) carries all of .
+          CMUX_CI_REACH: public
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # This job's timeout-minutes (above); tests/test_ci_fleet_waits_fit_the_job.py keeps them equal.
           JOB_MINUTES: "40"
@@ -610,8 +623,11 @@ jobs:
               # --arg (HTTP 400 "arg \"\" is not allowed"), so every such row failed before it was sent (run
               # 47550391938, CmuxConnectivityTelemetry and CmuxMobileKit). The rerun script reads a missing
               # third argument as no filter.
+              # Mac fallback rows are pull-request recovery work. Rank them with PR jobs and give each row the
+              # same deadline as its timeout budget, so a busy Mac queue cannot consume the whole job before the
+              # row gets a chance to run.
               bash scripts/ci/timeout.sh --kill-after=30 "$left" \
-                python3 "$client/ci-client.py" run --class light --kinds mac \
+                python3 "$client/ci-client.py" run --class light --kinds mac --priority pr --deadline "${budget}s" \
                 --script scripts/ci/swift-mac-fallback-rerun.sh --arg="$kind" --arg="$package" ${extra:+"--arg=$extra"} \
                 --ref "$HEAD_SHA" --repo manaflow-ai/cmux --no-supersede \
                 --timeout "$budget" --queue-timeout "$budget" > "$RUNNER_TEMP/mac-rows/$n.log" 2>&1 || rc=$?

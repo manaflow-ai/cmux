@@ -1147,7 +1147,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
         let tab: WorkspaceTab
         let asked = Self.uptime
         do {
-            tab = try await creator.backend.createTab(kind, in: workspace)
+            // A chat the Mac refused for its folder's trust asks the person first (T45).
+            tab = try await creator.askingTrust { try await creator.backend.createTab(kind, in: workspace) }
             #if DEBUG
             // The live rig holds the answer, so the Mac's list names the tab first (+NewTabNow).
             if provisional != nil, let delay = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_NEWTAB_ANSWER_DELAY"] ?? "") {
@@ -1917,7 +1918,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         pendingTabTitle = position.title
         defer { pendingTabTitle = nil }
         do {
-            let created = try await creator.backend.newTab(besides: tab, at: position, in: workspace)
+            let created = try await creator.askingTrust { try await creator.backend.newTab(besides: tab, at: position, in: workspace) }
             if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == created.id }) != true {
                 store.appendTab(created, to: workspaceID)
             }

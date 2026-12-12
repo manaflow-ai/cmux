@@ -44,7 +44,7 @@ impl Fixture {
         let preference = root.join("auto-update.json");
         std::fs::write(&preference, "[\"claude\"]").unwrap();
         let answers = if registry {
-            vec![("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version":"2.0.9"}))]
+            claude_native_latest(json!("2.0.9"))
         } else {
             vec![]
         };
@@ -274,10 +274,7 @@ async fn cmux_next_harness_inventory_refresh_invalid_versions_do_not_replace_kno
     .enumerate()
     {
         let f = Fixture::new(&format!("inventory-refresh-invalid-{index}"), true, true);
-        let (port, asked) = latest_server(vec![(
-            "/npm/@anthropic-ai%2Fclaude-code/latest",
-            json!({"version":invalid}),
-        )]);
+        let (port, asked) = latest_server(claude_native_latest(json!(invalid)));
         f.use_registry(port);
         let mut client = Client::open(&f.hub, Origin::Local);
         let refreshed = client.call(REFRESH, json!({})).await.unwrap();

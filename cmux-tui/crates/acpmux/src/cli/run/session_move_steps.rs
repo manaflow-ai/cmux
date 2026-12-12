@@ -41,7 +41,7 @@ pub(super) async fn move_steps(
     } else if let Source::Peer { name, .. } = source {
         // That machine's own path, as its daemon reports it; its checkout is read there.
         let path = cwd.to_string_lossy();
-        if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+        if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
             bail!("its folder {path:?} on {name} is not a plain absolute path: pass --cwd");
         }
         cwd

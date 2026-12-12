@@ -31,7 +31,7 @@ const PALETTE_ONLY: &[(&str, &str, &[&str])] = &[
             "reloadConfiguration", "palette.openCmuxSettingsFile", "palette.openGhosttySettings",
             "palette.makeDefaultBrowser", "palette.makeDefaultTerminal", "settings.customizeMenus",
             "palette.applyUpdateIfAvailable", "palette.switchAppChannel", "updates.rollback",
-            "palette.pro.upgrade",
+            "palette.pro.upgrade", "customize.open", "home.showSetup",
         ],
     ),
     (

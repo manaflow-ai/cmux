@@ -6,12 +6,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+#[path = "cloud_join/enroll.rs"]
 mod enroll;
 pub(crate) use crate::host_fingerprint;
+#[path = "cloud_join/leave.rs"]
 mod leave;
+#[path = "cloud_join/recovery.rs"]
 mod recovery;
+#[path = "cloud_join/self_capabilities.rs"]
 mod self_capabilities;
+#[path = "cloud_join/sent_credential.rs"]
 mod sent_credential;
+#[path = "cloud_join/to_revoke.rs"]
 mod to_revoke;
 
 pub(crate) use enroll::{
@@ -571,7 +577,7 @@ pub(crate) fn already_joined(replace: bool, report: Report) -> Result<bool> {
         Report::Quiet => {}
         Report::Json => {
             warn_existing_helpers();
-            crate::cli::output::print_json(
+            crate::output::print_json(
                 &json!({"joined":false,"alreadyJoined":true,"machineId":record.machine_id,"teamId":record.team_id,"name":record.name,"hubOrigin":record.hub_origin}),
             );
         }
@@ -589,19 +595,18 @@ fn warn_existing_helpers() {
     );
 }
 
-fn store_error() -> crate::cli::errors::AppError {
+fn store_error() -> crate::errors::AppError {
     store_error_with("local machine store unavailable".to_string())
 }
 
 /// [`store_error`] that names what failed (a path refused, a lock held, a write that did not land),
 /// so a join that stops here says why. Its cause is a local file or lock error, never a token.
-pub(crate) fn store_error_from(cause: impl std::fmt::Display) -> crate::cli::errors::AppError {
+pub(crate) fn store_error_from(cause: impl std::fmt::Display) -> crate::errors::AppError {
     store_error_with(format!("local machine store unavailable: {cause:#}"))
 }
 
-fn store_error_with(message: String) -> crate::cli::errors::AppError {
-    crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "join.store", message)
-        .with_exit(5)
+fn store_error_with(message: String) -> crate::errors::AppError {
+    crate::errors::AppError::new(crate::errors::Code::Runtime, "join.store", message).with_exit(5)
 }
 
 pub async fn join_with_token(
@@ -635,11 +640,11 @@ pub async fn join_with_token(
 /// answered or it is older than the method.
 pub async fn apply_live(json_out: bool) -> Result<()> {
     let refused = |code, message: String, exit| {
-        crate::cli::errors::AppError::new(code, "join.apply", message).with_exit(exit)
+        crate::errors::AppError::new(code, "join.apply", message).with_exit(exit)
     };
     let client = crate::daemon::connect(false).await.map_err(|e| {
         refused(
-            crate::cli::errors::Code::Runtime,
+            crate::errors::Code::Runtime,
             format!("no running acpmux daemon took the join: {e:#}"),
             5,
         )
@@ -649,7 +654,7 @@ pub async fn apply_live(json_out: bool) -> Result<()> {
         .await
         .map_err(|e| {
             refused(
-                crate::cli::errors::Code::Runtime,
+                crate::errors::Code::Runtime,
                 format!("the running acpmux daemon did not take the join live: {e:#}"),
                 5,
             )
@@ -663,7 +668,7 @@ pub async fn apply_live(json_out: bool) -> Result<()> {
     if !applied {
         let relay = answer.get("relay").and_then(Value::as_str).unwrap_or("off");
         return Err(refused(
-            crate::cli::errors::Code::Refused,
+            crate::errors::Code::Refused,
             format!("the running daemon runs no join here ({relay})"),
             3,
         )
@@ -740,7 +745,7 @@ fn record_auth_result_at(
 
 /// How old a stored heartbeat may be before a new one is written: a third of the doctor's
 /// `HEARTBEAT_WITHIN_MS`, so `host join --status` never reads a live machine as stale.
-const HEARTBEAT_PERSIST_MS: u64 = crate::cli::host_join_doctor::HEARTBEAT_WITHIN_MS / 3;
+const HEARTBEAT_PERSIST_MS: u64 = crate::host_join_doctor::HEARTBEAT_WITHIN_MS / 3;
 
 fn heartbeat_fresh(record: &MachineCredential, now_ms: u64) -> bool {
     record
@@ -829,7 +834,7 @@ pub async fn status(hub: Option<String>, json_out: bool) -> Result<()> {
         }
     }
     if json_out {
-        crate::cli::output::print_json(&out);
+        crate::output::print_json(&out);
     } else if out["joinIncomplete"] == true {
         // retry-prompt-ok: join resumes a side-effecting enrollment the person started.
         println!("join incomplete, rerun join");

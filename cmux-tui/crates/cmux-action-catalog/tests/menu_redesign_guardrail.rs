@@ -281,6 +281,21 @@ fn trimmed_bloat_drawers_stay_out_of_context_menus_and_in_catalog() {
 }
 
 #[test]
+fn sidebar_background_puts_grouping_and_group_visibility_in_one_submenu() {
+    let entries = menu_entries("sidebarBackground");
+    assert!(entries.contains(&Entry::Folder(
+        "group",
+        vec![
+            Entry::Action("sidebar.groupBy.none"),
+            Entry::Action("sidebar.groupBy.folder"),
+            Entry::Separator,
+            Entry::Action("workspaceGroup.collapseAll"),
+            Entry::Action("workspaceGroup.expandAll"),
+        ],
+    )));
+}
+
+#[test]
 fn browser_page_places_focus_and_design_mode_at_top_level_without_options_folder() {
     let entries = menu_entries("browserPage");
     assert!(!has_folder(&entries, "options"), "browserPage should not have an Options ▸ submenu");

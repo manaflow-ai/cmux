@@ -40,6 +40,9 @@ final class AgentPageChats {
     var cloudSignedIn: (@MainActor () -> Bool)?
     var cloudSetup: CloudSetup?
     var gitHub: AgentPaneGitHub? // the new chat folder picker's GitHub section (``AgentPaneGitHub``)
+    /// Whether a page sits in an incognito window: nothing of its chat is kept there (its drawn copy,
+    /// ``AgentPaneChatSnapshots``; its sandboxed runs). Unwired, every page reads incognito and keeps nothing.
+    var isIncognito: (@MainActor (AgentPaneView) -> Bool)?
 
     /// Follows `feed` for every page of `tabs`; cards open through `opener`.
     static func wire(_ tabs: AgentTabStore, to feed: ChatsFeed, opener: ChatsOpenCoordinator) {
@@ -82,6 +85,7 @@ final class AgentPageChats {
         view.deviceChats = chats
         view.recentlyClosed = closed
         view.model.startFolders.environments = environments
+        view.model.sendIsIncognito = { [weak self, weak view] in view.flatMap { self?.isIncognito?($0) } ?? true }
         view.model.onCloudEnvironment = cloudEnvironment
         view.model.onCloudSignIn = cloudSignIn
         view.model.onCloudSignedIn = cloudSignedIn
@@ -94,6 +98,12 @@ final class AgentPageChats {
         tabs.cloudMachines.defaultMachineSize = { [weak services] in services?.settings.map { CloudNewWorkspaceSetting().defaultMachineSize(in: $0.snapshot.root).rawValue } }
         tabs.pageChats.cloudSignIn = { [weak services] in await services?.cloud.auth.signInEndedOnCancel() ?? false }
         tabs.pageChats.cloudSignedIn = { [weak services] in services?.cloud.auth.isSignedIn ?? false }
+        // A page's chat keeps its drawn copy only outside incognito (#76577 dropped this with Cloud v1's run
+        // notices, and every page then read incognito: no chat kept a copy, so none opened from one).
+        tabs.pageChats.isIncognito = { [weak services] view in
+            guard let services, let entry = services.agentTabs.views.first(where: { $0.value === view }) else { return true }
+            return services.cache.browserTabs.isIncognitoTab(services.agentTabs.resolve(entry.key.key))
+        }
         let setup = services.cloud.setup
         setup.read = { [weak services] in
             guard let services else { return .init(personal: nil, organization: nil) }
@@ -110,7 +120,7 @@ final class AgentPageChats {
         }
         let connector = SettingsModels.cloudSetup(
             environment: { [weak services] in services.flatMap(QuitAgents.environment) },
-            openSignInPage: { [weak services] url in services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) })
+            openSignInPage: { [weak services] url in DefaultBrowserSignIn.open(url) { services?.windows.active?.focusedPane == nil ? nil : services?.linkOpener.openSignInPage(url, beside: nil) } })
         connector.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }
         connector.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
         setup.connectInPlace = { action in await connector.connectInPlace(action.rawValue) }

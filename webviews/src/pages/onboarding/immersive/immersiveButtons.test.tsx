@@ -17,13 +17,8 @@ const { ImmersiveOnboardingRoot } = await import("./ImmersiveOnboarding");
 const { DENSITY_BODY_POINTS, textSizeChoices } = await import("../../../ui/textSize");
 type ImmersivePayload = import("./ImmersiveOnboarding").ImmersivePayload;
 
-/** The Dev toggle shows in DEBUG app builds only (cmux#75612 adds `devTools`); spread, so the payload type
- * checks with and without the field. */
-const DEV_TOOLS = { devTools: true };
-
 function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
   return {
-    ...DEV_TOOLS,
     immersive: true,
     surface: "overlay",
     stage: "agents",
@@ -38,7 +33,6 @@ function payload(overrides: Partial<ImmersivePayload> = {}): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
-    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1200, height: 800 },
     memberName: "Ada",
@@ -141,7 +135,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
   test("no button takes ui/Button's look", async () => {
     for (const state of [
       payload(),
-      payload({ showDevBar: true, stageIndex: 3 }),
+      payload({ stageIndex: 3 }),
       payload({ stageIndex: 4, stage: "import" }),
       payload({ stageIndex: 5, stage: "yours" }),
       payload({ surface: "tourBottom", stageIndex: 1, beat: 2 }),
@@ -153,7 +147,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     }
   });
 
-  test("top chrome: Back, mute, Skip and Dev", async () => {
+  test("top chrome: Back, mute, Skip and no Dev controls", async () => {
     const { root, sent, done } = await mount(payload({ stageIndex: 4 }));
     const back = button(root, "imm-skip-btn imm-back-btn", "Back");
     expectKeyboardActivation(back);
@@ -162,30 +156,18 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(mute.getAttribute("data-muted")).toBe("false");
     await expectSends(sent, mute, "toggleMute");
     await expectSends(sent, button(root, "imm-skip-btn", "Skip"), "finish", { completed: false });
-    await expectSends(sent, button(root, "imm-skip-btn", "Dev"), "toggleDevBar");
+    expect(root.querySelector(".imm-dev-bar")).toBeNull();
+    expect([...root.querySelectorAll("button")].some((el) => el.textContent?.trim() === "Dev")).toBe(false);
     await done();
 
     // No Back button on Live Tour or Permissions (cannot go back into the interactive demo)
     const tour = await mount(payload({ surface: "tourTop", stageIndex: 1, beat: 2 }));
     expect(tour.root.querySelector(".imm-back-btn")).toBeNull();
+    expect(tour.root.querySelector(".imm-dev-bar")).toBeNull();
     await tour.done();
     const perms = await mount(payload({ stageIndex: 3 }));
     expect(perms.root.querySelector(".imm-back-btn")).toBeNull();
     await perms.done();
-  });
-
-  test("dev bar chips and actions", async () => {
-    const { root, sent, done } = await mount(payload({ showDevBar: true, stageIndex: 3 }));
-    const splash = button(root, "imm-dev-chip", "1 Splash");
-    expect(splash.getAttribute("data-active")).toBe("false");
-    await expectSends(sent, splash, "goTo", { stageIndex: 0 });
-    await expectSends(sent, button(root, "imm-dev-chip", "2c"), "setBeat", { beat: 3 });
-    const perms = button(root, "imm-dev-chip", "3 Permissions");
-    expect(perms.getAttribute("data-active")).toBe("true");
-    await expectSends(sent, perms, "goTo", { stageIndex: 3 });
-    await expectSends(sent, button(root, "imm-dev-chip", "6 Card"), "goTo", { stageIndex: 6 });
-    await expectSends(sent, button(root, "imm-dev-action", "Sim Grant"), "simGrant");
-    await done();
   });
 
   test("step dots", async () => {
@@ -212,7 +194,7 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await done();
   });
 
-  test("tour: shortcut pills, Continue and Skip step", async () => {
+  test("tour: shortcut pills and Continue with no Skip step button", async () => {
     const { root, sent, done } = await mount(
       payload({
         surface: "tourBottom",
@@ -236,8 +218,34 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     const advance = button(root, "imm-continue-pill", "Continue");
     expect(advance.getAttribute("data-gated")).toBe("true");
     await expectSends(sent, advance, "advance");
-    await expectSends(sent, button(root, "imm-quiet-skip", "Skip step"), "advance", { force: true });
+    expect(root.querySelector(".imm-quiet-skip")).toBeNull();
+    expect([...root.querySelectorAll("button")].some((el) => el.textContent?.includes("Skip step"))).toBe(false);
     await done();
+
+    // Beat 4 hides Next until the "1 new message" spotlight completes, then reveals Next.
+    const beat4Pending = await mount(
+      payload({
+        surface: "tourBottom",
+        stageIndex: 1,
+        beat: 4,
+        isCurrentBeatGated: true,
+        tourInteractiveComplete: false,
+      }),
+    );
+    expect(beat4Pending.root.querySelector(".imm-tour-controls")).toBeNull();
+    await beat4Pending.done();
+
+    const beat4Ready = await mount(
+      payload({
+        surface: "tourBottom",
+        stageIndex: 1,
+        beat: 4,
+        isCurrentBeatGated: false,
+        tourInteractiveComplete: true,
+      }),
+    );
+    await expectSends(beat4Ready.sent, button(beat4Ready.root, "imm-primary-pill imm-tour-next", "Next↵"), "advance");
+    await beat4Ready.done();
   });
 
   test("agents: Install, Sign In, Launch at Login and Next", async () => {
@@ -322,23 +330,16 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     await done();
   });
 
-  test("splash: Get Started, playback speeds and the Scrub pill", async () => {
-    const { root, sent, done } = await mount(payload({ stageIndex: 0, stage: "splash", showDevBar: true }));
+  test("splash: Get Started renders without any scrubber or Dev controls", async () => {
+    const { root, sent, done } = await mount(payload({ stageIndex: 0, stage: "splash" }));
     const start = button(root, "imm-bb-hero-cta", "Get Started↵");
     expectRawLook(start);
     expect(start.disabled).toBe(false);
     expectKeyboardActivation(start);
     await expectSends(sent, start, "beginTourFromSplash");
-    const speeds = [...root.querySelectorAll<HTMLButtonElement>("button.imm-bb-scrubber-spd")];
-    expect(speeds.length).toBeGreaterThan(1);
-    for (const el of speeds) expectRawLook(el);
-    await click(speeds[1]!);
-    expect(speeds[1]!.getAttribute("data-active")).toBe("true");
-    // Closing the scrubber leaves its pill, which opens it again.
-    await click(root.querySelector<HTMLButtonElement>(".imm-bb-scrubber-row > button:last-of-type")!);
-    const pill = button(root, "imm-bb-scrubber-pill", "Scrub");
-    await click(pill);
-    expect(root.querySelector(".imm-bb-scrubber")).not.toBeNull();
+    expect(root.querySelector(".imm-bb-scrubber")).toBeNull();
+    expect(root.querySelector(".imm-bb-scrubber-pill")).toBeNull();
+    expect(root.querySelector(".imm-dev-bar")).toBeNull();
     await done();
   });
 

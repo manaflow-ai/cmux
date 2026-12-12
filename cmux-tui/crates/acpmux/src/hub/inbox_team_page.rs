@@ -102,7 +102,7 @@ impl Hub {
     pub(super) async fn notice_reader_has_tools(&self, session: &Session) -> bool {
         let m = session.meta();
         let switch = std::env::var_os(crate::agent_tools::SWITCH_ENV);
-        let row = format!("mcp:{}", crate::acpmux_mcp::SERVER_NAME);
+        let row = format!("mcp:{}", crate::acpmux_mcp_names::SERVER_NAME);
         let launched = m.tools.rows.iter().any(|r| r.source == "cmux" && r.id == row && r.enabled);
         if m.remote_origin
             || switch.is_some_and(|v| v == "0")
@@ -162,7 +162,8 @@ fn spawn_keeps_tools(cfg: &crate::config::Config, m: &SessionMeta) -> bool {
     let servers =
         env.get(crate::agent_tools::SERVERS_ENV).map(|v| v.trim()).filter(|v| !v.is_empty());
     !crate::agent_tools::left_out(false, &env, &args)
-        && servers.is_none_or(|v| v.split(',').any(|s| s.trim() == crate::acpmux_mcp::SERVER_NAME))
+        && servers
+            .is_none_or(|v| v.split(',').any(|s| s.trim() == crate::acpmux_mcp_names::SERVER_NAME))
 }
 
 /// The notice of `items` for an agent with no cmux tools: each message whole, oldest first, under

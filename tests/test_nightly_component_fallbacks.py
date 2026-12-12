@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -20,6 +21,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 STEPS = ROOT / "scripts/ci/nightly-steps"
 DECOUPLED = "${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}"
@@ -63,7 +66,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(gate["env"].get("NIGHTLY_COMPONENT_GATES"), "${{ vars.NIGHTLY_COMPONENT_GATES }}", job)
 
     def test_resolve_checks_out_again_into_a_fresh_store(self) -> None:
-        steps = self.jobs["resolve-nightly-cmux-tui-client"]["steps"]
+        # Order is read without the ci-stable overlay that follows each checkout (workflow_jobs).
+        steps = workflow_jobs.without_ci_stable_overlay(self.jobs["resolve-nightly-cmux-tui-client"]["steps"])
         first = next(i for i, s in enumerate(steps) if s.get("id") == "checkout")
         self.assertIs(steps[first].get("continue-on-error"), True)
         drop, again = steps[first + 1], steps[first + 2]

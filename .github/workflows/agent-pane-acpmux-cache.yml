@@ -45,7 +45,7 @@ jobs:
     with:
       name: agent-pane-acpmux-cache
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   save:
     name: Save the acpmux cargo build
