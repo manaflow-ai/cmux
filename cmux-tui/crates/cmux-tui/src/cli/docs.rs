@@ -286,6 +286,34 @@ pub(super) const GUIDES: &[Guide] = &[
         every step (done, failed or not_run) and stopped_at says which step stopped it.",
     },
     Guide {
+        topic: "Drive the browser tab the person opened or linked you",
+        keywords: &[
+            "browser",
+            "tab",
+            "linked",
+            "link",
+            "page",
+            "click",
+            "type",
+            "screenshot",
+            "slack",
+            "web",
+            "website",
+            "drive",
+        ],
+        text: "The tab the person linked (a `cmux://tab/tab_ID` link, or the tab they name) is driven by id with \
+        the per-tab CLI, which works from any shell and sees every app tab: `cmux browser tab_ID snapshot` \
+        (outline with refs e1, e2), `cmux browser tab_ID click 'text=Save'`, `cmux browser tab_ID type \
+        'role=combobox[name=\"Channel\"]' 'general'` (keydown, keypress, input and keyup per key, the field stays focused for the next \
+        call; the target must be an input, textarea or editable area), `cmux browser tab_ID press Enter`, `cmux browser tab_ID screenshot --out /tmp/x.png`. A selector \
+        is CSS, `text=Label`, `role=button[name=\"Save\"]` or a snapshot ref; a ref keeps working after the page \
+        changes. The browser REPL's `tabs.use` and the `browser_*` tools may not list a linked tab: do not \
+        search them, use the per-tab CLI. Read the tab first with snapshot; screenshot answers for tabs of the agent's own browser profile (password, card and stored-key \
+        fields are hidden in it, and it is refused if they cannot be), and a tab of the person's own profile is \
+        read with snapshot instead. Never open a duplicate tab for a page the person \
+        linked, and never use Computer Use on the cmux window for a web page.",
+    },
+    Guide {
         topic: "Build on cmux: which primitive to use",
         keywords: &[
             "primitive",

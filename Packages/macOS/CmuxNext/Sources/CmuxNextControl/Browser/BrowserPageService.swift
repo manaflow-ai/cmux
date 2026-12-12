@@ -164,12 +164,16 @@ public struct BrowserPageService: Sendable {
             let value: JSONValue
             if let mouse, mouse.motion == .human {
                 value = try await Self.humanClick(engine, selector: selector, path: HumanPointerPath(mouse), tab: tab)
+            } else if name == "type", !secret {
+                value = try await Self.typeNative(engine, selector: selector, text: text ?? "", tab: tab)
             } else {
                 value = try await Self.run(engine, .evaluate(make(selector, text)), tab)["value"] ?? .null
             }
             if let error = value["error"]?.stringValue {
-                throw ControlError(code: "not_found", message: error, data: ["selector": .string(selector)])
+                throw ControlError(code: value["code"]?.stringValue ?? "not_found", message: error, data: ["selector": .string(selector)])
             }
+            // A field a stored key went into stays out of an agent's page capture.
+            if secret { _ = try? await Self.run(engine, .evaluate(BrowserPageScripts.markSecret(selector)), tab) }
             if let input = Self.agentInput(element: name, answer: value, text: text) {
                 await engine.announce(Self.attributed(secret ? Self.masked(input) : input, call), tabID: tab.id)
             }
@@ -177,6 +181,31 @@ public struct BrowserPageService: Sendable {
             if secret { result["secret"] = .bool(true) } else { result["value"] = value["value"] ?? .null }
             return .object(result)
         }
+    }
+
+    /// `browser.page.type`: focus the field, then one native key press per character (trusted keydown,
+    /// keypress, input and keyup, as a person types), so a widget that filters on key events filters. A tab
+    /// with no engine view takes the same events from a page script.
+    static func typeNative(_ engine: any BrowserPageEngine, selector: String, text: String, tab: Tab) async throws -> JSONValue {
+        let focused = try await run(engine, .evaluate(BrowserPageScripts.focusForTyping(selector)), tab)["value"] ?? .null
+        if focused["error"] != nil { return focused }
+        let characters = Array(text)
+        var index = 0
+        while index < characters.count {
+            let key = BrowserPressKey(characters[index] == "\n" ? "Enter" : String(characters[index]))
+            let sent = try await run(engine, .input(.key(key: key.key, code: key.code, keyCode: key.keyCode, kind: .press, modifiers: [])), tab)
+            guard sent["native"]?.boolValue == true else { break }
+            index += 1
+            if index < characters.count {
+                let still = try await run(engine, .evaluate(BrowserPageScripts.typeGuard), tab)["value"] ?? .null
+                if still["error"] != nil { return still }
+            }
+        }
+        if index < characters.count {
+            let rest = try await run(engine, .evaluate(BrowserPageScripts.typeEvents(String(characters[index...]))), tab)["value"] ?? .null
+            if rest["error"] != nil { return rest }
+        }
+        return focused
     }
 
     /// Whether this `fill` or `type` carries a stored key (`params.secret`, `cmux keys fill`).

@@ -36,6 +36,11 @@ extension BrowserPageService {
                 let capture: BrowserPageCapture
                 var allowed = allowsUnsafeCapture
                 if !allowed, allowsLoopbackCapture { allowed = try await Self.servesLoopbackPage(engine, tab) }
+                // An agent sees the tabs of its own browser profile. The page hides password, one-time-code, card and
+                // stored-key fields and unreadable frames while the shot is taken, and the shot is refused when that
+                // cannot be checked. The person's tabs (their profile) refuse, whoever holds a lease on them.
+                var masked = false
+                if !allowed, tab.browserProfileID != nil, Self.isAgentProfile(tab.browserProfileID) { allowed = true; masked = true }
                 switch (selector, fullPage) {
                 case (.some, true):
                     throw ControlError.invalidParams(ControlStrings.text("control.error.screenshotSelectorOrFullPage",
@@ -50,7 +55,29 @@ extension BrowserPageService {
                     guard allowed else { throw Self.unguardedCaptureRefusal() }
                     capture = .viewport
                 }
-                let shot = try await Self.run(engine, .screenshot(capture), tab)
+                var token: String?
+                if masked {
+                    // Mask, mask again just before the pixels (a shadow root attached meanwhile), and drop the
+                    // image if the document changed or the mask was lost while the shot ran.
+                    let first = try await Self.run(engine, .evaluate(BrowserPageScripts.captureMask()), tab)["value"]
+                    let again = first?["error"] == nil
+                        ? try await Self.run(engine, .evaluate(BrowserPageScripts.captureMask(again: true)), tab)["value"] : first
+                    token = first?["token"]?.stringValue
+                    if let message = again?["error"]?.stringValue ?? (token == nil ? "no mask answer" : nil)
+                        ?? (again?["token"]?.stringValue == token ? nil : "the page changed") {
+                        _ = try? await Self.run(engine, .evaluate(BrowserPageScripts.captureUnmask), tab)
+                        throw ControlError(code: "capture_unmasked", message: message)
+                    }
+                }
+                let shot: JSONValue
+                do { shot = try await Self.run(engine, .screenshot(capture), tab) } catch {
+                    if masked { _ = try? await Self.run(engine, .evaluate(BrowserPageScripts.captureUnmask), tab) }
+                    throw error
+                }
+                if masked {
+                    let end = try? await Self.run(engine, .evaluate(BrowserPageScripts.captureUnmask), tab)["value"]?["token"]?.stringValue
+                    if end != token { throw ControlError(code: "capture_unmasked", message: "Screenshot dropped: the page changed while it was taken") }
+                }
                 var result = Self.base(tab)
                 for key in ["path", "png_base64", "width", "height"] { result.updateValue(shot[key] ?? .null, forKey: key) }
                 if let selector { result["selector"] = .string(selector) }
